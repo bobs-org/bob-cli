@@ -469,11 +469,11 @@ open timed Pomodoro. Whole-item [`=name` starts](#equals-named) restart or swap.
 
 Contract: [Starting the session atomically](../capture.md#starting-the-session-atomically).
 
-### `@route:block-id` with no other text {#link-existing}
+### `@route:block-id` with no other text on its line {#link-existing}
 
 Link an existing task into today's ledger; `=<X>` also starts the session.
-Its own prerequisites are dropped if they alone block it. Child bullets file
-notes and drawers under the task, or in `## Notes` for `^prj`.
+Bob removes eligible [prerequisite links](../task-dependencies.md#1351-capture-drops-its-own-prerequisites-before-linking) before linking.
+Child bullets follow the [`@route+id` note and drawer rules](#drawer-bullets).
 
 ```bash
 bob capture '@work:outline'
@@ -489,7 +489,7 @@ bob capture '@work:outline'
 - [*] #task Write an outline [fresh:: 2026-10-20] [created::2026-10-20] ^outline
 ```
 
-The ledger receives a dedicated Task Link:
+The ledger receives a Task Link:
 
 ```markdown
 - [ ] () — WORK
@@ -949,7 +949,7 @@ bob capture --dry-run '=#"DEEP WORK"'
 bob capture --dry-run '@work:outline#"DEEP WORK"'
 ```
 
-Single shell quotes preserve Bob's double quotes. The `#` is required:
+Outer single quotes preserve Bob's double quotes. The `#` is required:
 `'="DEEP WORK"'` captures prose. Completion uses literals when slugs would
 lose spelling or select another name.
 
@@ -1472,7 +1472,8 @@ Contract: [Scheduling and priority](../capture.md#scheduling-and-priority).
 
 ### `z:<when>` {#z-snooze}
 
-`z:<when>` plans work for later today; `@route:id!` drops the snooze.
+`z:<when>` snoozes until a future time today. `@route:id!` deletes the
+Snoozed row and its notes, preserving the task's lane. Plain `@route:id` links it Today.
 See [time forms and restrictions](../capture.md#capture-snooze).
 
 ```bash

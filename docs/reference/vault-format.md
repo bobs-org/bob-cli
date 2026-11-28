@@ -5,11 +5,10 @@ description: Task-line anatomy, lanes, fields, and the note types that make up a
 
 # Vault format
 
-A Bob vault is an Obsidian Markdown folder. This page lists stored forms;
-linked contracts specify behavior.
+A Bob vault is an Obsidian Markdown folder. Linked contracts specify behavior.
 
-Examples use `BOB_NOW=2026-10-20`. Paths are relative to `BOB_DIR` (default
-`~/bob`, overridden by `--bob-dir`). See the [demo tutorial](../start/first-bob-day.md).
+Paths are relative to the vault root: `--bob-dir`, then `BOB_DIR`, then `~/bob`.
+Examples: [demo vault](../start/first-bob-day.md), `BOB_NOW=2026-10-20`.
 
 ## Task-line anatomy
 
@@ -133,7 +132,7 @@ the source of truth.
 	- ⛓️ **DEPENDS ON:** [[#^prep]]
 ```
 
-Generated mirror (not an input):
+The prerequisite's generated mirror:
 
 ```markdown
 - [ ] #task Prep the intake [created::2026-10-20] [id:: work__prep] ^prep
@@ -144,7 +143,7 @@ Writer form: `⛓️` (U+26D3 U+FE0F), space, `**DEPENDS ON:**`, space, then
 plain Task Links joined by ` • `. No aliases, embeds, or strikes. An empty
 list deletes the line and the field.
 
-Directed relations use an authored line and a generated mirror:
+Relations: authored `LINKS`, generated `LINKED FROM`:
 
 ```markdown
 - [ ] #task Fix flaky capture retries ^fix-retries

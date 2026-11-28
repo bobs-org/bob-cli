@@ -5,8 +5,8 @@ description: Machine-readable Bob output contracts.
 
 # JSON outputs
 
-Examples use a synthetic vault, isolated `HOME`/`XDG_*`,
-`BOB_NOW=2026-10-20 12:00:00`, and `TZ=UTC`.
+Examples use a synthetic vault with isolated `HOME`/`XDG_*`,
+`BOB_NOW='2026-10-20 12:00:00'`, and `TZ=UTC`.
 
 ## Framing
 
@@ -46,9 +46,9 @@ bob plan -f json -b /path/to/synthetic-vault
 | `bob clipboard` | `-f json` | Read-only selection and provider diagnostics; reports `would_succeed`, selected provider and entry ages, or refusal `code` and message. Clipboard text is omitted | `schema_version: 1` | [Capture](../capture.md#clipboard) |
 | `bob capture` | `-f json` | Capture effects and previews, plus optional `snooze: {action, time?, wake_at?, route, block_id, daily_file, row?}`, requirements, drawer, Gmail, and record results | Unversioned (`ok`, no `schema_version`) | [Capture JSON](../capture.md#input-stdin-and-json-output), [capture snooze](#capture-snooze), [task requirements](../task-requirements.md#5-authoring), [Mail-close results](#mail-close-results) |
 | `bob capture-parse` | `-f json` | Modes, spans, diagnostics, and needs (`grammar: 34`); additive `snooze` full-token span, requirement markers, notebook flag, and `goto` | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
-| `bob capture-complete` | `-f json` | Contexts, candidates, ranges, pickers, effects, creation choices; Snooze emits literal `HHMM` replacements. Relation candidates add `dependency_tie` (`"prerequisite"`/`"dependent"`); `also_prerequisite` is deprecated. Plus optional `lead` title text on editor `task_type` rows | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
+| `bob capture-complete` | `-f json` | Contexts, candidates, ranges, pickers, effects, creation choices; snooze replacements use `HHMM`. Relation candidates add `dependency_tie` (`"prerequisite"`/`"dependent"`); deprecated `also_prerequisite: true` marks prerequisites only. Editor `task_type` rows may add `lead` title text | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
 | `bob capture-pomodoro-name` | `-f json` | Name write (or `-d` plan) for one open Pomodoro, plus optional `warnings` | `schema_version: 1` | [Capture](../capture.md) |
-| `bob capture-pomodoros` | `-f json` | Ledger entries, warnings, link cap, optional `start_token`. `--tasks` adds intentions, headline, task agendas, `snoozed: {rows[], next_wake_at}`, calendar events, clock data, totals, and buffers. Matched agenda items add `woke_at`/`snoozed_target`; `items[].lines[]` add optional `req: {depth, state}` | `schema_version: 1` | [Capture](../capture.md#discovery-commands), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
+| `bob capture-pomodoros` | `-f json` | Ledger entries, warnings, `max_task_link_count`, optional `start_token`. `--tasks` adds intentions, headline, task agendas, `snoozed: {rows[], next_wake_at}`, optional events, clock data, totals, and buffers. Matched agenda items add `woke_at`/`snoozed_target`; `items[].lines[]` add optional `req: {depth, state}` | `schema_version: 1` | [Capture](../capture.md#discovery-commands), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
 | `bob capture-related` | `-f json` | Similar tasks or same-folder records, UTF-8 draft anchors, actions, and already-linked tasks; `--query` ranks titles with scores | `schema_version: 1` | [Capture](../capture.md#bob-capture-related) |
 | `bob capture-rewrite` | `-f json` | `input`, `text`, `changed`, `cursor`, `rule` (including `expand_drawer_marker` and `expand_req_marker`), `edits`, optional `alias`; unchanged cursor requests add `sigil_alias_tip` | `schema_version: 1` | [Capture-rewrite contract](../capture.md#bob-capture-rewrite) |
 | `bob capture-sections` | `-f json` | `route`, `count`, and non-`Tasks` `sections` | Unversioned (`ok`, no `schema_version`) | [Capture](../capture.md) |
@@ -64,9 +64,9 @@ bob plan -f json -b /path/to/synthetic-vault
 
 Capture results may carry body-free `gmail: [{url, verdict, thread_id?, note?, link?, date_hint?, message}]` previews; see [Gmail links](../capture.md#gmail-links).
 
-Capture line coordinates refer to final, settled Markdown, including in
-dry runs. This covers parent, task/section block, open-note, moved-task,
-successor, and jump locations. See [capture output](../capture.md#input-stdin-and-json-output).
+Capture line numbers are 1-based, after Bob reorders task blocks.
+Dry runs report the planned positions without writing. See
+[capture coordinates](../capture.md#input-stdin-and-json-output).
 
 ### Capture snooze {#capture-snooze}
 
@@ -497,7 +497,7 @@ capture unversioned).
 | `bob task reroll` (alias `randomize`) | `-f json` | Re-roll plan and per-task outcomes | `schema_version: 1` | [Randomize](../randomize.md) |
 | `bob query` | `-f json` (default is `paths`) | `engine`, `query_kind`, `format`, `paths`, `result`, and `warnings` | Unversioned (no `schema_version`) | [Bob query](../dataview.md) |
 | `bob snooze` (`list`, `add`, `drop`, `wake`) | `-f json` | Queue rows (including `wake_notice_eligible`), add/drop results, and wake batches; deferred writes keep verb keys; list includes `wake_notice_version: 1` and canonical `vault_root`; wake receipts record the notification channel and vault identity | `schema_version: 1` | [Snoozed tasks](../snooze.md#cli) |
-| `bob prose format`, `bob prose adopt` | `-f json` | ArticlePlan: `notes[]` with edits and findings, plus `summary.articles`; adopt previews unless `-w` | `schema_version: 1` | [Prose JSON](../prose.md#json-articleplan-v1) |
+| `bob prose format`, `bob prose adopt` | `-f json` | ArticlePlan: `notes[]` with edits and findings, plus `summary.articles`. Format writes unless `-c`, `-d`, or `--stdin`; adopt previews unless `-w` | `schema_version: 1` | [Prose JSON](../prose.md#json-articleplan-v1) |
 | `bob prose list` | `-f json` | ArticlePlan without each note's `edits` | `schema_version: 1` | [Prose JSON](../prose.md#json-articleplan-v1) |
 | `bob prose outline` | `-f json` | `title`, `numbering`, `words`, `preamble`, and `sections[]` | Unversioned (no `ok` or `schema_version`) | [Prose JSON](../prose.md#json-articleplan-v1) |
 | `bob prose extract`, `inline` | `-f json` | ProseConversion; preview unless `-w` | `schema_version: 1` | [ProseConversion](../prose.md#json-proseconversion-v1) |
