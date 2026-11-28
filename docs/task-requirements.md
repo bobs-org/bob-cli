@@ -582,6 +582,10 @@ as one undo step; a refusal writes nothing and shows its copy:
 | Alt+N, Alt+F, Ctrl+Alt+F, Ctrl+Shift+], Ctrl+Shift+Enter, counted cycles, other lane/schedule gestures | Refuse — `Requirements have no lane or schedule — Ctrl+Shift+T makes it a task` |
 | Any gesture on a carried `[>]` stub | Refuses — `Carried — open the linked task`, and never deletes the stub's link |
 | `o` / `O` | Continues any req line with `- [ ] `, never copying `[-]` or `[>]` |
+
+`o` on the owner task's headline opens a new req at the end of the reqs zone.
+On a task's first req it runs the first-req scoop in the same undo step. `O`
+continues reqs only from a req line.
 | Typing `- [` then space | Expands to `- [ ] ` on any list-item start (autopair on or off, Vim insert included); a `]` typed right after the expansion is absorbed, and so is a space typed right after that `]`; Backspace right after a bullet-start `[ ] ` removes the whole marker; one Undo returns the plain-space bytes |
 
 A line that changed under an open prompt refuses with `The line changed —
