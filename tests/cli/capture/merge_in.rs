@@ -245,19 +245,23 @@ fn merge_in_creates_target_and_appends_sources_after_authored_notes() {
         .find("authored drawer")
         .expect("authored drawer lands");
     let source_title_a = inbox
-        .find("Fix the flaky login test")
-        .expect("source A title bullet lands");
+        .find("\t- [ ] Fix the flaky login test")
+        .expect("source A requirement lands");
     let source_a = inbox.find("source note a").expect("source A payload lands");
     let source_title_b = inbox
-        .find("Login timeout too short")
-        .expect("source B title bullet lands");
+        .find("\t- [ ] Login timeout too short")
+        .expect("source B requirement lands");
     let source_b = inbox.find("source note b").expect("source B payload lands");
+    let notes_drawer = inbox
+        .find("\t- **Notes**")
+        .expect("first-req scoop creates Notes");
     assert!(
-        authored < authored_drawer
-            && authored_drawer < source_title_a
-            && source_title_a < source_a
+        source_title_a < source_a
             && source_a < source_title_b
-            && source_title_b < source_b,
+            && source_title_b < source_b
+            && source_b < notes_drawer
+            && notes_drawer < authored
+            && authored < authored_drawer,
         "{inbox}"
     );
     assert!(

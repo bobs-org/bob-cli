@@ -11,6 +11,7 @@ use super::{
         },
         markdown, note_tasks,
         note_tasks::NoteTaskSettings,
+        task_block_layout::{self, ReqTarget},
         task_children, task_complete,
         task_dependencies::inline_code_spans,
         task_locator::{self, LocatedTask},
@@ -335,7 +336,15 @@ pub(crate) fn prepare_task_merge(
     let note_index = context
         .note_index
         .with_additional(snapshot.notes.keys().cloned());
-    let raw_payloads = build_payloads(&sources, &destination);
+    let task_destination = matches!(
+        &destination.container.kind,
+        super::types::PreparedContainerKind::Task
+    );
+    let raw_payloads = if task_destination {
+        build_req_payloads(&sources, &destination)
+    } else {
+        build_payloads(&sources, &destination)
+    };
     // Merge copies payloads and retires sources in place: every source
     // anchor is retained, so no inbound link (body or owned field) is
     // ever retargeted. The empty map keeps that contract explicit: only
@@ -382,12 +391,60 @@ pub(crate) fn prepare_task_merge(
         });
     }
 
-    let fragments: Vec<String> = prepared_payloads
-        .iter()
-        .map(|payload| payload.contents.clone())
-        .collect();
-    let (destination_postimage, landing_lines) =
-        transplant::insert_fragments_at_byte(
+    let (destination_postimage, insertion_origins) = if task_destination {
+        let target = target_task.as_ref().ok_or_else(|| {
+            MergeError::new("merge_container_failed", "task target is missing")
+        })?;
+        let target_line = capture::line_spans(&destination.contents)
+            .get(target.task.line_index)
+            .map(|line| line.text)
+            .ok_or_else(|| {
+                MergeError::new(
+                    "merge_container_failed",
+                    "task target line is missing",
+                )
+            })?;
+        let blocks: Vec<String> = prepared_payloads
+            .iter()
+            .map(|payload| payload.contents.clone())
+            .collect();
+        let write = task_block_layout::insert_reqs(
+            &destination.contents,
+            ReqTarget {
+                line_index: target.task.line_index,
+                preimage: target_line,
+            },
+            &blocks,
+            context.task_settings,
+        )
+        .map_err(|refusal| MergeError::new(refusal.code, refusal.message))?;
+        let mut origins = Vec::with_capacity(prepared_payloads.len());
+        let mut offset = 0;
+        for payload in &prepared_payloads {
+            let Some(source) = sources.get(payload.source_index) else {
+                continue;
+            };
+            if source.prepared.disposition == SourceDisposition::Closed {
+                continue;
+            }
+            // insert_reqs splits each relative block on `\n`, retaining a
+            // trailing blank block line, so use the same count for origins.
+            let line_count = payload.contents.split('\n').count();
+            origins.push(super::types::PayloadInsertion {
+                source_path: source.prepared.path.clone(),
+                source_block_id: source.prepared.block_id.clone(),
+                start_line: write.first_line + offset,
+                line_count,
+            });
+            offset += line_count;
+        }
+        (write.updated, origins)
+    } else {
+        let fragments: Vec<String> = prepared_payloads
+            .iter()
+            .map(|payload| payload.contents.clone())
+            .collect();
+        let (postimage, landing_lines) = transplant::insert_fragments_at_byte(
             &destination.contents,
             destination.container.insertion_offset,
             &fragments,
@@ -399,30 +456,35 @@ pub(crate) fn prepare_task_merge(
                 "destination insertion offset is not a character boundary",
             )
         })?;
+        // Capture exact insertion extents in destination-postimage coordinates
+        // using the sanitized fragments. Each payload group's lines share its
+        // source identity; coincident text stays distinct by range, never by
+        // search.
+        let mut origins = Vec::with_capacity(raw_payloads.len());
+        for ((raw, landing), prepared) in raw_payloads
+            .iter()
+            .zip(landing_lines.iter())
+            .zip(prepared_payloads.iter())
+        {
+            let Some(source) = sources.get(raw.source_index) else {
+                continue;
+            };
+            if source.prepared.disposition == SourceDisposition::Closed {
+                continue;
+            }
+            origins.push(super::types::PayloadInsertion {
+                source_path: source.prepared.path.clone(),
+                source_block_id: source.prepared.block_id.clone(),
+                start_line: *landing,
+                line_count: prepared.contents.lines().count().max(1),
+            });
+        }
+        (postimage, origins)
+    };
     // Capture exact insertion extents in destination-postimage coordinates
     // using the sanitized fragments. Each payload group's lines share its
     // source identity; coincident text stays distinct by range, never by
     // search.
-    let mut insertion_origins = Vec::with_capacity(raw_payloads.len());
-    for ((raw, landing), prepared) in raw_payloads
-        .iter()
-        .zip(landing_lines.iter())
-        .zip(prepared_payloads.iter())
-    {
-        let Some(source) = sources.get(raw.source_index) else {
-            continue;
-        };
-        if source.prepared.disposition == SourceDisposition::Closed {
-            continue;
-        }
-        insertion_origins.push(super::types::PayloadInsertion {
-            source_path: source.prepared.path.clone(),
-            source_block_id: source.prepared.block_id.clone(),
-            start_line: *landing,
-            line_count: prepared.contents.lines().count().max(1),
-        });
-    }
-
     let mut repaired_files = Vec::new();
     if payload_link_count > 0 || payload_dependency_count > 0 {
         repaired_files.push(RepairedFile {
@@ -592,6 +654,47 @@ fn build_payloads(
                 group.push_str(ending);
             }
             group.push_str(&rebased);
+        }
+        payloads.push(RawPayload {
+            source_index,
+            source_path: source.prepared.path.clone(),
+            contents: group,
+        });
+    }
+    payloads
+}
+
+/// Build one relative req block per source for task destinations. The req
+/// writer adds the destination task's child indentation to every nonblank
+/// line, so these blocks start at column zero and their descendants use one
+/// relative destination unit.
+fn build_req_payloads(
+    sources: &[SourceWork],
+    destination: &ResolvedDestination,
+) -> Vec<RawPayload> {
+    let mut payloads = Vec::new();
+    for (source_index, source) in sources.iter().enumerate() {
+        if source.prepared.disposition == SourceDisposition::Closed {
+            continue;
+        }
+        let mut group = format!("- [ ] {}", source.prepared.title);
+        for (fragment, source_unit) in &source.child_fragments {
+            let source_indent = first_fragment_indent(fragment)
+                .unwrap_or_else(|| source_unit.clone());
+            let rebased = transplant::rebase_fragment(
+                fragment,
+                &source_indent,
+                &destination.child_indent,
+                source_unit,
+                &destination.child_unit,
+                true,
+            );
+            let normalized = rebased.replace("\r\n", "\n").replace('\r', "\n");
+            let body = normalized.strip_suffix('\n').unwrap_or(&normalized);
+            if !body.is_empty() {
+                group.push('\n');
+                group.push_str(body);
+            }
         }
         payloads.push(RawPayload {
             source_index,

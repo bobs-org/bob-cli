@@ -260,7 +260,9 @@ writes req completion.
   opening with `- [ ] text`) at the end of the reqs zone and runs the
   first-req scoop when the task had no req before.
 
-Capture uses `insert_reqs` for existing-task requirements. A note-less
+Capture uses `insert_reqs` for existing-task requirements. Task Merge uses it
+for task containers too; see [Task Merge §4](task-merge.md#4-containers-and-the-strict-section-resolver).
+A note-less
 `@route+id` can mix requirement groups with notes: all requirement groups
 are inserted in one write before its notes are planned, so the first-req
 scoop sees only loose notes already on the task. The same-line form

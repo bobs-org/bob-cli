@@ -77,47 +77,30 @@ fn task_container(
     }
     let contents = note_contents(snapshot, &target.path)?;
     let lines = capture::line_spans(contents);
-    let title_indent = capture::first_child_indentation(
-        &lines,
-        target.task.line_index,
-        target.task.block_end,
-        &target.task.indentation,
-    )
-    .unwrap_or_else(|| {
-        format!(
-            "{}{}",
-            target.task.indentation,
-            capture::dominant_indent_unit(&lines).unwrap_or("\t")
-        )
-    });
-    let child_unit = title_indent
-        .strip_prefix(&target.task.indentation)
-        .filter(|unit| !unit.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            capture::dominant_indent_unit(&lines)
-                .unwrap_or("\t")
-                .to_string()
-        });
-    let insertion_offset = capture::first_direct_managed_log_start(
-        &lines,
-        target.task.line_index,
-        target.task.block_end,
-    )
-    .unwrap_or(target.task.block_end);
     let container = PreparedContainer {
         path: target.path.clone(),
         kind: PreparedContainerKind::Task,
         block_id: target.task.block_id.clone(),
         title: Some(target.task.description.clone()),
-        insertion_offset,
+        // Task destinations use task_block_layout::insert_reqs, so this
+        // plain-note insertion offset is intentionally unused.
+        insertion_offset: 0,
         empty_heading: false,
     };
+    let child_indent =
+        super::super::task_block_layout::child_indent(&lines, &target.task);
+    let child_unit = child_indent
+        .strip_prefix(&target.task.indentation)
+        .filter(|unit| !unit.is_empty())
+        .unwrap_or("\t")
+        .to_string();
     Ok(ResolvedDestination {
         container,
         contents: contents.to_string(),
-        child_indent: format!("{title_indent}{child_unit}"),
-        title_indent,
+        // Requirement blocks are relative: insert_reqs adds this task-child
+        // indentation to every nonblank line.
+        child_indent: child_unit.clone(),
+        title_indent: String::new(),
         child_unit,
         warning: None,
     })

@@ -141,6 +141,49 @@ fn merge_into_task_writes_payload_and_retires_source() {
 }
 
 #[test]
+fn merge_into_req_owning_task_leaves_task_tidy_with_no_changes() {
+    let temp = TempDir::new("bob-task-merge-req-owner");
+    let vault = temp.path().join("vault");
+    write_file(
+        &vault.join("src.md"),
+        "---\ntype: [[area]]\n---\n\n## Tasks\n\n- [ ] #task New requirement ^src\n\t- Source note\n",
+    );
+    write_file(
+        &vault.join("dest.md"),
+        concat!(
+            "---\n",
+            "type: [[area]]\n",
+            "---\n\n",
+            "## Tasks\n\n",
+            "- [ ] #task Target ^target\n",
+            "\t- [ ] Existing requirement\n",
+            "\t- **Notes**\n",
+            "\t\t- Existing note\n",
+        ),
+    );
+    let merged = run_merge(
+        &temp,
+        &vault,
+        &["-o", "-f", "json", "-i", "dest:target", "src:src"],
+        None,
+    );
+    assert_exit(&merged, 0);
+    let dest = fs::read_to_string(vault.join("dest.md")).expect("read dest");
+    assert!(
+        dest.contains("\t- [ ] New requirement\n\t\t- Source note\n"),
+        "{dest}"
+    );
+
+    let tidy = configured(&temp, &vault, &["tidy", "-f", "json"], None)
+        .output()
+        .expect("run task tidy");
+    assert_exit(&tidy, 0);
+    let tidy_json = parse_json(&tidy);
+    assert_eq!(tidy_json["changes"], serde_json::json!([]), "{tidy_json}");
+    assert_eq!(tidy_json["counts"]["moves"], 0, "{tidy_json}");
+}
+
+#[test]
 fn merge_into_drawer_uses_existing_drawer() {
     let temp = TempDir::new("bob-task-merge-drawer");
     let vault = merge_vault(&temp);

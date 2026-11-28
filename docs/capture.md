@@ -7593,7 +7593,7 @@ section merges (see [Merging tasks](task-merge.md)).
 | Destination | Verb | Effect |
 | --- | --- | --- |
 | `@c` | Move | Each source moves into `c.md`'s Tasks area through the move engine, keeping its `^id` with repaired links, relocated Task Links, and freshness stamps. A source already in `c.md` is refused (`move_same_note`). |
-| `@c+id` | Merge into task | Each source merges into `^id` at its plain-child anchor in typed order, retiring as a cancelled tombstone with `merged into [[T]]` provenance. |
+| `@c+id` | Merge into task | Each source becomes a requirement at the end of `^id`'s reqs zone, in typed order, with its notes copied beneath it. The source retires as a cancelled tombstone with `merged into [[T]]` provenance. |
 | `@c+id#drawer` | Merge into drawer | Each source merges into that task's drawer by normalized key (`#future-work` matches `FUTURE WORK`; quoted `#”...”` selectors allow spaces). Stored task drawers use whole-bold headers. On a `^prj` task the drawer is an `##` section. Missing drawers are created; near-duplicates are refused. |
 | `@c#section` | Merge into section | Each source merges into that note's `##` section, created in Title Case when missing. Works on area and project notes. |
 

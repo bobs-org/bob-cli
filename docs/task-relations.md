@@ -2387,8 +2387,9 @@ byte-for-byte; bob-cli is authoritative.
 A **merge label** is a relation label listed in
 `relations.merge_labels`. Committing one through an explicit
 relation gesture merges the relation's **source** into the target at
-commit time: the source's notes are copied under the target and the source
-is cancelled.
+commit time: when the target is a task, the source becomes one req and its
+notes are copied beneath it; for a drawer or section, the notes stay under a
+plain title bullet. The source is cancelled.
 
 > [!NOTE] Contract only: the `merge-label` phase lands the config,
 > capture dispatch, cues, and chezmoi enablement. Until then this
@@ -2431,10 +2432,11 @@ relations:
   successor_labels:
     - starts after
   # Committing a link with one of these labels merges the source task into
-  # the target ("S merged into T"): S's notes are copied under T, S's open
-  # dependents wait on T, and S is cancelled. The first entry is the label
-  # `>` and `bob task merge` write. Empty disables only the label trigger;
-  # `>` still merges and writes "merged into".
+  # the target ("S merged into T"): when T is a task, S becomes one req and
+  # its notes are copied beneath it; drawer and section targets keep a plain
+  # title bullet. S's open dependents wait on T, and S is cancelled. The
+  # first entry is the label `>` and `bob task merge` write. Empty disables
+  # only the label trigger; `>` still merges and writes "merged into".
   merge_labels: [merged into]
 ```
 
@@ -2484,18 +2486,21 @@ T" merges S into T.
 
 *Status: contract only; the merge engine owns the bytes.*
 
-The commit runs the merge engine with gesture `Label` and the container
-at T's plain-child anchor, then the relation write:
+The commit runs the merge engine with gesture `Label` and the task container
+at the end of T's reqs zone, then the relation write:
 
-1. The engine validates, copies each source's notes into the container,
+1. The engine validates, adds one req per source at the end of T's reqs
+   zone, copies each source's notes beneath its req (and files T's loose
+   notes into Notes on the first req),
    re-points dependents, writes the relation or Cancel Log provenance,
    cancels the source, prunes today's links, and computes the offer —
    exactly as `bob task merge` would (see
    [Merge tasks into a task, drawer, or section](task-merge.md)).
 2. The LINKS edge `merged into [[T]]` lands on S and T's LINKED FROM
    gains `[[S]] (merged into)`.
-3. Landing is at T's plain-child anchor. Choosing a drawer there is a
-   follow-up.
+3. The label gesture always targets T itself and writes a req. A drawer is
+   an explicit note container for other merge gestures, never a relation
+   label target.
 4. A landing label gesture with an already-closed S writes the relation
    only, with outcome `already_closed`.
 

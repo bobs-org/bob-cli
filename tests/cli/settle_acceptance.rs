@@ -440,9 +440,7 @@ fn task_split_and_merge_leave_nothing_note_local() {
     assert_settled(&temp, &vault, &daily, "task split");
 
     // Merge between requirement-less tasks: the canceled tombstone and
-    // the copied content settle into their groups in the same write.
-    // Merging into a requirement-owning task without `-D` still leaves a
-    // loose note for tidy to file; see the PROPOSED FOLLOW-UP on the bead.
+    // the copied requirement settle into their groups in the same write.
     let merge = writer_command(
         &temp,
         &daily,
@@ -465,6 +463,34 @@ fn task_split_and_merge_leave_nothing_note_local() {
         "merged content lands in the destination task:\n{alpha}",
     );
     assert_settled(&temp, &vault, &daily, "task merge");
+}
+
+#[test]
+fn merge_into_req_owning_task_leaves_nothing_note_local() {
+    let (temp, vault, daily) = harness("bob-cli-settle-acceptance-merge-req");
+    let merge = writer_command(
+        &temp,
+        &daily,
+        &[
+            "task",
+            "merge",
+            "-o",
+            "-f",
+            "json",
+            "-i",
+            "alpha:alpha-intake",
+            "alpha:alpha-second",
+        ],
+    )
+    .output()
+    .expect("run merge into req-owning task");
+    assert_success(&merge);
+    let alpha = fs::read_to_string(vault.join("alpha.md")).expect("read alpha");
+    assert!(
+        alpha.contains("- [ ] Alpha second\n"),
+        "source becomes a requirement under the req-owning target:\n{alpha}"
+    );
+    assert_settled(&temp, &vault, &daily, "merge into req-owning task");
 }
 
 #[test]

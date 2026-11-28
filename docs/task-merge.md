@@ -21,8 +21,10 @@ doc first in the same change.
 
 ## 1. The rule
 
-> Merging S into T writes T first. S's description becomes one plain title
-> bullet in the container. S's authored children are **copied** beneath it.
+> Merging S into a task T writes T first. S becomes one depth-1 req at the
+> end of T's reqs zone, and S's authored children are **copied** beneath it.
+> Merging S into a drawer or section keeps one plain title bullet in that
+> container, with S's authored children copied beneath it.
 > Copies carry no live anchors or live `[id::]` outside inline and fenced
 > code; same-note links in the copy name S's note. Inline-code and
 > fenced-code text is never touched, so literal `[id:: ...]`, `^id`, wiki
@@ -53,8 +55,8 @@ stay in the parent).
 | Thing | Fate |
 | --- | --- |
 | S's task line | `[-]` with `[cancelled:: today]`. `^id`, fields, and the creation date are kept, so every link to S still resolves. |
-| S's description | Becomes the group title bullet `- <description>` in the container. The text comes from Bob's description extractor (`note_tasks::clean_description`). It carries **no link back to S**: a ring would draw ⊘ beside live work, and S would gain a reverse mention. Provenance is T's _merged from_ chip. |
-| S's authored body (continuation paragraphs, tables, fences, and authored children) | Copied under the title bullet with relative structure kept, including bytes before the first child and body text without a list wrapper. S keeps the originals. Copies strip only live `^id` anchors and live `[id::]` fields outside inline and fenced code; inline-code and fenced-code bytes (including literal `[id:: ...]`, `^id`, wiki links, and Markdown links) are preserved byte-for-byte, and ordinary non-task prose containing `#task` is never treated as a task row. Same-note block links in the copy (`[[#^x]]`, `(#^x)`) name S's note. Same-named drawers are **not** flattened into T's drawers. |
+| S's description | For a task T, becomes one depth-1 requirement `- [ ] <description>` in T's reqs zone. For a drawer or section, becomes the plain title bullet `- <description>`. The text comes from Bob's description extractor (`note_tasks::clean_description`). It carries **no link back to S**: a ring would draw ⊘ beside live work, and S would gain a reverse mention. Provenance is T's _merged from_ chip. |
+| S's authored body (continuation paragraphs, tables, fences, and authored children) | Copied under the new requirement or title bullet with relative structure kept, including bytes before the first child and body text without a list wrapper. Under a task, S's reqs become depth-2 reqs and bold drawers remain notes; under a drawer or section the existing plain-title shape is kept. S keeps the originals. Copies strip only live `^id` anchors and live `[id::]` fields outside inline and fenced code; inline-code and fenced-code bytes (including literal `[id:: ...]`, `^id`, wiki links, and Markdown links) are preserved byte-for-byte, and ordinary non-task prose containing `#task` is never treated as a task row. Same-note block links in the copy (`[[#^x]]`, `(#^x)`) name S's note. Same-named drawers are **not** flattened into T's drawers. |
 | S's open nested tasks | The merge is refused (`merge_source_open_subtasks`). |
 | S's managed children: Depends-On, BLOCKS, LINKS, LINKED FROM, and the Schedule, Work, Rotten, and Cancel logs | Stay on S as history. An existing Cancel Log gets `*date* — 🪢 merged into [[T]]` prepended, as relation cancels do today. |
 | Open tasks that depend on S (other than T) | The production dependency graph finds direct and inherited project dependents. Resolved Depends-On links to any source are replaced with T and deduplicated; unresolved or ambiguous links stay byte-for-byte and are reported, with their field IDs retained as breadcrumbs. When repointing joins a dependent and T, plain LINKS entries between them are removed in both directions in the same staged merge; labelled relations stay. A dependent without a block ID refuses the merge because it cannot be safely rewritten. BLOCKS mirrors follow the configured relation policy. A resulting cycle refuses the whole operation (`merge_dependency_cycle`). Re-pointing happens before the cancel, so cancel recovery never releases them. |
@@ -64,7 +66,7 @@ stay in the parent).
 | S's links under today's **open** Pomodoros | Pruned with cancel's rules (`task_cancel::prune`). |
 | Closed sessions, other days, and mentions of S | Untouched. |
 | T's status, schedule, priority, type, and freshness | Unchanged. T owns them. |
-| T's LINKED FROM | Gains `[[S]] (merged into)`, which displays as _merged from_. |
+| T's LINKED FROM | Gains `[[S]] (merged into)`, which displays as _merged from_. T gains one req per source; the first-req scoop files T's loose notes into `Notes` (or the project note's `## Notes` section on a `^prj` task). |
 
 ## 3. Offers
 
@@ -83,8 +85,9 @@ Blocked), then **T is offered once**.
 
 ## 4. Containers and the strict section resolver
 
-- **Task:** T's plain-child anchor, computed the way `capture/sub_bullet.rs`
-  computes it.
+- **Task:** `task_block_layout::insert_reqs` appends each source as a depth-1
+  req at the end of T's reqs zone. If T had no reqs, the first-req scoop
+  moves loose notes to `Notes` (or `## Notes` for a `^prj` task).
 - **Drawer:** `resolve_drawer_for_write` (or `resolve_h2_for_write` on
   `^prj`). Insert at `drawer_insertion` / `h2_insert_position`. A missing
   drawer is created through the shared ensure helper.
@@ -110,8 +113,11 @@ Blocked), then **T is offered once**.
   - Typing `@proj+prj#section` instead gives a relation-bearing merge into
     `^prj`'s H2 drawer.
 - **Payload shape:**
-  - The title bullet sits at the container's child indentation, and S's
-    children sit one level below it.
+  - For a task container, each source block starts with `- [ ] <description>`
+    at relative indentation zero; the req writer adds T's child indentation.
+    S's children sit one level below the new req, and its reqs become
+    depth-2 reqs. Drawer and section containers keep the plain title bullet
+    at the container's child indentation, with children one level below it.
   - Relative indentation is preserved. When the two notes use different
     indent units, leading list indentation is converted unit for unit.
     Fenced-code content is only re-based.
@@ -128,6 +134,7 @@ Every refusal refuses the whole operation, before any write. The codes are:
 | `merge_source_recurring` | S is a recurring task |
 | `merge_source_project` | S is a `^prj` task |
 | `merge_source_open_subtasks` | S has open nested tasks |
+| `req_depth` | S's req chain plus its new head would exceed `MAX_REQ_DEPTH` (16) |
 | `merge_target_closed` | T is closed |
 | `merge_target_is_source` | T is one of the sources |
 | `merge_target_inside_source` | T is nested under S |
@@ -327,8 +334,8 @@ expectation. The implementation tests live in
 
 | ID | Covers | Preimage → gesture → postimage |
 | --- | --- | --- |
-| MG1 | Title-only S into T | S with no children merges as one title bullet under T's plain-child anchor; S retires with `merged into` |
-| MG2 | Nested drawers travel | S with nested drawers copies them under the title bullet; the originals stay on S; same-named drawers are not flattened |
+| MG1 | Title-only S into T | S with no children becomes one depth-1 req under T; S retires with `merged into` |
+| MG2 | Nested drawers travel | S's req and nested drawers copy under the new req without flattening; the originals stay on S |
 | MG3 | Anchors linked from a daily note | A daily-note link to an anchor under S is byte-unchanged and still resolves to S. The copy has no `^` anchors, and there is no collision rename, including when S and T share a note (MI4) |
 | MG4 | Authored body | Continuation prose before children, wrapper-free tables and fences, and authored children travel; direct managed logs stay on S |
 | MG5 | Re-point dependents | The production graph finds direct and inherited project dependents; resolved links re-point, unresolved links and field breadcrumbs remain, and ID-less dependents refuse |
@@ -346,15 +353,20 @@ expectation. The implementation tests live in
 | MG17 | Reconcile no-op | `merge` followed by `bob task reconcile` changes nothing |
 | MG18 | Nightly archive | A tombstone archived by `bob task archive` keeps T's _merged from_ entry rewritten to the `done/` path |
 | MG19 | Label in two effect lists | A key in `merge_labels` and any of `cancel_labels`, `complete_labels`, or `successor_labels` has no effect and is dropped from all lists with one warning |
-| MG20 | Payload order | Several sources land as separate groups in typed order after the container's existing entries |
+| MG20 | Payload order | Several sources land as reqs in typed order after T's existing reqs; loose notes are filed in Notes |
 | MG21 | Tie absorption after repoint | Plain LINKS entries between a repointed dependent and T disappear in both directions and reconcile is a no-op |
+| MG22 | First-req scoop | A new req follows managed links; loose notes move to Notes before logs, leaving no tidy work |
+| MG23 | Existing reqs and Notes | New req follows the last existing req subtree; the existing Notes drawer stays untouched |
+| MG24 | Project task target | A `^prj` req lands under the project task and loose notes move to `## Notes` |
+| MG25 | Nested req depth | Source reqs become depth-2 reqs; adding a head beyond depth 16 refuses `req_depth` before writes |
+| MG26 | Drawer and section containers | Both retain the plain title-bullet bytes |
 
 The current test names for those vectors are:
 
 | ID | Test |
 | --- | --- |
-| MG1 | `mg1_title_only_source_is_prepared_as_one_plain_child` |
-| MG2 | `mg2_nested_drawers_travel_under_the_source_title_without_flattening` |
+| MG1 | `mg1_title_only_source_lands_as_one_requirement` |
+| MG2 | `mg2_nested_drawers_travel_under_the_source_requirement_without_flattening` |
 | MG3 | `mg3_daily_note_link_stays_on_source_and_copy_has_no_anchors` |
 | MG4 | `mg4_tables_and_fences_are_rebased_as_authored_payload`, `mg_successful_merge_fixtures_hold_identity_reconcile_and_repeatability` (wrapper-free body fixture) |
 | MG5 | `mg5_open_dependents_repoint_with_mirrors_and_provenance`, `mg5_shared_dependent_dedups_to_one_target_link`, `repoint_preserves_unresolved_links_and_field_breadcrumbs`, `idless_open_dependents_are_refused_for_task_and_section_merges`, `relation_policy_controls_mirrors_and_preserves_existing_mentions`, `malformed_linked_from_refuses_only_when_mirror_is_enabled` |
@@ -374,6 +386,16 @@ The current test names for those vectors are:
 | MG19 | `mg19_shared_key_with_merge_labels_drops_everywhere_once`, `mg19_three_list_warnings_stay_byte_identical` |
 | MG20 | `mg20_source_groups_keep_typed_order_after_existing_entries` |
 | MG21 | `mg21_repoint_absorbs_plain_links_and_reconcile_is_a_noop` |
+| MG22 | `mg22_first_req_scoops_loose_notes_and_leaves_a_tidy_block` |
+| MG23 | `mg23_task_with_reqs_and_notes_appends_req_without_touching_notes` |
+| MG24 | `mg24_prj_task_scoops_loose_notes_into_project_notes_section` |
+| MG25 | `mg25_source_req_chain_depth_is_enforced_after_wrapping` |
+| MG26 | `mg26_drawer_and_section_destinations_keep_plain_title_bullets` |
+
+Merge-line origin coverage is pinned by
+`merge_origins_mark_only_inserted_req_blocks_after_notes_scoop` for one and two
+sources. It records only the inserted req blocks, including their copied child lines,
+after the first-req scoop moves existing notes.
 
 The JSON wire shape is pinned by
 `merge_record_and_offer_json_use_snake_case_and_omit_absent_fields`.
@@ -386,8 +408,8 @@ grammar and picker vectors remain owned by their sibling phases.
 
 | ID | Covers | Phase |
 | --- | --- | --- |
-| MI1 | `T @n^t < @a+x`: T created; x's title bullet and notes land under T; x is `[-]` with `merged into [[n#^t]]`; T has LINKED FROM | execute |
-| MI2 | Several sources keep typed order after T's authored children and drawers | execute |
+| MI1 | `T @n^t < @a+x`: T created; x's req and notes land under T; x is `[-]` with `merged into [[n#^t]]`; T has LINKED FROM | execute |
+| MI2 | Several source reqs keep typed order after T's existing reqs; loose notes move to Notes | execute |
 | MI3 | Equivalence: `<` item identical to two-item `>` draft, vault bytes identical | execute |
 | MI4 | Same-note T and source stage one postimage; same-note copy has no anchors and no collisions | execute |
 | MI5 | Dependents re-point to T; a cycle through T's own `&` refuses; shared dependents counted once | execute |

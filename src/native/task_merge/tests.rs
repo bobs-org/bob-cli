@@ -466,7 +466,7 @@ fn assert_planner_invariants(
 }
 
 #[test]
-fn mg1_title_only_source_is_prepared_as_one_plain_child() {
+fn mg1_title_only_source_lands_as_one_requirement() {
     let snapshot = snapshot(&[
         ("src.md", "- [ ] #task Investigate retries ^src\n"),
         ("dest.md", "- [ ] #task Stabilize API ^dest\n"),
@@ -478,14 +478,14 @@ fn mg1_title_only_source_is_prepared_as_one_plain_child() {
     .expect("merge payload");
     assert_eq!(
         post(&plan, "dest.md"),
-        "- [ ] #task Stabilize API ^dest\n\t- Investigate retries\n"
+        "- [ ] #task Stabilize API ^dest\n\t- [ ] Investigate retries\n"
     );
     assert_eq!(plan.sources[0].disposition, SourceDisposition::Open);
     assert_eq!(plan.sources[0].moved_notes, 0);
 }
 
 #[test]
-fn mg2_nested_drawers_travel_under_the_source_title_without_flattening() {
+fn mg2_nested_drawers_travel_under_the_source_requirement_without_flattening() {
     let snapshot = snapshot(&[
         (
             "src.md",
@@ -502,9 +502,11 @@ fn mg2_nested_drawers_travel_under_the_source_title_without_flattening() {
     )
     .expect("merge payload");
     let destination = post(&plan, "dest.md");
+    assert!(destination.contains(
+        "\t- [ ] Source\n\t\t- REQUIREMENTS\n\t\t\t- Authored note\n"
+    ));
     assert!(destination
-        .contains("\t- Source\n\t\t- REQUIREMENTS\n\t\t\t- Authored note\n"));
-    assert!(destination.contains("\t- REQUIREMENTS\n\t\t- Existing\n"));
+        .contains("\t- **Notes**\n\t\t- REQUIREMENTS\n\t\t\t- Existing\n"));
 }
 
 #[test]
@@ -524,7 +526,7 @@ fn mg3_daily_note_link_stays_on_source_and_copy_has_no_anchors() {
     .expect("merge payload");
     let destination = post(&plan, "dest.md");
     assert!(
-        destination.contains("\t- Source\n\t\t- Note\n"),
+        destination.contains("\t- [ ] Source\n\t\t- Note\n"),
         "{destination}"
     );
     assert!(
@@ -809,14 +811,9 @@ fn mg20_source_groups_keep_typed_order_after_existing_entries() {
     )
     .expect("merge payload");
     let destination = post(&plan, "dest.md");
-    assert!(
-        destination.find("\t- Existing").unwrap()
-            < destination.find("\t- Second").unwrap()
-    );
-    assert!(
-        destination.find("\t- Second").unwrap()
-            < destination.find("\t- First").unwrap()
-    );
+    assert!(destination.contains(
+        "\t- [ ] Second\n\t- [ ] First\n\t- **Notes**\n\t\t- Existing\n"
+    ));
     assert_eq!(
         plan.payloads
             .iter()
@@ -915,7 +912,7 @@ fn same_note_destinations_and_nested_sources_keep_originals_and_receive_copies()
         .expect("same-note merge");
         let postimage = post(&plan, "same.md");
         let target = postimage.find("- [ ] #task Target ^target").unwrap();
-        let group = postimage.find("\t- Source\n").unwrap();
+        let group = postimage.find("\t- [ ] Source\n").unwrap();
         let source = postimage.find("- [ ] #task Source ^source").unwrap();
         let target_was_before_source = contents
             .find("- [ ] #task Target ^target")
@@ -926,7 +923,7 @@ fn same_note_destinations_and_nested_sources_keep_originals_and_receive_copies()
         } else {
             assert!(source < target && target < group, "{postimage}");
         }
-        assert!(postimage.contains("\t\t- Note\n"), "{postimage}");
+    assert!(postimage.contains("\t\t- Note\n"), "{postimage}");
     }
 
     let nested = snapshot(&[(
@@ -944,8 +941,259 @@ fn same_note_destinations_and_nested_sources_keep_originals_and_receive_copies()
     let postimage = post(&plan, "same.md");
     assert_eq!(
         postimage,
-        "- [ ] #task Parent ^parent\n  - [ ] #task Source ^source\n    - Note\n- [ ] #task Target ^target\n  - Source\n    - Note\n"
+        "- [ ] #task Parent ^parent\n  - [ ] #task Source ^source\n    - Note\n- [ ] #task Target ^target\n  - [ ] Source\n    - Note\n"
     );
+}
+
+#[test]
+fn mg22_first_req_scoops_loose_notes_and_leaves_a_tidy_block() {
+    let snapshot = snapshot(&[
+        ("src.md", "- [ ] #task Source ^src\n"),
+        (
+            "dest.md",
+            concat!(
+                "- [ ] #task Target ^target\n",
+                "\t- Existing note\n",
+                "\t- 🛠️ **WORK LOG**\n",
+            ),
+        ),
+    ]);
+    let merged = plan(
+        &snapshot,
+        &request(&["src:src"], MergeContainer::Task(locator("dest:target"))),
+    )
+    .expect("merge writes the first requirement and scoops notes");
+    let postimage = merged.postimages.get(Path::new("dest.md")).unwrap();
+    assert_eq!(
+        postimage,
+        concat!(
+            "- [ ] #task Target ^target\n",
+            "\t- 🪢 **LINKED FROM:** [[src#^src]] (merged into)\n",
+            "\t- [ ] Source\n",
+            "\t- **Notes**\n",
+            "\t\t- Existing note\n",
+            "\t- 🛠️ **WORK LOG**\n",
+        )
+    );
+    let settings = note_tasks::read_settings(Path::new("/no-bob-vault"));
+    let target =
+        crate::native::task_block_layout::find_task(postimage, 0, &settings)
+            .expect("target task remains at line zero");
+    assert!(crate::native::task_block_layout::plan_tidy(
+        postimage,
+        &target,
+        &crate::native::task_block_layout::TidyPolicy {
+            settings: &settings
+        },
+    )
+    .is_none());
+}
+
+#[test]
+fn mg23_task_with_reqs_and_notes_appends_req_without_touching_notes() {
+    let snapshot = snapshot(&[
+        ("src.md", "- [ ] #task New source ^src\n\t- Source note\n"),
+        (
+            "dest.md",
+            concat!(
+                "- [ ] #task Target ^target\n",
+                "\t- [ ] Existing req\n",
+                "\t\t- Existing req note\n",
+                "\t- **Notes**\n",
+                "\t\t- Keep this note\n",
+                "\t- 🛠️ **WORK LOG**\n",
+            ),
+        ),
+    ]);
+    let merged = plan(
+        &snapshot,
+        &request(&["src:src"], MergeContainer::Task(locator("dest:target"))),
+    )
+    .expect("append requirement to req-owning target");
+    assert_eq!(
+        merged.postimages.get(Path::new("dest.md")).unwrap(),
+        concat!(
+            "- [ ] #task Target ^target\n",
+            "\t- 🪢 **LINKED FROM:** [[src#^src]] (merged into)\n",
+            "\t- [ ] Existing req\n",
+            "\t\t- Existing req note\n",
+            "\t- [ ] New source\n",
+            "\t\t- Source note\n",
+            "\t- **Notes**\n",
+            "\t\t- Keep this note\n",
+            "\t- 🛠️ **WORK LOG**\n",
+        )
+    );
+}
+
+#[test]
+fn mg24_prj_task_scoops_loose_notes_into_project_notes_section() {
+    let snapshot = snapshot(&[
+        ("src.md", "- [ ] #task Source ^src\n"),
+        (
+            "project.md",
+            concat!(
+                "---\n",
+                "type: \"[[project]]\"\n",
+                "parent: \"[[work]]\"\n",
+                "---\n\n",
+                "- [ ] #task Project ^prj\n",
+                "\t- Existing project note\n",
+                "\n## Tasks\n",
+            ),
+        ),
+    ]);
+    let merged = plan(
+        &snapshot,
+        &request(&["src:src"], MergeContainer::Task(locator("project:prj"))),
+    )
+    .expect("merge into the project task");
+    let postimage = merged.postimages.get(Path::new("project.md")).unwrap();
+    assert!(postimage.contains("\t- [ ] Source\n"), "{postimage}");
+    assert!(
+        postimage.contains("## Notes\n\n- Existing project note\n"),
+        "{postimage}"
+    );
+    assert!(postimage.contains("## Tasks\n"), "{postimage}");
+}
+
+#[test]
+fn mg25_source_req_chain_depth_is_enforced_after_wrapping() {
+    let source_at_depth = |depth: usize| {
+        let mut source = String::from("- [ ] #task Source ^src\n");
+        for current in 1..=depth {
+            source.push_str(&format!(
+                "{}- [ ] Req {current}\n",
+                "\t".repeat(current)
+            ));
+        }
+        source
+    };
+    let target = ("dest.md", "- [ ] #task Target ^target\n");
+    let within_limit = snapshot(&[("src.md", &source_at_depth(15)), target]);
+    assert!(prepare(
+        &within_limit,
+        &request(&["src:src"], MergeContainer::Task(locator("dest:target"))),
+    )
+    .is_ok());
+
+    let over_limit = snapshot(&[("src.md", &source_at_depth(16)), target]);
+    let error = prepare(
+        &over_limit,
+        &request(&["src:src"], MergeContainer::Task(locator("dest:target"))),
+    )
+    .expect_err("the new req head would push the chain past depth 16");
+    assert_eq!(error.code, "req_depth");
+}
+
+#[test]
+fn mg26_drawer_and_section_destinations_keep_plain_title_bullets() {
+    let drawer_selector = DrawerSelector {
+        text: "Future Work".to_string(),
+        exact: false,
+    };
+    let drawer_snapshot = snapshot(&[
+        ("src.md", "- [ ] #task Source ^src\n"),
+        (
+            "dest.md",
+            "- [ ] #task Target ^target\n\t- **Future Work**\n",
+        ),
+    ]);
+    let drawer = prepare(
+        &drawer_snapshot,
+        &request(
+            &["src:src"],
+            MergeContainer::Drawer(locator("dest:target"), drawer_selector),
+        ),
+    )
+    .expect("merge into drawer");
+    assert!(post(&drawer, "dest.md").contains("\t\t- Source\n"));
+    assert!(!post(&drawer, "dest.md").contains("\t\t- [ ] Source"));
+
+    let section_snapshot = snapshot(&[
+        ("src.md", "- [ ] #task Source ^src\n"),
+        (
+            "area.md",
+            "---\ntype: \"[[area]]\"\nparent: \"[[work]]\"\n---\n\n## Future Work\n",
+        ),
+    ]);
+    let section = prepare(
+        &section_snapshot,
+        &request(
+            &["src:src"],
+            MergeContainer::Section {
+                note: "area".to_string(),
+                selector: DrawerSelector {
+                    text: "Future Work".to_string(),
+                    exact: true,
+                },
+            },
+        ),
+    )
+    .expect("merge into section");
+    let section_text = post(&section, "area.md");
+    assert!(
+        section_text.lines().any(|line| line == "- Source"),
+        "{section_text}"
+    );
+    assert!(
+        !section_text.lines().any(|line| line == "- [ ] Source"),
+        "{section_text}"
+    );
+}
+
+#[test]
+fn merge_origins_mark_only_inserted_req_blocks_after_notes_scoop() {
+    let snapshot = snapshot(&[
+        ("one.md", "- [ ] #task One ^one\n\t- One body\n"),
+        (
+            "two.md",
+            "- [ ] #task Two ^two\n\t- Two body\n\n\t- 🛠️ **WORK LOG**\n\t\t- Entry\n",
+        ),
+        (
+            "dest.md",
+            "- [ ] #task Target ^target\n\t- Existing note\n\t- 🛠️ **WORK LOG**\n",
+        ),
+    ]);
+    for sources in [&["one:one"][..], &["two:two", "one:one"][..]] {
+        let merged = plan(
+            &snapshot,
+            &request(sources, MergeContainer::Task(locator("dest:target"))),
+        )
+        .expect("merge plan");
+        let postimage = merged.postimages.get(Path::new("dest.md")).unwrap();
+        for (id, expected) in [
+            ("one", ["\t- [ ] One", "\t\t- One body"]),
+            ("two", ["\t- [ ] Two", "\t\t- Two body"]),
+        ] {
+            let origins: Vec<_> = merged
+                .merge_line_origins
+                .iter()
+                .filter(|origin| {
+                    origin.path == Path::new("dest.md")
+                        && origin.origin.ends_with(&format!("{id}.md#^{id}"))
+                })
+                .collect();
+            let should_have_origin =
+                sources.iter().any(|source| source.ends_with(id));
+            let expected_count = if should_have_origin {
+                expected.len() + usize::from(id == "two" && sources.len() == 2)
+            } else {
+                0
+            };
+            assert_eq!(origins.len(), expected_count);
+            if should_have_origin {
+                let lines: Vec<_> = origins
+                    .iter()
+                    .map(|origin| postimage.lines().nth(origin.line).unwrap())
+                    .collect();
+                assert_eq!(&lines[..expected.len()], expected);
+                if origins.len() > expected.len() {
+                    assert_eq!(lines.last(), Some(&""));
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -3276,7 +3524,7 @@ fn merge_into_canonical_task_keeps_owned_fields_and_draft() {
         .postimages
         .get(Path::new("2026/20261118.md"))
         .expect("destination postimage");
-    assert!(dest.contains("\t- Source\n"), "{dest}");
+    assert!(dest.contains("\t- [ ] Source\n"), "{dest}");
     for line in daily.lines().take_while(|line| !line.is_empty()) {
         if line.starts_with("summary") || line.starts_with("---") {
             assert!(dest.contains(line), "owned line kept: {line}\n{dest}");
