@@ -5,7 +5,8 @@ aliases:
 ---
 
 A task-local history of rung events, stored as a `🥀 **ROTTEN LOG**` direct child
-with newest-first entries `*YYYY-MM-DD* — <body>`. Every counted keep, Stay, step,
+with newest-first entries `*YYYY-MM-DD HH:MM* — <body>` (entries from before
+stamps keep `*YYYY-MM-DD*`). Every counted keep, Stay, step,
 and drop writes exactly one entry in the same transaction as its stamp, with one
 undo; a blank reason always logs `🤷 no reason given`, and Esc writes nothing. A
 counted keep logs `<reason> · kept N× in <Rung>` (`at` for P-levels; WIP, Next,

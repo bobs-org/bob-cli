@@ -1617,7 +1617,7 @@ change never triggers re-filing is retired for past note days. See
 
 ## Next Keeps Ask For An Optional Rotten Log Reason {#next-keeps-ask-an-optional-rotten-reason}
 
-**Status:** Superseded in part by [Task Decay Is One Ladder](#task-decay-is-one-ladder)
+**Status:** Superseded in part by [Task Decay Is One Ladder](#task-decay-is-one-ladder), [Task Log Entries Are Stamped At Write](#task-log-entries-are-stamped-at-write)
 
 Alt+F and Ctrl+Alt+F on a Next task ask why it stays; a nonblank reason writes a Rotten Log entry, while blank Enter stamps without logging or changing the keep streak.
 
@@ -1674,6 +1674,10 @@ Links [Rotten Keeps Are Logged](#rotten-keeps-are-logged),
 Superseded in part: blank writes nothing, Next uncounted, and early prompts —
 every counted keep logs (🤷 when blank), Next keeps count toward the streak,
 and early keeps stamp quietly — see [Task Decay Is One Ladder](#task-decay-is-one-ladder).
+
+Superseded in part: the `*YYYY-MM-DD*` entry stamp was retired — new entries
+lead with a `YYYY-MM-DD HH:MM` write stamp — see
+[Task Log Entries Are Stamped At Write](#task-log-entries-are-stamped-at-write).
 
 ## Note Ready Cap Counts The Lane {#note-ready-cap-counts-the-lane}
 
@@ -3199,7 +3203,7 @@ Superseded in part: the walk order PRE → NEW → PROJECTS → PENDING → NEXT
 
 ## Rotten Keeps Are Logged {#rotten-keeps-are-logged}
 
-**Status:** Superseded in part by [Next Keeps Ask For An Optional Rotten Log Reason](#next-keeps-ask-an-optional-rotten-reason), [Task Decay Is One Ladder](#task-decay-is-one-ladder)
+**Status:** Superseded in part by [Next Keeps Ask For An Optional Rotten Log Reason](#next-keeps-ask-an-optional-rotten-reason), [Task Decay Is One Ladder](#task-decay-is-one-ladder), [Task Log Entries Are Stamped At Write](#task-log-entries-are-stamped-at-write)
 
 Every counted keep — Alt+F/Ctrl+Alt+F on an exact due Ready ROTTEN or scheduled TICKLER row, or the decay card's Keep — asks an optional reason and writes one dated 🥀 ROTTEN LOG entry with the stamp; the entry count is display-only history, never a field or a decay input.
 
@@ -3265,6 +3269,10 @@ Superseded in part: Next keeps now ask for an optional reason and may write a
 Superseded in part: the Pending/Next exclusions and Pending summaries in the
 Work Log — WIP keeps now log to the Rotten Log and freshness gestures never
 write the Work Log — see [Task Decay Is One Ladder](#task-decay-is-one-ladder).
+
+Superseded in part: the `*YYYY-MM-DD*` entry stamp was retired — new entries
+lead with a `YYYY-MM-DD HH:MM` write stamp — see
+[Task Log Entries Are Stamped At Write](#task-log-entries-are-stamped-at-write).
 
 ## Rotten Keeps Decay Through The Priority Ladder {#rotten-keeps-use-priority-decay}
 
@@ -3893,6 +3901,55 @@ is now project-wide — see [Projects Block Their Tasks From The ^prj Line](#pro
 Superseded in part: "only release lowers Next or Pending" and the rejection
 of age-based Next decay — consent-based ladder steps are not age-based — see
 [Task Decay Is One Ladder](#task-decay-is-one-ladder).
+
+## Task Log Entries Are Stamped At Write {#task-log-entries-are-stamped-at-write}
+
+**Status:** Accepted
+
+Every new Work, Schedule, Rotten, Cancel, and Reopen Log entry leads with a YYYY-MM-DD HH:MM stamp of the minute it was written; one gesture shares one stamp across all of its logs, and legacy date-only entries stay valid.
+
+**Applies to.** bob-cli, bob-plugins, Bob Mac Capture, and the vault.
+
+**Claim.** Every Work, Schedule, Rotten, Cancel, and Reopen Log entry leads
+with a `YYYY-MM-DD HH:MM` stamp of its write instant. A Schedule Log entry's
+italic lead is `STAMP · TRANSITION`, where TRANSITION is the legacy text
+(`FROM → TO`, or `TO` when there was no previous value); with no schedule
+value the lead is just the stamp. A Reopen Log entry's stamp is the minute
+`bob gmail sync` writes the entry, while the card alias keeps showing the
+message's arrival minute. One gesture uses one stamp across all of its logs
+(a decay Step writes Rotten + Schedule, a decay Drop writes Rotten + Cancel,
+Ctrl+Shift+P writes Schedule + Work, one `bob capture` or `bob task reroll`
+run, one gmail or gcal sync run). Field dates (`[cancelled::]`,
+`[scheduled::]`, `[fresh::]`, Schedule transition dates, keep and decay
+counts) stay dates from their current sources; only the log stamp is new.
+Writers are strict (they emit only the stamped and legacy forms and reject a
+date-only stamp argument); readers are tolerant (they accept exactly the
+stamped and legacy forms and reject one-digit hours, seconds, `T`, and
+offsets). Legacy date-only entries are never backfilled, rewritten, or
+flagged.
+
+**Why.** Bryan's request in this epic's prompt that every task log's
+sub-bullets use a datetime, as the Work Log already does, and the Work Log
+precedent (`plan:202611/work_log_timestamps.md`).
+
+Evidence: `plan:202611/task_log_datetime_stamps.md`; epic `bob-cli-rv`.
+
+Rejected alternatives:
+
+- **Keeping the other logs day-only** (that plan's semantic 8).
+- **Seconds or offsets in the stamp.** Truncated minutes only.
+- **Backfilling legacy entries.** History stays as written.
+- **The unchosen Schedule layout** (the stamp alone as the lead with the
+  transition moved into the body).
+
+**Cost.** Wider rows, and a mixed history of stamped and date-only entries.
+
+**Reopens when.** Minute precision proves noise in recall or reviews.
+
+Links [Rotten Keeps Are Logged](#rotten-keeps-are-logged),
+[Next Keeps Ask For An Optional Rotten Log Reason](#next-keeps-ask-an-optional-rotten-reason),
+[Task Decay Is One Ladder](#task-decay-is-one-ladder), [Rotten Log](../reference/glossary.md#rotten-log),
+[Schedule Log](../reference/glossary.md#schedule-log), [Work Log](../reference/glossary.md#work-log).
 
 ## A Task Move Never Advances The Walk {#task-move-never-advances-the-walk}
 

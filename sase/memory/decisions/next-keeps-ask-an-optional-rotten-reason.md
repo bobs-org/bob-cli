@@ -10,6 +10,7 @@ metadata:
   decided: 2026-11-01
   superseded_by:
     - decisions/task-decay-is-one-ladder
+    - decisions/task-log-entries-are-stamped-at-write
 ---
 
 # Next Keeps Ask For An Optional Rotten Log Reason
@@ -65,3 +66,7 @@ Links [[decisions/rotten-keeps-are-logged]],
 Superseded in part: blank writes nothing, Next uncounted, and early prompts —
 every counted keep logs (🤷 when blank), Next keeps count toward the streak,
 and early keeps stamp quietly — see [[decisions/task-decay-is-one-ladder]].
+
+Superseded in part: the `*YYYY-MM-DD*` entry stamp was retired — new entries
+lead with a `YYYY-MM-DD HH:MM` write stamp — see
+[[decisions/task-log-entries-are-stamped-at-write]].

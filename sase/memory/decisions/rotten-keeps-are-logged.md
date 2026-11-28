@@ -13,6 +13,7 @@ metadata:
   superseded_by:
     - decisions/next-keeps-ask-an-optional-rotten-reason
     - decisions/task-decay-is-one-ladder
+    - decisions/task-log-entries-are-stamped-at-write
   decided: 2026-10-23
 ---
 
@@ -78,3 +79,7 @@ Superseded in part: Next keeps now ask for an optional reason and may write a
 Superseded in part: the Pending/Next exclusions and Pending summaries in the
 Work Log — WIP keeps now log to the Rotten Log and freshness gestures never
 write the Work Log — see [[decisions/task-decay-is-one-ladder]].
+
+Superseded in part: the `*YYYY-MM-DD*` entry stamp was retired — new entries
+lead with a `YYYY-MM-DD HH:MM` write stamp — see
+[[decisions/task-log-entries-are-stamped-at-write]].

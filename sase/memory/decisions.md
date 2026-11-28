@@ -210,9 +210,9 @@ place.
     release returns a task to Ready; Blocked stays derived.
 41. **Next Keeps Ask For An Optional Rotten Log Reason**
     (`next-keeps-ask-an-optional-rotten-reason`) - _[partly superseded by
-    `task-decay-is-one-ladder`]_ Alt+F and Ctrl+Alt+F on a Next task ask why it stays; a
-    nonblank reason writes a Rotten Log entry, while blank Enter stamps without logging
-    or changing the keep streak.
+    `task-decay-is-one-ladder`, `task-log-entries-are-stamped-at-write`]_ Alt+F and
+    Ctrl+Alt+F on a Next task ask why it stays; a nonblank reason writes a Rotten Log
+    entry, while blank Enter stamps without logging or changing the keep streak.
 42. **Note Ready Cap Counts The Lane** (`note-ready-cap-counts-the-lane`)
     - The per-note soft cap (plan.max_ready_per_note, default 5; ready_cap: N|off)
       counts each area/project note's whole Ready lane by residence, whatever its
@@ -323,10 +323,11 @@ place.
       outside the lanes counts the budget; stamps stay and the seed never re-runs.
 67. **Rotten Keeps Are Logged** (`rotten-keeps-are-logged`)
     - _[partly superseded by `next-keeps-ask-an-optional-rotten-reason`,
-      `task-decay-is-one-ladder`]_ Every counted keep — Alt+F/Ctrl+Alt+F on an exact due
-      Ready ROTTEN or scheduled TICKLER row, or the decay card's Keep — asks an optional
-      reason and writes one dated 🥀 ROTTEN LOG entry with the stamp; the entry count is
-      display-only history, never a field or a decay input.
+      `task-decay-is-one-ladder`, `task-log-entries-are-stamped-at-write`]_ Every
+      counted keep — Alt+F/Ctrl+Alt+F on an exact due Ready ROTTEN or scheduled TICKLER
+      row, or the decay card's Keep — asks an optional reason and writes one dated 🥀
+      ROTTEN LOG entry with the stamp; the entry count is display-only history, never a
+      field or a decay input.
 68. **Rotten Keeps Decay Through The Priority Ladder**
     (`rotten-keeps-use-priority-decay`) - _[partly superseded by
     `decay-decisions-are-available-immediately`, `unblocked-tasks-resurface-as-ticklers`
@@ -362,45 +363,49 @@ place.
     `decisions:capture-link-drops-blocking-deps`]_ A task's prerequisites live as plain
     task dependency links on one managed Depends-On first-child line; that line is the
     source of truth and the [dependsOn::] / [id::] fields are derived from it.
-75. **Task Requirements Are Met With Their Task** (`task-reqs-are-met-with-their-task`)
+75. **Task Log Entries Are Stamped At Write** (`task-log-entries-are-stamped-at-write`)
+    - Every new Work, Schedule, Rotten, Cancel, and Reopen Log entry leads with a
+      YYYY-MM-DD HH:MM stamp of the minute it was written; one gesture shares one stamp
+      across all of its logs, and legacy date-only entries stay valid.
+76. **Task Requirements Are Met With Their Task** (`task-reqs-are-met-with-their-task`)
     - A req is a non-#task checkbox child of a task or of another req; it is met or moot
       with its owner and never written as completed; only drop and carry write to it.
-76. **The Mac `w` Mark Counts Lane Excess** (`w-count-reads-lane-excess`)
+77. **The Mac `w` Mark Counts Lane Excess** (`w-count-reads-lane-excess`)
     - The Mac `w` mark shows Bob's summed WIP/NEXT/READY lane excess.
-77. **Theme Hue Is Config Then Pin Then Exempt Then Unconfigured Then Area Then Hash**
+78. **Theme Hue Is Config Then Pin Then Exempt Then Unconfigured Then Area Then Hash**
     (`theme-hue-is-config-pin-exempt-area-hash`) - A theme's hue is configured themes
     color, then journal pin, then plan.exempt mute, then the unconfigured mute, then
     top-level area stem, then name hash; clients render the hue Bob reports.
-78. **Theme Hue Is Pin Then Exempt Then Area Then Hash**
+79. **Theme Hue Is Pin Then Exempt Then Area Then Hash**
     (`theme-hue-is-pin-exempt-area-hash`) - _[superseded by
     `decisions:theme-hue-is-config-pin-exempt-area-hash`]_ A theme's hue is journal pin,
     then plan.exempt mute, then top-level area stem, then name hash; clients render the
     hue Bob reports.
-79. **Theme Preferences Live In A Per-Host Journal**
+80. **Theme Preferences Live In A Per-Host Journal**
     (`theme-prefs-live-in-per-host-journal`) - Hide, unhide, color, and rename events
     live in vault-synced `.bob/themes/<host>.jsonl`; fold is last-writer-wins and bob is
     the only writer.
-80. **Today Is Read From The Ledger, Never Written To Tasks**
+81. **Today Is Read From The Ledger, Never Written To Tasks**
     (`today-is-read-from-the-ledger`) - _[partly superseded by
     `ready-is-freshness-gated`]_ Today is the open tasks with a dedicated Task Link
     under today's open Pomodoros, computed at read time by bob plan and
     bob-ledger-tools; never a tag, task-line field, or file-path filter; #now is
     retired.
-81. **Tree Notes Walk Sibling Rings And Tour Their Parents**
+82. **Tree Notes Walk Sibling Rings And Tour Their Parents**
     (`tree-notes-walk-sibling-rings`) - Area, project, notebook, and prose notes walk
     derived same-type sibling rings that wrap, with project lanes and occupied parents
     toured in outline order; nothing is written, authored nav lines win, and the rail is
     the card's floor.
-82. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
+83. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
     - Every would-be successor link from a managed Done gesture is offered for explicit
       selection; recovery remains automatic.
-83. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
+84. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
     - _[partly superseded by `decisions:unblocked-tasks-are-offered`,
       `decisions:gmail-reply-wait-is-a-tagged-hold`]_ Every automatic Blocked-to-Ready
       recovery records [unblocked:: today] unless a WRITE skip applies, so the task is
       TICKLER in the next morning review; a keep on that row leaves the streak
       unchanged.
-84. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
+85. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
     - _[superseded by `decisions:off-clock-pomodoros-count-apart`]_ A timed ledger row
       without [t::] is an untracked session; writers decide trackedness when they write
       a span and readers only look at the row.
