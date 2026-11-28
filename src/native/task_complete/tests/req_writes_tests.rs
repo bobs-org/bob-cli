@@ -108,6 +108,7 @@ fn writes_depth_one_carry_moves_branch_and_reports_receipt() {
         &selection,
         "2026-11-22",
         date(),
+        "2026-11-22 14:32",
         &split_settings(),
         &task_settings(),
     )
@@ -160,6 +161,7 @@ fn writes_nested_leaf_carry_maps_no_descendant_moves() {
         &selection,
         "2026-11-22",
         date(),
+        "2026-11-22 14:32",
         &split_settings(),
         &task_settings(),
     )
@@ -194,6 +196,7 @@ fn writes_branch_carry_covers_descendants_without_met_double_count() {
         &selection,
         "2026-11-22",
         date(),
+        "2026-11-22 14:32",
         &split_settings(),
         &task_settings(),
     )
@@ -233,6 +236,7 @@ fn writes_disjoint_mixed_carry_and_drop_are_atomic() {
         &selection,
         "2026-11-22",
         date(),
+        "2026-11-22 14:32",
         &split_settings(),
         &task_settings(),
     )
@@ -281,6 +285,7 @@ fn writes_drop_with_optional_cancel_log() {
         &selection,
         "2026-11-22",
         date(),
+        "2026-11-22 14:32",
         &split_settings(),
         &task_settings(),
     )
@@ -307,6 +312,7 @@ fn writes_drop_with_optional_cancel_log() {
         &selection,
         "2026-11-22",
         date(),
+        "2026-11-22 14:32",
         &split_settings(),
         &task_settings(),
     )
@@ -316,7 +322,7 @@ fn writes_drop_with_optional_cancel_log() {
         .get(&PathBuf::from("Tasks.md"))
         .expect("postimage");
     assert!(post.contains("❌ **CANCEL LOG**"));
-    assert!(post.contains("*2026-11-22* — duplicate effort"));
+    assert!(post.contains("*2026-11-22 14:32* — duplicate effort"));
     assert_eq!(
         plan.outcomes[0].receipt,
         "⊘ Dropped “Handles empty input” · “duplicate effort”"
@@ -334,6 +340,7 @@ fn writes_met_only_changes_no_bytes() {
         &selection,
         "2026-11-22",
         date(),
+        "2026-11-22 14:32",
         &split_settings(),
         &task_settings(),
     )
@@ -395,6 +402,7 @@ fn writes_notes_with_child_reqs_file_notes_into_new_task() {
         &selection,
         "2026-11-22",
         date(),
+        "2026-11-22 14:32",
         &split_settings(),
         &settings,
     )
@@ -448,6 +456,7 @@ fn writes_anchor_reuse_keeps_existing_block_id() {
         &selection,
         "2026-11-22",
         date(),
+        "2026-11-22 14:32",
         &split_settings(),
         &settings,
     )
@@ -493,6 +502,7 @@ fn writes_stale_replay_after_edit_refuses_without_partial_bytes() {
         &selection,
         "2026-11-22",
         date(),
+        "2026-11-22 14:32",
         &split_settings(),
         &task_settings(),
     )
@@ -526,6 +536,7 @@ fn writes_missing_destination_file_refuses_as_stale() {
         &selection,
         "2026-11-22",
         date(),
+        "2026-11-22 14:32",
         &split_settings(),
         &task_settings(),
     )
@@ -553,6 +564,7 @@ fn writes_carry_pulled_marks_pulled_receipt() {
         &selection,
         "2026-11-22",
         date(),
+        "2026-11-22 14:32",
         &split_settings(),
         &task_settings(),
     )
@@ -657,6 +669,9 @@ fn writes_vectors_match_pinned_bytes() {
             })
             .collect::<Vec<_>>();
         let today = pinned["input"]["today"].as_str().unwrap_or("2026-11-22");
+        let stamp = pinned["input"]["stamp"]
+            .as_str()
+            .unwrap_or("2026-11-22 14:32");
         let selection = resolve(&owners, requests);
         let plan = plan_req_writes(
             &snapshot,
@@ -664,6 +679,7 @@ fn writes_vectors_match_pinned_bytes() {
             &selection,
             today,
             date(),
+            stamp,
             &split_settings(),
             &task_settings(),
         )
@@ -793,6 +809,7 @@ fn writes_run_on_the_post_close_snapshot_under_a_done_owner() {
         &selection,
         "2026-11-22",
         date(),
+        "2026-11-22 14:32",
         &split_settings(),
         &task_settings(),
     )
@@ -803,6 +820,7 @@ fn writes_run_on_the_post_close_snapshot_under_a_done_owner() {
         &selection,
         "2026-11-22",
         date(),
+        "2026-11-22 14:32",
         &split_settings(),
         &task_settings(),
     )
@@ -862,6 +880,7 @@ fn writes_never_take_a_same_path_req_of_another_owner_in_the_note() {
         &selection,
         "2026-11-22",
         date(),
+        "2026-11-22 14:32",
         &split_settings(),
         &settings,
     )

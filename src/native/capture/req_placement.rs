@@ -396,6 +396,7 @@ mod tests {
             selection,
             "2026-11-22",
             date(),
+            "2026-11-22 14:32",
         )
         .expect("write pass");
         let index = NoteIndex::from_paths(

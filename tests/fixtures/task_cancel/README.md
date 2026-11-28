@@ -30,8 +30,8 @@ commit above (or a later commit whose Task Card Cancel planners are
 still the authority):
 
 1. Require `scripts/navigation-hotkeys-harness.cjs`.
-2. For each `cancel` case, run `planTaskCancelBatch` with `reason: ""`
-   and the case's `fallbackReason`.
+2. For each `cancel` case, run `planTaskCancelBatch` with `reason: ""`,
+   the case's `date`, `stamp`, and `fallbackReason`.
 3. For each `prune` case, build a note index from `notePaths` and run
    `planDeferredPomodoroLinkCleanup`.
 4. Replace the `expected` objects with the planner output.
@@ -44,7 +44,7 @@ still the authority):
 
 | Section | Pins |
 | --- | --- |
-| `cancel` | source-note preimage, line, date, `fallbackReason` → postimage, counts, recurring refusal |
+| `cancel` | source-note preimage, line, date, stamp, `fallbackReason` → postimage, counts, recurring refusal |
 | `prune` | daily preimage, block ids, note index → postimage and removed counts |
 | `rule` | configured labels, label, previous label, action, direction, source state, new-task, modifiers, trigger → `verdict` and `cancels` |
 | `key` | `relation_label_key` matching against configured cancel labels |

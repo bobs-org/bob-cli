@@ -36,6 +36,7 @@ struct CancelVector {
     content: String,
     line: usize,
     date: String,
+    stamp: String,
     #[serde(default)]
     reason: String,
     #[serde(default)]
@@ -165,6 +166,10 @@ fn date(text: &str) -> NaiveDate {
     NaiveDate::parse_from_str(text, "%Y-%m-%d").expect("fixture date")
 }
 
+fn minute_stamp(text: &str) -> String {
+    format!("{text} 14:32")
+}
+
 fn block_id(line: &str) -> Option<String> {
     let trimmed = line.trim_end();
     let start = trimmed.rfind('^')?;
@@ -203,6 +208,7 @@ fn cancel_vectors_drive_the_real_source_writer_and_plan() {
             source_is_new: false,
             ordered_reasons: reasons,
             today: date(&vector.date),
+            stamp: vector.stamp.clone(),
             note_index: &index,
             tasks_settings: &settings,
             note_settings: &settings,
@@ -481,6 +487,9 @@ fn new_york_midnight_date_is_supplied_to_the_pure_engine() {
             source_is_new: false,
             ordered_reasons: Vec::new(),
             today,
+            stamp: crate::native::task_log_stamp::task_log_stamp(
+                crate::native::env::current_datetime(),
+            ),
             note_index: &index,
             tasks_settings: &settings,
             note_settings: &settings,
@@ -501,7 +510,13 @@ fn new_york_midnight_date_is_supplied_to_the_pure_engine() {
 #[test]
 fn source_cancel_preserves_authored_theme_field_bytes() {
     let source = "- [ ] #task Sell stocks (theme::  WRITE) ^sell-stocks\n";
-    let edit = line::edit_source(source, 0, date("2026-10-22"), &[]);
+    let edit = line::edit_source(
+        source,
+        0,
+        date("2026-10-22"),
+        "2026-10-22 14:32",
+        &[],
+    );
     assert_eq!(
         edit.content,
         "- [-] #task Sell stocks (theme::  WRITE) [cancelled:: 2026-10-22] ^sell-stocks\n"
@@ -513,7 +528,13 @@ fn source_cancel_preserves_authored_theme_field_bytes() {
 #[test]
 fn source_cancel_preserves_canonical_type_field_bytes() {
     let source = "- [ ] #task Sell stocks [type:: WRITE] ^sell-stocks\n";
-    let edit = line::edit_source(source, 0, date("2026-10-22"), &[]);
+    let edit = line::edit_source(
+        source,
+        0,
+        date("2026-10-22"),
+        "2026-10-22 14:32",
+        &[],
+    );
     assert_eq!(
         edit.content,
         "- [-] #task Sell stocks [type:: WRITE] [cancelled:: 2026-10-22] ^sell-stocks\n"
@@ -524,7 +545,13 @@ fn source_cancel_preserves_canonical_type_field_bytes() {
 #[test]
 fn source_cancel_preserves_authored_root_field_bytes() {
     let source = "- [ ] #task Sell stocks (root::  sase) ^sell-stocks\n";
-    let edit = line::edit_source(source, 0, date("2026-10-22"), &[]);
+    let edit = line::edit_source(
+        source,
+        0,
+        date("2026-10-22"),
+        "2026-10-22 14:32",
+        &[],
+    );
     assert_eq!(
         edit.content,
         "- [-] #task Sell stocks (root::  sase) [cancelled:: 2026-10-22] ^sell-stocks\n"
@@ -540,11 +567,12 @@ fn create_log_uses_tab_when_the_task_has_no_children() {
         source,
         0,
         date("2026-10-22"),
+        "2026-10-22 14:32",
         &["Declined in Google Calendar".into()],
     );
     assert_eq!(
         edit.content,
-        "- [-] #task T [cancelled:: 2026-10-22] ^t\n\t- ❌ **CANCEL LOG**\n\t\t- *2026-10-22* — Declined in Google Calendar\n"
+        "- [-] #task T [cancelled:: 2026-10-22] ^t\n\t- ❌ **CANCEL LOG**\n\t\t- *2026-10-22 14:32* — Declined in Google Calendar\n"
     );
     assert_eq!(edit.log, CancelLogOutcome::Prepended);
 }
@@ -556,11 +584,12 @@ fn create_log_reuses_tab_child_indent_and_lands_first() {
         source,
         0,
         date("2026-10-22"),
+        "2026-10-22 14:32",
         &["Declined in Google Calendar".into()],
     );
     assert_eq!(
         edit.content,
-        "- [-] #task T [cancelled:: 2026-10-22] ^t\n\t- ❌ **CANCEL LOG**\n\t\t- *2026-10-22* — Declined in Google Calendar\n\t- And retainers!\n"
+        "- [-] #task T [cancelled:: 2026-10-22] ^t\n\t- ❌ **CANCEL LOG**\n\t\t- *2026-10-22 14:32* — Declined in Google Calendar\n\t- And retainers!\n"
     );
     assert_eq!(edit.log, CancelLogOutcome::Prepended);
 }
@@ -572,11 +601,12 @@ fn source_cancel_log_preserves_crlf_and_final_newline_state() {
         source,
         0,
         date("2026-10-22"),
+        "2026-10-22 14:32",
         &["🪢 duplicate of [[target#^t]]".into()],
     );
     assert_eq!(
         edit.content,
-        "- [-] #task T [cancelled:: 2026-10-22] ^t\r\n  - ❌ **CANCEL LOG**\r\n    - *2026-10-22* — 🪢 duplicate of [[target#^t]]\r\n    - *2026-10-01* — older"
+        "- [-] #task T [cancelled:: 2026-10-22] ^t\r\n  - ❌ **CANCEL LOG**\r\n    - *2026-10-22 14:32* — 🪢 duplicate of [[target#^t]]\r\n    - *2026-10-01* — older"
     );
     assert_eq!(edit.log, CancelLogOutcome::Prepended);
 }
@@ -605,6 +635,7 @@ fn cancelled_dependency_recovers_with_existing_rules_without_offers() {
         source_is_new: false,
         ordered_reasons: Vec::new(),
         today: date("2026-10-22"),
+        stamp: minute_stamp("2026-10-22"),
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -682,6 +713,7 @@ fn other_open_prerequisite_and_future_schedule_keep_dependents_blocked() {
         source_is_new: false,
         ordered_reasons: Vec::new(),
         today: date("2026-10-22"),
+        stamp: minute_stamp("2026-10-22"),
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -726,6 +758,7 @@ fn another_project_dependency_keeps_a_resident_blocked() {
         source_is_new: false,
         ordered_reasons: Vec::new(),
         today: date("2026-10-22"),
+        stamp: minute_stamp("2026-10-22"),
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -779,6 +812,7 @@ fn inherited_project_blocking_keeps_a_dependent_blocked() {
         source_is_new: false,
         ordered_reasons: Vec::new(),
         today: date("2026-10-22"),
+        stamp: minute_stamp("2026-10-22"),
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -825,6 +859,7 @@ fn cancelling_a_project_does_not_reconcile_its_descendant_tree() {
         source_is_new: false,
         ordered_reasons: Vec::new(),
         today: date("2026-10-22"),
+        stamp: minute_stamp("2026-10-22"),
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -870,6 +905,7 @@ fn cancelled_project_without_id_recovers_only_eligible_residents() {
         source_is_new: false,
         ordered_reasons: Vec::new(),
         today: date("2026-10-22"),
+        stamp: minute_stamp("2026-10-22"),
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -913,6 +949,7 @@ fn failed_daily_read_propagates_without_a_partial_plan() {
         source_is_new: false,
         ordered_reasons: Vec::new(),
         today: date("2026-10-22"),
+        stamp: minute_stamp("2026-10-22"),
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -945,6 +982,7 @@ fn source_and_daily_overlap_produce_one_coherent_postimage() {
         source_is_new: false,
         ordered_reasons: Vec::new(),
         today: date("2026-10-22"),
+        stamp: minute_stamp("2026-10-22"),
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -975,6 +1013,7 @@ fn a_second_cancel_attempt_is_closed_and_does_not_duplicate_the_log() {
         source_is_new: false,
         ordered_reasons: vec!["🪢 duplicate of [[target#^target]]".into()],
         today: date("2026-10-22"),
+        stamp: minute_stamp("2026-10-22"),
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -994,6 +1033,7 @@ fn a_second_cancel_attempt_is_closed_and_does_not_duplicate_the_log() {
         source_is_new: false,
         ordered_reasons: vec!["🪢 duplicate of [[target#^target]]".into()],
         today: date("2026-10-22"),
+        stamp: minute_stamp("2026-10-22"),
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,

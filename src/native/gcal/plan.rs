@@ -2043,9 +2043,14 @@ fn cancel_lifecycle_task(
         }
         return;
     }
-    let Some(cancelled) =
-        cancel_task_row(&working.as_string(), line_index, input.today, reason)
-    else {
+    let stamp = crate::native::task_log_stamp::task_log_stamp(input.now);
+    let Some(cancelled) = cancel_task_row(
+        &working.as_string(),
+        line_index,
+        input.today,
+        &stamp,
+        reason,
+    ) else {
         return;
     };
     working.replace(&cancelled);

@@ -1102,7 +1102,8 @@ render of its event:
   `gog calendar event`. A 404/410, a `status: cancelled`, a start on
   another day, or a declined RSVP cancels an untouched task (checkbox to
   `[-]`, `[cancelled:: today]`, a created `❌ **CANCEL LOG**` first
-  child, MEET link dropped) or removes an untouched context row. A worked
+  child with a `*YYYY-MM-DD HH:MM*` write-minute entry, MEET link dropped)
+  or removes an untouched context row. A worked
   task is left alone and reported once. A failed lookup makes the snapshot
   incomplete: nothing is written. Cancel reasons read `Declined in Google
   Calendar`, `Deleted in Google Calendar`, or `Moved to Fri 2026-10-31 in

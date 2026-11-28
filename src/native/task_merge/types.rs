@@ -79,6 +79,8 @@ impl Default for MergeRelationPolicy {
 #[derive(Debug, Clone)]
 pub(crate) struct MergeContext<'a> {
     pub(crate) today: NaiveDate,
+    /// Minute stamp for Cancel Log entries written by this merge.
+    pub(crate) stamp: String,
     pub(crate) daily_path: PathBuf,
     pub(crate) daily_read: DailyNoteReadState,
     pub(crate) task_settings: &'a NoteTaskSettings,

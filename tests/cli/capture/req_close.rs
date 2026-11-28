@@ -282,7 +282,10 @@ fn drop_rewrites_req_and_optional_cancel_log() {
     let sase = read_sase(&vault);
     assert!(sase.contains("[-] Handles empty input"), "{sase}");
     assert!(sase.contains("❌ **CANCEL LOG**"), "{sase}");
-    assert!(sase.contains("*2026-10-05* — duplicate effort"), "{sase}");
+    assert!(
+        sase.contains("*2026-10-05 09:30* — duplicate effort"),
+        "{sase}"
+    );
     assert!(sase.contains("- [ ] Handles unicode"), "{sase}");
 }
 

@@ -27,7 +27,7 @@
           "\t\t\t- Fixture: windows.csv",
           "\t- [-] Handles empty input",
           "\t\t- ❌ **CANCEL LOG**",
-          "\t\t\t- *2026-11-21* — not needed in v1",
+          "\t\t\t- *2026-11-21 14:32* — not needed in v1",
           "\t- **Notes**",
           "\t\t- first entry"
         ],
@@ -55,7 +55,7 @@
           "- [ ] #task Ship the exporter ^export",
           "\t- [-] Handles supported inputs",
           "\t\t- ❌ **CANCEL LOG**",
-          "\t\t\t- *2026-11-21* — v1 is gone",
+          "\t\t\t- *2026-11-21 14:32* — v1 is gone",
           "\t\t- [ ] Handles Windows files",
           "\t\t\t- Fixture: windows.csv",
           "\t- [ ] Handles empty input",
@@ -113,7 +113,7 @@
           "- [ ] #task A ^a",
           "\t- [-] a req",
           "\t\t- ❌ **CANCEL LOG**",
-          "\t\t\t- *2026-11-21* — second reason",
+          "\t\t\t- *2026-11-21 14:32* — second reason",
           "\t\t\t- *2026-11-01* — first reason",
           "\t\t- a note on the req"
         ],
@@ -138,7 +138,7 @@
           "- [ ] #task A ^a",
           "\t- [-] a req",
           "\t\t- ❌ **CANCEL LOG**",
-          "\t\t\t- *2026-11-21* — 🤷 no reason given",
+          "\t\t\t- *2026-11-21 14:32* — 🤷 no reason given",
           "\t\t\t- *2026-11-01* — first reason"
         ],
         "log": "prepended"
@@ -161,7 +161,7 @@
           "- [ ] #task A ^a",
           "\t- [-] a req",
           "\t\t- ❌ **CANCEL LOG**",
-          "\t\t\t- *2026-11-21* — out of scope",
+          "\t\t\t- *2026-11-21 14:32* — out of scope",
           "\t\t- a note on the req"
         ],
         "log": "created"
@@ -184,7 +184,7 @@
           "- [ ] #task A ^a",
           "  - [-] a req",
           "    - ❌ **CANCEL LOG**",
-          "      - *2026-11-21* — out of scope",
+          "      - *2026-11-21 14:32* — out of scope",
           "    - a note on the req"
         ],
         "log": "created"
@@ -212,7 +212,7 @@
           "\t- [ ] Handles supported inputs",
           "\t\t- [-] Handles Windows files",
           "\t\t\t- ❌ **CANCEL LOG**",
-          "\t\t\t\t- *2026-11-21* — windows only later",
+          "\t\t\t\t- *2026-11-21 14:32* — windows only later",
           "\t\t\t- Fixture: windows.csv",
           "\t- [ ] Handles empty input",
           "\t- **Notes**",
@@ -237,7 +237,7 @@
           "- [x] #task A [completion:: 2026-11-21] ^a",
           "\t- [-] a req",
           "\t\t- ❌ **CANCEL LOG**",
-          "\t\t\t- *2026-11-21* — not needed"
+          "\t\t\t- *2026-11-21 14:32* — not needed"
         ],
         "log": "created"
       }
@@ -277,7 +277,7 @@
           "- [ ] #task A ^a",
           "\t- [-] a req ^req-anchor",
           "\t\t- ❌ **CANCEL LOG**",
-          "\t\t\t- *2026-11-21* — superseded"
+          "\t\t\t- *2026-11-21 14:32* — superseded"
         ],
         "log": "created"
       }
@@ -299,7 +299,7 @@
           "- [ ] #task A ^a",
           "\t- [-] a req",
           "\t\t- ❌ **CANCEL LOG**",
-          "\t\t\t- *2026-11-21* — not needed"
+          "\t\t\t- *2026-11-21 14:32* — not needed"
         ],
         "log": "created"
       }
@@ -1282,5 +1282,6 @@
         "scooped": 1
       }
     }
-  ]
+  ],
+  "stamp": "2026-11-21 14:32"
 }

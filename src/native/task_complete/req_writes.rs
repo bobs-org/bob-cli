@@ -157,6 +157,7 @@ pub(crate) fn plan_req_writes(
     selection: &ReqVerdictSelection,
     today: &str,
     date: NaiveDate,
+    stamp: &str,
     split_settings: &SplitSettings,
     task_settings: &NoteTaskSettings,
 ) -> Result<ReqWritePlan, ReqWriteError> {
@@ -308,6 +309,7 @@ pub(crate) fn plan_req_writes(
                 preimage: &preimage,
             },
             date,
+            stamp,
             &reason,
             task_settings,
         )

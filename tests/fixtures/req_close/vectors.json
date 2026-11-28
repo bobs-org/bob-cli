@@ -1759,7 +1759,10 @@
         "ancestor_path": "1",
         "descendant_path": "1.1.1",
         "after_drop": {
-          "visible_paths": ["1", "2"]
+          "visible_paths": [
+            "1",
+            "2"
+          ]
         }
       }
     },
@@ -1794,6 +1797,7 @@
       "input": {
         "base_case": "RV1",
         "date": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "reason": null,
@@ -1836,6 +1840,7 @@
       "input": {
         "base_case": "RV1",
         "date": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "reason": null,
@@ -1885,6 +1890,7 @@
       "input": {
         "base_case": "RV1",
         "date": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "reason": null,
@@ -1926,7 +1932,7 @@
           }
         ],
         "postimages": {
-          "Tasks.md": "- [ ] #task Ship the exporter ^export\n\t- [ ] Handles supported inputs\n\t\t- [ ] Handles Windows files\n\t\t\t- [>] [[#^preserves-crlf|Preserves CRLF]]\n\t\t- [-] Handles empty input\n\t\t\t- ❌ **CANCEL LOG**\n\t\t\t\t- *2026-11-22* — out of scope\n- [ ] #task Preserves CRLF [created:: 2026-11-22] ^preserves-crlf\n\t- 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n"
+          "Tasks.md": "- [ ] #task Ship the exporter ^export\n\t- [ ] Handles supported inputs\n\t\t- [ ] Handles Windows files\n\t\t\t- [>] [[#^preserves-crlf|Preserves CRLF]]\n\t\t- [-] Handles empty input\n\t\t\t- ❌ **CANCEL LOG**\n\t\t\t\t- *2026-11-22 14:32* — out of scope\n- [ ] #task Preserves CRLF [created:: 2026-11-22] ^preserves-crlf\n\t- 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n"
         }
       },
       "family": "writes",
@@ -1934,6 +1940,7 @@
       "input": {
         "base_case": "RV1",
         "date": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "reason": null,
@@ -1985,6 +1992,7 @@
       "id": "RV24",
       "input": {
         "date": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "notes": [
           {
             "closing": [
@@ -2036,6 +2044,7 @@
       "id": "RV25",
       "input": {
         "date": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "notes": [
           {
             "closing": [
@@ -2078,6 +2087,7 @@
       "input": {
         "base_case": "RV1",
         "date": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [],
         "today": "2026-11-22"
       },
@@ -2102,7 +2112,7 @@
           }
         ],
         "postimages": {
-          "Tasks.md": "- [ ] #task Ship the exporter ^export\n\t- [ ] Handles supported inputs\n\t\t- [ ] Handles Windows files\n\t\t\t- [ ] Preserves CRLF\n\t\t- [-] Handles empty input\n\t\t\t- ❌ **CANCEL LOG**\n\t\t\t\t- *2026-11-22* — duplicate effort\n"
+          "Tasks.md": "- [ ] #task Ship the exporter ^export\n\t- [ ] Handles supported inputs\n\t\t- [ ] Handles Windows files\n\t\t\t- [ ] Preserves CRLF\n\t\t- [-] Handles empty input\n\t\t\t- ❌ **CANCEL LOG**\n\t\t\t\t- *2026-11-22 14:32* — duplicate effort\n"
         }
       },
       "family": "writes",
@@ -2110,6 +2120,7 @@
       "input": {
         "base_case": "RV1",
         "date": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "reason": "duplicate effort",
@@ -2146,6 +2157,7 @@
       "id": "RV28",
       "input": {
         "date": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "notes": [
           {
             "closing": [
@@ -2178,6 +2190,7 @@
       "input": {
         "base_case": "RV1",
         "today": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "selector": "Tasks.md#^export@4cf95b07b40730583f6d1e1bc0f25dc6ecd0b205d2052000a7d1a3e4ce3fe198/req/1.2~a59403fe",
@@ -2239,6 +2252,7 @@
       "input": {
         "base_case": "RV4",
         "today": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "selector": "Tasks.md#^child@3332592137d4aca4a04940b060df4d6ca8ebab5475f2d69bb73ef1f5850f0277/req/1~cc8b8daf",
@@ -2302,6 +2316,7 @@
       "input": {
         "base_case": "RV1",
         "today": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "selector": "Tasks.md#^export@4cf95b07b40730583f6d1e1bc0f25dc6ecd0b205d2052000a7d1a3e4ce3fe198/req/1.2~a59403fe",
@@ -2364,6 +2379,7 @@
       "input": {
         "base_case": "RV1",
         "today": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "selector": "Tasks.md#^export@4cf95b07b40730583f6d1e1bc0f25dc6ecd0b205d2052000a7d1a3e4ce3fe198/req/1.2~a59403fe",
@@ -2422,6 +2438,7 @@
       "input": {
         "base_case": "RV1",
         "today": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "selector": "Tasks.md#^export@4cf95b07b40730583f6d1e1bc0f25dc6ecd0b205d2052000a7d1a3e4ce3fe198/req/1.2~a59403fe",
@@ -2519,6 +2536,7 @@
           }
         ],
         "today": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "selector": "2026/2026-11-22.md#^daily@ca416784613778e1c9dfee5c3ce5e0d49d90899f2c3da4a3d69fa1fe9d11f910/req/1~755007bf",
@@ -2573,6 +2591,7 @@
       "input": {
         "base_case": "RV1",
         "today": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "selector": "Tasks.md#^export@4cf95b07b40730583f6d1e1bc0f25dc6ecd0b205d2052000a7d1a3e4ce3fe198/req/1.2~a59403fe",
@@ -2611,6 +2630,7 @@
       "input": {
         "base_case": "RV1",
         "today": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "selector": "Tasks.md#^export@4cf95b07b40730583f6d1e1bc0f25dc6ecd0b205d2052000a7d1a3e4ce3fe198/req/1.2~a59403fe",
@@ -2643,6 +2663,7 @@
       "input": {
         "base_case": "RV1",
         "today": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "selector": "Tasks.md#^export@4cf95b07b40730583f6d1e1bc0f25dc6ecd0b205d2052000a7d1a3e4ce3fe198/req/1~84afa836",
@@ -2675,6 +2696,7 @@
       "input": {
         "base_case": "RV1",
         "today": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "selector": "Tasks.md#^export@4cf95b07b40730583f6d1e1bc0f25dc6ecd0b205d2052000a7d1a3e4ce3fe198/req/1.1~11514ecf",
@@ -2707,6 +2729,7 @@
       "input": {
         "base_case": "RV1",
         "today": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "selector": "Tasks.md#^export@4cf95b07b40730583f6d1e1bc0f25dc6ecd0b205d2052000a7d1a3e4ce3fe198/req/1.1.1~ec98ff88",
@@ -2737,6 +2760,7 @@
       "input": {
         "base_case": "RV1",
         "today": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "selector": "Tasks.md#^export@4cf95b07b40730583f6d1e1bc0f25dc6ecd0b205d2052000a7d1a3e4ce3fe198/req/1.1~11514ecf",
@@ -2767,6 +2791,7 @@
       "input": {
         "base_case": "RV10",
         "today": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [
           {
             "selector": "Tasks.md#^owner@35aad3849db9d65d66a97e1fbae3961fa0b11b4d5fad8cab2b8aa78dc04fa26d/req/1~2a98b1de",
@@ -2805,6 +2830,7 @@
       "input": {
         "base_case": "RV1",
         "today": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [],
         "jump": "Tasks.md#^export@4cf95b07b40730583f6d1e1bc0f25dc6ecd0b205d2052000a7d1a3e4ce3fe198/req/1.1.1~ec98ff88"
       },
@@ -2829,6 +2855,7 @@
       "input": {
         "base_case": "RV1",
         "today": "2026-11-22",
+        "stamp": "2026-11-22 14:32",
         "requests": [],
         "jump": "Tasks.md#^export@4cf95b07b40730583f6d1e1bc0f25dc6ecd0b205d2052000a7d1a3e4ce3fe198/req/1.2~a59403fe",
         "final_notes": {

@@ -188,17 +188,22 @@ fn direct_children(
 
 /// Drop a pending req: `[ ]` becomes `[-]` and the reason lands in a Cancel
 /// Log as the req's first child, written the way a task cancel writes it
-/// (`*YYYY-MM-DD* — reason`, newest first). An empty reason writes no log
-/// unless the req already keeps one; then it gets
-/// `*YYYY-MM-DD* — 🤷 no reason given`. The owner may already be closed: the
-/// post-close card drops reqs under a done task.
+/// (`*YYYY-MM-DD HH:MM* — reason`, newest first). An empty reason writes no
+/// log unless the req already keeps one; then it gets
+/// `*YYYY-MM-DD HH:MM* — 🤷 no reason given`. `date` is the gesture's field
+/// date (kept beside `stamp` for callers that split the two); `stamp` is
+/// the log lead. The owner may already be closed: the post-close card
+/// drops reqs under a done task.
 pub(crate) fn drop_req(
     contents: &str,
     target: ReqTarget<'_>,
     date: NaiveDate,
+    stamp: &str,
     reason: &str,
     settings: &NoteTaskSettings,
 ) -> Written<ReqWrite> {
+    let stamp = crate::native::task_log_stamp::require_minute_stamp(stamp);
+    let _ = date;
     let (node, forest) = locate_req(contents, target, settings)?;
     if let EffectiveReqState::Excluded { because, .. } = node.state {
         return Err(match because {
@@ -272,7 +277,7 @@ pub(crate) fn drop_req(
             out[log] = with_ending(&out[log], ending);
             out.insert(
                 log + 1,
-                format!("{entry_indent}- *{date}* — {entry}{ending}"),
+                format!("{entry_indent}- *{stamp}* — {entry}{ending}"),
             );
             LogOutcome::Prepended
         }
@@ -291,7 +296,7 @@ pub(crate) fn drop_req(
             out[head] = with_ending(&out[head], ending);
             out.insert(
                 head + 1,
-                format!("{entry_indent}- *{date}* — {entry}{ending}"),
+                format!("{entry_indent}- *{stamp}* — {entry}{ending}"),
             );
             out.insert(
                 head + 1,

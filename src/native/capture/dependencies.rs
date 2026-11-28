@@ -47,6 +47,8 @@ use crate::native::{
 pub(super) struct DependencyContext {
     bob_dir: PathBuf,
     pub(super) today: NaiveDate,
+    /// Minute stamp for Cancel Log entries written in this batch.
+    pub(super) stamp: String,
     pub(super) anchor: NaiveDate,
     /// Lazily initialised vault state: `new` performs no I/O, so plain
     /// captures never touch the vault. The full task scan runs only for
@@ -84,7 +86,20 @@ pub(super) struct DependencyContext {
 }
 
 impl DependencyContext {
+    #[cfg(test)]
     pub(super) fn new(bob_dir: &Path, today: NaiveDate) -> Self {
+        Self::with_now(
+            bob_dir,
+            today,
+            today.and_hms_opt(0, 0, 0).expect("midnight"),
+        )
+    }
+
+    pub(super) fn with_now(
+        bob_dir: &Path,
+        today: NaiveDate,
+        now: chrono::NaiveDateTime,
+    ) -> Self {
         // No I/O here: the day-file path is pure path math plus
         // environment, and the anchor parses its file name. Every vault
         // read below waits for first use.
@@ -93,6 +108,7 @@ impl DependencyContext {
         Self {
             bob_dir: bob_dir.to_path_buf(),
             today,
+            stamp: crate::native::task_log_stamp::task_log_stamp(now),
             anchor,
             settings: OnceLock::new(),
             discovered: OnceLock::new(),

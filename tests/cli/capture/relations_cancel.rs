@@ -649,7 +649,7 @@ fn cancel_two_edges_one_source_one_log_line() {
         concat!(
             "- [-] #task Alpha [cancelled:: 2026-10-14] ^alpha\n",
             "  - ❌ **CANCEL LOG**\n",
-            "    - *2026-10-14* — 🪢 duplicate of [[b#^beta]] · 🪢 superseded by [[c#^gamma]]\n",
+            "    - *2026-10-14 10:20* — 🪢 duplicate of [[b#^beta]] · 🪢 superseded by [[c#^gamma]]\n",
             "    - *2026-10-01* — older\n",
             "  - 🪢 **LINKS:** duplicate of [[b#^beta]] • superseded by [[c#^gamma]]\n",
         ),
@@ -1008,23 +1008,39 @@ fn cancel_dependent_with_other_prereq_stays_blocked() {
     );
 }
 
-// The cancel date follows the vault day across a New York midnight.
+// The cancel field date and log stamp follow the vault clock, including
+// across midnight and a same-date 00:10 write.
 #[test]
 fn cancel_midnight_dates_follow_bob_now() {
-    for (name, now, expected) in [
+    for (name, now, date, stamp) in [
         (
             "bob-cli-cancel-midnight-before",
             "2026-10-14 23:59:00",
             "2026-10-14",
+            "2026-10-14 23:59",
         ),
         (
             "bob-cli-cancel-midnight-after",
             "2026-10-15 00:05:00",
             "2026-10-15",
+            "2026-10-15 00:05",
+        ),
+        (
+            "bob-cli-cancel-field-stamp-same-date",
+            "2026-11-29 00:10:00",
+            "2026-11-29",
+            "2026-11-29 00:10",
         ),
     ] {
         let (_temp, vault, day, config) = setup(name);
-        write_file(&vault.join("a.md"), "- [ ] #task Alpha ^alpha\n");
+        write_file(
+            &vault.join("a.md"),
+            concat!(
+                "- [ ] #task Alpha ^alpha\n",
+                "  - ❌ **CANCEL LOG**\n",
+                "    - *2026-10-01* — older\n",
+            ),
+        );
         write_file(&vault.join("b.md"), "- [ ] #task Beta ^beta\n");
         capture_json_with_day(
             &vault,
@@ -1033,10 +1049,20 @@ fn cancel_midnight_dates_follow_bob_now() {
             "@a+alpha ~b:beta|\"duplicate of\"",
             now,
         );
+        let source = read(&vault, "a.md");
         assert!(
-            read(&vault, "a.md").contains(&format!("[cancelled:: {expected}]")),
-            "BOB_NOW {now} cancels with {expected}:\n{}",
-            read(&vault, "a.md")
+            source.contains(&format!("[cancelled:: {date}]")),
+            "BOB_NOW {now} cancels with {date}:\n{source}"
+        );
+        assert!(
+            source
+                .contains(&format!("*{stamp}* — 🪢 duplicate of [[b#^beta]]")),
+            "BOB_NOW {now} stamps the log {stamp}:\n{source}"
+        );
+        assert_eq!(
+            date,
+            &stamp[..10],
+            "field date and stamp share the clock's date"
         );
     }
 }

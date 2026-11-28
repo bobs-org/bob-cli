@@ -17,7 +17,8 @@
         "loggedCount": 0,
         "createdLogCount": 0,
         "fallbackLoggedCount": 0
-      }
+      },
+      "stamp": "2026-10-22 14:32"
     },
     {
       "name": "open-next",
@@ -36,7 +37,8 @@
         "loggedCount": 0,
         "createdLogCount": 0,
         "fallbackLoggedCount": 0
-      }
+      },
+      "stamp": "2026-10-22 14:32"
     },
     {
       "name": "open-in-progress",
@@ -55,7 +57,8 @@
         "loggedCount": 0,
         "createdLogCount": 0,
         "fallbackLoggedCount": 0
-      }
+      },
+      "stamp": "2026-10-22 14:32"
     },
     {
       "name": "open-blocked",
@@ -74,7 +77,8 @@
         "loggedCount": 0,
         "createdLogCount": 0,
         "fallbackLoggedCount": 0
-      }
+      },
+      "stamp": "2026-10-22 14:32"
     },
     {
       "name": "fields-present",
@@ -93,7 +97,8 @@
         "loggedCount": 0,
         "createdLogCount": 0,
         "fallbackLoggedCount": 0
-      }
+      },
+      "stamp": "2026-10-22 14:32"
     },
     {
       "name": "fields-absent",
@@ -112,7 +117,8 @@
         "loggedCount": 0,
         "createdLogCount": 0,
         "fallbackLoggedCount": 0
-      }
+      },
+      "stamp": "2026-10-22 14:32"
     },
     {
       "name": "id-field-without-block-id",
@@ -131,7 +137,8 @@
         "loggedCount": 0,
         "createdLogCount": 0,
         "fallbackLoggedCount": 0
-      }
+      },
+      "stamp": "2026-10-22 14:32"
     },
     {
       "name": "existing-cancel-log-prepends-fallback",
@@ -144,13 +151,14 @@
         "valid": true,
         "recurring": false,
         "error": null,
-        "content": "- [-] #task Sell stocks! [priority:: high] [created:: 2026-08-14] [cancelled:: 2026-10-22] ^sell-stocks\n  - ❌ **CANCEL LOG**\n    - *2026-10-22* — 🪢 duplicate of [[dev_plex_hack_patch#^sell-stocks-now]]\n    - *2026-10-01* — earlier reason\n  - 🪢 **LINKS:** duplicate of [[dev_plex_hack_patch#^sell-stocks-now]]",
+        "content": "- [-] #task Sell stocks! [priority:: high] [created:: 2026-08-14] [cancelled:: 2026-10-22] ^sell-stocks\n  - ❌ **CANCEL LOG**\n    - *2026-10-22 14:32* — 🪢 duplicate of [[dev_plex_hack_patch#^sell-stocks-now]]\n    - *2026-10-01* — earlier reason\n  - 🪢 **LINKS:** duplicate of [[dev_plex_hack_patch#^sell-stocks-now]]",
         "cancelledCount": 1,
         "skippedClosedCount": 0,
         "loggedCount": 1,
         "createdLogCount": 0,
         "fallbackLoggedCount": 1
-      }
+      },
+      "stamp": "2026-10-22 14:32"
     },
     {
       "name": "no-log-empty-reason-writes-none",
@@ -169,7 +177,8 @@
         "loggedCount": 0,
         "createdLogCount": 0,
         "fallbackLoggedCount": 0
-      }
+      },
+      "stamp": "2026-10-22 14:32"
     },
     {
       "name": "already-done-unchanged",
@@ -188,7 +197,8 @@
         "loggedCount": 0,
         "createdLogCount": 0,
         "fallbackLoggedCount": 0
-      }
+      },
+      "stamp": "2026-10-22 14:32"
     },
     {
       "name": "already-cancelled-unchanged",
@@ -207,7 +217,8 @@
         "loggedCount": 0,
         "createdLogCount": 0,
         "fallbackLoggedCount": 0
-      }
+      },
+      "stamp": "2026-10-22 14:32"
     },
     {
       "name": "recurring-repeat-field-refused",
@@ -226,7 +237,8 @@
         "loggedCount": 0,
         "createdLogCount": 0,
         "fallbackLoggedCount": 0
-      }
+      },
+      "stamp": "2026-10-22 14:32"
     },
     {
       "name": "recurring-emoji-refused",
@@ -245,7 +257,8 @@
         "loggedCount": 0,
         "createdLogCount": 0,
         "fallbackLoggedCount": 0
-      }
+      },
+      "stamp": "2026-10-22 14:32"
     },
     {
       "name": "prj-line",
@@ -264,7 +277,8 @@
         "loggedCount": 0,
         "createdLogCount": 0,
         "fallbackLoggedCount": 0
-      }
+      },
+      "stamp": "2026-10-22 14:32"
     },
     {
       "name": "cash-md-cl4",
@@ -283,7 +297,8 @@
         "loggedCount": 0,
         "createdLogCount": 0,
         "fallbackLoggedCount": 0
-      }
+      },
+      "stamp": "2026-10-22 14:32"
     }
   ],
   "prune": [

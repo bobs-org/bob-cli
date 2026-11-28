@@ -1348,10 +1348,11 @@ composing them.
    Card Cancel date in JS.
    - There is no new Cancel Log.
    - If S already keeps a `❌ CANCEL LOG`, prepend
-     `*date* — 🪢 duplicate of [[T]]`, using the same link text the
-     LINKS entry uses. This is nav's `fallbackReason`. Two cancel
-     edges on one source in one commit join in authored order,
-     separated by `·`.
+     `*YYYY-MM-DD HH:MM* — 🪢 duplicate of [[T]]`, using the write-minute
+     stamp from the same clock read whose date fills `[cancelled::]`. The
+     link text matches the LINKS entry. This is nav's `fallbackReason`.
+     Two cancel edges on one source in one commit join in authored order,
+     separated by `·`, and share that stamp.
 2. **T's LINKED FROM mirror.** The usual best-effort follow-up;
    reconcile stays the authority. `linked_from_lines: false` skips
    only this step.
@@ -1529,7 +1530,7 @@ first.
 
 | Section | Pins | Representative cases |
 | --- | --- | --- |
-| `cancel` | Task Card Cancel source-note bytes (`planTaskCancelBatch`, `reason: ""`) | each open status; fields present or absent; existing `❌ CANCEL LOG` prepend vs none; already Done or Cancelled; recurring refused; `^prj`; `cash-md-cl4` |
+| `cancel` | Task Card Cancel source-note bytes (`planTaskCancelBatch`, `reason: ""`, `date`, `stamp`) | each open status; fields present or absent; existing `❌ CANCEL LOG` prepend vs none; already Done or Cancelled; recurring refused; `^prj`; `cash-md-cl4` |
 | `prune` | immediate Pomodoro prune (`planDeferredPomodoroLinkCleanup`) | dedicated bullet with children; mixed-prose token; struck link kept; closed Pomodoro kept; top-level entry kept; fenced example kept; outside `## Pomodoros` kept; several links; empty daily note |
 | `rule` | verdict and `cancels` for an edge | every CL5 row; every CL1 never path; the CL3 table |
 | `key` | cancel-label matching (`relation_label_key`) | case/spacing/colon; inverses; substrings |

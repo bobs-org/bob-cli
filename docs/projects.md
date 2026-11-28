@@ -1301,19 +1301,19 @@ close offers successors like any other managed Done.
 - [-] #task Add new `Agents` sub-tab to `Artifacts` tab! [priority:: high] [created::
   2026-08-14] [cancelled:: 2026-09-30] ^agents-tab
   - ❌ **CANCEL LOG**
-    - _2026-09-30_ — Superseded by [[sase_art_links_panel#^agents-sub-tab]]
+    - _2026-09-30 14:32_ — Superseded by [[sase_art_links_panel#^agents-sub-tab]]
 ```
 
 The reason is recorded in a managed `❌ **CANCEL LOG**` child (the `❌` is
 U+274C, written without a variation selector). Its entries use the same
-`*YYYY-MM-DD* — <reason>` shape as the Schedule Log, newest first. A new log
-is inserted as the task's **first** direct child — the verdict reads first —
-while a task that already keeps one (cancelled, reopened, cancelled again)
-gets the new entry prepended under the existing marker, wherever it sits. A
-marker nested under a grandchild does not count. An empty reason writes no
-log, unless the task already keeps one: then it gets
-`*YYYY-MM-DD* — 🤷 no reason given`, the same "a kept history has no gaps"
-rule the Schedule Log uses.
+`*YYYY-MM-DD HH:MM* — <reason>` shape as the Work Log, newest first;
+`[cancelled::]` stays a calendar date. A new log is inserted as the task's
+**first** direct child — the verdict reads first — while a task that already
+keeps one (cancelled, reopened, cancelled again) gets the new entry prepended
+under the existing marker, wherever it sits. A marker nested under a
+grandchild does not count. An empty reason writes no log, unless the task
+already keeps one: then it gets `*YYYY-MM-DD HH:MM* — 🤷 no reason given`,
+the same "a kept history has no gaps" rule the Schedule Log uses.
 
 `bob gcal sync` is an opt-in writer: when a synced event is declined,
 deleted, or moved in Google Calendar, it cancels the untouched Event Task

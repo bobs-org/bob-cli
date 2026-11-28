@@ -43,7 +43,7 @@ keeps it right.
 		- [ ] Handles empty input               ← req, depth 2
 	- [-] Benchmarks within 5% of v1            ← dropped req
 		- ❌ **CANCEL LOG**
-			- *2026-11-21* — v1 is gone
+			- *2026-11-21 14:32* — v1 is gone
 	- [>] [[#^export-docs|Docs cover every flag]]  ← carried req
 	- **Notes**                                 ← drawer (NOTES first)
 		- Morgan reported the original issue.
@@ -243,11 +243,11 @@ writes req completion.
 
 - **`drop_req`** rewrites `[ ]` (or a flagged mark) to `[-]` and writes the
   reason as a Cancel Log, the first child of the req, in the task cancel
-  shape: `- ❌ **CANCEL LOG**` over `- *YYYY-MM-DD* — reason`, newest first. An
-  empty reason writes no log unless the req already keeps one, which then
-  gains `*YYYY-MM-DD* — 🤷 no reason given`. A req under a done owner can be
-  dropped (the post-close card does so). It reports how many descendant reqs
-  went with it; their bytes are unchanged.
+  shape: `- ❌ **CANCEL LOG**` over `- *YYYY-MM-DD HH:MM* — reason`, newest
+  first. An empty reason writes no log unless the req already keeps one, which
+  then gains `*YYYY-MM-DD HH:MM* — 🤷 no reason given`. A req under a done
+  owner can be dropped (the post-close card does so). It reports how many
+  descendant reqs went with it; their bytes are unchanged.
 - **`restore_req`** rewrites `[-]` back to `[ ]` and keeps the log, the way
   reopening a task keeps its log.
 - **`toggle_note_req`** is Ctrl+]. A note becomes a req: at depth 1 the line

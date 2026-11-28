@@ -11,4 +11,6 @@ marked `ui_only`.
 
 The vectors pin exact source-note bytes, the pre-write offer identity, root-only
 scope, eligibility reasons, Cancel Log behavior, recovered dependents, and the
-one-round rule. A behavior change edits the contract and this fixture together.
+one-round rule. Cancel cases take `stamp` (`YYYY-MM-DD HH:MM`) beside `today`;
+`[cancelled::]` stays `today`. A behavior change edits the contract and this
+fixture together.

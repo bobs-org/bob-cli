@@ -108,7 +108,7 @@ fn refused(refusal: &WriteRefusal) -> Value {
     json!({"refused": refusal.code})
 }
 
-fn run_write(case: &Value, date: NaiveDate) -> Value {
+fn run_write(case: &Value, date: NaiveDate, stamp: &str) -> Value {
     let (contents, ending) = source_of(case);
     let settings = settings();
     let physical = lines_of(&contents);
@@ -138,6 +138,7 @@ fn run_write(case: &Value, date: NaiveDate) -> Value {
             &contents,
             target("line"),
             date,
+            stamp,
             case["reason"].as_str().unwrap_or(""),
             &settings,
         ) {
@@ -254,7 +255,8 @@ fn req_writers_match_vectors() {
         "%Y-%m-%d",
     )
     .expect("vector date");
-    check_all(&vectors, "cases", |case| run_write(case, date));
+    let stamp = vectors["stamp"].as_str().expect("stamp");
+    check_all(&vectors, "cases", |case| run_write(case, date, stamp));
 }
 
 #[test]
@@ -438,6 +440,7 @@ fn log_and_cancel_log_writers_land_in_their_zones() {
         bare,
         0,
         NaiveDate::from_ymd_opt(2026, 11, 21).expect("date"),
+        "2026-11-21 14:32",
         &["why".to_string()],
     );
     let bare_task = find_task(bare, 0, &settings).expect("task");

@@ -3937,9 +3937,10 @@ chords.
 **Task writes and recovery.** Done uses the existing completion writer:
 root-only `[x]` plus `[completion:: today]`, with no Work Log prompt. Cancel
 uses the Task Card cancel writer: root-only `[-]` plus `[cancelled:: today]`.
-A nonblank reason is prepended to the Cancel Log, creating it when needed. A
-blank reason creates no log when none exists; when a Cancel Log already exists,
-it prepends the `🤷 no reason given` entry. Open subtasks stay open and the
+A nonblank reason is prepended to the Cancel Log as
+`*YYYY-MM-DD HH:MM* — <reason>`, creating it when needed. A blank reason
+creates no log when none exists; when a Cancel Log already exists, it prepends
+the stamped `🤷 no reason given` entry. Open subtasks stay open and the
 descriptor's `scope_note` reports them as `· its {N} open subtask(s) stay
 open`, or on a `^prj` as `· its {N} open task(s) stay open`. Neither outcome
 stamps freshness or changes the keep count.
@@ -4015,15 +4016,16 @@ Obsidian cycler. Bob-cli owns
 `tests/fixtures/offer_close/vectors.json`; bob-plugins copies it byte for
 byte. The cases pin eligibility, exact Done and Cancel task bytes, Cancel
 Log behavior, recovery without cascading offers, selection conflicts, and
-preimage refusals. Surface-only interaction cases are covered by the
-surface that owns them and are marked UI-only in the fixture.
+preimage refusals. Cancel cases take a `stamp` (`YYYY-MM-DD HH:MM`) beside
+`today`; `[cancelled::]` stays `today`. Surface-only interaction cases are
+covered by the surface that owns them and are marked UI-only in the fixture.
 
 | # | Situation | Outcome |
 | --- | --- | --- |
 | SV1 | Eligible existing Ready task resolved Done | Root becomes `[x]`; `[completion:: today]` is written; no Work Log or freshness stamp |
-| SV2 | Eligible task Cancelled with a nonblank reason | Root becomes `[-]`; `[cancelled:: today]` is written; dated reason is prepended to the Cancel Log |
+| SV2 | Eligible task Cancelled with a nonblank reason | Root becomes `[-]`; `[cancelled:: today]` is written; stamped reason is prepended to the Cancel Log |
 | SV3 | Cancelled with a blank reason and no Cancel Log | Root becomes `[-]`; no Cancel Log is created |
-| SV4 | Cancelled with a blank reason and an existing Cancel Log | Root becomes `[-]`; dated `🤷 no reason given` is prepended |
+| SV4 | Cancelled with a blank reason and an existing Cancel Log | Root becomes `[-]`; stamped `🤷 no reason given` is prepended |
 | SV5 | Resolved root has open subtask children | Only the root closes; children stay byte-identical and the close descriptor reports `· its 1 open subtask stays open` |
 | SV6 | Eligible offer has no block ID | Its digest offer key revalidates and resolves the same row without minting an ID |
 | SV7 | `project_finished` offer resolves its `^prj` as Done | Project task completes as `✓ Finishes ‹{P}› · {Status} → Done` in the same write pass; open project tasks stay open (`· its 1 open task stays open`) |
@@ -4037,7 +4039,7 @@ surface that owns them and are marked UI-only in the fixture.
 | SV26 | Bob recovers an Obsidian verdict target before apply (status flip, `[unblocked::]` stamp, regroup) | The verdict applies to the recovered row. The receipt reports its current status. A row that also changed otherwise is still refused |
 | SV15 | A review-walk landing resolves a row that would otherwise be next | The original gesture advances once and skips the resolved row |
 | SV16 | Same initial vault, verdicts, and picks in dry-run and real capture | Planned JSON is identical apart from `dry_run` and preview wording |
-| SV17 | Cancel with an authored reason and no Cancel Log | Root becomes `[-]`; a new Cancel Log is created with the dated reason |
+| SV17 | Cancel with an authored reason and no Cancel Log | Root becomes `[-]`; a new Cancel Log is created with the stamped reason |
 | SV18 | Resolved root has two open subtasks | Only the root closes; scope reports `· its 2 open subtasks stay open` |
 | SV19 | Done recovers two dependents | Both recover with `[unblocked:: today]`; consequence gains `· unblocks 2 tasks · back tomorrow as ticklers` |
 | SV20 | Done recovers a NEW dependent without `[fresh::]` | Dependent recovers without an `[unblocked::]` stamp (WRITE skip); consequence keeps `· unblocks “{D}”` with no tickler suffix |
@@ -4421,7 +4423,7 @@ recognizer, layout, writers, and carry primitives.
 | --- | --- | --- |
 | `rows` | RV1–RV11 | three depths, mixed indentation, notes interrupting ancestry, nested real-task owners, recurring exclusion, resolved folds, flagged marks, no pending rows, multiple closing owners in close order, duplicate labels with distinct keys, identical owner-block hashes distinct through `task_key` |
 | `choices` | RV12–RV19, RV44 | every same-row final verdict pair, ancestor structural choice versus explicit descendant choice (including across a hand-ticked intermediate), navigation-only descendant pin, requirement-first shared numbering with mark-all exclusion, fold/unfold with retained staged choices, disjoint multi-owner choices, stale replay after same-text branch reorder, duplicate closing owner identities |
-| `writes` | RV20–RV28 | depth-1 and nested leaf/branch carry bytes, disjoint mixed carry/drop, carry with notes, anchor reuse, no-op Met bytes, drop with Cancel Log reason, cross-note daily carry; transaction cases inject stale source/destination/repair-file and file-set changes and require byte-identical vaults |
+| `writes` | RV20–RV28 | depth-1 and nested leaf/branch carry bytes, disjoint mixed carry/drop, carry with notes, anchor reuse, no-op Met bytes, drop with a stamped Cancel Log reason (`input.stamp` beside `input.date`), cross-note daily carry; transaction cases inject stale source/destination/repair-file and file-set changes and require byte-identical vaults |
 | `placement` | RV29–RV35 | pulled carry linking at slot, inherit, closing continuation, implicit fallback, and inbox-route destinations; Next with no freshness stamp; card-order links for several carries; the no-destination whole-batch refusal |
 | `jump` | RV36–RV43 | landing on the created task, on the move-mapped line with an ancestor, after sibling carries, drop logs, dropped ancestors, and inbox-route renames; identity (not label) landing between same-labelled carried branches; pin-only commits writing nothing; null landings |
 

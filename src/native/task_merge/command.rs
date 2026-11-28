@@ -417,9 +417,11 @@ fn merge_context<'a>(
         .strip_prefix(vault)
         .map(Path::to_path_buf)
         .unwrap_or_else(|_| daily_abs.clone());
-    let today = bob_env::current_datetime().date();
+    let now = bob_env::current_datetime();
+    let today = now.date();
     let context = MergeContext {
         today,
+        stamp: crate::native::task_log_stamp::task_log_stamp(now),
         daily_path: daily_rel.clone(),
         daily_read: DailyNoteReadState::NotRead,
         task_settings,

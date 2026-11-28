@@ -46,6 +46,7 @@ pub(super) fn plan_req_write_pass(
     selection: &ReqVerdictSelection,
     today: &str,
     date: NaiveDate,
+    stamp: &str,
 ) -> Result<ReqWritePlan, CaptureError> {
     use crate::native::task_complete::req_verdicts::ReqVerdict;
 
@@ -66,6 +67,7 @@ pub(super) fn plan_req_write_pass(
             selection,
             today,
             date,
+            stamp,
             &SplitSettings::default(),
             &task_settings,
         )
@@ -83,6 +85,7 @@ pub(super) fn plan_req_write_pass(
         selection,
         today,
         date,
+        stamp,
         &SplitSettings::default(),
         &task_settings,
     )
@@ -146,6 +149,7 @@ mod tests {
             &selection,
             "2026-11-22",
             NaiveDate::from_ymd_opt(2026, 11, 22).expect("date"),
+            "2026-11-22 14:32",
         )
         .expect("met-only passes");
         assert!(plan.postimages.is_empty());

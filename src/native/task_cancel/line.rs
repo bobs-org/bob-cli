@@ -10,6 +10,7 @@ use crate::native::{
     task_dependencies::blocks::{
         direct_child_lines, is_cancel_log, leading_whitespace,
     },
+    task_log_stamp::require_minute_stamp,
     task_status_hooks::{fenced_lines, logical_lines},
 };
 
@@ -30,8 +31,10 @@ pub(crate) fn edit_source(
     content: &str,
     task_line_index: usize,
     date: NaiveDate,
+    stamp: &str,
     reasons: &[String],
 ) -> SourceEdit {
+    let stamp = require_minute_stamp(stamp);
     let mut segments = content
         .split_inclusive('\n')
         .map(str::to_string)
@@ -86,7 +89,7 @@ pub(crate) fn edit_source(
         })
         .map(|line| leading_whitespace(line).to_string())
         .unwrap_or_else(|| format!("{}  ", leading_whitespace(header)));
-    let entry = format!("{indent}- *{date}* — {reason}");
+    let entry = format!("{indent}- *{stamp}* — {reason}");
     let newline = predominant_line_ending(content);
     insert_line_after(&mut segments, log_line_index, &entry, newline);
     SourceEdit {
@@ -104,9 +107,11 @@ pub(crate) fn edit_source_create_log(
     content: &str,
     task_line_index: usize,
     date: NaiveDate,
+    stamp: &str,
     reasons: &[String],
 ) -> SourceEdit {
-    let edited = edit_source(content, task_line_index, date, reasons);
+    let stamp = require_minute_stamp(stamp);
+    let edited = edit_source(content, task_line_index, date, stamp, reasons);
     if edited.log != CancelLogOutcome::NotPresent {
         return edited;
     }
@@ -142,7 +147,7 @@ pub(crate) fn edit_source_create_log(
     .unwrap_or_else(|| format!("{task_indent}\t"));
     let entry_indent = format!("{header_indent}\t");
     let header = format!("{header_indent}- ❌ **CANCEL LOG**");
-    let entry = format!("{entry_indent}- *{date}* — {reason}");
+    let entry = format!("{entry_indent}- *{stamp}* — {reason}");
     let newline = predominant_line_ending(&edited.content);
     // Insert the entry first so the header lands directly after the
     // task line with the entry beneath it.

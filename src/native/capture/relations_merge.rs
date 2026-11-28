@@ -144,6 +144,7 @@ pub(super) fn plan_relation_merges(
             .unwrap_or(DailyNoteReadState::Missing);
         let merge_context = MergeContext {
             today: ctx.today,
+            stamp: ctx.stamp.clone(),
             daily_path: daily_path.clone(),
             daily_read: day_read,
             task_settings: &settings,

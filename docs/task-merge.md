@@ -58,7 +58,7 @@ stay in the parent).
 | S's description | For a task T, becomes one depth-1 requirement `- [ ] <description>` in T's reqs zone. For a drawer or section, becomes the plain title bullet `- <description>`. The text comes from Bob's description extractor (`note_tasks::clean_description`). It carries **no link back to S**: a ring would draw ⊘ beside live work, and S would gain a reverse mention. Provenance is T's _merged from_ chip. |
 | S's authored body (continuation paragraphs, tables, fences, and authored children) | Copied under the new requirement or title bullet with relative structure kept, including bytes before the first child and body text without a list wrapper. Under a task, S's reqs become depth-2 reqs and bold drawers remain notes; under a drawer or section the existing plain-title shape is kept. S keeps the originals. Copies strip only live `^id` anchors and live `[id::]` fields outside inline and fenced code; inline-code and fenced-code bytes (including literal `[id:: ...]`, `^id`, wiki links, and Markdown links) are preserved byte-for-byte, and ordinary non-task prose containing `#task` is never treated as a task row. Same-note block links in the copy (`[[#^x]]`, `(#^x)`) name S's note. Same-named drawers are **not** flattened into T's drawers. |
 | S's open nested tasks | The merge is refused (`merge_source_open_subtasks`). |
-| S's managed children: Depends-On, BLOCKS, LINKS, LINKED FROM, and the Schedule, Work, Rotten, and Cancel logs | Stay on S as history. An existing Cancel Log gets `*date* — 🪢 merged into [[T]]` prepended, as relation cancels do today. |
+| S's managed children: Depends-On, BLOCKS, LINKS, LINKED FROM, and the Schedule, Work, Rotten, and Cancel logs | Stay on S as history. An existing Cancel Log gets `*YYYY-MM-DD HH:MM* — 🪢 merged into [[T]]` prepended, as relation cancels do today. |
 | Open tasks that depend on S (other than T) | The production dependency graph finds direct and inherited project dependents. Resolved Depends-On links to any source are replaced with T and deduplicated; unresolved or ambiguous links stay byte-for-byte and are reported, with their field IDs retained as breadcrumbs. When repointing joins a dependent and T, plain LINKS entries between them are removed in both directions in the same staged merge; labelled relations stay. A dependent without a block ID refuses the merge because it cannot be safely rewritten. BLOCKS mirrors follow the configured relation policy. A resulting cycle refuses the whole operation (`merge_dependency_cycle`). Re-pointing happens before the cancel, so cancel recovery never releases them. |
 | T depending on S | Left in place. Cancel's existing recovery then treats it exactly as it would any cancelled prerequisite, which may recover T with `[unblocked::]`. |
 | S's own open prerequisites | Not transferred. Reported in `prerequisites_left[]`, with a hint to add them by hand. |
@@ -106,7 +106,7 @@ Blocked), then **T is offered once**.
     fall back to the zeroth section and never create a heading.
 - **Section provenance:**
   - Sections have no task endpoint, so S gets a Cancel Log entry
-    `*date* — 📥 merged into [[c#Section]]` instead of a relation.
+    `*YYYY-MM-DD HH:MM* — 📥 merged into [[c#Section]]` instead of a relation.
   - A section merge is refused when S has open dependents
     (`merge_section_has_dependents`), because there is no task for them to
     wait on.

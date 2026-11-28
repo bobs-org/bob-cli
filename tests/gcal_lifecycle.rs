@@ -278,12 +278,12 @@ fn declined_event_cancels_untouched_task() {
     assert!(!note.contains("[[#^dentist]]"), "{note}");
     let cancel_at = note.find("❌ **CANCEL LOG**").expect("cancel log");
     let entry_at = note
-        .find("*2026-10-30* — Declined in Google Calendar")
+        .find("*2026-10-30 12:00* — Declined in Google Calendar")
         .expect("cancel entry");
     assert!(entry_at > cancel_at, "{note}");
     assert!(
         note.contains(
-            "\t- ❌ **CANCEL LOG**\n\t\t- *2026-10-30* — Declined in Google Calendar\n\t- Bring insurance card\n"
+            "\t- ❌ **CANCEL LOG**\n\t\t- *2026-10-30 12:00* — Declined in Google Calendar\n\t- Bring insurance card\n"
         ),
         "cancel log lands first; description bullets stay as history:\n{note}"
     );
@@ -327,7 +327,7 @@ fn declined_event_nests_cancel_log_above_tab_indented_child() {
     assert!(
         after.contains(concat!(
             "\t- ❌ **CANCEL LOG**\n",
-            "\t\t- *2026-10-30* — Declined in Google Calendar\n",
+            "\t\t- *2026-10-30 12:00* — Declined in Google Calendar\n",
             "\t- And retainers!\n",
         )),
         "cancel log lands first at the tab child indent:\n{after}"
@@ -360,7 +360,7 @@ fn deleted_event_lookup_cancels_and_reports_once() {
     let row = dentist_row(&note);
     assert!(row.starts_with("- [-] #task"), "{row}");
     assert!(
-        note.contains("*2026-10-30* — Deleted in Google Calendar"),
+        note.contains("*2026-10-30 12:00* — Deleted in Google Calendar"),
         "{note}"
     );
     assert!(

@@ -465,6 +465,7 @@ pub(super) fn plan_req_post_pass(
         selection,
         &today_stamp,
         today,
+        &dependency_ctx.stamp,
     )?;
     let pulled = crate::native::task_complete::req_placement::pulled_tasks(
         &owners,

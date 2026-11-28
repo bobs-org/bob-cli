@@ -548,6 +548,7 @@ pub(super) fn plan_offer_verdict_post_pass(
             is_new_task: false,
             muted: false,
             today,
+            stamp: &dependency_ctx.stamp,
             tasks_settings: &tasks_settings,
             note_settings,
             snapshot: &snapshot,

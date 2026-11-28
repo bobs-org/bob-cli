@@ -76,7 +76,8 @@ req→note, CRLF); `RL61` also proves a bold `**Notes**` drawer is reused.
 
 ## `writes.json`
 
-`date` is the day every Cancel Log entry carries. Each case adds `op` and its
+`date` is the gesture's field date. `stamp` (`YYYY-MM-DD HH:MM`) is the lead
+every new Cancel Log entry carries. Each case adds `op` and its
 inputs, plus an optional `preimage` that replaces the expected text of the
 target line (a mismatch must refuse as `req_stale`):
 

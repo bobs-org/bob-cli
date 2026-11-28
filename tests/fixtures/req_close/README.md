@@ -39,7 +39,7 @@ identity (not label) landing between same-labelled carried branches.
   opaque keys that case produced. `source_lines_after` models an edit
   between preview and submit.
 - `writes` cases add `input` (`base_case` or inline `notes` plus `requests`,
-  `today`, and `date`) and freeze the atomic write plan. `expect` carries
+  `today`, `date`, and `stamp`) and freeze the atomic write plan. `expect` carries
   exact `postimages` bytes, per-row `outcomes` (verdict, receipt, carried
   task identity, and descendant `moves`), and aggregated `met` receipts.
 - `placement` cases add `input` with `base_case` or inline `notes`,

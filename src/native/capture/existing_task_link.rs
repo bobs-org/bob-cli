@@ -61,7 +61,7 @@ pub(crate) fn link_existing_task(
     let target = bob_dir.join(&relative);
     let mut planner = CaptureBatchPlanner::default();
     let mut warnings = Vec::new();
-    let mut dependency_ctx = DependencyContext::new(bob_dir, today);
+    let mut dependency_ctx = DependencyContext::with_now(bob_dir, today, now);
     let mut task_theme_context =
         CaptureTaskThemeContext::new(bob_dir, today, now, None);
     planner.begin_item(None);

@@ -147,6 +147,7 @@ impl Scenario {
             selection,
             TODAY,
             date(),
+            "2026-11-22 14:32",
             &split_settings(),
             &settings(),
         )

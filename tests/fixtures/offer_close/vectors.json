@@ -15,7 +15,8 @@
         "consequence": "✓ Completes “Ship it” · Ready → Done",
         "work_log": false,
         "freshness": false
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV2",
@@ -27,10 +28,11 @@
       "reason": "Duplicate implementation",
       "source": "- [*] #task Add retry wrapper ^cancel-reason\n  - ❌ **CANCEL LOG**\n    - *2026-10-01* — earlier reason\n",
       "expected": {
-        "source": "- [-] #task Add retry wrapper [cancelled:: 2026-11-05] ^cancel-reason\n  - ❌ **CANCEL LOG**\n    - *2026-11-05* — Duplicate implementation\n    - *2026-10-01* — earlier reason\n",
+        "source": "- [-] #task Add retry wrapper [cancelled:: 2026-11-05] ^cancel-reason\n  - ❌ **CANCEL LOG**\n    - *2026-11-05 14:32* — Duplicate implementation\n    - *2026-10-01* — earlier reason\n",
         "consequence": "⊘ Cancels “Add retry wrapper” · Next → Cancelled",
         "log_created": false
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV3",
@@ -44,7 +46,8 @@
       "expected": {
         "source": "- [-] #task Retire old hook [cancelled:: 2026-11-05] ^blank-no-log\n",
         "log_created": false
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV4",
@@ -56,9 +59,10 @@
       "reason": "  \n ",
       "source": "- [ ] #task Retire old hook ^blank-existing-log\n  - ❌ **CANCEL LOG**\n    - *2026-10-01* — earlier reason\n",
       "expected": {
-        "source": "- [-] #task Retire old hook [cancelled:: 2026-11-05] ^blank-existing-log\n  - ❌ **CANCEL LOG**\n    - *2026-11-05* — 🤷 no reason given\n    - *2026-10-01* — earlier reason\n",
+        "source": "- [-] #task Retire old hook [cancelled:: 2026-11-05] ^blank-existing-log\n  - ❌ **CANCEL LOG**\n    - *2026-11-05 14:32* — 🤷 no reason given\n    - *2026-10-01* — earlier reason\n",
         "log_created": false
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV5",
@@ -71,7 +75,8 @@
       "expected": {
         "source": "- [x] #task Parent  [completion:: 2026-11-05] ^parent\n  - [ ] #task Child ^child\n",
         "scope_note": "· its 1 open subtask stays open"
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV6",
@@ -84,7 +89,8 @@
       "expected": {
         "source": "- [x] #task Idless task  [completion:: 2026-11-05]\n",
         "block_id": ""
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV7",
@@ -99,7 +105,8 @@
         "source": "- [x] #task #prj Ship Alpha  [completion:: 2026-11-05] ^prj\n- [ ] #task Project resident ^resident\n",
         "consequence": "✓ Finishes ‹Alpha› · Ready → Done",
         "scope_note": "· its 1 open task stays open"
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV8",
@@ -161,7 +168,8 @@
         "dependent_offer_round": false,
         "consequence": "✓ Completes “Root” · Ready → Done · unblocks “Waiting” · back tomorrow as a tickler",
         "unblocks": 1
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV10",
@@ -180,46 +188,79 @@
         "dependent_offer_round": false,
         "consequence": "⊘ Cancels “Root” · Ready → Cancelled · unblocks “Waiting” · back tomorrow as a tickler",
         "unblocks": 1
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV11",
       "kind": "capture-conflict",
       "complete_key": "Tasks.md#^ready",
-      "pull_in_keys": ["Tasks.md#^ready"],
-      "expected": { "code": "offer_verdict_conflict", "writes": false }
+      "pull_in_keys": [
+        "Tasks.md#^ready"
+      ],
+      "expected": {
+        "code": "offer_verdict_conflict",
+        "writes": false
+      }
     },
     {
       "id": "SV12",
       "kind": "capture-all-selection",
       "offers": [
-        { "key": "Tasks.md#^closed", "verdict": "done", "selected": false },
-        { "key": "Tasks.md#^open", "verdict": null, "selected": true }
+        {
+          "key": "Tasks.md#^closed",
+          "verdict": "done",
+          "selected": false
+        },
+        {
+          "key": "Tasks.md#^open",
+          "verdict": null,
+          "selected": true
+        }
       ],
-      "expected": { "picked_keys": ["Tasks.md#^open"] }
+      "expected": {
+        "picked_keys": [
+          "Tasks.md#^open"
+        ]
+      }
     },
     {
       "id": "SV13",
       "kind": "capture-stale-preimage",
-      "expected": { "code": "offer_close_stale", "writes": false }
+      "expected": {
+        "code": "offer_close_stale",
+        "writes": false
+      }
     },
     {
       "id": "SV14",
       "kind": "ui_only",
       "surface": "obsidian",
-      "expected": { "changed_row_refused": true, "other_rows_may_apply": true }
+      "expected": {
+        "changed_row_refused": true,
+        "other_rows_may_apply": true
+      }
     },
     {
       "id": "SV15",
       "kind": "ui_only",
       "surface": "review_walk",
-      "expected": { "advance_once": true, "skip_rows_resolved_in_commit": true }
+      "expected": {
+        "advance_once": true,
+        "skip_rows_resolved_in_commit": true
+      }
     },
     {
       "id": "SV16",
       "kind": "ui_only",
       "surface": "capture_dry_run",
-      "expected": { "same_planned_json": true, "allowed_differences": ["dry_run", "preview wording"] }
+      "expected": {
+        "same_planned_json": true,
+        "allowed_differences": [
+          "dry_run",
+          "preview wording"
+        ]
+      }
     },
     {
       "id": "SV17",
@@ -231,10 +272,11 @@
       "reason": "Duplicate work",
       "source": "- [ ] #task Retire hook ^retire-new-log\n",
       "expected": {
-        "source": "- [-] #task Retire hook [cancelled:: 2026-11-05] ^retire-new-log\n\t- ❌ **CANCEL LOG**\n\t\t- *2026-11-05* — Duplicate work\n",
+        "source": "- [-] #task Retire hook [cancelled:: 2026-11-05] ^retire-new-log\n\t- ❌ **CANCEL LOG**\n\t\t- *2026-11-05 14:32* — Duplicate work\n",
         "consequence": "⊘ Cancels “Retire hook” · Ready → Cancelled",
         "log_created": true
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV18",
@@ -247,7 +289,8 @@
       "expected": {
         "source": "- [x] #task Parent  [completion:: 2026-11-05] ^parent2\n  - [ ] #task First child ^child1\n  - [ ] #task Second child ^child2\n",
         "scope_note": "· its 2 open subtasks stay open"
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV19",
@@ -265,7 +308,8 @@
         "dependent_offer_round": false,
         "consequence": "✓ Completes “Root” · Ready → Done · unblocks 2 tasks · back tomorrow as ticklers",
         "unblocks": 2
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV20",
@@ -283,7 +327,8 @@
         "dependent_offer_round": false,
         "consequence": "✓ Completes “Root” · Ready → Done · unblocks “New waiting”",
         "unblocks": 1
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV21",
@@ -301,14 +346,21 @@
         "dependent_offer_round": false,
         "consequence": "✓ Completes “Root” · Ready → Done · unblocks “Scheduled waiting”",
         "unblocks": 1
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV22",
       "kind": "joint-recover",
       "path": "Tasks.md",
-      "keys": ["Tasks.md#^one", "Tasks.md#^two"],
-      "lines": [0, 1],
+      "keys": [
+        "Tasks.md#^one",
+        "Tasks.md#^two"
+      ],
+      "lines": [
+        0,
+        1
+      ],
       "today": "2026-11-05",
       "source": "- [ ] #task Root one [id:: one] ^one\n- [ ] #task Root two [id:: two] ^two\n- [?] #task Joint waiting [fresh:: 2026-11-01] [dependsOn:: one,two] [id:: waiting] ^waiting\n",
       "action": "done",
@@ -318,7 +370,8 @@
         "joint_consequence_suffix": " · back tomorrow as a tickler",
         "dependent_unblocked": "2026-11-05",
         "dependent_offer_round": false
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV23",
@@ -336,7 +389,8 @@
         "dependent_offer_round": false,
         "consequence": "✓ Completes “Root” · Ready → Done · unblocks “Waiting” · back tomorrow as a tickler",
         "unblocks": 1
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV24",
@@ -354,7 +408,8 @@
         "dependent_offer_round": false,
         "consequence": "✓ Completes “Root” · Ready → Done · unblocks “New waiting”",
         "unblocks": 1
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV25",
@@ -366,7 +421,8 @@
       "source": "- [ ] #task Owner ^owner\n  - [ ] Open req\n    - [ ] Nested req\n",
       "expected": {
         "source": "- [x] #task Owner  [completion:: 2026-11-05] ^owner\n  - [ ] Open req\n    - [ ] Nested req\n"
-      }
+      },
+      "stamp": "2026-11-05 14:32"
     },
     {
       "id": "SV26",

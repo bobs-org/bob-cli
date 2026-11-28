@@ -171,7 +171,8 @@ A stamp is the local, zero-padded 24-hour write minute `YYYY-MM-DD HH:MM`
 accept legacy `*YYYY-MM-DD* — BODY` and reject other timestamp forms. Schedule
 keeps dates inside its italic lead: `*STAMP · FROM → TO*`, `*STAMP · TO*`, or
 `*STAMP*`; legacy `*FROM → TO*` and `*TO*` remain valid. Transition dates keep
-their meaning. Work, Rotten, and Cancel use the stamp directly.
+their meaning. Work, Rotten, and Cancel stamp the write minute
+(`[cancelled::]` stays a date).
 
 Rotten bodies keep their rung grammar: a counted keep is
 `*STAMP* — <reason> · kept N× in <Rung>` (or `at <Level>` for P-levels); blank

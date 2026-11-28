@@ -375,12 +375,13 @@ fn cancel_verdict_with_reason_prepends_to_existing_log() {
     assert!(line.starts_with("- [-] #task Gamma"), "{line}");
     assert!(line.contains("[cancelled:: 2026-10-05]"), "{line}");
     assert!(
-        deps.contains("*2026-10-05* — Rerouted")
+        deps.contains("*2026-10-05 09:30* — Rerouted")
             && deps.contains("*2026-10-01* — earlier reason"),
         "{deps}",
     );
     assert!(
-        deps.find("*2026-10-05*").unwrap() < deps.find("*2026-10-01*").unwrap(),
+        deps.find("*2026-10-05 09:30*").unwrap()
+            < deps.find("*2026-10-01*").unwrap(),
         "newest entry first: {deps}",
     );
 }
@@ -429,7 +430,10 @@ fn cancel_verdict_blank_reason_with_log_writes_fallback() {
     assert_eq!(close["cancel_log"], "fallback");
     assert!(close.get("reason").is_none(), "{close}");
     let deps = fs::read_to_string(vault.join("deps.md")).expect("deps");
-    assert!(deps.contains("*2026-10-05* — 🤷 no reason given"), "{deps}");
+    assert!(
+        deps.contains("*2026-10-05 09:30* — 🤷 no reason given"),
+        "{deps}",
+    );
 }
 
 // SV6: an ID-less row resolves through its digest key without minting.

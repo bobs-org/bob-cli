@@ -1748,6 +1748,7 @@ fn apply_offer_close_post_pass(
                     muted: prior_refusal
                         == Some(engine::offer_close::OfferCloseRefusal::Muted),
                     today: dependency_ctx.today,
+                    stamp: &dependency_ctx.stamp,
                     tasks_settings: &tasks_settings,
                     note_settings,
                     snapshot: &snapshot,

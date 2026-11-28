@@ -525,18 +525,20 @@ pub(crate) fn remove_childless_untimed_meet(contents: &str) -> (String, usize) {
 
 /// Cancel one task row in place: mark it cancelled with today's date
 /// and create the `❌ **CANCEL LOG**` first child (with this cancel's
-/// dated entry) when the task has none. Returns `None` when the line
+/// stamped entry) when the task has none. Returns `None` when the line
 /// cannot be cancelled.
 pub(crate) fn cancel_task_row(
     contents: &str,
     line_index: usize,
     today: NaiveDate,
+    stamp: &str,
     reason: &str,
 ) -> Option<String> {
     let edit = edit_source_create_log(
         contents,
         line_index,
         today,
+        stamp,
         &[reason.to_string()],
     );
     if edit.log == CancelLogOutcome::None {
@@ -773,6 +775,7 @@ mod tests {
             note,
             1,
             NaiveDate::from_ymd_opt(2026, 10, 30).expect("date"),
+            "2026-10-30 14:32",
             "Declined in Google Calendar",
         )
         .expect("cancel applies");
@@ -782,7 +785,7 @@ mod tests {
                 "- [-] #task **0800-0830** Old [root:: meet] ^old\n",
                 "- [-] #task **0900-1000** New [root:: meet] [cancelled:: 2026-10-30] ^new\n",
                 "\t- ❌ **CANCEL LOG**\n",
-                "\t\t- *2026-10-30* — Declined in Google Calendar\n",
+                "\t\t- *2026-10-30 14:32* — Declined in Google Calendar\n",
             )
         );
     }
@@ -797,6 +800,7 @@ mod tests {
             note,
             0,
             NaiveDate::from_ymd_opt(2026, 10, 30).expect("date"),
+            "2026-10-30 14:32",
             "Declined in Google Calendar",
         )
         .expect("cancel applies");
@@ -805,7 +809,7 @@ mod tests {
             concat!(
                 "- [-] #task **0900-1000** New [root:: meet] [cancelled:: 2026-10-30] ^new\n",
                 "\t- ❌ **CANCEL LOG**\n",
-                "\t\t- *2026-10-30* — Declined in Google Calendar\n",
+                "\t\t- *2026-10-30 14:32* — Declined in Google Calendar\n",
                 "\t- And retainers!\n",
             )
         );

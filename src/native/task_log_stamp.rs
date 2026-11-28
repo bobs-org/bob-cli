@@ -6,6 +6,16 @@ pub(crate) fn task_log_stamp(now: NaiveDateTime) -> String {
     now.format("%Y-%m-%d %H:%M").to_string()
 }
 
+/// Writers accept only the minute form so a date-only leftover from an
+/// unconverted caller fails before it can land in a log.
+pub(crate) fn require_minute_stamp(stamp: &str) -> &str {
+    if parse_task_log_stamp(stamp).is_some_and(|(_, time)| time.is_some()) {
+        stamp
+    } else {
+        panic!("task log stamp must be YYYY-MM-DD HH:MM, got {stamp:?}");
+    }
+}
+
 /// Parsed date or minute stamp. The input grammar is deliberately narrower
 /// than chrono's parser: only zero-padded ISO dates and local minutes qualify.
 pub(crate) fn parse_task_log_stamp(
@@ -126,6 +136,12 @@ mod tests {
                 .expect("valid time");
             assert_eq!(task_log_stamp(now), expected);
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "task log stamp must be YYYY-MM-DD HH:MM")]
+    fn writers_reject_a_date_only_stamp() {
+        let _ = require_minute_stamp("2026-11-29");
     }
 
     #[test]

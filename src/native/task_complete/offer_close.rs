@@ -101,6 +101,9 @@ pub(crate) struct OfferCloseInput<'a> {
     pub(crate) is_new_task: bool,
     pub(crate) muted: bool,
     pub(crate) today: NaiveDate,
+    /// Minute stamp for a Cancel Log entry. `[cancelled::]` still uses
+    /// `today`.
+    pub(crate) stamp: &'a str,
     pub(crate) tasks_settings: &'a TasksSettings,
     pub(crate) note_settings: &'a NoteTaskSettings,
     /// Vault-relative note snapshots, including `path`.
@@ -400,6 +403,7 @@ pub(crate) fn plan_offer_close(
             input.source_text,
             task.line_index,
             input.today,
+            input.stamp,
             reason,
         ),
     };
@@ -607,6 +611,7 @@ fn edit_cancel_root(
     source_text: &str,
     line_index: usize,
     today: NaiveDate,
+    stamp: &str,
     reason: &str,
 ) -> String {
     let reason = one_line_reason(reason);
@@ -619,12 +624,19 @@ fn edit_cancel_root(
             vec![reason]
         };
     let edited = if reasons.is_empty() {
-        task_cancel::line::edit_source(source_text, line_index, today, &reasons)
+        task_cancel::line::edit_source(
+            source_text,
+            line_index,
+            today,
+            stamp,
+            &reasons,
+        )
     } else {
         task_cancel::line::edit_source_create_log(
             source_text,
             line_index,
             today,
+            stamp,
             &reasons,
         )
     };

@@ -1445,7 +1445,7 @@ fn insert_links_line(
 }
 
 /// Stage section provenance: a Cancel Log entry
-/// `*today* — 📥 merged into [[note#Heading]]` on S, creating the log
+/// `*stamp* — 📥 merged into [[note#Heading]]` on S, creating the log
 /// when absent. The same reason is never added twice.
 pub(crate) fn stage_section_provenance(
     staged: &mut BTreeMap<PathBuf, String>,
@@ -1487,6 +1487,7 @@ pub(crate) fn stage_section_provenance(
         &contents,
         task.line_index,
         context.today,
+        &context.stamp,
         &[reason],
     );
     staged.insert(source.0.clone(), edited.content);
@@ -1583,6 +1584,7 @@ pub(crate) fn cancel_source(
         source_is_new: false,
         ordered_reasons: vec![reason.to_string()],
         today: context.today,
+        stamp: context.stamp.clone(),
         note_index: context.note_index,
         tasks_settings: context.task_settings,
         note_settings: context.task_settings,

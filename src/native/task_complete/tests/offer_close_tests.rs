@@ -39,6 +39,7 @@ fn input<'a>(
         is_new_task: false,
         muted: false,
         today: date(),
+        stamp: "2026-11-05 14:32",
         tasks_settings: settings,
         note_settings: settings,
         snapshot,
@@ -127,7 +128,7 @@ fn cancel_reason_and_blank_reason_follow_task_card_log_policy() {
         concat!(
             "- [-] #task Retire hook [cancelled:: 2026-11-05] ^retire\n",
             "  - ❌ **CANCEL LOG**\n",
-            "    - *2026-11-05* — duplicate implementation\n",
+            "    - *2026-11-05 14:32* — duplicate implementation\n",
             "    - *2026-10-01* — earlier reason\n",
         )
     );
@@ -142,7 +143,7 @@ fn cancel_reason_and_blank_reason_follow_task_card_log_policy() {
     .expect("blank reason remains a valid cancel");
     assert!(blank
         .source_postimage
-        .contains("*2026-11-05* — 🤷 no reason given"));
+        .contains("*2026-11-05 14:32* — 🤷 no reason given"));
 
     let without_log = "- [ ] #task Retire hook ^retire\n";
     let no_log_snapshot = vec![(path.clone(), without_log.to_string())];
@@ -168,7 +169,7 @@ fn cancel_reason_and_blank_reason_follow_task_card_log_policy() {
     assert!(authored.source_postimage.contains("CANCEL LOG"));
     assert!(authored
         .source_postimage
-        .contains("*2026-11-05* — retire duplicate"));
+        .contains("*2026-11-05 14:32* — retire duplicate"));
 }
 
 #[test]

@@ -41,6 +41,9 @@ pub(crate) struct TaskCancelInput<'a> {
     /// labels and target-link spelling.
     pub(crate) ordered_reasons: Vec<String>,
     pub(crate) today: NaiveDate,
+    /// Minute stamp for the Cancel Log entry. `[cancelled::]` still uses
+    /// `today`.
+    pub(crate) stamp: String,
     pub(crate) note_index: &'a NoteIndex,
     pub(crate) tasks_settings: &'a TasksSettings,
     pub(crate) note_settings: &'a NoteTaskSettings,
@@ -136,6 +139,7 @@ pub(crate) fn plan_task_cancel(
         &input.source_text,
         input.source_line_index,
         input.today,
+        &input.stamp,
         &input.ordered_reasons,
     );
     let daily_base = if input.daily_path == input.source_path {
