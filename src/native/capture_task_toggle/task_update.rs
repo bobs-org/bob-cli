@@ -5,7 +5,9 @@ use crate::native::{
         first_child_indentation, first_direct_managed_log_start,
         leading_spaces_or_tabs_len, line_spans, list_marker_len,
     },
-    capture_schedule_log::{ScheduleLog, SEPARATOR, TRANSITION},
+    capture_schedule_log::{
+        ScheduleLog, AUTO_REASON_SEPARATOR, SEPARATOR, TRANSITION,
+    },
     freshness,
     task_fields::{
         format_calendar_date, inline_fields, parse_strict_calendar_date,
@@ -26,11 +28,15 @@ const PULL_FORWARD_ENTRY_EMPHASIS: &str = "_";
 
 pub(crate) const PULL_FORWARD_REASON: &str = "🍅 pulled into today's Pomodoro";
 
-/// `_<from> → <to>_ — 🍅 pulled into today's Pomodoro`: the Schedule Log
-/// entry a toggle's pull-forward writes.
-pub(crate) fn pull_forward_entry_text(from: &str, to: &str) -> String {
+/// `_<stamp> · <from> → <to>_ — 🍅 pulled into today's Pomodoro`: the
+/// Schedule Log entry a toggle's pull-forward writes.
+pub(crate) fn pull_forward_entry_text(
+    stamp: &str,
+    from: &str,
+    to: &str,
+) -> String {
     format!(
-        "{PULL_FORWARD_ENTRY_EMPHASIS}{from} {TRANSITION} {to}{PULL_FORWARD_ENTRY_EMPHASIS} {SEPARATOR} {PULL_FORWARD_REASON}"
+        "{PULL_FORWARD_ENTRY_EMPHASIS}{stamp} {AUTO_REASON_SEPARATOR} {from} {TRANSITION} {to}{PULL_FORWARD_ENTRY_EMPHASIS} {SEPARATOR} {PULL_FORWARD_REASON}"
     )
 }
 
@@ -58,6 +64,7 @@ pub(crate) fn plan_task_next(
     contents: &str,
     task_line_index: usize,
     today: NaiveDate,
+    stamp: &str,
 ) -> Option<TaskTogglePlan> {
     let lines = line_spans(contents);
     let line = *lines.get(task_line_index)?;
@@ -109,7 +116,8 @@ pub(crate) fn plan_task_next(
                 )
                 .unwrap_or_else(|| format!("{marker_indentation}\t"));
                 let today_text = format_calendar_date(today);
-                let entry_text = pull_forward_entry_text(old_date, &today_text);
+                let entry_text =
+                    pull_forward_entry_text(stamp, old_date, &today_text);
                 let entry_line =
                     format!("{entry_indent}{marker_bullet} {entry_text}");
                 final_content = insert_line_after(
@@ -144,6 +152,7 @@ pub(crate) fn plan_task_link(
     contents: &str,
     task_line_index: usize,
     today: NaiveDate,
+    stamp: &str,
 ) -> Option<TaskTogglePlan> {
     let lines = line_spans(contents);
     let line = *lines.get(task_line_index)?;
@@ -211,7 +220,8 @@ pub(crate) fn plan_task_link(
                 )
                 .unwrap_or_else(|| format!("{marker_indentation}\t"));
                 let today_text = format_calendar_date(today);
-                let entry_text = pull_forward_entry_text(old_date, &today_text);
+                let entry_text =
+                    pull_forward_entry_text(stamp, old_date, &today_text);
                 let entry_line =
                     format!("{entry_indent}{marker_bullet} {entry_text}");
                 final_content = insert_line_after(

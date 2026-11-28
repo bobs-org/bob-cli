@@ -32,11 +32,13 @@ pub(crate) struct NoteSnapshot {
 
 /// Planner inputs. `today` is the effective day (the `BOB_DAY_FILE` date
 /// when it parses, else the current date); `until` is both the due cutoff
-/// and the base the windows roll from.
+/// and the base the windows roll from. `stamp` is the run's one formatted
+/// write minute, shared by every Schedule entry this run writes.
 #[derive(Debug, Clone)]
 pub(crate) struct PlanContext<'a> {
     pub(crate) today: NaiveDate,
     pub(crate) until: NaiveDate,
+    pub(crate) stamp: String,
     pub(crate) seed: u64,
     pub(crate) priority: &'a PriorityProperty,
     pub(crate) selected_labels: Option<&'a [String]>,
@@ -480,7 +482,12 @@ fn plan_note(
             level.max_days(),
             (ctx.until > ctx.today).then_some(until_text.as_str()),
         );
-        let entry = capture_schedule_log::entry_text(Some(&from), &to, &reason);
+        let entry = capture_schedule_log::entry_text(
+            &ctx.stamp,
+            Some(&from),
+            Some(&to),
+            &reason,
+        );
         count_load(line, Some(new_date), load_counts, ctx);
         let reroll_index = note_rerolls.len();
         // Placeholder; the insertion kind is filled in when the write
@@ -672,6 +679,7 @@ mod tests {
         PlanContext {
             today: day(TODAY),
             until: day(TODAY),
+            stamp: "2026-09-28 12:00".to_string(),
             seed: 0x7f3a91c2,
             priority: property,
             selected_labels: None,
@@ -922,6 +930,7 @@ mod tests {
         let ctx = PlanContext {
             today: day(TODAY),
             until: day(TODAY),
+            stamp: "2026-09-28 12:00".to_string(),
             seed: 0x7f3a91c2,
             priority: &property,
             selected_labels: None,
@@ -989,6 +998,7 @@ mod tests {
         let ctx = PlanContext {
             today: day(TODAY),
             until: day(TODAY),
+            stamp: "2026-09-28 12:00".to_string(),
             seed: 1,
             priority: &property,
             selected_labels: None,
@@ -1044,7 +1054,7 @@ mod tests {
         assert!(reroll.to.as_str() >= "2026-10-13");
         assert!(reroll.to.as_str() <= "2026-11-04");
         assert!(plan.notes[0].updated.contains(&format!(
-            "*2026-10-02 → {}* — 🎲 P2 randomize · in **{}** (8–30) days from 2026-10-05",
+            "*2026-09-28 12:00 · 2026-10-02 → {}* — 🎲 P2 randomize · in **{}** (8–30) days from 2026-10-05",
             reroll.to, reroll.offset_days
         )));
     }
@@ -1290,7 +1300,7 @@ properties:
             reroll.to
         );
         let expected_entry = format!(
-            "*2026-09-10 → {}* — 🎲 P2 randomize · in **{}** (8–30) days",
+            "*2026-09-28 12:00 · 2026-09-10 → {}* — 🎲 P2 randomize · in **{}** (8–30) days",
             reroll.to, reroll.offset_days
         );
         for line in [&expected_task, &expected_entry, "### Blocked"] {
@@ -1338,7 +1348,7 @@ properties:
                 "\n",
                 "- [?] Ship it [priority:: medium] [scheduled:: 2026-10-14] #task\n",
                 "\t- 🗓️ **SCHEDULE LOG**\n",
-                "\t\t- *2026-09-10 → 2026-10-14* — 🎲 P2 randomize · in **16** (8–30) days\n",
+                "\t\t- *2026-09-28 12:00 · 2026-09-10 → 2026-10-14* — 🎲 P2 randomize · in **16** (8–30) days\n",
             )
         );
     }

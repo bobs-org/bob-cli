@@ -74,10 +74,12 @@ impl From<&PreparedReopenCandidate> for ReopenPlanInput {
 }
 
 /// Timezone, freshness, and Blocked-status inputs that stay I/O-free.
+/// `stamp` is the sync run's one formatted write minute.
 #[derive(Debug, Clone)]
 pub(crate) struct ReopenPlanContext {
     pub(crate) timezone: Tz,
     pub(crate) today: NaiveDate,
+    pub(crate) stamp: String,
     pub(crate) blocked_ok: bool,
     pub(crate) blocked_reason: Option<String>,
     /// `(slash path, block id)` identities linked under today's open
@@ -534,7 +536,7 @@ fn edit_open_row(
                 false,
             ))?;
     }
-    let entry = reopen_log_entry(candidate, ctx.timezone);
+    let entry = reopen_log_entry(candidate, ctx);
     if !log_has_message_card(
         &working,
         line_index,
@@ -946,9 +948,11 @@ fn replace_logical_line(
     ))
 }
 
-fn reopen_log_entry(candidate: &ReopenPlanInput, timezone: Tz) -> String {
-    let local = candidate.message_at.with_timezone(&timezone);
-    let date = local.date_naive();
+fn reopen_log_entry(
+    candidate: &ReopenPlanInput,
+    ctx: &ReopenPlanContext,
+) -> String {
+    let local = candidate.message_at.with_timezone(&ctx.timezone);
     let when = local.format("%Y-%m-%d %H:%M");
     let stem = mail_stem(&candidate.evidence.note);
     let card = format!("[[{stem}#^m-{}|{when}]]", candidate.message_id);
@@ -957,7 +961,7 @@ fn reopen_log_entry(candidate: &ReopenPlanInput, timezone: Tz) -> String {
     } else {
         format!("reply from {}", candidate.sender)
     };
-    format!("*{date}* — ✉️ {description} · {card}")
+    format!("*{}* — ✉️ {description} · {card}", ctx.stamp)
 }
 
 fn mail_stem(note: &str) -> String {
@@ -1116,6 +1120,7 @@ mod tests {
         ReopenPlanContext {
             timezone: TZ,
             today: today(),
+            stamp: "2026-11-14 16:32".to_string(),
             blocked_ok: true,
             blocked_reason: None,
             today_identities: BTreeSet::new(),
@@ -1268,6 +1273,15 @@ mod tests {
                 "{dest}"
             );
             assert!(dest.contains("reply from Ada"), "{dest}");
+            // The write decision: the entry stamp is the sync run's minute,
+            // not the message's arrival minute shown in the card alias.
+            assert!(
+                dest.contains(
+                    "*2026-11-14 16:32* — ✉️ reply from Ada · \
+                     [[aabbccdd#^m-1111aaaa|2026-11-14 10:00]]"
+                ),
+                "{dest}"
+            );
         }
     }
 

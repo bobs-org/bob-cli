@@ -643,7 +643,12 @@ fn scheduled_blocked_task_is_pulled_forward() {
     let sase = fs::read_to_string(vault.vault.join("sase.md")).expect("sase");
     assert!(sase.contains("- [*] #task #ref"), "{sase}");
     assert!(!sase.contains("[scheduled:: 2026-11-02]"), "{sase}");
-    assert!(sase.contains("2026-11-02 → 2026-10-16"), "{sase}");
+    assert!(
+        sase.contains(
+            "_2026-10-16 09:15 · 2026-11-02 → 2026-10-16_ — 🍅 pulled into today's Pomodoro"
+        ),
+        "{sase}"
+    );
 }
 
 #[test]

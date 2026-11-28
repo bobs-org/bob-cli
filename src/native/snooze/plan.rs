@@ -34,7 +34,7 @@ use super::{
         classify_rows, ClassifiedRows, ClassifyInput, ClassifyRow,
         IgnoreReason, ResolutionKind, RowState, TaskIdentity, TaskState,
     },
-    when::{format_hhmm, ResolvedTime, SnoozeClock},
+    when::{clock_stamp, format_hhmm, ResolvedTime, SnoozeClock},
 };
 
 /// One file the planner rewrote. Paths are vault-relative.
@@ -239,9 +239,12 @@ pub(crate) fn plan_add(input: &AddInput<'_>) -> Result<AddPlan, AddRefusal> {
         } else {
             task_contents.as_str()
         };
-        let Some(plan) =
-            plan_task_link(source, input.task.line_index, input.clock.date)
-        else {
+        let Some(plan) = plan_task_link(
+            source,
+            input.task.line_index,
+            input.clock.date,
+            &clock_stamp(input.clock),
+        ) else {
             return Err(AddRefusal::NotTask);
         };
         task_unchanged = plan.content == source;

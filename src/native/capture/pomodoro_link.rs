@@ -1,5 +1,6 @@
 //! Pomodoro link capture planning, including link-with-start.
 use super::*;
+use crate::native::task_log_stamp::task_log_stamp;
 use crate::native::task_reqs;
 
 #[allow(clippy::too_many_arguments)]
@@ -481,6 +482,7 @@ pub(super) fn plan_pomodoro_link_capture(
             &current_contents,
             current_task.line_index,
             today,
+            &task_log_stamp(now),
         )
             .ok_or_else(|| {
                 CaptureError::io(

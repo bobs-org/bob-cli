@@ -1102,13 +1102,16 @@ Each reopen removes the exact `#awaiting_reply` token and only its held
 `#prj_is_blocked`, and future schedule: `[?]` only when Blocked allows,
 otherwise `[ ]`. A blocker-free Ready result runs the existing
 `[unblocked::]` writer ([Freshness §5](freshness.md#5-who-stamps), vector
-UB19) with the usual WRITE skips. Reopening never stamps, promotes to
-Next, or creates Pomodoro Task Links.
+UB19) with the usual WRITE skips. Reopening never freshness-stamps,
+promotes to Next, or creates Pomodoro Task Links.
 
-Each reopen prepends a dated entry under a direct-child
+Each reopen prepends a stamped entry under a direct-child
 `📬 **REOPEN LOG**` with the exact triggering mail-card link (`bounced`
 when the trigger bounced), preserving history, indentation, and newlines;
-recovery dedupes the exact card. Reopening stays active with archive off,
+recovery dedupes the exact card. The entry stamp is the sync run's
+`YYYY-MM-DD HH:MM` write minute — one clock read per run, shared by every
+entry that run writes — while the card alias keeps showing the message's
+arrival minute. Reopening stays active with archive off,
 `--no-archive`, and `-l 0`.
 
 First lookback is run start minus 14 days; every search overlaps the

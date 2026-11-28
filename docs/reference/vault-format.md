@@ -161,13 +161,14 @@ parentheses (`[[note#^id]] (<label>)`). An empty list deletes the line.
 Relations never block, count as Pomodoro Task Links, or change status.
 
 Other machine-owned direct children (closed registry): `❌ **CANCEL LOG**`,
-`🧱 **BLOCKS:**`, legacy `🧩 **Sub-projects:**` on `^prj` (retired into the `## Projects` catalog),
+`🧱 **BLOCKS:**`, legacy `🧩 **Sub-projects:**` on `^prj` (retired),
 `🪢 **LINKS:**`, `🪢 **LINKED FROM:**`, `🗓️ **SCHEDULE LOG**`,
-`🛠️ **WORK LOG**`, `🥀 **ROTTEN LOG**` with newest-first rung events.
+`🛠️ **WORK LOG**`, `🥀 **ROTTEN LOG**`,
+`📬 **REOPEN LOG**`.
 ### Task log entries
 
 A stamp is the local, zero-padded 24-hour write minute `YYYY-MM-DD HH:MM`
-(seconds truncate). The canonical entry is `*STAMP* — BODY`; readers also
+(seconds truncate). The canonical entry: `*STAMP* — BODY`; readers also
 accept legacy `*YYYY-MM-DD* — BODY` and reject other timestamp forms. Schedule
 keeps dates inside its italic lead: `*STAMP · FROM → TO*`, `*STAMP · TO*`, or
 `*STAMP*`; legacy `*FROM → TO*` and `*TO*` remain valid. Transition dates keep
@@ -175,22 +176,23 @@ their meaning. Work, Rotten, and Cancel stamp the write minute
 (`[cancelled::]` stays a date).
 
 Rotten bodies keep their rung grammar: a counted keep is
-`*STAMP* — <reason> · kept N× in <Rung>` (or `at <Level>` for P-levels); blank
-reasons log `🤷 no reason given`. Stay, step, P4 re-roll, and drop use
+`*STAMP* — <reason> · kept N× in <Rung>` (or `at <Level>` for P-levels); blanks log `🤷 no reason given`. Stay, step, P4 re-roll, and drop use
 `stayed in <Rung> after N keeps`, `🍂 <From> → <To> · after N keeps`,
 `🍂 rolled again at <Level> · after N keeps`, and
-`🍂 <Rung> → dropped · after N keeps`. Legacy `kept N×` means Ready and
-`kept in Next` means an uncounted Next keep. Marker readers accept optional
+`🍂 <Rung> → dropped · after N keeps`. Legacy `kept N×` means Ready; `kept in Next` means an uncounted Next keep. Marker readers accept optional
 emoji VS16, emoji-less `**ROTTEN LOG**`, legacy `**Rotten log**`, and an
 optional colon. None is a Pomodoro Task Link; `<Level>` is the configured
 label, not `[priority::]`.
 
 The stamp is the commit minute, not prompt-open, session-start, or note date.
-Writers use canonical stamps; previews show current output and commit reads the
-stamp again. One clock read and stamp cover a gesture's targets and log kinds.
-bob-cli uses resolved `now`; plugins use host local time. Field dates stay
-dates. Logs are immutable: no backfill, and moves, splits, merges, promotions,
-and reversals carry entries byte for byte. Displays append ` HH:MM` when
+Writers use canonical stamps; previews render the bytes the commit writes.
+One clock read covers a gesture's targets and log kinds: Schedule writers
+stamp the lead from the read (pull-forward keeps `_` emphasis), and Reopen
+stamps the write minute; its card alias keeps the arrival minute. Dedup stays
+keyed on the card id.
+bob-cli uses resolved `now`, plugins host local time. Field dates stay
+dates. Logs are immutable: no backfill; moves, splits, merges, promotions,
+reversals carry entries byte for byte. Displays append ` HH:MM` when
 present. DST can repeat wall-clock minutes; newest-first order is authoritative.
 
 Contract: [Task dependency links](../task-dependencies.md).

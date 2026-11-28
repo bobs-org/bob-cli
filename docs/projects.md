@@ -659,9 +659,10 @@ same `~/.config/bob/config.yml` levels as the picker. `N` is the P-level key
 (1-4 today), so `$2` matches pressing `Ctrl+Shift+P` then `2` on the Task
 Card. Capture leaves the task's `[ ]` marker as written; `bob task reconcile`
 is what later marks a future-scheduled task Blocked, not capture itself. A
-rolled `$<N>` also writes the same `🗓️ **SCHEDULE LOG**` entry the picker
-would, always as a `P0 → <to>` transition since a brand-new capture
-never has a previous priority field. Its JSON output keeps the same
+rolled `$<N>` also writes a `🗓️ **SCHEDULE LOG**` entry in the stamped form
+(`*STAMP · DATE* — …`, always as a `P0 → <to>` transition since a brand-new
+capture never has a previous priority field), where the stamp is the capture
+run's write minute. Its JSON output keeps the same
 `schedule_log` shape; only the rendered reason string and rendered line text
 carry the bold exact offset. `$<N> s:<N>` writes no entry, because the
 explicit `s:<N>` wins the scheduled date and the roll never happens; see

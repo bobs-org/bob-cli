@@ -223,7 +223,7 @@ fn capture_task_toggle_named_creation_dry_run_and_pull_forward() {
     assert_eq!(json["removed_scheduled"], "2026-07-20");
     assert_eq!(
         json["schedule_log"]["lines"][0],
-        "    - _2026-07-20 → 2026-07-10_ — 🍅 pulled into today's Pomodoro"
+        "    - _2026-07-10 13:40 · 2026-07-20 → 2026-07-10_ — 🍅 pulled into today's Pomodoro"
     );
     assert_eq!(
         fs::read_to_string(&target).expect("read dry target"),
@@ -261,7 +261,7 @@ fn capture_task_toggle_named_creation_dry_run_and_pull_forward() {
             "- [*] #task Scheduled work [type:: DEEP WORK] [fresh:: 2026-07-10] ^sched\n",
             "  - 🗓️ **SCHEDULE LOG**
 ",
-            "    - _2026-07-20 → 2026-07-10_ — 🍅 pulled into today's Pomodoro\n",
+            "    - _2026-07-10 13:40 · 2026-07-20 → 2026-07-10_ — 🍅 pulled into today's Pomodoro\n",
             "    - *2026-07-01* — older\n",
             "- [?] #task No log [scheduled::2026-07-25] ^nolog\n",
         )
@@ -291,7 +291,7 @@ fn capture_task_toggle_named_creation_dry_run_and_pull_forward() {
             "- [*] #task Scheduled work [type:: DEEP WORK] [fresh:: 2026-07-10] ^sched\n",
             "  - 🗓️ **SCHEDULE LOG**
 ",
-            "    - _2026-07-20 → 2026-07-10_ — 🍅 pulled into today's Pomodoro\n",
+            "    - _2026-07-10 13:40 · 2026-07-20 → 2026-07-10_ — 🍅 pulled into today's Pomodoro\n",
             "    - *2026-07-01* — older\n",
             "- [*] #task No log [type:: DEEP WORK] [fresh:: 2026-07-10] ^nolog\n",
         )

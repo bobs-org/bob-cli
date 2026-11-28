@@ -24,6 +24,7 @@ use super::{
     config, env as bob_env, ob, pomodoro,
     randomize_plan::{self, NoteSnapshot, Plan, PlanContext, Reroll},
     style::{display_width, pad_right, sparkline, Styler},
+    task_log_stamp::task_log_stamp,
     task_status_hooks::{
         daily_anchor_date, markdown_files, read_tasks_settings,
         validate_blocked_status,
@@ -274,8 +275,11 @@ fn run_request(matches: &ArgMatches, format: OutputFormat) -> i32 {
 
     let vault = bob_env::bob_dir();
     let daily_path = pomodoro::day_file_for(&vault);
-    let today =
-        daily_anchor_date(&daily_path, bob_env::current_datetime().date());
+    // One clock read per run: every Schedule entry this run writes shares
+    // the same stamp.
+    let now = bob_env::current_datetime();
+    let today = daily_anchor_date(&daily_path, now.date());
+    let stamp = task_log_stamp(now);
 
     let until = match parse_until(matches.get_one::<OsString>("until"), today) {
         Ok(until) => until,
@@ -300,7 +304,7 @@ fn run_request(matches: &ArgMatches, format: OutputFormat) -> i32 {
                 dry_run,
                 offline,
                 retry_secs,
-                RunParams::new(today, until, seed, None),
+                RunParams::new(today, until, stamp.clone(), seed, None),
                 &vault,
                 &daily_path,
             );
@@ -357,7 +361,7 @@ fn run_request(matches: &ArgMatches, format: OutputFormat) -> i32 {
         dry_run,
         offline,
         retry_secs,
-        RunParams::new(today, until, seed, selected),
+        RunParams::new(today, until, stamp, seed, selected),
         &vault,
         &daily_path,
     );
@@ -367,9 +371,11 @@ fn run_request(matches: &ArgMatches, format: OutputFormat) -> i32 {
 }
 
 /// The effective-day, cutoff, seed, and level inputs one run plans from.
+/// `stamp` is the run's one formatted write minute, sampled once per run.
 struct RunParams {
     today: NaiveDate,
     until: NaiveDate,
+    stamp: String,
     seed: u64,
     selected: Option<Vec<String>>,
 }
@@ -378,12 +384,14 @@ impl RunParams {
     fn new(
         today: NaiveDate,
         until: NaiveDate,
+        stamp: String,
         seed: u64,
         selected: Option<Vec<String>>,
     ) -> Self {
         Self {
             today,
             until,
+            stamp,
             seed,
             selected,
         }
@@ -455,6 +463,7 @@ struct Report {
     dry_run: bool,
     today: NaiveDate,
     until: NaiveDate,
+    stamp: String,
     seed: u64,
     selected: Option<Vec<String>>,
     vault: PathBuf,
@@ -487,6 +496,7 @@ impl Report {
             dry_run,
             today: params.today,
             until: params.until,
+            stamp: params.stamp,
             seed: params.seed,
             selected: params.selected,
             vault: vault.to_path_buf(),
@@ -958,6 +968,7 @@ fn plan_once(
     let context = PlanContext {
         today: report.today,
         until: report.until,
+        stamp: report.stamp.clone(),
         seed: report.seed,
         priority: property,
         selected_labels: report.selected.as_deref(),

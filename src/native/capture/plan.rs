@@ -1,6 +1,7 @@
 //! Batch/item planning and capture formatting helpers.
 use super::keep_moving_net::KeepMovingTrace;
 use super::*;
+use crate::native::task_log_stamp::task_log_stamp;
 use std::collections::HashSet;
 
 pub(super) fn clip_plan_error(
@@ -3927,6 +3928,7 @@ fn plan_capture_item_inner(
                 child_indent.as_deref().unwrap_or("\t"),
                 scheduled,
                 reason,
+                &task_log_stamp(now),
             )
         })
     });

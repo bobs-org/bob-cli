@@ -13,6 +13,8 @@
 use chrono::{NaiveDate, NaiveTime, TimeZone};
 use chrono_tz::Tz;
 
+use crate::native::task_log_stamp::task_log_stamp;
+
 /// Injected clock: today's date, the current wall time, and Bob's zone.
 /// Callers build this from `env::current_datetime`,
 /// `env::configured_timezone`, or test fixtures; this module never reads
@@ -22,6 +24,17 @@ pub(crate) struct SnoozeClock {
     pub(crate) date: NaiveDate,
     pub(crate) now_minutes: u16,
     pub(crate) zone: Tz,
+}
+
+/// Format a [`SnoozeClock`] as a task-log write stamp (`YYYY-MM-DD HH:MM`),
+/// the minute the gesture commits.
+pub(crate) fn clock_stamp(clock: SnoozeClock) -> String {
+    let time = NaiveTime::from_num_seconds_from_midnight_opt(
+        u32::from(clock.now_minutes) * 60,
+        0,
+    )
+    .unwrap_or_default();
+    task_log_stamp(clock.date.and_time(time))
 }
 
 /// Resolved target time.

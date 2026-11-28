@@ -9,6 +9,7 @@ use super::*;
 use crate::native::capture_active_tasks;
 use crate::native::projects::CatalogState;
 use crate::native::task_fields;
+use crate::native::task_log_stamp::task_log_stamp;
 use crate::native::task_move::{
     movable_roots, resolve_movable, IdCollisionPolicy, Ineligible, MovableRoot,
     MovePlacement, MoveRequest, MoveSelector, PlanError,
@@ -217,7 +218,12 @@ pub(super) fn plan_project_note_item(
         .transpose()?;
     let schedule_log = schedule_log_reason.and_then(|reason| {
         scheduled.as_deref().map(|scheduled| {
-            capture_schedule_log::plan("\t", scheduled, reason)
+            capture_schedule_log::plan(
+                "\t",
+                scheduled,
+                reason,
+                &task_log_stamp(now),
+            )
         })
     });
 

@@ -606,6 +606,22 @@ fn randomize_live_offline_rewrites_notes_with_status_log_and_grouping() {
         plain.contains("🎲 P2 randomize"),
         "expected randomize log reason in plain note:\n{plain}"
     );
+    // One `now` per run: every rerolled entry shares one stamp.
+    for (name, contents) in
+        [("project", &project), ("plain", &plain), ("daily", &daily)]
+    {
+        let mut stamped = 0;
+        for line in contents.lines() {
+            if line.contains("randomize · in") {
+                assert!(
+                    line.contains("*2026-09-28 12:00 · "),
+                    "expected the run's shared stamp in {name}: {line}"
+                );
+                stamped += 1;
+            }
+        }
+        assert!(stamped > 0, "expected stamped reroll lines in {name}");
+    }
     // Excluded tasks are byte-untouched.
     for line in [
         "- [ ] Due P0 [scheduled:: 2026-09-10] #task\n",

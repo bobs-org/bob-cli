@@ -24,15 +24,17 @@ fn pull_forward_entry_text_matches_vault_fixture() {
     // Byte-for-byte parity with the recorded example in sase.md, per the
     // plan's design doc.
     assert_eq!(
-        pull_forward_entry_text("2026-09-01", "2026-08-25"),
-        "_2026-09-01 → 2026-08-25_ — 🍅 pulled into today's Pomodoro"
+        pull_forward_entry_text("2026-08-25 14:32", "2026-09-01", "2026-08-25"),
+        "_2026-08-25 14:32 · 2026-09-01 → 2026-08-25_ — 🍅 pulled into today's Pomodoro"
     );
 }
 
 #[test]
 fn sets_next_without_schedule_field() {
     let contents = "- [ ] Buy milk ^task1\n";
-    let plan = plan_task_next(contents, 0, date(2026, 6, 15)).expect("plan");
+    let plan =
+        plan_task_next(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
+            .expect("plan");
     assert_eq!(plan.previous_status_symbol, ' ');
     assert_eq!(plan.new_status_symbol, '*');
     assert_eq!(plan.removed_scheduled, None);
@@ -43,7 +45,9 @@ fn sets_next_without_schedule_field() {
 #[test]
 fn blocked_is_forced_to_next() {
     let contents = "- [?] Waiting ^task1\n";
-    let plan = plan_task_next(contents, 0, date(2026, 6, 15)).expect("plan");
+    let plan =
+        plan_task_next(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
+            .expect("plan");
     assert_eq!(plan.previous_status_symbol, '?');
     assert_eq!(plan.new_status_symbol, '*');
     assert_eq!(plan.content, "- [*] Waiting ^task1\n");
@@ -52,7 +56,9 @@ fn blocked_is_forced_to_next() {
 #[test]
 fn removes_single_future_scheduled_field() {
     let contents = "- [ ] Ship it [scheduled:: 2026-11-02] ^task1\n";
-    let plan = plan_task_next(contents, 0, date(2026, 6, 15)).expect("plan");
+    let plan =
+        plan_task_next(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
+            .expect("plan");
     assert_eq!(plan.removed_scheduled.as_deref(), Some("2026-11-02"));
     assert_eq!(plan.content, "- [*] Ship it ^task1\n");
     assert!(plan.schedule_log.is_none());
@@ -61,7 +67,9 @@ fn removes_single_future_scheduled_field() {
 #[test]
 fn two_scheduled_fields_retire_nothing() {
     let contents = "- [ ] Ship it [scheduled:: 2026-11-02] [scheduled:: 2026-12-01] ^task1\n";
-    let plan = plan_task_next(contents, 0, date(2026, 6, 15)).expect("plan");
+    let plan =
+        plan_task_next(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
+            .expect("plan");
     assert_eq!(plan.removed_scheduled, None);
     assert_eq!(plan.new_status_symbol, '*');
     assert!(plan.content.contains("[scheduled:: 2026-11-02]"));
@@ -71,7 +79,9 @@ fn two_scheduled_fields_retire_nothing() {
 #[test]
 fn past_or_today_schedule_retires_nothing() {
     let contents = "- [ ] Ship it [scheduled:: 2026-06-15] ^task1\n";
-    let plan = plan_task_next(contents, 0, date(2026, 6, 15)).expect("plan");
+    let plan =
+        plan_task_next(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
+            .expect("plan");
     assert_eq!(plan.removed_scheduled, None);
     assert!(plan.content.contains("[scheduled:: 2026-06-15]"));
 }
@@ -83,13 +93,15 @@ fn writes_pull_forward_entry_reusing_existing_indentation() {
         "\t- 🗓️ **SCHEDULE LOG**\n",
         "\t\t- *2026-08-01 → 2026-07-01* — some other reason\n",
     );
-    let plan = plan_task_next(contents, 0, date(2026, 6, 15)).expect("plan");
+    let plan =
+        plan_task_next(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
+            .expect("plan");
     let schedule_log = plan.schedule_log.expect("schedule log");
     assert_eq!(schedule_log.reason, PULL_FORWARD_REASON);
     assert_eq!(
         schedule_log.lines,
         vec![
-            "\t\t- _2026-11-02 → 2026-06-15_ — 🍅 pulled into today's Pomodoro"
+            "\t\t- _2026-06-15 09:05 · 2026-11-02 → 2026-06-15_ — 🍅 pulled into today's Pomodoro"
                 .to_string()
         ]
     );
@@ -98,7 +110,7 @@ fn writes_pull_forward_entry_reusing_existing_indentation() {
         concat!(
             "- [*] Ship it ^task1\n",
             "\t- 🗓️ **SCHEDULE LOG**\n",
-            "\t\t- _2026-11-02 → 2026-06-15_ — 🍅 pulled into today's Pomodoro\n",
+            "\t\t- _2026-06-15 09:05 · 2026-11-02 → 2026-06-15_ — 🍅 pulled into today's Pomodoro\n",
             "\t\t- *2026-08-01 → 2026-07-01* — some other reason\n",
         )
     );
@@ -111,12 +123,14 @@ fn schedule_log_falls_back_to_marker_indent_plus_tab_with_no_existing_entries()
         "- [ ] Ship it [scheduled:: 2026-11-02] ^task1\n",
         "\t- 🗓️ **SCHEDULE LOG**\n",
     );
-    let plan = plan_task_next(contents, 0, date(2026, 6, 15)).expect("plan");
+    let plan =
+        plan_task_next(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
+            .expect("plan");
     let schedule_log = plan.schedule_log.expect("schedule log");
     assert_eq!(
         schedule_log.lines,
         vec![
-            "\t\t- _2026-11-02 → 2026-06-15_ — 🍅 pulled into today's Pomodoro"
+            "\t\t- _2026-06-15 09:05 · 2026-11-02 → 2026-06-15_ — 🍅 pulled into today's Pomodoro"
                 .to_string()
         ]
     );
@@ -125,7 +139,9 @@ fn schedule_log_falls_back_to_marker_indent_plus_tab_with_no_existing_entries()
 #[test]
 fn no_schedule_log_marker_means_no_entry_even_when_field_removed() {
     let contents = "- [ ] Ship it [scheduled:: 2026-11-02] ^task1\n";
-    let plan = plan_task_next(contents, 0, date(2026, 6, 15)).expect("plan");
+    let plan =
+        plan_task_next(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
+            .expect("plan");
     assert_eq!(plan.removed_scheduled.as_deref(), Some("2026-11-02"));
     assert!(plan.schedule_log.is_none());
 }
@@ -133,17 +149,31 @@ fn no_schedule_log_marker_means_no_entry_even_when_field_removed() {
 #[test]
 fn preserves_crlf_line_endings() {
     let contents = "- [ ] Ship it [scheduled:: 2026-11-02] ^task1\r\n\t- 🗓️ **SCHEDULE LOG**\r\n";
-    let plan = plan_task_next(contents, 0, date(2026, 6, 15)).expect("plan");
+    let plan =
+        plan_task_next(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
+            .expect("plan");
     assert_eq!(
         plan.content,
-        "- [*] Ship it ^task1\r\n\t- 🗓️ **SCHEDULE LOG**\r\n\t\t- _2026-11-02 → 2026-06-15_ — 🍅 pulled into today's Pomodoro\r\n"
+        "- [*] Ship it ^task1\r\n\t- 🗓️ **SCHEDULE LOG**\r\n\t\t- _2026-06-15 09:05 · 2026-11-02 → 2026-06-15_ — 🍅 pulled into today's Pomodoro\r\n"
     );
 }
 
 #[test]
 fn returns_none_for_non_task_or_out_of_range_lines() {
-    assert!(plan_task_next("plain text\n", 0, date(2026, 6, 15)).is_none());
-    assert!(plan_task_next("- [ ] Task\n", 5, date(2026, 6, 15)).is_none());
+    assert!(plan_task_next(
+        "plain text\n",
+        0,
+        date(2026, 6, 15),
+        "2026-06-15 09:05"
+    )
+    .is_none());
+    assert!(plan_task_next(
+        "- [ ] Task\n",
+        5,
+        date(2026, 6, 15),
+        "2026-06-15 09:05"
+    )
+    .is_none());
 }
 
 #[test]

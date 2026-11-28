@@ -721,10 +721,22 @@ fn schedule_and_priority_rolls_are_shared_within_each_target_run() {
     assert_eq!(captures[2]["priority"], "high");
     let rolled = captures[2]["scheduled"].as_str().expect("rolled date");
     assert_eq!(rolled, "2026-08-03");
+    // One `now` per run: both rolled targets share a byte-identical stamp.
+    let first_log = captures[2]["schedule_log"]["lines"]
+        .as_array()
+        .expect("first schedule log");
+    let second_log = captures[3]["schedule_log"]["lines"]
+        .as_array()
+        .expect("second schedule log");
+    assert_eq!(first_log, second_log);
+    assert_eq!(
+        first_log[1].as_str().expect("entry line"),
+        "\t\t- *2026-07-31 10:11 · 2026-08-03* — 🎲 P0 → P1 · in **3** (2–7) days"
+    );
     assert_eq!(
         fs::read_to_string(&note).expect("read note"),
         format!(
-            "- [ ] #task Alpha ^a\n\t- Explicit [scheduled::{date}]\n\t- Rolled [priority::high] [scheduled::{rolled}]\n\t\t- 🗓️ **SCHEDULE LOG**\n\t\t\t- *{rolled}* — 🎲 P0 → P1 · in **3** (2–7) days\n- [ ] #task Beta ^b\n\t- Explicit [scheduled::{date}]\n\t- Rolled [priority::high] [scheduled::{rolled}]\n\t\t- 🗓️ **SCHEDULE LOG**\n\t\t\t- *{rolled}* — 🎲 P0 → P1 · in **3** (2–7) days\n",
+            "- [ ] #task Alpha ^a\n\t- Explicit [scheduled::{date}]\n\t- Rolled [priority::high] [scheduled::{rolled}]\n\t\t- 🗓️ **SCHEDULE LOG**\n\t\t\t- *2026-07-31 10:11 · {rolled}* — 🎲 P0 → P1 · in **3** (2–7) days\n- [ ] #task Beta ^b\n\t- Explicit [scheduled::{date}]\n\t- Rolled [priority::high] [scheduled::{rolled}]\n\t\t- 🗓️ **SCHEDULE LOG**\n\t\t\t- *2026-07-31 10:11 · {rolled}* — 🎲 P0 → P1 · in **3** (2–7) days\n",
             date = captures[0]["scheduled"].as_str().unwrap(),
             rolled = rolled,
         )

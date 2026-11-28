@@ -169,8 +169,12 @@ After (rolled 21 days into the P2 8–30 window):
 
 - [?] #task Review the onboarding draft [priority:: medium] [scheduled:: 2026-10-19] ^onboard-review
   - 🗓️ **SCHEDULE LOG**
-    - *2026-09-10 → 2026-10-19* — 🎲 P2 randomize · in **21** (8–30) days
+    - *2026-09-28 14:32 · 2026-09-10 → 2026-10-19* — 🎲 P2 randomize · in **21** (8–30) days
 ```
+
+The italic lead opens with the run's `YYYY-MM-DD HH:MM` write stamp: one
+clock read per `bob task reroll` run, shared byte-identical by every entry
+that run writes.
 
 If any postimage sets `[?]`, the Tasks status registry must pass hooks'
 Blocked-status validation. Otherwise the run fails before any write.

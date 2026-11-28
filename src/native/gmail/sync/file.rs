@@ -55,6 +55,7 @@ use crate::native::{
         GmailError,
     },
     ob, pref_journal,
+    task_log_stamp::task_log_stamp,
     task_move::{
         plan_task_move, IdCollisionPolicy, MovePlacement, MoveRequest,
         MoveSelector, VaultSnapshot,
@@ -1978,7 +1979,10 @@ fn apply_reopen_plan(
     };
     let original_notes = snapshot.notes.clone();
     let (blocked_ok, blocked_reason) = hold::blocked_status_for_hold(vault);
-    let today = bob_env::current_datetime().date();
+    // One clock read per sync run: every Reopen entry this run writes
+    // shares the same stamp.
+    let now = bob_env::current_datetime();
+    let today = now.date();
     let today_identities = today_linked_task_identities(
         vault,
         &crate::native::pomodoro::day_file_for(vault),
@@ -1990,6 +1994,7 @@ fn apply_reopen_plan(
         &ReopenPlanContext {
             timezone,
             today,
+            stamp: task_log_stamp(now),
             blocked_ok,
             blocked_reason,
             today_identities,

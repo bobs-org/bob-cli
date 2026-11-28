@@ -1,8 +1,9 @@
 //! Byte-for-byte parity with the Obsidian `Ctrl+Shift+P` picker's
 //! `🗓️ **SCHEDULE LOG**` marker and roll-reason text. Mirrors the constants
-//! near `plugins/bob-navigation-hotkeys/main.js:250-274` and the plugin's
-//! schedule-log/priority-roll formatters; `scripts/test-navigation-hotkeys.cjs`
-//! keeps the picker's own fixture of the exact bytes reproduced here.
+//! in the nav plugin's `src/030-schedule-log.js` formatter and its
+//! schedule-log/priority-roll formatters;
+//! `scripts/test-navigation-hotkeys.cjs` keeps the picker's own fixture of
+//! the exact bytes reproduced here.
 
 //! Randomize insertions and reasons live here too; see [`randomize_reason`]
 //! and [`plan_entry_insertion`].
@@ -21,27 +22,27 @@ use super::{
     markdown,
 };
 
-/// `SCHEDULE_LOG_EMOJI` + `SCHEDULE_LOG_LABEL` in main.js. The calendar emoji
+/// `SCHEDULE_LOG_EMOJI` + `SCHEDULE_LOG_LABEL` in the nav plugin's `src/030-schedule-log.js`. The calendar emoji
 /// is followed by the variation selector `U+FE0F`; dropping it still renders
 /// in most fonts but fails the plugin's `SCHEDULE_LOG_PARENT_RE`.
 pub(crate) const MARKER_TEXT: &str = "🗓️ **SCHEDULE LOG**";
-/// `SCHEDULE_LOG_ENTRY_EMPHASIS` in main.js.
+/// `SCHEDULE_LOG_ENTRY_EMPHASIS` in the nav plugin's `src/030-schedule-log.js`.
 pub(crate) const ENTRY_EMPHASIS: &str = "*";
-/// `SCHEDULE_LOG_SEPARATOR` in main.js, without its surrounding spaces.
+/// `SCHEDULE_LOG_SEPARATOR` in the nav plugin's `src/030-schedule-log.js`, without its surrounding spaces.
 /// Em dash, `U+2014`.
 pub(crate) const SEPARATOR: &str = "—";
-/// `SCHEDULE_LOG_TRANSITION` in main.js, without its surrounding spaces.
+/// `SCHEDULE_LOG_TRANSITION` in the nav plugin's `src/030-schedule-log.js`, without its surrounding spaces.
 /// Right arrow, `U+2192`.
 pub(crate) const TRANSITION: &str = "→";
-/// `SCHEDULE_LOG_AUTO_REASON_EMOJI` in main.js. Die, `U+1F3B2`.
+/// `SCHEDULE_LOG_AUTO_REASON_EMOJI` in the nav plugin's `src/030-schedule-log.js`. Die, `U+1F3B2`.
 pub(crate) const AUTO_REASON_EMOJI: &str = "🎲";
-/// `SCHEDULE_LOG_AUTO_REASON_SEPARATOR` in main.js, without its surrounding
+/// `SCHEDULE_LOG_AUTO_REASON_SEPARATOR` in the nav plugin's `src/030-schedule-log.js`, without its surrounding
 /// spaces. Middle dot, `U+00B7`.
 pub(crate) const AUTO_REASON_SEPARATOR: &str = "·";
-/// `IMPLICIT_PRIORITY_LEVEL_LABEL` in main.js.
+/// `IMPLICIT_PRIORITY_LEVEL_LABEL` in the nav plugin's `src/030-schedule-log.js`.
 pub(crate) const IMPLICIT_LEVEL_LABEL: &str = "P0";
 
-/// `formatPriorityRollScheduleReason` in main.js, restricted to the
+/// `formatPriorityRollScheduleReason` in the nav plugin's `src/030-schedule-log.js`, restricted to the
 /// `source: "priority"` branch that a `$<N>` capture always takes. The die
 /// emoji marks this as machine-rolled; the roll window's en dash (`U+2013`) is
 /// distinct from both the transition arrow and the entry separator's em dash.
@@ -62,15 +63,25 @@ pub(crate) fn priority_roll_reason(
     )
 }
 
-/// `formatScheduleLogEntryText` in main.js: `*<from> → <to>* — <reason>`,
-/// or `*<to>* — <reason>` when there is no previous value.
-pub(crate) fn entry_text(from: Option<&str>, to: &str, reason: &str) -> String {
-    match from {
-        Some(from) => format!(
-            "{ENTRY_EMPHASIS}{from} {TRANSITION} {to}{ENTRY_EMPHASIS} {SEPARATOR} {reason}"
+/// `formatScheduleLogEntryText` in the nav plugin's
+/// `src/030-schedule-log.js`: `*<stamp> · <from> → <to>* — <reason>`,
+/// `*<stamp> · <to>* — <reason>` when there is no previous value, or
+/// `*<stamp>* — <reason>` when there is no schedule value at all.
+pub(crate) fn entry_text(
+    stamp: &str,
+    from: Option<&str>,
+    to: Option<&str>,
+    reason: &str,
+) -> String {
+    match (from, to) {
+        (Some(from), Some(to)) => format!(
+            "{ENTRY_EMPHASIS}{stamp} {AUTO_REASON_SEPARATOR} {from} {TRANSITION} {to}{ENTRY_EMPHASIS} {SEPARATOR} {reason}"
         ),
-        None => {
-            format!("{ENTRY_EMPHASIS}{to}{ENTRY_EMPHASIS} {SEPARATOR} {reason}")
+        (None, Some(to)) => format!(
+            "{ENTRY_EMPHASIS}{stamp} {AUTO_REASON_SEPARATOR} {to}{ENTRY_EMPHASIS} {SEPARATOR} {reason}"
+        ),
+        (_, None) => {
+            format!("{ENTRY_EMPHASIS}{stamp}{ENTRY_EMPHASIS} {SEPARATOR} {reason}")
         }
     }
 }
@@ -81,16 +92,17 @@ pub(crate) struct ScheduleLog {
     pub(crate) lines: Vec<String>,
 }
 
-/// `formatScheduleLogParentBullet` + `formatScheduleLogEntryBullet` in
-/// main.js, restricted to a brand-new task with no existing schedule log:
-/// always a two-line block, the marker bullet then one entry with no
-/// `<from> → ` half.
+/// `formatScheduleLogParentBullet` + `formatScheduleLogEntryBullet` in the
+/// nav plugin's `src/030-schedule-log.js`, restricted to a brand-new task
+/// with no existing schedule log: always a two-line block, the marker
+/// bullet then one entry with no `<from> → ` half.
 pub(crate) fn plan(
     indent_unit: &str,
     scheduled: &str,
     reason: String,
+    stamp: &str,
 ) -> ScheduleLog {
-    let entry = entry_text(None, scheduled, &reason);
+    let entry = entry_text(stamp, None, Some(scheduled), &reason);
     ScheduleLog {
         reason,
         lines: vec![
@@ -310,13 +322,30 @@ mod tests {
     #[test]
     fn plan_matches_the_picker_fixture() {
         let reason = priority_roll_reason("P0", "P4", 91, 91, 365);
-        let log = plan("\t", "2026-11-02", reason);
+        let log = plan("\t", "2026-11-02", reason, "2026-11-28 14:32");
         assert_eq!(
             log.lines,
             vec![
                 "\t- 🗓️ **SCHEDULE LOG**",
-                "\t\t- *2026-11-02* — 🎲 P0 → P4 · in **91** (91–365) days",
+                "\t\t- *2026-11-28 14:32 · 2026-11-02* — 🎲 P0 → P4 · in **91** (91–365) days",
             ]
+        );
+    }
+
+    #[test]
+    fn entry_text_writes_the_conformance_vectors() {
+        let stamp = "2026-11-28 14:32";
+        assert_eq!(
+            entry_text(stamp, Some("2026-11-18"), Some("2026-12-02"), "R"),
+            "*2026-11-28 14:32 · 2026-11-18 → 2026-12-02* — R"
+        );
+        assert_eq!(
+            entry_text(stamp, None, Some("2026-12-01"), "R"),
+            "*2026-11-28 14:32 · 2026-12-01* — R"
+        );
+        assert_eq!(
+            entry_text(stamp, None, None, "R"),
+            "*2026-11-28 14:32* — R"
         );
     }
 
@@ -330,7 +359,8 @@ mod tests {
     #[test]
     fn entry_line_uses_the_exact_codepoints() {
         let reason = priority_roll_reason("P0", "P4", 91, 91, 365);
-        let entry = entry_text(None, "2026-11-02", &reason);
+        let entry =
+            entry_text("2026-11-28 14:32", None, Some("2026-11-02"), &reason);
         assert!(entry.contains('\u{2014}'), "missing em dash separator");
         assert!(entry.contains('\u{1F3B2}'), "missing die emoji");
         assert!(entry.contains('\u{2192}'), "missing transition arrow");
@@ -341,7 +371,7 @@ mod tests {
     #[test]
     fn plan_uses_a_two_space_indent_unit() {
         let reason = priority_roll_reason("P0", "P1", 2, 2, 7);
-        let log = plan("  ", "2026-08-05", reason);
+        let log = plan("  ", "2026-08-05", reason, "2026-11-28 14:32");
         assert_eq!(log.lines[0], "  - 🗓️ **SCHEDULE LOG**");
         assert!(log.lines[1].starts_with("    - "));
     }
@@ -349,15 +379,31 @@ mod tests {
     #[test]
     fn entry_text_renders_the_transition_form_with_a_prior_date() {
         let reason = "some reason".to_string();
-        let entry = entry_text(Some("2026-08-13"), "2026-09-02", &reason);
-        assert_eq!(entry, "*2026-08-13 → 2026-09-02* — some reason");
+        let entry = entry_text(
+            "2026-11-28 14:32",
+            Some("2026-08-13"),
+            Some("2026-09-02"),
+            &reason,
+        );
+        assert_eq!(
+            entry,
+            "*2026-11-28 14:32 · 2026-08-13 → 2026-09-02* — some reason"
+        );
     }
 
     #[test]
     fn entry_text_renders_the_short_form_with_no_prior_date() {
         let reason = "some reason".to_string();
-        let entry = entry_text(None, "2026-09-02", &reason);
-        assert_eq!(entry, "*2026-09-02* — some reason");
+        let entry =
+            entry_text("2026-11-28 14:32", None, Some("2026-09-02"), &reason);
+        assert_eq!(entry, "*2026-11-28 14:32 · 2026-09-02* — some reason");
+    }
+
+    #[test]
+    fn entry_text_renders_the_stamp_only_form_with_no_value() {
+        let reason = "some reason".to_string();
+        let entry = entry_text("2026-11-28 14:32", None, None, &reason);
+        assert_eq!(entry, "*2026-11-28 14:32* — some reason");
     }
 
     #[test]

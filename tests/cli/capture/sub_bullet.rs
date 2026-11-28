@@ -551,7 +551,7 @@ fn capture_sub_bullet_inserts_complete_subtree_before_parent_logs() {
             "\t\t- authored child\n",
             "\t\t- clip child\n",
             "\t\t- 🗓️ **SCHEDULE LOG**\n",
-            "\t\t\t- *2026-07-21* — 🎲 P0 → P2 · in **11** (8–30) days\n",
+            "\t\t\t- *2026-07-10 13:40 · 2026-07-21* — 🎲 P0 → P2 · in **11** (8–30) days\n",
             "\t- 🗓️ **SCHEDULE LOG**\n",
             "\t\t- *2026-08-01* — keep this entry\n",
             "\t- 🛠️ **WORK LOG**\n",

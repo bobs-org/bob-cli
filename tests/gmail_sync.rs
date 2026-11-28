@@ -1610,6 +1610,10 @@ fn closed_thread_reply_reopens_once_and_dry_run_writes_nothing() {
     assert!(reopened.contains("📬 **REOPEN LOG**"), "{reopened}");
     assert!(reopened.contains("reply from Bea"), "{reopened}");
     assert!(
+        reopened.contains("*2026-11-05 12:00* — ✉️ reply from Bea"),
+        "the reopen entry stamps the sync run minute: {reopened}"
+    );
+    assert!(
         reopened.contains("#^m-2222222222222222|"),
         "the log links the exact counted reply: {reopened}"
     );

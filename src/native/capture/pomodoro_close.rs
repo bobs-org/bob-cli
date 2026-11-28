@@ -1,6 +1,7 @@
 //! Pomodoro close planning, summaries, and link/task close items.
 use super::*;
 use crate::native::task_complete as engine;
+use crate::native::task_log_stamp::task_log_stamp;
 use crate::native::task_reqs;
 
 pub(super) struct SnapshotCloseVault {
@@ -3083,6 +3084,7 @@ pub(super) fn plan_pomodoro_close_link_item(
             &staged_contents,
             staged_task.line_index,
             today,
+            &task_log_stamp(now),
         )
         .ok_or_else(|| {
             CaptureError::io(

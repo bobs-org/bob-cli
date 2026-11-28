@@ -652,8 +652,12 @@ entry recording why, byte-for-byte matching what the Obsidian
 ```markdown
 - [?] #task someday idea [created::2026-08-07] [priority::lowest] [scheduled::2026-11-06]
 	- 🗓️ **SCHEDULE LOG**
-		- *2026-11-06* — 🎲 P0 → P4 · in **91** (91–365) days
+		- *2026-08-07 09:05 · 2026-11-06* — 🎲 P0 → P4 · in **91** (91–365) days
 ```
+
+The italic lead opens with the run's `YYYY-MM-DD HH:MM` write stamp: one
+clock read per `bob capture` run, shared byte-identical by every Schedule
+entry that run writes, across every target.
 
 The bold number is the exact relative day offset selected for that scheduled
 date. The parenthesized range is the configured priority window.
@@ -7895,8 +7899,11 @@ the task already owns a direct-child `🗓️ **SCHEDULE LOG**`, Bob prepends a
 dated entry under it:
 
 ```markdown
-- _2026-07-20 → 2026-07-10_ — 🍅 pulled into today's Pomodoro
+- _2026-07-10 09:05 · 2026-07-20 → 2026-07-10_ — 🍅 pulled into today's Pomodoro
 ```
+
+The pull-forward entry keeps its `_` emphasis and stamps the same run
+minute as the rest of the gesture's entries.
 
 No Schedule Log is created for a task that does not already have one, and past,
 today, invalid, or multiple scheduled fields are left alone. When the link
@@ -8307,7 +8314,8 @@ capture without `$<N>` omits both fields.
 A `$<N>` capture that actually rolled the scheduled date additionally
 includes a `schedule_log` object: `reason` (the `🎲 …` text) and `lines` (the
 exact rendered `🗓️ **SCHEDULE LOG**` marker and entry lines, in note order).
-The schema is unchanged; the reason text records the exact selected day count
+The entry line opens with the run's write stamp (`*STAMP · DATE* — …`). The
+schema is unchanged; the reason text records the exact selected day count
 in bold and the configured range in parentheses. `schedule_log` is omitted
 when `$<N>` was not given, or when `s:<N>` won the scheduled date and no roll
 happened.
