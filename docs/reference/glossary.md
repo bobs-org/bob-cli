@@ -597,6 +597,31 @@ changes it. Closing the task behind a leaf project's last live
 keep-moving [Successor Offer](#successor-offer)s, which are never dependents (see
 `docs/task-dependencies.md` §12.15).
 
+### Link Walk {#link-walk}
+
+*Aliases: n walk, links walk, sibling walk.*
+
+The `n` bracket walk between neighbouring notes: `[n` / `]n` step to the previous /
+next note, `[N` / `]N` jump to the first note of the previous / next group, and
+`[[` / `]]` and `[{` / `]}` repeat them while `n` is the selected family. One
+resolver answers the keys, the repeats, the links panel of the [Walker Footer](#walker-footer),
+and the card rail, so they always agree. An authored link on a nav line (a body
+line holding only links) wins its role: `‹`/`›` or `prev`/`next` for steps, `«`/`»`
+for groups. Otherwise Bob Ledger Tools derives the stop from the note itself and
+writes nothing. Daily notes and [Period Note](#period-note)s walk the calendar, grouped by the
+enclosing period; [Record Note](#record-note)s walk their album's ring, grouped by `walk_by`.
+[Area Note](#area-note)s, [Project Note](#project-note)s, [Notebook](#notebook)s, and [Prose Note](#prose-note)s walk their
+siblings: notes of the same type with the same resolved `parent`, in the parent
+catalog's order, wrapping, with open and closed projects in separate lanes. Their
+groups are those parents, toured in outline order (each parent before its children,
+children in cabinet order), so `]N` steps down the outline one family at a time.
+The walk paints as the rail on the floor of the note's [Property Card](#property-card), below
+every cabinet. Positions are places in a ring, never progress or review state;
+nothing about a derived stop is stored, and derived stops open only existing notes
+(missing days and periods keep their own create rules). Not the `]s` review walk,
+the `]w` lane walk, the `]b` bank walk, a [Task Link](#task-link), or a [Task Relation](#task-relation).
+See `docs/reference/plugins/bob-navigation-hotkeys.md`.
+
 ### Mac Menu Bar Pomodoro Indicator {#mac-menu-bar-pomodoro-indicator}
 
 *Aliases: mac pom.*
@@ -1571,7 +1596,7 @@ leaf project. "Top" is never folder depth, size, or status; see
 
 *Aliases: walk footer, lane footer, links footer, bank footer.*
 
-One contextual bob-ledger-tools status-bar panel that explains the active bracket walk. Exactly one member shows at a time, chosen by the persisted bracket family (`s` / `w` / `n` / `b`) — never by cursor, timer, or remaining work. The four members are the [Morning GTD Review Footer](#morning-gtd-review-footer) for `s`, the lane footer for `w` (a pure view over walk-membership counts with lane answer hints), the links footer for `n` (a destination compass over the note's step and group stops — written or authored links first, then the stops Bob derives for days, periods, and grouped records), and the bank footer for `b` (a scope-first view over [Bank Row](#bank-row) walk membership: the scope word first — `WAITING` or `ALL` — with day arms, money only for the cursor row, and an account meter that never claims health it was not told). Every panel fills the same slots — glyph + position, current group, detail, hint, remaining groups, meter — wears its walk's hues, and sheds end-first as the bar narrows. A selected walk always paints, including calm clear states; clear is distinct from loading/unavailable (Tasks indexing, Today loading) and from the unset family, where no saved walk shows no panel. Positions are queue membership, never completion progress, and the panel is a read-only projection: it never stamps, moves, or creates tasks. Off-family dots mark the selector: `s` while `]s` has any row to land on (in the hue of the group it enters first), `w` in the badge red while any PENDING/NEXT/READY lane is over its limit, and `b` in amber while bank rows wait; the selected family's own letter wears that same hue as readable ink instead of a dot. The walker footer is not the `[[ s w n b ]]` selector, a landing toast, the [Day Strip](#day-strip), or a stats strip.
+One contextual bob-ledger-tools status-bar panel that explains the active bracket walk. Exactly one member shows at a time, chosen by the persisted bracket family (`s` / `w` / `n` / `b`) — never by cursor, timer, or remaining work. The four members are the [Morning GTD Review Footer](#morning-gtd-review-footer) for `s`, the lane footer for `w` (a pure view over walk-membership counts with lane answer hints), the links footer for `n` (a destination compass over the note's step and group stops — written or authored links first, then the stops Bob derives for days, periods, grouped records, and the sibling rings of area, project, notebook, and prose notes (see [Link Walk](#link-walk))), and the bank footer for `b` (a scope-first view over [Bank Row](#bank-row) walk membership: the scope word first — `WAITING` or `ALL` — with day arms, money only for the cursor row, and an account meter that never claims health it was not told). Every panel fills the same slots — glyph + position, current group, detail, hint, remaining groups, meter — wears its walk's hues, and sheds end-first as the bar narrows. A selected walk always paints, including calm clear states; clear is distinct from loading/unavailable (Tasks indexing, Today loading) and from the unset family, where no saved walk shows no panel. Positions are queue membership, never completion progress, and the panel is a read-only projection: it never stamps, moves, or creates tasks. Off-family dots mark the selector: `s` while `]s` has any row to land on (in the hue of the group it enters first), `w` in the badge red while any PENDING/NEXT/READY lane is over its limit, and `b` in amber while bank rows wait; the selected family's own letter wears that same hue as readable ink instead of a dot. The walker footer is not the `[[ s w n b ]]` selector, a landing toast, the [Day Strip](#day-strip), or a stats strip.
 
 ### Work Log {#work-log}
 

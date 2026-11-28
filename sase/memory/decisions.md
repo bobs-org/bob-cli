@@ -386,16 +386,21 @@ place.
     under today's open Pomodoros, computed at read time by bob plan and
     bob-ledger-tools; never a tag, task-line field, or file-path filter; #now is
     retired.
-81. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
+81. **Tree Notes Walk Sibling Rings And Tour Their Parents**
+    (`tree-notes-walk-sibling-rings`) - Area, project, notebook, and prose notes walk
+    derived same-type sibling rings that wrap, with project lanes and occupied parents
+    toured in outline order; nothing is written, authored nav lines win, and the rail is
+    the card's floor.
+82. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
     - Every would-be successor link from a managed Done gesture is offered for explicit
       selection; recovery remains automatic.
-82. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
+83. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
     - _[partly superseded by `decisions:unblocked-tasks-are-offered`,
       `decisions:gmail-reply-wait-is-a-tagged-hold`]_ Every automatic Blocked-to-Ready
       recovery records [unblocked:: today] unless a WRITE skip applies, so the task is
       TICKLER in the next morning review; a keep on that row leaves the streak
       unchanged.
-83. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
+84. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
     - _[superseded by `decisions:off-clock-pomodoros-count-apart`]_ A timed ledger row
       without [t::] is an untracked session; writers decide trackedness when they write
       a span and readers only look at the row.
