@@ -35,6 +35,7 @@ pub(crate) fn pull_forward_entry_text(
     from: &str,
     to: &str,
 ) -> String {
+    let stamp = crate::native::task_log_stamp::require_minute_stamp(stamp);
     format!(
         "{PULL_FORWARD_ENTRY_EMPHASIS}{stamp} {AUTO_REASON_SEPARATOR} {from} {TRANSITION} {to}{PULL_FORWARD_ENTRY_EMPHASIS} {SEPARATOR} {PULL_FORWARD_REASON}"
     )

@@ -73,6 +73,7 @@ pub(crate) fn entry_text(
     to: Option<&str>,
     reason: &str,
 ) -> String {
+    let stamp = super::task_log_stamp::require_minute_stamp(stamp);
     match (from, to) {
         (Some(from), Some(to)) => format!(
             "{ENTRY_EMPHASIS}{stamp} {AUTO_REASON_SEPARATOR} {from} {TRANSITION} {to}{ENTRY_EMPHASIS} {SEPARATOR} {reason}"
@@ -347,6 +348,12 @@ mod tests {
             entry_text(stamp, None, None, "R"),
             "*2026-11-28 14:32* — R"
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "task log stamp must be YYYY-MM-DD HH:MM")]
+    fn entry_text_rejects_a_date_only_stamp() {
+        let _ = entry_text("2026-11-28", None, Some("2026-12-01"), "R");
     }
 
     #[test]

@@ -961,7 +961,8 @@ fn reopen_log_entry(
     } else {
         format!("reply from {}", candidate.sender)
     };
-    format!("*{}* — ✉️ {description} · {card}", ctx.stamp)
+    let stamp = crate::native::task_log_stamp::require_minute_stamp(&ctx.stamp);
+    format!("*{stamp}* — ✉️ {description} · {card}")
 }
 
 fn mail_stem(note: &str) -> String {
