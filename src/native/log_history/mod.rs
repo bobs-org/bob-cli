@@ -74,11 +74,7 @@ impl LogKind {
     }
 
     pub(crate) fn recency_precision(self) -> &'static str {
-        match self {
-            Self::Work => "minute",
-            Self::Schedule => "day-approx",
-            Self::Rotten | Self::Cancel => "day",
-        }
+        "minute"
     }
 
     fn from_str(value: &str) -> Option<Self> {

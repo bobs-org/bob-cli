@@ -204,21 +204,14 @@ fn print_human(
             println!();
         }
         let ranked = rank::rank(catalog.phrases_for(kind), query);
-        let precision = if kind == LogKind::Schedule {
-            " · dates approximate"
-        } else {
-            ""
-        };
         println!(
-            "{} {} · {} phrases{}",
+            "{} {} · {} phrases",
             kind.emoji(),
             styler.bold(kind.label()),
-            catalog.phrases_for(kind).len(),
-            precision
+            catalog.phrases_for(kind).len()
         );
         for row in ranked.iter().take(limit) {
-            let age =
-                format_age(&row.phrase.last_used, kind, SystemTime::now());
+            let age = format_age(&row.phrase.last_used, SystemTime::now());
             let phrase = highlight(&row.phrase.text, query, &styler);
             println!("  {:>4}×  {:<10}  {}", row.phrase.uses, age, phrase);
         }
@@ -252,7 +245,7 @@ fn print_human(
     }
 }
 
-fn format_age(last_used: &str, kind: LogKind, now: SystemTime) -> String {
+fn format_age(last_used: &str, now: SystemTime) -> String {
     let now: chrono::DateTime<chrono::Local> = now.into();
     let date = chrono::NaiveDate::parse_from_str(
         &last_used[..10.min(last_used.len())],
@@ -263,8 +256,7 @@ fn format_age(last_used: &str, kind: LogKind, now: SystemTime) -> String {
         return "unknown".into();
     };
     let days = now.date_naive().signed_duration_since(date).num_days();
-    if kind == LogKind::Work
-        && last_used.len() > 10
+    if last_used.len() > 10
         && let Ok(used) =
             chrono::NaiveDateTime::parse_from_str(last_used, "%Y-%m-%d %H:%M")
     {
@@ -313,6 +305,7 @@ fn highlight(text: &str, query: Option<&str>, styler: &Styler) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::NaiveDate;
 
     #[test]
     fn one_kind_selection_preserves_canonical_order_and_repeated_kinds() {
@@ -328,5 +321,20 @@ mod tests {
         assert!(asks_for_json(&["-f".into(), "json".into()]));
         assert!(asks_for_json(&["--format=json".into()]));
         assert!(!asks_for_json(&["-f".into(), "human".into()]));
+    }
+
+    #[test]
+    fn format_age_uses_hours_for_any_minute_stamp_and_days_for_legacy() {
+        let now = NaiveDate::from_ymd_opt(2026, 11, 28)
+            .unwrap()
+            .and_hms_opt(14, 32, 0)
+            .unwrap()
+            .and_local_timezone(chrono::Local)
+            .single()
+            .unwrap();
+        let now: SystemTime = now.into();
+        assert_eq!(format_age("2026-11-28 08:32", now), "6h ago");
+        assert_eq!(format_age("2026-11-28 14:00", now), "now");
+        assert_eq!(format_age("2026-11-27", now), "yesterday");
     }
 }

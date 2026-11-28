@@ -1,12 +1,13 @@
 use std::{collections::BTreeMap, sync::OnceLock};
 
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::native::{
     capture::{self, ManagedTaskLogKind},
     markdown,
     task_dependencies::blocks::is_cancel_log,
+    task_log_stamp::{parse_task_log_stamp, split_schedule_log_lead},
 };
 
 use super::{classify, rank, Excluded, LogKind};
@@ -124,7 +125,7 @@ fn parse_entry(
     if body.chars().count() > 200 {
         return Err(EntryReject::TooLong);
     }
-    let (last_used, sort_key) =
+    let (stamp, last_used, sort_key) =
         parse_stamp(kind, stamp_text, today).ok_or(EntryReject::Unparsed)?;
     let key = rank::normalize(&body);
     if key.is_empty() {
@@ -132,7 +133,7 @@ fn parse_entry(
     }
     Ok(Some(LogUse {
         kind,
-        stamp: stamp_text.to_string(),
+        stamp,
         text: body,
         key,
         last_used,
@@ -144,40 +145,44 @@ fn parse_stamp(
     kind: LogKind,
     stamp: &str,
     today: NaiveDate,
-) -> Option<(String, String)> {
+) -> Option<(String, String, String)> {
     match kind {
-        LogKind::Work => {
-            if let Ok(datetime) =
-                NaiveDateTime::parse_from_str(stamp, "%Y-%m-%d %H:%M")
-            {
-                let value = datetime.format("%Y-%m-%d %H:%M").to_string();
-                Some((value.clone(), value))
-            } else {
-                let date = parse_date(stamp)?;
-                Some((
-                    format_date(date),
-                    format!("{} 00:00", format_date(date)),
-                ))
-            }
-        }
-        LogKind::Rotten | LogKind::Cancel => {
-            let date = parse_date(stamp)?;
-            let value = format_date(date);
-            Some((value.clone(), value))
+        LogKind::Work | LogKind::Rotten | LogKind::Cancel => {
+            let (date, time) = parse_task_log_stamp(stamp)?;
+            let date_text = format_date(date);
+            let last_used = match time {
+                Some(time) => format!("{date_text} {}", time.format("%H:%M")),
+                None => date_text.clone(),
+            };
+            let sort_key = match time {
+                Some(_) => last_used.clone(),
+                None => format!("{date_text} 00:00"),
+            };
+            Some((last_used.clone(), last_used, sort_key))
         }
         LogKind::Schedule => {
-            let mut dates = stamp.split(" → ");
-            let first = parse_date(dates.next()?)?;
-            let date = match dates.next() {
-                Some(second) if dates.next().is_none() => {
-                    first.min(parse_date(second)?)
+            let lead = split_schedule_log_lead(stamp)?;
+            if let Some(stamped) = lead.stamp {
+                let (date, time) = parse_task_log_stamp(stamped)?;
+                let time = time?;
+                let value =
+                    format!("{} {}", format_date(date), time.format("%H:%M"));
+                Some((value.clone(), value.clone(), value))
+            } else {
+                let first = lead.from.or(lead.to)?;
+                let first = parse_date(first)?;
+                let date = match lead.from.zip(lead.to) {
+                    Some((_, to)) => first.min(parse_date(to)?),
+                    None => first,
                 }
-                None => first,
-                _ => return None,
+                .min(today);
+                let value = format_date(date);
+                Some((
+                    stamp.to_string(),
+                    value.clone(),
+                    format!("{value} 00:00"),
+                ))
             }
-            .min(today);
-            let value = format_date(date);
-            Some((value.clone(), value))
         }
     }
 }

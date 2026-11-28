@@ -43,6 +43,9 @@ use crate::native::projects::{
 };
 use crate::native::task_dependencies::inline_code_spans;
 use crate::native::task_fields::{inline_fields, parse_strict_calendar_date};
+use crate::native::task_log_stamp::{
+    parse_task_log_stamp, split_schedule_log_lead,
+};
 use crate::native::task_status_groups::TITLE_CLOSED;
 use crate::native::task_status_hooks::is_cancel_log_line;
 
@@ -1381,20 +1384,39 @@ fn parse_emphasized_entry(body: &str) -> Option<(&str, &str)> {
 }
 
 fn format_schedule_inner(inner: &str, snapshot_date: NaiveDate) -> String {
-    if let Some((from, to)) = inner.split_once('→') {
-        format!(
+    let Some(lead) = split_schedule_log_lead(inner) else {
+        return inner.to_string();
+    };
+    let transition = match (lead.from, lead.to) {
+        (Some(from), Some(to)) => Some(format!(
             "{} → {}",
-            format_maybe_date(from.trim(), snapshot_date),
-            format_maybe_date(to.trim(), snapshot_date)
-        )
-    } else {
-        format_maybe_date(inner, snapshot_date)
+            format_maybe_date(from, snapshot_date),
+            format_maybe_date(to, snapshot_date)
+        )),
+        (None, Some(to)) => Some(format_maybe_date(to, snapshot_date)),
+        _ => None,
+    };
+    match (
+        lead.stamp
+            .map(|stamp| format_maybe_date(stamp, snapshot_date)),
+        transition,
+    ) {
+        (Some(stamp), Some(transition)) => format!("{stamp} · {transition}"),
+        (Some(stamp), None) => stamp,
+        (None, Some(transition)) => transition,
+        (None, None) => inner.to_string(),
     }
 }
 
 fn format_maybe_date(text: &str, snapshot_date: NaiveDate) -> String {
-    parse_strict_calendar_date(text)
-        .map(|date| format_display_date(date, snapshot_date))
+    parse_task_log_stamp(text)
+        .map(|(date, time)| {
+            let date = format_display_date(date, snapshot_date);
+            match time {
+                Some(time) => format!("{date} {}", time.format("%H:%M")),
+                None => date,
+            }
+        })
         .unwrap_or_else(|| text.to_string())
 }
 
@@ -1963,6 +1985,52 @@ mod tests {
         assert!(!md.contains("SCHEDULE LOG"), "{md}");
         assert!(!md.contains("WORK LOG"), "{md}");
         assert!(!md.contains("extra reason detail"), "{md}");
+    }
+
+    #[test]
+    fn snapshot_formats_minute_stamps_for_every_log_kind() {
+        let directory = vault(&[(
+            "Host.md",
+            &area(
+                "- [ ] Open #task ^open\n\
+                 \t- 🗓️ **SCHEDULE LOG**\n\
+                 \t\t- *2026-11-28 14:32 · 2026-11-18 → 2026-12-02* — Waiting\n\
+                 \t- 🛠️ **WORK LOG**\n\
+                 \t\t- *2026-10-15 14:32* — Finished work\n\
+                 \t- 🥀 **ROTTEN LOG**\n\
+                 \t\t- *2026-10-15 14:32* — Still blocked · kept 2× in Next\n\
+                 - [-] Canceled #task [cancelled:: 2026-10-15] ^canceled\n\
+                 \t- ❌ **CANCEL LOG**\n\
+                 \t\t- *2026-10-15 14:32* — No longer needed\n",
+            ),
+        )]);
+        let projection = project(&directory, "Host.md", true);
+        let rows = log_rows(&all_blocks(&projection));
+        assert!(
+            rows.iter().any(|row| {
+                row.contains("Nov 28 14:32 · Nov 18 → Dec 2")
+                    && row.contains("Waiting")
+            }),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter().any(|row| {
+                row.contains("Oct 15 14:32") && row.contains("Finished work")
+            }),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter().any(|row| {
+                row.contains("Oct 15 14:32") && row.contains("Still blocked")
+            }),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter().any(|row| {
+                row.contains("Oct 15 14:32") && row.contains("No longer needed")
+            }),
+            "{rows:?}"
+        );
     }
 
     #[test]

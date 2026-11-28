@@ -39,7 +39,7 @@ pub(crate) struct WorkLogWrite {
 }
 
 pub(crate) fn work_log_stamp(now: NaiveDateTime) -> String {
-    now.format("%Y-%m-%d %H:%M").to_string()
+    super::task_log_stamp::task_log_stamp(now)
 }
 
 pub(crate) fn write_work_log_group(

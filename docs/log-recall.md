@@ -18,17 +18,19 @@ direct child entries under these managed markers:
 
 | Kind | Marker | `last_used` precision |
 | --- | --- | --- |
-| Schedule | `🗓️ **SCHEDULE LOG**` | `day-approx` |
+| Schedule | `🗓️ **SCHEDULE LOG**` | minute |
 | Work | `🛠️ **WORK LOG**` | minute |
-| Rotten | `🥀 **ROTTEN LOG**` | day |
-| Cancel | `❌ **CANCEL LOG**` | day |
+| Rotten | `🥀 **ROTTEN LOG**` | minute |
+| Cancel | `❌ **CANCEL LOG**` | minute |
 
 An entry is `*STAMP* — BODY`, with one space on each side of the em dash. Fenced
-code and detail sub-bullets are ignored. Work accepts `YYYY-MM-DD HH:MM` and
-older day-only stamps. Rotten and Cancel use `YYYY-MM-DD`. Schedule accepts
-`FROM → TO` or `TO`; its `last_used` is the earlier date on the stamp, capped at
-today. Schedule recency is approximate because the stamp records schedule dates,
-not the time the reason was entered.
+code and detail sub-bullets are ignored. Work, Rotten, and Cancel accept
+`YYYY-MM-DD HH:MM` and the legacy `YYYY-MM-DD` stamp. Schedule accepts the
+stamped lead `STAMP · FROM → TO`, `STAMP · TO`, or `STAMP`, plus legacy
+`FROM → TO` and `TO` leads. A stamped entry's `last_used` is its minute stamp;
+a legacy Schedule entry keeps the earlier transition date, capped at today.
+Other legacy date-only entries keep their date in `last_used` and use midnight
+for scoring and ordering.
 
 Bob collapses body whitespace and trims both ends. Rotten entries remove only
 the known trailing keep-count text (`· kept N×`, `· kept N× in|at <Rung>`, the
@@ -87,11 +89,11 @@ ascending, then key ascending. With an empty query, every phrase shares one tier
 and the newest phrase is pinned first.
 
 Bob computes frecency as the sum across deduplicated uses of
-`0.5^(age_days / 7)`. `HALF_LIFE_DAYS` is 7.0. Day-precision log kinds use whole
-day ages; Work uses its recorded minute precision. `recency_rank` is computed
-across the whole kind catalog before applying the result limit. Shared ranking
-vectors live at `tests/fixtures/log_recall/vectors.json` so the Rust, JavaScript,
-and Swift implementations can stay aligned.
+`0.5^(age_days / 7)`. `HALF_LIFE_DAYS` is 7.0. Every kind uses minute-age
+scoring; legacy date-only entries are interpreted at midnight. `recency_rank`
+is computed across the whole kind catalog before applying the result limit.
+Shared ranking vectors live at `tests/fixtures/log_recall/vectors.json` so the
+Rust, JavaScript, and Swift implementations can stay aligned.
 
 ## Client behavior
 

@@ -1177,7 +1177,7 @@ shows a `Work summary` input with the placeholder
 `What did you get done? (optional · ↵ to skip)`, a preview of the dated
 entry, where it will be saved, the frozen scheduling result, and a
 `nothing written yet` note. Pressing `↵` with text commits the schedule plus
-one `*YYYY-MM-DD* — <summary>` entry per qualifying task; pressing `↵` empty
+one `*YYYY-MM-DD HH:MM* — <summary>` entry per qualifying task; pressing `↵` empty
 commits the schedule with zero Work Log writes. A skipped prompt never
 creates a marker and never writes a `🤷` fallback. Pressing `Esc` cancels the
 entire gesture, including the chosen date, the Schedule Log reason, and any

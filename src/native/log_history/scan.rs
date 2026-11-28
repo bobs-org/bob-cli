@@ -5,7 +5,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use chrono::{Local, NaiveDate, NaiveDateTime};
+use chrono::{Local, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -16,7 +16,7 @@ use super::{
     rank, Excluded, LogCatalog, LogKind, Phrase,
 };
 
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 const STALE_TMP_SECS: u64 = 10 * 60;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -158,7 +158,7 @@ fn aggregate(
         }
         let group = groups.entry((usage.kind, usage.key.clone())).or_default();
         group.uses += 1;
-        group.score += score_use(usage.kind, &usage, now);
+        group.score += score_use(&usage, now);
         if usage.sort_key > group.sort_key {
             group.text = usage.text;
             group.last_used = usage.last_used;
@@ -216,25 +216,13 @@ struct PhraseBuild {
     score: f64,
 }
 
-fn score_use(kind: LogKind, usage: &LogUse, now: NaiveDateTime) -> f64 {
-    let age_days = if kind == LogKind::Work {
-        let datetime =
-            NaiveDateTime::parse_from_str(&usage.sort_key, "%Y-%m-%d %H:%M")
-                .or_else(|_| {
-                    NaiveDate::parse_from_str(&usage.last_used, "%Y-%m-%d").map(
-                        |date| date.and_hms_opt(0, 0, 0).expect("midnight"),
-                    )
-                })
-                .unwrap_or(now);
-        now.signed_duration_since(datetime).num_seconds().max(0) as f64
-            / 86_400.0
-    } else {
-        NaiveDate::parse_from_str(&usage.last_used, "%Y-%m-%d")
-            .map(|date| {
-                now.date().signed_duration_since(date).num_days().max(0) as f64
-            })
-            .unwrap_or(0.0)
-    };
+fn score_use(usage: &LogUse, now: NaiveDateTime) -> f64 {
+    let datetime =
+        NaiveDateTime::parse_from_str(&usage.sort_key, "%Y-%m-%d %H:%M")
+            .unwrap_or(now);
+    let age_days = now.signed_duration_since(datetime).num_seconds().max(0)
+        as f64
+        / 86_400.0;
     rank::use_score(age_days)
 }
 
@@ -291,6 +279,33 @@ fn sweep_stale_temps(dir: &Path) {
             .is_some_and(|age| age > Duration::from_secs(STALE_TMP_SECS));
         if stale {
             let _ = fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::NaiveDate;
+
+    use super::*;
+
+    #[test]
+    fn every_kind_scores_minute_age_with_the_shared_path() {
+        let now = NaiveDate::from_ymd_opt(2026, 11, 28)
+            .unwrap()
+            .and_hms_opt(14, 32, 0)
+            .unwrap();
+        let expected = rank::use_score(1.0 / 24.0);
+        for kind in LogKind::ALL {
+            let usage = LogUse {
+                kind,
+                stamp: "2026-11-28 13:32".into(),
+                text: "phrase".into(),
+                key: "phrase".into(),
+                last_used: "2026-11-28 13:32".into(),
+                sort_key: "2026-11-28 13:32".into(),
+            };
+            assert!((score_use(&usage, now) - expected).abs() < f64::EPSILON);
         }
     }
 }

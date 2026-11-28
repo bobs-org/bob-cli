@@ -313,6 +313,111 @@ fn parses_direct_children_and_all_four_log_kinds() {
 }
 
 #[test]
+fn reads_stamped_and_legacy_task_log_entries() {
+    let today = NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
+    let text = concat!(
+        "- [ ] Work ^work\n",
+        "  - 🛠️ **WORK LOG**\n",
+        "    - *2026-11-28 14:32* — Minute work\n",
+        "    - *2026-10-25* — Legacy work\n",
+        "- [ ] Schedule ^schedule\n",
+        "  - 🗓️ **SCHEDULE LOG**\n",
+        "    - *2026-11-28 14:32 · 2026-11-18 → 2026-12-02* — Waiting on Ada\n",
+        "    - *2026-11-28 14:32 · 2026-12-01* — One-sided date\n",
+        "    - *2026-11-28 14:32* — No transition\n",
+        "    - *2026-12-05 → 2026-12-09* — Legacy future range\n",
+        "    - *2026-11-06* — Legacy date\n",
+        "- [ ] Rotten ^rotten\n",
+        "  - 🥀 **ROTTEN LOG**\n",
+        "    - *2026-11-28 14:32* — Kept · kept 2× in Next\n",
+        "    - *2026-10-25* — Legacy kept · kept 1× in Ready\n",
+        "- [-] Cancel ^cancel\n",
+        "  - ❌ **CANCEL LOG**\n",
+        "    - *2026-11-28 14:32* — Minute cancel\n",
+        "    - *2026-10-25* — Legacy cancel\n",
+    );
+    let scan = parse::scan_note(text, today);
+    let entry = |kind, key: &str| {
+        scan.uses
+            .iter()
+            .find(|entry| entry.kind == kind && entry.key == key)
+            .expect("log entry")
+    };
+
+    assert_eq!(
+        entry(LogKind::Work, "minute work").last_used,
+        "2026-11-28 14:32"
+    );
+    assert_eq!(
+        entry(LogKind::Work, "legacy work").sort_key,
+        "2026-10-25 00:00"
+    );
+    assert_eq!(
+        entry(LogKind::Schedule, "waiting on ada").last_used,
+        "2026-11-28 14:32"
+    );
+    assert_eq!(
+        entry(LogKind::Schedule, "waiting on ada").sort_key,
+        "2026-11-28 14:32"
+    );
+    assert_eq!(
+        entry(LogKind::Schedule, "one-sided date").last_used,
+        "2026-11-28 14:32"
+    );
+    assert_eq!(
+        entry(LogKind::Schedule, "no transition").last_used,
+        "2026-11-28 14:32"
+    );
+    assert_eq!(
+        entry(LogKind::Schedule, "legacy future range").last_used,
+        "2026-11-28"
+    );
+    assert_eq!(
+        entry(LogKind::Schedule, "legacy date").last_used,
+        "2026-11-06"
+    );
+    assert_eq!(entry(LogKind::Rotten, "kept").last_used, "2026-11-28 14:32");
+    assert_eq!(
+        entry(LogKind::Rotten, "legacy kept").last_used,
+        "2026-10-25"
+    );
+    assert_eq!(
+        entry(LogKind::Cancel, "minute cancel").last_used,
+        "2026-11-28 14:32"
+    );
+    assert_eq!(
+        entry(LogKind::Cancel, "legacy cancel").last_used,
+        "2026-10-25"
+    );
+}
+
+#[test]
+fn every_log_kind_reports_minute_precision() {
+    for kind in LogKind::ALL {
+        assert_eq!(kind.recency_precision(), "minute", "{kind:?}");
+    }
+}
+
+#[test]
+fn rejects_noncanonical_minute_stamps_in_log_entries() {
+    let today = NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
+    let text = concat!(
+        "- [ ] Work ^work\n",
+        "  - 🛠️ **WORK LOG**\n",
+        "    - *2026-11-28 9:05* — short hour\n",
+        "    - *2026-11-28 14:32:10* — seconds\n",
+        "    - *2026-11-28T14:32* — T separator\n",
+        "- [ ] Schedule ^schedule\n",
+        "  - 🗓️ **SCHEDULE LOG**\n",
+        "    - *2026-11-28 9:05 · 2026-11-06* — short hour\n",
+    );
+    let scan = parse::scan_note(text, today);
+    assert!(scan.uses.is_empty());
+    assert_eq!(scan.excluded[&LogKind::Work].unparsed, 3);
+    assert_eq!(scan.excluded[&LogKind::Schedule].unparsed, 1);
+}
+
+#[test]
 fn excludes_machine_blank_overlong_and_unparsed_entries() {
     let today = NaiveDate::from_ymd_opt(2026, 11, 19).unwrap();
     let long = "x".repeat(201);
