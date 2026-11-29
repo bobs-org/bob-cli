@@ -12,13 +12,16 @@ A named, independently collapsible compartment at the bottom of a
 that still says what a closed cabinet holds, any attention chip or stamp,
 and a keycap) over a body that opens in place. Cabinets stack in one fixed
 order, with the **property cabinet** (Properties, toggled with `-`) always
-last. Above it come content cabinets (Areas, Projects, Notebooks, and Albums
-on an [[area-card]] or [[project-card]], Records on an [[album-card]],
-Outline on a prose card), then configuration cabinets (Schema on an album
-card, Setup on the [[bank-card]]). Empty catalogs get none. Every cabinet
-starts closed on a note's first paint in a session unless the `cabinets:`
-block in Bob's config opens it for that card type. Problems show only in the
-closed header's chip, summary, and Sync action.
+last. Above it come content cabinets (Areas, Projects, Notebooks, Albums, and
+Prose on an [[area-card]] or [[project-card]]; Records on an [[album-card]];
+Prose on a prose card; Outline on a prose card), then configuration cabinets
+(Schema on an album card, Setup on the [[bank-card]]). The Prose cabinet lists
+direct child [[prose-note]]s derived from their `parent:` keys; it stands in
+for no callout and hides nothing. Empty catalogs get none. A cabinet starts
+closed unless Bob's `cabinets:` config opens it for that card type, either
+outright or when its header count is within `open_up_to`. A count rule decides
+the first paint in a session, and the choice then holds for that session.
+Problems show only in the closed header's chip, summary, and Sync action.
 
 A content cabinet shows the same rows, grouping, and actions as the
 bob-owned catalog callout it stands in for. The callout stays in the note,

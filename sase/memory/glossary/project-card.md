@@ -17,8 +17,9 @@ lint, and report-backed blocking reasons or close dates when available.
 Unavailable reports hide those details instead of showing zero. Project
 Settings require `props_contract_v1` on top of `props_v1`; the card does not
 infer parent policies. One shared Properties [[cabinet]] shows `created` and
-every top-level key as the foot. Child catalogs render as [[cabinet]]s above
-it: Areas, Projects, Notebooks, and Albums, each starting closed. `-`
+every top-level key as the foot. Child cabinets render above it: Areas,
+Projects, Notebooks, Albums, and Prose; each starts closed unless Bob's
+`cabinets:` config opens it for this card type. `-`
 toggles the Properties cabinet, `_` toggles or picks the cabinets above it
 (the details fold only when none exist), `=`
 opens Project Settings, and `+` opens the generic Property Editor.

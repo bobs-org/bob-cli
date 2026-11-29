@@ -64,8 +64,9 @@ inherited policies or subtree counts.
 
 Area Settings require `props_contract_v1` on top of `props_v1`. One shared
 Properties [Cabinet](#cabinet) shows `created` and every top-level key as the foot.
-Child catalogs render as [Cabinet](#cabinet)s above it: Areas, Projects, Notebooks,
-and Albums, each starting closed. `-` toggles the Properties cabinet,
+Child cabinets render above it: Areas, Projects, Notebooks, Albums, and Prose;
+each starts closed unless Bob's `cabinets:` config opens it for this card type.
+`-` toggles the Properties cabinet,
 `_` toggles or picks the cabinets above it (the details fold only when none
 exist), `=` opens Area Settings, and `+` opens the
 generic Property Editor. Paint reads local metadata, confirmed source, and
@@ -197,13 +198,16 @@ A named, independently collapsible compartment at the bottom of a
 that still says what a closed cabinet holds, any attention chip or stamp,
 and a keycap) over a body that opens in place. Cabinets stack in one fixed
 order, with the **property cabinet** (Properties, toggled with `-`) always
-last. Above it come content cabinets (Areas, Projects, Notebooks, and Albums
-on an [Area Card](#area-card) or [Project Card](#project-card), Records on an [Album Card](#album-card),
-Outline on a prose card), then configuration cabinets (Schema on an album
-card, Setup on the [Bank Card](#bank-card)). Empty catalogs get none. Every cabinet
-starts closed on a note's first paint in a session unless the `cabinets:`
-block in Bob's config opens it for that card type. Problems show only in the
-closed header's chip, summary, and Sync action.
+last. Above it come content cabinets (Areas, Projects, Notebooks, Albums, and
+Prose on an [Area Card](#area-card) or [Project Card](#project-card); Records on an [Album Card](#album-card);
+Prose on a prose card; Outline on a prose card), then configuration cabinets
+(Schema on an album card, Setup on the [Bank Card](#bank-card)). The Prose cabinet lists
+direct child [Prose Note](#prose-note)s derived from their `parent:` keys; it stands in
+for no callout and hides nothing. Empty catalogs get none. A cabinet starts
+closed unless Bob's `cabinets:` config opens it for that card type, either
+outright or when its header count is within `open_up_to`. A count rule decides
+the first paint in a session, and the choice then holds for that session.
+Problems show only in the closed header's chip, summary, and Sync action.
 
 A content cabinet shows the same rows, grouping, and actions as the
 bob-owned catalog callout it stands in for. The callout stays in the note,
@@ -836,8 +840,9 @@ lint, and report-backed blocking reasons or close dates when available.
 Unavailable reports hide those details instead of showing zero. Project
 Settings require `props_contract_v1` on top of `props_v1`; the card does not
 infer parent policies. One shared Properties [Cabinet](#cabinet) shows `created` and
-every top-level key as the foot. Child catalogs render as [Cabinet](#cabinet)s above
-it: Areas, Projects, Notebooks, and Albums, each starting closed. `-`
+every top-level key as the foot. Child cabinets render above it: Areas,
+Projects, Notebooks, Albums, and Prose; each starts closed unless Bob's
+`cabinets:` config opens it for this card type. `-`
 toggles the Properties cabinet, `_` toggles or picks the cabinets above it
 (the details fold only when none exist), `=`
 opens Project Settings, and `+` opens the generic Property Editor.
@@ -972,10 +977,11 @@ desktop Live Preview and Reading view.
   findings lint chip. Parts without a snapshot are omitted, never zeroed;
   without Bob Prose the card is identity-only. A `§` chip shows local
   `section_numbers` and toggles it through Bob Prose's command.
-- **Fold and title.** It is folded by default; `_` or a `to write` chip opens a
-  bounded outline whose rows jump to their sections, then findings. It owns
-  only the inline title, because every body heading is a section and stays
-  visible.
+- **Fold and title.** The outline is folded by default; `_` or a `to write`
+  chip opens a bounded outline whose rows jump to their sections, then
+  findings. When the card has child prose notes, `_` arms the numbered cabinet
+  pick and `__` still toggles Outline. It owns only the inline title, because
+  every body heading is a section and stays visible.
 - **Takeover and keys.** It replaces native Properties only under the family
   gate. `=` focuses `title`, `+` opens the Property Editor, and `-` the
   drawer.

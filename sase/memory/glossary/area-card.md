@@ -14,8 +14,9 @@ inherited policies or subtree counts.
 
 Area Settings require `props_contract_v1` on top of `props_v1`. One shared
 Properties [[cabinet]] shows `created` and every top-level key as the foot.
-Child catalogs render as [[cabinet]]s above it: Areas, Projects, Notebooks,
-and Albums, each starting closed. `-` toggles the Properties cabinet,
+Child cabinets render above it: Areas, Projects, Notebooks, Albums, and Prose;
+each starts closed unless Bob's `cabinets:` config opens it for this card type.
+`-` toggles the Properties cabinet,
 `_` toggles or picks the cabinets above it (the details fold only when none
 exist), `=` opens Area Settings, and `+` opens the
 generic Property Editor. Paint reads local metadata, confirmed source, and
