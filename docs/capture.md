@@ -806,7 +806,8 @@ to capture a task.
 
 Type leads: accepting a configured task type from the `#` menu at the start
 of an empty new-task item also types that type's lead word (`#f` accepts to
-`#fix Fix ▌`, with the caret after the typed word). Configure leads with the
+`#fix Fix ▌`, with the caret after the typed word). At an empty item start,
+type `\` to open the menu. Configure leads with the
 `capture.type_leads` mapping of type to one-line lead; without it the menu
 behaves exactly as before. A lead applies only at the start of an empty
 new-task item — an empty panel, a route-first item, any item of a bulk draft,
@@ -10078,16 +10079,20 @@ and `Buy milk @cash+goog-exit/` becomes `Buy milk @cash+goog-exit#`, while
 `=/` stays the split. For a typed `- #` in a notebook body the typing tip
 uses the same notebook read, so the tip teaches `/`. For a typed `@eat#`
 after an album route the proof uses the same album-head read, so the tip
-stays silent. Typing `\` becomes `%`
-wherever a bare `%` would open the directive menu: at either edge of an
-item line, with only other markers between it and that edge. A `\` at a line
-start or after only spaces or tabs on its line, glued to a word, doubled
-after another `\`, or anywhere the swapped `%` would not open that menu
-stays literal. For example, `Buy milk \` becomes `Buy milk %`. A `\` no
-longer types `#` anywhere, including former slash-literal hash positions such
-as `=\` and `[[cash\`; `/` remains the hash alias where eligible. A `\` after `\`
-(or `/` after `/`) never aliases, so `\#` and `\%` escapes stay typeable
-directly (Mac Capture's double-tap below gives the same text).
+stays silent. Typing `\` at an empty item start becomes `#` when the swapped
+`#` would open the task-type menu: `\` becomes `#`, `  \` becomes `  #`, and
+`Buy milk` then a blank-line item's `\` becomes `#` too. A continuation line
+(`Buy milk\n\`), `\` typed in front of existing title text, a doubled `\`,
+and any item start where `#` would not open that menu stay literal. Typing `\`
+becomes `%` wherever a bare `%` would open the directive menu: at either edge
+of an item line, with only other markers between it and that edge. A `\` at a
+line start does not become `%`. Glued to a word, doubled after another `\`, or
+anywhere the swapped `%` would not open that menu stays literal. For example,
+`Buy milk \` becomes `Buy milk %`. Former slash-literal hash positions such as
+`=\` and `[[cash\` stay literal; `/` remains the hash alias where eligible. A
+`\` after `\` (or `/` after `/`) never aliases, so `\#` and `\%` escapes stay
+typeable directly when `\` is typed in front of existing text (Mac Capture's
+double-tap below gives the same text).
 Typing `,` wherever the Parent Task picker would open aliases `+`, including
 as a whole item, after a space, or after `@route`; after a complete
 `@route+id` target it inserts ` +` and opens the next parent picker. A `,`
@@ -10303,22 +10308,24 @@ bob capture-rewrite --cursor 10 --format json -- 'Buy milk @'
 ```
 
 bob proves a tip by running the forward rewrite, never by a table. For the
-sigil `@ # % ^ : + ~ & *` at the caret, it swaps each candidate key (`.`, `/`,
-`\`, `.`, `;`, `,`, `=`, `.`, `;` respectively) in for that byte and runs the
-whole rewrite pipeline; a key is kept only when the result is an
+sigil `@ # % ^ : + ~ & *` at the caret, it swaps each candidate key (`.` for
+`@`, `/` and `\` for `#`, `\` for `%`, `.` for `^`, `;` for `:`, `,` for `+`,
+`=` for `~`, `.` for `&`, `;` for `*`) in for that byte and runs the whole
+rewrite pipeline; a key is kept only when the result is an
 `expand_sigil_alias` that yields exactly the original draft with the caret
 unchanged and a tipped alias id. `range` is the UTF-8 byte range of the typed
 sigil, `keys` lists the kept keys in bob's preference order for the first
 proved id, and `where` is a short true phrase (`after a word`,
 `right after a route`, `at an item start`, `on a move bullet`, `once routed`)
 that bob omits when none applies. Template drafts never tip. The tipped ids are
-`route_after_text`, `route_item_start`, `hash_menu`, `directive_menu`,
-`block_id_after_route`, `link_after_route`, `task_link_item`,
+`route_after_text`, `route_item_start`, `hash_menu`, `hash_item_start`,
+`directive_menu`, `block_id_after_route`, `link_after_route`, `task_link_item`,
 `move_bullet_caret`, `move_bullet_colon`, `parent_task`, `relation`,
 `dependency`, and `blocked_task`. The other forward aliases still
 carry an `alias` id (`relation_flip`, `move_choice`, `next_parent`,
 `past_segment`, `close_complete`, `close_park`) but are never taught. `/`
-types `#` and `\` types `%`.
+types `#`; `\` types `#` at an empty item start and `%` where the directive
+menu opens.
 
 ## `bob capture-complete`
 

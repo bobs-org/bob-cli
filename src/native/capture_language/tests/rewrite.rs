@@ -2205,10 +2205,7 @@ fn rewrite_draft_expands_backslash_directive_alias() {
 #[test]
 fn rewrite_draft_leaves_backslash_directive_alias_literal() {
     for raw in [
-        "\\",
-        "  \\",
         "Buy milk\n\\",
-        "Buy milk\n\n\\",
         "dir\\",
         "C:\\",
         "C:\\Users\\",
@@ -2270,6 +2267,106 @@ fn rewrite_draft_leaves_backslash_directive_alias_literal() {
     assert_eq!(no_cursor.text, raw);
 
     let template = "Do work @file:{0}^ %t\n\nrow\\";
+    let template_rewrite = rewrite_draft(template, Some(template.len()));
+    assert_eq!(template_rewrite.rule, None);
+    assert_eq!(template_rewrite.text, template);
+}
+
+#[test]
+fn rewrite_draft_expands_item_start_backslash_hash_alias() {
+    for (raw, expected) in [
+        ("\\", "#"),
+        ("  \\", "  #"),
+        ("\t\\", "\t#"),
+        ("Buy milk\n\n\\", "Buy milk\n\n#"),
+    ] {
+        let cursor = raw.len();
+        assert!(raw.is_char_boundary(cursor), "{raw:?}");
+        let rewrite = rewrite_draft(raw, Some(cursor));
+        assert_eq!(
+            assert_alias_applied(raw, &rewrite),
+            AliasId::HashItemStart,
+            "{raw:?}"
+        );
+        assert_eq!(rewrite.text, expected, "{raw:?}");
+        assert_eq!(rewrite.cursor, Some(cursor), "{raw:?}");
+        assert_eq!(
+            rewrite.summary.as_deref(),
+            Some("Typed # for \\"),
+            "{raw:?}"
+        );
+        assert_eq!(
+            rewrite.edits,
+            vec![TextEdit {
+                start: cursor - 1,
+                end: cursor,
+                replacement: "#".to_string(),
+            }],
+            "{raw:?}"
+        );
+        let again = rewrite_draft(&rewrite.text, rewrite.cursor);
+        assert_eq!(again.rule, None, "idempotent {raw:?}");
+        assert_eq!(again.text, expected, "idempotent {raw:?}");
+    }
+
+    let raw = "\\  ";
+    let cursor = 1;
+    let rewrite = rewrite_draft(raw, Some(cursor));
+    assert_eq!(assert_alias_applied(raw, &rewrite), AliasId::HashItemStart);
+    assert_eq!(rewrite.text, "#  ");
+    assert_eq!(rewrite.cursor, Some(cursor));
+    assert_eq!(rewrite.summary.as_deref(), Some("Typed # for \\"));
+    assert_eq!(
+        rewrite.edits,
+        vec![TextEdit {
+            start: 0,
+            end: 1,
+            replacement: "#".to_string(),
+        }]
+    );
+    let again = rewrite_draft(&rewrite.text, rewrite.cursor);
+    assert_eq!(again.rule, None);
+    assert_eq!(again.text, "#  ");
+
+    let raw = "\\\n- note";
+    let cursor = 1;
+    let rewrite = rewrite_draft(raw, Some(cursor));
+    assert_eq!(assert_alias_applied(raw, &rewrite), AliasId::HashItemStart);
+    assert_eq!(rewrite.text, "#\n- note");
+    assert_eq!(rewrite.cursor, Some(cursor));
+    assert_eq!(rewrite.summary.as_deref(), Some("Typed # for \\"));
+    assert_eq!(
+        rewrite.edits,
+        vec![TextEdit {
+            start: 0,
+            end: 1,
+            replacement: "#".to_string(),
+        }]
+    );
+    let again = rewrite_draft(&rewrite.text, rewrite.cursor);
+    assert_eq!(again.rule, None);
+    assert_eq!(again.text, "#\n- note");
+}
+
+#[test]
+fn rewrite_draft_leaves_item_start_backslash_hash_alias_literal() {
+    for (raw, cursor) in [
+        ("Buy milk\n\\", "Buy milk\n\\".len()),
+        ("\\ foo", 1),
+        ("\\foo", 1),
+        ("\\\\", 2),
+    ] {
+        let rewrite = rewrite_draft(raw, Some(cursor));
+        assert_eq!(rewrite.rule, None, "{raw:?}@{cursor}");
+        assert_eq!(rewrite.text, raw, "{raw:?}@{cursor}");
+    }
+
+    let raw = "\\";
+    let no_cursor = rewrite_draft(raw, None);
+    assert_eq!(no_cursor.rule, None);
+    assert_eq!(no_cursor.text, raw);
+
+    let template = "Do work @file:{0}^ %t\n\n\\";
     let template_rewrite = rewrite_draft(template, Some(template.len()));
     assert_eq!(template_rewrite.rule, None);
     assert_eq!(template_rewrite.text, template);

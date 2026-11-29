@@ -43,6 +43,8 @@ alias_ids! {
     RouteItemStart => "route_item_start",
     /// `/` -> `#` wherever a `#` menu would open.
     HashMenu => "hash_menu",
+    /// `\` -> `#` at an empty item start.
+    HashItemStart => "hash_item_start",
     /// `\` -> `%` wherever the directive menu would open.
     DirectiveMenu => "directive_menu",
     /// `.` -> `^` where the Block ID picker opens.
@@ -85,6 +87,7 @@ impl AliasId {
             Self::RouteAfterText
             | Self::RouteItemStart
             | Self::HashMenu
+            | Self::HashItemStart
             | Self::DirectiveMenu
             | Self::BlockIdAfterRoute
             | Self::LinkAfterRoute
@@ -166,7 +169,7 @@ pub(crate) struct SigilAliasTip {
 /// forward rewrite decides.
 const CANDIDATES: &[(char, &[&str])] = &[
     ('@', &["."]),
-    ('#', &["/"]),
+    ('#', &["/", "\\"]),
     ('%', &["\\"]),
     ('^', &["."]),
     (':', &[";"]),

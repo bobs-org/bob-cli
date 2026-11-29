@@ -29,8 +29,11 @@ key. The aliases:
   another `/`; `/` stays literal where it is already field text (`=/`, `[[folder/`)
   and right after an album route (`@eat/` is the record route; type `#` for the
   section menu).
+- `\` → `#` at an empty item start (`\` → `#`; `Buy milk` then a blank-line item's
+  `\` → `#`). Stays literal elsewhere at a line start (`Buy milk\n\`), in front of
+  existing title text, or after another `\`.
 - `\` → `%` wherever a bare `%` would open the directive menu (`Buy milk \` →
-  `Buy milk %`). Never at a line start, glued to a word, or after another `\`.
+  `Buy milk %`). Never glued to a word or after another `\`.
 - `-` → `~` inside an `x=` past token (`x=2-` → `x=2~`); a spaced `-` stays literal.
 - `=` → `~` after a space or tab where the Links To relation picker would open, while
   `~=` / `~~=` flip to `~~` / `~` ([[decisions:relation-equals-alias-and-flips]]).

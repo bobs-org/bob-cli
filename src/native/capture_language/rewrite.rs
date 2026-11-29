@@ -739,7 +739,8 @@ fn expand_sigil_alias(
             .or_else(|| expand_relation_equals_alias(raw_text, start, cursor));
     }
     if alias == "\\" {
-        return expand_directive_alias(raw_text, start, cursor);
+        return expand_item_start_hash_alias(raw_text, start, cursor)
+            .or_else(|| expand_directive_alias(raw_text, start, cursor));
     }
     if alias == "/" {
         return expand_hash_alias(raw_text, start, cursor, policies);
@@ -1702,19 +1703,60 @@ fn expand_merge_in_source_comma_alias(
     })
 }
 
+/// Typing `\` at an empty item start aliases `#` only where a bare `#`
+/// would open the task-type menu. The physical line must otherwise be empty
+/// (spaces or tabs may follow the caret); later lines of the same item, such
+/// as child bullets, may exist. A continuation line, `\` in front of existing
+/// title text, a doubled `\`, and any item start where the swapped `#` would
+/// not open `task_type` stay literal. The existing `\` -> `%` directive alias
+/// never fires at a line start, so the two rules never compete.
+fn expand_item_start_hash_alias(
+    raw_text: &str,
+    start: usize,
+    cursor: usize,
+) -> Option<DraftRewrite> {
+    if !item_start_alias_position_ok(raw_text, start) {
+        return None;
+    }
+    let line_end = raw_text[cursor..]
+        .find('\n')
+        .map_or(raw_text.len(), |index| cursor + index);
+    let suffix = raw_text.get(cursor..line_end)?;
+    if !suffix.bytes().all(|byte| byte == b' ' || byte == b'\t') {
+        return None;
+    }
+    let mut candidate = raw_text.to_string();
+    candidate.replace_range(start..cursor, "#");
+    let field = super::completion::completion_field_at(&candidate, cursor)?;
+    if field.context != super::completion::CompletionContext::TaskType
+        || field.replacement != (start, cursor)
+    {
+        return None;
+    }
+    Some(finish_sigil_alias(
+        raw_text,
+        &candidate,
+        start,
+        cursor,
+        AliasStamp::new(AliasId::HashItemStart, "\\", '#')
+            .at("at an item start"),
+    ))
+}
+
 /// Typing `/` where a real `#` would open a completion menu swaps
 /// that byte to `#`. A `/` with only whitespace before it on its
-/// physical line never aliases, so a blank draft keeps opening Go To and a
-/// later line's leading sigil stays literal. A `/` also stays literal where
-/// bob already reads it as part of a field (Go To, the `=/` split, wikilink
-/// note paths, `@@` routes, section and Pomodoro names), and when it is
-/// glued to a single-`@` album route (`@eat/` keeps the record route). The
-/// candidate is checked by the ordinary completion grammar: wikilink
-/// headings first (matching the engine's precedence), then the marker
-/// grammar's `#` menus.
+/// physical line never aliases, so a blank-draft `/` keeps opening Go To and a
+/// later line's leading `/` stays literal. Line-start `\` types `#` at an
+/// empty item start (see [`expand_item_start_hash_alias`]) and stays literal
+/// elsewhere at a line start. A `/` also stays literal where bob already
+/// reads it as part of a field (Go To, the `=/` split, wikilink note paths,
+/// `@@` routes, section and Pomodoro names), and when it is glued to a
+/// single-`@` album route (`@eat/` keeps the record route). The candidate is
+/// checked by the ordinary completion grammar: wikilink headings first
+/// (matching the engine's precedence), then the marker grammar's `#` menus.
 ///
 /// Typing `\` where a bare `%` would open the directive menu swaps that byte
-/// to `%` instead (see [`expand_directive_alias`]); `\` never types `#`.
+/// to `%` instead (see [`expand_directive_alias`]).
 fn expand_hash_alias(
     raw_text: &str,
     start: usize,
@@ -1832,12 +1874,14 @@ fn expand_hash_alias(
 
 /// Typing `\` where a bare `%` would open the directive menu swaps that byte
 /// to `%`. A `\` at a line start (or after only spaces or tabs on its line)
-/// stays literal, since a line-initial `\` usually starts an escape such as
-/// `\#fix` or `\%`, and the blank draft's `\` belongs to the app's Go To
-/// gesture. Keys glued to a word, doubled after another `\`, mid-line with
-/// body text after the caret, on close items, after `|`, in template drafts,
-/// and no-cursor calls stay literal too: the swapped `%` must open a bare-`%`
-/// directive field at the caret for the alias to fire.
+/// does not become `%`: at an empty item start it types `#` instead (see
+/// [`expand_item_start_hash_alias`]), and elsewhere at a line start it stays
+/// literal so a continuation-line `\` or a `\` typed in front of existing
+/// title text (including `\#fix`) keeps its escape. Keys glued to a word,
+/// doubled after another `\`, mid-line with body text after the caret, on
+/// close items, after `|`, in template drafts, and no-cursor calls stay
+/// literal too: the swapped `%` must open a bare-`%` directive field at the
+/// caret for the alias to fire.
 fn expand_directive_alias(
     raw_text: &str,
     start: usize,

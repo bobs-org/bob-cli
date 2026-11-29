@@ -194,13 +194,17 @@ start, glued to a word, or right after another '/' stays literal. A \
 To, the '=/' split, wikilink note paths, section and Pomodoro \
 names); block-ID fields do not count. A '/' glued to a complete '@@route' \
 collapses instead (see the global collapse below). A typed '/' and a typed \
-'#' converge on the same menu. Typing '\\' becomes '%' \
-wherever a bare '%' would open the directive menu: at either edge of an \
-item line with only other markers between it and that edge. A '\\' at a line \
-start or after only spaces or tabs on its line, glued to a word, doubled \
+'#' converge on the same menu. Typing '\\' at an empty item start becomes \
+'#' when the swapped '#' would open the task-type menu: '\\' becomes '#', \
+'  \\' becomes '  #', and a later blank-line item's '\\' becomes '#' too. A \
+continuation line, '\\' typed in front of existing title text, a doubled \
+'\\', and any item start where '#' would not open that menu stay literal, \
+so '\\#fix' keeps its escape when '\\' is typed in front of existing text. \
+Typing '\\' becomes '%' wherever a bare '%' would open the directive menu: \
+at either edge of an item line with only other markers between it and that \
+edge. A '\\' at a line start does not become '%'. Glued to a word, doubled \
 after another '\\', or anywhere the swapped '%' would not open that menu \
-stays literal. For example, 'Buy milk \\' becomes 'Buy milk %', while \
-'\\#fix' keeps its escape. For example, '@cash,' \
+stays literal. For example, 'Buy milk \\' becomes 'Buy milk %'. For example, '@cash,' \
 becomes '@cash+', '@cash+goog-exit,' becomes '@cash+goog-exit +', and \
 'Buy milk ,' becomes 'Buy milk +'; '@errands.' and '@errands;' still become \
 '@errands^' and '@errands:'. Bob's completion grammar decides when a \
@@ -288,7 +292,7 @@ Typing tips (requires --cursor): when nothing changed, the JSON \
 'sigil_alias_tip' field says whether an unshifted alias key would have typed \
 the sigil that ends at --cursor. bob proves it by swapping each candidate \
 key ('.' for '@' '^' '&', ';' for ':' '*', ',' for '+', '=' for '~', '/' \
-for '#', '\\' for '%') in for the sigil and running the whole rewrite; a key counts \
+and '\\' for '#', '\\' for '%') in for the sigil and running the whole rewrite; a key counts \
 only when that forward rewrite yields exactly TEXT with the caret unchanged. \
 The object carries the lesson 'id', the 'sigil', the preferred 'keys', the \
 sigil's UTF-8 byte 'range', and an optional 'where' phrase. An explicit null \
