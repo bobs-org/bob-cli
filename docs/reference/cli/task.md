@@ -481,7 +481,7 @@ A task locator is note:block-id or [[note#^block-id]].
 Repair open task blocks into canonical child order
 
 ```text title="bob task tidy --help"
-Repair open task blocks into the canonical child order: Cancel Log, managed links (DEPENDS ON, BLOCKS, SUB-PROJECTS, LINKS, LINKED FROM), requirements, loose notes and nested #task subtasks, drawers (NOTES first), then the Schedule, Work, and Rotten Logs. Each child moves with its whole subtree, and order inside a zone stays as authored. A task that owns a requirement keeps its loose notes in a NOTES drawer: tidy files them there, creating NOTES first among the drawers only when a note moves. A task with no requirements keeps its notes and drawers interleaved as authored. Only open tasks change; done and cancelled tasks and everything under done/ are history and are never rewritten, and _generated/ and _templates/ are skipped. ROUTE narrows the scope to named notes: a capture route such as bob or eat/apple, or a vault-relative path. Without -a the run is a dry run: it prints each repaired task's before/after excerpt grouped by note and takes no lock, writes nothing, runs no Git, and does no sync. -a takes the shared vault lock, pre-syncs, replans, guards each note by its full preimage, verifies that every rewritten note plans no further repair, makes one scoped commit, and post-syncs only when it committed. A second run reports nothing.
+Repair open task blocks into the canonical child order: Cancel Log, managed links (DEPENDS ON, BLOCKS, SUB-PROJECTS, LINKS, LINKED FROM), requirements, loose notes and nested #task subtasks, drawers (NOTES first), then the Schedule, Work, and Rotten Logs. Each child moves with its whole subtree, and order inside a zone stays as authored. A task that owns a requirement keeps its loose notes in a NOTES drawer: tidy files them there, creating NOTES first among the drawers only when a note moves. A task with no requirements keeps its notes and drawers interleaved as authored. Only open tasks change; done and cancelled tasks and everything under done/ are history and are never rewritten, and _generated/ and _templates/ are skipped. ROUTE narrows the scope to named notes: a capture route such as bob or eat/apple, or a vault-relative path. --settle DURATION leaves notes changed within DURATION (for example 10m or 1h) for a later run; a future modification time is also recent. Without -a the run is a dry run: it prints each repaired task's before/after excerpt grouped by note and takes no lock, writes nothing, runs no Git, and does no sync. -a takes the shared vault lock, pre-syncs, replans, guards each note by its full preimage, verifies that every rewritten note plans no further repair, makes one scoped commit, and post-syncs only when it committed. A second run reports nothing.
 
 Usage: bob task tidy [OPTIONS] [ROUTE]...
 
@@ -505,9 +505,13 @@ Options:
   -h, --help
           Show help
 
+  -s, --settle <DURATION>
+          Leave notes changed within DURATION (e.g. 10m, 1h) for a later run
+
 Examples:
   bob task tidy                  Preview every repair in the vault
   bob task tidy bob              Preview repairs in bob.md only
+  bob task tidy -s 10m           Leave recently edited notes for a later run
   bob task tidy -f json          Print the plan as JSON
   bob task tidy -a               Apply every repair in one commit
 

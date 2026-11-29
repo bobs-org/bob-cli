@@ -11,8 +11,9 @@
 //! 6. **Logs** — SCHEDULE, WORK, ROTTEN, in their existing relative order.
 //!
 //! Order inside a zone is authored order and is never re-sorted. Order is a
-//! writer rule plus an explicit `bob task tidy`; it is never a validity rule
-//! and never a silent reorder.
+//! writer rule plus `bob task tidy`, which runs on request and from bob tick's
+//! `tidy` step; it is never a validity rule. Tick leaves notes changed in the
+//! last 10 minutes for a later run.
 //!
 //! **The NOTES rule.** A task that owns at least one req (any state, any
 //! depth) keeps its notes in a `NOTES` drawer. The gesture that gives a task

@@ -368,6 +368,7 @@ exit 2 before mutation. See [Snoozed tasks](../snooze.md).
 | `tick.steps.gcal`, `tick.steps.gmail` | Cadence | `1h` |
 | `tick.steps.gkeep` | Cadence | `manual` |
 | `tick.steps.refs`, `tick.steps.projects`, `tick.steps.tasks` | Cadence | `15m` |
+| `tick.steps.tidy` | Cadence | `15m` |
 
 Cadences are integer `m`/`h`/`d` intervals (`5m`–`7d`), `manual`, or `off`;
 YAML `false` also disables a step. `manual` runs only when named or under

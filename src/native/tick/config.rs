@@ -137,14 +137,24 @@ mod tests {
             let c = Config::parse(text).unwrap();
             assert_eq!(c.steps["gcal"], Cadence::Interval(60));
             assert_eq!(c.steps["gkeep"], Cadence::Manual);
+            assert_eq!(c.steps["tidy"], Cadence::Interval(15));
         }
         let c = Config::parse(
-            "gcal: {writer: mac}\ntick: {steps: {tasks: false, refs: 7d}}",
+            "gcal: {writer: mac}\ntick: {steps: {tasks: false, refs: 7d, tidy: 1h}}",
         )
         .unwrap();
         assert_eq!(c.writer.as_deref(), Some("mac"));
         assert_eq!(c.steps["tasks"], Cadence::Off);
         assert_eq!(c.steps["refs"], Cadence::Interval(10080));
+        assert_eq!(c.steps["tidy"], Cadence::Interval(60));
+        for (value, expected) in
+            [("off", Cadence::Off), ("manual", Cadence::Manual)]
+        {
+            let config =
+                Config::parse(&format!("tick: {{steps: {{tidy: {value}}}}}"))
+                    .unwrap();
+            assert_eq!(config.steps["tidy"], expected);
+        }
         assert_eq!(
             Config::parse("gcal: {writer: mac}\ntick: {writer: athena}")
                 .unwrap()

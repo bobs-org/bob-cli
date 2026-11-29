@@ -166,7 +166,7 @@ pub(super) fn execute(mut options: Options) -> Result<i32, Error> {
             at,
             options.trigger,
             options.names.iter().any(|n| n == step.name),
-            !step.intake,
+            step.follows_intake,
             intake_ran,
         );
         if selection.clock_reversed {
@@ -326,7 +326,7 @@ pub(super) fn execute(mut options: Options) -> Result<i32, Error> {
             // intake must not lose the derive catch-up. Roll it back on spawn failure.
             let pending_before: Vec<_> = STEPS
                 .iter()
-                .filter(|s| !s.intake)
+                .filter(|s| s.follows_intake)
                 .map(|s| {
                     (
                         s.name,
@@ -492,7 +492,7 @@ pub(super) fn execute(mut options: Options) -> Result<i32, Error> {
             }
             record_result(&mut state, &row, finished, consumes_interval);
             if row.started_at.is_some()
-                && !step.intake
+                && step.follows_intake
                 && row.outcome != Outcome::Waiting
             {
                 state
@@ -508,7 +508,7 @@ pub(super) fn execute(mut options: Options) -> Result<i32, Error> {
                 finished,
                 Trigger::Scheduled,
                 false,
-                !step.intake,
+                step.follows_intake,
                 false,
             )
             .next_due_at;

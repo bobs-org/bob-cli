@@ -140,8 +140,8 @@ The zones, in order:
 - Order _within_ a zone is authored order and is never re-sorted.
 - Under a req, children keep authored order. Reqs and notes interleave
   freely there, and a req never gets its own `NOTES` drawer.
-- Order is a writer rule plus an explicit `bob task tidy`. It is never a
-  validity rule and never a silent reorder.
+- Order is a writer rule plus `bob task tidy`, which runs on request and from
+  bob tick's `tidy` step; it is never a validity rule.
 
 **The NOTES rule.** A task that owns at least one req (any state, any depth)
 keeps its notes in a `NOTES` drawer:
@@ -155,7 +155,8 @@ keeps its notes in a `NOTES` drawer:
   note, a carry, and a promotion row all go through `note_home`.
 - `@route+id#drawer` and explicit drawer bullets still win.
 - Non-project zero-req tasks keep loose notes exactly as today (see below).
-- Hand edits in Obsidian are never reshuffled. `bob task tidy` fixes drift
+- Hand edits in Obsidian are never reshuffled while they are fresh. Tick tidies
+  a note once it has been quiet for 10 minutes, and `bob task tidy` fixes drift
   on request.
 
 A `- **Notes**` header is created only when a note lands in it: the scoop
@@ -294,12 +295,12 @@ at any depth.
 
 ### 3.4 Tidying task blocks
 
-`bob task tidy [ROUTE...]` is the explicit, on-request repair of layout drift.
-It runs `plan_tidy` (§3.2) over every **open** `#task` block in the vault, so
-whole subtrees move into their zones and a req-owning task's loose notes are
-filed into `NOTES`. On a `^prj` owner that home is the note's `## Notes`
-section (§3). Nothing else ever reorders a block: no writer, no
-`bob task reconcile`, and no background pass.
+`bob task tidy [ROUTE...]` repairs layout drift on request. It runs
+`plan_tidy` (§3.2) over every **open** `#task` block in the vault, so whole
+subtrees move into their zones and a req-owning task's loose notes are filed
+into `NOTES`. On a `^prj` owner that home is the note's `## Notes` section
+(§3). Tick's `tidy` step is the only background caller; no writer and no
+`bob task reconcile` ever reorders a block.
 
 - **Scope.** Every note except archive history under `done/`, plus the
   always-excluded `_generated/`, `_templates/`, `_conflicts/`, and dot
@@ -320,6 +321,14 @@ section (§3). Nothing else ever reorders a block: no writer, no
   `-f json` reports the same plan (`schema_version: 1`; see
   [JSON outputs](reference/json-outputs.md)); each task's `line` is where the
   task line sits after the repair.
+- **Settle window.** `-s, --settle DURATION` leaves notes changed within
+  `DURATION` (an integer from `1m` through `24h`) for a later run. A future
+  modification time also counts as recent. Tick uses `--settle 10m`, so it
+  tidies a note after it has been quiet for 10 minutes. This applies to both
+  previews and `-a`; a pre-sync that just pulled a note leaves it for a later
+  tick. The JSON has top-level `settle` and sorted `settling` paths, plus
+  `counts.notes_settling`. A ROUTE that names a recent note reports it as
+  settling rather than refusing it.
 - **Apply.** `-a` takes the shared vault lock, pre-syncs, replans, writes every
   note guarded by its full preimage (a note edited since planning fails as
   `stale_note` and nothing is written), verifies that every rewritten note
@@ -332,6 +341,9 @@ section (§3). Nothing else ever reorders a block: no writer, no
   that fails the check, or that a second pass would still change, is left
   unchanged with a warning.
 - **Idempotent.** A second run reports nothing.
+
+Tick never touches done or cancelled tasks or anything under `done/`. Run
+`bob task tidy -a` without `--settle` to repair every in-scope note now.
 
 ### 3.5 Renaming drawers
 

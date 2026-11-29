@@ -789,6 +789,63 @@ pub(super) fn tasks(output: &RawRunOutput, reason: &str) -> Adapted {
     }
 }
 
+pub(super) fn tidy(output: &RawRunOutput, reason: &str) -> Adapted {
+    if output.interrupted || output.timed_out {
+        return generic_ok(output, reason);
+    }
+    if output.status != Some(0) {
+        if let Some(wait) = contention_wait(output) {
+            return wait;
+        }
+        if let Some(wait) = offline_wait(output) {
+            return wait;
+        }
+        if output.status.is_some()
+            && stdout_value(output)
+                .as_ref()
+                .and_then(child_code)
+                .as_deref()
+                == Some("stale_note")
+        {
+            return Adapted {
+                outcome: Outcome::Waiting,
+                reason: "inputs_changed".into(),
+                summary: "notes changed during tidy · retrying".into(),
+                detail: "notes changed during tidy · retrying".into(),
+                consumes_interval: true,
+            };
+        }
+        return generic_ok(output, reason);
+    }
+    let Some(value) = stdout_value(output) else {
+        return generic_ok(output, reason);
+    };
+    let warnings = value
+        .get("warnings")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0);
+    Adapted {
+        outcome: Outcome::Ok,
+        reason: reason.into(),
+        summary: counts(vec![
+            (
+                get_u64(&value, &["counts", "tasks_changed"]),
+                "task tidied",
+                "tasks tidied",
+            ),
+            (
+                get_u64(&value, &["counts", "notes_settling"]),
+                "note settling",
+                "notes settling",
+            ),
+            (warnings, "warning", "warnings"),
+        ]),
+        detail: String::new(),
+        consumes_interval: true,
+    }
+}
+
 fn next_wake_hhmm(value: &Value) -> Option<String> {
     let raw = value.get("next_wake_at")?.as_str()?;
     if let Ok(when) = chrono::DateTime::parse_from_rfc3339(raw) {
@@ -922,6 +979,7 @@ mod tests {
                     refs(&output, "due"),
                     projects(&output, "due"),
                     tasks(&output, "due"),
+                    tidy(&output, "due"),
                 ] {
                     assert_eq!(adapted.outcome, Outcome::Waiting, "{code}");
                     assert_eq!(adapted.reason, "vault_busy", "{code}");
@@ -950,6 +1008,7 @@ mod tests {
                 tasks(&output, "due"),
                 gmail(&output, "due"),
                 gkeep(&output, "due"),
+                tidy(&output, "due"),
             ] {
                 assert_eq!(adapted.outcome, Outcome::Waiting);
                 assert_eq!(adapted.reason, "inputs_changed");
@@ -1014,6 +1073,60 @@ mod tests {
         assert_eq!(adapted.reason, "exit_nonzero");
     }
 
+    #[test]
+    fn tidy_stale_note_wait_consumes_interval_but_other_errors_fail() {
+        let stale = failed_with("stale_note");
+        let adapted = tidy(&stale, "due");
+        assert_eq!(adapted.outcome, Outcome::Waiting);
+        assert_eq!(adapted.reason, "inputs_changed");
+        assert_eq!(adapted.summary, "notes changed during tidy · retrying");
+        assert!(adapted.consumes_interval);
+
+        let verify = failed_with("verify_failed");
+        let adapted = tidy(&verify, "due");
+        assert_eq!(adapted.outcome, Outcome::Failed);
+        assert_eq!(adapted.reason, "exit_nonzero");
+    }
+
+    #[test]
+    fn tidy_summary_uses_changed_settling_and_warning_counts() {
+        let output = RawRunOutput {
+            status: Some(0),
+            stdout: serde_json::json!({
+                "ok": true,
+                "counts": {"tasks_changed": 2, "notes_settling": 1},
+                "warnings": ["one unsafe repair left unchanged"],
+            })
+            .to_string()
+            .into_bytes(),
+            stderr: Vec::new(),
+            timed_out: false,
+            interrupted: false,
+            stdout_truncated: false,
+            output_incomplete: false,
+        };
+        let adapted = tidy(&output, "due");
+        assert_eq!(adapted.outcome, Outcome::Ok);
+        assert_eq!(adapted.reason, "due");
+        assert_eq!(
+            adapted.summary,
+            "2 tasks tidied · 1 note settling · 1 warning"
+        );
+        assert!(adapted.consumes_interval);
+
+        let no_changes = RawRunOutput {
+            stdout: serde_json::json!({
+                "ok": true,
+                "counts": {"tasks_changed": 0, "notes_settling": 0},
+                "warnings": [],
+            })
+            .to_string()
+            .into_bytes(),
+            ..output
+        };
+        assert_eq!(tidy(&no_changes, "due").summary, "no changes");
+    }
+
     fn failed_with_kind(kind: &str) -> RawRunOutput {
         RawRunOutput {
             status: Some(1),
@@ -1049,6 +1162,7 @@ mod tests {
                 refs(&output, "due"),
                 projects(&output, "due"),
                 tasks(&output, "due"),
+                tidy(&output, "due"),
             ] {
                 assert_eq!(adapted.outcome, Outcome::Waiting, "{kind}");
                 assert_eq!(adapted.reason, "offline", "{kind}");

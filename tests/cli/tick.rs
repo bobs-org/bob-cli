@@ -34,7 +34,11 @@ impl Fixture {
             &this.path("step.py"),
             r#"#!/usr/bin/env python3
 import json, os, pathlib, signal, subprocess, sys, time
-name = {'ref':'refs', 'task':'tasks'}.get(sys.argv[1], sys.argv[1])
+name = {'ref':'refs'}.get(sys.argv[1], sys.argv[1])
+if sys.argv[1:3] == ['task', 'reconcile']:
+    name = 'tasks'
+elif sys.argv[1:3] == ['task', 'tidy']:
+    name = 'tidy'
 root = pathlib.Path(os.environ['TICK_FIXTURE'])
 with (root/'calls').open('a') as f:
     f.write(json.dumps(sys.argv[1:]) + '\n')
@@ -168,9 +172,11 @@ fn five_minute_ticks_preserve_cadence_and_floor_jitter() {
         .unwrap();
         let r = f.json(&at, &[]);
         let expected = if minute % 60 == 0 {
-            vec!["snooze", "gcal", "gmail", "refs", "projects", "tasks"]
+            vec![
+                "snooze", "gcal", "gmail", "refs", "projects", "tasks", "tidy",
+            ]
         } else if minute % 15 == 0 {
-            vec!["snooze", "refs", "projects", "tasks"]
+            vec!["snooze", "refs", "projects", "tasks", "tidy"]
         } else {
             vec!["snooze"]
         };
@@ -231,13 +237,16 @@ fn named_all_off_and_follow_up_are_explicit() {
 #[test]
 fn intake_pulls_derive_even_when_their_intervals_are_longer() {
     let f = Fixture::new();
-    f.config("tick: {steps: {projects: 1d, tasks: 1d}}");
+    f.config("tick: {steps: {projects: 1d, tasks: 1d, tidy: 1d}}");
     f.json(T0, &[]);
     fs::create_dir_all(f.path("vault/lib")).unwrap();
     fs::write(f.path("vault/lib/tick-15.pdf"), "%PDF-1.4 tick 15").unwrap();
     let r = f.json("2026-11-18T10:15:00Z", &[]);
     assert_eq!(ran(&r), ["snooze", "refs", "projects", "tasks"]);
     assert_eq!(step(&r, "tasks")["reason"], "follows_intake");
+    assert!(!step(&r, "tidy")["follow_up_pending"]
+        .as_bool()
+        .unwrap_or(false));
 }
 #[test]
 fn read_only_views_and_wrong_writer_never_write_or_spawn() {
@@ -444,6 +453,8 @@ fn help_conflicts_order_and_completion() {
     let help = stdout(&out);
     assert!(help.contains("[STEP]..."));
     assert!(help.contains("never holds the shared vault lock"));
+    assert!(help.contains("→ tidy"));
+    assert!(help.contains("tidy      bob task tidy -a    15m · 10m"));
     assert!(!help.contains("BOB_TICK_"));
     assert_text_order(
         &help,
@@ -491,10 +502,23 @@ fn help_conflicts_order_and_completion() {
         .map(|line| line.split('\t').next().unwrap().to_owned())
         .collect();
     for name in [
-        "snooze", "gcal", "gmail", "gkeep", "refs", "projects", "tasks",
+        "snooze", "gcal", "gmail", "gkeep", "refs", "projects", "tasks", "tidy",
     ] {
         assert!(choices.contains(&name.to_string()), "{choices:?}");
     }
+}
+
+#[test]
+fn tidy_uses_its_quarter_hour_cadence_and_static_settle_argv() {
+    let f = Fixture::new();
+    let planned = f.json(T0, &["-d"]);
+    assert_eq!(step(&planned, "tidy")["cadence"], "15m");
+    assert_eq!(step(&planned, "tidy")["would_run"], true);
+
+    let run = f.json(T0, &["tidy"]);
+    assert_eq!(ran(&run), ["tidy"]);
+    let calls = fs::read_to_string(f.path("calls")).unwrap();
+    assert!(calls.contains("\"task\", \"tidy\", \"-a\", \"--settle\", \"10m\", \"-f\", \"json\""), "{calls}");
 }
 
 #[test]
@@ -852,6 +876,12 @@ fn per_step_summaries_come_from_real_json_shapes() {
         "cleared": [{}], "marked_blocked": [], "unblocked": [{}],
     })
     .to_string();
+    let tidy = serde_json::json!({
+        "ok": true,
+        "counts": {"tasks_changed": 2, "notes_settling": 1},
+        "warnings": ["one unsafe repair left unchanged"],
+    })
+    .to_string();
     let snooze = serde_json::json!({
         "status": "woke",
         "woken": [{"title": "Email Dan"}],
@@ -868,6 +898,7 @@ fn per_step_summaries_come_from_real_json_shapes() {
         .env("FAKE_JSON_REFS", &refs)
         .env("FAKE_JSON_PROJECTS", &projects)
         .env("FAKE_JSON_TASKS", &tasks)
+        .env("FAKE_JSON_TIDY", &tidy)
         .output()
         .unwrap();
     assert_success(&out);
@@ -910,6 +941,10 @@ fn per_step_summaries_come_from_real_json_shapes() {
         .as_str()
         .unwrap()
         .contains("4 status changes"));
+    assert_eq!(
+        by_name("tidy")["summary"],
+        "2 tasks tidied · 1 note settling · 1 warning"
+    );
     // Gate reasons appear in -d and the gate object in JSON: the -a run
     // receipt carries gates for the gated steps (readiness, refs change).
     assert_eq!(by_name("snooze")["gate"]["kind"], "readiness");

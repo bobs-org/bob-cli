@@ -16,6 +16,8 @@ use std::{
     ffi::OsString,
     fs, io,
     path::{Component, Path, PathBuf},
+    str::FromStr,
+    time::{Duration, SystemTime},
 };
 
 use clap::{
@@ -44,6 +46,48 @@ const COMMAND_NAME: &str = "bob task tidy";
 const ARCHIVE_DIR: &str = "done";
 /// Context lines around each changed run in a human excerpt.
 const EXCERPT_CONTEXT: usize = 3;
+
+#[derive(Debug, Clone)]
+struct SettleDuration {
+    value: String,
+    duration: Duration,
+}
+
+impl FromStr for SettleDuration {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let (digits, multiplier) =
+            match value.as_bytes().last() {
+                Some(b'm') => (&value[..value.len() - 1], 1_u64),
+                Some(b'h') => (&value[..value.len() - 1], 60_u64),
+                _ => return Err(
+                    "use an integer duration in minutes or hours (1m to 24h)"
+                        .into(),
+                ),
+            };
+        if digits.is_empty()
+            || !digits.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Err(
+                "use an integer duration in minutes or hours (1m to 24h)"
+                    .into(),
+            );
+        }
+        let minutes = digits
+            .parse::<u64>()
+            .ok()
+            .and_then(|n| n.checked_mul(multiplier))
+            .filter(|n| (1..=24 * 60).contains(n))
+            .ok_or_else(|| {
+                "duration must be from 1 minute to 24 hours".to_string()
+            })?;
+        Ok(Self {
+            value: value.to_owned(),
+            duration: Duration::from_secs(minutes * 60),
+        })
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Vault plan
@@ -75,9 +119,11 @@ impl NoteChange {
 #[derive(Debug, Clone, Default)]
 struct TidyContext {
     routes: Vec<String>,
+    settle: Option<String>,
     notes_scanned: usize,
     open_tasks_scanned: usize,
     changes: Vec<NoteChange>,
+    settling: Vec<String>,
     warnings: Vec<String>,
     io_errors: Vec<String>,
 }
@@ -186,12 +232,14 @@ fn plan_vault(
     vault: &Path,
     routes: &[String],
     settings: &NoteTaskSettings,
+    settle: Option<&SettleDuration>,
 ) -> Result<TidyPlan, TxnFailure> {
     let (notes, walk_errors) = scope_notes(vault);
     let selected = select_notes(vault, notes, routes)?;
     let mut plan = TidyPlan {
         context: TidyContext {
             routes: routes.to_vec(),
+            settle: settle.map(|value| value.value.clone()),
             io_errors: walk_errors,
             ..TidyContext::default()
         },
@@ -215,6 +263,25 @@ fn plan_vault(
         let Some(after) = pass.updated.clone() else {
             continue;
         };
+        if let Some(settle) = settle {
+            let recent = match fs::metadata(vault.join(&relative))
+                .and_then(|metadata| metadata.modified())
+            {
+                Ok(modified) => SystemTime::now()
+                    .duration_since(modified)
+                    .map_or(true, |age| age < settle.duration),
+                Err(error) => {
+                    plan.context.io_errors.push(format!(
+                        "{path}: failed to read modification time: {error}"
+                    ));
+                    continue;
+                }
+            };
+            if recent {
+                plan.context.settling.push(path);
+                continue;
+            }
+        }
         // Defensive: a planned write must keep every line and be settled.
         if let Err(reason) =
             content_preserved(&contents, &after, pass.drawers_created())
@@ -236,6 +303,7 @@ fn plan_vault(
         });
         plan.dependencies.insert(relative, Some(contents));
     }
+    plan.context.settling.sort();
     Ok(plan)
 }
 
@@ -313,11 +381,16 @@ impl TidyReport {
     fn failed(
         dry_run: bool,
         failure: TxnFailure,
-        context: Option<TidyContext>,
+        mut context: Option<TidyContext>,
+        settle: Option<&SettleDuration>,
     ) -> Self {
+        let mut context = context.take().unwrap_or_default();
+        if context.settle.is_none() {
+            context.settle = settle.map(|value| value.value.clone());
+        }
         Self {
             dry_run,
-            context: context.unwrap_or_default(),
+            context,
             commit: None,
             sync_pre: None,
             sync_post: None,
@@ -346,8 +419,10 @@ impl TidyReport {
             "command": "tidy",
             "dry_run": self.dry_run,
             "routes": context.routes,
+            "settle": context.settle,
             "counts": {
                 "notes_scanned": context.notes_scanned,
+                "notes_settling": context.settling.len(),
                 "open_tasks_scanned": context.open_tasks_scanned,
                 "notes_changed": context.changes.len(),
                 "tasks_changed": context.tasks(),
@@ -370,6 +445,7 @@ impl TidyReport {
                     "after": repair.after,
                 })).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
+            "settling": context.settling,
             "commit": match &self.commit {
                 Some(commit) => json!({"sha": commit.sha, "subject": commit.subject}),
                 None => Value::Null,
@@ -458,15 +534,52 @@ impl TidyReport {
         for warning in &context.warnings {
             println!("{} {warning}", styler.yellow("!"));
         }
+        if !context.settling.is_empty() {
+            let paths = context
+                .settling
+                .iter()
+                .take(5)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            let paths = if context.settling.len() > 5 {
+                format!("{paths}, …")
+            } else {
+                paths
+            };
+            println!(
+                "{} {} changed in the last {} left for a later run: {paths}",
+                styler.yellow("!"),
+                counted(context.settling.len(), "note", "notes"),
+                context.settle.as_deref().unwrap_or("the settle window"),
+            );
+        }
     }
 
     fn print_clean(&self, styler: &Styler) {
-        println!(
-            "{} task blocks are tidy: {} in {} scanned, 0 tidied",
-            styler.green("✓"),
-            counted(self.context.open_tasks_scanned, "open task", "open tasks"),
-            counted(self.context.notes_scanned, "note", "notes"),
-        );
+        if self.context.settling.is_empty() {
+            println!(
+                "{} task blocks are tidy: {} in {} scanned, 0 tidied",
+                styler.green("✓"),
+                counted(
+                    self.context.open_tasks_scanned,
+                    "open task",
+                    "open tasks"
+                ),
+                counted(self.context.notes_scanned, "note", "notes"),
+            );
+        } else {
+            println!(
+                "{} scanned {} in {}, 0 tidied",
+                styler.green("✓"),
+                counted(
+                    self.context.open_tasks_scanned,
+                    "open task",
+                    "open tasks"
+                ),
+                counted(self.context.notes_scanned, "note", "notes"),
+            );
+        }
     }
 }
 
@@ -565,10 +678,10 @@ pub(crate) fn build_cli() -> ClapCommand {
     ClapCommand::new(COMMAND_NAME)
         .about("Repair open task blocks into canonical child order (dry run by default)")
         .long_about(
-            "Repair open task blocks into the canonical child order: Cancel Log, managed links (DEPENDS ON, BLOCKS, SUB-PROJECTS, LINKS, LINKED FROM), requirements, loose notes and nested #task subtasks, drawers (NOTES first), then the Schedule, Work, and Rotten Logs. Each child moves with its whole subtree, and order inside a zone stays as authored. A task that owns a requirement keeps its loose notes in a NOTES drawer: tidy files them there, creating NOTES first among the drawers only when a note moves. A task with no requirements keeps its notes and drawers interleaved as authored. Only open tasks change; done and cancelled tasks and everything under done/ are history and are never rewritten, and _generated/ and _templates/ are skipped. ROUTE narrows the scope to named notes: a capture route such as bob or eat/apple, or a vault-relative path. Without -a the run is a dry run: it prints each repaired task's before/after excerpt grouped by note and takes no lock, writes nothing, runs no Git, and does no sync. -a takes the shared vault lock, pre-syncs, replans, guards each note by its full preimage, verifies that every rewritten note plans no further repair, makes one scoped commit, and post-syncs only when it committed. A second run reports nothing.",
+            "Repair open task blocks into the canonical child order: Cancel Log, managed links (DEPENDS ON, BLOCKS, SUB-PROJECTS, LINKS, LINKED FROM), requirements, loose notes and nested #task subtasks, drawers (NOTES first), then the Schedule, Work, and Rotten Logs. Each child moves with its whole subtree, and order inside a zone stays as authored. A task that owns a requirement keeps its loose notes in a NOTES drawer: tidy files them there, creating NOTES first among the drawers only when a note moves. A task with no requirements keeps its notes and drawers interleaved as authored. Only open tasks change; done and cancelled tasks and everything under done/ are history and are never rewritten, and _generated/ and _templates/ are skipped. ROUTE narrows the scope to named notes: a capture route such as bob or eat/apple, or a vault-relative path. --settle DURATION leaves notes changed within DURATION (for example 10m or 1h) for a later run; a future modification time is also recent. Without -a the run is a dry run: it prints each repaired task's before/after excerpt grouped by note and takes no lock, writes nothing, runs no Git, and does no sync. -a takes the shared vault lock, pre-syncs, replans, guards each note by its full preimage, verifies that every rewritten note plans no further repair, makes one scoped commit, and post-syncs only when it committed. A second run reports nothing.",
         )
         .after_help(
-            "Examples:\n  bob task tidy                  Preview every repair in the vault\n  bob task tidy bob              Preview repairs in bob.md only\n  bob task tidy -f json          Print the plan as JSON\n  bob task tidy -a               Apply every repair in one commit\n\nSee docs/task-requirements.md §3.4 for the tidy contract.",
+            "Examples:\n  bob task tidy                  Preview every repair in the vault\n  bob task tidy bob              Preview repairs in bob.md only\n  bob task tidy -s 10m           Leave recently edited notes for a later run\n  bob task tidy -f json          Print the plan as JSON\n  bob task tidy -a               Apply every repair in one commit\n\nSee docs/task-requirements.md §3.4 for the tidy contract.",
         )
         .disable_help_flag(true)
         .arg(
@@ -609,6 +722,14 @@ pub(crate) fn build_cli() -> ClapCommand {
                 .action(ArgAction::Help)
                 .help("Show help"),
         )
+        .arg(
+            Arg::new("settle")
+                .long("settle")
+                .short('s')
+                .value_name("DURATION")
+                .value_parser(clap::value_parser!(SettleDuration))
+                .help("Leave notes changed within DURATION (e.g. 10m, 1h) for a later run"),
+        )
 }
 
 pub(crate) fn run(args: Vec<OsString>) -> i32 {
@@ -646,10 +767,11 @@ fn execute(matches: &ArgMatches) -> i32 {
         .get_many::<String>("route")
         .map(|values| values.cloned().collect())
         .unwrap_or_default();
+    let settle = matches.get_one::<SettleDuration>("settle").cloned();
     let report = if matches.get_flag("apply") {
-        applied_report(&vault, &routes, json_mode)
+        applied_report(&vault, &routes, settle.as_ref(), json_mode)
     } else {
-        dry_run_report(&vault, &routes)
+        dry_run_report(&vault, &routes, settle.as_ref())
     };
     if json_mode {
         println!("{}", report.to_json());
@@ -660,9 +782,13 @@ fn execute(matches: &ArgMatches) -> i32 {
 }
 
 /// Read-only dry run: no lock, no Git, no vault-sync.
-fn dry_run_report(vault: &Path, routes: &[String]) -> TidyReport {
+fn dry_run_report(
+    vault: &Path,
+    routes: &[String],
+    settle: Option<&SettleDuration>,
+) -> TidyReport {
     let settings = note_tasks::read_settings(vault);
-    match plan_vault(vault, routes, &settings) {
+    match plan_vault(vault, routes, &settings, settle) {
         Ok(plan) => TidyReport {
             dry_run: true,
             context: plan.context,
@@ -671,7 +797,7 @@ fn dry_run_report(vault: &Path, routes: &[String]) -> TidyReport {
             sync_post: None,
             failure: None,
         },
-        Err(failure) => TidyReport::failed(true, failure, None),
+        Err(failure) => TidyReport::failed(true, failure, None, settle),
     }
 }
 
@@ -680,6 +806,7 @@ fn dry_run_report(vault: &Path, routes: &[String]) -> TidyReport {
 fn applied_report(
     vault: &Path,
     routes: &[String],
+    settle: Option<&SettleDuration>,
     json_mode: bool,
 ) -> TidyReport {
     // Usage errors precede the lock lifecycle so an unknown ROUTE exits 2
@@ -687,7 +814,7 @@ fn applied_report(
     if !routes.is_empty() {
         let (notes, _) = scope_notes(vault);
         if let Err(failure) = select_notes(vault, notes, routes) {
-            return TidyReport::failed(false, failure, None);
+            return TidyReport::failed(false, failure, None, settle);
         }
     }
     let child_env = ob::child_env();
@@ -695,14 +822,14 @@ fn applied_report(
     let result =
         host_catalog::run_locked(vault, &child_env, json_mode, "task", || {
             let settings = note_tasks::read_settings(vault);
-            let plan = plan_vault(vault, routes, &settings)?;
+            let plan = plan_vault(vault, routes, &settings, settle)?;
             *captured.borrow_mut() = Some(plan.context.clone());
             Ok(planned_txn(vault, plan, settings))
         });
     match result {
         Ok(result) => applied_of(result),
         Err(failure) => {
-            TidyReport::failed(false, failure, captured.into_inner())
+            TidyReport::failed(false, failure, captured.into_inner(), settle)
         }
     }
 }

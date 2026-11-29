@@ -6,6 +6,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
+    time::{Duration, SystemTime},
 };
 
 /// A req-owning task with a loose note and a misplaced link, then a done
@@ -195,10 +196,13 @@ fn bare_run_is_a_dry_run_with_excerpts_and_counts() {
     assert_eq!(payload["command"], "tidy");
     assert_eq!(payload["dry_run"], true);
     assert_eq!(payload["routes"], json!([]));
+    assert_eq!(payload["settle"], Value::Null);
+    assert_eq!(payload["settling"], json!([]));
     assert_eq!(
         payload["counts"],
         json!({
             "notes_scanned": 4,
+            "notes_settling": 0,
             "open_tasks_scanned": 5,
             "notes_changed": 2,
             "tasks_changed": 2,
@@ -224,6 +228,74 @@ fn bare_run_is_a_dry_run_with_excerpts_and_counts() {
     assert_eq!(read(&vault, "bob.md"), BOB);
     assert_eq!(read(&vault, "work.md"), WORK);
     assert_untouched(&vault);
+}
+
+#[test]
+fn settle_reports_recent_notes_and_applies_after_the_window_expires() {
+    let temp = TempDir::new("task-tidy-settle");
+    let vault = fixture(&temp);
+    let bob = vault.join("bob.md");
+    fs::File::open(&bob)
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(3600))
+        .unwrap();
+
+    let preview = run(&vault, &temp, &["bob", "-s", "10m"]);
+    assert_success(&preview);
+    assert!(
+        stdout(&preview).contains(
+            "! 1 note changed in the last 10m left for a later run: bob.md"
+        ),
+        "{}",
+        format_output(&preview)
+    );
+    let json_output = run(&vault, &temp, &["bob", "-s", "10m", "-f", "json"]);
+    assert_success(&json_output);
+    let payload = json_of(&json_output);
+    assert_eq!(payload["settle"], "10m");
+    assert_eq!(payload["counts"]["notes_scanned"], 1);
+    assert_eq!(payload["counts"]["notes_settling"], 1);
+    assert_eq!(payload["settling"], json!(["bob.md"]));
+    assert_eq!(payload["changes"], json!([]));
+    assert_eq!(read(&vault, "bob.md"), BOB);
+
+    let deferred_apply =
+        run(&vault, &temp, &["bob", "-s", "10m", "-a", "-f", "json"]);
+    assert_success(&deferred_apply);
+    let deferred = json_of(&deferred_apply);
+    assert_eq!(deferred["settling"], json!(["bob.md"]));
+    assert_eq!(deferred["commit"], Value::Null);
+    assert_eq!(deferred["sync"]["post"], "skipped");
+    assert_eq!(read(&vault, "bob.md"), BOB);
+
+    fs::File::open(&bob)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(3600))
+        .unwrap();
+    let settled_apply =
+        run(&vault, &temp, &["bob", "-s", "10m", "-a", "-f", "json"]);
+    assert_success(&settled_apply);
+    let repaired = json_of(&settled_apply);
+    assert_eq!(repaired["settle"], "10m");
+    assert_eq!(repaired["counts"]["notes_settling"], 0);
+    assert_eq!(repaired["settling"], json!([]));
+    assert_eq!(change_paths(&repaired), ["bob.md"]);
+    assert_eq!(read(&vault, "bob.md"), BOB_TIDY);
+}
+
+#[test]
+fn settle_duration_rejects_out_of_range_or_unrecognized_values() {
+    let temp = TempDir::new("task-tidy-settle-errors");
+    let vault = fixture(&temp);
+    for value in ["0m", "25h", "10", "10s"] {
+        let output = run(&vault, &temp, &["-s", value, "-f", "json"]);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{value}: {}",
+            format_output(&output)
+        );
+    }
 }
 
 #[test]

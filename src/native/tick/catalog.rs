@@ -32,6 +32,7 @@ pub(super) struct Adapted {
 pub(super) struct StepSpec {
     pub name: &'static str,
     pub intake: bool,
+    pub follows_intake: bool,
     pub default: Cadence,
     pub ceiling: Duration,
     pub argv: &'static [&'static str],
@@ -96,6 +97,7 @@ fn no_gate(_: &StepContext<'_>) -> Option<(GateInfo, Option<GateResult>)> {
 const fn step_with(
     name: &'static str,
     intake: bool,
+    follows_intake: bool,
     default: Cadence,
     ceiling_mins: u64,
     argv: &'static [&'static str],
@@ -105,6 +107,7 @@ const fn step_with(
     StepSpec {
         name,
         intake,
+        follows_intake,
         default,
         ceiling: Duration::from_secs(ceiling_mins * 60),
         argv,
@@ -116,6 +119,7 @@ pub(super) const STEPS: &[StepSpec] = &[
     step_with(
         "snooze",
         false,
+        true,
         Cadence::Interval(5),
         2,
         &["snooze", "wake", "-q", "-f", "json"],
@@ -125,6 +129,7 @@ pub(super) const STEPS: &[StepSpec] = &[
     step_with(
         "gcal",
         true,
+        false,
         Cadence::Interval(60),
         10,
         &["gcal", "sync", "-q", "-f", "json"],
@@ -134,6 +139,7 @@ pub(super) const STEPS: &[StepSpec] = &[
     step_with(
         "gmail",
         true,
+        false,
         Cadence::Interval(60),
         20,
         &["gmail", "sync", "-q", "-f", "json"],
@@ -143,6 +149,7 @@ pub(super) const STEPS: &[StepSpec] = &[
     step_with(
         "gkeep",
         true,
+        false,
         Cadence::Manual,
         20,
         &["gkeep", "pull", "-f", "json"],
@@ -152,6 +159,7 @@ pub(super) const STEPS: &[StepSpec] = &[
     step_with(
         "refs",
         true,
+        false,
         Cadence::Interval(15),
         30,
         &["ref", "scan", "-w", "-f", "json"],
@@ -161,6 +169,7 @@ pub(super) const STEPS: &[StepSpec] = &[
     step_with(
         "projects",
         false,
+        true,
         Cadence::Interval(15),
         10,
         &["projects", "sync", "-f", "json"],
@@ -170,10 +179,21 @@ pub(super) const STEPS: &[StepSpec] = &[
     step_with(
         "tasks",
         false,
+        true,
         Cadence::Interval(15),
         10,
         &["task", "reconcile", "--retry-timeout", "120", "-f", "json"],
         tasks_gate,
         adapters::tasks,
+    ),
+    step_with(
+        "tidy",
+        false,
+        false,
+        Cadence::Interval(15),
+        10,
+        &["task", "tidy", "-a", "--settle", "10m", "-f", "json"],
+        no_gate,
+        adapters::tidy,
     ),
 ];

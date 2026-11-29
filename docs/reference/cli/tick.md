@@ -9,12 +9,12 @@ description: "Run Bob's due background work in order: snooze, gcal, gmail, gkeep
 Run Bob's due background work in order: snooze, gcal, gmail, gkeep, refs, projects, tasks
 
 ```text title="bob tick --help"
-Run Bob's due background work in one ordered pass: snooze → gcal → gmail → gkeep → refs → projects → tasks. A step runs when its tick.steps interval has passed since it last ran on this host, so cron can call bob tick every few minutes while each step keeps its own pace. bob tick never holds the shared vault lock across steps.
+Run Bob's due background work in one ordered pass: snooze → gcal → gmail → gkeep → refs → projects → tasks → tidy. A step runs when its tick.steps interval has passed since it last ran on this host, so cron can call bob tick every few minutes while each step keeps its own pace. bob tick never holds the shared vault lock across steps.
 
 Usage: bob tick [OPTIONS] [STEP]...
 
 Arguments:
-  [STEP]...  Run only these steps now (due times skipped, safety gates kept) [possible values: snooze, gcal, gmail, gkeep, refs, projects, tasks]
+  [STEP]...  Run only these steps now (due times skipped, safety gates kept) [possible values: snooze, gcal, gmail, gkeep, refs, projects, tasks, tidy]
 
 Options:
   -a, --all              Run every step that is not off now, manual steps included
@@ -33,6 +33,7 @@ Steps, in run order (default cadence · ceiling):
   refs      bob ref scan -w     15m · 30m  when lib/ or xlib/ changed, or every 6h
   projects  bob projects sync   15m · 10m  also after any intake step ran
   tasks     bob task reconcile  15m · 10m  also after any intake step ran
+  tidy      bob task tidy -a    15m · 10m  repair task blocks in notes quiet for 10m
 
 Examples:
   bob tick              Run every due step (what cron runs)

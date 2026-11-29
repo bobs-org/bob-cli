@@ -6,8 +6,8 @@ description: Run Bob's frequent background work in a fixed, configurable order
 # `bob tick`
 
 `bob tick` runs Bob's frequent background work as one ordered pass: snooze
-wake, Calendar, Gmail, Keep, reference scans, project sync, then task
-reconciliation. A step runs only when its own cadence is due, so a scheduler
+wake, Calendar, Gmail, Keep, reference scans, project sync, task
+reconciliation, then task block tidying. A step runs only when its own cadence is due, so a scheduler
 can call `bob tick` every few minutes without repeating hourly work. The
 command does not hold the shared vault lock across steps; each child command
 manages its own lock.
@@ -25,12 +25,15 @@ See the [CLI reference](reference/cli/tick.md) for flags and examples.
 | 5 | `refs` | `bob ref scan -w` | `15m` | 30m |
 | 6 | `projects` | `bob projects sync` | `15m` | 10m |
 | 7 | `tasks` | `bob task reconcile --retry-timeout 120` | `15m` | 10m |
+| 8 | `tidy` | `bob task tidy -a --settle 10m` | `15m` | 10m |
 
 The order is fixed: due later-today tasks land first, then external data
-arrives before Bob derives project and task state. Intake steps still pull
-`projects` and `tasks` forward; snooze keeps its own 5-minute cadence. The
-`gkeep` step is manual by default because it can clip web pages. Run
-`bob tick gkeep` or `bob tick -a` when you want it to run.
+arrives before Bob derives project and task state. Tidy runs last so it sees
+the vault after every other step has written. Intake steps still pull
+`projects` and `tasks` forward; tidy keeps its own cadence and is never pulled
+forward by intake. Snooze keeps its own 5-minute cadence. The `gkeep` step is
+manual by default because it can clip web pages. Run `bob tick gkeep` or
+`bob tick -a` when you want it to run.
 
 ## Configuration
 
@@ -47,6 +50,7 @@ tick:
     refs: 15m
     projects: 15m
     tasks: 15m
+    tidy: 15m
 ```
 
 Each step accepts an interval from `5m` through `7d`, `manual`, or `off`;
@@ -71,7 +75,14 @@ Naming steps runs only those steps now, in catalog order, while keeping safety
 gates. `--all` runs every step that is not `off`, including manual steps. A
 scheduled intake step that starts also brings interval-based `projects` and
 `tasks` forward, even before their next interval. If either cannot start,
-a saved follow-up retries it on the next scheduled pass.
+a saved follow-up retries it on the next scheduled pass. Tidy is not an intake
+follow-up: it runs on its own 15-minute cadence with no readiness gate on the
+writer host. It calls `bob task tidy -a --settle 10m`; notes changed within
+the last 10 minutes, including notes just pulled by pre-sync, wait for a later
+run. `stale_note` from a note edited during tidy becomes an `inputs_changed`
+wait and consumes the interval. Done and cancelled tasks and notes under
+`done/` stay untouched. Run `bob task tidy -a` to repair every in-scope note
+immediately.
 
 Snooze, Calendar, and task reconciliation wait until today's daily note
 exists, is rendered, and contains `## Pomodoros`. A deferred snooze waits
@@ -183,3 +194,4 @@ child may outlive it.
 - [Reference scans](ref.md)
 - [Project sync](projects.md#commands)
 - [Task reconciliation](task-status-hooks.md#usage)
+- [Task block tidying](task-requirements.md#34-tidying-task-blocks)
