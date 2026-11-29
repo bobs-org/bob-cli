@@ -66,9 +66,11 @@ Area Settings require `props_contract_v1` on top of `props_v1`. One shared
 Properties [Cabinet](#cabinet) shows `created` and every top-level key as the foot.
 Child cabinets render above it: Areas, Projects, Notebooks, Albums, and Prose;
 each starts closed unless Bob's `cabinets:` config opens it for this card type.
-`-` toggles the Properties cabinet,
-`_` toggles or picks the cabinets above it (the details fold only when none
-exist), `=` opens Area Settings, and `+` opens the
+`_` toggles the Properties cabinet; `-` toggles or picks the cabinets above
+it (the details fold only when none exist). In an armed pick, `--` toggles
+the highest-numbered open cabinet, or opens cabinet 1 when none are open,
+skipping Properties; an armed `_` toggles Properties. `=` opens Area Settings,
+and `+` opens the
 generic Property Editor. Paint reads local metadata, confirmed source, and
 cached reports; it never writes the vault or spawns bob.
 
@@ -117,11 +119,12 @@ title-slot Bank Card owns it, gated by source/cache evidence, confirmed
 `props_v1`, and working editor routing. Otherwise native Properties and the
 existing per-row `bank` fallback return. The card's Setup section shows
 `bob bank config` categories, accounts, rules, and findings; its title block
-keeps the bank identity and cash breadcrumb. Setup starts closed; `_`
-toggles it, `=` opens Bank Setup, and `+` opens the generic Property Editor.
+keeps the bank identity and cash breadcrumb. Setup starts closed; `-`
+toggles it, `_` toggles the Properties drawer, `=` opens Bank Setup, and `+`
+opens the generic Property Editor.
 The `bank` row hands off to `=`; the card has no Area Settings, including when
 older Bob reports the former hybrid contract. The shared foot is the only
-Properties drawer, toggled with `-`. Painting never writes; mobile remains
+Properties drawer, toggled with `_`. Painting never writes; mobile remains
 read-only. Not the [Bank Badge](#bank-badge), Bank Period Charts, or a Stats fact. See
 `docs/bank.md` and [Bank Hub Is Path Canonical Never Area](../develop/decisions.md#bank-hub-is-path-canonical-never-area).
 
@@ -197,7 +200,7 @@ A named, independently collapsible compartment at the bottom of a
 [Property Card](#property-card). It has one header row (chevron, noun, a one-line summary
 that still says what a closed cabinet holds, any attention chip or stamp,
 and a keycap) over a body that opens in place. Cabinets stack in one fixed
-order, with the **property cabinet** (Properties, toggled with `-`) always
+order, with the **property cabinet** (Properties, toggled with `_`) always
 last. Above it come content cabinets (Areas, Projects, Notebooks, Albums, and
 Prose on an [Area Card](#area-card) or [Project Card](#project-card); Records on an [Album Card](#album-card);
 Prose on a prose card; Outline on a prose card), then configuration cabinets
@@ -215,12 +218,13 @@ and only its rendered section (plus an H2 that labels nothing else) hides
 while a working cabinet is mounted. Source mode, mobile, embeds, hover,
 print, and anything uncertain show the stored section instead.
 
-In Live Preview Vim normal mode, `_` toggles the only cabinet above
-Properties. With two or more, it arms a numbered pick: digits count up from
+In Live Preview Vim normal mode, `_` toggles Properties. `-` routes the
+cabinets above it, or the card's details fold when none exist. One cabinet
+toggles at once; two or more arm a numbered pick whose digits count up from
 `1` just above Properties and are lit on the headers and in the footer. A
-digit toggles that cabinet, `_` again picks `1`, `-` picks Properties, and
-Esc, `q`, or Ctrl+`[` cancels. A card with no cabinet above Properties keeps
-`_` for its own details fold.
+digit toggles that cabinet. Armed `--` closes the open cabinet with the
+highest number, or opens cabinet `1` if none are open; Properties never counts
+as open for this rule. Armed `_` toggles Properties. Esc, `q`, or Ctrl+`[` cancels.
 
 Open or closed is session-only view state: never frontmatter, never a vault
 write, and never a bob spawn. Not a [Task Drawer](#task-drawer), an Obsidian heading or
@@ -778,8 +782,8 @@ header wherever it mounts.
   foot's lint chip. Missing report data is omitted, never zeroed.
 - **Foot.** It carries `created`, the `@stem` capture route (click copies), and
   the Properties drawer, where importer keys fold under Managed.
-- **Keys.** `=` focuses `summary`, `+` opens the Property Editor, `-` the
-  drawer, and `_` folds the card's details.
+- **Keys.** `=` focuses `summary`, `+` opens the Property Editor, `_` the
+  Properties drawer, and `-` folds the card's details.
 - **Passive.** Painting writes nothing, creates no tasks, and spawns no bob.
 
 Not the `[!notebooks]` catalog on an owner note, a task home, or a review
@@ -842,10 +846,12 @@ Settings require `props_contract_v1` on top of `props_v1`; the card does not
 infer parent policies. One shared Properties [Cabinet](#cabinet) shows `created` and
 every top-level key as the foot. Child cabinets render above it: Areas,
 Projects, Notebooks, Albums, and Prose; each starts closed unless Bob's
-`cabinets:` config opens it for this card type. `-`
-toggles the Properties cabinet, `_` toggles or picks the cabinets above it
-(the details fold only when none exist), `=`
-opens Project Settings, and `+` opens the generic Property Editor.
+`cabinets:` config opens it for this card type. `_` toggles the Properties
+cabinet; `-` toggles or picks the cabinets above it (the details fold only
+when none exist). In an armed pick, `--` toggles the highest-numbered open
+cabinet, or opens cabinet 1 when none are open, skipping Properties; an armed
+`_` toggles Properties. `=` opens Project Settings, and `+` opens the generic
+Property Editor.
 
 Paint reads local metadata, confirmed source, and cached reports; it never
 writes the vault or spawns bob. Native Properties hide only while the source,
@@ -940,9 +946,11 @@ editor under `props_ref_contract_v1`, else focus-or-add on `title`. The
 path-canonical `bank.md` hub is
 untyped and taskless; its one Bank Card uses `props_v1` and never has Area
 semantics. The foot is the Properties [Cabinet](#cabinet): `created` and every
-top-level key. `-` toggles it, `_` toggles the only cabinet above it or arms
+top-level key. `_` toggles it; `-` toggles the only cabinet above it or arms
 the numbered pick with two or more (the card's own details fold only when
-none exist), `=` opens the species editor,
+none exist). In an armed pick, `--` toggles the highest-numbered open cabinet,
+or opens cabinet 1 when none are open, skipping Properties; an armed `_`
+toggles Properties. `=` opens the species editor,
 and `+` opens the generic Property Editor in Live Preview Vim normal mode.
 Every card owns one visible title: its species tile and kicker name it; hue
 does not. The inline title and recognized H1/nav lines hide at render time,
@@ -978,12 +986,14 @@ desktop Live Preview and Reading view.
   without Bob Prose the card is identity-only. A `§` chip shows local
   `section_numbers` and toggles it through Bob Prose's command.
 - **Fold and title.** The outline is folded by default; without child prose
-  notes, `_` or a `to write` chip opens a bounded outline whose rows jump to
-  their sections, then findings. When the card has child prose notes, `_` arms
-  the numbered cabinet pick and `__` still toggles Outline. It owns only the
+  notes, `-` or a `to write` chip opens a bounded outline whose rows jump to
+  their sections, then findings. When the card has child prose notes, `-` arms
+  the numbered cabinet pick. In the armed pick, `--` toggles the
+  highest-numbered open cabinet, or opens cabinet 1 when none are open,
+  skipping Properties. It owns only the
   inline title, because every body heading is a section and stays visible.
 - **Takeover and keys.** It replaces native Properties only under the family
-  gate. `=` focuses `title`, `+` opens the Property Editor, and `-` the
+  gate. `=` focuses `title`, `+` opens the Property Editor, and `_` the
   drawer.
 - **Passive.** Painting never computes counts, numbers, or stubs, and never
   writes, formats, or spawns bob.
@@ -1024,7 +1034,7 @@ routing is ready. A sheet tile and a `RECORD` kicker naming the
 parent album lead the title, which paints from local metadata before any report.
 Whenever the card owns the title, the inline title and a matching first-body H1
 or walk line hide at render time, and a Live Preview cursor reveals the raw line.
-The foot carries the created stamp; the `-` drawer and `+` Property Editor
+The foot carries the created stamp; the `_` drawer and `+` Property Editor
 inventory every key, including identity, legacy, and unrelated values.
 Without whole ownership, existing album-schema row hiding remains when
 eligible; failed mounts and denied contexts restore native rendering. The
@@ -1074,8 +1084,8 @@ note lacks; nothing is zeroed.
 - **Keys.** `=` opens the Reference editor (Title, Summary, Authors,
   Published, Source, Aliases). It routes reading state, residence, and file
   name to the [Reference Task](#reference-task) and `bob ref rename`. `+` opens the Property
-  Editor; `-` opens the drawer, where bob-owned sync bookkeeping folds under
-  Managed; `_` compacts the card to kicker and title.
+  Editor; `_` opens the drawer, where bob-owned sync bookkeeping folds under
+  Managed; `-` compacts the card to kicker and title.
 - **Passive.** Painting never writes, spawns bob, or touches a PDF. Native
   Properties return on uncertain evidence, and the reading-task embed stays
   visible below the card.

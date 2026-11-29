@@ -12,7 +12,7 @@ routing is ready. A sheet tile and a `RECORD` kicker naming the
 parent album lead the title, which paints from local metadata before any report.
 Whenever the card owns the title, the inline title and a matching first-body H1
 or walk line hide at render time, and a Live Preview cursor reveals the raw line.
-The foot carries the created stamp; the `-` drawer and `+` Property Editor
+The foot carries the created stamp; the `_` drawer and `+` Property Editor
 inventory every key, including identity, legacy, and unrelated values.
 Without whole ownership, existing album-schema row hiding remains when
 eligible; failed mounts and denied contexts restore native rendering. The

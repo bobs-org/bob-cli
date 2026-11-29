@@ -16,9 +16,11 @@ Area Settings require `props_contract_v1` on top of `props_v1`. One shared
 Properties [[cabinet]] shows `created` and every top-level key as the foot.
 Child cabinets render above it: Areas, Projects, Notebooks, Albums, and Prose;
 each starts closed unless Bob's `cabinets:` config opens it for this card type.
-`-` toggles the Properties cabinet,
-`_` toggles or picks the cabinets above it (the details fold only when none
-exist), `=` opens Area Settings, and `+` opens the
+`_` toggles the Properties cabinet; `-` toggles or picks the cabinets above
+it (the details fold only when none exist). In an armed pick, `--` toggles
+the highest-numbered open cabinet, or opens cabinet 1 when none are open,
+skipping Properties; an armed `_` toggles Properties. `=` opens Area Settings,
+and `+` opens the
 generic Property Editor. Paint reads local metadata, confirmed source, and
 cached reports; it never writes the vault or spawns bob.
 

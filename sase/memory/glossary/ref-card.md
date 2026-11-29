@@ -27,8 +27,8 @@ note lacks; nothing is zeroed.
 - **Keys.** `=` opens the Reference editor (Title, Summary, Authors,
   Published, Source, Aliases). It routes reading state, residence, and file
   name to the [[reference-task]] and `bob ref rename`. `+` opens the Property
-  Editor; `-` opens the drawer, where bob-owned sync bookkeeping folds under
-  Managed; `_` compacts the card to kicker and title.
+  Editor; `_` opens the drawer, where bob-owned sync bookkeeping folds under
+  Managed; `-` compacts the card to kicker and title.
 - **Passive.** Painting never writes, spawns bob, or touches a PDF. Native
   Properties return on uncertain evidence, and the reading-task embed stays
   visible below the card.

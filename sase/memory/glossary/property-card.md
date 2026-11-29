@@ -18,9 +18,11 @@ editor under `props_ref_contract_v1`, else focus-or-add on `title`. The
 path-canonical `bank.md` hub is
 untyped and taskless; its one Bank Card uses `props_v1` and never has Area
 semantics. The foot is the Properties [[cabinet]]: `created` and every
-top-level key. `-` toggles it, `_` toggles the only cabinet above it or arms
+top-level key. `_` toggles it; `-` toggles the only cabinet above it or arms
 the numbered pick with two or more (the card's own details fold only when
-none exist), `=` opens the species editor,
+none exist). In an armed pick, `--` toggles the highest-numbered open cabinet,
+or opens cabinet 1 when none are open, skipping Properties; an armed `_`
+toggles Properties. `=` opens the species editor,
 and `+` opens the generic Property Editor in Live Preview Vim normal mode.
 Every card owns one visible title: its species tile and kicker name it; hue
 does not. The inline title and recognized H1/nav lines hide at render time,
