@@ -460,10 +460,11 @@ impl Gog {
         }
         match output.status {
             Some(0) => Ok(output),
-            Some(_) | None => Err(classify_gog_failure(
+            status => Err(classify_gog_process_failure(
                 self.service,
                 &output.stdout,
                 &output.stderr,
+                status,
             )),
         }
     }
@@ -799,10 +800,26 @@ pub(crate) fn classify_gog_failure(
         || blob.contains("i/o timeout")
         || blob.contains("tls handshake")
         || blob.contains("dial tcp")
+        || blob.contains("connection reset")
+        || blob.contains("broken pipe")
+        || blob.contains("network is down")
+        || blob.contains("no route to host")
+        || blob.contains("client connection lost")
+        || blob.contains("use of closed network connection")
+        || blob.contains("unexpected eof")
     {
         return GoogleError::runtime(
             "network",
             "gog could not reach Google".to_string(),
+        )
+        .with_hint("check your network connection");
+    }
+    if blob.contains("context deadline exceeded")
+        || blob.contains("client.timeout exceeded")
+    {
+        return GoogleError::runtime(
+            "timeout",
+            "gog timed out talking to Google".to_string(),
         )
         .with_hint("check your network connection");
     }
@@ -828,6 +845,45 @@ pub(crate) fn classify_gog_failure(
         .or_else(|| stdout.lines().map(str::trim).find(|line| !line.is_empty()))
         .unwrap_or("gog failed");
     GoogleError::runtime("gog", detail.to_string())
+}
+
+/// Honour gog's process status when the text classifier returned the
+/// generic `gog` kind. Exit 8 / JSON `retryable` is `transient`; exit 7 /
+/// `rate_limited` is `rate_limited`. Specific text kinds keep precedence.
+pub(crate) fn classify_gog_process_failure(
+    service: GoogleService,
+    stdout: &str,
+    stderr: &str,
+    status: Option<i32>,
+) -> GoogleError {
+    let error = classify_gog_failure(service, stdout, stderr);
+    if error.kind() != "gog" {
+        return error;
+    }
+    let class = json_error_class(stdout);
+    let retryable = status == Some(8)
+        || class
+            .as_deref()
+            .is_some_and(|value| value.eq_ignore_ascii_case("retryable"));
+    if retryable {
+        return GoogleError::runtime(
+            "transient",
+            format!("Google had a transient {} failure", service.service_name),
+        )
+        .with_hint("wait and run again; the next run resumes");
+    }
+    let rate_limited = status == Some(7)
+        || class
+            .as_deref()
+            .is_some_and(|value| value.eq_ignore_ascii_case("rate_limited"));
+    if rate_limited {
+        return GoogleError::runtime(
+            "rate_limited",
+            format!("Google throttled {} requests", service.service_name),
+        )
+        .with_hint("wait and run again; the next run resumes");
+    }
+    error
 }
 
 /// True when `code` appears as an HTTP status, matching the `"code":N`
@@ -1329,5 +1385,93 @@ mod tests {
         );
         assert!(!unsafe_flag.message().contains("PRIVATE_SENTINEL"));
         assert!(!unsafe_flag.message().contains("@x"));
+    }
+
+    #[test]
+    fn process_fallback_maps_retryable_and_rate_limited() {
+        let retryable_json = r#"{"error":{"class":"retryable","code":8,"message":"net timeout"}}"#;
+        let rate_json =
+            r#"{"error":{"class":"rate_limited","code":7,"message":"429"}}"#;
+
+        let exit_8 = classify_gog_process_failure(
+            GMAIL,
+            "",
+            "PRIVATE_SENTINEL sleep cut",
+            Some(8),
+        );
+        assert_eq!(exit_8.kind(), "transient");
+        assert!(!exit_8.message().contains("PRIVATE_SENTINEL"));
+        assert_eq!(exit_8.message(), "Google had a transient Gmail failure");
+
+        let class_retryable = classify_gog_process_failure(
+            GMAIL,
+            retryable_json,
+            "PRIVATE_SENTINEL sleep cut",
+            Some(1),
+        );
+        assert_eq!(class_retryable.kind(), "transient");
+        assert!(!class_retryable.message().contains("PRIVATE_SENTINEL"));
+
+        let exit_7 = classify_gog_process_failure(
+            GMAIL,
+            "",
+            "PRIVATE_SENTINEL throttled",
+            Some(7),
+        );
+        assert_eq!(exit_7.kind(), "rate_limited");
+        assert!(!exit_7.message().contains("PRIVATE_SENTINEL"));
+        assert_eq!(exit_7.message(), "Google throttled Gmail requests");
+
+        let class_rate = classify_gog_process_failure(
+            GMAIL,
+            rate_json,
+            "PRIVATE_SENTINEL throttled",
+            Some(1),
+        );
+        assert_eq!(class_rate.kind(), "rate_limited");
+        assert!(!class_rate.message().contains("PRIVATE_SENTINEL"));
+    }
+
+    #[test]
+    fn specific_text_kind_beats_retryable_exit() {
+        let error = classify_gog_process_failure(
+            GMAIL,
+            "",
+            "no token stored for PRIVATE_SENTINEL",
+            Some(8),
+        );
+        assert_eq!(error.kind(), "not_logged_in");
+        assert!(!error.message().contains("PRIVATE_SENTINEL"));
+    }
+
+    #[test]
+    fn widened_transport_patterns_are_network_or_timeout() {
+        for stderr in [
+            "read: connection reset by peer PRIVATE_SENTINEL",
+            "write: broken pipe PRIVATE_SENTINEL",
+            "network is down PRIVATE_SENTINEL",
+            "no route to host PRIVATE_SENTINEL",
+            "client connection lost PRIVATE_SENTINEL",
+            "use of closed network connection PRIVATE_SENTINEL",
+            "unexpected EOF PRIVATE_SENTINEL",
+        ] {
+            let error = classify_gog_failure(GMAIL, "", stderr);
+            assert_eq!(error.kind(), "network", "{stderr}");
+            assert_eq!(error.message(), "gog could not reach Google");
+            assert!(!error.message().contains("PRIVATE_SENTINEL"));
+        }
+        for stderr in [
+            "context deadline exceeded PRIVATE_SENTINEL",
+            "Client.Timeout exceeded while awaiting headers PRIVATE_SENTINEL",
+        ] {
+            let error = classify_gog_failure(GMAIL, "", stderr);
+            assert_eq!(error.kind(), "timeout", "{stderr}");
+            assert_eq!(error.message(), "gog timed out talking to Google");
+            assert!(!error.message().contains("PRIVATE_SENTINEL"));
+            assert_eq!(
+                error.hint().unwrap_or_default(),
+                "check your network connection"
+            );
+        }
     }
 }

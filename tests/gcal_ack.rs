@@ -867,7 +867,11 @@ fn orphan_clear_requires_an_exact_account_calendar_scope_key() {
         ],
     );
     assert_eq!(transport.status.code(), Some(1), "{}", stderr(&transport));
-    assert!(stderr(&transport).contains("connection reset"));
+    assert!(
+        stderr(&transport).contains("gog could not reach Google"),
+        "{}",
+        stderr(&transport)
+    );
     assert_eq!(ack_receipts(&journal_text(&env)).len(), initial);
     assert!(
         ack_receipts(&journal_text(&env))

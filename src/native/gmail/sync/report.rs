@@ -355,6 +355,7 @@ impl SyncReport {
         failed: bool,
         deferred_empty: bool,
         hints: Vec<ArchiveHint>,
+        archive_kinds: BTreeSet<String>,
     ) {
         self.archive = rows;
         self.archive_hints = hints;
@@ -389,11 +390,12 @@ impl SyncReport {
             if paused {
                 self.failure_kinds.insert("archive_paused".to_string());
             }
-            if self.failure_kinds.is_empty() {
-                self.failure_kinds.insert("failed".to_string());
-            }
+            self.failure_kinds.extend(archive_kinds);
             if !deferred_empty {
                 self.failure_kinds.insert("deferred".to_string());
+            }
+            if self.failure_kinds.is_empty() {
+                self.failure_kinds.insert("failed".to_string());
             }
         }
     }
@@ -2532,6 +2534,7 @@ mod tests {
             true,
             true,
             Vec::new(),
+            BTreeSet::new(),
         );
         assert!(!paused.ok);
         assert!(paused.failure_kinds.contains("archive_paused"));
@@ -2545,6 +2548,7 @@ mod tests {
             true,
             true,
             Vec::new(),
+            BTreeSet::new(),
         );
         assert!(untyped.failure_kinds.contains("failed"));
         assert_eq!(untyped.failure_kinds.len(), 1);
@@ -2557,8 +2561,38 @@ mod tests {
             false,
             false,
             Vec::new(),
+            BTreeSet::new(),
         );
         assert!(deferred.failure_kinds.contains("deferred"));
         assert!(!deferred.failure_kinds.contains("archive_paused"));
+
+        let mut network = surfaces_report(false, Vec::new(), None);
+        network.attach_live_archive(
+            Vec::new(),
+            None,
+            Vec::new(),
+            true,
+            true,
+            Vec::new(),
+            BTreeSet::from(["network".to_string()]),
+        );
+        assert_eq!(
+            network.failure_kinds.iter().cloned().collect::<Vec<_>>(),
+            vec!["network".to_string()]
+        );
+
+        let mut mixed = surfaces_report(false, Vec::new(), None);
+        mixed.attach_live_archive(
+            Vec::new(),
+            None,
+            Vec::new(),
+            true,
+            true,
+            Vec::new(),
+            BTreeSet::from(["failed".to_string(), "network".to_string()]),
+        );
+        assert!(mixed.failure_kinds.contains("network"));
+        assert!(mixed.failure_kinds.contains("failed"));
+        assert_eq!(mixed.failure_kinds.len(), 2);
     }
 }

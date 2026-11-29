@@ -114,7 +114,7 @@ fn blocked_address(address: &str, blocked: &[String]) -> bool {
 
 fn label_lookup_error(error: GmailError) -> GmailError {
     match error.kind() {
-        "network" | "timeout" => error,
+        "network" | "timeout" | "rate_limited" | "transient" => error,
         // `invalid_grant` must abort the run like every other call site, so
         // it is preserved verbatim instead of being folded into a hold.
         "invalid_grant" => error,
@@ -221,15 +221,30 @@ mod tests {
         let thread = thread(
             r#"{"id":"m1","threadId":"t1","labelIds":["promo-id"],"payload":{"headers":[]}}"#,
         );
-        let error = check(&FailLabels, "me@example.com", &thread, &policy)
-            .expect_err("failed lookup must refuse");
+        let error =
+            check(&FailLabels("gog"), "me@example.com", &thread, &policy)
+                .expect_err("failed lookup must refuse");
         assert_eq!(error.kind(), "refused");
         assert!(!error.message().contains("PRIVATE_SENTINEL"));
     }
 
+    #[test]
+    fn label_lookup_keeps_offline_kinds() {
+        let policy = NeverSavePolicy::for_test(&[], &["Promotions"]);
+        let thread = thread(
+            r#"{"id":"m1","threadId":"t1","labelIds":["promo-id"],"payload":{"headers":[]}}"#,
+        );
+        for kind in ["network", "timeout", "rate_limited", "transient"] {
+            let error =
+                check(&FailLabels(kind), "me@example.com", &thread, &policy)
+                    .expect_err("offline lookup must keep its kind");
+            assert_eq!(error.kind(), kind, "{kind}");
+        }
+    }
+
     struct NoLabels;
     struct LabelReader;
-    struct FailLabels;
+    struct FailLabels(&'static str);
 
     impl GmailRead for NoLabels {
         fn attachment_bytes(
@@ -343,7 +358,7 @@ mod tests {
         }
         fn labels_list(&self, _: &str) -> Result<Vec<GmailLabel>, GmailError> {
             Err(GmailError::runtime(
-                "gog",
+                self.0,
                 "PRIVATE_SENTINEL remote error".to_string(),
             ))
         }

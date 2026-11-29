@@ -73,11 +73,36 @@ pub(crate) struct LiveArchiveOutcome {
     pub(crate) warnings: Vec<String>,
     pub(crate) hints: Vec<ArchiveHint>,
     pub(crate) failed: bool,
+    /// Typed kinds for every cause that set `failed`. Empty when apply
+    /// succeeded, or when a paused gate / untyped site left the set empty
+    /// so the report can fall back to `failed`.
+    pub(crate) failure_kinds: BTreeSet<String>,
     pub(crate) deferred: Vec<ThreadKey>,
     pub(crate) skipped_no_archive: bool,
     /// Fatal setup/auth/journal error, kept beside successful rows from this
     /// run so the report never loses durable partial progress.
     pub(crate) error: Option<GmailError>,
+}
+
+impl LiveArchiveOutcome {
+    fn mark_failed(&mut self, kind: impl Into<String>) {
+        self.failed = true;
+        self.failure_kinds.insert(kind.into());
+    }
+}
+
+fn record_held_failure(
+    reason: &str,
+    warning: Option<String>,
+    kind: Option<String>,
+    outcome: &mut LiveArchiveOutcome,
+) {
+    if let Some(warning) = warning {
+        outcome.warnings.push(warning);
+    }
+    if reason == HOLD_FETCH_FAILED || reason == HOLD_UNRESOLVABLE {
+        outcome.mark_failed(kind.as_deref().unwrap_or("failed"));
+    }
 }
 
 /// Check the isolated `bob-gmail` modify grant for one account.
@@ -238,7 +263,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                 outcome.warnings.push(format!(
                 "skipped archive apply: could not read the Gmail enrollment journal: {error}"
             ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 return Ok(());
             }
         };
@@ -254,7 +279,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                     error.kind(),
                     error.message(),
                 ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 return Ok(());
             }
         };
@@ -266,7 +291,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                 outcome.warnings.push(format!(
                 "skipped archive apply: could not read relations config: {error}"
             ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 return Ok(());
             }
         };
@@ -283,7 +308,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                     error.kind(),
                     error.message(),
                 ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 return Ok(());
             }
         };
@@ -294,7 +319,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                 outcome.warnings.push(format!(
                 "skipped archive apply: could not read the Gmail archive journal: {error}"
             ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 return Ok(());
             }
         };
@@ -313,7 +338,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                     error.kind(),
                     error.message(),
                 ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 return Ok(());
             }
         };
@@ -366,10 +391,8 @@ pub(crate) fn apply_live<R: GmailRead>(
                 args.confirm.as_deref(),
             )?;
             append_review_rows(&preview, true, &mut outcome);
+            absorb_preview_failure(&preview, &mut outcome);
             outcome.warnings.extend(preview.warnings);
-            if preview.failed {
-                outcome.failed = true;
-            }
             outcome.deferred.extend(preview.deferred);
             outcome.digest.clone_from(&preview.plan.digest);
             if matches!(
@@ -424,7 +447,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                     outcome.warnings.push(format!(
                     "skipped archive apply: could not re-read enrollment: {error}"
                 ));
-                    outcome.failed = true;
+                    outcome.mark_failed("failed");
                     return Ok(());
                 }
             };
@@ -440,7 +463,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                         error.kind(),
                         error.message(),
                     ));
-                    outcome.failed = true;
+                    outcome.mark_failed("failed");
                     return Ok(());
                 }
             };
@@ -457,7 +480,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                         error.kind(),
                         error.message(),
                     ));
-                    outcome.failed = true;
+                    outcome.mark_failed("failed");
                     return Ok(());
                 }
             };
@@ -468,7 +491,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                 "skipped archive apply: the vault scan did not read every note"
                     .to_string(),
             );
-            outcome.failed = true;
+            outcome.mark_failed("failed");
             return Ok(());
         }
 
@@ -483,7 +506,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                     error.kind(),
                     error.message(),
                 ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 return Ok(());
             }
         };
@@ -500,7 +523,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                 "skipped archive apply: the archive receipt label is invalid"
                     .to_string(),
             );
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 return Ok(());
             }
         };
@@ -535,10 +558,8 @@ pub(crate) fn apply_live<R: GmailRead>(
             args.confirm.as_deref(),
         )?;
         append_review_rows(&preview, true, &mut outcome);
+        absorb_preview_failure(&preview, &mut outcome);
         outcome.warnings.extend(preview.warnings);
-        if preview.failed {
-            outcome.failed = true;
-        }
         outcome.deferred.extend(preview.deferred);
         outcome.digest.clone_from(&preview.plan.digest);
 
@@ -663,7 +684,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                 outcome.warnings.push(format!(
                 "skipped archive mutations: could not re-read the archive journal: {error}"
             ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 return Ok(());
             }
         };
@@ -682,7 +703,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                 "skipped archive mutations: Gmail enrollment label {:?} is missing or ambiguous",
                 config.sync_label().unwrap_or_default(),
             ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 let owned_before = owned_before_snapshot.clone();
                 release_owned(
                     vault,
@@ -719,7 +740,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                         error.kind(),
                         error.message(),
                     ));
-                    outcome.failed = true;
+                    outcome.mark_failed("failed");
                     let owned_before = owned_before_snapshot.clone();
                     release_owned(
                         vault,
@@ -777,7 +798,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                     "skipped Gmail thread {}: vault lock busy; work is held",
                     row.key.thread_id(),
                 ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 continue;
             };
             // Re-read vault evidence under the lock; the loop never trusts the
@@ -802,7 +823,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                 "skipped Gmail thread {}: archive evidence changed before mutation",
                 row.key.thread_id(),
             ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 continue;
             };
             if !fresh_scan.scan_complete() {
@@ -810,7 +831,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                 "skipped Gmail thread {}: archive vault scan became incomplete before mutation; work is held",
                 row.key.thread_id(),
             ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 continue;
             }
             let Some(fresh_evidence) = fresh_scan.evidence(&row.key).cloned()
@@ -819,7 +840,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                 "skipped Gmail thread {}: archive evidence changed before mutation",
                 row.key.thread_id(),
             ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 continue;
             };
             let Some(close) = journal.unconsumed_close(&row.key).cloned()
@@ -846,7 +867,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                 "skipped Gmail thread {}: archive evidence changed before mutation",
                 row.key.thread_id(),
             ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 continue;
             };
             if close.generation != row.generation.as_deref().unwrap_or_default()
@@ -856,7 +877,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                 "skipped Gmail thread {}: archive close changed before mutation",
                 row.key.thread_id(),
             ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 continue;
             }
             if !fresh_matches_close(&fresh_evidence, &close) {
@@ -864,7 +885,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                 "skipped Gmail thread {}: archive evidence changed before mutation",
                 row.key.thread_id(),
             ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 continue;
             }
             let thread =
@@ -894,7 +915,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                             error.kind(),
                             error.message(),
                         ));
-                        outcome.failed = true;
+                        outcome.mark_failed("failed");
                         outcome.deferred.push(row.key.clone());
                         continue;
                     }
@@ -926,7 +947,11 @@ pub(crate) fn apply_live<R: GmailRead>(
                     )?;
                     journal = ArchiveJournal::load(vault).unwrap_or(journal);
                 }
-                archive_preview::RemoteVerdict::Held { reason, warning } => {
+                archive_preview::RemoteVerdict::Held {
+                    reason,
+                    warning,
+                    kind,
+                } => {
                     if reason == HOLD_UNRECONCILED {
                         reconcile_recovered(
                             vault,
@@ -938,14 +963,12 @@ pub(crate) fn apply_live<R: GmailRead>(
                             &mut outcome,
                         )?;
                     } else {
-                        if let Some(warning) = warning {
-                            outcome.warnings.push(warning);
-                        }
-                        if reason == HOLD_FETCH_FAILED
-                            || reason == HOLD_UNRESOLVABLE
-                        {
-                            outcome.failed = true;
-                        }
+                        record_held_failure(
+                            reason,
+                            warning,
+                            kind,
+                            &mut outcome,
+                        );
                     }
                 }
                 archive_preview::RemoteVerdict::Archive { archive_ids } => {
@@ -958,7 +981,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                         "skipped Gmail thread {}: archive evidence changed to archivable after planning; work is held",
                         row.key.thread_id(),
                     ));
-                        outcome.failed = true;
+                        outcome.mark_failed("failed");
                         continue;
                     }
                     let (Some(live_receipt), Some(resolved_id)) =
@@ -968,7 +991,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                         "skipped Gmail thread {}: archive receipt is not resolved; work is held",
                         row.key.thread_id(),
                     ));
-                        outcome.failed = true;
+                        outcome.mark_failed("failed");
                         continue;
                     };
                     if archive_ids.len() > 1000 {
@@ -976,7 +999,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                         "skipped Gmail thread {}: more than 1,000 messages cannot archive in one call",
                         row.key.thread_id(),
                     ));
-                        outcome.failed = true;
+                        outcome.mark_failed("failed");
                         continue;
                     }
                     if archive_ids.is_empty() {
@@ -989,7 +1012,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                             "skipped Gmail thread {}: fresh Gmail metadata is missing an archived message",
                             row.key.thread_id(),
                         ));
-                            outcome.failed = true;
+                            outcome.mark_failed("failed");
                             continue;
                         }
                     };
@@ -1007,7 +1030,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                                     error.kind(),
                                     error.message(),
                                 ));
-                                outcome.failed = true;
+                                outcome.mark_failed("failed");
                                 continue;
                             }
                         };
@@ -1028,7 +1051,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                         "skipped Gmail thread {}: archive close is no longer plannable; work is held",
                         row.key.thread_id(),
                     ));
-                        outcome.failed = true;
+                        outcome.mark_failed("failed");
                         continue;
                     };
                     match gog.archive_batch_modify(account, &diff) {
@@ -1070,7 +1093,7 @@ pub(crate) fn apply_live<R: GmailRead>(
                                 error.kind(),
                                 error.message(),
                             ));
-                            outcome.failed = true;
+                            outcome.mark_failed("failed");
                         }
                     }
                 }
@@ -1139,7 +1162,7 @@ fn append_review_rows(
     let (seen, _) = super::health::archive_review_state();
     let rows = ArchiveRow::from_reviews(&preview.reviews, &seen);
     if rows.iter().any(|row| row.first_seen) {
-        outcome.failed = true;
+        outcome.mark_failed("failed");
     }
     outcome.rows.extend(rows);
     if persist {
@@ -1155,7 +1178,7 @@ fn append_review_rows(
                 "could not record archive review state: {}",
                 error.message()
             ));
-            outcome.failed = true;
+            outcome.mark_failed("failed");
         }
     }
 }
@@ -1187,6 +1210,22 @@ fn append_paused_rows(
         });
     }
     outcome.failed = true;
+}
+
+fn absorb_preview_failure(
+    preview: &archive_preview::PreviewReport,
+    outcome: &mut LiveArchiveOutcome,
+) {
+    if !preview.failed {
+        return;
+    }
+    if preview.failure_kinds.is_empty() {
+        outcome.mark_failed("failed");
+        return;
+    }
+    for kind in &preview.failure_kinds {
+        outcome.mark_failed(kind);
+    }
 }
 
 /// Recover a remote archive whose terminal journal append failed. The
@@ -1230,7 +1269,7 @@ fn reconcile_ready_receipts<R: GmailRead>(
                         error.kind(),
                         error.message(),
                     ));
-                    outcome.failed = true;
+                    outcome.mark_failed("failed");
                     continue;
                 }
             };
@@ -1256,15 +1295,12 @@ fn reconcile_ready_receipts<R: GmailRead>(
                 journal,
                 outcome,
             )?,
-            archive_preview::RemoteVerdict::Held { reason, warning } => {
-                if let Some(warning) = warning {
-                    outcome.warnings.push(warning);
-                }
-                if reason == archive_preview::HOLD_FETCH_FAILED
-                    || reason == archive_preview::HOLD_UNRESOLVABLE
-                {
-                    outcome.failed = true;
-                }
+            archive_preview::RemoteVerdict::Held {
+                reason,
+                warning,
+                kind,
+            } => {
+                record_held_failure(reason, warning, kind, outcome);
             }
             _ => {}
         }
@@ -1458,7 +1494,7 @@ fn append_kept(
             "skipped Gmail thread {}: archive close is no longer plannable; work is held",
             key.thread_id(),
         ));
-        outcome.failed = true;
+        outcome.mark_failed("failed");
         return Ok(());
     };
     ArchiveJournal::append(vault, host, &event).map_err(|error| {
@@ -1582,7 +1618,7 @@ fn reconcile_recovered(
             "skipped Gmail thread {}: archive close is no longer plannable; work is held",
             close.key.thread_id(),
         ));
-        outcome.failed = true;
+        outcome.mark_failed("failed");
         return Ok(());
     };
     ArchiveJournal::append(vault, host, &event).map_err(|error| {
@@ -1631,7 +1667,7 @@ fn release_owned<R: GmailRead>(
         outcome.warnings.push(
             "skipped Gmail archive release: the enrollment label is missing or ambiguous; work is held".to_string(),
         );
-        outcome.failed = true;
+        outcome.mark_failed("failed");
         return Ok(());
     }
     for receipt in owned {
@@ -1648,7 +1684,7 @@ fn release_owned<R: GmailRead>(
                         error.kind(),
                         error.message(),
                     ));
-                    outcome.failed = true;
+                    outcome.mark_failed("failed");
                     continue;
                 }
             };
@@ -1665,7 +1701,7 @@ fn release_owned<R: GmailRead>(
                 "skipped Gmail thread {}: unresolvable: Gmail returned a different thread identity",
                 receipt.key.thread_id(),
             ));
-            outcome.failed = true;
+            outcome.mark_failed("failed");
             continue;
         }
         let has_inbox = thread.messages.iter().any(|message| {
@@ -1682,7 +1718,7 @@ fn release_owned<R: GmailRead>(
                 "skipped Gmail thread {}: the enrollment label is missing or ambiguous; work is held",
                 receipt.key.thread_id(),
             ));
-            outcome.failed = true;
+            outcome.mark_failed("failed");
             continue;
         };
         let live_receipt = match resolve_existing_receipt_label(
@@ -1696,7 +1732,7 @@ fn release_owned<R: GmailRead>(
                     "skipped Gmail thread {}: the recorded receipt label is missing or ambiguous; work is held",
                     receipt.key.thread_id(),
                 ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 continue;
             }
             Err(error) => {
@@ -1706,7 +1742,7 @@ fn release_owned<R: GmailRead>(
                     error.kind(),
                     error.message(),
                 ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 continue;
             }
         };
@@ -1745,7 +1781,7 @@ fn release_owned<R: GmailRead>(
                     "skipped Gmail thread {}: archive close is no longer plannable; work is held",
                     receipt.key.thread_id(),
                 ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 continue;
             };
             ArchiveJournal::append(vault, host, &event).map_err(|error| {
@@ -1810,7 +1846,7 @@ fn release_owned<R: GmailRead>(
                     error.kind(),
                     error.message(),
                 ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 continue;
             }
         };
@@ -1833,7 +1869,7 @@ fn release_owned<R: GmailRead>(
                 "skipped Gmail thread {}: archive close is no longer plannable; work is held",
                 receipt.key.thread_id(),
             ));
-            outcome.failed = true;
+            outcome.mark_failed("failed");
             continue;
         };
         match gog.archive_batch_modify(account, &diff) {
@@ -1896,7 +1932,7 @@ fn release_owned<R: GmailRead>(
                     error.kind(),
                     error.message(),
                 ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
             }
         }
     }
@@ -1950,7 +1986,7 @@ fn reconcile_receipt_notes(
                 "skipped Gmail receipt projection for {}: mail note is a symlink",
                 evidence.note,
             ));
-            outcome.failed = true;
+            outcome.mark_failed("failed");
             continue;
         }
         let contents = match fs::read_to_string(&path) {
@@ -1961,7 +1997,7 @@ fn reconcile_receipt_notes(
                     "skipped Gmail receipt projection for {}: could not read the mail note: {error}",
                     evidence.note,
                 ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 continue;
             }
         };
@@ -1976,7 +2012,7 @@ fn reconcile_receipt_notes(
                         "skipped Gmail receipt projection for {}: {error}; will retry",
                         evidence.note,
                     ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 continue;
             }
         };
@@ -1988,7 +2024,7 @@ fn reconcile_receipt_notes(
                 "skipped Gmail receipt projection for {}: vault lock busy; will retry",
                 evidence.note,
             ));
-            outcome.failed = true;
+            outcome.mark_failed("failed");
             continue;
         };
         // Re-read under the lock so an edit after the first read reconverges
@@ -2001,7 +2037,7 @@ fn reconcile_receipt_notes(
                     "skipped Gmail receipt projection for {}: could not re-read the mail note: {error}",
                     evidence.note,
                 ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 continue;
             }
         };
@@ -2016,7 +2052,7 @@ fn reconcile_receipt_notes(
                         "skipped Gmail receipt projection for {}: {error}; will retry",
                         evidence.note,
                     ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 continue;
             }
         };
@@ -2025,7 +2061,7 @@ fn reconcile_receipt_notes(
                 "skipped Gmail receipt projection for {}: could not write the mail note: {error}",
                 evidence.note,
             ));
-            outcome.failed = true;
+            outcome.mark_failed("failed");
             continue;
         }
         wrote_note = true;
@@ -2049,7 +2085,7 @@ fn upgrade_receipt_hub(
             outcome.warnings.push(
                 "skipped mail.base upgrade: mail.base is a symlink".to_string(),
             );
-            outcome.failed = true;
+            outcome.mark_failed("failed");
             return;
         }
         Ok(_) => match fs::read(&target) {
@@ -2058,7 +2094,7 @@ fn upgrade_receipt_hub(
                 outcome.warnings.push(format!(
                     "skipped mail.base upgrade: could not read mail.base: {error}"
                 ));
-                outcome.failed = true;
+                outcome.mark_failed("failed");
                 return;
             }
         },
@@ -2067,7 +2103,7 @@ fn upgrade_receipt_hub(
             outcome.warnings.push(format!(
                 "skipped mail.base upgrade: could not inspect mail.base: {error}"
             ));
-            outcome.failed = true;
+            outcome.mark_failed("failed");
             return;
         }
     };
@@ -2084,7 +2120,7 @@ fn upgrade_receipt_hub(
             "skipped mail.base upgrade: vault lock busy; will retry"
                 .to_string(),
         );
-        outcome.failed = true;
+        outcome.mark_failed("failed");
         return;
     };
     let unchanged = match fs::read(&target) {
@@ -2097,14 +2133,14 @@ fn upgrade_receipt_hub(
             "skipped mail.base upgrade: mail.base changed during the run; will retry"
                 .to_string(),
         );
-        outcome.failed = true;
+        outcome.mark_failed("failed");
         return;
     }
     if let Err(error) = fs::write(&target, upgraded) {
         outcome.warnings.push(format!(
             "skipped mail.base upgrade: could not write mail.base: {error}"
         ));
-        outcome.failed = true;
+        outcome.mark_failed("failed");
     }
 }
 
@@ -2300,5 +2336,27 @@ mod tests {
         assert!(fresh_matches_close(&legacy_same_line, &legacy_close));
         legacy_same_line.tasks[0].line += 1;
         assert!(!fresh_matches_close(&legacy_same_line, &legacy_close));
+    }
+
+    #[test]
+    fn fetch_failed_hold_records_the_read_error_kind() {
+        for kind in ["network", "transient"] {
+            let mut outcome = LiveArchiveOutcome::default();
+            record_held_failure(
+                HOLD_FETCH_FAILED,
+                Some(format!(
+                    "skipped Gmail thread aa11: {kind}: gog could not reach Google"
+                )),
+                Some(kind.to_string()),
+                &mut outcome,
+            );
+            assert!(outcome.failed, "{kind}");
+            assert!(
+                outcome.failure_kinds.contains(kind),
+                "{kind}: {:?}",
+                outcome.failure_kinds
+            );
+            assert_eq!(outcome.failure_kinds.len(), 1, "{kind}");
+        }
     }
 }

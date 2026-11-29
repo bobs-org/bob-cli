@@ -677,6 +677,7 @@ fn run_inner(args: &SyncArgs) -> Result<SyncReport, GmailError> {
             live.failed,
             deferred_empty,
             live.hints,
+            live.failure_kinds,
         );
         if !deferred_empty {
             // Deferred archive fetches fail the run without losing filings.
@@ -915,6 +916,13 @@ fn attach_archive_dry_run<R: GmailRead>(
             report.warnings.extend(preview.warnings);
             if preview.failed || !preview.deferred.is_empty() {
                 report.ok = false;
+                report.failure_kinds.extend(preview.failure_kinds);
+                if !preview.deferred.is_empty() {
+                    report.failure_kinds.insert("deferred".to_string());
+                }
+                if report.failure_kinds.is_empty() {
+                    report.failure_kinds.insert("failed".to_string());
+                }
             }
             if preview.plan.gate.is_paused()
                 && let archive_preview::ArchiveGate::Paused { reason } =

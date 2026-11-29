@@ -1278,11 +1278,15 @@ Every `-f json` output carries `schema_version: 1` and `ok`. Errors are typed
 the run), `archive[]`, `archive_hints[]`, `archive_enabled`,
 `archive_label`, `archive_max`, and `archive_skipped`, plus additive
 `failure_kinds` (present only when `ok` is false: the sorted, deduplicated
-kinds of every cause that set `ok: false` — each filing `kind`, the archive
-`kind`, watch/reopen/discovery `GmailError` kinds, budget-exhausted transient
+kinds of every cause that set `ok: false` — each filing `kind`, archive-phase
+`GmailError` kinds (a fetch-failed hold keeps `network` / `timeout` /
+`rate_limited` / `transient` instead of collapsing to `failed`),
+watch/reopen/discovery `GmailError` kinds, budget-exhausted transient
 kinds or `transient`, other deferrals as `deferred`, first-seen route
 problems as `route_problem`, any paused archive gate as `archive_paused`,
-and anything untyped as `failed`). Archive rows carry
+and anything untyped as `failed`). gog exit 8 or JSON `error.class` of
+`retryable` maps to `transient`; exit 7 or `rate_limited` maps to
+`rate_limited`, unless a more specific text kind already matched. Archive rows carry
 `thread_id`, `note`, `action`, `reason`, `decision`, exact sorted message IDs,
 and task path/line/block-ID locators, never task text. Review rows also carry
 `first_seen` and a typed `hint`. Only dry-run and paused

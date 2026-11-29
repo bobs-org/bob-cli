@@ -1323,6 +1323,54 @@ fn gmail_network_waits_but_mixed_kinds_still_fail() {
 }
 
 #[test]
+fn gmail_archive_transient_waits_but_failed_kind_still_fails() {
+    let transient = serde_json::json!({
+        "ok": false,
+        "failure_kinds": ["transient"],
+        "warnings": ["skipped Gmail thread aa01: transient: sleep cut the read"],
+    })
+    .to_string();
+    let f = Fixture::new();
+    let out = f
+        .command(T0)
+        .args(["gmail", "-f", "json"])
+        .env("FAKE_JSON_GMAIL", &transient)
+        .env("FAKE_EXIT_GMAIL", "1")
+        .output()
+        .unwrap();
+    assert_success(&out);
+    let r: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let gmail = r["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "gmail")
+        .unwrap();
+    assert_eq!(gmail["outcome"], "waiting");
+    assert_eq!(gmail["reason"], "offline");
+    assert!(gmail["summary"]
+        .as_str()
+        .unwrap()
+        .contains("offline · retrying next tick"));
+
+    let mixed = serde_json::json!({
+        "ok": false,
+        "failure_kinds": ["failed", "transient"],
+        "warnings": ["skipped Gmail thread aa01: transient: sleep cut the read"],
+    })
+    .to_string();
+    let f2 = Fixture::new();
+    let out = f2
+        .command(T0)
+        .args(["gmail", "-f", "json"])
+        .env("FAKE_JSON_GMAIL", &mixed)
+        .env("FAKE_EXIT_GMAIL", "1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
 fn offline_wait_seeded_two_hours_ago_stalls() {
     let network = serde_json::json!({
         "ok": false,

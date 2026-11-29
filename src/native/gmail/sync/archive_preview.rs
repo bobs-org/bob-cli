@@ -238,6 +238,9 @@ pub(crate) struct PreviewReport {
     /// True when a per-thread fetch failed or deferred: the previewed set
     /// is incomplete, so the run reports unsuccessful without writing.
     pub failed: bool,
+    /// Typed kinds for every cause that set `failed`. Empty when the
+    /// preview succeeded.
+    pub failure_kinds: BTreeSet<String>,
     pub deferred: Vec<ThreadKey>,
 }
 
@@ -441,6 +444,8 @@ pub(crate) enum RemoteVerdict {
     Held {
         reason: &'static str,
         warning: Option<String>,
+        /// `GmailError` kind when this hold fails the run.
+        kind: Option<String>,
     },
 }
 
@@ -501,6 +506,7 @@ pub(crate) fn remote_verdict_for_saved_ids<R: GmailRead>(
                 "skipped Gmail thread {}: unresolvable: Gmail returned a different thread identity",
                 evidence.key.thread_id(),
             )),
+            kind: Some("failed".to_string()),
         });
     }
     // Crash recovery first: frozen receipt-bearing IDs with no archived
@@ -510,6 +516,7 @@ pub(crate) fn remote_verdict_for_saved_ids<R: GmailRead>(
         return Ok(RemoteVerdict::Held {
             reason: HOLD_UNRECONCILED,
             warning: None,
+            kind: None,
         });
     }
     if !thread
@@ -546,6 +553,7 @@ pub(crate) fn remote_verdict_for_saved_ids<R: GmailRead>(
                     error.kind(),
                     error.message(),
                 )),
+                kind: Some(error.kind().to_string()),
             });
         }
     }
@@ -746,6 +754,7 @@ pub(crate) fn preview<R: GmailRead>(
 ) -> Result<PreviewReport, GmailError> {
     let mut warnings = Vec::new();
     let mut failed = false;
+    let mut failure_kinds = BTreeSet::new();
     let mut deferred = Vec::new();
     let mut rows = Vec::new();
 
@@ -807,7 +816,7 @@ pub(crate) fn preview<R: GmailRead>(
         .iter()
         .any(|(_, verdict)| matches!(verdict, LocalVerdict::Ready { .. }))
     {
-        failed = true;
+        mark_failed(&mut failed, &mut failure_kinds, "failed");
     }
 
     let keys: Vec<ThreadKey> = ready
@@ -828,14 +837,14 @@ pub(crate) fn preview<R: GmailRead>(
                 aborted.kind(),
                 aborted.message(),
             ));
-            failed = true;
+            mark_failed(&mut failed, &mut failure_kinds, aborted.kind());
             deferred.extend(keys.iter().cloned());
         } else {
             for key in &fetched.deferred {
                 deferred.push(key.clone());
             }
             if !fetched.deferred.is_empty() {
-                failed = true;
+                mark_failed(&mut failed, &mut failure_kinds, "deferred");
             }
             let mut by_key: std::collections::BTreeMap<ThreadKey, GmailThread> =
                 fetched.successes.into_iter().collect();
@@ -847,8 +856,9 @@ pub(crate) fn preview<R: GmailRead>(
                     gone_keys.insert(key.clone());
                     continue;
                 }
-                failed =
-                    failed || error.kind() == "deferred" || should_retry(error);
+                if error.kind() == "deferred" || should_retry(error) {
+                    mark_failed(&mut failed, &mut failure_kinds, error.kind());
+                }
                 warnings.push(format!(
                     "skipped Gmail thread {}: {}: {}",
                     key.thread_id(),
@@ -915,15 +925,22 @@ pub(crate) fn preview<R: GmailRead>(
                             PreviewDecision::Kept { reason },
                         ));
                     }
-                    RemoteVerdict::Held { reason, warning } => {
-                        let _ = reason;
+                    RemoteVerdict::Held {
+                        reason,
+                        warning,
+                        kind,
+                    } => {
                         if let Some(warning) = warning {
                             warnings.push(warning);
                         }
                         if reason == HOLD_FETCH_FAILED
                             || reason == HOLD_UNRESOLVABLE
                         {
-                            failed = true;
+                            mark_failed(
+                                &mut failed,
+                                &mut failure_kinds,
+                                kind.as_deref().unwrap_or("failed"),
+                            );
                         }
                     }
                 }
@@ -962,8 +979,18 @@ pub(crate) fn preview<R: GmailRead>(
         reviews,
         warnings,
         failed,
+        failure_kinds,
         deferred,
     })
+}
+
+fn mark_failed(
+    failed: &mut bool,
+    kinds: &mut BTreeSet<String>,
+    kind: impl Into<String>,
+) {
+    *failed = true;
+    kinds.insert(kind.into());
 }
 
 /// Holds that persist silently with no doctor row and need Bryan's action.
@@ -1284,6 +1311,7 @@ mod tests {
     struct StubRead {
         threads: BTreeMap<String, Result<GmailThread, (String, String)>>,
         labels: Vec<GmailLabel>,
+        labels_error: Option<(String, String)>,
     }
 
     impl StubRead {
@@ -1293,6 +1321,7 @@ mod tests {
             Self {
                 threads,
                 labels: labels(),
+                labels_error: None,
             }
         }
     }
@@ -1334,6 +1363,9 @@ mod tests {
         }
 
         fn labels_list(&self, _: &str) -> Result<Vec<GmailLabel>, GmailError> {
+            if let Some((kind, message)) = &self.labels_error {
+                return Err(GmailError::runtime(kind, message.clone()));
+            }
             Ok(self.labels.clone())
         }
 
@@ -1932,6 +1964,43 @@ mod tests {
     }
 
     #[test]
+    fn remote_verdict_records_fetch_failed_kind() {
+        let evidence = closed_evidence("aa11");
+        let thread = archived_thread();
+        for kind in ["network", "transient"] {
+            let mut reader = StubRead::ok(thread.clone());
+            reader.labels_error = Some((
+                kind.to_string(),
+                "gog could not reach Google".to_string(),
+            ));
+            let policy = NeverSavePolicy::for_test(&[], &["blocked"]);
+            match remote_verdict(
+                &reader,
+                ACCOUNT,
+                &evidence,
+                &thread,
+                ENROLLMENT_ID,
+                &receipt(),
+                &policy,
+            )
+            .expect("verdict")
+            {
+                RemoteVerdict::Held {
+                    reason: HOLD_FETCH_FAILED,
+                    kind: Some(recorded),
+                    warning,
+                } => {
+                    assert_eq!(recorded, kind);
+                    let warning = warning.expect("warning");
+                    assert!(warning.contains(kind));
+                    assert!(warning.contains("gog could not reach Google"));
+                }
+                other => panic!("expected fetch_failed hold, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn digest_is_order_independent_and_binds_every_input() {
         let left = ArchivePreviewRow {
             key: key("bb22"),
@@ -2443,6 +2512,7 @@ mod tests {
         let gone_reader = StubRead {
             threads: gone_threads,
             labels: labels(),
+            labels_error: None,
         };
         let gone_labels = gone_reader.labels.clone();
         let report = preview(
