@@ -117,10 +117,12 @@ See the [Copy card](plugins/copy-card.md).
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `cabinets.<type>.<cabinet>` | `open` or `closed` | `closed` | Cabinet first-load; CLI ignores |
+| `cabinets.<type>.<cabinet>` | `open`, `closed`, or `{ open_up_to: N }` | `closed` | Cabinet first-load; CLI ignores |
 
 ```yaml
 cabinets:
+  all:
+    notebooks: { open_up_to: 5 }
   album:
     schema: open
 ```
