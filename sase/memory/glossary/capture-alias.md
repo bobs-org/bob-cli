@@ -42,8 +42,7 @@ key. The aliases:
 
 Open pickers honour bob's `action_continuation_aliases`: `,` acts as `+` in the lone-`+`
 Parent Task picker, and `.` acts as `^` in the `- ^` Move picker. In the relation picker
-and label card, `=` flips direction like `~`. The only app-local alias is a blank
-draft's `\` → `/`, which opens Go To. Each alias can be escaped: by Undo; by a fast
+and label card, `=` flips direction like `~`. Each alias can be escaped: by Undo; by a fast
 second `=` or the spaced `.`/`;` fallbacks (350 ms), which type one literal (`===`
 gives `==`; `..` and `;;` give one `.` or `;`); by a second `\`/`/` at any speed; or
 by Space or Escape on the still-empty picker the alias opened. Aliases that change
