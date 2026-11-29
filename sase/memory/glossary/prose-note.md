@@ -17,7 +17,10 @@ anchors, or second type.
 
 Every prose note has a required frontmatter `summary:`: a nonblank, one-line string of
 at most 140 characters. bob reports missing, multiline, or overlong summaries as
-findings; legacy notes remain formatable until their summaries are fixed. The canonical
+findings; legacy notes remain formatable until their summaries are fixed. A prose
+section may carry its own one-line summary as a `> [!summary]` callout directly under
+its heading: extract lifts it into the new note's frontmatter and inline lowers it back.
+The canonical
 type spelling is `type: "[[prose]]"`. Legacy `type: "[[article]]"` notes remain prose
 notes, and `bob articles` remains a permanent CLI alias. See `docs/prose.md`.
 

@@ -17,8 +17,8 @@ Prose on an [[area-card]] or [[project-card]]; Records on an [[album-card]];
 Prose on a prose card; Outline on a prose card), then configuration cabinets
 (Schema on an album card, Setup on the [[bank-card]]). The Prose cabinet lists
 direct child [[prose-note]]s derived from their `parent:` keys, with each child's
-summary and a `＋ Add summary` ghost when it is missing; its header chip counts those
-children. It stands in for no callout and hides nothing. Empty catalogs get none. A cabinet starts
+summary shown and a `＋ Add summary` ghost when it is missing; when any child lacks
+one the header carries a missing-summary attention chip counting them. It stands in for no callout and hides nothing. Empty catalogs get none. A cabinet starts
 closed unless Bob's `cabinets:` config opens it for that card type, either
 outright or when its header count is within `open_up_to`. A count rule decides
 the first paint in a session, and the choice then holds for that session.

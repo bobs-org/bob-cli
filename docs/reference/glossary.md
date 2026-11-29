@@ -205,8 +205,9 @@ last. Above it come content cabinets (Areas, Projects, Notebooks, Albums, and
 Prose on an [Area Card](#area-card) or [Project Card](#project-card); Records on an [Album Card](#album-card);
 Prose on a prose card; Outline on a prose card), then configuration cabinets
 (Schema on an album card, Setup on the [Bank Card](#bank-card)). The Prose cabinet lists
-direct child [Prose Note](#prose-note)s derived from their `parent:` keys; it stands in
-for no callout and hides nothing. Empty catalogs get none. A cabinet starts
+direct child [Prose Note](#prose-note)s derived from their `parent:` keys, with each child's
+summary shown and a `＋ Add summary` ghost when it is missing; when any child lacks
+one the header carries a missing-summary attention chip counting them. It stands in for no callout and hides nothing. Empty catalogs get none. A cabinet starts
 closed unless Bob's `cabinets:` config opens it for that card type, either
 outright or when its header count is within `open_up_to`. A count rule decides
 the first paint in a session, and the choice then holds for that session.
@@ -295,8 +296,7 @@ key. The aliases:
 
 Open pickers honour bob's `action_continuation_aliases`: `,` acts as `+` in the lone-`+`
 Parent Task picker, and `.` acts as `^` in the `- ^` Move picker. In the relation picker
-and label card, `=` flips direction like `~`. The only app-local alias is a blank
-draft's `\` → `/`, which opens Go To. Each alias can be escaped: by Undo; by a fast
+and label card, `=` flips direction like `~`. Each alias can be escaped: by Undo; by a fast
 second `=` or the spaced `.`/`;` fallbacks (350 ms), which type one literal (`===`
 gives `==`; `..` and `;;` give one `.` or `;`); by a second `\`/`/` at any speed; or
 by Space or Escape on the still-empty picker the alias opened. Aliases that change
@@ -981,7 +981,8 @@ desktop Live Preview and Reading view.
 - **Identity.** A folio tile bearing the title's initial (or a pilcrow) and a
   `PROSE` kicker, with the parent's crumbs in the root hue, lead the title
   (`title:`, else the first alias, else the file stem verbatim) and the
-  optional one-line `summary:` dek. A missing dek shows nothing.
+  required one-line `summary:` dek. When it is missing, a quiet `＋ Add summary`
+  ghost appears where the dek sits and opens the Property Editor on `summary`.
 - **Data.** From Bob Prose's read-only `api.prose` v1 outline snapshot it adds
   approximate words and reading time, the section count, `N to write` (stub
   sections with no deeper section; a written umbrella is not counted), and a
@@ -990,7 +991,8 @@ desktop Live Preview and Reading view.
   `section_numbers` and toggles it through Bob Prose's command.
 - **Fold and title.** The outline is folded by default; without child prose
   notes, `-` or a `to write` chip opens a bounded outline whose rows jump to
-  their sections, then findings. When the card has child prose notes, `-` arms
+  their sections, then findings. Outline rows show each section's summary under
+  its title. When the card has child prose notes, `-` arms
   the numbered cabinet pick. In the armed pick, `--` toggles the
   highest-numbered open cabinet, or opens cabinet 1 when none are open,
   skipping Properties. It owns only the
@@ -1017,9 +1019,14 @@ membership test is the note's primary role: an area or project with prose sectio
 stays an area or project. A prose note holds no `#task` lines, `^prj` or `^ref`
 anchors, or second type.
 
-The canonical frontmatter spelling is `type: "[[prose]]"`. Legacy `type: "[[article]]"`
-notes remain prose notes, and `bob articles` remains a permanent CLI alias. See
-`docs/prose.md`.
+Every prose note has a required frontmatter `summary:`: a nonblank, one-line string of
+at most 140 characters. bob reports missing, multiline, or overlong summaries as
+findings; legacy notes remain formatable until their summaries are fixed. A prose
+section may carry its own one-line summary as a `> [!summary]` callout directly under
+its heading: extract lifts it into the new note's frontmatter and inline lowers it back.
+The canonical
+type spelling is `type: "[[prose]]"`. Legacy `type: "[[article]]"` notes remain prose
+notes, and `bob articles` remains a permanent CLI alias. See `docs/prose.md`.
 
 Not a [Notebook](#notebook), a [Record Note](#record-note), a [Reference Note](#reference-note), a [Task Drawer](#task-drawer), or an
 [Annotation Section](#annotation-section). A [Project Note](#project-note) or [Area Note](#area-note) with prose sections stays
