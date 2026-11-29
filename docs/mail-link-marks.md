@@ -186,6 +186,8 @@ It shows when **all** of these hold:
    reachable; with bob-mail disabled the chip stays absent).
 4. The existing mail-link-marks gate is on
    (`body.bob-mail-link-marks`, command `toggle-mail-link-marks`).
+5. No Highlights target claims the line (nav `api.highlightsCue`); ⌘↵ would
+   open or explain Highlights first.
 
 When the reply badge and the chip share a line, the badge keeps its place
 at the link's closing `]]`; the chip sits at end of line.
@@ -316,6 +318,7 @@ bob-mail capability on.
 | GO14 | `![[job#^abc123]]` embed or `~~[[job#^abc123]]~~` struck     | none            |
 | GO15 | Task Link to a non-Gmail task row                            | none            |
 | GO16 | Task Link to a task row with a link-only child mail bullet   | chip (hop-then-child-hop) |
+| GO18 | Highlights target claims the line (`api.highlightsCue`)      | none |
 
 Verification: ML, NR, and AP are covered by
 `scripts/test-ledger-tools-mail-link-marks.cjs` and

@@ -77,7 +77,8 @@ finishes saving.
 In Obsidian, `Cmd+Enter` (the vault's Meta+Enter
 `bob-navigation-hotkeys:open-reference-pdf-in-highlights`) on a reading task
 (or a Task Link or managed embed pointing at one) opens its `source_pdf` in
-Highlights through bob-navigation-hotkeys, without writing the vault. On a
+Highlights through bob-navigation-hotkeys, without writing the vault. A muted
+`⌘↵ Highlights` capsule marks the cursor line where the key will open the PDF. On a
 highlight in a reference note, a 🔖 bookmark line, or a Task Link to an
 annotation task, it opens the PDF at that highlight's page. When no Highlights
 target resolves, a Gmail context opens the thread in the browser via bob-mail's
