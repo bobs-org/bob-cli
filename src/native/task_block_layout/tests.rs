@@ -595,6 +595,29 @@ fn canonicalize_new_req_block_files_notes_and_keeps_req_subtrees() {
 }
 
 #[test]
+fn a_drawer_lift_keeps_an_already_empty_sibling_drawer() {
+    let settings = settings();
+    let contents = concat!(
+        "- [ ] #task A ^a\n",
+        "\t- **Notes**\n",
+        "\t\t- lift me\n",
+        "\t- **Future Work**\n",
+    );
+    let physical = lines_of(contents);
+    let target = writers::ReqTarget {
+        line_index: 2,
+        preimage: physical[2].as_str(),
+    };
+    let write =
+        writers::toggle_note_req(contents, target, &settings).expect("lifts");
+    assert_eq!(
+        lines_of(&write.updated),
+        ["- [ ] #task A ^a", "\t- [ ] lift me", "\t- **Future Work**",]
+    );
+    assert_eq!(write.line_index, 1);
+}
+
+#[test]
 fn canonicalize_new_req_block_leaves_zero_req_and_closed_blocks() {
     let settings = settings();
     let zero_req = concat!(

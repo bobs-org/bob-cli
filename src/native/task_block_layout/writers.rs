@@ -386,9 +386,11 @@ pub(crate) struct ToggleWrite {
 ///
 /// - **Note to req.** At depth 1 the line and its subtree move to the end of
 ///   the reqs zone, and the first req of a task runs the first-req scoop in
-///   the same write. Deeper, the toggle happens in place. A note inside a
-///   drawer, under another note, or under a managed line refuses with the
-///   capture copy (`req_in_drawer`, `req_parent`).
+///   the same write. Deeper, the toggle happens in place. An entry of any
+///   recognized task drawer lifts the same way, and a drawer it empties loses
+///   its header. Anything else under another note, a managed line, or a
+///   drawer-shaped bullet that is not a recognized task drawer refuses with
+///   `req_parent`.
 /// - **Req to note.** A leaf converts in place at depth 2 or more; at depth 1
 ///   the line and its subtree move into `NOTES`. A req with descendant reqs
 ///   refuses: carry it or toggle them first.
@@ -510,28 +512,40 @@ fn note_to_req(
 
     let parent = nearest_shallower_list_item_parent(&lines, target.line_index)
         .ok_or_else(refuse_parent)?;
-    let (owner_line, depth) = if let Some(owner) =
-        find_task(contents, parent, settings)
-    {
-        (owner.line_index, 1)
-    } else if let Some(req) =
-        forest.iter().find(|node| node.line_index == parent)
-    {
-        (req.owner_line, req.depth + 1)
-    } else {
-        let parent_body = list_item_body(lines[parent].text).unwrap_or("");
-        let drawer_parent = capture_drawers::drawer_body_title(parent_body)
-            .is_some_and(|(title, _)| {
-                let key = capture_drawers::drawer_key(title);
-                !capture_drawers::is_reserved_drawer_key(&key)
-                    && !capture_drawers::is_structural_h2_key(&key)
-            });
-        return Err(if drawer_parent {
-            WriteRefusal::new("req_in_drawer", task_reqs::copy::REQ_IN_DRAWER)
+    let (owner_line, depth) =
+        if let Some(owner) = find_task(contents, parent, settings) {
+            (owner.line_index, 1)
+        } else if let Some(req) =
+            forest.iter().find(|node| node.line_index == parent)
+        {
+            (req.owner_line, req.depth + 1)
         } else {
-            refuse_parent()
-        });
-    };
+            // A drawer entry lifts into the reqs zone (drawer_scope = any). The
+            // parent must be a recognized task drawer of the grandparent task;
+            // anything else (a note child, a managed child, or a merely
+            // drawer-shaped bullet) refuses as `req_parent`, which also fixes the
+            // old Rust/JS parity gap that said `req_in_drawer` for a bold bullet
+            // under a note.
+            if let Some(grandparent) =
+                nearest_shallower_list_item_parent(&lines, parent)
+                && let Some(task) = find_task(contents, grandparent, settings)
+            {
+                let drawers = capture_drawers::drawers(contents, &task);
+                if let Some(drawer) =
+                    drawers.iter().find(|drawer| drawer.line_index() == parent)
+                {
+                    return lift_drawer_note(
+                        contents,
+                        target,
+                        &task,
+                        &drawer.key,
+                        drawer.entry_count == 0,
+                        settings,
+                    );
+                }
+            }
+            return Err(refuse_parent());
+        };
     if depth > MAX_REQ_DEPTH {
         return Err(WriteRefusal::new("req_depth", task_reqs::copy::REQ_DEPTH));
     }
@@ -588,6 +602,122 @@ fn note_to_req(
         line_index,
         direction: ToggleDirection::NoteToReq,
         depth,
+        scooped,
+        notes_created,
+    })
+}
+
+/// The last nonblank line of a drawer entry's subtree, trailing blank lines
+/// excluded the way the depth-1 path uses `content_end`.
+fn drawer_entry_content_end(
+    lines: &[super::super::capture::LineSpan<'_>],
+    start: usize,
+) -> usize {
+    let indent = leading_spaces_or_tabs_len(lines[start].text);
+    let mut end = start;
+    for index in start + 1..lines.len() {
+        let text = lines[index].text;
+        if list_item_body(text).is_some()
+            && leading_spaces_or_tabs_len(text) <= indent
+        {
+            break;
+        }
+        end = index;
+    }
+    while end > start && lines[end].text.trim().is_empty() {
+        end -= 1;
+    }
+    end
+}
+
+/// Lift a drawer entry into the reqs zone (drawer_scope = any): pull the
+/// entry and its nested subtree, rewrite its head to `- [ ] body`, rebase it
+/// to the task's child indent, insert it at the end of the reqs zone, run
+/// the first-req scoop when the task owned no req, then delete the source
+/// drawer header when this gesture emptied it. The scoop runs before the
+/// emptiness check so loose notes file into an existing `NOTES` header
+/// instead of deleting and recreating it. A drawer that was already empty
+/// before the gesture is never touched, and blank lines are never deleted.
+fn lift_drawer_note(
+    contents: &str,
+    target: ReqTarget<'_>,
+    task: &super::super::note_tasks::NoteTask,
+    source_key: &str,
+    source_empty_before: bool,
+    settings: &super::super::note_tasks::NoteTaskSettings,
+) -> Written<ToggleWrite> {
+    let refuse_parent =
+        || WriteRefusal::new("req_parent", task_reqs::copy::REQ_PARENT);
+    let lines = line_spans(contents);
+    let text = lines[target.line_index].text;
+    let Some(body) = list_item_body(text) else {
+        return Err(WriteRefusal::new(
+            "not_a_note",
+            "Only a note can become a requirement",
+        ));
+    };
+    let prefix = &text[..text.len() - body.len()];
+    let converted = format!("{prefix}[ ] {body}");
+    let entry_end = drawer_entry_content_end(&lines, target.line_index);
+    let block = TaskBlock::read(contents, task, &settings.global_filter);
+    let had_reqs = block.owns_reqs();
+    let owner_line = task.line_index;
+    let (without, mut pulled) =
+        pull_ranges(contents, &[(target.line_index, entry_end)]);
+    pulled[0].lines[0] = replace_line_text(&pulled[0].lines[0], &converted);
+    let owner =
+        find_task(&without, owner_line, settings).ok_or_else(refuse_parent)?;
+    let slot = insertion_offset(&without, &owner, ChildKind::Req, settings);
+    let mut updated =
+        insert_lines(&without, slot.offset, &rebased(&pulled[0], &slot.indent));
+    let mut scooped = 0;
+    let mut notes_created = false;
+    if !had_reqs
+        && let Some(scoop) = scoop_loose_notes(&updated, owner_line, settings)
+    {
+        scooped = scoop.filed;
+        notes_created = scoop.created;
+        updated = scoop.updated;
+    }
+    if !source_empty_before
+        && let Some(task_after) = find_task(&updated, owner_line, settings)
+    {
+        let drawers = capture_drawers::drawers(&updated, &task_after);
+        if let Some(source) =
+            drawers.iter().find(|drawer| drawer.key == source_key)
+        {
+            let after_lines = line_spans(&updated);
+            let header = source.line_index();
+            let mut empty = true;
+            for index in header + 1..after_lines.len() {
+                let start = after_lines[index - 1].end;
+                if start >= source.block_end {
+                    break;
+                }
+                if !after_lines[index].text.trim().is_empty() {
+                    empty = false;
+                    break;
+                }
+            }
+            if empty {
+                let mut physical: Vec<String> = physical_lines(&updated)
+                    .iter()
+                    .map(|line| (*line).to_string())
+                    .collect();
+                if header < physical.len() {
+                    physical.remove(header);
+                    updated = physical.concat();
+                }
+            }
+        }
+    }
+    let line_index = last_depth_one_req(&updated, owner_line, settings)
+        .unwrap_or(slot.line_index);
+    Ok(ToggleWrite {
+        updated: restore_final_newline(contents, updated),
+        line_index,
+        direction: ToggleDirection::NoteToReq,
+        depth: 1,
         scooped,
         notes_created,
     })

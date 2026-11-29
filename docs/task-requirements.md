@@ -253,9 +253,10 @@ writes req completion.
 - **`toggle_note_req`** is Ctrl+]. A note becomes a req: at depth 1 the line
   and its subtree move to the end of the reqs zone, and the task's first req
   runs the first-req scoop in the same write; deeper, the toggle happens in
-  place. A req becomes a note: a leaf converts in place at depth 2 or more,
-  and at depth 1 the line and its subtree move into `NOTES`. A req with
-  descendant reqs refuses.
+  place. An entry of any recognized task drawer lifts the same way, and a
+  drawer the gesture empties loses its header. A req becomes a note: a leaf
+  converts in place at depth 2 or more, and at depth 1 the line and its
+  subtree move into `NOTES`. A req with descendant reqs refuses.
 - **`insert_reqs`** inserts depth-1 req blocks (relative indentation, each
   opening with `- [ ] text`) at the end of the reqs zone and runs the
   first-req scoop when the task had no req before.
@@ -281,8 +282,7 @@ in the same draft use the task's `NOTES` drawer.
 | `req_excluded`    | Drop under a dropped or carried ancestor.                                 |
 | `req_not_dropped` | Restore on a pending req: the owner's Ctrl+Enter copy.                    |
 | `req_has_nested`  | Toggle to a note on a req with nested reqs.                               |
-| `req_in_drawer`   | Toggle on a note inside a drawer.                                         |
-| `req_parent`      | Toggle under a note, a managed line, or a checklist that is no req.       |
+| `req_parent`      | Toggle under a note, a managed line, a checklist that is no req, or a drawer-shaped bullet that is not a recognized task drawer. |
 | `not_a_note`      | Toggle on a drawer header, a nested task, or a managed line.              |
 | `req_depth`       | A write that would nest beyond `MAX_REQ_DEPTH`.                           |
 | `req_state`       | Insert of a block that is not an open `- [ ]` req.                        |
@@ -576,7 +576,7 @@ as one undo step; a refusal writes nothing and shows its copy:
 
 | Gesture | On a req line |
 | ------- | ------------- |
-| Ctrl+] | Toggles the req back into a note (at depth 1, filed into `NOTES`) or a note into the reqs zone; the first req of a task scoops loose notes into `NOTES` and reports `◇ First requirement` (plus `· filed {n} note(s) under NOTES`) |
+| Ctrl+] | Toggles the req back into a note (at depth 1, filed into `NOTES`) or a note into the reqs zone; a drawer note lifts into the reqs zone, and an emptied drawer header goes; the first req of a task scoops loose notes into `NOTES` and reports `◇ First requirement` (plus `· filed {n} note(s) under NOTES`) |
 | Alt+[ | Opens a reason prompt (`Why drop it? (optional)`) and drops the req with its nested branch; reports `⊘ Dropped “{T}”` (plus `· {k} nested go with it` when `k > 0`) |
 | Alt+] | Restores a dropped req (`↺ Restored “{T}”`); on a pending req refuses with the owner copy below |
 | Ctrl+Enter | Refuses — `Requirements are met when “{Owner}” closes — Ctrl+Enter on the task` |

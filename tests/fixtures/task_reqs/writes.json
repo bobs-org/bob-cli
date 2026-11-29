@@ -730,7 +730,7 @@
     },
     {
       "id": "RW35",
-      "title": "toggle refuses a note inside a drawer",
+      "title": "a lone Notes entry becomes a req and its emptied drawer goes",
       "op": "toggle",
       "line": 3,
       "source_lines": [
@@ -739,7 +739,15 @@
         "\t\t- an entry"
       ],
       "expect": {
-        "refused": "req_in_drawer"
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 2,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] an entry"
+        ],
+        "notes_created": false,
+        "scooped": 0
       }
     },
     {
@@ -1280,6 +1288,272 @@
         ],
         "notes_created": true,
         "scooped": 1
+      }
+    },
+    {
+      "id": "RW58",
+      "title": "the reported shape",
+      "op": "toggle",
+      "line": 4,
+      "source_lines": [
+        "- [ ] #task Add support for intention rollovers ^rollovers",
+        "\t- 🧱 **BLOCKS:** [[#^next]]",
+        "\t- **Notes**",
+        "\t\t- Every intention should be marked completed or rolled!",
+        "\t- 🥀 **ROTTEN LOG**",
+        "\t\t- *2026-11-27* — 🤷 no reason given · kept 1× in Next"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Add support for intention rollovers ^rollovers",
+          "\t- 🧱 **BLOCKS:** [[#^next]]",
+          "\t- [ ] Every intention should be marked completed or rolled!",
+          "\t- 🥀 **ROTTEN LOG**",
+          "\t\t- *2026-11-27* — 🤷 no reason given · kept 1× in Next"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW59",
+      "title": "Notes keeps its other entries, and the req lands after the existing reqs",
+      "op": "toggle",
+      "line": 5,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- [ ] first req",
+        "\t- **Notes**",
+        "\t\t- keep me",
+        "\t\t- lift me",
+        "\t- 🛠️ **WORK LOG**"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 3,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] first req",
+          "\t- [ ] lift me",
+          "\t- **Notes**",
+          "\t\t- keep me",
+          "\t- 🛠️ **WORK LOG**"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW60",
+      "title": "nested lines travel and are re-indented",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Notes**",
+        "\t\t- lift me",
+        "\t\t\t- detail",
+        "\t\t\t\t- deeper",
+        "\t\t- stay"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 2,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] lift me",
+          "\t\t- detail",
+          "\t\t\t- deeper",
+          "\t- **Notes**",
+          "\t\t- stay"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW61",
+      "title": "the first-req scoop reuses the Notes header instead of removing it",
+      "op": "toggle",
+      "line": 4,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- loose note",
+        "\t- **Notes**",
+        "\t\t- lift me"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 2,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] lift me",
+          "\t- **Notes**",
+          "\t\t- loose note"
+        ],
+        "notes_created": false,
+        "scooped": 1
+      }
+    },
+    {
+      "id": "RW62",
+      "title": "a named drawer's last entry lifts and its header goes",
+      "op": "toggle",
+      "line": 4,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- [ ] first req",
+        "\t- **Future Work**",
+        "\t\t- later",
+        "\t- 🛠️ **WORK LOG**"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 3,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] first req",
+          "\t- [ ] later",
+          "\t- 🛠️ **WORK LOG**"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW63",
+      "title": "emptying a named drawer on a zero-req task scoops loose notes into a created Notes drawer",
+      "op": "toggle",
+      "line": 4,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- loose note",
+        "\t- **Future Work**",
+        "\t\t- later"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 2,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] later",
+          "\t- **Notes**",
+          "\t\t- loose note"
+        ],
+        "notes_created": true,
+        "scooped": 1
+      }
+    },
+    {
+      "id": "RW64",
+      "title": "a drawer that still holds a managed log keeps its header",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Notes**",
+        "\t\t- lift me",
+        "\t\t- 🛠️ **WORK LOG**",
+        "\t\t\t- *2026-11-20* — worked"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 2,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] lift me",
+          "\t- **Notes**",
+          "\t\t- 🛠️ **WORK LOG**",
+          "\t\t\t- *2026-11-20* — worked"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW65",
+      "title": "a sub-entry under a drawer entry still refuses",
+      "op": "toggle",
+      "line": 4,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Notes**",
+        "\t\t- entry",
+        "\t\t\t- sub-entry"
+      ],
+      "expect": {
+        "refused": "req_parent"
+      }
+    },
+    {
+      "id": "RW66",
+      "title": "a bold bullet under a note is not a drawer",
+      "op": "toggle",
+      "line": 4,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- a note",
+        "\t\t- **Looks Like A Drawer**",
+        "\t\t\t- entry"
+      ],
+      "expect": {
+        "refused": "req_parent"
+      }
+    },
+    {
+      "id": "RW67",
+      "title": "CRLF lift of a lone Notes entry keeps CRLF",
+      "op": "toggle",
+      "eol": "crlf",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Notes**",
+        "\t\t- an entry"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 2,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] an entry"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW68",
+      "title": "a nested subtask's drawer lifts into its own task",
+      "op": "toggle",
+      "line": 4,
+      "source_lines": [
+        "- [ ] #task Outer ^o",
+        "\t- [ ] #task Inner ^i",
+        "\t\t- **Notes**",
+        "\t\t\t- lift me"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Outer ^o",
+          "\t- [ ] #task Inner ^i",
+          "\t\t- [ ] lift me"
+        ],
+        "notes_created": false,
+        "scooped": 0
       }
     }
   ],
