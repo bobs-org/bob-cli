@@ -977,11 +977,11 @@ desktop Live Preview and Reading view.
   findings lint chip. Parts without a snapshot are omitted, never zeroed;
   without Bob Prose the card is identity-only. A `§` chip shows local
   `section_numbers` and toggles it through Bob Prose's command.
-- **Fold and title.** The outline is folded by default; `_` or a `to write`
-  chip opens a bounded outline whose rows jump to their sections, then
-  findings. When the card has child prose notes, `_` arms the numbered cabinet
-  pick and `__` still toggles Outline. It owns only the inline title, because
-  every body heading is a section and stays visible.
+- **Fold and title.** The outline is folded by default; without child prose
+  notes, `_` or a `to write` chip opens a bounded outline whose rows jump to
+  their sections, then findings. When the card has child prose notes, `_` arms
+  the numbered cabinet pick and `__` still toggles Outline. It owns only the
+  inline title, because every body heading is a section and stays visible.
 - **Takeover and keys.** It replaces native Properties only under the family
   gate. `=` focuses `title`, `+` opens the Property Editor, and `-` the
   drawer.
