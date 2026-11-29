@@ -704,8 +704,12 @@ app.plugins.plugins["bob-navigation-hotkeys"].api = Object.freeze({
   `{ ok, name, count, notice, handledRefs, reason? }`, never rejects),
   where `request` carries
   `{ editor, path, line, additionalTaskCount?, actionLabel, expected?,
-  reservedBlockIds?, destinationPath? }`. With a null plugin (after
-  unload), `isInboxNote` returns false, `prompt` resolves
+  reservedBlockIds?, destinationPath? }`. The `line` in `commit` requests
+  is the pre-write start line and serves only as a cursor hint: commit
+  re-finds the routed tasks from `expected` by identity (block ID, else
+  unique task text), wherever the action's write left them. This is not a
+  contract break: the request and result shapes are unchanged. With a null
+  plugin (after unload), `isInboxNote` returns false, `prompt` resolves
   `{ kind: "stay" }`, and `commit` resolves
   `{ ok: false, reason: "unavailable" }`. block-id-prompt's
   Ctrl+Shift+Enter routes through this namespace and falls back to

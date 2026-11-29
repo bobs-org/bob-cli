@@ -1350,8 +1350,10 @@ never rolled back). A single cancel is one editor undo step.
 
 ### Inbox routing
 
-On an open inbox task, `Ctrl+Shift+P`, `Alt+N`, and the `Ctrl+Shift+Enter`
-unlink ask where the task goes as the last step before they write. A
+On an open inbox task, `Ctrl+Shift+P`, `Alt+P`, `Alt+N`, and the `Ctrl+Shift+Enter`
+unlink ask where the task goes as the last step before they write. `Alt+P`
+applies the Task Card recommendation in one key, so it routes like any other
+Task Card commit. A
 `Ctrl+Shift+Enter` link asks first, so its Pomodoro picker suggests the
 destination's type. An inbox note is `inbox.md` itself or an area note whose
 frontmatter `parent` resolves to `inbox.md` (today `mac_inbox.md` and
@@ -1393,13 +1395,17 @@ live source and destination (destination still an area or open project, a
 refusal shows a Notice and keeps the picker open, with nothing written.
 
 **Act then move.** The action's existing writer runs unchanged, in place, in
-the inbox note; then nav re-discovers the routed tasks from the same start
-line and moves them with the existing move engine (children carried, block
+the inbox note; then nav re-finds each routed task by identity (its block
+ID, else its unique task text) wherever the write left it — a schedule or
+lane change can regroup it under `### Blocked` or `### Next & In Progress`
+— and moves them with the existing move engine (children carried, block
 links rewritten vault-wide, freshness stamped like `Ctrl+Shift+M`). If the
 action is refused, fails, or writes nothing, nothing moves. If the action
 committed but the move fails, the action stays, the task stays in the
 inbox, and the notice ends with `· still in <inbox>` (recoverable with
-`Ctrl+Shift+M`). Unlike `Ctrl+Shift+M`, a routed move never focuses the
+`Ctrl+Shift+M`). An ID-less task whose text matches another open inbox task
+stays in the inbox with the `· still in <inbox>` notice: the move never
+guesses. Unlike `Ctrl+Shift+M`, a routed move never focuses the
 destination or parks the walk: the cursor stays in the inbox note on the
 next inbox line.
 
