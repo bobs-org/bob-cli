@@ -15,9 +15,11 @@ membership test is the note's primary role: an area or project with prose sectio
 stays an area or project. A prose note holds no `#task` lines, `^prj` or `^ref`
 anchors, or second type.
 
-The canonical frontmatter spelling is `type: "[[prose]]"`. Legacy `type: "[[article]]"`
-notes remain prose notes, and `bob articles` remains a permanent CLI alias. See
-`docs/prose.md`.
+Every prose note has a required frontmatter `summary:`: a nonblank, one-line string of
+at most 140 characters. bob reports missing, multiline, or overlong summaries as
+findings; legacy notes remain formatable until their summaries are fixed. The canonical
+type spelling is `type: "[[prose]]"`. Legacy `type: "[[article]]"` notes remain prose
+notes, and `bob articles` remains a permanent CLI alias. See `docs/prose.md`.
 
 Not a [[notebook]], a [[record-note]], a [[reference-note]], a [[task-drawer]], or an
 [[annotation-section]]. A [[project-note]] or [[area-note]] with prose sections stays

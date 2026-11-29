@@ -11,7 +11,8 @@ desktop Live Preview and Reading view.
 - **Identity.** A folio tile bearing the title's initial (or a pilcrow) and a
   `PROSE` kicker, with the parent's crumbs in the root hue, lead the title
   (`title:`, else the first alias, else the file stem verbatim) and the
-  optional one-line `summary:` dek. A missing dek shows nothing.
+  required one-line `summary:` dek. When it is missing, a quiet `＋ Add summary`
+  ghost appears where the dek sits and opens the Property Editor on `summary`.
 - **Data.** From Bob Prose's read-only `api.prose` v1 outline snapshot it adds
   approximate words and reading time, the section count, `N to write` (stub
   sections with no deeper section; a written umbrella is not counted), and a
