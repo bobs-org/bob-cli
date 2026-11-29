@@ -116,6 +116,7 @@ pub(crate) use self::dependencies::close_blocked_task_error;
 pub(crate) use self::directive::clip_not_read_error;
 #[cfg(test)]
 pub(crate) use self::directive::incomplete_directive_error;
+pub(crate) use self::directive::registry as directive_registry;
 pub(crate) use self::draft::detect_list_header;
 #[cfg(test)]
 pub(crate) use self::draft::parse_capture_draft_with_options;

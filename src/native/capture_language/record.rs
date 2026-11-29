@@ -569,13 +569,7 @@ fn is_edge_task_marker(token: &str) -> bool {
             .any(|occurrence| occurrence.is_marker());
     }
     if token.starts_with('%') {
-        let template_marker = super::directive::template_tokens(&[RawLine {
-            text: token,
-            start: 0,
-            end: token.len(),
-        }]);
-        return !template_marker.is_empty()
-            || matches!(token, "%c" | "%n" | "%l");
+        return super::directive::record_claims_token(token);
     }
     if matches!(token.as_bytes().first(), Some(b'&' | b'*' | b'~')) {
         return true;

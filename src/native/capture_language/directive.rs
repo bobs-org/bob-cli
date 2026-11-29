@@ -17,6 +17,77 @@ use super::relations::ScannedRelation;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DirectiveScope {
+    Item,
+    #[allow(dead_code)] // Added when the next phase registers task directives.
+    Task,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DirectiveSpec {
+    pub(crate) token: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) summary: &'static str,
+    pub(crate) duplicate_label: &'static str,
+    pub(crate) scope: DirectiveScope,
+}
+
+const DIRECTIVE_SPECS: &[DirectiveSpec] = &[
+    DirectiveSpec {
+        token: "%c",
+        name: "Clip",
+        summary: "Paste clipboard content",
+        duplicate_label: "directive (%c)",
+        scope: DirectiveScope::Item,
+    },
+    DirectiveSpec {
+        token: "%n",
+        name: "Pomodoro note",
+        summary: "Add a note to a Pomodoro",
+        duplicate_label: "directive (%n)",
+        scope: DirectiveScope::Item,
+    },
+    DirectiveSpec {
+        token: "%t",
+        name: "Template",
+        summary: "Expand this draft once per row",
+        duplicate_label: "directive (%t)",
+        scope: DirectiveScope::Item,
+    },
+    DirectiveSpec {
+        token: "%l",
+        name: "Listen",
+        summary: "Queue this URL with companion audio",
+        duplicate_label: "directive (%l)",
+        scope: DirectiveScope::Item,
+    },
+];
+
+pub(crate) fn registry() -> &'static [DirectiveSpec] {
+    DIRECTIVE_SPECS
+}
+
+fn token_matches(spec: &DirectiveSpec, token: &str) -> bool {
+    if spec.token == "%c" {
+        token == spec.token
+            || token.strip_prefix(spec.token).is_some_and(|suffix| {
+                !suffix.is_empty()
+                    && suffix.bytes().all(|byte| byte.is_ascii_digit())
+            })
+    } else {
+        token == spec.token
+    }
+}
+
+/// Preserve the legacy record-route probe: only a canonical directive
+/// spelling claims the route, not a parameterized `%c<N>` token.
+pub(crate) fn record_claims_token(token: &str) -> bool {
+    registry()
+        .iter()
+        .any(|spec| spec.scope == DirectiveScope::Item && spec.token == token)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Directives {
     pub(crate) clip: Option<ClipRequest>,
@@ -92,14 +163,19 @@ pub(crate) fn is_directive_token(text: &str) -> bool {
 }
 
 pub(crate) fn incomplete_directive_error() -> String {
-    "`%` is incomplete: add a directive (`%c`, `%n`, `%t`, `%l`), or write `\\%` to keep a literal `%`"
-        .to_string()
+    format!("`%` is incomplete: add a directive ({}), or write `\\%` to keep a literal `%`", directive_list())
 }
 
 pub(crate) fn unknown_directive_error(token: &str) -> String {
-    format!(
-        "`{token}` is not a capture directive; write `%c`, `%n`, `%t`, or `%l`, or `\\{token}` to keep the text"
-    )
+    format!("`{token}` is not a capture directive; write {}, or `\\{token}` to keep the text", directive_list())
+}
+
+fn directive_list() -> String {
+    registry()
+        .iter()
+        .map(|spec| format!("`{}`", spec.token))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub(crate) fn directive_not_applicable_error() -> String {
@@ -253,25 +329,28 @@ fn classify_token(token: &str, span: Range<usize>) -> DirectiveOccurrence {
     if token == "%" {
         return DirectiveOccurrence::Incomplete { span };
     }
-    if let Some(rest) = token.strip_prefix("%c") {
-        return classify_clip(token, rest, span);
-    }
-    if token == "%n" {
-        return DirectiveOccurrence::Complete {
-            kind: DirectiveKind::Note,
-            span,
-        };
-    }
-    if token == "%t" {
-        return DirectiveOccurrence::Complete {
-            kind: DirectiveKind::Template,
-            span,
-        };
-    }
-    if token == "%l" {
-        return DirectiveOccurrence::Complete {
-            kind: DirectiveKind::Listen,
-            span,
+    if let Some(spec) =
+        registry().iter().find(|spec| token_matches(spec, token))
+    {
+        return match spec.token {
+            "%c" => classify_clip(
+                token,
+                token.strip_prefix("%c").unwrap_or(""),
+                span,
+            ),
+            "%n" => DirectiveOccurrence::Complete {
+                kind: DirectiveKind::Note,
+                span,
+            },
+            "%t" => DirectiveOccurrence::Complete {
+                kind: DirectiveKind::Template,
+                span,
+            },
+            "%l" => DirectiveOccurrence::Complete {
+                kind: DirectiveKind::Listen,
+                span,
+            },
+            _ => unreachable!("registry token has a classifier"),
         };
     }
     DirectiveOccurrence::Unknown {
@@ -453,12 +532,27 @@ fn directive_discriminant(occurrence: &DirectiveOccurrence) -> Option<u8> {
 }
 
 fn duplicate_label(discriminant: u8) -> &'static str {
-    match discriminant {
-        0 => "directive (%c)",
-        1 => "directive (%n)",
-        3 => "directive (%t)",
-        _ => "directive (%l)",
-    }
+    let token = match discriminant {
+        0 => "%c",
+        1 => "%n",
+        2 => "%l",
+        _ => "%t",
+    };
+    duplicate_label_for_token(token)
+}
+
+pub(crate) fn duplicate_label_for_token(token: &str) -> &'static str {
+    registry()
+        .iter()
+        .find(|spec| spec.token == token)
+        .map(|spec| spec.duplicate_label)
+        .unwrap_or("directive")
+}
+
+pub(crate) fn registry_index(token: &str) -> Option<usize> {
+    registry()
+        .iter()
+        .position(|spec| token_matches(spec, token))
 }
 
 pub(crate) fn resolve(
@@ -486,21 +580,25 @@ pub(crate) fn resolve(
             seen.push(discriminant);
         }
     }
-    // Two markers where at least one is incomplete/unknown/invalid is a
-    // duplicate; report the second marker.
-    let non_complete = markers
-        .iter()
-        .filter(|marker| directive_discriminant(marker).is_none())
-        .count();
-    if markers.len() > 1 && non_complete > 0 {
-        let span = markers[1].span().clone();
-        // When the duplicate is a repeated complete kind it was already
-        // reported above; here the label is generic.
-        return Err((
-            super::line::duplicate_marker_error("directive (%c)"),
-            "duplicate_capture_marker",
-            span,
-        ));
+    if markers.len() > 1
+        && let Some(marker) = markers
+            .iter()
+            .find(|marker| directive_discriminant(marker).is_none())
+    {
+        let span = marker.span().clone();
+        let (message, code) = match marker {
+            DirectiveOccurrence::Incomplete { .. } => {
+                (incomplete_directive_error(), "incomplete_directive")
+            }
+            DirectiveOccurrence::Unknown { raw, .. } => {
+                (unknown_directive_error(raw), "unknown_directive")
+            }
+            DirectiveOccurrence::Invalid { message, .. } => {
+                (message.clone(), "unknown_directive")
+            }
+            _ => unreachable!("escaped markers are filtered out"),
+        };
+        return Err((message, code, span));
     }
     let mut directives = Directives {
         clip: None,
@@ -613,5 +711,45 @@ fn shift_occurrence(occurrence: &mut DirectiveOccurrence, base: usize) {
         | DirectiveOccurrence::Unknown { span, .. }
         | DirectiveOccurrence::Invalid { span, .. }
         | DirectiveOccurrence::Escaped { span } => shift(span),
+    }
+}
+
+#[cfg(test)]
+mod registry_tests {
+    use super::*;
+
+    #[test]
+    fn directive_registry_drives_classification_and_error_copy() {
+        assert_eq!(
+            registry().iter().map(|spec| spec.token).collect::<Vec<_>>(),
+            vec!["%c", "%n", "%t", "%l"],
+        );
+        assert!(matches!(
+            classify_token("%n", 0..2),
+            DirectiveOccurrence::Complete {
+                kind: DirectiveKind::Note,
+                ..
+            }
+        ));
+        assert_eq!(incomplete_directive_error(), "`%` is incomplete: add a directive (`%c`, `%n`, `%t`, `%l`), or write `\\%` to keep a literal `%`");
+        assert_eq!(unknown_directive_error("%x"), "`%x` is not a capture directive; write `%c`, `%n`, `%t`, `%l`, or `\\%x` to keep the text");
+    }
+
+    #[test]
+    fn later_noncomplete_marker_keeps_its_own_diagnostic() {
+        let incomplete = scan_line("Fix sink %c %", 0);
+        let error = resolve(&incomplete).unwrap_err();
+        assert_eq!(error.1, "incomplete_directive");
+        assert_eq!(error.2, 12..13);
+
+        let unknown = scan_line("Fix sink %c %x", 0);
+        let error = resolve(&unknown).unwrap_err();
+        assert_eq!(error.1, "unknown_directive");
+        assert_eq!(error.2, 12..14);
+
+        let duplicate = scan_line("Fix sink %c %c", 0);
+        let error = resolve(&duplicate).unwrap_err();
+        assert_eq!(error.1, "duplicate_capture_marker");
+        assert!(error.0.contains("directive (%c)"));
     }
 }

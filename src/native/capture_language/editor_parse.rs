@@ -236,20 +236,50 @@ pub(super) struct SeenMarkers {
     pub(super) route: bool,
     pub(super) type_marker: bool,
     pub(super) snooze: bool,
+    directives: Vec<bool>,
 }
 
 impl SeenMarkers {
     pub(super) fn absorb_terminal_spans(
         &mut self,
         spans: &[Span],
+        source: &str,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
         for span in spans {
+            if span.kind == SpanKind::Directive {
+                let Some(token) = source.get(span.start..span.end) else {
+                    continue;
+                };
+                let Some(index) = super::directive::registry_index(token)
+                else {
+                    continue;
+                };
+                if super::directive::registry()[index].scope
+                    != super::directive::DirectiveScope::Item
+                {
+                    continue;
+                }
+                if self.directives.len() <= index {
+                    self.directives.resize(index + 1, false);
+                }
+                if self.directives[index] {
+                    diagnostics.push(duplicate_capture_marker_diagnostic(
+                        duplicate_marker_error(
+                            super::directive::duplicate_label_for_token(
+                                super::directive::registry()[index].token,
+                            ),
+                        ),
+                        (span.start, span.end),
+                    ));
+                }
+                self.directives[index] = true;
+                continue;
+            }
             let seen = match span.kind {
                 SpanKind::Schedule => &mut self.schedule,
                 SpanKind::Priority => &mut self.priority,
                 SpanKind::Snooze => &mut self.snooze,
-                SpanKind::Directive => &mut self.clip,
                 _ => continue,
             };
             if *seen {
@@ -5318,7 +5348,11 @@ pub(super) fn parse_editor_item_inner<'a>(
         parent_parse.declarations,
         parent_item_line.line_number,
     ));
-    seen.absorb_terminal_spans(&parent_parse.terminal_spans, &mut diagnostics);
+    seen.absorb_terminal_spans(
+        &parent_parse.terminal_spans,
+        item.source,
+        &mut diagnostics,
+    );
     spans.extend(parent_parse.terminal_spans);
     diagnostics.extend(parent_parse.diagnostics);
 
@@ -5484,6 +5518,7 @@ pub(super) fn parse_editor_item_inner<'a>(
 
         seen.absorb_terminal_spans(
             &child_parse.terminal_spans,
+            item.source,
             &mut diagnostics,
         );
         spans.extend(child_parse.terminal_spans);

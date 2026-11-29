@@ -13,6 +13,12 @@ use super::super::tokens::*;
 use super::*;
 
 #[test]
+fn distinct_directives_on_parent_and_child_lines_do_not_collide() {
+    let parsed = editor("Do work %n\n- context %c");
+    assert!(!codes(&parsed).contains(&"duplicate_capture_marker"));
+}
+
+#[test]
 fn lua_parses_all_four_canonical_pomodoro_forms() {
     let complete = editor("Do work @Dev:focus-123");
     assert_eq!(complete.mode, EditorMode::PomodoroTask);

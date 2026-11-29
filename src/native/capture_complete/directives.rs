@@ -55,41 +55,24 @@ pub(super) fn candidates(
     });
 
     let mut rows = Vec::with_capacity(if is_reference { 4 } else { 3 });
-    for (token, name, summary, detail) in [
-        (
-            "%c",
-            "Clip",
-            "Paste clipboard content",
-            "Add a count, such as `%c3`, to paste the last three clips.",
-        ),
-        (
-            "%n",
-            notebook_create.as_ref().map(|offer| offer.name).unwrap_or("Pomodoro note"),
-            notebook_create.as_ref().map(|offer| offer.summary).unwrap_or("Add a note to a Pomodoro"),
-            notebook_create
-                .as_ref()
-                .map(|offer| offer.detail.as_str())
-                .unwrap_or(note_target.detail.as_str()),
-        ),
-        (
-            "%t",
-            "Template",
-            "Expand this draft once per row",
-            "Put a blank line after the first item, then add one row per capture.",
-        ),
-    ]
-    .into_iter()
-    .chain(is_reference.then_some((
-        "%l",
-        "Listen",
-        "Queue this URL with companion audio",
-        if listening_configured {
-            "A listen command is configured."
-        } else {
-            "No `highlights.listen_command` is configured."
-        },
-    )))
-    {
+    for spec in capture_language::directive_registry() {
+        let token = spec.token;
+        if token == "%l" && !is_reference {
+            continue;
+        }
+        let (name, summary, detail) = match token {
+            "%n" if notebook_create.is_some() => (
+                notebook_create.as_ref().unwrap().name,
+                notebook_create.as_ref().unwrap().summary,
+                notebook_create.as_ref().unwrap().detail.as_str(),
+            ),
+            "%n" => (spec.name, spec.summary, note_target.detail.as_str()),
+            "%c" => (spec.name, spec.summary, "Add a count, such as `%c3`, to paste the last three clips."),
+            "%t" => (spec.name, spec.summary, "Put a blank line after the first item, then add one row per capture."),
+            "%l" if listening_configured => (spec.name, spec.summary, "A listen command is configured."),
+            "%l" => (spec.name, spec.summary, "No `highlights.listen_command` is configured."),
+            _ => continue,
+        };
         if !query.is_empty()
             && !token[1..].to_ascii_lowercase().starts_with(&query)
         {
