@@ -10,7 +10,10 @@ use serde::Serialize;
 use super::findings::Finding;
 use super::scan::{ClassifiedLine, Region};
 use crate::native::notebooks::scan::decode_summary;
-use crate::native::projects::{frontmatter_top_level_value, parse_frontmatter};
+use crate::native::projects::{
+    frontmatter_scalar, frontmatter_top_level_value, parse_frontmatter,
+    Frontmatter, FrontmatterScalar,
+};
 
 /// Character limit for a one-line summary (characters, not bytes).
 pub(crate) const SUMMARY_LIMIT: usize = 140;
@@ -46,6 +49,12 @@ impl NoteSummary {
             Some(first)
         }
     }
+
+    /// True when the decoded YAML value spans more than one line, including
+    /// block scalars (`|`, `>`) that `decode_summary` does not unroll.
+    pub(crate) fn is_multiline(&self) -> bool {
+        self.raw.as_deref().is_some_and(|raw| raw.contains('\n'))
+    }
 }
 
 /// Read the top-level frontmatter `summary:` using the same YAML decode as
@@ -68,13 +77,32 @@ pub(crate) fn read_note_summary(text: &str) -> NoteSummary {
                     .is_some_and(|rest| rest.starts_with(':'))
         })
         .map(|index| index + 2);
-    let Some(raw) = frontmatter_top_level_value(&frontmatter, "summary") else {
-        return NoteSummary { raw: None, line };
+    let raw = match frontmatter_scalar(&frontmatter, "summary") {
+        FrontmatterScalar::Absent => None,
+        FrontmatterScalar::Blank => Some(String::new()),
+        FrontmatterScalar::Value(_) => {
+            frontmatter_top_level_value(&frontmatter, "summary")
+                .map(|raw| decode_summary(raw).trim().to_string())
+        }
+        FrontmatterScalar::NonScalar(_) => {
+            Some(decode_block_summary(&frontmatter))
+        }
     };
-    NoteSummary {
-        raw: Some(decode_summary(raw).trim().to_string()),
-        line,
-    }
+    NoteSummary { raw, line }
+}
+
+/// Decode a YAML block/collection `summary:` into the string it denotes.
+/// Non-string values become a placeholder that still counts as multiline.
+fn decode_block_summary(frontmatter: &Frontmatter<'_>) -> String {
+    let yaml = frontmatter.lines.join("\n");
+    serde_yaml::from_str::<serde_yaml::Value>(&yaml)
+        .ok()
+        .and_then(|value| value.as_mapping()?.get("summary").cloned())
+        .and_then(|value| match value {
+            serde_yaml::Value::String(text) => Some(text),
+            _ => None,
+        })
+        .unwrap_or_else(|| "x\ny".to_string())
 }
 
 /// Findings for a prose note's frontmatter summary.
@@ -87,7 +115,7 @@ pub(crate) fn note_findings(summary: &NoteSummary) -> Vec<Finding> {
     }
     let mut findings = Vec::new();
     let line = summary.line.unwrap_or(1);
-    if raw.contains('\n') {
+    if summary.is_multiline() {
         findings.push(Finding::warning(
             "summary-multiline",
             line,
@@ -140,7 +168,6 @@ pub(crate) fn section_summary(
 
 /// Canonical callout line written by extract/inline: lowercase type, one
 /// space before the text.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn canonical_callout(text: &str) -> String {
     format!("> [!summary] {text}")
 }
@@ -216,5 +243,20 @@ mod tests {
     #[test]
     fn canonical_callout_is_lowercase_with_one_space() {
         assert_eq!(canonical_callout("Dek"), "> [!summary] Dek");
+    }
+
+    #[test]
+    fn yaml_block_scalar_counts_as_multiline() {
+        let summary = read_note_summary(
+            "---\ntype: \"[[prose]]\"\nsummary: |\n  one\n  two\n---\n\n# Heading\n",
+        );
+        assert!(summary.is_multiline(), "{summary:?}");
+        assert!(
+            summary
+                .raw
+                .as_deref()
+                .is_some_and(|raw| raw.contains("one")),
+            "{summary:?}"
+        );
     }
 }

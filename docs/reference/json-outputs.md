@@ -11,9 +11,8 @@ Examples use a synthetic vault with isolated `HOME`/`XDG_*`,
 ## Framing
 
 JSON goes to stdout and chatter to stderr; usage errors exit 2.
-
-Envelopes vary by command; the tables identify versions and exceptions.
-Some capture-helper errors return unversioned `{"ok":false,"error":"…"}`.
+Tables name versions; some capture-helper errors return unversioned
+`{"ok":false,"error":"…"}`.
 
 `…` marks omitted fields.
 
@@ -497,15 +496,14 @@ capture unversioned).
 | `bob task reroll` (alias `randomize`) | `-f json` | Re-roll plan and per-task outcomes | `schema_version: 1` | [Randomize](../randomize.md) |
 | `bob query` | `-f json` (default is `paths`) | `engine`, `query_kind`, `format`, `paths`, `result`, and `warnings` | Unversioned (no `schema_version`) | [Bob query](../dataview.md) |
 | `bob snooze` (`list`, `add`, `drop`, `wake`) | `-f json` | Queue rows (including `wake_notice_eligible`), add/drop results, and wake batches; deferred writes keep verb keys; list includes `wake_notice_version: 1` and canonical `vault_root`; wake receipts record the notification channel and vault identity | `schema_version: 1` | [Snoozed tasks](../snooze.md#cli) |
-| `bob prose format`, `bob prose adopt` | `-f json` | ArticlePlan: `notes[]` with edits and findings, plus `summary.articles`. Format writes unless `-c`, `-d`, or `--stdin`; adopt previews unless `-w` | `schema_version: 1` | [Prose JSON](../prose.md#json-articleplan-v1) |
+| `bob prose format`, `bob prose adopt` | `-f json` | ArticlePlan (`notes[]`, findings, `summary.articles`). Format writes unless `-c`/`-d`/`--stdin`; adopt previews unless `-w` | `schema_version: 1` | [Prose JSON](../prose.md#json-articleplan-v1) |
 | `bob prose list` | `-f json` | ArticlePlan without each note's `edits` | `schema_version: 1` | [Prose JSON](../prose.md#json-articleplan-v1) |
 | `bob prose outline` | `-f json` | `title`, `summary`, `numbering`, `words`, `preamble`, `sections[]` | Unversioned (no `ok` or `schema_version`) | [Prose JSON](../prose.md#json-articleplan-v1) |
-| `bob prose extract`, `inline` | `-f json` | ProseConversion; preview unless `-w` | `schema_version: 1` | [ProseConversion](../prose.md#json-proseconversion-v1) |
+| `bob prose extract`, `inline` | `-f json` | ProseConversion with optional `summary`; preview unless `-w` | `schema_version: 1` | [ProseConversion](../prose.md#json-proseconversion-v1) |
 
 `bob articles` is an alias for `bob prose`, with the same outputs.
 
-`bob nightly` is human-only in this checkout: it exposes
-no `--format json` or `--json` flag.
+`bob nightly` is human-only here (no `--format json`).
 
 ## References, jobs, Keep, plugins, and status
 

@@ -45,9 +45,25 @@ pub(crate) fn completion_candidates(
     vault::completion_candidates(bob_dir)
 }
 
-pub(crate) fn adopt(text: &str, ctx: &ProseContext<'_>) -> ProsePlan {
+pub(crate) fn adopt(
+    text: &str,
+    ctx: &ProseContext<'_>,
+    summary: Option<&str>,
+) -> ProsePlan {
     let sha256 = sha256_hex(text);
     let input_document = scan::classify(text);
+    if let Some(raw) = summary
+        && (raw.contains('\n') || raw.contains('\r'))
+    {
+        return ProsePlan::skipped(
+            ctx.path,
+            sha256,
+            plan::Refusal {
+                code: "summary-multiline".to_string(),
+                message: "summary spans more than one line".to_string(),
+            },
+        );
+    }
     match marker::adopt_decision(text, ctx.path, &input_document.lines) {
         marker::AdoptDecision::Refuse(reason) => {
             ProsePlan::skipped(ctx.path, sha256, reason)
@@ -70,7 +86,14 @@ pub(crate) fn adopt(text: &str, ctx: &ProseContext<'_>) -> ProsePlan {
         },
         marker::AdoptDecision::Insert => {
             let insert = marker::with_prose_type(text);
-            let mut planned = format(&insert.text, ctx);
+            let (prepared, extra) = match summary
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                Some(value) => marker::with_summary(&insert.text, value),
+                None => (insert.text.clone(), 0),
+            };
+            let mut planned = format(&prepared, ctx);
             planned.sha256 = sha256;
             if matches!(
                 planned.status,
@@ -81,7 +104,7 @@ pub(crate) fn adopt(text: &str, ctx: &ProseContext<'_>) -> ProsePlan {
             let formatted = planned
                 .formatted
                 .clone()
-                .unwrap_or_else(|| insert.text.clone());
+                .unwrap_or_else(|| prepared.clone());
             let original_lines: Vec<&str> = input_document
                 .lines
                 .iter()
@@ -101,7 +124,7 @@ pub(crate) fn adopt(text: &str, ctx: &ProseContext<'_>) -> ProsePlan {
             };
             planned.formatted = Some(formatted);
             planned.notice = adopt_notice(&planned.notice);
-            remap_adopt_lines(&mut planned, insert.at, insert.count);
+            remap_adopt_lines(&mut planned, insert.at, insert.count + extra);
             planned
         }
     }

@@ -8,6 +8,7 @@ use crate::native::projects::{
     contains_task_tag, frontmatter_is_prose, frontmatter_type_names,
     is_prose_type_name, parse_frontmatter, trim_yaml_scalar, Frontmatter,
 };
+use crate::native::yaml_spans::yaml_string_scalar;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ProseOptions {
@@ -180,6 +181,75 @@ pub(crate) fn set_section_numbers(text: &str, enabled: bool) -> String {
         .unwrap_or("\n");
     lines.insert(insert_at, format!("{value}{ending}"));
     lines.concat()
+}
+
+/// Insert or replace `summary:` immediately after the `type:` line.
+/// Returns the rewritten text and how many new lines were inserted (0 when
+/// an existing key was replaced in place).
+pub(crate) fn with_summary(text: &str, summary: &str) -> (String, usize) {
+    let value = format!("summary: {}", yaml_string_scalar(summary));
+    let mut lines = text
+        .split_inclusive('\n')
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    let closing = lines
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, line)| physical_content(line).trim() == "---")
+        .map(|(index, _)| index);
+    let Some(closing) = closing else {
+        return (text.to_string(), 0);
+    };
+
+    if let Some((_index, line)) = lines
+        .iter_mut()
+        .enumerate()
+        .take(closing)
+        .skip(1)
+        .find(|(_, line)| {
+            let content = physical_content(line);
+            !content.starts_with([' ', '\t']) && content.starts_with("summary:")
+        })
+    {
+        let ending = physical_ending(line).to_string();
+        *line = format!("{value}{ending}");
+        return (lines.concat(), 0);
+    }
+
+    let Some(type_line) = lines
+        .iter()
+        .take(closing)
+        .position(|line| physical_content(line).starts_with("type:"))
+    else {
+        return (text.to_string(), 0);
+    };
+    let mut insert_at = type_line + 1;
+    if physical_content(&lines[type_line])
+        .strip_prefix("type:")
+        .is_some_and(|rest| rest.trim().is_empty())
+    {
+        while insert_at < closing {
+            let content = physical_content(&lines[insert_at]);
+            if content.trim().is_empty()
+                || content.starts_with(' ')
+                || content.starts_with('\t')
+            {
+                insert_at += 1;
+            } else {
+                break;
+            }
+        }
+    }
+    let ending = lines
+        .get(type_line)
+        .map(|line| physical_ending(line))
+        .filter(|ending| !ending.is_empty())
+        .or_else(|| lines.first().map(|line| physical_ending(line)))
+        .filter(|ending| !ending.is_empty())
+        .unwrap_or("\n");
+    lines.insert(insert_at, format!("{value}{ending}"));
+    (lines.concat(), 1)
 }
 
 fn physical_content(line: &str) -> &str {

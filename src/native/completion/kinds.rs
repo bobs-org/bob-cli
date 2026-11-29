@@ -144,6 +144,11 @@ const TABLE: &[Entry] = &[
         arg: "note",
         kind: Kind::VaultNote,
     },
+    Entry {
+        path: &["prose", "adopt"],
+        arg: "summary",
+        kind: Kind::FreeText,
+    },
     // `bob prose extract` / `inline`: a fingerprint from a preview and a
     // 1-based line number have no live provider.
     Entry {
@@ -160,6 +165,11 @@ const TABLE: &[Entry] = &[
         path: &["prose", "extract"],
         arg: "note",
         kind: Kind::VaultNote,
+    },
+    Entry {
+        path: &["prose", "extract"],
+        arg: "summary",
+        kind: Kind::FreeText,
     },
     Entry {
         path: &["prose", "format"],

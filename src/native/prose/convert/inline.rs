@@ -15,12 +15,12 @@ use super::super::{
     scan::{self, Region},
     section_model::{self, HostKind, ProseSection},
     sections::{heading_identity, heading_plain_identity, plan_headings},
-    vault, ProseContext,
+    summary, vault, ProseContext,
 };
 use super::extract::{
     self, ConversionChange, ConversionCommit, ConversionCounts,
     ConversionFocus, ConversionLink, ConversionRefusal, ConversionReport,
-    ConversionSection, ConversionSync, ConversionTarget,
+    ConversionSection, ConversionSummary, ConversionSync, ConversionTarget,
 };
 use crate::native::{
     env as bob_env, is_always_excluded_note_directory_name, ob,
@@ -43,6 +43,7 @@ const ABSORBED_FRONTMATTER: &[&str] = &[
     "extracted_from",
     "extracted_heading",
     "extracted_intro",
+    "summary",
 ];
 
 #[derive(Debug, Clone)]
@@ -64,6 +65,7 @@ pub(crate) struct InlinePlan {
     pub(crate) replaced_count: usize,
     pub(crate) findings: Vec<Finding>,
     pub(crate) focus_line: usize,
+    pub(crate) summary: Option<ConversionSummary>,
 }
 
 #[derive(Debug, Clone)]
@@ -582,6 +584,22 @@ pub(crate) fn plan_inline(
         ));
     }
     unknown_frontmatter(&child_before, &child_path)?;
+    let note_summary = summary::read_note_summary(&child_before);
+    if note_summary.is_multiline() {
+        return Err(InlineRefusal::new(
+            "summary-multiline",
+            "summary spans more than one line",
+            "Make `summary:` one line, then inline",
+            Some(&child_path),
+            note_summary.line,
+        ));
+    }
+    let conversion_summary =
+        note_summary.display().map(|text| ConversionSummary {
+            text: text.to_string(),
+            source: "note".to_string(),
+            line: note_summary.line,
+        });
 
     let candidates =
         section_stubs(&parent_path, &parent_before, &child_path, root)?;
@@ -663,11 +681,21 @@ pub(crate) fn plan_inline(
     let child_rewrite = map
         .rewrite_note(root, &child_path, &child_before, Direction::Inline, &[])
         .map_err(|error| relocation_refusal(error, &child_path, &section))?;
-    let (body, replaced_count) = demoted_body(
+    let (mut body, replaced_count) = demoted_body(
         &child_rewrite.contents,
         section.heading_level,
         &child_path,
     )?;
+    if let Some(summary) = &conversion_summary {
+        let ending = child_doc.default_ending.to_string();
+        let mut prepended =
+            vec![(summary::canonical_callout(&summary.text), ending.clone())];
+        if !body.is_empty() {
+            prepended.push((String::new(), ending));
+            prepended.extend(body);
+        }
+        body = prepended;
+    }
     let parent_after_stub = splice_parent(&parent_before, &section, &body);
     let parent_rewrite = map
         .rewrite_note(
@@ -816,6 +844,7 @@ pub(crate) fn plan_inline(
         replaced_count: replaced_count + parent_replaced,
         findings,
         focus_line,
+        summary: conversion_summary,
     })
 }
 
@@ -914,6 +943,7 @@ fn report_for_preview(plan: &InlinePlan, note_arg: &str) -> ConversionReport {
             path: display_relative(&plan.parent_path),
             stem: parent_stem.to_string(),
         }),
+        summary: plan.summary.clone(),
         changes,
         links: plan.links.clone(),
         counts: ConversionCounts {
@@ -951,6 +981,7 @@ fn report_for_refusal(
         note: note_arg.to_string(),
         section: refusal.section.clone(),
         target: refusal.target.clone(),
+        summary: None,
         changes: Vec::new(),
         links: Vec::new(),
         counts: ConversionCounts {
@@ -1358,6 +1389,108 @@ mod tests {
     }
 
     #[test]
+    fn inline_absorbs_summary_and_prepends_canonical_callout() {
+        let parent = parent_with_stub("- [[notes/draft|Topic]]");
+        let child = child_note("summary: \"The dek\"\n", "Restored prose.\n");
+        let root = write_vault(&parent, &child);
+        let plan = plan_inline(root.path(), "notes/draft")
+            .expect("inline with summary");
+        assert!(
+            plan.parent_after.contains("> [!summary] The dek"),
+            "{}",
+            plan.parent_after
+        );
+        let after_heading = plan
+            .parent_after
+            .split("## Topic")
+            .nth(1)
+            .expect("section body");
+        let summary_pos =
+            after_heading.find("> [!summary] The dek").expect("callout");
+        let body_pos = after_heading.find("Restored prose.").expect("body");
+        assert!(summary_pos < body_pos);
+        let summary = plan.summary.as_ref().expect("reported summary");
+        assert_eq!(summary.text, "The dek");
+        assert_eq!(summary.source, "note");
+        let report = report_for_preview(&plan, "draft");
+        assert_eq!(
+            report.summary.as_ref().map(|row| row.source.as_str()),
+            Some("note")
+        );
+    }
+
+    #[test]
+    fn inline_empty_body_leaves_just_the_callout() {
+        let parent = parent_with_stub("- [[notes/draft|Topic]]");
+        let child = child_note("summary: \"Only dek\"\n", "");
+        let root = write_vault(&parent, &child);
+        let plan =
+            plan_inline(root.path(), "notes/draft").expect("inline empty body");
+        assert!(plan.parent_after.contains("> [!summary] Only dek"));
+        let section = plan
+            .parent_after
+            .split("## Topic")
+            .nth(1)
+            .unwrap()
+            .split("## Other")
+            .next()
+            .unwrap();
+        assert!(!section.contains("Restored"));
+    }
+
+    #[test]
+    fn inline_blank_summary_omits_callout() {
+        let parent = parent_with_stub("- [[notes/draft|Topic]]");
+        let child = child_note("summary: \"\"\n", "Just body.\n");
+        let root = write_vault(&parent, &child);
+        let plan =
+            plan_inline(root.path(), "notes/draft").expect("blank summary");
+        assert!(!plan.parent_after.contains("[!summary]"));
+        assert!(plan.summary.is_none());
+        assert!(plan.parent_after.contains("Just body."));
+    }
+
+    #[test]
+    fn inline_multiline_summary_refuses() {
+        let parent = parent_with_stub("- [[notes/draft|Topic]]");
+        let child = child_note("summary: |\n  one\n  two\n", "Body.\n");
+        let root = write_vault(&parent, &child);
+        let refusal = plan_inline(root.path(), "notes/draft")
+            .expect_err("multiline summary");
+        assert_eq!(refusal.code, "summary-multiline");
+    }
+
+    #[test]
+    fn extract_after_inline_restores_note_summary() {
+        let parent = parent_with_stub("- [[notes/draft|Topic]]");
+        let child = child_note("summary: \"Round trip dek\"\n", "Body text.\n");
+        let root = write_vault(&parent, &child);
+        let inlined =
+            plan_inline(root.path(), "notes/draft").expect("inline plan");
+        fs::write(root.path().join("area.md"), &inlined.parent_after)
+            .expect("apply inline parent");
+        fs::remove_file(root.path().join("notes/draft.md"))
+            .expect("trash child");
+        let extracted = extract::plan_extract(
+            root.path(),
+            "area",
+            Some("Topic"),
+            None,
+            None,
+            None,
+        )
+        .expect("re-extract");
+        assert_eq!(
+            extracted.summary.as_ref().map(|row| row.text.as_str()),
+            Some("Round trip dek")
+        );
+        assert_eq!(
+            extracted.summary.as_ref().map(|row| row.source.as_str()),
+            Some("section")
+        );
+    }
+
+    #[test]
     fn inline_refuses_child_notes_and_reports_dropped_title() {
         let root = write_vault(
             &parent_with_stub("- [[notes/draft|Topic]]"),
@@ -1514,18 +1647,6 @@ mod tests {
         );
 
         let root = write_vault(
-            &valid_parent,
-            &valid_child.replace(
-                "section_numbers: false\n",
-                "section_numbers: false\nsummary: Keep me\n",
-            ),
-        );
-        assert_eq!(
-            plan_inline(root.path(), "notes/draft").unwrap_err().code,
-            "unknown-frontmatter"
-        );
-
-        let root = write_vault(
             &parent_with_stub("- [[somewhere_else]]"),
             &valid_child,
         );
@@ -1591,6 +1712,7 @@ mod tests {
             shape in 0u8..4,
             embed_stub in any::<bool>(),
             layout_dirty in any::<bool>(),
+            summary_kind in 0u8..3,
         ) {
             let root = tempfile::tempdir().expect("temporary vault");
             fs::create_dir_all(root.path().join("done")).expect("done folder");
@@ -1622,8 +1744,13 @@ mod tests {
                 "{detail_heading}\n\nDetail text [[#Detail]] [[#Outside]]. ^moved{shape_text}{dirty_text}"
             );
             let following = format!("{} Following", "#".repeat(following_level));
+            let summary_block = match summary_kind {
+                1 => "> [!summary] Topic dek\n\n",
+                2 => ">[!SUMMARY] Topic dek\n\n",
+                _ => "",
+            };
             let original = format!(
-                "---\n{type_line}---\n\n{prefix}{heading}\n\n{body}\n{following}\n\nKeep this text [[#Detail]].\n\n## Outside\n\nOutside prose.\n"
+                "---\n{type_line}---\n\n{prefix}{heading}\n\n{summary_block}{body}\n{following}\n\nKeep this text [[#Detail]].\n\n## Outside\n\nOutside prose.\n"
             );
             let original = if host_is_prose {
                 let formatted = format(
@@ -1656,6 +1783,7 @@ mod tests {
                 root.path(),
                 "areas/owner",
                 Some("Topic"),
+                None,
                 None,
                 None,
             )
@@ -1694,6 +1822,13 @@ mod tests {
                 // normalized prose after inlining.
                 prop_assert!(inlined.parent_after.contains("Trailing spaces."));
                 prop_assert!(!inlined.parent_after.contains("Trailing spaces.  "));
+            } else if summary_kind == 2 {
+                prop_assert!(
+                    inlined.parent_after.contains("> [!summary] Topic dek"),
+                    "{}",
+                    inlined.parent_after
+                );
+                prop_assert!(!inlined.parent_after.contains(">[!SUMMARY]"));
             } else {
                 prop_assert_eq!(inlined.parent_after, original);
             }

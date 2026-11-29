@@ -259,12 +259,12 @@ are all eligible. Bullet-only sections can start as bullets and graduate to pros
 | Rule | Behavior |
 | --- | --- |
 | X1 Name | The stem is `<owner>_<slug>`, where the slug is the de-numbered title, lowercased, with each run of characters outside `[a-z0-9]` replaced by `_`, trimmed, and capped at 60 characters. `-n, --name STEM` overrides it. The note goes in the owner's folder, so relative attachment links stay valid. A case-insensitive `.md` collision refuses `name-taken`. An empty or invalid stem refuses `bad-name`. |
-| X2 Frontmatter | Keys in this order: `parent: "[[owner]]"` (the `link_destination` form), `type: "[[prose]]"`, `created:` (`format_created_timestamp`), `title:` (H's title bytes exactly as written, de-numbered only when the host is a prose note), `extracted_from: "[[owner]]"`, `extracted_heading:` (the same bytes as `title`), and `section_numbers: false`. Strings use `yaml_string_scalar`. |
-| X3 Body | The body lines are kept verbatim. Every heading in them is promoted by L − 1, so H's children become `##`. Moved owned number tokens drop: in a prose host they are bob's (N6), and in other hosts they already refused. The new note then gets its prose format pass, with numbering off, in the same plan. The preview counts its layout edits (`counts.layout`); those and link rewrites are the only other byte changes. Line endings and BOM follow F8. |
+| X2 Frontmatter | Keys in this order: `parent: "[[owner]]"` (the `link_destination` form), `type: "[[prose]]"`, `created:` (`format_created_timestamp`), `title:` (H's title bytes exactly as written, de-numbered only when the host is a prose note), `summary:` when the extract has an effective summary (`yaml_string_scalar`, immediately after `title:`), `extracted_from: "[[owner]]"`, `extracted_heading:` (the same bytes as `title`), and `section_numbers: false`. Strings use `yaml_string_scalar`. The effective summary is a nonblank `-S/--summary`, else the section's one-line `[!summary]` callout, else none. |
+| X3 Body | The body lines are kept verbatim, except a lifted host-section summary: its callout line and the one seam blank after it leave the moved body, because that summary now lives in frontmatter. Summaries on moved sub-sections stay verbatim. Every heading in the body is promoted by L − 1, so H's children become `##`. Moved owned number tokens drop: in a prose host they are bob's (N6), and in other hosts they already refused. The new note then gets its prose format pass, with numbering off, in the same plan. The preview counts its layout edits (`counts.layout`); those and link rewrites are the only other byte changes. Line endings and BOM follow F8. |
 | X4 Stub | H's line stays byte for byte. Its body becomes one blank line, the stub bullet `- [[stem\|Title]]` (with no alias when the title contains `\|`, `[[`, or `]]`), then one blank seam line before whatever follows. When the host is a prose note, the host's format pass joins the plan so its numbers and in-note links stay current. |
 | X5 Links | Apply the link relocation below to the host, the new note, and every linking note in the vault. |
-| X6 Invariants | The word-token invariant holds across the plan. The host before equals the host after with the stub replaced by the new note's body. The comparison ignores heading markers, owned number tokens, and link spans, which are compared through the relocation map. Each linker's tokens are unchanged outside rewritten link spans. Formatting the new note again is a no-op. The written stub must classify as `stub-section`. |
-| X7 Focus | `focus` names the new note's first body line. |
+| X6 Invariants | The word-token invariant holds across the plan. The host before equals the host after with the stub replaced by the new note's body. The comparison ignores heading markers, owned number tokens, and link spans, which are compared through the relocation map, and it drops the host's section summary line (that text now lives in frontmatter). Each linker's tokens are unchanged outside rewritten link spans. Formatting the new note again is a no-op. The written stub must classify as `stub-section`. The verify hook also checks that the written note's `summary:` equals the effective summary. |
+| X7 Focus | `focus` names the new note's first body line after the lifted summary. |
 
 ### Inline (`bob prose inline`)
 
@@ -273,10 +273,10 @@ are all eligible. Bullet-only sections can start as bullets and graduate to pros
 | I1 Note | The note must be a prose note (`not-prose`) with no conflict markers (`conflict-markers`) and not in an excluded directory. |
 | I2 Parent | `parent` must resolve to exactly one host note (`no-parent` / `parent-not-host`). |
 | I3 Children | No note may name this note as its `parent` (`has-children`, listing up to five). |
-| I4 Frontmatter | These keys are absorbed: `parent`, `type`, `created`, `title`, `section_numbers`, `template`, `extracted_from`, `extracted_heading`. Any other key refuses `unknown-frontmatter` and lists the keys. If `title` no longer matches the stub heading's identity, the plan carries a `title-dropped` warning finding. |
+| I4 Frontmatter | These keys are absorbed: `parent`, `type`, `created`, `title`, `section_numbers`, `template`, `extracted_from`, `extracted_heading`, `extracted_intro`, `summary`. Any other key refuses `unknown-frontmatter` and lists the keys. If `title` no longer matches the stub heading's identity, the plan carries a `title-dropped` warning finding. A multi-line `summary:` refuses `summary-multiline` with the hint "Make `summary:` one line, then inline". |
 | I5 Stub | Exactly one section of the parent, at any level, must be a stub resolving to this note (`stub-missing` / `stub-ambiguous`). Provenance is not required: a note without provenance (root prose) inlines only into a stub someone wrote by hand. |
 | I6 Depth | The shift is L − 1, where L is the stub heading's level. Every heading level h in the note must satisfy 2 ≤ h and h + L − 1 ≤ 6. Otherwise inline refuses `depth-overflow` and names the line. |
-| I7 Body | When the note's numbering is on, strip owned number tokens (N6/N9) first. Then demote by L − 1 and splice the body into the stub. The heading line is unchanged, and each seam gets one blank line. When the parent is a prose note, its format pass joins the plan. |
+| I7 Body | When the note's numbering is on, strip owned number tokens (N6/N9) first. Then demote by L − 1. When the note's `summary:` is nonblank, the spliced body starts with the canonical callout `> [!summary] TEXT`, then one blank line, then the demoted body; an empty body leaves just the callout. A missing or blank summary inlines without a callout. The heading line is unchanged, and each seam gets one blank line. When the parent is a prose note, its format pass joins the plan. |
 | I8 Collisions | A block id in the note that the parent already uses outside the stub refuses `block-id-collision`. A footnote or reference label defined in both notes refuses `definition-collision`. |
 | I9 Links and trash | Apply the inverse relocation, and trash the note through `vault_rewrite`'s trash operation. `focus` names the parent's stub heading line. |
 
@@ -309,8 +309,10 @@ moved heading and one that stays refuses `ambiguous-link`, naming `path:line`.
 
 - **L1:** take an eligible section S in a layout-clean host, meaning the prose format
   pass would not change S's promoted body, with no owned-number ambiguity.
-  `inline(extract(S))` restores the host byte for byte, apart from bob-owned number
-  tokens (a prose host renumbers) and seam blank lines.
+  `inline(extract(S))` restores the host byte for byte, including a canonical section
+  summary, apart from bob-owned number tokens (a prose host renumbers) and seam blank
+  lines. A non-canonical spelling such as `>[!SUMMARY] x` comes back canonical.
+  `extract(inline(N))` restores N's `summary:`.
 - **L2:** after a round trip, every link in every other note resolves to the same
   heading or block as before. Fragment spelling may canonicalize, for example
   `[[owner#T#S]]` → `[[owner#S]]`.
@@ -328,7 +330,9 @@ no provenance of its own (I5).
 Preview and write share one planner (W1). A write plans again from disk after
 pre-sync. The fingerprint is the sha256 of the inputs only: each touched path with
 its before-image sha256 (or `absent`), plus the resolved selector (heading and end
-line), the stem, and the stub form; it never includes the `created:` timestamp (W2).
+line), the stem, and the stub form; it never includes the `created:` timestamp or the
+summary text (W2). The summary decides file content, not which files change, so a
+modal can write freshly typed `-S` text without a `plan-changed` bounce.
 Pass `-e FINGERPRINT` to refuse with `plan-changed` when the replanned fingerprint
 differs. Writes go through `vault_rewrite::run`, with trash, no-replace creates, and
 the intent journal; the verify hook re-reads every written file and re-checks X6 or
@@ -343,7 +347,9 @@ commit (W3). The whole conversion is all-or-nothing: it aborts on any drifted fi
 The Obsidian gesture is a thin client that decides only from bob's JSON:
 
 1. It runs `bob prose extract PATH -l <cursor line> -f json`.
-2. On a preview, it opens the extract modal.
+2. On a preview, it opens the extract modal. The modal asks for a one-line summary
+   (prefilled from `plan.summary` when `source` is `section`) and passes `-S` on
+   confirm.
 3. On a refusal whose `next` is set, it runs that command's preview and opens the
    inline modal. bob sets `next` in two cases: a `stub-section` refusal names the
    stub's note, and `no-section` in a prose note that has a parent names the note
@@ -379,7 +385,7 @@ A bare `bob prose` runs the read-only `list` command.
 | --- | --- |
 | `bob prose` or `bob prose list` | List prose-note sections, words, TODO stubs, findings, and state. |
 | `bob prose adopt NOTE` | Preview adding the marker and formatting. |
-| `bob prose adopt -w NOTE` | Write adoption and formatting. |
+| `bob prose adopt -S SUMMARY -w NOTE` | Write adoption with a required one-line summary. |
 | `bob prose format NOTE...` | Format named prose notes; writes by default. |
 | `bob prose format -a` | Format all discovered prose notes. Valid changed notes write even if another note is refused. |
 | `bob prose outline NOTE` | Show the section outline and word counts. |
@@ -398,21 +404,33 @@ exit 1 if formatting is needed); `-d, --dry-run` (show a unified diff, write not
 and format in one plan; conflicts with `--all` and `--check`); `-s, --stdin` (read one
 named note from stdin, print its plan, and write nothing). `--stdin` cannot be combined
 with `--all` or `--dry-run`, and can be combined with `--section-numbers`.
-`adopt` options are `-b`, `-f`, `-s`, and `-w, --write`; preview is the default. An
-already-adopted prose note is a successful no-op. Adoption preview includes a diff,
-`Numbers replaced`, findings, and a write hint.
+`adopt` options are `-b`, `-f`, `-s`, `-S, --summary SUMMARY`, and `-w, --write`;
+preview is the default. `-S` inserts `summary:` right after the inserted type line,
+or replaces an existing `summary:` key in place. `adopt -w` refuses with
+`summary-required` (status `skipped`, exit 2) when the result has no nonblank
+summary. Preview and `--stdin` never refuse for a missing summary: they carry the
+`summary-missing` finding. An already-adopted prose note is a successful no-op and
+never edits its summary. Adoption preview includes a diff, `Numbers replaced`,
+findings, and a write hint.
 
 `extract` options: `-b, --bob-dir PATH`; `-e, --expect FINGERPRINT` (refuse with
 `plan-changed` when the replanned fingerprint differs; write nothing);
 `-f, --format human|json`; `-l, --line N` (extract the section containing line N);
 `-n, --name STEM` (override the derived prose-note stem); `-o, --offline` (commit
 locally; skip vault sync before and after); `-s, --section IDENTITY` (heading identity
-or nested `Parent#Child` path); `-w, --write` (write through one verified commit;
-preview without it). Exactly one of `-s` and `-l` is required. `inline` options are
-`-b`, `-e`, `-f`, `-o`, and `-w` with the same meanings. Online writes need
-`-b/--bob-dir` and `BOB_DIR` to resolve to the same vault; a mismatch refuses before
-lock or sync. Both commands exit 0 on a preview or write, and 2 on a refusal, usage
-error, or write failure.
+or nested `Parent#Child` path); `-S, --summary SUMMARY` (one-line summary for the new
+note's `summary:`; replaces a section summary); `-w, --write` (write through one
+verified commit; preview without it). Exactly one of `-s` and `-l` is required.
+`extract -w` refuses with `summary-required` before lock or sync when there is no
+nonblank `-S` and no section summary. A `-S` value containing a newline refuses
+`summary-multiline`; a value over 140 characters adds a `summary-long` finding and
+does not refuse. When `-S` replaces a different section summary, the plan carries a
+`summary-replaced` info finding that quotes the old text. Preview with no summary
+still succeeds, with `summary: null` and the new note's `summary-missing` finding.
+`inline` options are `-b`, `-e`, `-f`, `-o`, and `-w` with the same meanings. Online
+writes need `-b/--bob-dir` and `BOB_DIR` to resolve to the same vault; a mismatch
+refuses before lock or sync. Both commands exit 0 on a preview or write, and 2 on a
+refusal, usage error, or write failure.
 
 Exit codes:
 
@@ -494,6 +512,7 @@ including when a note is refused:
   "note": "probe",
   "section": { "line": 12, "end_line": 14, "level": 2, "title": "Intro" },
   "target": { "path": "probe_intro.md", "stem": "probe_intro" },
+  "summary": { "text": "What this section argues", "source": "section", "line": 13 },
   "changes": [{ "path": "probe.md", "action": "update",
     "sha256": "c223a…", "diff": "--- a/probe.md\n…" }],
   "links": [],
@@ -515,11 +534,17 @@ including when a note is refused:
 `changes[]` carries per-file unified diffs with `action` `update`, `create`, or
 `trash`; inline's trash entry holds the note's before-image. `counts.links` counts
 repaired link spans, `counts.layout` counts the new note's format-pass edits, and
-`counts.replaced` counts replaced owned numbers. `focus` names where the client
+`counts.replaced` counts replaced owned numbers. `summary` is
+`{ "text": "…", "source": "section" | "option" | "note", "line": N | null }` or
+`null`. Extract reports `section` (with the host callout's 1-based line) or
+`option` (`line` is null); inline reports `note`. `focus` names where the client
 should land: the new note's first body line after extract, the parent's stub heading
 line after inline. `commit` carries the one commit's sha and subject on a write.
 `sync` reports the vault-sync pre/post state (`skipped` with `-o`). `findings` holds
-`title-dropped` and siblings; `warnings` is reserved for additive strings.
+`title-dropped`, `summary-replaced`, `summary-missing`, `summary-long`, and siblings;
+`warnings` is reserved for additive strings. The human extract preview prints one
+line after the notice: `summary  “…”  from the section` (or `from -S`), or yellow
+`summary  missing · pass -S "…" to write`.
 
 ArticlePlan is unchanged: it keeps `schema_version: 1`, the `summary.articles` key,
 and the `not-article` code. The two contracts version separately, and clients must

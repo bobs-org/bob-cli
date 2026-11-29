@@ -14,12 +14,13 @@ use std::{
 use serde::Serialize;
 
 use super::super::{
+    findings::Finding,
     format,
     plan::sha256_hex,
     relocate::{self, Direction, RelocationMap},
     scan, section_model,
     sections::strip_section_number,
-    vault, ProseContext,
+    summary, vault, ProseContext,
 };
 use crate::native::{
     capture_project_note::format_created_timestamp,
@@ -111,6 +112,13 @@ pub(crate) struct ConversionSync {
     pub(crate) post: String,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub(crate) struct ConversionSummary {
+    pub(crate) text: String,
+    pub(crate) source: String,
+    pub(crate) line: Option<usize>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct ConversionReport {
     pub(crate) schema_version: u32,
@@ -121,6 +129,7 @@ pub(crate) struct ConversionReport {
     pub(crate) note: String,
     pub(crate) section: Option<ConversionSection>,
     pub(crate) target: Option<ConversionTarget>,
+    pub(crate) summary: Option<ConversionSummary>,
     pub(crate) changes: Vec<ConversionChange>,
     pub(crate) links: Vec<ConversionLink>,
     pub(crate) counts: ConversionCounts,
@@ -152,6 +161,7 @@ pub(crate) struct ExtractPlan {
     pub(crate) replaced_count: usize,
     pub(crate) findings: Vec<super::super::findings::Finding>,
     pub(crate) focus_line: usize,
+    pub(crate) summary: Option<ConversionSummary>,
 }
 
 #[derive(Debug, Clone)]
@@ -361,6 +371,7 @@ fn stub_bullet(stem: &str, title: &str) -> String {
 fn promote_body(
     section: &section_model::ProseSection<'_>,
     host_is_prose: bool,
+    drop_summary: Option<&summary::SectionSummary>,
 ) -> Vec<String> {
     let physical = scan::split_physical_lines(section.text);
     let body: Vec<&str> = section
@@ -417,6 +428,25 @@ fn promote_body(
             filtered.push(line);
         }
     }
+    // Drop the host section summary after promotion so nested-heading
+    // offsets still match the original body.
+    if let Some(summary) = drop_summary {
+        let original_offset = summary
+            .line
+            .saturating_sub(1)
+            .saturating_sub(section.body_range.start);
+        let removed_before = underline_to_drop
+            .iter()
+            .filter(|index| **index < original_offset)
+            .count();
+        let offset = original_offset.saturating_sub(removed_before);
+        if offset < filtered.len() {
+            filtered.remove(offset);
+            if offset < filtered.len() && filtered[offset].trim().is_empty() {
+                filtered.remove(offset);
+            }
+        }
+    }
     filtered
 }
 
@@ -433,6 +463,60 @@ fn seam_blank_count(lines: &[String]) -> usize {
     first_content + lines.len().saturating_sub(last_content + 1)
 }
 
+fn option_summary_text(
+    option: Option<&str>,
+) -> Result<Option<&str>, ExtractRefusal> {
+    let Some(raw) = option else {
+        return Ok(None);
+    };
+    if raw.contains('\n') || raw.contains('\r') {
+        return Err(ExtractRefusal {
+            code: "summary-multiline".to_string(),
+            message: "summary spans more than one line".to_string(),
+            hint: "Keep `-S` to one line".to_string(),
+            path: None,
+            line: None,
+            next: None,
+            section: None,
+            target: None,
+        });
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(trimmed))
+    }
+}
+
+fn summary_required_refusal(plan: &ExtractPlan) -> ExtractRefusal {
+    ExtractRefusal {
+        code: "summary-required".to_string(),
+        message: "A prose note needs a one-line summary".to_string(),
+        hint: "Pass -S \"…\" or add > [!summary] … under the heading"
+            .to_string(),
+        path: Some(plan.host_path.clone()),
+        line: Some(plan.section_line),
+        next: None,
+        section: Some(ConversionSection {
+            line: plan.section_line,
+            end_line: plan.section_end,
+            level: plan.section_level,
+            title: plan.section_title.clone(),
+        }),
+        target: Some(ConversionTarget {
+            path: display_relative(&plan.new_path),
+            stem: plan.new_stem.clone(),
+        }),
+    }
+}
+
+pub(crate) fn plan_has_summary(plan: &ExtractPlan) -> bool {
+    plan.summary
+        .as_ref()
+        .is_some_and(|summary| !summary.text.trim().is_empty())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_extract(
     root: &Path,
@@ -440,7 +524,9 @@ pub(crate) fn plan_extract(
     section: Option<&str>,
     line: Option<usize>,
     stem_override: Option<&str>,
+    summary_option: Option<&str>,
 ) -> Result<ExtractPlan, ExtractRefusal> {
+    let option_text = option_summary_text(summary_option)?;
     let host_path = match vault::resolve_note(root, note_arg) {
         Ok(path) => path,
         Err(message) => {
@@ -667,6 +753,48 @@ pub(crate) fn plan_extract(
     front.push_str(&format!("type: {}\n", yaml_string_scalar("[[prose]]")));
     front.push_str(&format!("created: {created}\n"));
     front.push_str(&format!("title: {}\n", yaml_string_scalar(&title)));
+    let host_section_summary = prose_section.section_summary();
+    let (conversion_summary, replaced_finding) = match option_text {
+        Some(text) => {
+            let replaced = host_section_summary.as_ref().and_then(|old| {
+                (old.text != text).then(|| {
+                    Finding::info(
+                        "summary-replaced",
+                        old.line,
+                        format!(
+                            "replaced section summary {old_text:?}",
+                            old_text = old.text
+                        ),
+                        "Pass no -S to keep the section summary",
+                    )
+                })
+            });
+            (
+                Some(ConversionSummary {
+                    text: text.to_string(),
+                    source: "option".to_string(),
+                    line: None,
+                }),
+                replaced,
+            )
+        }
+        None => (
+            host_section_summary.as_ref().map(|section_summary| {
+                ConversionSummary {
+                    text: section_summary.text.clone(),
+                    source: "section".to_string(),
+                    line: Some(section_summary.line),
+                }
+            }),
+            None,
+        ),
+    };
+    if let Some(summary) = &conversion_summary {
+        front.push_str(&format!(
+            "summary: {}\n",
+            yaml_string_scalar(&summary.text)
+        ));
+    }
     front.push_str(&format!(
         "extracted_from: {}\n",
         yaml_string_scalar(&format!("[[{parent_link}]]"))
@@ -680,7 +808,11 @@ pub(crate) fn plan_extract(
     let host_classified = scan::classify(&host_before);
     let default_ending = host_classified.default_ending;
     let bom = host_classified.bom;
-    let promoted = promote_body(&prose_section, host_is_prose);
+    let promoted = promote_body(
+        &prose_section,
+        host_is_prose,
+        host_section_summary.as_ref(),
+    );
     // Join promoted body with the host default ending for the first pass.
     let mut new_initial = String::new();
     if bom {
@@ -924,6 +1056,9 @@ pub(crate) fn plan_extract(
     let replaced_count = new_plan.replaced.len() + host_replaced_extra;
     let mut findings = new_plan.findings.clone();
     findings.extend(host_findings_extra);
+    if let Some(finding) = replaced_finding {
+        findings.push(finding);
+    }
     findings.sort_by_key(|finding| finding.line);
     // Focus is the new note's first body line (first non-frontmatter line).
     let focus_line = {
@@ -983,6 +1118,7 @@ pub(crate) fn plan_extract(
         replaced_count,
         findings,
         focus_line,
+        summary: conversion_summary,
     })
 }
 
@@ -1085,6 +1221,7 @@ pub(crate) fn report_for_preview(
             path: new_rel.clone(),
             stem: plan.new_stem.clone(),
         }),
+        summary: plan.summary.clone(),
         changes,
         links: plan.links.clone(),
         counts: ConversionCounts {
@@ -1123,6 +1260,7 @@ fn report_for_refusal(
         note: host_arg.to_string(),
         section: refusal.section.clone(),
         target: refusal.target.clone(),
+        summary: None,
         changes: Vec::new(),
         links: Vec::new(),
         counts: ConversionCounts {
@@ -1194,12 +1332,39 @@ pub(crate) fn run_extract(matches: &clap::ArgMatches) -> i32 {
             .and_then(|value| value.parse::<usize>().ok())
     });
     let stem = matches.get_one::<String>("name").map(String::as_str);
+    let summary = matches.get_one::<String>("summary").map(String::as_str);
     let write = matches.get_flag("write");
     let expect = matches.get_one::<String>("expect").map(String::as_str);
     let offline = matches.get_flag("offline");
     let format = output_format_from_matches(matches);
     let json_mode = format == OutputFormat::Json;
     let child_env = ob::child_env();
+
+    // Preview plans once from disk, before lock or sync, so a missing
+    // summary can refuse without touching the vault.
+    let planned = plan_extract(&root, note, section, line, stem, summary);
+    let plan = match planned {
+        Ok(plan) => plan,
+        Err(refusal) => {
+            let fingerprint = refusal
+                .section
+                .as_ref()
+                .map(|_| empty_fingerprint())
+                .unwrap_or_else(empty_fingerprint);
+            // Use the refusal's own fingerprint when available: recompute
+            // a stable placeholder from the host path.
+            let _ = &fingerprint;
+            let report = report_for_refusal(&refusal, note, &fingerprint);
+            return print_refusal(&report, &refusal, format);
+        }
+    };
+
+    if write && !plan_has_summary(&plan) {
+        let refusal = summary_required_refusal(&plan);
+        let report = report_for_refusal(&refusal, note, &plan.fingerprint);
+        return print_refusal(&report, &refusal, format);
+    }
+
     let recovery_warning_before_plan = if write {
         match vault_rewrite::recover_before_planning(
             &root,
@@ -1229,24 +1394,6 @@ pub(crate) fn run_extract(matches: &clap::ArgMatches) -> i32 {
         }
     } else {
         None
-    };
-
-    // Preview plans once from disk.
-    let planned = plan_extract(&root, note, section, line, stem);
-    let plan = match planned {
-        Ok(plan) => plan,
-        Err(refusal) => {
-            let fingerprint = refusal
-                .section
-                .as_ref()
-                .map(|_| empty_fingerprint())
-                .unwrap_or_else(empty_fingerprint);
-            // Use the refusal's own fingerprint when available: recompute
-            // a stable placeholder from the host path.
-            let _ = &fingerprint;
-            let report = report_for_refusal(&refusal, note, &fingerprint);
-            return print_refusal(&report, &refusal, format);
-        }
     };
 
     if let Some(expected) = expect
@@ -1287,6 +1434,7 @@ pub(crate) fn run_extract(matches: &clap::ArgMatches) -> i32 {
     let host_arg = note.to_string();
     let section_owned = section.map(str::to_string);
     let stem_owned = stem.map(str::to_string);
+    let summary_owned = summary.map(str::to_string);
     let expect_owned = expect.map(str::to_string);
     let outcome = vault_rewrite::run(
         &root,
@@ -1302,6 +1450,7 @@ pub(crate) fn run_extract(matches: &clap::ArgMatches) -> i32 {
                 section_owned.as_deref(),
                 line,
                 stem_owned.as_deref(),
+                summary_owned.as_deref(),
             )
             .map_err(|refusal| {
                 vault_rewrite::TxnFailure::new(
@@ -1310,6 +1459,15 @@ pub(crate) fn run_extract(matches: &clap::ArgMatches) -> i32 {
                     Some(refusal.hint.clone()),
                 )
             })?;
+            if !plan_has_summary(&fresh) {
+                let refusal = summary_required_refusal(&fresh);
+                return Err(vault_rewrite::TxnFailure::new(
+                    Box::leak(refusal.code.clone().into_boxed_str()) as &str,
+                    refusal.message.clone(),
+                    Some(Box::leak(refusal.hint.clone().into_boxed_str())
+                        as &str),
+                ));
+            }
             if let Some(expected) = expect_owned.as_deref()
                 && expected != fresh.fingerprint
             {
@@ -1355,6 +1513,7 @@ pub(crate) fn run_extract(matches: &clap::ArgMatches) -> i32 {
             let verify_new = fresh.new_path.clone();
             let verify_new_after = fresh.new_contents.clone();
             let verify_new_stem = fresh.new_stem.clone();
+            let verify_summary = fresh.summary.clone();
             Ok(vault_rewrite::ReadyPlan {
                 files,
                 subject,
@@ -1367,6 +1526,7 @@ pub(crate) fn run_extract(matches: &clap::ArgMatches) -> i32 {
                         &verify_new,
                         &verify_new_after,
                         &verify_new_stem,
+                        verify_summary.as_ref(),
                     )
                 }),
                 on_committed: Box::new(|| {}),
@@ -1473,6 +1633,38 @@ pub(crate) fn print_preview(report: &ConversionReport, format: OutputFormat) {
             use crate::native::style::Styler;
             let styler = Styler::detect();
             println!("{}", styler.cyan(&report.notice));
+            match report.summary.as_ref() {
+                Some(summary) if summary.source == "option" => {
+                    println!(
+                        "  summary  “{}”  {}",
+                        summary.text,
+                        styler.dim("from -S")
+                    );
+                }
+                Some(summary) if summary.source == "section" => {
+                    println!(
+                        "  summary  “{}”  {}",
+                        summary.text,
+                        styler.dim("from the section")
+                    );
+                }
+                Some(summary) => {
+                    println!(
+                        "  summary  “{}”  {}",
+                        summary.text,
+                        styler.dim("from the note")
+                    );
+                }
+                None if report.command == "extract" => {
+                    println!(
+                        "  {}",
+                        styler.yellow(
+                            "summary  missing · pass -S \"…\" to write"
+                        )
+                    );
+                }
+                None => {}
+            }
             for change in &report.changes {
                 println!("--- a/{}", change.path);
                 println!("+++ b/{}", change.path);
@@ -1546,6 +1738,7 @@ fn verify_written(
     new_path: &Path,
     new_after: &str,
     new_stem: &str,
+    expected_summary: Option<&ConversionSummary>,
 ) -> Result<(), String> {
     let live_host =
         fs::read_to_string(root.join(host_path)).map_err(|error| {
@@ -1580,6 +1773,30 @@ fn verify_written(
     if second.formatted.as_deref() != Some(live_new.as_str()) {
         return Err("new note is not idempotent".to_string());
     }
+    let written_summary = summary::read_note_summary(&live_new);
+    match expected_summary {
+        Some(expected) => {
+            let Some(actual) = written_summary.display() else {
+                return Err(
+                    "written note is missing the planned summary".to_string()
+                );
+            };
+            if actual != expected.text {
+                return Err(format!(
+                    "written summary {actual:?} differs from planned {:?}",
+                    expected.text
+                ));
+            }
+        }
+        None => {
+            if written_summary.display().is_some() {
+                return Err(
+                    "written note gained a summary the plan did not include"
+                        .to_string(),
+                );
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1609,7 +1826,7 @@ mod tests {
             ),
         )
         .expect("host note");
-        plan_extract(root.path(), "owner", Some("Detail"), None, None)
+        plan_extract(root.path(), "owner", Some("Detail"), None, None, None)
             .expect("eligible extraction")
             .layout_count
     }
@@ -1629,6 +1846,193 @@ mod tests {
         assert!(
             extraction_layout_count("\nA paragraph with trailing spaces.  \n")
                 > 0
+        );
+    }
+
+    fn write_topic_host(body: &str) -> tempfile::TempDir {
+        let root = tempfile::tempdir().expect("vault");
+        fs::write(
+            root.path().join("owner.md"),
+            format!(
+                "---\ntype: \"[[area]]\"\n---\n\n## Topic\n{body}\n## Next\n\nKept.\n"
+            ),
+        )
+        .expect("host note");
+        root
+    }
+
+    fn frontmatter_keys(text: &str) -> Vec<&str> {
+        text.split("---")
+            .nth(1)
+            .expect("frontmatter")
+            .trim()
+            .lines()
+            .map(|line| line.split(':').next().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn extract_lifts_section_summary_after_title_and_drops_the_callout() {
+        let root = write_topic_host("\n> [!summary] The dek\n\nMoved prose.\n");
+        let plan =
+            plan_extract(root.path(), "owner", Some("Topic"), None, None, None)
+                .expect("extract with section summary");
+        let summary = plan.summary.as_ref().expect("reported summary");
+        assert_eq!(summary.text, "The dek");
+        assert_eq!(summary.source, "section");
+        assert!(summary.line.is_some());
+        assert_eq!(
+            frontmatter_keys(&plan.new_contents),
+            [
+                "parent",
+                "type",
+                "created",
+                "title",
+                "summary",
+                "extracted_from",
+                "extracted_heading",
+                "section_numbers"
+            ]
+        );
+        assert!(plan.new_contents.contains("summary:"));
+        assert!(plan.new_contents.contains("The dek"));
+        assert!(!plan.new_contents.contains("[!summary]"));
+        assert!(plan.new_contents.contains("Moved prose."));
+        let report = report_for_preview(&plan, "owner");
+        assert_eq!(
+            report.summary.as_ref().map(|row| row.source.as_str()),
+            Some("section")
+        );
+    }
+
+    #[test]
+    fn extract_nested_heading_after_summary_promotes_once() {
+        let root = write_topic_host(
+            "\n> [!summary] The dek\n\n### Detail\n\nMoved prose.\n",
+        );
+        let plan =
+            plan_extract(root.path(), "owner", Some("Topic"), None, None, None)
+                .expect("extract nested heading after summary");
+        let detail_headings = plan
+            .new_contents
+            .lines()
+            .filter(|line| {
+                let trimmed = line.trim_start();
+                trimmed.starts_with('#') && trimmed.contains("Detail")
+            })
+            .count();
+        assert_eq!(detail_headings, 1, "{}", plan.new_contents);
+        assert!(
+            plan.new_contents.contains("## Detail"),
+            "{}",
+            plan.new_contents
+        );
+        assert!(!plan.new_contents.contains("[!summary]"));
+        assert!(plan.new_contents.contains("Moved prose."));
+    }
+
+    #[test]
+    fn extract_option_replaces_section_summary() {
+        let root = write_topic_host("\n> [!summary] Old dek\n\nMoved prose.\n");
+        let plan = plan_extract(
+            root.path(),
+            "owner",
+            Some("Topic"),
+            None,
+            None,
+            Some("New dek"),
+        )
+        .expect("extract with -S");
+        let summary = plan.summary.as_ref().expect("option summary");
+        assert_eq!(summary.text, "New dek");
+        assert_eq!(summary.source, "option");
+        assert!(summary.line.is_none());
+        assert!(plan.findings.iter().any(|finding| {
+            finding.code == "summary-replaced"
+                && finding.message.contains("Old dek")
+        }));
+        assert!(plan.new_contents.contains("New dek"));
+        assert!(!plan.new_contents.contains("Old dek"));
+    }
+
+    #[test]
+    fn extract_preview_without_summary_keeps_missing_finding() {
+        let root = write_topic_host("\nMoved prose.\n");
+        let plan =
+            plan_extract(root.path(), "owner", Some("Topic"), None, None, None)
+                .expect("preview without summary");
+        assert!(plan.summary.is_none());
+        assert!(plan
+            .findings
+            .iter()
+            .any(|finding| finding.code == "summary-missing"));
+        let report = report_for_preview(&plan, "owner");
+        assert!(report.summary.is_none());
+    }
+
+    #[test]
+    fn extract_multiline_option_refuses() {
+        let root = write_topic_host("\nMoved prose.\n");
+        let refusal = plan_extract(
+            root.path(),
+            "owner",
+            Some("Topic"),
+            None,
+            None,
+            Some("one\ntwo"),
+        )
+        .expect_err("multiline -S");
+        assert_eq!(refusal.code, "summary-multiline");
+    }
+
+    #[test]
+    fn extract_long_option_adds_finding_without_refusing() {
+        let long = "x".repeat(141);
+        let root = write_topic_host("\nMoved prose.\n");
+        let plan = plan_extract(
+            root.path(),
+            "owner",
+            Some("Topic"),
+            None,
+            None,
+            Some(&long),
+        )
+        .expect("long summary still plans");
+        assert!(plan
+            .findings
+            .iter()
+            .any(|finding| finding.code == "summary-long"));
+        assert_eq!(
+            plan.summary.as_ref().map(|row| row.text.as_str()),
+            Some(long.as_str())
+        );
+    }
+
+    #[test]
+    fn extract_fingerprint_excludes_summary_text() {
+        let root = write_topic_host("\nMoved prose.\n");
+        let with_one = plan_extract(
+            root.path(),
+            "owner",
+            Some("Topic"),
+            None,
+            None,
+            Some("one dek"),
+        )
+        .expect("first summary");
+        let with_two = plan_extract(
+            root.path(),
+            "owner",
+            Some("Topic"),
+            None,
+            None,
+            Some("two dek"),
+        )
+        .expect("second summary");
+        assert_eq!(with_one.fingerprint, with_two.fingerprint);
+        assert_ne!(
+            with_one.summary.as_ref().map(|row| row.text.as_str()),
+            with_two.summary.as_ref().map(|row| row.text.as_str())
         );
     }
 }

@@ -92,11 +92,12 @@ fn adopt_command() -> ClapCommand {
              print a JSON plan for a buffer without writing.",
         )
         .after_help(
-            "Examples:\n  bob prose adopt blog\n  bob prose adopt -w blog\n  cat blog.md | bob prose adopt -s blog -f json",
+            "Examples:\n  bob prose adopt blog\n  bob prose adopt -S \"Why this piece exists\" -w blog\n  cat blog.md | bob prose adopt -s blog -f json",
         )
         .arg(bob_dir_arg())
         .arg(format_arg())
         .arg(stdin_arg().conflicts_with("write"))
+        .arg(summary_arg())
         .arg(write_arg())
         .arg(note_arg_with_help(
             false,
@@ -115,7 +116,7 @@ fn extract_command() -> ClapCommand {
              resolve to the same vault; a mismatch refuses before locks or sync.",
         )
         .after_help(
-            "Examples:\n  bob prose extract job_2026 -s \"Why I left Google?\"\n  bob prose extract job_2026 -l 31 -f json\n  bob prose extract job_2026 -s Intro -n custom_stem -w -o\n\nExit codes:\n  0 preview or write\n  2 refusal, usage error, or write failure",
+            "Examples:\n  bob prose extract job_2026 -s \"Why I left Google?\"\n  bob prose extract job_2026 -l 31 -f json\n  bob prose extract job_2026 -s Intro -S \"Why I left\" -n custom_stem -w -o\n\nExit codes:\n  0 preview or write\n  2 refusal, usage error, or write failure",
         )
         .group(
             ArgGroup::new("selector")
@@ -130,6 +131,7 @@ fn extract_command() -> ClapCommand {
         .arg(name_arg())
         .arg(offline_arg())
         .arg(section_arg())
+        .arg(summary_arg())
         .arg(extract_write_arg())
         .arg(note_arg_with_help(
             false,
@@ -318,6 +320,14 @@ fn section_arg() -> Arg {
         .help("Heading identity or nested Parent#Child path to extract")
 }
 
+fn summary_arg() -> Arg {
+    Arg::new("summary")
+        .short('S')
+        .long("summary")
+        .value_name("SUMMARY")
+        .help("One-line summary for the prose note's `summary:` (extract: replaces a section summary)")
+}
+
 fn extract_write_arg() -> Arg {
     Arg::new("write")
         .short('w')
@@ -370,6 +380,7 @@ fn run_adopt(matches: &ArgMatches) -> i32 {
     let note = matches
         .get_one::<String>("note")
         .expect("adopt requires NOTE");
+    let summary = matches.get_one::<String>("summary").map(String::as_str);
 
     if from_stdin && write {
         return usage_error(
@@ -402,11 +413,36 @@ fn run_adopt(matches: &ArgMatches) -> i32 {
         }
     };
 
-    let mut plans = vec![adopt(&source, &ProseContext::new(&path))];
+    let mut plans = vec![adopt(&source, &ProseContext::new(&path), summary)];
     let index = match inbound::attach(&bob_dir, &mut plans, from_stdin) {
         Ok(index) => index,
         Err(error) => return print_vault_error(error),
     };
+    if write
+        && !from_stdin
+        && plans.first().is_some_and(|plan| {
+            plan.status == ProseStatus::Changed
+                && plan
+                    .formatted
+                    .as_deref()
+                    .or(Some(source.as_str()))
+                    .is_some_and(|text| {
+                        super::summary::read_note_summary(text)
+                            .display()
+                            .is_none()
+                    })
+        })
+    {
+        let sha256 = plans[0].sha256.clone();
+        plans[0] = super::plan::ProsePlan::skipped(
+            &path,
+            sha256,
+            super::plan::Refusal {
+                code: "summary-required".to_string(),
+                message: "A prose note needs a one-line summary".to_string(),
+            },
+        );
+    }
     let plan_failed = plans.iter().any(|plan| {
         matches!(plan.status, ProseStatus::Skipped | ProseStatus::Error)
     });

@@ -512,7 +512,7 @@ fn refusals() {
 #[test]
 fn adopt_inserts_type_after_parent_and_formats() {
     let input = "---\nparent: \"[[sase_blog]]\"\ncreated: 2026-10-15\n---\n\n# Draft\n\n## First\n";
-    let plan = adopt(input, &ProseContext::new(Path::new("draft.md")));
+    let plan = adopt(input, &ProseContext::new(Path::new("draft.md")), None);
     let formatted = plan.formatted.expect("adopt formats");
     assert!(formatted.contains("parent: \"[[sase_blog]]\""));
     assert!(formatted.contains("type: \"[[prose]]\""));
@@ -535,7 +535,7 @@ fn adopt_inserts_type_after_parent_and_formats() {
 #[test]
 fn adopt_creates_frontmatter_when_missing_and_inserts_before_close() {
     let no_frontmatter =
-        adopt("# Title\n", &ProseContext::new(Path::new("note.md")));
+        adopt("# Title\n", &ProseContext::new(Path::new("note.md")), None);
     let formatted = no_frontmatter.formatted.expect("adopted");
     assert!(formatted.starts_with("---\ntype: \"[[prose]]\"\n---\n"));
     assert!(formatted.contains("# 1. Title"));
@@ -543,6 +543,7 @@ fn adopt_creates_frontmatter_when_missing_and_inserts_before_close() {
     let no_parent = adopt(
         "---\ncreated: 2026-10-15\n---\n\n# Title\n",
         &ProseContext::new(Path::new("note.md")),
+        None,
     );
     let formatted = no_parent.formatted.expect("adopted");
     let lines: Vec<&str> = formatted.lines().collect();
@@ -557,6 +558,7 @@ fn adopt_already_prose_is_noop_and_other_type_is_refused() {
     let already = adopt(
         "---\ntype: \"[[article]]\"\n---\n\n# Title\n",
         &ProseContext::new(Path::new("note.md")),
+        Some("ignored"),
     );
     assert_eq!(already.status, super::ProseStatus::Unchanged);
     assert_eq!(already.notice, "already a prose note");
@@ -565,6 +567,7 @@ fn adopt_already_prose_is_noop_and_other_type_is_refused() {
     let restaurant = adopt(
         "---\ntype: \"[[restaurant]]\"\n---\n\n# Title\n",
         &ProseContext::new(Path::new("note.md")),
+        None,
     );
     assert_eq!(restaurant.status, super::ProseStatus::Skipped);
     assert_eq!(
@@ -585,10 +588,71 @@ fn adopt_already_prose_is_noop_and_other_type_is_refused() {
     let tasks = adopt(
         "---\nparent: \"[[home]]\"\n---\n\n- [ ] #task move me\n",
         &ProseContext::new(Path::new("note.md")),
+        None,
     );
     assert_eq!(
         tasks.reason.as_ref().map(|reason| reason.code.as_str()),
         Some("holds-tasks")
+    );
+}
+
+#[test]
+fn adopt_inserts_summary_after_type() {
+    let plan = adopt(
+        "---\nparent: \"[[home]]\"\n---\n\n# Draft\n",
+        &ProseContext::new(Path::new("draft.md")),
+        Some("Why this draft exists"),
+    );
+    let formatted = plan.formatted.expect("adopted with summary");
+    let lines: Vec<&str> = formatted.lines().collect();
+    let type_line = lines
+        .iter()
+        .position(|line| line.contains("type: \"[[prose]]\""))
+        .expect("type line");
+    assert!(lines[type_line + 1].starts_with("summary:"));
+    assert!(formatted.contains("Why this draft exists"));
+    assert_eq!(plan.status, super::ProseStatus::Changed);
+}
+
+#[test]
+fn adopt_replaces_blank_and_nonblank_summary_in_place() {
+    let blank = adopt(
+        "---\nsummary: \"\"\n---\n\n# Draft\n",
+        &ProseContext::new(Path::new("draft.md")),
+        Some("Filled in"),
+    );
+    let formatted = blank.formatted.expect("replaced blank");
+    assert!(formatted.contains("summary:"));
+    assert!(formatted.contains("Filled in"));
+    assert_eq!(
+        formatted
+            .lines()
+            .filter(|line| line.starts_with("summary:"))
+            .count(),
+        1
+    );
+
+    let existing = adopt(
+        "---\nsummary: \"Old dek\"\n---\n\n# Draft\n",
+        &ProseContext::new(Path::new("draft.md")),
+        Some("New dek"),
+    );
+    let formatted = existing.formatted.expect("replaced existing");
+    assert!(formatted.contains("New dek"));
+    assert!(!formatted.contains("Old dek"));
+}
+
+#[test]
+fn adopt_multiline_summary_is_refused() {
+    let plan = adopt(
+        "# Draft\n",
+        &ProseContext::new(Path::new("draft.md")),
+        Some("one\ntwo"),
+    );
+    assert_eq!(plan.status, super::ProseStatus::Skipped);
+    assert_eq!(
+        plan.reason.as_ref().map(|reason| reason.code.as_str()),
+        Some("summary-multiline")
     );
 }
 

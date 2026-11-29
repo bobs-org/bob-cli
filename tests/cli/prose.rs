@@ -608,12 +608,14 @@ fn adopt_write_inserts_type_and_adopting_twice_is_a_noop() {
     );
 
     let output = article_command(&fixture)
-        .args(["adopt", "-w", "draft"])
+        .args(["adopt", "-S", "Draft of the reasons", "-w", "draft"])
         .output()
         .expect("write adopt");
     assert_success(&output);
     let written = fs::read_to_string(fixture.vault.join("draft.md")).unwrap();
     assert!(written.contains("type: \"[[prose]]\""));
+    assert!(written.contains("summary:"));
+    assert!(written.contains("Draft of the reasons"));
     assert!(written.contains("# 1. Draft"));
     assert!(stdout(&output).contains("draft"), "{}", stdout(&output));
 
@@ -879,6 +881,7 @@ fn extract_preview_json_human_write_and_fingerprint_follow_contract() {
     assert!(value["commit"].is_null());
     assert!(value["sync"]["pre"].as_str().is_some());
     assert_eq!(value["counts"]["links"], 1);
+    assert!(value["summary"].is_null());
     assert!(!fixture.vault.join("owner_topic.md").exists());
     assert_eq!(
         fs::read_to_string(fixture.vault.join("owner.md")).unwrap(),
@@ -899,6 +902,8 @@ fn extract_preview_json_human_write_and_fingerprint_follow_contract() {
             "owner",
             "-s",
             "Topic",
+            "-S",
+            "Moved section dek",
             "-w",
             "-o",
             "-e",
@@ -925,6 +930,8 @@ fn extract_preview_json_human_write_and_fingerprint_follow_contract() {
             "owner",
             "-s",
             "Topic",
+            "-S",
+            "Moved section dek",
             "-w",
             "-o",
             "-e",
@@ -962,6 +969,8 @@ fn extract_preview_json_human_write_and_fingerprint_follow_contract() {
             "owner",
             "-s",
             "Topic",
+            "-S",
+            "Moved section dek",
             "-w",
             "-o",
             "-e",
@@ -985,7 +994,18 @@ fn extract_preview_json_human_write_and_fingerprint_follow_contract() {
         .expect("remove racing target");
 
     let written = prose_command(&fixture)
-        .args(["extract", "owner", "-s", "Topic", "-w", "-o", "-f", "json"])
+        .args([
+            "extract",
+            "owner",
+            "-s",
+            "Topic",
+            "-S",
+            "Moved section dek",
+            "-w",
+            "-o",
+            "-f",
+            "json",
+        ])
         .output()
         .expect("write prose extract");
     assert_success(&written);
@@ -995,6 +1015,9 @@ fn extract_preview_json_human_write_and_fingerprint_follow_contract() {
         report["commit"]["subject"],
         "bob prose extract: owner § Topic → owner_topic"
     );
+    assert_eq!(report["summary"]["text"], "Moved section dek");
+    assert_eq!(report["summary"]["source"], "option");
+    assert!(report["summary"]["line"].is_null());
     let new_note =
         fs::read_to_string(fixture.vault.join("owner_topic.md")).unwrap();
     let frontmatter = new_note.split("---").nth(1).expect("frontmatter");
@@ -1010,6 +1033,7 @@ fn extract_preview_json_human_write_and_fingerprint_follow_contract() {
             "type",
             "created",
             "title",
+            "summary",
             "extracted_from",
             "extracted_heading",
             "section_numbers"
@@ -1122,6 +1146,137 @@ fn adopt_refuses_other_types_and_tasks() {
 }
 
 #[test]
+fn extract_write_without_summary_refuses_before_writing() {
+    let fixture = fixture();
+    let host = "---\ntype: \"[[area]]\"\n---\n\n## Topic\n\nMoved text.\n";
+    write_file(&fixture.vault.join("owner.md"), host);
+    git_in(&fixture.vault, ["init", "-q"]);
+    git_in(&fixture.vault, ["config", "user.email", "t@t"]);
+    git_in(&fixture.vault, ["config", "user.name", "t"]);
+    git_in(&fixture.vault, ["add", "-A"]);
+    git_in(&fixture.vault, ["commit", "-qm", "seed"]);
+    let head = stdout(&git_in(&fixture.vault, ["rev-parse", "HEAD"]));
+
+    let output = prose_command(&fixture)
+        .args(["extract", "owner", "-s", "Topic", "-w", "-o", "-f", "json"])
+        .output()
+        .expect("extract -w without summary");
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    let value = json(&output);
+    assert_eq!(value["status"], "refused");
+    assert_eq!(value["refusal"]["code"], "summary-required");
+    assert!(!fixture.vault.join("owner_topic.md").exists());
+    assert_eq!(
+        fs::read_to_string(fixture.vault.join("owner.md")).unwrap(),
+        host
+    );
+    assert_eq!(stdout(&git_in(&fixture.vault, ["rev-parse", "HEAD"])), head);
+}
+
+#[test]
+fn extract_preview_lifts_section_summary_and_human_names_the_source() {
+    let fixture = fixture();
+    write_file(
+        &fixture.vault.join("owner.md"),
+        "---\ntype: \"[[area]]\"\n---\n\n## Topic\n\n> [!summary] Section dek\n\nMoved text.\n",
+    );
+    let output = extract_json(&fixture, "Topic", &[]);
+    assert_success(&output);
+    let value = json(&output);
+    assert_eq!(value["summary"]["text"], "Section dek");
+    assert_eq!(value["summary"]["source"], "section");
+    assert!(value["summary"]["line"].as_u64().is_some());
+
+    let human = prose_command(&fixture)
+        .args(["extract", "owner", "-s", "Topic"])
+        .output()
+        .expect("human extract with section summary");
+    assert_success(&human);
+    let text = stdout(&human);
+    assert!(text.contains("Section dek"), "{text}");
+    assert!(text.contains("from the section"), "{text}");
+}
+
+#[test]
+fn adopt_write_without_summary_is_skipped() {
+    let fixture = fixture();
+    write_file(
+        &fixture.vault.join("draft.md"),
+        "---\nparent: \"[[home]]\"\n---\n\n# Draft\n",
+    );
+    let output = article_command(&fixture)
+        .args(["adopt", "-w", "draft", "-f", "json"])
+        .output()
+        .expect("adopt -w without summary");
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    let value = json(&output);
+    assert_eq!(value["notes"][0]["status"], "skipped");
+    assert_eq!(value["notes"][0]["reason"]["code"], "summary-required");
+    let written = fs::read_to_string(fixture.vault.join("draft.md")).unwrap();
+    assert!(!written.contains("type: \"[[prose]]\""));
+}
+
+#[test]
+fn adopt_preview_and_stdin_carry_summary_missing_without_refusing() {
+    let fixture = fixture();
+    let source = "---\nparent: \"[[home]]\"\n---\n\n# Draft\n";
+    write_file(&fixture.vault.join("draft.md"), source);
+    let preview = article_command(&fixture)
+        .args(["adopt", "draft", "-f", "json"])
+        .output()
+        .expect("preview adopt without summary");
+    assert_success(&preview);
+    let value = json(&preview);
+    assert_eq!(value["notes"][0]["status"], "changed");
+    let findings = value["notes"][0]["findings"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding["code"] == "summary-missing"),
+        "{value}"
+    );
+
+    let stdin = run_with_stdin(
+        article_command(&fixture).args(["adopt", "-s", "draft", "-f", "json"]),
+        source,
+    );
+    assert_success(&stdin);
+    assert_eq!(json(&stdin)["notes"][0]["status"], "changed");
+    assert_eq!(
+        fs::read_to_string(fixture.vault.join("draft.md")).unwrap(),
+        source
+    );
+}
+
+#[test]
+fn extract_help_lists_options_alphabetically() {
+    let output = prose_command(&fixture())
+        .args(["extract", "--help"])
+        .output()
+        .expect("extract help");
+    assert_success(&output);
+    let help = stdout(&output);
+    assert!(help.contains("-S, --summary"), "{help}");
+    assert_text_order(
+        &help,
+        &[
+            "-b, --bob-dir",
+            "-e, --expect",
+            "-f, --format",
+            "-l, --line",
+            "-n, --name",
+            "-o, --offline",
+            "-s, --section",
+            "-S, --summary",
+            "-w, --write",
+        ],
+    );
+}
+
+#[test]
 fn adopt_help_lists_options_alphabetically() {
     let output = article_command(&fixture())
         .args(["adopt", "--help"])
@@ -1139,6 +1294,7 @@ fn adopt_help_lists_options_alphabetically() {
             "-b, --bob-dir",
             "-f, --format",
             "-s, --stdin",
+            "-S, --summary",
             "-w, --write",
         ],
     );

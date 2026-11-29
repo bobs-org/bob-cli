@@ -1381,6 +1381,7 @@ The duplicate heading makes `Idea` ambiguous in the owner.\n";
             Some("Topic"),
             None,
             None,
+            None,
         )
         .expect("extract plan");
         assert!(
