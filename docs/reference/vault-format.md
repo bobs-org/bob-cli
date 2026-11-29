@@ -442,9 +442,10 @@ Contract: [Notebooks](../notebooks.md).
 
 Frontmatter `type: "[[prose]]"` marks authored prose; legacy `[[article]]`
 remains accepted. Optional `title:` supplies the Prose Card's display title
-before aliases or the file stem; optional one-line `summary:` supplies its dek.
-The formatter leaves both properties untouched. See [Prose notes](../prose.md)
-and the [Prose Card](https://bobs-org.github.io/reference/plugins/prose-card/).
+before aliases or the file stem; a required one-line `summary:` (at most 140
+characters) supplies its dek. The formatter leaves both properties untouched.
+See [Prose notes](../prose.md) and the
+[Prose Card](https://bobs-org.github.io/reference/plugins/prose-card/).
 
 Extracted prose notes record `extracted_from: "[[owner]]"` and
 `extracted_heading:`; `inline` absorbs both. A note without provenance inlines only

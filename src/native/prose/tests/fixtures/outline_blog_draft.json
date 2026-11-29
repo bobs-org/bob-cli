@@ -1,5 +1,6 @@
 {
   "title": "sase_blog_contents",
+  "summary": null,
   "numbering": true,
   "words": 97,
   "preamble": {
@@ -18,7 +19,8 @@
       "end_line": 17,
       "output_line": 16,
       "words": 0,
-      "stub": true
+      "stub": true,
+      "summary": null
     },
     {
       "number": "1.1",
@@ -31,7 +33,8 @@
       "end_line": 20,
       "output_line": 18,
       "words": 1,
-      "stub": true
+      "stub": true,
+      "summary": null
     },
     {
       "number": "1.2",
@@ -44,7 +47,8 @@
       "end_line": 23,
       "output_line": 22,
       "words": 1,
-      "stub": true
+      "stub": true,
+      "summary": null
     },
     {
       "number": "1.3",
@@ -57,7 +61,8 @@
       "end_line": 25,
       "output_line": 26,
       "words": 1,
-      "stub": true
+      "stub": true,
+      "summary": null
     },
     {
       "number": "1.3.1",
@@ -70,7 +75,8 @@
       "end_line": 27,
       "output_line": 30,
       "words": 1,
-      "stub": true
+      "stub": true,
+      "summary": null
     },
     {
       "number": "1.3.2",
@@ -83,7 +89,8 @@
       "end_line": 30,
       "output_line": 34,
       "words": 1,
-      "stub": true
+      "stub": true,
+      "summary": null
     },
     {
       "number": "1.4",
@@ -96,7 +103,8 @@
       "end_line": 33,
       "output_line": 38,
       "words": 1,
-      "stub": true
+      "stub": true,
+      "summary": null
     },
     {
       "number": "1.5",
@@ -109,7 +117,8 @@
       "end_line": 36,
       "output_line": 42,
       "words": 1,
-      "stub": true
+      "stub": true,
+      "summary": null
     },
     {
       "number": "1.6",
@@ -122,7 +131,8 @@
       "end_line": 39,
       "output_line": 46,
       "words": 1,
-      "stub": true
+      "stub": true,
+      "summary": null
     },
     {
       "number": "1.7",
@@ -135,7 +145,8 @@
       "end_line": 41,
       "output_line": 50,
       "words": 1,
-      "stub": true
+      "stub": true,
+      "summary": null
     }
   ]
 }

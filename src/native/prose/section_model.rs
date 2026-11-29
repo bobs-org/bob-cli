@@ -17,6 +17,7 @@ use super::{
         heading_identity, heading_plain_identity, normalize_identity,
         strip_section_number,
     },
+    summary::{self, SectionSummary},
 };
 use crate::native::{
     albums::index::records_spec,
@@ -85,6 +86,14 @@ pub(crate) struct ProseSection<'a> {
     pub(crate) trailing_seam: Range<usize>,
     pub(crate) moved_headings: Vec<MovedHeading>,
     pub(crate) moved_block_ids: Vec<MovedBlockId>,
+}
+
+impl ProseSection<'_> {
+    /// The host section's one-line `[!summary]` callout, when present.
+    pub(crate) fn section_summary(&self) -> Option<SectionSummary> {
+        let document = scan::classify(self.text);
+        summary::section_summary(&document.lines, self.body_range.clone())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

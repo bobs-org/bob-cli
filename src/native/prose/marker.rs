@@ -14,6 +14,7 @@ pub(crate) struct ProseOptions {
     pub(crate) title: Option<String>,
     pub(crate) numbering: bool,
     pub(crate) bad_option_line: Option<usize>,
+    pub(crate) summary: super::summary::NoteSummary,
 }
 
 pub(crate) fn skip_reason(
@@ -304,11 +305,13 @@ fn mixed_type_refusal(types: &[String]) -> Refusal {
 
 pub(crate) fn parse_options(text: &str) -> ProseOptions {
     let text = strip_bom(text);
+    let summary = super::summary::read_note_summary(text);
     let Some(frontmatter) = parse_frontmatter(text) else {
         return ProseOptions {
             title: None,
             numbering: true,
             bad_option_line: None,
+            summary,
         };
     };
     let title =
@@ -322,6 +325,7 @@ pub(crate) fn parse_options(text: &str) -> ProseOptions {
         title,
         numbering,
         bad_option_line,
+        summary,
     }
 }
 

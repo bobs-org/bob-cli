@@ -555,7 +555,7 @@ pub(crate) fn link_destination(index: &NoteIndex, path: &Path) -> String {
 }
 
 /// A frontmatter `summary:` value as the YAML string it denotes.
-fn decode_summary(raw: &str) -> String {
+pub(crate) fn decode_summary(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.starts_with(['"', '\''])
         && let Ok(serde_yaml::Value::String(text)) =

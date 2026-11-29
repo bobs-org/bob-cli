@@ -6,10 +6,12 @@ use serde::Serialize;
 
 use super::scan::{classify, ClassifiedLine, Document, Region};
 use super::sections::PlannedHeading;
+use super::summary::{self, SectionSummary};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct ProseOutline {
     pub(crate) title: String,
+    pub(crate) summary: Option<String>,
     pub(crate) numbering: bool,
     pub(crate) words: usize,
     pub(crate) preamble: ProsePreamble,
@@ -35,6 +37,7 @@ pub(crate) struct OutlineSection {
     pub(crate) output_line: usize,
     pub(crate) words: usize,
     pub(crate) stub: bool,
+    pub(crate) summary: Option<SectionSummary>,
 }
 
 pub(crate) fn build(
@@ -44,6 +47,7 @@ pub(crate) fn build(
     title: Option<&str>,
     numbering: bool,
     path: &Path,
+    summary: Option<&str>,
 ) -> ProseOutline {
     let display_title = title
         .filter(|title| !title.trim().is_empty())
@@ -97,6 +101,9 @@ pub(crate) fn build(
                 .get(index + 1)
                 .map_or(input.lines.len(), |next| next.line);
             let body_start = heading.line.saturating_add(1).min(end);
+            let summary_start = section_body_start(heading, end);
+            let section_summary =
+                summary::section_summary(&input.lines, summary_start..end);
             let output_line = output_heading_lines
                 .get(index)
                 .copied()
@@ -112,13 +119,23 @@ pub(crate) fn build(
                 end_line: end,
                 output_line,
                 words: count_range(&input.lines, body_start, end),
-                stub: is_stub(&input.lines, body_start, end),
+                stub: is_stub(
+                    &input.lines,
+                    summary_start,
+                    end,
+                    section_summary.as_ref(),
+                ),
+                summary: section_summary,
             }
         })
         .collect();
 
     ProseOutline {
         title: display_title,
+        summary: summary
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(ToOwned::to_owned),
         numbering,
         words,
         preamble,
@@ -133,10 +150,23 @@ pub(crate) fn empty_outline(path: &Path, numbering: bool) -> ProseOutline {
             .and_then(|stem| stem.to_str())
             .unwrap_or_default()
             .to_owned(),
+        summary: None,
         numbering,
         words: 0,
         preamble: ProsePreamble { line: 1, words: 0 },
         sections: Vec::new(),
+    }
+}
+
+fn section_body_start(heading: &PlannedHeading, end: usize) -> usize {
+    let after_title = heading.line.saturating_add(1);
+    if heading.setext {
+        heading
+            .underline
+            .map_or(after_title, |underline| underline.saturating_add(1))
+            .min(end)
+    } else {
+        after_title.min(end)
     }
 }
 
@@ -187,13 +217,22 @@ fn is_non_prose(region: Region) -> bool {
     )
 }
 
-fn is_stub(lines: &[ClassifiedLine<'_>], start: usize, end: usize) -> bool {
+fn is_stub(
+    lines: &[ClassifiedLine<'_>],
+    start: usize,
+    end: usize,
+    summary: Option<&SectionSummary>,
+) -> bool {
+    let summary_line = summary.map(|summary| summary.line);
     for line in lines
         .iter()
         .take(end)
         .skip(start)
         .filter(|line| !is_non_prose(line.region))
     {
+        if summary_line == Some(line.index + 1) {
+            continue;
+        }
         let text = super::marker::mask_inline_spans(line.content);
         let text = text.trim();
         if text.is_empty() {

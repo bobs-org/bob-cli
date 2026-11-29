@@ -9,7 +9,7 @@ use similar::{ChangeTag, TextDiff};
 use super::findings::Severity;
 use super::inbound;
 use super::plan::{ProsePlan, ProseStatus};
-use crate::native::style::{pad_right, Styler};
+use crate::native::style::{pad_right, truncate, Styler};
 use crate::native::vault_links::NoteIndex;
 
 pub(crate) fn format_json(plans: Vec<ProsePlan>) {
@@ -171,9 +171,17 @@ pub(crate) fn list_human(
     root: &std::path::Path,
     styler: &Styler,
 ) {
+    print!("{}", list_human_text(plans, root, styler));
+}
+
+pub(super) fn list_human_text(
+    plans: &[ProsePlan],
+    root: &std::path::Path,
+    styler: &Styler,
+) -> String {
     let total = plans.len();
-    println!(
-        "{} {} {}",
+    let mut out = format!(
+        "{} {} {}\n",
         styler.cyan("Prose notes"),
         styler.separator(),
         format!("{total} · {}", display_root(root))
@@ -210,16 +218,16 @@ pub(crate) fn list_human(
         .max()
         .unwrap_or(5)
         .max(5);
-    println!(
-        "{}  {}  {}  {}  {}  STATE",
+    out.push_str(&format!(
+        "{}  {}  {}  {}  {}  STATE\n",
         pad_right("PROSE NOTE", prose_width),
         pad_right("SECTIONS", 8),
         pad_right("WORDS", 5),
         pad_right("TODO", 4),
         pad_right("FINDINGS", 8)
-    );
-    for row in &rows {
-        println!(
+    ));
+    for (plan, row) in plans.iter().zip(&rows) {
+        let row_line = format!(
             "{}  {}  {}  {}  {}  {}",
             pad_right(&row.0, prose_width),
             pad_right(&row.1, 8),
@@ -228,32 +236,64 @@ pub(crate) fn list_human(
             pad_right(&row.4, 8),
             pad_right(&row.5, state_width)
         );
+        let table_width = row_line.chars().count();
+        out.push_str(&row_line);
+        out.push('\n');
+        match plan.outline.summary.as_deref() {
+            Some(text) => {
+                let width = table_width.saturating_sub(2);
+                out.push_str("  ");
+                out.push_str(&styler.dim(&truncate(text, width)));
+                out.push('\n');
+            }
+            None => {
+                out.push_str("  ");
+                out.push_str(&styler.yellow("no summary"));
+                out.push('\n');
+            }
+        }
     }
     let needs_format = plans
         .iter()
         .filter(|plan| matches!(plan.status, ProseStatus::Changed))
         .count();
-    println!(
-        "{}",
-        styler.dim(&format!(
-            "{} · {needs_format} {} formatting",
-            plural_count(total, "prose note", "prose notes"),
-            if needs_format == 1 { "needs" } else { "need" }
-        ))
+    let missing = plans
+        .iter()
+        .filter(|plan| plan.outline.summary.is_none())
+        .count();
+    let mut footer = format!(
+        "{} · {needs_format} {} formatting",
+        plural_count(total, "prose note", "prose notes"),
+        if needs_format == 1 { "needs" } else { "need" }
     );
+    if missing > 0 {
+        footer.push_str(&format!(" · {missing} missing a summary"));
+    }
+    out.push_str(&styler.dim(&footer));
+    out.push('\n');
+    out
 }
 
 pub(crate) fn outline_human(plan: &ProsePlan, styler: &Styler) {
+    print!("{}", outline_human_text(plan, styler));
+}
+
+pub(super) fn outline_human_text(plan: &ProsePlan, styler: &Styler) -> String {
     let sections = &plan.outline.sections;
     let stubs = sections.iter().filter(|section| section.stub).count();
-    println!(
-        "{} {} {} words · {} sections · {} TODO",
+    let mut out = format!(
+        "{} {} {} words · {} sections · {} TODO\n",
         styler.cyan(&plan.outline.title),
         styler.dim("· prose note ·"),
         plan.outline.words,
         sections.len(),
         stubs
     );
+    if let Some(summary) = &plan.outline.summary {
+        out.push_str("  ");
+        out.push_str(&styler.dim(summary));
+        out.push('\n');
+    }
 
     let number_width = sections
         .iter()
@@ -267,11 +307,11 @@ pub(crate) fn outline_human(plan: &ProsePlan, styler: &Styler) {
         .max()
         .unwrap_or(1)
         .max(3);
-    println!(
-        "  {}  Preamble  {} w",
+    out.push_str(&format!(
+        "  {}  Preamble  {} w\n",
         styler.dim("¶"),
         pad_left(&plan.outline.preamble.words.to_string(), word_width)
-    );
+    ));
 
     for section in sections {
         let indentation = "  ".repeat(section.depth.saturating_sub(1));
@@ -290,11 +330,22 @@ pub(crate) fn outline_human(plan: &ProsePlan, styler: &Styler) {
         } else {
             format!("{} w", pad_left(&section.words.to_string(), word_width))
         };
-        println!("  {indentation}{}  {title}  {words}", styler.dim(&number));
+        out.push_str(&format!(
+            "  {indentation}{}  {title}  {words}\n",
+            styler.dim(&number)
+        ));
+        if let Some(summary) = &section.summary {
+            let title_column = 2 + indentation.len() + number_width + 2;
+            out.push_str(&" ".repeat(title_column));
+            out.push_str(&styler.dim(&summary.text));
+            out.push('\n');
+        }
     }
     if sections.iter().any(|section| section.stale) {
-        println!("{}", styler.dim("• section numbers need formatting"));
+        out.push_str(&styler.dim("• section numbers need formatting"));
+        out.push('\n');
     }
+    out
 }
 
 fn json_line(response: &super::plan::ProsePlanResponse) -> String {

@@ -499,7 +499,7 @@ capture unversioned).
 | `bob snooze` (`list`, `add`, `drop`, `wake`) | `-f json` | Queue rows (including `wake_notice_eligible`), add/drop results, and wake batches; deferred writes keep verb keys; list includes `wake_notice_version: 1` and canonical `vault_root`; wake receipts record the notification channel and vault identity | `schema_version: 1` | [Snoozed tasks](../snooze.md#cli) |
 | `bob prose format`, `bob prose adopt` | `-f json` | ArticlePlan: `notes[]` with edits and findings, plus `summary.articles`. Format writes unless `-c`, `-d`, or `--stdin`; adopt previews unless `-w` | `schema_version: 1` | [Prose JSON](../prose.md#json-articleplan-v1) |
 | `bob prose list` | `-f json` | ArticlePlan without each note's `edits` | `schema_version: 1` | [Prose JSON](../prose.md#json-articleplan-v1) |
-| `bob prose outline` | `-f json` | `title`, `numbering`, `words`, `preamble`, and `sections[]` | Unversioned (no `ok` or `schema_version`) | [Prose JSON](../prose.md#json-articleplan-v1) |
+| `bob prose outline` | `-f json` | `title`, `summary`, `numbering`, `words`, `preamble`, `sections[]` | Unversioned (no `ok` or `schema_version`) | [Prose JSON](../prose.md#json-articleplan-v1) |
 | `bob prose extract`, `inline` | `-f json` | ProseConversion; preview unless `-w` | `schema_version: 1` | [ProseConversion](../prose.md#json-proseconversion-v1) |
 
 `bob articles` is an alias for `bob prose`, with the same outputs.

@@ -6,6 +6,8 @@ use super::{
     adopt, format, format_as_prose, heading_identity, heading_plain_identity,
     strip_section_number, ProseContext,
 };
+
+mod summary;
 use crate::native::projects::{frontmatter_is_prose, parse_frontmatter};
 
 fn prose(text: &str) -> String {

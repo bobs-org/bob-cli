@@ -26,9 +26,18 @@
       },
       "replaced": [],
       "notice": "Prose note formatted · 1 section numbered",
-      "findings": [],
+      "findings": [
+        {
+          "code": "summary-missing",
+          "severity": "warning",
+          "line": 1,
+          "message": "prose note has no summary",
+          "hint": "Add a one-line `summary:` to the frontmatter"
+        }
+      ],
       "outline": {
         "title": "note",
+        "summary": null,
         "numbering": true,
         "words": 3,
         "preamble": {
@@ -47,7 +56,8 @@
             "end_line": 7,
             "output_line": 5,
             "words": 1,
-            "stub": false
+            "stub": false,
+            "summary": null
           }
         ]
       },

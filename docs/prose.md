@@ -26,7 +26,7 @@ parent: "[[sase_blog]]"
 type: "[[prose]]"
 created: 2026-10-15T15:10:41-04:00
 title: "Why I built SASE" # optional display title; shown before aliases or file name
-summary: "A short description of the piece." # optional one-line dek for Prose Card
+summary: "A short description of the piece." # required one-line dek
 section_numbers: true     # optional; true by default
 ---
 ```
@@ -34,8 +34,10 @@ section_numbers: true     # optional; true by default
 Only `type: "[[prose]]"` or the legacy `type: "[[article]]"` enables formatting.
 `title` feeds the repeated-title finding and the `list`/`outline` labels, and
 the Prose Card uses it as the display title before aliases or the file stem.
-`summary` is an optional one-line dek shown by the Prose Card; the formatter
-does not write either property. See the [Prose Card](https://bobs-org.github.io/reference/plugins/prose-card/).
+`summary` is a required one-line dek (at most 140 characters) shown by the Prose
+Card, `bob prose list`, and `bob prose outline`. The formatter does not write
+either property. See [Summaries](#summaries) and the
+[Prose Card](https://bobs-org.github.io/reference/plugins/prose-card/).
 `section_numbers` accepts lowercase `true` or `false`; any other value produces a
 `bad-option` finding on that line and leaves numbering on. The plugin's `.bob-article`
 class is runtime-only and is never written to frontmatter.
@@ -94,6 +96,42 @@ retains the history.
 When a fence never closes, bob leaves the opening line and everything after it untouched
 and reports `unclosed-fence`.
 
+## Summaries
+
+A prose note's summary is its frontmatter `summary:` value, decoded as a YAML string and
+trimmed. Plain and quoted forms are both accepted. A summary is valid when it is
+nonblank, a single line, and at most 140 characters (characters, not bytes). Inline
+Markdown is allowed; cards clean links for display.
+
+A **section summary** belongs to any heading the prose section model counts (rule N1) in
+an area, project, or prose note. A line is that heading's summary when all of these
+hold:
+
+1. It is the first non-blank line after the heading line, or after the underline for a
+   Setext heading, inside that section's body.
+2. It is a top-level quote line of the form `> [!summary] TEXT`:
+   - the space after `>` is optional;
+   - the callout type `summary` matches ASCII case-insensitively;
+   - there is no `|metadata` and no `+`/`-` fold marker;
+   - `TEXT` is nonblank after trimming.
+3. The next line is blank or a heading, or there is no next line. A summary callout has
+   no body and no lazy continuation.
+
+Anything else is ordinary authored prose: a multi-line summary callout, a
+`[!summary|section]` annotation card, a summary callout further down a section, or a
+callout in the preamble.
+
+bob writes exactly `> [!summary] TEXT`: lowercase type, one space before the text.
+Section summaries are optional. bob writes one only when inline moves a note's own
+summary into its section. The formatter leaves summary lines exactly as authored. F5
+and F6 already give the heading/summary/body spacing.
+
+`bob prose list` prints an indented dim summary under each row, cut with `…` to the
+table width, or a yellow `no summary`. When any listed notes lack a summary, the footer
+adds `· N missing a summary`. `bob prose outline` prints the note summary as a dim line
+under the header and each section summary as a dim line under its row, aligned to the
+title column.
+
 ## Findings
 
 Findings are reports, never automatic fixes. Each has `code`, `severity`, a 1-based
@@ -111,6 +149,9 @@ Findings are reports, never automatic fixes. Each has `code`, `severity`, a 1-ba
 | `number-replaced` | warning | A replaced token has a different number of parts than the section depth. Escape literal text as `1\.5`. |
 | `setext-multiline` | warning | A Setext heading spans multiple lines and is left unchanged. |
 | `bad-option` | warning | `section_numbers` is not lowercase `true` or `false`. |
+| `summary-missing` | warning | The note has no `summary:` or the key is blank. Line is the `summary:` line when the key is blank, else 1. Hint: add a one-line `summary:` to the frontmatter. |
+| `summary-multiline` | warning | `summary:` spans more than one line. Hint: keep `summary:` to one line. |
+| `summary-long` | warning | A note or section summary is over 140 characters. Line is the `summary:` line or the section callout. Hint: tighten it to 140 characters or fewer. |
 
 bob never reflows paragraphs, title-cases headings, applies smart typography, aligns
 table pipes, normalizes emphasis/list/thematic-break markers, moves footnotes, adds block
@@ -409,8 +450,9 @@ is skipped or errors:
     "replaced": [{ "line": 30, "token": "3.", "number": "1.2" }],
     "notice": "Prose note formatted · 10 sections numbered",
     "findings": [],
-    "outline": { "title": "sase_blog_contents", "numbering": true, "words": 253,
-      "preamble": {}, "sections": [] },
+    "outline": { "title": "sase_blog_contents", "summary": "Why I built SASE.",
+      "numbering": true, "words": 253,
+      "preamble": {}, "sections": [{ "summary": { "line": 18, "text": "…" } }] },
     "inbound": []
   }],
   "summary": { "articles": 1, "changed": 1, "unchanged": 0, "skipped": 0, "errors": 0 }
@@ -428,8 +470,14 @@ prints the `outline` object. In an outline, `line`/`end_line` refer to input lin
 `output_line` refers to formatted text, `title` is de-numbered, `written` is the source
 token or null, `number` is bob's result or null when numbering is off, `stale` means the
 source differs, and `stub` means the section body is empty or contains only TODO/TBD
-markers. `replaced` lists every owned number removed or replaced. In `format --stdin`,
-`inbound` entries contain `{path, line, sha256, before, after}` for the linking note.
+markers. When deciding `stub`, bob ignores the section summary line: a section that
+holds only its summary, optionally with TODO/TBD markers, is still "to write". Word
+counts still include the summary. `outline.summary` is the decoded note summary's first
+line, trimmed, or `null` when it is missing or blank. `empty_outline` sets `null`.
+`sections[].summary` is `{ "line": N, "text": "…" }` for a matching one-line callout,
+where `N` is the 1-based input line, or `null`. `replaced` lists every owned number
+removed or replaced. In `format --stdin`, `inbound` entries contain
+`{path, line, sha256, before, after}` for the linking note.
 
 ## JSON: ProseConversion v1
 

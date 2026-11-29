@@ -19,6 +19,7 @@ mod scan;
 #[allow(dead_code)] // The next prose-conversion phase consumes this model.
 mod section_model;
 mod sections;
+mod summary;
 mod vault;
 mod verify;
 
@@ -177,7 +178,6 @@ pub(crate) fn format(text: &str, ctx: &ProseContext<'_>) -> ProsePlan {
     ) {
         all_findings.push(finding);
     }
-    all_findings.sort_by_key(|finding| finding.line);
     let outline = outline::build(
         &input_document,
         &numbering.headings,
@@ -185,7 +185,19 @@ pub(crate) fn format(text: &str, ctx: &ProseContext<'_>) -> ProsePlan {
         options.title.as_deref(),
         options.numbering,
         ctx.path,
+        options.summary.display(),
     );
+    all_findings.extend(summary::note_findings(&options.summary));
+    for section in &outline.sections {
+        if let Some(finding) = section
+            .summary
+            .as_ref()
+            .and_then(summary::section_long_finding)
+        {
+            all_findings.push(finding);
+        }
+    }
+    all_findings.sort_by_key(|finding| finding.line);
 
     let input_tokens = verify::word_tokens(
         &input_contents,
