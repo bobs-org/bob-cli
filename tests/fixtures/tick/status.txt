@@ -8,3 +8,4 @@ bob tick · status · Wed Nov 18 10:05 · test-host
   refs      15m     10:00 ✓   done                           10:00    10:15
   projects  15m     10:00 ✓   done                           10:00    10:15
   tasks     15m     10:00 ✓   done                           10:00    10:15
+  tidy      15m     10:00 ✓   no changes                     10:00    10:15

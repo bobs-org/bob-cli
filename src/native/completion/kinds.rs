@@ -1114,6 +1114,11 @@ const TABLE: &[Entry] = &[
         kind: Kind::Route,
     },
     Entry {
+        path: &["task", "tidy"],
+        arg: "settle",
+        kind: Kind::FreeText,
+    },
+    Entry {
         path: &["types", "suggest"],
         arg: "target",
         kind: Kind::FreeText,

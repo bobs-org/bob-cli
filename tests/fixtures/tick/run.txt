@@ -5,4 +5,5 @@ bob tick · Wed Nov 18 10:00 · test-host
   ✓ refs      done                                     <time>
   ✓ projects  done                                     <time>
   ✓ tasks     done                                     <time>
-  ok · 6 ran in <time> · next snooze due · refs, projects, tasks 10:15 · gcal, gmail 11:00
+  ✓ tidy      no changes                               <time>
+  ok · 7 ran in <time> · next snooze due · refs, projects, tasks, tidy 10:15 · gcal, gmail 11:00
