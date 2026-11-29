@@ -720,7 +720,9 @@ fn collapse_global_destination(
 /// fallbacks share the spaced `.` -> `@` position guard, so a `.` or `;`
 /// at a later line of the same item or at a bullet-body start stays literal.
 /// A comma glued to a complete `@route:id` / `@route^id` is claimed earlier
-/// by `switch_block_id_separator`, before this alias lane runs.
+/// by `switch_block_id_separator`, before this alias lane runs. A glued `.`
+/// inside an `x=` past token is claimed earlier by the past-segment alias,
+/// before the `.` lanes below.
 fn expand_sigil_alias(
     raw_text: &str,
     cursor: usize,
@@ -729,7 +731,7 @@ fn expand_sigil_alias(
     let start = cursor.checked_sub(1)?;
     let alias = raw_text.get(start..cursor)?;
     if alias == "-" {
-        return expand_past_segment_dash_alias(raw_text, start, cursor);
+        return expand_past_segment_alias(raw_text, start, cursor, "-");
     }
     if alias == "x" || alias == "s" {
         return expand_close_outcome_alias(raw_text, start, cursor);
@@ -758,6 +760,11 @@ fn expand_sigil_alias(
         // values, so that route alias still fires.
         if super::record::in_record_field_value(raw_text, start, cursor) {
             return None;
+        }
+        if let Some(rewrite) =
+            expand_past_segment_alias(raw_text, start, cursor, ".")
+        {
+            return Some(rewrite);
         }
         if let Some(rewrite) =
             expand_dot_block_id_alias(raw_text, start, cursor)
@@ -1204,17 +1211,19 @@ fn close_outcome_selection(
     }
 }
 
-/// Typing `-` inside an `x=` past token aliases `~` only where the swapped
-/// text opens the `pomodoro_past_segment` completion field at the cursor.
-/// For a new `~`, the field starts at the swapped byte; for `x=~-` → `x=~~`
-/// (and `x=2~-` → `x=2~~`), the field starts at the prior `~`. A `-` that
-/// extends a plain `#name` never aliases, because `-` is name content there.
-fn expand_past_segment_dash_alias(
+/// Typing `-` or `.` inside an `x=` past token aliases `~` only where the
+/// swapped text opens the `pomodoro_past_segment` completion field at the
+/// cursor. For a new `~`, the field starts at the swapped byte; for `x=~-` →
+/// `x=~~` (and `x=2~-` → `x=2~~`), the field starts at the prior `~`. A `-`
+/// or `.` that extends a plain `#name` never aliases, because `-` and `.`
+/// are name content there.
+fn expand_past_segment_alias(
     raw_text: &str,
     start: usize,
     cursor: usize,
+    key: &str,
 ) -> Option<DraftRewrite> {
-    // The `-` must belong to an `x=` past token in the original draft,
+    // The `-` or `.` must belong to an `x=` past token in the original draft,
     // even when the token carries a quoted literal with spaces; prose,
     // bullet markers, and `=2-` start offsets stay literal.
     let token_start = {
@@ -1245,9 +1254,9 @@ fn expand_past_segment_dash_alias(
         }
         found?
     };
-    // A `-` that extends a plain `#name` is name content: the pre-dash token
-    // already contains a `#` that does not open a quoted literal, and no `~`
-    // precedes the dash.
+    // A `-` or `.` that extends a plain `#name` is name content: the
+    // pre-key token already contains a `#` that does not open a quoted
+    // literal, and no `~` precedes the key.
     let pre_dash = raw_text.get(token_start..start)?;
     if let Some(hash_pos) = pre_dash.find('#') {
         let after_hash = &pre_dash[hash_pos + 1..];
@@ -1283,7 +1292,7 @@ fn expand_past_segment_dash_alias(
         &candidate,
         start,
         cursor,
-        AliasStamp::new(AliasId::PastSegment, "-", '~'),
+        AliasStamp::new(AliasId::PastSegment, key, '~'),
     ))
 }
 

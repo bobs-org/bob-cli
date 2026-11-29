@@ -2907,6 +2907,43 @@ fn rewrite_draft_expands_past_segment_dash_alias() {
 }
 
 #[test]
+fn rewrite_draft_expands_past_segment_dot_alias() {
+    for (raw, expected) in [
+        ("x=.", "x=~"),
+        ("x=2.", "x=2~"),
+        ("x=build.", "x=build~"),
+        ("x=build1.", "x=build1~"),
+        ("x=fix2.", "x=fix2~"),
+        ("x=#\"DEEP WORK\".", "x=#\"DEEP WORK\"~"),
+        ("x=~.", "x=~~"),
+        ("x=2~.", "x=2~~"),
+    ] {
+        let cursor = raw.len();
+        let rewrite = rewrite_draft(raw, Some(cursor));
+        assert_eq!(
+            assert_alias_applied(raw, &rewrite),
+            AliasId::PastSegment,
+            "{raw:?}"
+        );
+        assert_eq!(rewrite.text, expected, "{raw:?}");
+        assert_eq!(rewrite.cursor, Some(cursor), "{raw:?}");
+        assert_eq!(rewrite.edits.len(), 1, "{raw:?}");
+        assert_eq!(rewrite.edits[0].start, cursor - 1, "{raw:?}");
+        assert_eq!(rewrite.edits[0].end, cursor, "{raw:?}");
+        assert_eq!(rewrite.edits[0].replacement, "~", "{raw:?}");
+        assert_eq!(
+            rewrite.summary.as_deref(),
+            Some("Typed ~ for ."),
+            "{raw:?}"
+        );
+
+        let again = rewrite_draft(&rewrite.text, rewrite.cursor);
+        assert_eq!(again.rule, None, "idempotent {raw:?}");
+        assert_eq!(again.text, expected, "idempotent {raw:?}");
+    }
+}
+
+#[test]
 fn rewrite_draft_past_segment_dash_stays_literal() {
     // (draft, cursor): every `-` here must not alias to `~`.
     let cases = [
@@ -2918,11 +2955,29 @@ fn rewrite_draft_past_segment_dash_stays_literal() {
         ("-", 1),
         ("buy milk-", 9),
         ("=2-", 3),
+        ("x=#deep.", 8),
+        ("x=#sase.", 8),
+        ("x=~2.", 5),
+        ("x=2!.", 5),
+        ("x=2=.", 5),
+        ("=2.", 3),
+        ("buy milk.", 9),
+        ("x=#\"deep.", 9),
     ];
     for (raw, cursor) in cases {
         let rewrite = rewrite_draft(raw, Some(cursor));
         assert_eq!(rewrite.rule, None, "{raw:?} at {cursor} should not alias");
         assert_eq!(rewrite.text, raw, "{raw:?} at {cursor}");
+    }
+    // A spaced `.` never produces a past-segment alias.
+    let spaced = "x=3 .";
+    let rewrite = rewrite_draft(spaced, Some(spaced.len()));
+    if let Some(stamp) = rewrite.alias.as_ref() {
+        assert_ne!(
+            stamp.id,
+            AliasId::PastSegment,
+            "{spaced:?} must not alias to a past segment"
+        );
     }
     // Prose and bullet lines stay literal even at the end.
     for raw in ["- buy milk", "buy milk -", "Fix it - about"] {

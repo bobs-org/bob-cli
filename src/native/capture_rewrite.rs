@@ -215,8 +215,9 @@ relation picker. It stays literal at a line or bullet-body start, glued to a \
 word, inside an unclosed backtick span, or inside a wikilink; 'Fix it =' \
 becomes 'Fix it ~', while 'Fix it -' stays literal. Typing '=' after a bare \
 '~' flips it to '~~' (Linked From), and '~~=' flips it back to '~' only \
-where the result opens an empty Links To target. The past-session dash alias \
-still works inside x= tokens, such as 'x=2-' to 'x=2~'. Typing a lowercase \
+where the result opens an empty Links To target. Inside x= tokens both - and \
+. become ~ where the segment picker opens, for example 'x=2-' to 'x=2~' and \
+'x=build1.' to 'x=build1~'. Typing a lowercase \
 'x' or 's' that ends a close selection aliases '!' (complete) or '*' (park): \
 'xx' becomes 'x!', 'xs' becomes 'x*', 'x=1=s' becomes 'x=1=*', and \
 '@r:id=xx' becomes '@r:id=x!'. Competing wildcards ('x!s' to 'x!*') stay a \

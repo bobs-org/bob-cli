@@ -648,6 +648,20 @@ fn run_rewrite_json(text: &str, cursor: usize) -> serde_json::Value {
         .expect("rewrite JSON")
 }
 
+fn run_parse_json(text: &str) -> serde_json::Value {
+    let output = bob_command()
+        .arg("capture-parse")
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg(text)
+        .output()
+        .expect("run bob capture-parse");
+    assert_success(&output);
+    serde_json::from_str::<serde_json::Value>(stdout(&output).trim())
+        .expect("capture-parse JSON")
+}
+
 fn run_capture_raw(
     vault: &std::path::Path,
     day: &std::path::Path,
@@ -745,6 +759,14 @@ fn assists_dash_rewrite_and_stale_guard_and_shell_tilde() {
     let rewrite = run_rewrite_json("x=2-", 4);
     assert_eq!(rewrite["text"], "x=2~");
     assert_eq!(rewrite["rule"], "expand_sigil_alias");
+    // `bob capture-rewrite --cursor` turns `x=build1.` into `x=build1~`.
+    let dot = run_rewrite_json("x=build1.", 9);
+    assert_eq!(dot["text"], "x=build1~");
+    assert_eq!(dot["rule"], "expand_sigil_alias");
+    assert_eq!(dot["alias"]["key"], ".");
+    let parsed = run_parse_json("x=build1.");
+    assert_eq!(parsed["mode"], "pomodoro_past");
+    assert_eq!(parsed["pomodoro_past"]["name"], "BUILD1.");
 
     // Matching preview windows succeed.
     let (_t0, v0, d0) = segment_vault("bob-cli-seg-expect-ok");

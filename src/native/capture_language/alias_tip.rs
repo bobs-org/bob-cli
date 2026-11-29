@@ -71,7 +71,7 @@ alias_ids! {
     MoveChoice => "move_choice",
     /// A glued `,` -> ` +` continuing a target run or merge-in sources.
     NextParent => "next_parent",
-    /// `-` -> `~` inside an `x=` past token.
+    /// `-` or `.` -> `~` inside an `x=` past token.
     PastSegment => "past_segment",
     /// `x` -> `!` ending a close selection.
     CloseComplete => "close_complete",

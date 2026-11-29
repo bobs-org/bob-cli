@@ -31,6 +31,7 @@ const FORWARD_FIXTURES: &[(&str, AliasId)] = &[
     ("@cash+goog-exit,", AliasId::NextParent),
     ("Create task < @cash+line,", AliasId::NextParent),
     ("x=2-", AliasId::PastSegment),
+    ("x=build1.", AliasId::PastSegment),
     ("xx", AliasId::CloseComplete),
     ("xs", AliasId::ClosePark),
 ];

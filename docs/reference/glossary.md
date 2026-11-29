@@ -288,7 +288,7 @@ key. The aliases:
   existing title text, or after another `\`.
 - `\` → `%` wherever a bare `%` would open the directive menu (`Buy milk \` →
   `Buy milk %`). Never glued to a word or after another `\`.
-- `-` → `~` inside an `x=` past token (`x=2-` → `x=2~`); a spaced `-` stays literal.
+- `-` or `.` → `~` inside an `x=` past token (`x=2-` → `x=2~`, `x=build1.` → `x=build1~`); a spaced `-` or `.` keeps its other meaning.
 - `=` → `~` after a space or tab where the Links To relation picker would open, while
   `~=` / `~~=` flip to `~~` / `~` ([Relation Equals Alias And Flips](../develop/decisions.md#relation-equals-alias-and-flips)).
 - `x` / `s` → `!` / `*` (complete / park) when the lowercase letter ends a close
@@ -300,7 +300,7 @@ and label card, `=` flips direction like `~`. Each alias can be escaped: by Undo
 second `=` or the spaced `.`/`;` fallbacks (350 ms), which type one literal (`===`
 gives `==`; `..` and `;;` give one `.` or `;`); by a second `\`/`/` at any speed; or
 by Space or Escape on the still-empty picker the alias opened. Aliases that change
-meaning (`x`/`s`, and `-` in `x=`) hold later edits and
+meaning (`x`/`s`, and `-` or a glued `.` in `x=`) hold later edits and
 Return until bob answers. On a timeout the key stays literal and Return is dropped ("Bob
 did not answer; press Return again"). An older bob leaves every alias literal.
 

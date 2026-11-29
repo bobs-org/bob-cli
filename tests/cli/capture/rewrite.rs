@@ -1802,6 +1802,7 @@ fn capture_rewrite_json_stamps_the_alias_on_forward_sigil_aliases() {
         ("@home .", "dependency", ".", "&"),
         ("Buy milk ;", "blocked_task", ";", "*"),
         ("x=2-", "past_segment", "-", "~"),
+        ("x=build1.", "past_segment", ".", "~"),
         ("xx", "close_complete", "x", "!"),
         ("xs", "close_park", "s", "*"),
     ] {

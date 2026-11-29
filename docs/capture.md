@@ -6162,12 +6162,14 @@ At `BOB_NOW=2026-11-04 09:13`:
 
 Single-quote captures in shells: `bob capture 'x=~'`.
 
-Typing `x=2-` becomes `x=2~` with the caret after `~`; typing `x=~-` gives
-`x=~~` (`x=2~-` gives `x=2~~`). The `-` swaps only inside an `x=` past token
-where the swapped text opens the segment picker; after an index (`~2-`),
-after `!`, after the second `=`, in `x=#name` (where `-` is name content),
-or in prose it stays literal. A `pushd`-style `x=~1` shell expansion cannot
-be detected, so always single-quote.
+Typing `x=2-` becomes `x=2~` with the caret after `~`; typing `x=build1.` becomes
+`x=build1~`, and typing `x=~-` gives `x=~~` (`x=2~-` gives `x=2~~`). The `-` or `.`
+swaps only inside an `x=` past token where the swapped text opens the segment picker;
+after an index (`~2-`, `~2.`), after `!`, after the second `=`, in `x=#name` (where `-`
+and `.` are name content), or in prose it stays literal. A `.` after a plain `#name`
+stays name content; spell a dotted name with `x=#sase.md` (the vault holds a `SASE.MD`
+session). A `pushd`-style `x=~1` shell expansion cannot be detected, so always
+single-quote.
 
 Typing `~` opens the segment picker (`capture-complete` context
 `pomodoro_past_segment`). Rows come from today's timeline in tail,
@@ -10102,13 +10104,13 @@ For example, `@cash,` becomes `@cash+`, `Buy milk ,` becomes `Buy milk +`, and
 decides eligibility, so commas in prose and other picker contexts stay
 literal. The caret stays just past the inserted sigil or plus.
 
-Typing `-` inside an `x=` past token aliases `~` where the swapped text
+Typing `-` or `.` inside an `x=` past token aliases `~` where the swapped text
 opens the `pomodoro_past_segment` picker: `x=-` becomes `x=~`, `x=2-`
-becomes `x=2~`, `x=fix-` becomes `x=fix~`, and `x=~-` becomes `x=~~`
-(`x=2~-` becomes `x=2~~`). It never fires for a `-` extending a plain
-`#name` (where `-` is name content), after an index (`~2-`), after `!`,
-after the second `=`, in chain tokens, or in prose. This is an
-editor assist:
+becomes `x=2~`, `x=fix-` becomes `x=fix~`, `x=build1.` becomes `x=build1~`,
+and `x=~-` becomes `x=~~` (`x=2~-` becomes `x=2~~`, `x=~.` becomes `x=~~`).
+It never fires for a `-` or `.` extending a plain `#name` (where `-` and `.` are
+name content), after an index (`~2-`), after `!`, after the second `=`, in chain
+tokens, or in prose. This is an editor assist:
 `bob capture` and `bob capture-parse` keep the literal text. Feeding the
 result back through the command is a no-op.
 
@@ -10130,8 +10132,8 @@ example, `Fix it =` becomes `Fix it ~`, while `Fix it -` stays literal.
 
 Typing `=` after a bare `~` flips it to `~~` (Linked From), and `~~=` flips it
 back to `~` only where the result opens an empty Links To target. The past-session
-dash alias remains inside `x=` tokens: `x=2-` still becomes `x=2~`, while
-`x=~~=` stays literal.
+`-` and `.` aliases remain inside `x=` tokens: `x=2-` still becomes `x=2~` and
+`x=build1.` becomes `x=build1~`, while `x=~~=` stays literal.
 
 **Global destination collapse.** With `--cursor`, typing `#`, `/`, `^`, `.`, `+`, or `,` glued to a complete `@@route` collapses it to `@route#`, `@route^`, or `@route+` (`/` becomes `#`, `.` becomes `^`, `,` becomes `+`). The route must satisfy the route grammar, the trigger must sit at the cursor with a complete token boundary after it, and the collapsed form keeps the draft's other bytes. Bare `@@`, spaced triggers, invalid routes, already-suffixed globals, escaped or quoted prose and code, and triggers earlier than the caret stay literal. Its rule value is `collapse_global_destination`, it carries no alias object or tip, and it runs ahead of the sigil aliases above. `bob capture` and `bob capture-parse` keep the literal text.
 
