@@ -68,9 +68,10 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 39` revision. Clients can use it to distinguish
+additive top-level `grammar: 40` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on
+envelope. Grammar 40 admits the inline Work Log star `x * <text>` (and the
+incomplete `x *`) on close and past lines. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on
 past recording parent lines. Link-local session modifiers are refused; Work
 Log text stays in authored child bullets. Grammar 38 admits four-digit clock
 pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes

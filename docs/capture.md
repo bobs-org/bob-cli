@@ -169,7 +169,7 @@ anything is written, and any failure rolls the whole batch back.
 | `=name`, `=<X>name`, `=name<X>`, or `=<X>#non-bare-name` | Start the named Pomodoro now (`=bugs` is 25 minutes, `=3bugs` and `=bugs3` are 15 minutes); timing can precede or follow a bare name, while `#` is for names a bare start cannot spell (`=3#deep-work`, `=#2fa`, `=#x2`, or a quoted literal); an open match (whole slug, else prefix) starts in place, a completed match starts a new session with that name ("again"), otherwise a new named session is created and started; while another session runs, a different named target swaps in (an empty timing keeps the running ledger); the item must contain only the start token |
 | `=name~<K>`, `=<X>name~<K>`, `=name<X>~<K>`, or `=<X>#non-bare-name~<K>` | Start without the queued Task Links in `<K>` (`=~2`, `=3~2,4`, `=bugs~2`, `=3bugs~1,3`); `~` drops, the drop part always comes last, and the item must contain only the start token |
 | `==` / `==<X>` / `==[<X>]#name` | Retired. For example, `` `==` is retired: `=` restarts or swaps the running Pomodoro by itself; write `=` ``; `==3` gives the same message and teaches `=3`; other claimed forms teach their one-`=` rewrite |
-| `x[<N>][*<P>][!<M>][~<K>][@<N>]` | Close today's running timed Pomodoro (lowercase `x` only, with `*`, `!`, `~`, and `@` in any order; `<N>` may instead be typed last as `@<N>`, so `x!1@2` means `x2!1`); any numbered list makes the close explicit, so only listed links are included and other plain links defer; `<N>` keeps listed links in progress, `*<P>` parks those links (normal work without carrying forward), `!<M>` completes those links, `~<K>` drops those links (removed, not carried, not started), and a lone `0` means none; a present-but-empty `*` or `!` selects every remaining numbered Task Link after explicit assignments and is represented by `park_all`/`complete_all` with an empty lexical list; `x*1`/`x!1` act only on task 1; one Work Log entry may sit on the close line, several use child bullets |
+| `x[<N>][*<P>][!<M>][~<K>][@<N>]` | Close today's running timed Pomodoro (lowercase `x` only, with `*`, `!`, `~`, and `@` in any order; `<N>` may instead be typed last as `@<N>`, so `x!1@2` means `x2!1`); any numbered list makes the close explicit, so only listed links are included and other plain links defer; `<N>` keeps listed links in progress, `*<P>` parks those links (normal work without carrying forward), `!<M>` completes those links, `~<K>` drops those links (removed, not carried, not started), and a lone `0` means none; a present-but-empty `*` or `!` selects every remaining numbered Task Link after explicit assignments and is represented by `park_all`/`complete_all` with an empty lexical list; `x*1`/`x!1` act only on task 1; one Work Log entry may sit on the close line (the one entry may be a star: `x * <text>` logs it to every worked task), several use child bullets |
 | `[N]x[<N>][*<P>][!<M>][~<K>][@<N>]` | Close at exactly N five-minute blocks from the session start (`2x` records 10 minutes; `2x!2` records 10 minutes then completes task 2; `2x0` closes and defers every plain link); the prefix is never a task selection and may lengthen the session, but never records time that has not happened — a size that has not elapsed, a session that has not started, or an unparseable range refuses with a named fix and writes nothing (see [Closing at a size](#closing-at-a-size)) |
 | `x [<n>] <entry text…>` | One entry on the close line: with no number it logs to the first task the close works (task 1 for plain `x`, the first eligible worked link for wildcard closes); a leading number names the task, so only the first token is an index (`x 1 3 bugs fixed` logs `3 bugs fixed` to task 1) |
 | `x` + `- [<n>] <text>` / `- * <text>` (+ `  - <detail>`) | Several entries while closing: bullets are numbered all or none except star bullets — a numbered bullet logs its text to worked task `<n>`, unnumbered bullets log in order to the close's worked tasks (one worked task takes them all, otherwise bullet `i` logs to worked task `i`), and `- * <text>` logs the same entry to every worked task no other entry in this close logs to; a two-space bullet nests an undated detail under its entry; an inline entry plus bullets fails |
@@ -378,6 +378,9 @@ Bob refuses two cases before planning writes:
 | `x more` | Close with the entry `more` on task 1, exactly like `x` plus `- 1 more` |
 | `x2,3 2 foo bar baz` | Close with the entry `foo bar baz` on task 2; `x 1 3 bugs fixed` logs `3 bugs fixed` to task 1 |
 | `x 1` | Incomplete: `` `x 1` is incomplete: type the Work Log text after task 1 `` (`capture-parse` needs `pomodoro_close_log_text`); `x1` keeps only task 1 in progress |
+| `x * wired the lexer` | Close with `wired the lexer` on every worked task; same as `x` plus `- * wired the lexer` |
+| `x *` | Incomplete: `` `x *` is incomplete: type the Work Log text after `*` `` (`capture-parse` needs `pomodoro_close_log_text`) |
+| `x* wired` vs `x * wired` | `x* wired` parks all and logs `wired` to the first worked task; `x * wired` logs `wired` to every worked task |
 | `x3,4` + `- foo bar` + `- baz bam` | Close with `foo bar` on task 3 and `baz bam` on task 4, exactly like `- 3 foo bar` plus `- 4 baz bam` |
 | `x` + `- wired the lexer` + `- * code review` | Close with `wired the lexer` on the first worked task and `code review` on every other worked task |
 | `x` + `- 1 a` + `- b` | Error: bullets are numbered all or none (``start each Work Log bullet with the number of the task it logs to; bullets are numbered all or none: `- 1 b` ``) |
@@ -5913,6 +5916,7 @@ rolls the whole batch back.
 bob capture 'x wired the lexer'
 bob capture 'x1,3 3 fixed the flaky test'
 bob capture 'x wired the lexer ='
+bob capture 'x! * wrapped up the release'
 ```
 
 The text after the close token is one Work Log entry, whitespace-normalized
@@ -5932,6 +5936,11 @@ sits right after the close with session operators trailing
 Entry text follows the bullet rules below and never ends with a Task Link.
 A lone number (`x 2`) is incomplete: `capture-parse` needs
 `pomodoro_close_log_text` and `bob capture` asks for the text (or `x2`).
+A leading `*` token makes the entry a star: `x * <text>` logs the same entry
+to every worked task, exactly like `x` plus `- * <text>`. Text after the star
+is literal with no index parsing (`x * 2 bugs fixed` logs `2 bugs fixed`);
+a lone `x *` is incomplete; a close that works no task fails; to log text
+starting with `*`, write `x 1 * foo` (or `x * * foo` for every task).
 
 ##### Several entries on bullets
 
@@ -6003,7 +6012,7 @@ fixed` names task 2), so to log text that starts with a number, number every
 bullet (`- 3 2 bugs fixed`).
 
 A star bullet `- * <text>` logs the same entry (and its nested details) to
-every task in `W` that no other entry in this close logs to. In Mac Capture,
+every task in `W` that no other entry in this close logs to. The close line takes the same star when it is the only entry (`x * <text>`). In Mac Capture,
 typing `.` as the first token of a first-level Work Log bullet types the `*`
 (see the Sigil alias contract below). Several star
 bullets each log to that same remaining set, in typed order. Unnumbered
@@ -6033,7 +6042,7 @@ misread them: any block link or embed (`[[path#^id]]`, `![[path#^id]]`) and
 text starting with a code fence (` ``` ` or `~~~`).
 
 The close line holds at most one inline entry, which belongs to the close
-it follows. An inline entry plus any child bullet fails with the bullet to
+it follows (a star inline entry suggests `- * <text>`). An inline entry plus any child bullet fails with the bullet to
 write the inline entry on
 (``an inline Work Log entry can't be combined with Work Log bullets; for several entries, put this one on its own bullet too: `- 1 wired the lexer` ``);
 details need bullets too. Only the whole-item `x` takes an inline entry or
@@ -7801,7 +7810,7 @@ merge hand-off offer rows, omitted when empty) and `repaired_files[]`;
 ordinary items omit the empty fields. Merge-only offers get their own Pull-In
 copy (`Link “T” in place of “S”` / `Link “T” in place of N merged tasks`), and
 the CLI's dependent rows print titles from `consequences`.
-`capture-parse` and `capture-complete` report grammar revision 39. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
+`capture-parse` and `capture-complete` report grammar revision 40. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
 refuses an operator-only first-line body after an existing-task link start,
 teaching a glued later-start `+` for a single `++[N]` operator. Grammar 18
 treats trailing `+` after a bare start name as later-start timing (`=fix2+`,
@@ -9271,14 +9280,14 @@ bob capture-parse [-f|--format human|json] [-R|--no-ref] [--] [TEXT]...
 
 Reports the authoritative capture grammar's reading of `TEXT` so an editor can
 highlight capture syntax and Obsidian wikilinks while the user is still typing.
-Success JSON includes top-level `grammar: 39` while keeping `schema_version: 1`.
+Success JSON includes top-level `grammar: 40` while keeping `schema_version: 1`.
 It shares the tokenizer, terminal-marker extraction, and `@token`
 classification with `bob capture`. Parse consults local metadata but never
 executes the draft; a successful parse does not guarantee a successful
 capture. Wikilink highlighting is syntax-only and additive; it does
 not change capture routing or diagnostics.
 
-Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings. Grammar 37 adds the `%o` off-clock task directive. Grammar 36 adds the fresh `%f` / `%f0` task directives. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives. Grammar 34 admits authored child bullets under a note-less existing-task link
+Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings. Grammar 37 adds the `%o` off-clock task directive. Grammar 36 adds the fresh `%f` / `%f0` task directives. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives. Grammar 34 admits authored child bullets under a note-less existing-task link
 (`@route:id` or `^route:id`) as task notes, drawers, and requirements; link
 closes continue to refuse children. Grammar 33 adds the terminal `%z<when>` task snooze marker. A recognized
 marker adds one full-token `spans[]` entry with `kind: "snooze"`; its
@@ -10256,7 +10265,10 @@ assist only: `bob capture` and `bob capture-parse` keep the letters.
 Typing `.` as the first token of a first-level Work Log bullet under a close
 that takes Work Log bullets (`x` or `x=`) becomes `*` wherever bob's parser
 reads a bare `*` there as a star head: `x\n- .` becomes `x\n- *`, and
-`x=read2=!\n- .` becomes `x=read2=!\n- *`. Nested details, glued text,
+`x=read2=!\n- .` becomes `x=read2=!\n- *`. It also fires right after the close on its own
+line (`x .` → `x *`, `x= .` → `x= *`) where bob reads a bare `*` as a Work Log star;
+`x wired .`, `x 2 .`, `x0 .`, `X .`, `Buy milk .` (still `@`), `x .gitignore`, `x=.`, and link-form closes stay literal.
+Nested details, glued text,
 checkbox bullets, and link-form closes stay literal. Use Undo or Mac Capture's
 fast `..` escape to enter a literal leading dot. This is an editor assist
 only: `bob capture` and `bob capture-parse` keep the literal text.

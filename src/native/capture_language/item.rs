@@ -6330,27 +6330,44 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                 Err(error) => Err(error.message),
                 Ok(CloseInlineLex::Dangling { index, .. }) => {
                     if has_bullet_child {
-                        let bullet = format!("- {index}");
+                        let bullet = match index {
+                            Some(number) => format!("- {number}"),
+                            None => "- *".to_string(),
+                        };
                         return Err(close_inline_mixing_error(&bullet));
                     }
-                    let head = format!("{raw_token} {index}");
-                    Err(close_inline_dangling_error(&head, index, false))
+                    match index {
+                        None => {
+                            let head = format!("{raw_token} *");
+                            Err(close_inline_star_dangling_error(&head))
+                        }
+                        Some(number) => {
+                            let head = format!("{raw_token} {number}");
+                            Err(close_inline_dangling_error(
+                                &head, number, false,
+                            ))
+                        }
+                    }
                 }
                 Ok(entry @ CloseInlineLex::Entry { .. }) => {
-                    let (index, index_range, text) = match &entry {
+                    let (index, index_range, text, all) = match &entry {
                         CloseInlineLex::Entry {
                             index,
                             index_range,
                             text,
+                            all,
                             ..
-                        } => (*index, *index_range, text.clone()),
+                        } => (*index, *index_range, text.clone(), *all),
                         CloseInlineLex::Dangling { .. } => unreachable!(),
                     };
                     if has_bullet_child {
-                        let bullet = if index_range.is_none()
+                        let bullet = if all {
+                            format!("- * {text}")
+                        } else if index_range.is_none()
                             && close_first_bullet_is_unnumbered(
                                 &item.lines[1..],
-                            ) {
+                            )
+                        {
                             format!("- {text}")
                         } else {
                             format!("- {} {text}", index.unwrap_or(1))
@@ -6695,31 +6712,49 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                 Err(error) => Err(error.message),
                 Ok(CloseInlineLex::Dangling { index, .. }) => {
                     if has_bullet_child {
-                        let bullet = format!("- {index}");
+                        let bullet = match index {
+                            Some(number) => format!("- {number}"),
+                            None => "- *".to_string(),
+                        };
                         return Err(close_inline_mixing_error(&bullet));
                     }
-                    let head = format!("{first} {index}");
-                    let plain = is_plain_whole_item_close(first);
-                    Err(close_inline_dangling_error(&head, index, plain))
+                    match index {
+                        None => {
+                            let head = format!("{first} *");
+                            Err(close_inline_star_dangling_error(&head))
+                        }
+                        Some(number) => {
+                            let head = format!("{first} {number}");
+                            let plain = is_plain_whole_item_close(first);
+                            Err(close_inline_dangling_error(
+                                &head, number, plain,
+                            ))
+                        }
+                    }
                 }
                 Ok(entry @ CloseInlineLex::Entry { .. }) => {
-                    let (index, index_range, text) = match &entry {
+                    let (index, index_range, text, all) = match &entry {
                         CloseInlineLex::Entry {
                             index,
                             index_range,
                             text,
+                            all,
                             ..
-                        } => (*index, *index_range, text.clone()),
+                        } => (*index, *index_range, text.clone(), *all),
                         CloseInlineLex::Dangling { .. } => unreachable!(),
                     };
                     if has_bullet_child {
-                        // A defaulted inline entry beside unnumbered
-                        // bullets suggests the unnumbered form: a numbered
-                        // suggestion would itself fail as mixed numbering.
-                        let bullet = if index_range.is_none()
+                        // A star inline entry suggests the star bullet; a
+                        // defaulted inline entry beside unnumbered bullets
+                        // suggests the unnumbered form: a numbered suggestion
+                        // would itself fail as mixed numbering.
+                        let bullet = if all {
+                            format!("- * {text}")
+                        } else if index_range.is_none()
                             && close_first_bullet_is_unnumbered(
                                 &item.lines[1..],
-                            ) {
+                            )
+                        {
                             format!("- {text}")
                         } else {
                             format!("- {} {text}", index.unwrap_or(1))

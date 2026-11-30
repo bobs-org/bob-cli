@@ -1519,12 +1519,27 @@ pub(crate) fn scan_item_dependencies(
         return found;
     };
     let parent_tokens = tokenize_line_with_spans(&parent.raw);
-    let (_, parent_deps) = extract_line_dependencies(
+    // The inline Work Log star head (`x *`) is never a Blocks partial:
+    // when it is the first entry token of the parent line's inline close,
+    // drop that one partial so neither the execution gate nor the editor
+    // rejection claims it. Trailing `*` after entry text (`x foo *`) and
+    // complete `*note:id` modifiers keep today's behavior.
+    let star_head = super::draft::split_inline_close_tokens(&parent_tokens)
+        .and_then(|split| {
+            parent_tokens
+                .get(split.owner_index + 1)
+                .filter(|token| token.text == "*")
+        })
+        .map(|token| (token.start, token.end));
+    let (_, mut parent_deps) = extract_line_dependencies(
         parent_tokens,
         parent.raw.text,
         parent.raw.start,
         true,
     );
+    if let Some(star) = star_head {
+        parent_deps.blocked_partials.retain(|range| *range != star);
+    }
     found.absorb(&parent_deps);
     // Deeper lines count only where the parsers admit them: beneath a
     // requirement chain, with list bullets counting levels after the shift.

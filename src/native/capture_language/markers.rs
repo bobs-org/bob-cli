@@ -1362,6 +1362,12 @@ pub(super) fn close_inline_mixing_error(bullet: &str) -> String {
     )
 }
 
+/// A dangling inline star at execution: the close head (for example
+/// `x *`) with no spacing hint.
+pub(super) fn close_inline_star_dangling_error(head: &str) -> String {
+    format!("`{head}` is incomplete: type the Work Log text after `*`")
+}
+
 /// A dangling inline number at execution: the close head (for example
 /// `x 2`) plus the task index. A plain `x` close appends the `x2` spacing
 /// hint.

@@ -91,7 +91,10 @@ mod type_marker;
 /// past recordings; three-or-more-digit suffixes were previously reserved.
 /// Revision 39 admits all-link parent tails on past recordings and reports
 /// their parsed existing-task lineup.
-pub(crate) const GRAMMAR_REVISION: u32 = 39;
+/// Revision 40 admits the inline Work Log star `x * <text>` (and the
+/// incomplete `x *`) on close and past lines; previously a leading `*` was
+/// a stray-marker error and a lone trailing one opened the Blocks picker.
+pub(crate) const GRAMMAR_REVISION: u32 = 40;
 
 #[cfg(test)]
 mod tests;

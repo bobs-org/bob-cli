@@ -218,10 +218,13 @@ pub(crate) enum CloseSelectionError {
         worked: Option<u32>,
     },
     /// Unnumbered bullets on a close that works no session task.
+    /// `inline_star` carries the close token when the close's only entry
+    /// is an inline `*` Work Log entry.
     LogPositionalNone {
         raw: String,
         total: usize,
         running_name: Option<String>,
+        inline_star: Option<String>,
     },
     /// More unnumbered bullets than session worked tasks. `worked` holds
     /// the worked tasks in ascending order, `bullets` the bullet count,
@@ -317,6 +320,12 @@ impl fmt::Display for CloseSelectionError {
                             "Work Log bullet {position} (`- *`) logs to task {index} because no other entry names it, but {owner} has {range}"
                         )
                     }
+                    CloseLogOrigin::InlineStar { close_token } => {
+                        write!(
+                            f,
+                            "the `*` Work Log entry on `{close_token}` logs to task {index}, but {owner} has {range}"
+                        )
+                    }
                     CloseLogOrigin::Inline {
                         close_token,
                         explicit,
@@ -379,6 +388,12 @@ impl fmt::Display for CloseSelectionError {
                             "Work Log bullet {position} (`- *`) logs to task {index} because no other entry names it, but task {index} `{block_link}` is deferred, so it can't take a Work Log entry; list it in `<N>` or `!<M>` to log to it"
                         )
                 }
+                CloseLogOrigin::InlineStar { close_token } => {
+                    write!(
+                            f,
+                            "the `*` Work Log entry on `{close_token}` logs to task {index}, but task {index} `{block_link}` is deferred, so it can't take a Work Log entry; list it in `<N>` or `!<M>` to log to it"
+                        )
+                }
                 CloseLogOrigin::Inline {
                     close_token,
                     explicit,
@@ -420,6 +435,12 @@ impl fmt::Display for CloseSelectionError {
                         "Work Log bullet {position} (`- *`) logs to task {index} because no other entry names it, but task {index} `{block_link}` is dropped, so it can't take a Work Log entry"
                     )
                 }
+                CloseLogOrigin::InlineStar { close_token } => {
+                    write!(
+                        f,
+                        "the `*` Work Log entry on `{close_token}` logs to task {index}, but task {index} `{block_link}` is dropped, so it can't take a Work Log entry"
+                    )
+                }
                 _ => {
                     write!(
                         f,
@@ -455,6 +476,12 @@ impl fmt::Display for CloseSelectionError {
                             "Work Log bullet {position} (`- *`) logs to task {index} because no other entry names it, but task {index} `{block_link}` is nested under another bullet, so the close can't write its Work Log; move it to the top level of {owner}"
                         )
                     }
+                    CloseLogOrigin::InlineStar { close_token } => {
+                        write!(
+                            f,
+                            "the `*` Work Log entry on `{close_token}` logs to task {index}, but task {index} `{block_link}` is nested under another bullet, so the close can't write its Work Log; move it to the top level of {owner}"
+                        )
+                    }
                     CloseLogOrigin::Inline {
                         close_token,
                         explicit,
@@ -483,9 +510,22 @@ impl fmt::Display for CloseSelectionError {
                 raw,
                 total,
                 running_name,
+                inline_star,
             } => {
                 let owner = owner_name(running_name);
-                if *total == 0 {
+                if let Some(close_token) = inline_star {
+                    if *total == 0 {
+                        write!(
+                            f,
+                            "{owner} has no numbered Task Links to log the `*` Work Log entry on `{close_token}` to"
+                        )
+                    } else {
+                        write!(
+                            f,
+                            "`{raw}` works none of {owner}'s top-level Task Links, so its `*` Work Log entry has none to log to; list one in `<N>` or `!<M>` to log to it"
+                        )
+                    }
+                } else if *total == 0 {
                     write!(
                         f,
                         "`{raw}` has Work Log bullets, but {owner} has no numbered Task Links to log them to"
@@ -1067,6 +1107,7 @@ fn resolve_close_log_entries(
                     raw: selection.raw.clone(),
                     total: lineup.len(),
                     running_name: running.name.clone(),
+                    inline_star: None,
                 });
             }
             Err(PositionalLogError::TooManyBullets { .. }) => {
@@ -1104,10 +1145,21 @@ fn resolve_close_log_entries(
     )
     .unwrap_or_else(|| top_level_worked.clone());
     if w_star.is_empty() {
+        let inline_star = if resolved.len() == 1 {
+            match &resolved[0].origin {
+                CloseLogOrigin::InlineStar { close_token } => {
+                    Some(close_token.clone())
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         return Err(CloseSelectionError::LogPositionalNone {
             raw: selection.raw.clone(),
             total: lineup.len(),
             running_name: running.name.clone(),
+            inline_star,
         });
     }
     let covered_indices: BTreeSet<u32> = resolved
@@ -1250,7 +1302,8 @@ fn validate_close_log_entries(
                 let worked = match &entry.origin {
                     CloseLogOrigin::Bullet
                     | CloseLogOrigin::PositionalBullet { .. }
-                    | CloseLogOrigin::StarBullet { .. } => None,
+                    | CloseLogOrigin::StarBullet { .. }
+                    | CloseLogOrigin::InlineStar { .. } => None,
                     CloseLogOrigin::Inline { explicit, .. } if *explicit => {
                         None
                     }
@@ -1283,7 +1336,8 @@ fn validate_close_log_entries(
             let worked = match &entry.origin {
                 CloseLogOrigin::Bullet
                 | CloseLogOrigin::PositionalBullet { .. }
-                | CloseLogOrigin::StarBullet { .. } => None,
+                | CloseLogOrigin::StarBullet { .. }
+                | CloseLogOrigin::InlineStar { .. } => None,
                 CloseLogOrigin::Inline { explicit, .. } if *explicit => None,
                 CloseLogOrigin::Inline { .. } => {
                     first_worked_link(lineup, &spans, entry_index)

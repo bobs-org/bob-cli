@@ -1341,13 +1341,10 @@ fn expand_dot_work_log_star_alias(
     let prefix = raw_text.get(line_start..start)?;
     let bullet_prefix = prefix.trim_start_matches([' ', '\t']);
     let bytes = bullet_prefix.as_bytes();
-    if bytes.len() < 2
-        || !matches!(bytes[0], b'-' | b'*' | b'+')
-        || !matches!(bytes[1], b' ' | b'\t')
-        || !bytes[1..].iter().all(|byte| matches!(*byte, b' ' | b'\t'))
-    {
-        return None;
-    }
+    let is_bullet_prefix = bytes.len() >= 2
+        && matches!(bytes[0], b'-' | b'*' | b'+')
+        && matches!(bytes[1], b' ' | b'\t')
+        && bytes[1..].iter().all(|byte| matches!(*byte, b' ' | b'\t'));
 
     let draft = split_capture_draft(raw_text);
     let line_index = draft.items.iter().find_map(|item| {
@@ -1357,7 +1354,52 @@ fn expand_dot_work_log_star_alias(
             .find(|(_, line)| line.raw.start <= start && start < line.raw.end)
             .map(|(line_index, _)| line_index)
     })?;
+
+    // Parent-line branch: `x .` → `x *` right after the close on its own
+    // line. Requires a space or tab before the dot so a glued `x=.` past
+    // segment or word never reaches this lane.
     if line_index == 0 {
+        if is_bullet_prefix {
+            return None;
+        }
+        if !matches!(
+            raw_text.as_bytes().get(start.wrapping_sub(1)),
+            Some(b' ' | b'\t')
+        ) {
+            return None;
+        }
+        let mut candidate = raw_text.to_string();
+        candidate.replace_range(start..cursor, "*");
+        let parsed = super::editor_parse::parse_for_editor_with(
+            &candidate,
+            &EditorParseOptions::routing_off(),
+        );
+        let fires = parsed.spans.iter().any(|span| {
+            span.start == start
+                && span.end == cursor
+                && matches!(span.kind, SpanKind::PomodoroCloseLogIndex)
+        }) || parsed.items.iter().any(|item| {
+            item.needs.contains(&Need::PomodoroCloseLogText)
+                && item.spans.iter().any(|span| {
+                    span.start == start
+                        && span.end == cursor
+                        && matches!(span.kind, SpanKind::InteractivePlaceholder)
+                })
+        });
+        if !fires {
+            return None;
+        }
+        return Some(finish_sigil_alias(
+            raw_text,
+            &candidate,
+            start,
+            cursor,
+            AliasStamp::new(AliasId::WorkLogStar, ".", '*')
+                .at("at a Work Log entry start"),
+        ));
+    }
+
+    if !is_bullet_prefix {
         return None;
     }
 

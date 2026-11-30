@@ -459,13 +459,13 @@ the selection works no task. Only the first token is an \
 index, so `- 1 fixed 3 bugs` logs `fixed 3 bugs` and every backslash \
 stays literal. The outcome is exactly the sub-bullets the user would type \
 by hand under that Task Link, followed by the unchanged close. A close's child lines are Work \
-Log bullets; a token ending in `,` or `~` (`x1,`, `x*1,`, `x*~`) is incomplete and \
-fails, a dangling bullet (`- 1` or `- *`) or dangling inline number (`x 1`) is incomplete and \
+Log bullets (a leading `*` there is a star logging to every worked task); a token ending in `,` or `~` (`x1,`, `x*1,`, `x*~`) is incomplete and \
+fails, a dangling bullet (`- 1` or `- *`) or dangling inline entry (`x 1` or `x *`) is incomplete and \
 fails, whitespace is \
 never allowed inside the lists, and `xx`/`xa`/`Plan x`/a capitalized `X…` stay ordinary \
 prose. A trailing `*`/`!` with no numbers is a valid wildcard group instead of a dangling state, so `x*` and `x!` are valid. Entry text is literal (`@route`, `@@route`, `%s`, `%p`, `%`, \
 `#`, and `:query` stay text; plain wikilinks are allowed), while block \
-links, embeds, and code fences are rejected. An inline entry plus child \
+links, embeds, and code fences are rejected. An inline `*` entry (`x * <text>`) logs to every worked task. An inline entry plus child \
 bullets fails with the bullet to write. A chain line's bullets attach to \
 its `x`, and an inline entry chains too (`x wired the lexer =` closes \
 with the entry then starts, `-2 x wired the lexer` shortens then closes). \

@@ -733,16 +733,20 @@ fn check_index_loggable(
 pub(crate) enum CloseInlineLex {
     /// A complete entry: the resolved task index, its range when typed
     /// (`None` for the default number, which gets no index span), the
-    /// whitespace-normalized text, and the text byte range.
+    /// whitespace-normalized text, and the text byte range. A star entry
+    /// (`x * <text>`) reports `all: true`, `index: None`, and
+    /// `index_range` over the `*` token.
     Entry {
         index: Option<u32>,
         index_range: Option<(usize, usize)>,
         text: String,
         text_range: (usize, usize),
+        all: bool,
     },
-    /// A dangling number: the entry holds only a task number so far.
+    /// A dangling number: the entry holds only a task number so far. A
+    /// dangling star head (`x *`) reports `index: None`.
     Dangling {
-        index: u32,
+        index: Option<u32>,
         index_range: (usize, usize),
     },
 }
@@ -895,9 +899,10 @@ pub(crate) fn lex_close_inline_entry_with_all(
             range,
         });
     }
-    // 4. A lone marker before the entry is stray (`-`, `+`, `*`, `--`, `++`).
-    // `-2` and `+1` are entry text, never stray.
-    if matches!(first.text, "-" | "+" | "*" | "--" | "++") {
+    // 4. A lone marker before the entry is stray (`-`, `+`, `--`, `++`;
+    // `*` heads the inline star below). `-2` and `+1` are entry text,
+    // never stray.
+    if matches!(first.text, "-" | "+" | "--" | "++") {
         let rest = &entry_tokens[1..];
         let fixed = if rest.is_empty() {
             close_token.to_string()
@@ -907,6 +912,71 @@ pub(crate) fn lex_close_inline_entry_with_all(
         return Err(CloseLogError {
             message: close_inline_stray_error(first.text, &fixed),
             range: (first.start, first.end),
+        });
+    }
+    // 4b. A leading `*` token makes the entry a star: it logs to every
+    // worked task. Only the exact whitespace-separated `*` counts; `*2`,
+    // `*bold*`, and `**` keep their current paths.
+    if first.text == "*" {
+        let rest = &entry_tokens[1..];
+        // Loggability before dangling, as for bullets: a close that works
+        // no task fails even for a lone `*`.
+        if default_log_index_with_all(
+            in_progress,
+            park,
+            complete,
+            drop,
+            park_all,
+            complete_all,
+        )
+        .is_none()
+            && !park_all
+            && !complete_all
+        {
+            let (listed, completed) =
+                not_worked_suggestions(1, in_progress, park, complete, drop);
+            let range = (
+                first.start,
+                entry_tokens
+                    .last()
+                    .map(|token| token.end)
+                    .unwrap_or(first.end),
+            );
+            return Err(CloseLogError {
+                message: close_inline_no_default_error(
+                    close_token,
+                    &listed,
+                    &completed,
+                ),
+                range,
+            });
+        }
+        if rest.is_empty() {
+            return Ok(CloseInlineLex::Dangling {
+                index: None,
+                index_range: (first.start, first.end),
+            });
+        }
+        // Text after the star is literal, with no index parsing.
+        if let Some(last) = rest.last()
+            && is_task_link_token(last.text)
+        {
+            return Err(CloseLogError {
+                message: close_inline_task_link_error(last.text),
+                range: (last.start, last.end),
+            });
+        }
+        let text = check_inline_text(rest)?;
+        let text_range = (
+            rest.first().map(|token| token.start).unwrap_or(first.end),
+            rest.last().map(|token| token.end).unwrap_or(first.end),
+        );
+        return Ok(CloseInlineLex::Entry {
+            index: None,
+            index_range: Some((first.start, first.end)),
+            text,
+            text_range,
+            all: true,
         });
     }
     // 5. No-spaces hint: the spaceless join lexes as a selection. A
@@ -981,7 +1051,7 @@ pub(crate) fn lex_close_inline_entry_with_all(
         let rest = &entry_tokens[1..];
         if rest.is_empty() {
             return Ok(CloseInlineLex::Dangling {
-                index,
+                index: Some(index),
                 index_range: (first.start, first.end),
             });
         }
@@ -1005,6 +1075,7 @@ pub(crate) fn lex_close_inline_entry_with_all(
             index_range: Some((first.start, first.end)),
             text,
             text_range,
+            all: false,
         });
     }
     // 8. No default: the close works no task.
@@ -1058,6 +1129,7 @@ pub(crate) fn lex_close_inline_entry_with_all(
         index_range: None,
         text,
         text_range,
+        all: false,
     })
 }
 
@@ -1453,18 +1525,33 @@ pub(crate) fn log_entry_from_inline(
             index,
             index_range,
             text,
+            all,
             ..
-        } => CloseLogEntry {
-            index: *index,
-            text: text.clone(),
-            details: Vec::new(),
-            all: false,
-            origin: CloseLogOrigin::Inline {
-                close_token: close_token.to_string(),
-                explicit: index_range.is_some(),
-                default_index,
-            },
-        },
+        } => {
+            if *all {
+                CloseLogEntry {
+                    index: None,
+                    text: text.clone(),
+                    details: Vec::new(),
+                    all: true,
+                    origin: CloseLogOrigin::InlineStar {
+                        close_token: close_token.to_string(),
+                    },
+                }
+            } else {
+                CloseLogEntry {
+                    index: *index,
+                    text: text.clone(),
+                    details: Vec::new(),
+                    all: false,
+                    origin: CloseLogOrigin::Inline {
+                        close_token: close_token.to_string(),
+                        explicit: index_range.is_some(),
+                        default_index,
+                    },
+                }
+            }
+        }
         CloseInlineLex::Dangling { .. } => {
             unreachable!("dangling inline entries never become specs")
         }
@@ -1827,7 +1914,7 @@ mod tests {
     fn inline_entry_reports_dangling() {
         match lex_inline("x", "2").expect("dangling") {
             CloseInlineLex::Dangling { index, index_range } => {
-                assert_eq!(index, 2);
+                assert_eq!(index, Some(2));
                 assert_eq!(index_range, (0, 1));
             }
             CloseInlineLex::Entry { .. } => panic!("entry"),

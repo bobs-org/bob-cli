@@ -3013,7 +3013,10 @@ pub(super) fn parse_editor_close_item<'a>(
         }
         Ok(CloseInlineLex::Dangling { index, index_range }) => {
             if has_bullet_child {
-                let bullet = format!("- {index}");
+                let bullet = match index {
+                    Some(number) => format!("- {number}"),
+                    None => "- *".to_string(),
+                };
                 let mut spans = selection_spans(&lexed_selection);
                 spans.push(Span {
                     start: index_range.0,
@@ -3066,20 +3069,24 @@ pub(super) fn parse_editor_close_item<'a>(
             ))
         }
         Ok(entry @ CloseInlineLex::Entry { .. }) => {
-            let (index, index_range, text, text_range) = match &entry {
+            let (index, index_range, text, text_range, all) = match &entry {
                 CloseInlineLex::Entry {
                     index,
                     index_range,
                     text,
                     text_range,
-                } => (*index, *index_range, text.clone(), *text_range),
+                    all,
+                } => (*index, *index_range, text.clone(), *text_range, *all),
                 CloseInlineLex::Dangling { .. } => unreachable!(),
             };
             if has_bullet_child {
-                // A defaulted inline entry beside unnumbered bullets
+                // A star inline entry suggests the star bullet; a
+                // defaulted inline entry beside unnumbered bullets
                 // suggests the unnumbered form: a numbered suggestion
                 // would itself fail as mixed numbering.
-                let bullet = if index_range.is_none()
+                let bullet = if all {
+                    format!("- * {text}")
+                } else if index_range.is_none()
                     && close_first_bullet_is_unnumbered(&item.lines[1..])
                 {
                     format!("- {text}")
@@ -4027,7 +4034,10 @@ fn parse_editor_past_item<'a>(
         }
         Ok(CloseInlineLex::Dangling { index, index_range }) => {
             if has_bullet_child {
-                let bullet = format!("- {index}");
+                let bullet = match index {
+                    Some(number) => format!("- {number}"),
+                    None => "- *".to_string(),
+                };
                 let mut spans = base_past_spans.clone();
                 spans.extend(close_sub_spans.clone());
                 spans.sort_by_key(|s| (s.start, s.end));
@@ -4089,17 +4099,20 @@ fn parse_editor_past_item<'a>(
             ))
         }
         Ok(entry @ CloseInlineLex::Entry { .. }) => {
-            let (index, index_range, text, text_range) = match &entry {
+            let (index, index_range, text, text_range, all) = match &entry {
                 CloseInlineLex::Entry {
                     index,
                     index_range,
                     text,
                     text_range,
-                } => (*index, *index_range, text.clone(), *text_range),
+                    all,
+                } => (*index, *index_range, text.clone(), *text_range, *all),
                 CloseInlineLex::Dangling { .. } => unreachable!(),
             };
             if has_bullet_child {
-                let bullet = if index_range.is_none()
+                let bullet = if all {
+                    format!("- * {text}")
+                } else if index_range.is_none()
                     && close_first_bullet_is_unnumbered(&item.lines[1..])
                 {
                     format!("- {text}")

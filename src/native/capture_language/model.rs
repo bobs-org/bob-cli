@@ -481,9 +481,10 @@ pub(crate) struct CloseLogEntry {
     /// unescaped, final, whitespace-normalized text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) details: Vec<String>,
-    /// `true` for a `- * <text>` star bullet that logs to every remaining
-    /// worked task. Omitted from JSON when false. Always matches
-    /// `origin == StarBullet`.
+    /// `true` for a `- * <text>` star bullet — or the close line's own
+    /// `* <text>` entry — that logs to every remaining worked task.
+    /// Omitted from JSON when false. Always matches a star origin.
+    /// (`StarBullet` or `InlineStar`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) all: bool,
     /// Where the entry was typed: a child bullet or the close line itself.
@@ -517,6 +518,9 @@ pub(crate) enum CloseLogOrigin {
         explicit: bool,
         default_index: Option<u32>,
     },
+    /// The close line's own `* <text>` entry; it logs to every worked
+    /// task.
+    InlineStar { close_token: String },
 }
 
 impl PomodoroCloseSpec {

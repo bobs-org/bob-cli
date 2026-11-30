@@ -1401,7 +1401,6 @@ fn rewrite_draft_dot_route_alias_stays_literal() {
         ),
         ("Buy milk.", "Buy milk.".len()),
         ("Buy milk @.", "Buy milk @.".len()),
-        ("x .", 3),
         ("=deep .", 7),
         ("+5 .", 4),
         ("x log work .", 12),

@@ -210,7 +210,7 @@ command also best-effort reads the configured vault's theme catalog and adds \
 theme refs; if the catalog is unavailable, parsing still succeeds without \
 those refs. It never writes to the vault or reads the clipboard, and takes no \
 --bob-dir. A '%c' directive still succeeds without reading the clipboard.\n\n\
-Success JSON reports `grammar: 39` for the capture-language revision while \
+Success JSON reports `grammar: 40` for the capture-language revision while \
 `schema_version` stays 1. An admitted requirement bullet's checkbox (`[ ] ` \
 under a task or requirement) reports a `req_marker` span with its \
 requirement `depth`; refused positions report `req_in_drawer`, \
@@ -377,14 +377,14 @@ its wikilink spans); the human `close` line reads \
 (`log 'wired the lexer'` with no number for entries resolved at execution, `* 'code review'` for a star bullet). \
 One entry may sit on the close line itself (`bob capture-parse -f json -- \
 'x wired it'`): it logs to the first task the close works, or to the \
-first listed worked task when numbered lists are typed. Under wildcard intent, the default index is \
+first listed worked task when numbered lists are typed. A leading `*` makes it a star (`x * <text>` logs to every worked task, like `- * <text>`). Under wildcard intent, the default index is \
 omitted and Bob resolves it to the first eligible top-level worked Task Link. The item `body` stays the close token \
 (`x`), the spec `log` carries the entry with an index only when lexically resolved, an \
 explicit number gets a `pomodoro_close_log_index` span on the close line \
 while the default gets none, and entry text keeps its wikilink spans. A \
 dangling inline number (`bob capture-parse -f json -- 'x 2'`) reports mode \
 'incomplete' needing `pomodoro_close_log_text` with the partial spec and an \
-`interactive_placeholder` span over the number instead of its index span. \
+`interactive_placeholder` span over the number instead of its index span. A dangling star (`bob capture-parse -f json -- 'x *'`) reports the same need with the placeholder over `*`. \
 Several entries still use child bullets below the close (`- [<n>] <text>`, `- * <text>`, with \
 two-space `  - <detail>` details nesting under their entry): bullets are numbered \
 all or none except star bullets, which never fix the list's kind, and unnumbered bullets log in order to the close's worked tasks \
@@ -5305,7 +5305,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 39);
+        assert_eq!(value["grammar"], 40);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -5373,7 +5373,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 39);
+        assert_eq!(value["grammar"], 40);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -6227,7 +6227,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 39);
+        assert_eq!(value["grammar"], 40);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");
