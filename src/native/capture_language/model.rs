@@ -702,10 +702,25 @@ pub(crate) struct PomodoroPastSpec {
     /// Segment suffix at the end of `E`, when typed. Omitted when none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) segment: Option<PastSegment>,
+    /// Existing-task lineup tokens on the parent line, in typed order.
+    /// The close planner resolves and writes them in the same batch as the
+    /// recording. Empty when the past token has no all-link tail.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) links: Vec<PomodoroPastTaskLink>,
     /// Close selection after the second `=`, in the existing close shape.
     pub(crate) close: PomodoroCloseSpec,
     /// Stack position within a maximal run of consecutive past items.
     pub(crate) stack: PastStackPos,
+}
+
+/// One existing task requested by an all-link `x=` parent-line tail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct PomodoroPastTaskLink {
+    pub(crate) route: String,
+    pub(crate) block_id: String,
+    /// `true` for the active-task `^route:id` spelling.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) active: bool,
 }
 
 /// Stack position of one past member inside its maximal consecutive run.

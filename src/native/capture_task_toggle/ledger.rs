@@ -40,6 +40,10 @@ pub(crate) enum PomodoroLinkTarget<'a> {
     LiteralName(&'a str),
     ExactName(&'a str),
     Entry(&'a capture_pomodoros::PomodoroRef),
+    /// Append directly to the explicit open entry used by an `x=` past
+    /// recording. Unlike ordinary capture links, this never follows or
+    /// relocates a task's queue link.
+    ExplicitPast(&'a capture_pomodoros::PomodoroRef),
 }
 
 impl PomodoroLinkTarget<'_> {
@@ -48,7 +52,7 @@ impl PomodoroLinkTarget<'_> {
             Self::Named(name)
             | Self::LiteralName(name)
             | Self::ExactName(name) => Some(name),
-            Self::Implicit | Self::Entry(_) => None,
+            Self::Implicit | Self::Entry(_) | Self::ExplicitPast(_) => None,
         }
     }
 }
@@ -86,6 +90,42 @@ pub(crate) fn plan_pomodoro_link_ledger(
     let line_texts = lines.iter().map(|line| line.text).collect::<Vec<_>>();
     let section = pomodoro::pomodoros_section_range(&line_texts)
         .ok_or(LinkRelocationError::NoPomodorosSection)?;
+    if let PomodoroLinkTarget::ExplicitPast(pomodoro_ref) = target {
+        let entry = match scan.by_ref(pomodoro_ref) {
+            capture_pomodoros::PomodoroRefLookup::Found(entry)
+                if entry.state == PomodoroState::Open =>
+            {
+                entry
+            }
+            capture_pomodoros::PomodoroRefLookup::Found(_) => {
+                return Err(LinkRelocationError::PomodoroClosed);
+            }
+            capture_pomodoros::PomodoroRefLookup::Stale
+            | capture_pomodoros::PomodoroRefLookup::Ambiguous => {
+                return Err(LinkRelocationError::StalePomodoro);
+            }
+        };
+        let destination = endpoint_from_entry(entry);
+        let (content, already_linked, placement) = insert_link_into_entry(
+            day_contents,
+            &lines,
+            entry.line - 1,
+            block_link,
+        );
+        return Ok(PomodoroLinkLedgerPlan {
+            content,
+            has_changes: !already_linked,
+            action: if already_linked {
+                PomodoroLinkLedgerAction::AlreadyCurrent
+            } else {
+                PomodoroLinkLedgerAction::Linked
+            },
+            placement,
+            source: None,
+            destination,
+            creates_pomodoro: false,
+        });
+    }
     let movable =
         find_movable_task_links(&lines, &scan, section.clone(), block_link);
     let queue = match movable.as_slice() {
@@ -193,6 +233,9 @@ pub(crate) fn plan_pomodoro_link_ledger(
                     Err(LinkRelocationError::StalePomodoro)
                 }
             }
+        }
+        PomodoroLinkTarget::ExplicitPast(_) => {
+            unreachable!("explicit past link target was handled above")
         }
         PomodoroLinkTarget::Implicit => {
             if let Some(q) = queue {

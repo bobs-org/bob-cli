@@ -45,6 +45,95 @@ use super::model::*;
 use super::tokens::{parse_caret_link_token, parse_pomodoro_route_token};
 use crate::native::capture_pomodoro_close::wikilink_tokens;
 
+/// Source ranges for one route and block ID inside an `x=` task-link tail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PastTaskLinkSpan {
+    pub(crate) route: (usize, usize),
+    pub(crate) block_id: (usize, usize),
+    pub(crate) active: bool,
+}
+
+/// Parse the additive all-link parent tail shared by execution and editor
+/// parsing. Mixed prose is left to the established inline Work Log lexer.
+pub(crate) fn lex_past_task_link_tail(
+    tokens: &[Token<'_>],
+) -> Result<Option<(Vec<PomodoroPastTaskLink>, Vec<PastTaskLinkSpan>)>, String>
+{
+    if tokens.is_empty()
+        || tokens.iter().any(|token| {
+            !token.text.starts_with('@') && !token.text.starts_with('^')
+        })
+    {
+        return Ok(None);
+    }
+
+    let mut links = Vec::with_capacity(tokens.len());
+    let mut spans = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        let (route, block_id, active, has_extra) = if token
+            .text
+            .starts_with('^')
+        {
+            let (route, parts) = parse_caret_link_token(token.text)?;
+            (
+                route,
+                parts.block_id,
+                true,
+                parts.pomodoro_name.is_some()
+                    || parts.start.is_some()
+                    || parts.close.is_some(),
+            )
+        } else {
+            if token.text.starts_with("@!") {
+                return Err(past_task_link_tail_error(token.text));
+            }
+            let parsed = parse_pomodoro_route_token(token.text)?;
+            let Some(route) = parsed.route else {
+                return Err(past_task_link_tail_error(token.text));
+            };
+            let CaptureKind::Pomodoro {
+                block_id,
+                pomodoro_name,
+                start,
+                close,
+                ..
+            } = parsed.kind
+            else {
+                return Err(past_task_link_tail_error(token.text));
+            };
+            (
+                route,
+                block_id,
+                false,
+                pomodoro_name.is_some() || start.is_some() || close.is_some(),
+            )
+        };
+        if has_extra {
+            return Err(past_task_link_tail_error(token.text));
+        }
+        let route_start = token.start + 1;
+        let route_end = route_start + route.len();
+        let id_start = route_end + 1;
+        links.push(PomodoroPastTaskLink {
+            route,
+            block_id: block_id.clone(),
+            active,
+        });
+        spans.push(PastTaskLinkSpan {
+            route: (route_start, route_end),
+            block_id: (id_start, id_start + block_id.len()),
+            active,
+        });
+    }
+    Ok(Some((links, spans)))
+}
+
+fn past_task_link_tail_error(token: &str) -> String {
+    format!(
+        "`{token}` is not a bare task link; use only `@route:block-id` or `^route:block-id` after an `x=` recording (put session selection on `x=`)"
+    )
+}
+
 /// One lexed Work Log entry: the numbered Task Link plus its literal text,
 /// its nested detail lines, and the absolute byte ranges of the index token,
 /// the entry text (first text token start through last text token end), and

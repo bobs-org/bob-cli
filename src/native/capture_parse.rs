@@ -209,7 +209,7 @@ command also best-effort reads the configured vault's theme catalog and adds \
 theme refs; if the catalog is unavailable, parsing still succeeds without \
 those refs. It never writes to the vault or reads the clipboard, and takes no \
 --bob-dir. A '%c' directive still succeeds without reading the clipboard.\n\n\
-Success JSON reports `grammar: 38` for the capture-language revision while \
+Success JSON reports `grammar: 39` for the capture-language revision while \
 `schema_version` stays 1. An admitted requirement bullet's checkbox (`[ ] ` \
 under a task or requirement) reports a `req_marker` span with its \
 requirement `depth`; refused positions report `req_in_drawer`, \
@@ -253,7 +253,9 @@ shift, an optional pomodoro_split object for a whole-item `=/` split, an optiona
 whole-item close, and structured diagnostics. \
 An `x=` item adds a text-only `pomodoro_past` object (the typed name, \
 blocks, repair flag, optional segment suffix, stack position with optional \
-pin and lead blocks, and existing close spec) plus `pomodoro_past`, \
+pin and lead blocks, existing close spec, and optional `links[]` entries \
+with normalized route, block ID, active-task sigil, and source spans) plus \
+`pomodoro_past`, \
 `pomodoro_past_repair`, and `pomodoro_past_segment` spans. A run of `x=` \
 items hangs from one place: a start suffix (`~`, `~n`, `~HHMM`) goes on its first \
 item and an end suffix (`~n+`, `~HHMM+`, `~~`) on its last. \
@@ -1002,6 +1004,8 @@ struct PastWire {
     repair: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     segment: Option<PomodoroPastSpecSegmentWire>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    links: Vec<capture_language::PomodoroPastTaskLink>,
     stack: PastStackWire,
     close: PomodoroCloseSpec,
 }
@@ -1066,6 +1070,7 @@ fn past_wire(spec: &PomodoroPastSpec) -> PastWire {
                 clock: segment.clock.clone(),
             }
         }),
+        links: spec.links.clone(),
         stack: PastStackWire {
             index: spec.stack.index,
             size: spec.stack.size,
@@ -5259,7 +5264,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 38);
+        assert_eq!(value["grammar"], 39);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -5327,7 +5332,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 38);
+        assert_eq!(value["grammar"], 39);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -6181,7 +6186,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 38);
+        assert_eq!(value["grammar"], 39);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

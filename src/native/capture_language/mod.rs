@@ -89,7 +89,9 @@ mod type_marker;
 /// directive.
 /// Revision 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on
 /// past recordings; three-or-more-digit suffixes were previously reserved.
-pub(crate) const GRAMMAR_REVISION: u32 = 38;
+/// Revision 39 admits all-link parent tails on past recordings and reports
+/// their parsed existing-task lineup.
+pub(crate) const GRAMMAR_REVISION: u32 = 39;
 
 #[cfg(test)]
 mod tests;
@@ -233,6 +235,7 @@ pub(crate) use self::model::PomodoroCloseSpec;
 pub(crate) use self::model::PomodoroLinkSpelling;
 pub(crate) use self::model::PomodoroMergeSpec;
 pub(crate) use self::model::PomodoroPastSpec;
+pub(crate) use self::model::PomodoroPastTaskLink;
 pub(crate) use self::model::PomodoroShiftSpec;
 pub(crate) use self::model::PomodoroSplitSpec;
 pub(crate) use self::model::PomodoroStartSpec;

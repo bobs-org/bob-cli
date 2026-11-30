@@ -68,10 +68,13 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 38` revision. Clients can use it to distinguish
+additive top-level `grammar: 39` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`)
-on past recordings; three-or-more-digit suffixes were previously reserved.
+envelope. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on
+past recording parent lines. Link-local session modifiers are refused; Work
+Log text stays in authored child bullets. Grammar 38 admits four-digit clock
+pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes
+were previously reserved.
 Grammar 37 adds the `%o` off-clock task directive, which writes
 `#off` onto the new task its line creates; previously `%o` was an unknown
 directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which

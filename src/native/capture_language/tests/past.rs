@@ -95,6 +95,80 @@ fn past_both_spellings_produce_equal_specs() {
 }
 
 #[test]
+fn past_all_link_parent_tail_is_shared_by_execution_and_editor() {
+    let raw = "x=lunch~1130 @love:lunch ^love:errands";
+    let parsed = execute(raw).expect("all-link tail parses");
+    let spec = past_spec(&parsed);
+    assert_eq!(
+        spec.links,
+        vec![
+            PomodoroPastTaskLink {
+                route: "love".to_string(),
+                block_id: "lunch".to_string(),
+                active: false,
+            },
+            PomodoroPastTaskLink {
+                route: "love".to_string(),
+                block_id: "errands".to_string(),
+                active: true,
+            },
+        ]
+    );
+    assert!(spec.close.log.is_empty());
+
+    let edit = editor(raw);
+    assert_eq!(edit.mode, EditorMode::PomodoroPast);
+    assert!(edit.diagnostics.is_empty());
+    assert_eq!(editor_past(&edit).links, spec.links);
+    let ranges = ranges(&edit);
+    for (token, route_kind, id_kind) in [
+        (
+            "@love:lunch",
+            SpanKind::PomodoroRoute,
+            SpanKind::PomodoroBlockId,
+        ),
+        (
+            "^love:errands",
+            SpanKind::ActiveTaskRoute,
+            SpanKind::ActiveTaskBlockId,
+        ),
+    ] {
+        let start = raw.find(token).expect("link token");
+        assert!(ranges.contains(&(start + 1, start + 5, route_kind)));
+        let id_start = start + 6;
+        assert!(ranges.contains(&(
+            id_start,
+            id_start + token.split(':').nth(1).unwrap().len(),
+            id_kind
+        )));
+    }
+
+    let with_log =
+        "x=2build=1!2 @love:first @love:second\n- 1 ate before pickup";
+    let parsed = execute(with_log).expect("child log with parent lineup");
+    let spec = past_spec(&parsed);
+    assert_eq!(spec.links.len(), 2);
+    assert_eq!(spec.close.log.len(), 1);
+    assert_eq!(spec.close.log[0].text, "ate before pickup");
+    let edit = editor(with_log);
+    assert_eq!(edit.mode, EditorMode::PomodoroPast);
+    assert!(edit.diagnostics.is_empty());
+    assert_eq!(editor_past(&edit).links, spec.links);
+}
+
+#[test]
+fn past_link_tail_rejects_link_local_session_modifiers() {
+    for raw in ["x=2 @love:lunch=x1", "x=2 ^love:lunch#meal"] {
+        let error = execute(raw).expect_err("link-local modifier must refuse");
+        assert!(error.contains("not a bare task link"), "{error}");
+        let edit = editor(raw);
+        assert_eq!(edit.mode, EditorMode::PomodoroPast);
+        assert_eq!(edit.diagnostics.len(), 1);
+        assert_eq!(edit.diagnostics[0].message, error);
+    }
+}
+
+#[test]
 fn past_teaching_errors_name_token_and_rewrite() {
     let rows = vec![
         ("x=3-1", "x=3"),

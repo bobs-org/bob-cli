@@ -33,7 +33,7 @@ fn past_parse_reports_full_contract_and_grammar_14() {
     // Single unnamed past.
     let one = parse("x=3");
     assert_eq!(one["schema_version"], 1);
-    assert_eq!(one["grammar"], 38);
+    assert_eq!(one["grammar"], 39);
     assert_eq!(one["mode"], "pomodoro_past");
     assert_eq!(one["body"], "x=3");
     assert_eq!(one["section"], serde_json::Value::Null);
@@ -134,6 +134,42 @@ fn past_parse_reports_full_contract_and_grammar_14() {
         assert_ne!(prose["mode"], "pomodoro_past", "{text}");
         assert!(prose.get("pomodoro_past").is_none(), "{text}");
     }
+}
+
+#[test]
+fn past_parse_reports_existing_task_lineup_and_link_spans() {
+    let parsed = parse("x=lunch~1130 @love:lunch ^love:errands");
+    assert_eq!(parsed["grammar"], 39);
+    assert_eq!(parsed["mode"], "pomodoro_past");
+    assert_eq!(
+        parsed["pomodoro_past"]["links"],
+        serde_json::json!([
+            {"route": "love", "block_id": "lunch"},
+            {"route": "love", "block_id": "errands", "active": true}
+        ])
+    );
+    let spans: Vec<_> = parsed["spans"].as_array().unwrap().iter().collect();
+    assert!(spans.contains(&&serde_json::json!({
+        "start": 14,
+        "end": 18,
+        "kind": "pomodoro_route"
+    })));
+    assert!(spans.contains(&&serde_json::json!({
+        "start": 19,
+        "end": 24,
+        "kind": "pomodoro_block_id"
+    })));
+    assert!(spans.contains(&&serde_json::json!({
+        "start": 26,
+        "end": 30,
+        "kind": "active_task_route"
+    })));
+    assert!(spans.contains(&&serde_json::json!({
+        "start": 31,
+        "end": 38,
+        "kind": "active_task_block_id"
+    })));
+    assert_eq!(parsed["diagnostics"], serde_json::json!([]));
 }
 
 #[test]

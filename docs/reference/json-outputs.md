@@ -153,10 +153,9 @@ bob capture-complete -c 5 -f json -- '@eat#'
 
 Near-spellings warn `record_value_near` with no rewrite. Parse reports
 `severity`/`code`/`message`/`range`; complete adds `authored`/`proposed`.
-Past results are `kind: "pomodoro_past"`; batches report `recorded`/`trimmed`
-and warn `pomodoro_past_trim`. Pinned runs add `segment` and `stack.pin`.
-Stale previews refuse `pomodoro_past_windows_changed`; `pomodoro_past_segment`
-lists tail/`~1…~N`/head rows.
+Parsed `pomodoro_past.links[]` has `route`/`block_id` and optional `active: true`
+(`^`); aliases resolve at capture. Close includes retained links and clock
+(`off_clock: true` off-clock; omitted/false Worked).
 
 `relation_label` rows include `label`, `key`, `count`, `replacement`,
 `inverse`, `hide_replacement` (`||`). A typed query row is first (`typed`,

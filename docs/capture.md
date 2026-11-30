@@ -175,7 +175,7 @@ anything is written, and any failure rolls the whole batch back.
 | `x` + `- [<n>] <text>` / `- * <text>` (+ `  - <detail>`) | Several entries while closing: bullets are numbered all or none except star bullets — a numbered bullet logs its text to worked task `<n>`, unnumbered bullets log in order to the close's worked tasks (one worked task takes them all, otherwise bullet `i` logs to worked task `i`), and `- * <text>` logs the same entry to every worked task no other entry in this close logs to; a two-space bullet nests an undated detail under its entry; an inline entry plus bullets fails |
 | `+2 x`, `x =`, `x =bugs`, `x =~2`, `x wired the lexer =` | Same-line session-operator chain: whitespace-separated session tokens on one line run left to right exactly like blank-line items; an inline entry sits right after its close with operators trailing (`x wired the lexer =` closes with the entry then starts); `x =~2` closes then starts without link 2 of the next lineup, while `x~2 =` drops link 2 of the running session and then starts |
 | `x =` + `- 1 wired the lexer` | Close with a Work Log bullet in a chain: the child lines attach to the line's `x`, so this logs the entry then starts the next session |
-| `x=E[s][!][=X]` | Record finished work ending at the next five-minute boundary (or at a timeline segment with `s`); `E` is an optional positive block count or name, `!` permits trimming a closed row's edge, and the optional second `=X` applies the existing close outcomes |
+| `x=E[s][!][=X] [@route:id ...]` | Record finished work and optionally attach existing tasks; `E` is an optional positive block count or name, `!` permits trimming a closed row's edge, and the optional second `=X` applies the existing close outcomes |
 | `@route:block-id=x…` with no other text | Put that existing task into the running session, then close it (own-prerequisite Blocked targets drop those links first; a refused drop keeps today's history link); the `=` is the suffix separator, a `Nx` size may precede the `x` (`@route:block-id=2x!1` closes at 10 minutes), the same selection may follow the `x`, and numbers refer to the post-link lineup |
 | `^route:block-id=x…` with no other text | Identical execution; `^` is the active-task spelling |
 | `<text> @route:block-id=x…` | Create the new Pomodoro-linked task in the running session, then close it; numbers refer to the post-link lineup |
@@ -6095,6 +6095,7 @@ this shape:
 
 ```text
 x=E[s][!][=X] [work-log entry]
+x=E[s][!][=X] @route:block-id [^route:block-id ...]
 ```
 
 `E` is empty, a positive number of five-minute blocks, or a Pomodoro name.
@@ -6111,6 +6112,11 @@ edge repair against older closed rows. The optional second `=X` uses the
 existing close selection grammar, including Work Log entries and task
 outcomes. Before the second `=` is when; after it are tasks. `~` steps back
 along today's timeline; `+` hangs the session on the segment's far end.
+An optional parent-line tail can instead contain one or more bare existing-task
+links (`@route:block-id` or `^route:block-id`) and no other words. The two
+forms cannot be mixed on the parent line. Existing inline Work Log text stays
+valid; when a lineup also needs a Work Log, put it in child bullets below the
+parent. Child bullets keep the normal close-log grammar.
 
 | Typed | Meaning |
 | --- | --- |
@@ -6121,6 +6127,9 @@ along today's timeline; `+` hangs the session on the segment's far end.
 | `x=build2 x=fix3` | Record BUILD for 10 minutes, then FIX for 15 minutes |
 | `x=2fix=*3 apollo agent` | Record FIX for 10 minutes, park task 3, and log `apollo agent` at the close time |
 | `x==1!2` | Record 25 minutes; keep task 1 in progress and complete task 2 |
+| `x=lunch~1130=* @love:lunch` | Record LUNCH at 11:30, attach the existing task, and park it without moving another queued copy |
+| `x=~1130 @love:lunch ^love:errands` | Record an unnamed session with both tasks, in that order |
+| `x=meal=* @love:lunch` followed by `- 1 ate before pickup` | Attach LUNCH and log the note to its first task |
 
 Each maximal consecutive run of `x=` items is one stack. Same-line tokens
 and blank-line-separated items both count. Another operator or any ordinary
@@ -6258,7 +6267,16 @@ timed row. Every member of a clock-pinned run instead creates a fresh row:
 an unnamed clock member writes an unnamed closed row even with no planned
 placeholder, and a named clock member creates its own row even when the name
 matches a planned or running session. Neither target selection nor recording
-borrows a placeholder's children. `x=meet` uses the typed duration rather
+borrows a placeholder's children. An all-link parent tail attaches tasks to
+the recording's explicit row; it never relocates a matching Task Link from
+another placeholder. On legacy targets new links append after their existing
+lineup. `=*` parks the recorded tasks without creating a carried continuation.
+Resolve, link guards, schedule changes, close outcomes, logs, and ledger writes
+share one transaction, so a missing or ineligible task leaves every file
+unchanged. After close outcomes, the recording is stamped from the links it
+keeps: all retained tasks off-clock gives `[off::]` and `◌ off-clock`; every
+other lineup, including no links, gives `[t::]` and `Worked`. A mixed lineup is
+Worked. `x=meet` uses the typed duration rather
 than the calendar event run. A recorded row is inserted chronologically
 among completed rows and before open rows. Carried links keep a continuation
 at the source placeholder's slot; when nothing carries, Bob leaves no empty
@@ -7751,7 +7769,7 @@ merge hand-off offer rows, omitted when empty) and `repaired_files[]`;
 ordinary items omit the empty fields. Merge-only offers get their own Pull-In
 copy (`Link “T” in place of “S”` / `Link “T” in place of N merged tasks`), and
 the CLI's dependent rows print titles from `consequences`.
-`capture-parse` and `capture-complete` report grammar revision 38. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
+`capture-parse` and `capture-complete` report grammar revision 39. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
 refuses an operator-only first-line body after an existing-task link start,
 teaching a glued later-start `+` for a single `++[N]` operator. Grammar 18
 treats trailing `+` after a bare start name as later-start timing (`=fix2+`,
@@ -9221,14 +9239,14 @@ bob capture-parse [-f|--format human|json] [-R|--no-ref] [--] [TEXT]...
 
 Reports the authoritative capture grammar's reading of `TEXT` so an editor can
 highlight capture syntax and Obsidian wikilinks while the user is still typing.
-Success JSON includes top-level `grammar: 38` while keeping `schema_version: 1`.
+Success JSON includes top-level `grammar: 39` while keeping `schema_version: 1`.
 It shares the tokenizer, terminal-marker extraction, and `@token`
 classification with `bob capture`. Parse consults local metadata but never
 executes the draft; a successful parse does not guarantee a successful
 capture. Wikilink highlighting is syntax-only and additive; it does
 not change capture routing or diagnostics.
 
-Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings. Grammar 37 adds the `%o` off-clock task directive. Grammar 36 adds the fresh `%f` / `%f0` task directives. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives. Grammar 34 admits authored child bullets under a note-less existing-task link
+Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings. Grammar 37 adds the `%o` off-clock task directive. Grammar 36 adds the fresh `%f` / `%f0` task directives. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives. Grammar 34 admits authored child bullets under a note-less existing-task link
 (`@route:id` or `^route:id`) as task notes, drawers, and requirements; link
 closes continue to refuse children. Grammar 33 adds the terminal `%z<when>` task snooze marker. A recognized
 marker adds one full-token `spans[]` entry with `kind: "snooze"`; its

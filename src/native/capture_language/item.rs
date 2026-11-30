@@ -6093,6 +6093,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                     blocks_typed: valid.blocks_typed,
                     repair: split.repair,
                     segment: valid.segment.clone(),
+                    links: Vec::new(),
                     close,
                     stack: PastStackPos {
                         index: 1,
@@ -6177,6 +6178,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                             blocks_typed: valid.blocks_typed,
                             repair: split.repair,
                             segment: valid.segment.clone(),
+                            links: Vec::new(),
                             close,
                             stack: PastStackPos {
                                 index: 1,
@@ -6235,6 +6237,80 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                 end: tail_start + tail_text.len(),
             };
             let tail_tokens = tokenize_line_with_spans(&tail_raw);
+            match lex_past_task_link_tail(&tail_tokens) {
+                Err(message) => return Err(message),
+                Ok(Some((links, _))) => {
+                    let mut close = close_spec_from_lex(
+                        split.close_text.clone(),
+                        &lexed_selection,
+                    );
+                    if has_bullet_child {
+                        let bullets = lex_close_log_bullets_with_all(
+                            &item.lines[1..],
+                            raw_token,
+                            lexed_selection.in_progress.as_deref(),
+                            &lexed_selection.park,
+                            &lexed_selection.complete,
+                            &lexed_selection.drop,
+                            lexed_selection.park_all,
+                            lexed_selection.complete_all,
+                        )
+                        .map_err(|error| error.message)?;
+                        if let Some(dangling) = bullets.dangling.first() {
+                            return Err(match dangling.index {
+                                Some(index) => close_log_dangling_error(
+                                    &format!("- {index}"),
+                                    index,
+                                ),
+                                None => close_log_star_dangling_error(),
+                            });
+                        }
+                        close.log = log_entries_from_lex(&bullets.entries);
+                    }
+                    let spec = PomodoroPastSpec {
+                        raw: raw_token.to_string(),
+                        name: valid.name.clone(),
+                        name_is_literal: valid.name_is_literal,
+                        blocks: valid.blocks,
+                        blocks_typed: valid.blocks_typed,
+                        repair: split.repair,
+                        segment: valid.segment.clone(),
+                        links,
+                        close,
+                        stack: PastStackPos {
+                            index: 1,
+                            size: 1,
+                            offset_blocks: 0,
+                            pin: None,
+                            lead_blocks: None,
+                        },
+                    };
+                    return Ok(Some(parsed_capture_item_outcome(
+                        item,
+                        ParsedCaptureText {
+                            body: raw_token.to_string(),
+                            clip: None,
+                            route: None,
+                            kind: CaptureKind::PomodoroPast { spec },
+                            scheduled_offset: None,
+                            priority_level: None,
+                            fresh: None,
+                            off_clock: None,
+                            snooze: None,
+                            sub_bullets: Vec::new(),
+                            dependencies: Vec::new(),
+                            blocked_tasks: Vec::new(),
+                            relations: Vec::new(),
+                            dependency_target: None,
+                            type_marker: None,
+                            merge_in: None,
+                        },
+                        Vec::new(),
+                        None,
+                    )));
+                }
+                Ok(None) => {}
+            }
             match lex_close_inline_entry_with_all(
                 &tail_tokens,
                 raw_token,
@@ -6292,6 +6368,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                         blocks_typed: valid.blocks_typed,
                         repair: split.repair,
                         segment: valid.segment.clone(),
+                        links: Vec::new(),
                         close,
                         stack: PastStackPos {
                             index: 1,

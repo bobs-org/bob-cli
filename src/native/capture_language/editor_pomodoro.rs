@@ -3588,6 +3588,7 @@ fn parse_editor_past_item<'a>(
                     blocks_typed: valid.blocks_typed,
                     repair: split.repair,
                     segment: valid.segment.clone(),
+                    links: Vec::new(),
                     close: partial_close,
                     stack: PastStackPos {
                         index: 0,
@@ -3658,6 +3659,7 @@ fn parse_editor_past_item<'a>(
             blocks_typed: valid.blocks_typed,
             repair: split.repair,
             segment: valid.segment.clone(),
+            links: Vec::new(),
             close,
             stack: PastStackPos {
                 index: 0,
@@ -3723,6 +3725,7 @@ fn parse_editor_past_item<'a>(
                         blocks_typed: valid.blocks_typed,
                         repair: split.repair,
                         segment: valid.segment.clone(),
+                        links: Vec::new(),
                         close,
                         stack: PastStackPos {
                             index: 0,
@@ -3764,6 +3767,7 @@ fn parse_editor_past_item<'a>(
                     blocks_typed: valid.blocks_typed,
                     repair: split.repair,
                     segment: valid.segment.clone(),
+                    links: Vec::new(),
                     close,
                     stack: PastStackPos {
                         index: 0,
@@ -3816,6 +3820,151 @@ fn parse_editor_past_item<'a>(
         end: tail_start + tail_text.len(),
     };
     let tail_tokens = tokenize_line_with_spans(&tail_raw);
+    let has_bullet_child = item.lines[1..].iter().any(|line| {
+        !matches!(
+            classify_authored_line_capped(line.raw, TWO_LEVEL_CAP),
+            AuthoredLineClass::EmptyOrPlaceholder
+        )
+    });
+    match lex_past_task_link_tail(&tail_tokens) {
+        Err(message) => {
+            let mut spans = base_past_spans.clone();
+            spans.extend(close_sub_spans.clone());
+            spans.sort_by_key(|span| (span.start, span.end));
+            let range = tail_tokens
+                .first()
+                .zip(tail_tokens.last())
+                .map(|(first, last)| (first.start, last.end));
+            return Some(editor_past_outcome(
+                item,
+                parent_trimmed,
+                EditorMode::PomodoroPast,
+                None,
+                None,
+                spans,
+                Vec::new(),
+                vec![Diagnostic {
+                    severity: Severity::Error,
+                    code: "invalid_pomodoro_past",
+                    message,
+                    range,
+                    rewrite: None,
+                }],
+            ));
+        }
+        Ok(Some((links, link_spans))) => {
+            let mut spans = base_past_spans.clone();
+            spans.extend(close_sub_spans.clone());
+            for link in &link_spans {
+                let (route_kind, id_kind) = if link.active {
+                    (SpanKind::ActiveTaskRoute, SpanKind::ActiveTaskBlockId)
+                } else {
+                    (SpanKind::PomodoroRoute, SpanKind::PomodoroBlockId)
+                };
+                spans.push(mk_span(link.route.0, link.route.1, route_kind));
+                spans.push(mk_span(link.block_id.0, link.block_id.1, id_kind));
+            }
+            let mut close =
+                close_spec_from_lex(split.close_text.clone(), &lexed_selection);
+            let mut needs = Vec::new();
+            let mut diagnostics = Vec::new();
+            if has_bullet_child {
+                match lex_close_log_bullets_with_all(
+                    &item.lines[1..],
+                    raw_token,
+                    lexed_selection.in_progress.as_deref(),
+                    &lexed_selection.park,
+                    &lexed_selection.complete,
+                    &lexed_selection.drop,
+                    lexed_selection.park_all,
+                    lexed_selection.complete_all,
+                ) {
+                    Ok(lexed) => {
+                        for entry in &lexed.entries {
+                            if !entry.text.contains("[[") {
+                                spans.push(mk_span(
+                                    entry.text_range.0,
+                                    entry.text_range.1,
+                                    SpanKind::PomodoroCloseLogSummary,
+                                ));
+                            }
+                            if let Some((start, end)) = entry.index_range {
+                                spans.push(mk_span(
+                                    start,
+                                    end,
+                                    SpanKind::PomodoroCloseLogIndex,
+                                ));
+                            }
+                        }
+                        close.log = log_entries_from_lex(&lexed.entries);
+                        if !lexed.dangling.is_empty() {
+                            for dangling in &lexed.dangling {
+                                spans.push(mk_span(
+                                    dangling.index_range.0,
+                                    dangling.index_range.1,
+                                    SpanKind::InteractivePlaceholder,
+                                ));
+                            }
+                            needs.push(Need::PomodoroCloseLogText);
+                        }
+                    }
+                    Err(error) => diagnostics.push(Diagnostic {
+                        severity: Severity::Error,
+                        code: "invalid_pomodoro_past",
+                        message: error.message,
+                        range: Some(error.range),
+                        rewrite: None,
+                    }),
+                }
+            }
+            spans.sort_by_key(|span| (span.start, span.end));
+            if !diagnostics.is_empty() {
+                return Some(editor_past_outcome(
+                    item,
+                    parent_trimmed,
+                    EditorMode::PomodoroPast,
+                    None,
+                    None,
+                    spans,
+                    Vec::new(),
+                    diagnostics,
+                ));
+            }
+            let spec = PomodoroPastSpec {
+                raw: raw_token.to_string(),
+                name: valid.name.clone(),
+                name_is_literal: valid.name_is_literal,
+                blocks: valid.blocks,
+                blocks_typed: valid.blocks_typed,
+                repair: split.repair,
+                segment: valid.segment.clone(),
+                links,
+                close,
+                stack: PastStackPos {
+                    index: 0,
+                    size: 0,
+                    offset_blocks: 0,
+                    pin: None,
+                    lead_blocks: None,
+                },
+            };
+            return Some(editor_past_outcome(
+                item,
+                parent_trimmed,
+                if needs.is_empty() {
+                    EditorMode::PomodoroPast
+                } else {
+                    EditorMode::Incomplete
+                },
+                Some(spec),
+                section,
+                spans,
+                needs,
+                Vec::new(),
+            ));
+        }
+        Ok(None) => {}
+    }
     let default_index = default_log_index_with_all(
         lexed_selection.in_progress.as_deref(),
         &lexed_selection.park,
@@ -3824,12 +3973,6 @@ fn parse_editor_past_item<'a>(
         lexed_selection.park_all,
         lexed_selection.complete_all,
     );
-    let has_bullet_child = item.lines[1..].iter().any(|line| {
-        !matches!(
-            classify_authored_line_capped(line.raw, TWO_LEVEL_CAP),
-            AuthoredLineClass::EmptyOrPlaceholder
-        )
-    });
     match lex_close_inline_entry_with_all(
         &tail_tokens,
         raw_token,
@@ -3903,6 +4046,7 @@ fn parse_editor_past_item<'a>(
                 blocks_typed: valid.blocks_typed,
                 repair: split.repair,
                 segment: valid.segment.clone(),
+                links: Vec::new(),
                 close,
                 stack: PastStackPos {
                     index: 0,
@@ -3986,6 +4130,7 @@ fn parse_editor_past_item<'a>(
                 blocks_typed: valid.blocks_typed,
                 repair: split.repair,
                 segment: valid.segment.clone(),
+                links: Vec::new(),
                 close,
                 stack: PastStackPos {
                     index: 0,

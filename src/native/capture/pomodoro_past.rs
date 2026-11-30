@@ -5,7 +5,7 @@
 //! explicit entry at its own clock, and files the completed block
 //! chronologically.
 
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 use chrono::{NaiveDate, NaiveDateTime, Timelike};
 
@@ -1723,6 +1723,73 @@ pub(super) fn record_one_member(
     // entry. The close planner stages the ledger; window bytes ride
     // along in its postimage.
     planner.stage(day_file, updated.clone())?;
+    let has_requested_links = !member.spec.links.is_empty();
+    let mut task_block_refs = Vec::new();
+    if !member.spec.links.is_empty() {
+        let candidates =
+            crate::native::parent_notes::parent_candidates(&request.bob_dir);
+        let mut seen = HashSet::new();
+        for requested in &member.spec.links {
+            let parent = crate::native::parent_notes::resolve_parent_in(
+                &request.bob_dir,
+                &candidates,
+                &requested.route,
+            )
+            .map_err(|error| CaptureError::usage(error.message()))?;
+            let identity = (parent.route.clone(), requested.block_id.clone());
+            if !seen.insert(identity) {
+                continue;
+            }
+
+            let current_day = planner.read_existing(day_file)?;
+            let scan = capture_pomodoros::scan(&current_day);
+            let explicit_entry = scan
+                .entries
+                .iter()
+                .find(|entry| {
+                    entry.line == target_index + 1
+                        && entry.state == PomodoroState::Open
+                })
+                .ok_or_else(|| {
+                    CaptureError::io(
+                        "past recording link target disappeared before attachment",
+                    )
+                })?
+                .pomodoro_ref
+                .clone();
+            let route = parent.route;
+            let task_target = request
+                .bob_dir
+                .join(super::plan::relative_target(Some(&route)));
+            let (link_plan, link_guard) =
+                super::pomodoro_link::plan_pomodoro_link_capture(
+                    planner,
+                    &request.bob_dir,
+                    &task_target,
+                    &route,
+                    &requested.block_id,
+                    capture_task_toggle::PomodoroLinkTarget::ExplicitPast(
+                        &explicit_entry,
+                    ),
+                    None,
+                    preflight.now_truncated,
+                    today,
+                    warnings,
+                    dependency_ctx,
+                    None,
+                )?;
+            if let Some(guard) = link_guard {
+                return Err(CaptureError::usage(guard.detail.unwrap_or_else(
+                    || "requested task could not be linked".to_string(),
+                )));
+            }
+            if let Some(link) = link_plan.pomodoro_link.as_ref()
+                && let Some(task_ref) = link.task_block_ref.clone()
+            {
+                task_block_refs.push(task_ref);
+            }
+        }
+    }
     let day_contents = planner.read_existing(day_file)?;
     let vault = SnapshotCloseVault::from_planner(planner, &request.bob_dir);
     let selection = close_selection_from_spec(&member.spec.close);
@@ -1768,7 +1835,6 @@ pub(super) fn record_one_member(
     stage_close_plan(planner, &plan)?;
     // Successor recovery/offers on the post-close text.
     let pre_baseline = Some(updated.clone());
-    let mut task_block_refs = Vec::new();
     let successors = plan_close_successors(
         request,
         today,
@@ -1889,6 +1955,20 @@ pub(super) fn record_one_member(
         },
         new_headline_idx,
     )];
+    if has_requested_links {
+        pomodoro_refs.push(if is_created {
+            super::pomodoro_blocks::PomodoroBlockRef::created(
+                super::pomodoro_blocks::PomodoroBlockRole::Linked,
+                new_headline_idx,
+            )
+        } else {
+            super::pomodoro_blocks::PomodoroBlockRef::at(
+                super::pomodoro_blocks::PomodoroBlockRole::Linked,
+                source_line_one_based.saturating_sub(1),
+                new_headline_idx,
+            )
+        });
+    }
     // The continuation (when created) reports as Next at its post-move
     // line, so later items reconcile offers through it. An existing later
     // entry is resolved against the filed scan so a closed timed entry's

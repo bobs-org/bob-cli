@@ -5546,10 +5546,14 @@ pub(super) fn print_human_pomodoro_past_success(
         }
         _ => String::new(),
     };
-    let off_clock = crate::native::pomodoro_homes::off_clock_via_label(
-        close.off_clock,
-        close.clock_note.as_deref(),
-    );
+    let off_clock = if close.off_clock {
+        crate::native::pomodoro_homes::off_clock_via_label(
+            true,
+            close.clock_note.as_deref(),
+        )
+    } else {
+        " · Worked".to_string()
+    };
     let range_text = if let Some(cut) = past.window.cut.as_deref() {
         let requested =
             past.window.requested_minutes.unwrap_or(past.window.minutes);

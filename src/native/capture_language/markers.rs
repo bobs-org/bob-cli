@@ -1280,7 +1280,7 @@ pub(super) fn close_log_star_covered_error(
 
 /// A block link inside a Work Log bullet.
 pub(super) fn close_log_block_link_error(link: &str) -> String {
-    format!("a Work Log bullet can't contain the block link `{link}`; the close would treat it as a Task Link")
+    format!("a Work Log bullet can't contain the block link `{link}`; put task links alone on the `x=` parent line and Work Log text in child bullets")
 }
 
 /// Bullet text that starts with a code fence.
@@ -1290,7 +1290,7 @@ pub(super) fn close_log_fence_error() -> String {
 
 /// A block link inside an inline Work Log entry.
 pub(super) fn close_entry_block_link_error(link: &str) -> String {
-    format!("a Work Log entry can't contain the block link `{link}`; the close would treat it as a Task Link")
+    format!("a Work Log entry can't contain the block link `{link}`; put task links alone on the `x=` parent line and Work Log text in child bullets")
 }
 
 /// Inline entry text that starts with a code fence.
