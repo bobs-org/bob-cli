@@ -1468,7 +1468,7 @@ Evidence: epic `bob-cli-s9` phase `mac-walks` (bead `bob-cli-s9.17`);
 approved plan `plan:202611/bob_obsidian_mac_latency.md` with reviewer decision
 `walk_marks_lazy = yes`; bob-mac-capture `WalkAttentionStore.vaultDidChange`
 lazy guard plus `panelVisibilityDidChange` hide-cancels, and
-`docs/idle-agenda.md` walk-attention refresh paragraph.
+`docs/reference/mac-capture/idle-agenda.md` walk-attention refresh paragraph.
 
 **Reopens when.** The `bob walks` cost stops mattering on the smallest Mac
 target, the idle agenda gains a hidden consumer of walk marks, or a measured
