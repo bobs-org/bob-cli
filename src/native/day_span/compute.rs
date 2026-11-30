@@ -199,13 +199,13 @@ pub(crate) fn union_intervals(
     intervals.sort_unstable();
     let mut merged: Vec<(i64, i64)> = Vec::new();
     for (start, end) in intervals.drain(..) {
-        if let Some(last) = merged.last_mut() {
-            if start <= last.1 {
-                if end > last.1 {
-                    last.1 = end;
-                }
-                continue;
+        if let Some(last) = merged.last_mut()
+            && start <= last.1
+        {
+            if end > last.1 {
+                last.1 = end;
             }
+            continue;
         }
         merged.push((start, end));
     }

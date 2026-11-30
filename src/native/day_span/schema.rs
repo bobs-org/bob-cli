@@ -84,9 +84,7 @@ fn summary_for(day: &DaySpan) -> String {
         if let Segment::Gap(gap) = segment
             && let Some(current) = largest
         {
-            if (gap.minutes, -(gap.start as i64))
-                > (current.2, -(current.0 as i64))
-            {
+            if (gap.minutes, -gap.start) > (current.2, -current.0) {
                 largest = Some((gap.start, gap.end, gap.minutes));
             }
         } else if let Segment::Gap(gap) = segment {
