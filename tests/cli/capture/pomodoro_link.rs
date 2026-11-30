@@ -684,7 +684,7 @@ fn capture_pomodoro_dry_run_validates_and_changes_neither_note() {
         .arg("-f")
         .arg("json")
         .arg("Preview")
-        .arg("s:1")
+        .arg("%s1")
         .arg("@dev:preview")
         .env("BOB_DAY_FILE", &day_file)
         .env("BOB_NOW", "2026-07-10 13:40:00")

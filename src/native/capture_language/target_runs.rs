@@ -13,11 +13,12 @@
 
 use super::editor_model::{Diagnostic, Severity, SpanKind};
 use super::markers::{
-    is_escaped_priority_token, parse_priority_token,
-    parse_retired_priority_token, parse_schedule_token,
+    parse_retired_priority_token, parse_schedule_token, retired_dollar_level,
+    retired_priority_replacement, retired_schedule_replacement,
+    retired_snooze_replacement,
 };
-use super::model::{RetiredPriority, TerminalMarkers, Token};
-use super::snooze::{is_snooze_token, snooze_value, SnoozeIntent};
+use super::model::{RetiredFamily, RetiredMarker, TerminalMarkers, Token};
+use super::snooze::is_snooze_token;
 use super::tokens::{
     is_sub_bullet_marker_candidate, parse_sub_bullet_route_token,
 };
@@ -143,9 +144,12 @@ pub(crate) fn find_duplicate_target(
     None
 }
 
-fn is_schedule_or_priority(text: &str) -> bool {
+fn is_schedule_or_priority(
+    text: &str,
+    priority_level_count: Option<u32>,
+) -> bool {
     parse_schedule_token(text).is_some()
-        || parse_priority_token(text).is_some()
+        || retired_dollar_level(text, priority_level_count).is_some()
         || parse_retired_priority_token(text).is_some()
         || is_snooze_token(text)
 }
@@ -154,8 +158,9 @@ fn is_schedule_or_priority(text: &str) -> bool {
 /// or a schedule/priority/retired marker. Escaped priorities, plain routes,
 /// and prose break blocks. Forced destinations keep `@tokens` literal, so
 /// callers pass `detect_route == false` through as no selection.
-fn is_block_token(text: &str) -> bool {
-    is_target_member_token(text) || is_schedule_or_priority(text)
+fn is_block_token(text: &str, priority_level_count: Option<u32>) -> bool {
+    is_target_member_token(text)
+        || is_schedule_or_priority(text, priority_level_count)
 }
 
 /// Lexically select a target run from already dependency-stripped tokens
@@ -442,6 +447,13 @@ pub(crate) fn masked_source_for_member_with_terminals(
 pub(crate) fn extract_terminal_markers_crossing_runs(
     tokens: &mut Vec<Token<'_>>,
 ) -> (TerminalMarkers, Vec<(SpanKind, usize, usize)>) {
+    extract_terminal_markers_crossing_runs_with(tokens, None)
+}
+
+pub(crate) fn extract_terminal_markers_crossing_runs_with(
+    tokens: &mut Vec<Token<'_>>,
+    priority_level_count: Option<u32>,
+) -> (TerminalMarkers, Vec<(SpanKind, usize, usize)>) {
     if tokens.is_empty() {
         return (TerminalMarkers::default(), Vec::new());
     }
@@ -450,16 +462,20 @@ pub(crate) fn extract_terminal_markers_crossing_runs(
     let leading_end = tokens
         .iter()
         .position(|token| {
-            !is_block_token(token.text)
-                && !is_escaped_priority_token(token.text)
+            !is_block_token(token.text, priority_level_count)
+                && !token.text.strip_prefix('\\').is_some_and(|rest| {
+                    retired_dollar_level(rest, priority_level_count).is_some()
+                })
         })
         .unwrap_or(tokens.len());
     let mut trailing_start = tokens.len();
     while trailing_start > 0 {
         let text = tokens[trailing_start - 1].text;
-        if is_block_token(text) {
+        if is_block_token(text, priority_level_count) {
             trailing_start -= 1;
-        } else if is_escaped_priority_token(text) {
+        } else if text.strip_prefix('\\').is_some_and(|rest| {
+            retired_dollar_level(rest, priority_level_count).is_some()
+        }) {
             break;
         } else {
             break;
@@ -494,6 +510,7 @@ pub(crate) fn extract_terminal_markers_crossing_runs(
             tokens.len(),
             &mut markers,
             &mut spans,
+            priority_level_count,
         );
         return (markers, spans);
     }
@@ -507,12 +524,16 @@ pub(crate) fn extract_terminal_markers_crossing_runs(
             leading_end,
             &mut markers,
             &mut spans,
+            priority_level_count,
         );
         // Trailing indices shifted by the leading removal; recompute the
         // trailing block on the mutated vector.
         let mut new_trailing_start = tokens.len();
         while new_trailing_start > 0
-            && is_block_token(tokens[new_trailing_start - 1].text)
+            && is_block_token(
+                tokens[new_trailing_start - 1].text,
+                priority_level_count,
+            )
         {
             new_trailing_start -= 1;
         }
@@ -522,6 +543,7 @@ pub(crate) fn extract_terminal_markers_crossing_runs(
             tokens.len(),
             &mut markers,
             &mut spans,
+            priority_level_count,
         );
         let _ = (use_leading, use_trailing);
         return (markers, spans);
@@ -533,6 +555,7 @@ pub(crate) fn extract_terminal_markers_crossing_runs(
             leading_end,
             &mut markers,
             &mut spans,
+            priority_level_count,
         );
     } else if trailing_is_edge {
         extract_markers_from_range(
@@ -541,6 +564,7 @@ pub(crate) fn extract_terminal_markers_crossing_runs(
             tokens.len(),
             &mut markers,
             &mut spans,
+            priority_level_count,
         );
     }
     (markers, spans)
@@ -552,10 +576,12 @@ fn extract_markers_from_range(
     end: usize,
     markers: &mut TerminalMarkers,
     spans: &mut Vec<(SpanKind, usize, usize)>,
+    priority_level_count: Option<u32>,
 ) {
-    // Remove schedule/priority/retired markers inside [start, end),
+    // Remove retired schedule/priority/snooze markers inside [start, end),
     // preserving stop-on-duplicate and escaped handling. Walk backwards so
     // removals never shift unvisited indices.
+    let _ = spans;
     let mut index = end.min(tokens.len());
     let lower = start.min(index);
     while index > lower {
@@ -569,48 +595,63 @@ fn extract_markers_from_range(
             index -= 1;
             continue;
         }
-        if is_escaped_priority_token(text) {
+        if text.strip_prefix('\\').is_some_and(|rest| {
+            retired_dollar_level(rest, priority_level_count).is_some()
+        }) {
             markers.priority_escapes.push((span.0, span.0 + 1));
             break;
         }
         if is_snooze_token(text) {
-            if markers.snooze.is_some() {
+            if markers
+                .retired
+                .iter()
+                .any(|retired| retired.family == RetiredFamily::Snooze)
+            {
                 break;
             }
-            let raw = snooze_value(text).unwrap_or_default().to_string();
-            markers.snooze = Some(SnoozeIntent::add(raw, Some(span)));
-            spans.push((SpanKind::Snooze, span.0, span.1));
-            tokens.remove(check);
-            index -= 1;
-            continue;
-        }
-        if let Some(offset) = parse_schedule_token(text) {
-            if markers.scheduled_offset.is_some() {
-                break;
-            }
-            markers.scheduled_offset = Some(offset);
-            spans.push((SpanKind::Schedule, span.0, span.1));
-            tokens.remove(check);
-            index -= 1;
-            continue;
-        }
-        if let Some(level) = parse_priority_token(text) {
-            if markers.priority_level.is_some() {
-                break;
-            }
-            markers.priority_level = Some(level);
-            spans.push((SpanKind::Priority, span.0, span.1));
-            tokens.remove(check);
-            index -= 1;
-            continue;
-        }
-        if parse_retired_priority_token(text).is_some() {
-            if markers.retired_priority.is_some() {
-                break;
-            }
-            markers.retired_priority = Some(RetiredPriority {
+            markers.retired.push(RetiredMarker {
                 token: text.to_string(),
                 span: Some(span),
+                family: RetiredFamily::Snooze,
+                replacement: retired_snooze_replacement(text),
+            });
+            tokens.remove(check);
+            index -= 1;
+            continue;
+        }
+        if parse_schedule_token(text).is_some() {
+            if markers
+                .retired
+                .iter()
+                .any(|retired| retired.family == RetiredFamily::Schedule)
+            {
+                break;
+            }
+            markers.retired.push(RetiredMarker {
+                token: text.to_string(),
+                span: Some(span),
+                family: RetiredFamily::Schedule,
+                replacement: retired_schedule_replacement(text),
+            });
+            tokens.remove(check);
+            index -= 1;
+            continue;
+        }
+        if retired_dollar_level(text, priority_level_count).is_some()
+            || parse_retired_priority_token(text).is_some()
+        {
+            if markers
+                .retired
+                .iter()
+                .any(|retired| retired.family == RetiredFamily::Priority)
+            {
+                break;
+            }
+            markers.retired.push(RetiredMarker {
+                token: text.to_string(),
+                span: Some(span),
+                family: RetiredFamily::Priority,
+                replacement: retired_priority_replacement(text),
             });
             tokens.remove(check);
             index -= 1;

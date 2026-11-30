@@ -340,6 +340,8 @@ fn build_result_inner(
         notebook_policy: Some(&notebook_policy),
         known_drawer_keys: None,
         global_route: None,
+        priority_level_count:
+            crate::native::config::loaded_priority_level_count(),
     };
     let current_route = capture_language::editor_item_at_with(
         raw_text,

@@ -162,7 +162,7 @@ fn capture_list_worked_example_writes_both_files_byte_for_byte() {
         "@dev\n",
         "- Fix flaky gkeep test :fix-flaky-gkeep\n",
         "  - repro on CI first\n",
-        "- Write release notes ^release-notes s:2\n",
+        "- Write release notes ^release-notes %s2\n",
         "- Ping Alice about the cutover",
     );
 
@@ -255,10 +255,10 @@ fn capture_list_matches_equivalent_batch_byte_for_byte() {
         "- Plain task\n",
         "- Named task ^named-one\n",
         "- Linked task :linked-one\n",
-        "- Scheduled task s:3\n",
+        "- Scheduled task %s3\n",
         "- Dependent task &dev:linked-one\n",
         "- Parent task\n",
-        "  - nested child s:1",
+        "  - nested child %s1",
     );
     let batch_draft = concat!(
         "Plain task @dev\n",
@@ -267,12 +267,12 @@ fn capture_list_matches_equivalent_batch_byte_for_byte() {
         "\n",
         "Linked task @dev:linked-one\n",
         "\n",
-        "Scheduled task @dev s:3\n",
+        "Scheduled task @dev %s3\n",
         "\n",
         "Dependent task @dev &dev:linked-one\n",
         "\n",
         "Parent task @dev\n",
-        "- nested child s:1",
+        "- nested child %s1",
     );
 
     let temp = TempDir::new("bob-cli-capture-list-equivalence");
@@ -397,7 +397,7 @@ fn capture_list_colon_link_guards() {
     let day = day_file(&vault);
 
     let future =
-        capture_real(&vault, &day, "@dev\n- Future thing :future-thing s:5");
+        capture_real(&vault, &day, "@dev\n- Future thing :future-thing %s5");
     assert!(future["task_line"]
         .as_str()
         .unwrap_or_default()
@@ -563,14 +563,14 @@ fn capture_list_header_marker_is_refused() {
         &vault,
         &day,
         &before,
-        "@dev s:3\n- Call the bank",
+        "@dev %s3\n- Call the bank",
         "list_header_marker",
     );
     assert_refusal(
         &vault,
         &day,
         &before,
-        "@dev#Ideas s:3\n- Big idea",
+        "@dev#Ideas %s3\n- Big idea",
         "list_header_marker",
     );
 }
@@ -1100,11 +1100,11 @@ fn capture_list_later_item_failure_rolls_everything_back() {
 fn capture_list_project_note_parity_vectors() {
     // Under `project_note_parity`, project-note task bullets share the list
     // ID grammar: the ID token is recognized anywhere in the bullet's
-    // trailing marker run (a mid-run `s:2` configures the task instead of
+    // trailing marker run (a mid-run `%s2` configures the task instead of
     // staying literal), and a lone ` :` on a nested line is an unfinished
     // ID for the owner.
     let input =
-        "Finish it @cash^goog-exit@#admin\n- Draft the memo s:2 :draft-memo";
+        "Finish it @cash^goog-exit@#admin\n- Draft the memo %s2 :draft-memo";
     let parse = run_parse(input);
     assert_eq!(parse["mode"], "pomodoro_project_note");
     assert_eq!(

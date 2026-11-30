@@ -206,7 +206,7 @@ fn capture_global_destination_can_be_declared_at_the_end_of_any_item() {
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
 
-    let draft = concat!("First task\n", "\n", "Second task s:2 @@foo\n");
+    let draft = concat!("First task\n", "\n", "Second task %s2 @@foo\n");
     let output = bob_command()
         .arg("capture")
         .arg("-b")

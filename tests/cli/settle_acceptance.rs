@@ -380,7 +380,7 @@ fn assert_settled(temp: &TempDir, vault: &Path, daily: &Path, step: &str) {
 fn capture_into_grouped_note_leaves_nothing_note_local() {
     let (temp, vault, daily) = harness("bob-cli-settle-acceptance-capture");
     let json =
-        capture_json(&temp, &daily, "Polish the release notes @work s:15");
+        capture_json(&temp, &daily, "Polish the release notes @work %s15");
     assert_eq!(json["ok"], true, "{json}");
     let work = fs::read_to_string(vault.join("work.md")).expect("read work");
     assert!(

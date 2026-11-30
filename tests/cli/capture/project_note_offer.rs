@@ -296,12 +296,12 @@ fn offer_all_matches_authored_colon_bullets_with_per_task_types() {
 
 #[test]
 fn offer_all_matches_authored_colon_bullets_under_a_resolved_schedule() {
-    // `s:0` resolves a scheduled date that is not in the future: picks
+    // `%s0` resolves a scheduled date that is not in the future: picks
     // render `[?]` exactly like authored ` :` tasks do.
     assert_offer_matches_authored(
         Fixture::plain,
-        "Finish the exit packet s:0 @cash:goog-exit@",
-        "Finish the exit packet s:0 @cash^goog-exit@",
+        "Finish the exit packet %s0 @cash:goog-exit@",
+        "Finish the exit packet %s0 @cash^goog-exit@",
         &[
             Row::Offered("Draft the memo"),
             Row::Named("Collect paperwork", "paperwork"),
@@ -434,7 +434,7 @@ fn offer_blocked_project_offers_nothing_and_links_nothing() {
     let day_before = fixture.day();
     let json = fixture.json(
         concat!(
-            "Finish packet s:3 @cash:pkt@\n",
+            "Finish packet %s3 @cash:pkt@\n",
             "- Draft memo\n",
             "- Collect docs :collect-docs\n",
         ),
@@ -472,7 +472,7 @@ fn offer_future_project_without_colon_bullet_still_reports_schedule_guard() {
         let day_before = fixture.day();
         let json = fixture.json(
             concat!(
-                "Finish packet s:3 @cash:pkt@\n",
+                "Finish packet %s3 @cash:pkt@\n",
                 "- Draft memo\n",
                 "- Collect docs ^collect-docs\n",
             ),
@@ -515,7 +515,7 @@ fn offer_future_project_without_colon_bullet_still_reports_schedule_guard() {
     fs::remove_file(&bare.day_file).expect("remove day note");
     let bare_json = bare.json(
         concat!(
-            "Finish packet s:3 @cash:pkt@\n",
+            "Finish packet %s3 @cash:pkt@\n",
             "- Draft memo\n",
             "- Collect docs ^collect-docs\n",
         ),

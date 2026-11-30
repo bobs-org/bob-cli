@@ -1,26 +1,29 @@
 //! Offset-preserving `%` directive lexer.
 //!
 //! Directives sit at either edge of any physical line of an item, with only
-//! other markers between the token and that edge. The lexer recognizes
-//! `%c` / `%c<N>`, `%n`, `%t`, and `%l`; every other `%…` token at an edge
-//! is unknown, and a bare `%` is incomplete.
+//! other markers between the token and that edge. The lexer is the sole
+//! recognizer of `%` spellings: item directives (`%c` / `%c<N>`, `%n`,
+//! `%t`, `%l`) and task directives (`%s` / `%s<N>`, `%p` / `%p<N>`,
+//! `%z<when>`). Every other `%…` token at an edge is unknown, and a bare
+//! `%` is incomplete. Task occurrences never enter item-wide [`resolve`].
 
 use super::dependencies::{
     is_trailing_transparent, protected_ranges, scan_line_blocked_tasks,
     scan_line_dependencies, ScannedDependency,
 };
 use super::draft::split_physical_lines;
+use super::editor_model::{DiagnosticRewrite, SpanKind};
 use super::editor_parse::tokenize_line_with_spans;
-use super::model::{CaptureItem, ClipRequest, RawLine, Token};
+use super::model::{CaptureItem, ClipRequest, RawLine, TerminalMarkers, Token};
 use super::relations::scan_line_relations;
 use super::relations::ScannedRelation;
+use super::snooze::SnoozeIntent;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DirectiveScope {
     Item,
-    #[allow(dead_code)] // Added when the next phase registers task directives.
     Task,
 }
 
@@ -62,6 +65,27 @@ const DIRECTIVE_SPECS: &[DirectiveSpec] = &[
         duplicate_label: "directive (%l)",
         scope: DirectiveScope::Item,
     },
+    DirectiveSpec {
+        token: "%s",
+        name: "Schedule",
+        summary: "Defer by days",
+        duplicate_label: "directive (%s)",
+        scope: DirectiveScope::Task,
+    },
+    DirectiveSpec {
+        token: "%z",
+        name: "Snooze",
+        summary: "Later today",
+        duplicate_label: "directive (%z)",
+        scope: DirectiveScope::Task,
+    },
+    DirectiveSpec {
+        token: "%p",
+        name: "Priority",
+        summary: "Set a priority level",
+        duplicate_label: "directive (%p)",
+        scope: DirectiveScope::Task,
+    },
 ];
 
 pub(crate) fn registry() -> &'static [DirectiveSpec] {
@@ -69,23 +93,19 @@ pub(crate) fn registry() -> &'static [DirectiveSpec] {
 }
 
 fn token_matches(spec: &DirectiveSpec, token: &str) -> bool {
-    if spec.token == "%c" {
-        token == spec.token
-            || token.strip_prefix(spec.token).is_some_and(|suffix| {
-                !suffix.is_empty()
-                    && suffix.bytes().all(|byte| byte.is_ascii_digit())
-            })
-    } else {
-        token == spec.token
+    match spec.token {
+        "%c" => {
+            token == spec.token
+                || token.strip_prefix(spec.token).is_some_and(|suffix| {
+                    !suffix.is_empty()
+                        && suffix.bytes().all(|byte| byte.is_ascii_digit())
+                })
+        }
+        "%s" | "%p" | "%z" => {
+            token == spec.token || token.starts_with(spec.token)
+        }
+        _ => token == spec.token,
     }
-}
-
-/// Preserve the legacy record-route probe: only a canonical directive
-/// spelling claims the route, not a parameterized `%c<N>` token.
-pub(crate) fn record_claims_token(token: &str) -> bool {
-    registry()
-        .iter()
-        .any(|spec| spec.scope == DirectiveScope::Item && spec.token == token)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +133,7 @@ pub(crate) enum DirectiveOccurrence {
         span: Range<usize>,
         raw: String,
         message: String,
+        rewrite: Option<String>,
     },
     Escaped {
         span: Range<usize>,
@@ -125,6 +146,9 @@ pub(crate) enum DirectiveKind {
     Note,
     Template,
     Listen,
+    Schedule { offset: u64 },
+    Priority { level: u64 },
+    Snooze { raw: String },
 }
 
 impl DirectiveOccurrence {
@@ -350,6 +374,21 @@ fn classify_token(token: &str, span: Range<usize>) -> DirectiveOccurrence {
                 kind: DirectiveKind::Listen,
                 span,
             },
+            "%s" => classify_schedule(
+                token,
+                token.strip_prefix("%s").unwrap_or(""),
+                span,
+            ),
+            "%p" => classify_priority(
+                token,
+                token.strip_prefix("%p").unwrap_or(""),
+                span,
+            ),
+            "%z" => classify_snooze(
+                token,
+                token.strip_prefix("%z").unwrap_or(""),
+                span,
+            ),
             _ => unreachable!("registry token has a classifier"),
         };
     }
@@ -383,6 +422,7 @@ fn classify_clip(
             span,
             raw: token.to_string(),
             message: invalid_clip_count_error(token),
+            rewrite: None,
         };
     }
     match rest.parse::<usize>().ok().and_then(NonZeroUsize::new) {
@@ -394,7 +434,401 @@ fn classify_clip(
             span,
             raw: token.to_string(),
             message: invalid_clip_count_error(token),
+            rewrite: None,
         },
+    }
+}
+
+fn classify_schedule(
+    token: &str,
+    rest: &str,
+    span: Range<usize>,
+) -> DirectiveOccurrence {
+    if rest.is_empty() {
+        return DirectiveOccurrence::Complete {
+            kind: DirectiveKind::Schedule { offset: 1 },
+            span,
+        };
+    }
+    if let Some(digits) = rest.strip_prefix(':')
+        && !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && !digits.starts_with('0')
+    {
+        return invalid_directive(
+            token,
+            span,
+            colon_typo_error(token, &format!("%s{digits}")),
+            Some(format!("%s{digits}")),
+        );
+    }
+    if rest.starts_with('0')
+        && rest.len() > 1
+        && rest.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        let example = rest.trim_start_matches('0');
+        let example = if example.is_empty() { "0" } else { example };
+        return invalid_directive(
+            token,
+            span,
+            padded_count_error(token, "%s", example),
+            Some(format!("%s{example}")),
+        );
+    }
+    if rest.bytes().all(|byte| byte.is_ascii_digit()) {
+        return match rest.parse::<u64>() {
+            Ok(offset) => DirectiveOccurrence::Complete {
+                kind: DirectiveKind::Schedule { offset },
+                span,
+            },
+            Err(_) => invalid_directive(
+                token,
+                span,
+                schedule_expects_count_error(token),
+                None,
+            ),
+        };
+    }
+    invalid_directive(token, span, schedule_expects_count_error(token), None)
+}
+
+fn classify_priority(
+    token: &str,
+    rest: &str,
+    span: Range<usize>,
+) -> DirectiveOccurrence {
+    if rest.is_empty() {
+        return DirectiveOccurrence::Complete {
+            kind: DirectiveKind::Priority { level: 1 },
+            span,
+        };
+    }
+    if rest == "0" {
+        return invalid_directive(token, span, priority_zero_error(), None);
+    }
+    if let Some(digits) = rest.strip_prefix(':')
+        && !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && !digits.starts_with('0')
+    {
+        return invalid_directive(
+            token,
+            span,
+            colon_typo_error(token, &format!("%p{digits}")),
+            Some(format!("%p{digits}")),
+        );
+    }
+    if rest.starts_with('0')
+        && rest.len() > 1
+        && rest.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        let example = rest.trim_start_matches('0');
+        let example = if example.is_empty() { "1" } else { example };
+        return invalid_directive(
+            token,
+            span,
+            padded_count_error(token, "%p", example),
+            Some(format!("%p{example}")),
+        );
+    }
+    if rest.bytes().all(|byte| byte.is_ascii_digit()) {
+        return match rest.parse::<u64>() {
+            Ok(0) => {
+                invalid_directive(token, span, priority_zero_error(), None)
+            }
+            Ok(level) => DirectiveOccurrence::Complete {
+                kind: DirectiveKind::Priority { level },
+                span,
+            },
+            Err(_) => invalid_directive(
+                token,
+                span,
+                priority_expects_level_error(token),
+                None,
+            ),
+        };
+    }
+    invalid_directive(token, span, priority_expects_level_error(token), None)
+}
+
+fn classify_snooze(
+    token: &str,
+    rest: &str,
+    span: Range<usize>,
+) -> DirectiveOccurrence {
+    if let Some(value) = rest.strip_prefix(':') {
+        let replacement = if value.is_empty() {
+            "%z".to_string()
+        } else {
+            format!("%z{value}")
+        };
+        return invalid_directive(
+            token,
+            span,
+            colon_typo_error(token, &replacement),
+            Some(replacement),
+        );
+    }
+    DirectiveOccurrence::Complete {
+        kind: DirectiveKind::Snooze {
+            raw: rest.to_string(),
+        },
+        span,
+    }
+}
+
+fn invalid_directive(
+    token: &str,
+    span: Range<usize>,
+    message: String,
+    rewrite: Option<String>,
+) -> DirectiveOccurrence {
+    DirectiveOccurrence::Invalid {
+        span,
+        raw: token.to_string(),
+        message,
+        rewrite,
+    }
+}
+
+pub(crate) fn colon_typo_error(token: &str, replacement: &str) -> String {
+    format!("`{token}` is invalid: write `{replacement}`")
+}
+
+pub(crate) fn padded_count_error(
+    token: &str,
+    prefix: &str,
+    example: &str,
+) -> String {
+    format!(
+        "`{token}` is invalid: don't pad the count with zeros (`{prefix}{example}`)"
+    )
+}
+
+pub(crate) fn schedule_expects_count_error(token: &str) -> String {
+    format!("`{token}` is invalid: `%s` takes a day count (`%s3`, or `%s` for tomorrow)")
+}
+
+pub(crate) fn priority_expects_level_error(token: &str) -> String {
+    format!(
+        "`{token}` is invalid: `%p` takes a priority level (`%p2`, or `%p` for level 1)"
+    )
+}
+
+pub(crate) fn priority_zero_error() -> String {
+    "P0 means no priority level — drop `%p0`, or write `%f0` for a fresh Ready task"
+        .to_string()
+}
+
+pub(crate) fn child_snooze_error() -> String {
+    "`%z` snoozes the item's task — put it on the first line".to_string()
+}
+
+pub(crate) fn task_span_kind(kind: &DirectiveKind) -> Option<SpanKind> {
+    match kind {
+        DirectiveKind::Schedule { .. } => Some(SpanKind::Schedule),
+        DirectiveKind::Priority { .. } => Some(SpanKind::Priority),
+        DirectiveKind::Snooze { .. } => Some(SpanKind::Snooze),
+        _ => None,
+    }
+}
+
+pub(crate) fn is_task_occurrence(occurrence: &DirectiveOccurrence) -> bool {
+    match occurrence {
+        DirectiveOccurrence::Complete { kind, .. } => {
+            task_span_kind(kind).is_some()
+        }
+        DirectiveOccurrence::Invalid { raw, .. } => {
+            registry().iter().any(|spec| {
+                spec.scope == DirectiveScope::Task && token_matches(spec, raw)
+            })
+        }
+        _ => false,
+    }
+}
+
+fn occurrence_on_line(
+    occurrence: &DirectiveOccurrence,
+    line_start: usize,
+    line_end: usize,
+) -> bool {
+    let span = occurrence.span();
+    span.start >= line_start && span.end <= line_end
+}
+
+pub(crate) fn line_has_task_occurrence(
+    occurrences: &[DirectiveOccurrence],
+    line_start: usize,
+    line_end: usize,
+) -> bool {
+    first_task_occurrence_on_line(occurrences, line_start, line_end).is_some()
+}
+
+pub(crate) fn first_task_occurrence_on_line(
+    occurrences: &[DirectiveOccurrence],
+    line_start: usize,
+    line_end: usize,
+) -> Option<&DirectiveOccurrence> {
+    occurrences.iter().find(|occurrence| {
+        is_task_occurrence(occurrence)
+            && occurrence_on_line(occurrence, line_start, line_end)
+    })
+}
+
+/// Reconstruct the typed token for diagnostics when the original source
+/// has already been masked. Bare `%s` / `%p` are offset/level 1.
+pub(crate) fn display_token(occurrence: &DirectiveOccurrence) -> String {
+    match occurrence {
+        DirectiveOccurrence::Complete { kind, .. } => match kind {
+            DirectiveKind::Schedule { offset } => format!("%s{offset}"),
+            DirectiveKind::Priority { level } => format!("%p{level}"),
+            DirectiveKind::Snooze { raw } => format!("%z{raw}"),
+            DirectiveKind::Clip { count } if count.get() == 1 => {
+                "%c".to_string()
+            }
+            DirectiveKind::Clip { count } => format!("%c{}", count.get()),
+            DirectiveKind::Note => "%n".to_string(),
+            DirectiveKind::Template => "%t".to_string(),
+            DirectiveKind::Listen => "%l".to_string(),
+        },
+        DirectiveOccurrence::Unknown { raw, .. }
+        | DirectiveOccurrence::Invalid { raw, .. } => raw.clone(),
+        DirectiveOccurrence::Incomplete { .. } => "%".to_string(),
+        DirectiveOccurrence::Escaped { .. } => String::new(),
+    }
+}
+
+/// One per-line task-directive refusal: duplicates, malformed tokens,
+/// child-line `%z`, or an incomplete snooze.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LineTaskError {
+    pub(crate) message: String,
+    pub(crate) code: &'static str,
+    pub(crate) span: Range<usize>,
+    pub(crate) rewrite: Option<String>,
+}
+
+impl LineTaskError {
+    pub(crate) fn rewrite(&self) -> Option<DiagnosticRewrite> {
+        let replacement = self.rewrite.as_ref()?;
+        Some(DiagnosticRewrite {
+            start: self.span.start,
+            end: self.span.end,
+            replacement: replacement.clone(),
+            label: format!("use {replacement}"),
+        })
+    }
+}
+
+/// Project complete `%s` / `%p` / `%z` occurrences on one physical line
+/// onto [`TerminalMarkers`]. Invalid tokens and same-family duplicates
+/// become [`LineTaskError`]s; child-line `%z` always refuses.
+pub(crate) fn apply_line_task_directives(
+    markers: &mut TerminalMarkers,
+    occurrences: &[DirectiveOccurrence],
+    line_start: usize,
+    line_end: usize,
+    child_line: bool,
+) -> (Vec<(SpanKind, usize, usize)>, Vec<LineTaskError>) {
+    let mut spans = Vec::new();
+    let mut errors = Vec::new();
+    let mut seen_schedule = markers.scheduled_offset.is_some();
+    let mut seen_priority = markers.priority_level.is_some();
+    let mut seen_snooze = markers.snooze.is_some();
+    for occurrence in occurrences.iter().filter(|occurrence| {
+        occurrence_on_line(occurrence, line_start, line_end)
+    }) {
+        match occurrence {
+            DirectiveOccurrence::Complete { kind, span } => match kind {
+                DirectiveKind::Schedule { offset } => {
+                    if seen_schedule {
+                        errors.push(duplicate_task_error("%s", span.clone()));
+                        continue;
+                    }
+                    seen_schedule = true;
+                    markers.scheduled_offset = Some(*offset);
+                    spans.push((SpanKind::Schedule, span.start, span.end));
+                }
+                DirectiveKind::Priority { level } => {
+                    if seen_priority {
+                        errors.push(duplicate_task_error("%p", span.clone()));
+                        continue;
+                    }
+                    seen_priority = true;
+                    markers.priority_level = Some(*level);
+                    spans.push((SpanKind::Priority, span.start, span.end));
+                }
+                DirectiveKind::Snooze { raw } => {
+                    if child_line {
+                        errors.push(LineTaskError {
+                            message: child_snooze_error(),
+                            code: super::snooze::INVALID_SNOOZE_CODE,
+                            span: span.clone(),
+                            rewrite: None,
+                        });
+                        continue;
+                    }
+                    if seen_snooze {
+                        errors.push(duplicate_task_error("%z", span.clone()));
+                        continue;
+                    }
+                    seen_snooze = true;
+                    markers.snooze = Some(SnoozeIntent::add(
+                        raw.clone(),
+                        Some((span.start, span.end)),
+                    ));
+                    spans.push((SpanKind::Snooze, span.start, span.end));
+                }
+                _ => {}
+            },
+            DirectiveOccurrence::Invalid {
+                span,
+                raw,
+                message,
+                rewrite,
+            } => {
+                if !is_task_occurrence(occurrence) {
+                    continue;
+                }
+                if child_line && raw.starts_with("%z") {
+                    errors.push(LineTaskError {
+                        message: child_snooze_error(),
+                        code: super::snooze::INVALID_SNOOZE_CODE,
+                        span: span.clone(),
+                        rewrite: None,
+                    });
+                    continue;
+                }
+                errors.push(LineTaskError {
+                    message: message.clone(),
+                    code: "unknown_directive",
+                    span: span.clone(),
+                    rewrite: rewrite.clone(),
+                });
+            }
+            _ => {}
+        }
+    }
+    (spans, errors)
+}
+
+fn duplicate_task_error(token: &str, span: Range<usize>) -> LineTaskError {
+    LineTaskError {
+        message: super::line::duplicate_marker_error(
+            duplicate_label_for_token(token),
+        ),
+        code: "duplicate_capture_marker",
+        span,
+        rewrite: None,
+    }
+}
+
+pub(crate) fn first_line_task_error(
+    errors: &[LineTaskError],
+) -> Result<(), String> {
+    match errors.first() {
+        Some(error) => Err(error.message.clone()),
+        None => Ok(()),
     }
 }
 
@@ -472,6 +906,29 @@ pub(crate) fn masked_source(
     String::from_utf8(bytes).expect("directive masking preserves UTF-8")
 }
 
+/// Same-length line copy with `%` directives blanked. Escapes lose only
+/// their backslash. Spans on the line stay valid after masking.
+pub(crate) fn masked_line(line: &RawLine<'_>) -> String {
+    let occurrences = scan_line(line.text, line.start);
+    let mut bytes = line.text.as_bytes().to_vec();
+    for occurrence in &occurrences {
+        match occurrence {
+            DirectiveOccurrence::Complete { span, .. }
+            | DirectiveOccurrence::Incomplete { span }
+            | DirectiveOccurrence::Unknown { span, .. }
+            | DirectiveOccurrence::Invalid { span, .. } => {
+                let start = span.start - line.start;
+                let end = span.end - line.start;
+                bytes[start..end].fill(b' ');
+            }
+            DirectiveOccurrence::Escaped { span } => {
+                bytes[span.start - line.start] = b' ';
+            }
+        }
+    }
+    String::from_utf8(bytes).expect("directive masking preserves UTF-8")
+}
+
 pub(crate) fn mask_bytes(
     bytes: &mut [u8],
     occurrences: &[DirectiveOccurrence],
@@ -521,12 +978,15 @@ pub(crate) fn masked_tokens<'a>(line: &RawLine<'a>) -> Vec<Token<'a>> {
 
 fn directive_discriminant(occurrence: &DirectiveOccurrence) -> Option<u8> {
     match occurrence {
-        DirectiveOccurrence::Complete { kind, .. } => Some(match kind {
-            DirectiveKind::Clip { .. } => 0,
-            DirectiveKind::Note => 1,
-            DirectiveKind::Listen => 2,
-            DirectiveKind::Template => 3,
-        }),
+        DirectiveOccurrence::Complete { kind, .. } => match kind {
+            DirectiveKind::Clip { .. } => Some(0),
+            DirectiveKind::Note => Some(1),
+            DirectiveKind::Listen => Some(2),
+            DirectiveKind::Template => Some(3),
+            DirectiveKind::Schedule { .. }
+            | DirectiveKind::Priority { .. }
+            | DirectiveKind::Snooze { .. } => None,
+        },
         _ => None,
     }
 }
@@ -561,6 +1021,7 @@ pub(crate) fn resolve(
     let markers = occurrences
         .iter()
         .filter(|occurrence| occurrence.is_marker())
+        .filter(|occurrence| !is_task_occurrence(occurrence))
         .collect::<Vec<_>>();
     // Each directive appears at most once per item; different directives
     // compose (`%n %c`). A repeated letter refuses as a duplicate.
@@ -615,6 +1076,9 @@ pub(crate) fn resolve(
                 DirectiveKind::Note => directives.note = true,
                 DirectiveKind::Template => directives.template = true,
                 DirectiveKind::Listen => directives.listen = true,
+                DirectiveKind::Schedule { .. }
+                | DirectiveKind::Priority { .. }
+                | DirectiveKind::Snooze { .. } => {}
             },
             DirectiveOccurrence::Incomplete { span } => {
                 return Err((
@@ -722,7 +1186,7 @@ mod registry_tests {
     fn directive_registry_drives_classification_and_error_copy() {
         assert_eq!(
             registry().iter().map(|spec| spec.token).collect::<Vec<_>>(),
-            vec!["%c", "%n", "%t", "%l"],
+            vec!["%c", "%n", "%t", "%l", "%s", "%z", "%p"],
         );
         assert!(matches!(
             classify_token("%n", 0..2),
@@ -731,8 +1195,82 @@ mod registry_tests {
                 ..
             }
         ));
-        assert_eq!(incomplete_directive_error(), "`%` is incomplete: add a directive (`%c`, `%n`, `%t`, `%l`), or write `\\%` to keep a literal `%`");
-        assert_eq!(unknown_directive_error("%x"), "`%x` is not a capture directive; write `%c`, `%n`, `%t`, `%l`, or `\\%x` to keep the text");
+        assert!(matches!(
+            classify_token("%s3", 0..3),
+            DirectiveOccurrence::Complete {
+                kind: DirectiveKind::Schedule { offset: 3 },
+                ..
+            }
+        ));
+        assert!(matches!(
+            classify_token("%p", 0..2),
+            DirectiveOccurrence::Complete {
+                kind: DirectiveKind::Priority { level: 1 },
+                ..
+            }
+        ));
+        assert!(matches!(
+            classify_token("%z1530", 0..6),
+            DirectiveOccurrence::Complete {
+                kind: DirectiveKind::Snooze { .. },
+                ..
+            }
+        ));
+        assert_eq!(incomplete_directive_error(), "`%` is incomplete: add a directive (`%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`), or write `\\%` to keep a literal `%`");
+        assert_eq!(unknown_directive_error("%x"), "`%x` is not a capture directive; write `%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, or `\\%x` to keep the text");
+    }
+
+    #[test]
+    fn task_occurrences_skip_item_resolve() {
+        let schedule = scan_line("%s3 Buy milk", 0);
+        let resolved =
+            resolve(&schedule).expect("task directives skip resolve");
+        assert!(resolved.clip.is_none());
+        assert!(!resolved.note);
+
+        let mixed = scan_line("%s3 Buy milk %c", 0);
+        let resolved = resolve(&mixed).expect("task plus clip compose");
+        assert!(resolved.clip.is_some());
+    }
+
+    #[test]
+    fn malformed_schedule_and_priority_teach_replacements() {
+        match classify_token("%s:3", 0..4) {
+            DirectiveOccurrence::Invalid {
+                message, rewrite, ..
+            } => {
+                assert!(message.contains("%s3"));
+                assert_eq!(rewrite.as_deref(), Some("%s3"));
+            }
+            other => panic!("expected invalid, got {other:?}"),
+        }
+        match classify_token("%s01", 0..5) {
+            DirectiveOccurrence::Invalid {
+                message, rewrite, ..
+            } => {
+                assert!(message.contains("don't pad"));
+                assert_eq!(rewrite.as_deref(), Some("%s1"));
+            }
+            other => panic!("expected invalid, got {other:?}"),
+        }
+        match classify_token("%p0", 0..3) {
+            DirectiveOccurrence::Invalid {
+                message, rewrite, ..
+            } => {
+                assert!(message.contains("%f0"));
+                assert!(rewrite.is_none());
+            }
+            other => panic!("expected invalid, got {other:?}"),
+        }
+        match classify_token("%z:1530", 0..7) {
+            DirectiveOccurrence::Invalid {
+                message, rewrite, ..
+            } => {
+                assert!(message.contains("%z1530"));
+                assert_eq!(rewrite.as_deref(), Some("%z1530"));
+            }
+            other => panic!("expected invalid, got {other:?}"),
+        }
     }
 
     #[test]

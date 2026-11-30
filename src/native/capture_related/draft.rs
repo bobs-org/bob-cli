@@ -50,6 +50,7 @@ pub(super) fn draft_related(
         notebook_policy: Some(&notebook_policy),
         known_drawer_keys: None,
         global_route: None,
+        priority_level_count: None,
     };
     let parsed =
         capture_language::parse_for_editor_with(&request.draft, &options);

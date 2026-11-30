@@ -245,7 +245,7 @@ fn incomplete_sealed_offers_keep_offer_modifiers_and_byte_exact_spans() {
 
 #[test]
 fn editor_reports_terminal_marker_spans() {
-    let raw = "body $2 s:1 %c @groceries";
+    let raw = "body %p2 %s1 %c @groceries";
     let parse = editor(raw);
     assert_eq!(parse.body, "body");
     assert_eq!(parse.mode, EditorMode::Task);
@@ -253,23 +253,23 @@ fn editor_reports_terminal_marker_spans() {
     assert_eq!(
         ranges(&parse),
         vec![
-            (5, 7, SpanKind::Priority),
-            (8, 11, SpanKind::Schedule),
-            (12, 14, SpanKind::Directive),
-            (15, 25, SpanKind::Route),
+            (5, 8, SpanKind::Priority),
+            (9, 12, SpanKind::Schedule),
+            (13, 15, SpanKind::Directive),
+            (16, 26, SpanKind::Route),
         ]
     );
 }
 
 #[test]
 fn editor_reports_bare_dollar_as_a_priority_span() {
-    let raw = "body $ @bob";
+    let raw = "body %p @bob";
     let parse = editor(raw);
     assert_eq!(parse.body, "body");
     assert_eq!(parse.route.as_deref(), Some("bob"));
     assert_eq!(
         ranges(&parse),
-        vec![(5, 6, SpanKind::Priority), (7, 11, SpanKind::Route)]
+        vec![(5, 7, SpanKind::Priority), (8, 12, SpanKind::Route)]
     );
     assert!(parse.diagnostics.is_empty());
 }
@@ -281,7 +281,7 @@ fn editor_reports_retired_priority_markers() {
     assert_eq!(codes(&parse), vec!["retired_priority_marker"]);
     assert_eq!(
         parse.diagnostics[0].message,
-        "`p:2` is retired; write `$2` for priority level 2 (a bare `$` means `$1`)"
+        "`p:2` is retired — write `%p2` for priority level 2 (a bare `%p` means `%p1`)"
     );
     assert_eq!(parse.diagnostics[0].range, Some((4, 7)));
     assert!(!span_kinds(&parse).contains(&SpanKind::Priority));
@@ -294,7 +294,7 @@ fn editor_unescapes_terminal_priority_dollar_amounts() {
     assert!(!span_kinds(&parse).contains(&SpanKind::Priority));
     assert!(parse.diagnostics.is_empty());
 
-    let parse = editor("Pay Bob \\$3 $2 @cash");
+    let parse = editor("Pay Bob \\$3 %p2 @cash");
     assert_eq!(parse.body, "Pay Bob $3");
     assert_eq!(parse.route.as_deref(), Some("cash"));
     assert!(span_kinds(&parse).contains(&SpanKind::Priority));
@@ -612,12 +612,12 @@ fn editor_reports_solo_at_pomodoro_links() {
     // conflicts, and close forms continue to refuse authored children.
     for (raw, message) in [
         (
-            "@sase:deep-fix s:2",
-            "Pomodoro link capture cannot be combined with s:<N>",
+            "@sase:deep-fix %s2",
+            "Pomodoro link capture cannot be combined with %s",
         ),
         (
-            "@sase:deep-fix $2",
-            "Pomodoro link capture cannot be combined with $<N>",
+            "@sase:deep-fix %p2",
+            "Pomodoro link capture cannot be combined with %p",
         ),
         (
             "@sase:deep-fix %c",
@@ -823,12 +823,12 @@ fn editor_reports_caret_near_misses_and_conflicts() {
             "Pomodoro link capture cannot be combined with authored child bullets",
         ),
         (
-            "^sase:deep-fix s:2",
-            "Pomodoro link capture cannot be combined with s:<N>",
+            "^sase:deep-fix %s2",
+            "Pomodoro link capture cannot be combined with %s",
         ),
         (
-            "^sase:deep-fix $1",
-            "Pomodoro link capture cannot be combined with $<N>",
+            "^sase:deep-fix %p1",
+            "Pomodoro link capture cannot be combined with %p",
         ),
         (
             "^sase:deep-fix %c",

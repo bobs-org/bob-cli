@@ -63,7 +63,7 @@ fn split_ignores_declarations_and_non_headers() {
     for raw in [
         "Plan trip @dev\n- pack bags",
         "@dev+proj\n- A task",
-        "Call bank @dev s:3\n- detail",
+        "Call bank @dev %s3\n- detail",
     ] {
         let draft = split_capture_draft(raw);
         assert!(draft.items.iter().all(|item| item.list.is_none()), "{raw}");
@@ -141,7 +141,7 @@ fn execution_list_refusals_carry_stable_codes() {
     // section header alone still refuses `empty_list` (NP25).
     for (raw, code) in [
         ("@dev#Ideas", "empty_list"),
-        ("@dev s:3\n- Call the bank", "list_header_marker"),
+        ("@dev %s3\n- Call the bank", "list_header_marker"),
         ("@dev\n- A @cash", "list_bullet_marker"),
         ("@dev\n- A +query", "list_bullet_marker"),
         ("@dev\n- A %n", "list_bullet_marker"),
@@ -326,8 +326,8 @@ fn editor_lone_route_reports_note_pull() {
 #[test]
 fn editor_header_marker_points_at_the_stray_token() {
     for (raw, token) in [
-        ("@dev s:3\n- Call the bank", "s:3"),
-        ("@dev#Ideas s:3\n- Big idea", "s:3"),
+        ("@dev %s3\n- Call the bank", "%s3"),
+        ("@dev#Ideas %s3\n- Big idea", "%s3"),
     ] {
         let parse = editor(raw);
         assert_eq!(codes(&parse), vec!["list_header_marker"], "{raw}");
@@ -344,7 +344,7 @@ fn editor_header_marker_points_at_the_stray_token() {
 fn editor_bare_header_reports_header_marker() {
     // A bare `@route` stays literal, so the editor sees the marker on the
     // header line itself and refuses with the same code as execution.
-    let parse = editor("@dev s:3\n- Call the bank");
+    let parse = editor("@dev %s3\n- Call the bank");
     assert_eq!(codes(&parse), vec!["list_header_marker"]);
 }
 
@@ -433,7 +433,7 @@ fn split_quoted_headers_decode_and_preserve_exact() {
         "@dev#\"Release\n- Big idea",
         "@dev#\"Ideas\"extra\n- Big idea",
         "@dev#Ideas extra\n- Big idea",
-        "@dev s:3\n- Big idea",
+        "@dev %s3\n- Big idea",
     ] {
         let draft = split_capture_draft(raw);
         assert!(draft.items.iter().all(|item| item.list.is_none()), "{raw}");

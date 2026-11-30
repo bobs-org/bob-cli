@@ -44,12 +44,12 @@ pub(super) fn reject_pomodoro_merge_conflicts(
     }
     if parsed.scheduled_offset.is_some() {
         return Err(CaptureError::usage(
-            "Pomodoro merge `=*` cannot be combined with s:<N>; capture the merge alone",
+            "Pomodoro merge `=*` cannot be combined with %s; capture the merge alone",
         ));
     }
     if parsed.priority_level.is_some() {
         return Err(CaptureError::usage(
-            "Pomodoro merge `=*` cannot be combined with $<N>; capture the merge alone",
+            "Pomodoro merge `=*` cannot be combined with %p; capture the merge alone",
         ));
     }
     if !parsed.sub_bullets.is_empty() {

@@ -148,7 +148,7 @@ fn a_bare_sub_bullet_marker_becomes_a_task_toggle() {
     assert!(!span_kinds(&typed_with_child).contains(&SpanKind::TaskType));
 
     // A schedule/priority/clip marker on the item also disqualifies it.
-    let with_schedule = editor("@cash+goog-exit s:2");
+    let with_schedule = editor("@cash+goog-exit %s2");
     assert_ne!(with_schedule.mode, EditorMode::TaskToggle);
 }
 
@@ -295,8 +295,8 @@ fn explicit_toggle_near_misses_have_focused_diagnostics() {
     );
 
     for raw in [
-        "@dev+id! s:1",
-        "@dev+id! $2",
+        "@dev+id! %s1",
+        "@dev+id! %p2",
         "@dev+id! %c",
         "@dev+id!\n- child",
         "body @dev+id!",
@@ -741,84 +741,84 @@ fn lua_clipboard_composition_body_follows_bob_terminal_extraction() {
 fn lua_preserves_crossed_clipboard_and_schedule_markers() {
     let cases: &[CrossedMarkerCase] = &[
         (
-            "Body @Notes# %c s:2",
+            "Body @Notes# %c %s2",
             EditorMode::Bullet,
             Some("notes"),
             None,
             "Body",
         ),
         (
-            "Body @Notes# s:2 %c3",
+            "Body @Notes# %s2 %c3",
             EditorMode::Bullet,
             Some("notes"),
             None,
             "Body",
         ),
         (
-            "Body %c @Notes# s:2",
+            "Body %c @Notes# %s2",
             EditorMode::Bullet,
             Some("notes"),
             None,
             "Body",
         ),
         (
-            "Body s:2 @Notes# %c",
+            "Body %s2 @Notes# %c",
             EditorMode::Bullet,
             Some("notes"),
             None,
             "Body",
         ),
         (
-            "Body @:focus-123 %c s:0",
+            "Body @:focus-123 %c %s0",
             EditorMode::Incomplete,
             None,
             Some("focus-123"),
             "Body",
         ),
         (
-            "Body @Dev+ s:10 %c",
+            "Body @Dev+ %s10 %c",
             EditorMode::Incomplete,
             Some("dev"),
             None,
             "Body",
         ),
         (
-            "Body @Dev^ s:10 %c",
+            "Body @Dev^ %s10 %c",
             EditorMode::Incomplete,
             Some("dev"),
             None,
             "Body",
         ),
         (
-            "Body @Notes# $2 s:1",
+            "Body @Notes# %p2 %s1",
             EditorMode::Bullet,
             Some("notes"),
             None,
             "Body",
         ),
         (
-            "Body $2 @Notes# s:1",
+            "Body %p2 @Notes# %s1",
             EditorMode::Bullet,
             Some("notes"),
             None,
             "Body",
         ),
         (
-            "Body @:focus-123 $3 s:0",
+            "Body @:focus-123 %p3 %s0",
             EditorMode::Incomplete,
             None,
             Some("focus-123"),
             "Body",
         ),
         (
-            "Body @Dev+ $4 s:10",
+            "Body @Dev+ %p4 %s10",
             EditorMode::Incomplete,
             Some("dev"),
             None,
             "Body",
         ),
         (
-            "Body @Dev^ $4 s:10",
+            "Body @Dev^ %p4 %s10",
             EditorMode::Incomplete,
             Some("dev"),
             None,
@@ -834,11 +834,11 @@ fn lua_preserves_crossed_clipboard_and_schedule_markers() {
         assert_eq!(parse.body, *body, "{raw}");
     }
 
-    // Delta from Lua: a leading `$N` that sits before an incomplete
-    // marker is not part of the terminal region for either parser, so it
-    // stays in the body here just as `bob capture` would keep it.
-    let parse = editor("Body $3 @:focus-123 s:0");
-    assert_eq!(parse.body, "Body $3");
+    // Either-edge `%p` claims through a trailing incomplete marker plus
+    // `%s0`, so the priority leaves the body the same way a trailing
+    // `%p3` would.
+    let parse = editor("Body %p3 @:focus-123 %s0");
+    assert_eq!(parse.body, "Body");
     assert_eq!(parse.block_id.as_deref(), Some("focus-123"));
 }
 
@@ -901,15 +901,18 @@ fn lua_leaves_invalid_or_unsupported_terminal_regions_to_bob_capture() {
     // Delta from Lua: Bob still consumes the first valid marker of each
     // kind before it stops at the duplicate or non-marker, so the body
     // loses that token while the route stays unresolved.
-    for (raw, body) in [
-        ("Idea @Notes# s:1 s:2", "Idea @Notes# s:1"),
-        ("Idea @Notes# middle 50%", "Idea @Notes# middle 50%"),
-        ("Idea @Notes# $1 $2", "Idea @Notes# $1"),
-    ] {
+    let parse = editor("Idea @Notes# middle 50%");
+    assert_eq!(parse.mode, EditorMode::Task);
+    assert_eq!(parse.body, "Idea @Notes# middle 50%");
+    assert_eq!(parse.route, None);
+
+    for raw in ["Idea @Notes# %s1 %s2", "Idea @Notes# %p1 %p2"] {
         let parse = editor(raw);
-        assert_eq!(parse.mode, EditorMode::Task, "{raw}");
-        assert_eq!(parse.body, body, "{raw}");
-        assert_eq!(parse.route, None, "{raw}");
+        assert!(
+            codes(&parse).contains(&"duplicate_capture_marker"),
+            "{raw}: {:?}",
+            parse.diagnostics
+        );
     }
 
     // Delta from Lua: Bob resolves plain `@route` and `@route#prefix`
@@ -1602,21 +1605,21 @@ fn execution_parses_three_component_sub_bullet_markers() {
             None,
         ),
         (
-            "note @foo+bar#future-work s:1",
+            "note @foo+bar#future-work %s1",
             "note",
             "future-work",
             Some(1),
             None,
         ),
         (
-            "note s:1 @foo+bar#future-work",
+            "note %s1 @foo+bar#future-work",
             "note",
             "future-work",
             Some(1),
             None,
         ),
-        ("note $2 @foo+bar#\"Q&A\"", "note", "Q&A", None, Some(2)),
-        ("note @foo+bar#\"Q&A\" $2", "note", "Q&A", None, Some(2)),
+        ("note %p2 @foo+bar#\"Q&A\"", "note", "Q&A", None, Some(2)),
+        ("note @foo+bar#\"Q&A\" %p2", "note", "Q&A", None, Some(2)),
         (
             "note %c @foo+bar#non-goals",
             "note",
@@ -2336,7 +2339,7 @@ fn execution_accepts_project_task_ids_and_strips_them_from_bodies() {
 
     // Trailing item-wide markers are set aside before the last word is
     // lexed, so both spellings below name `draft-memo`.
-    let parsed = execute("Finish it @cash^x@\n- Draft memo :draft-memo s:2")
+    let parsed = execute("Finish it @cash^x@\n- Draft memo :draft-memo %s2")
         .expect("schedule marker after the ID");
     assert_eq!(parsed.scheduled_offset, Some(2));
     assert_eq!(sub_bullet_bodies(&parsed.sub_bullets), vec!["Draft memo"]);
@@ -2567,7 +2570,7 @@ fn execution_rejects_route_less_retired_project_note_markers() {
 fn execution_parses_trailing_hash_slugs_as_task_types() {
     for raw in [
         "Fix it @sase^fix-it #now",
-        "Fix it @sase s:3 #now",
+        "Fix it @sase %s3 #now",
         "Fix it #now @sase",
         "@sase+fix-it #now",
         "@sase+fix-it! #now",
@@ -2952,10 +2955,10 @@ fn relationship_only_owner_refuses_text_extras() {
     let owner = "@body+excercise";
     let rel = "&foo:bar";
     for (raw, token) in [
-        ("@body+excercise &foo:bar $2", "$2"),
-        ("@body+excercise &foo:bar s:3", "s:3"),
+        ("@body+excercise &foo:bar %p2", "%p2"),
+        ("@body+excercise &foo:bar %s3", "%s3"),
         ("@body+excercise &foo:bar %c", "%c"),
-        ("@body+excercise &foo:bar $2 s:3", "$2"),
+        ("@body+excercise &foo:bar %p2 %s3", "%p2"),
     ] {
         let expected =
             relationship_needs_text_error(token, owner, &[rel.to_string()]);
@@ -3096,7 +3099,7 @@ fn bang_claim_covers_the_contract_table() {
     // inbox task.
     for (raw, needle) in [
         ("!sase:fix-flaky more", "remove `more`"),
-        ("!sase:fix-flaky $1", "remove `$1`"),
+        ("!sase:fix-flaky %p1", "remove `%p1`"),
         ("!sase:a !sase:b", "blank line"),
         ("!sase:fix-flaky=x", "`x!N`"),
         ("!sase:fix-flaky#bugs", "`x!N`"),
@@ -3273,8 +3276,8 @@ fn double_pipe_grammar_vectors() {
 #[test]
 fn snooze_claims_terminal_z_in_either_marker_order() {
     for (raw, route_span, snooze_span) in [
-        ("Fix sink @home z:19", (9, 14), (15, 19)),
-        ("Fix sink z:19 @home", (14, 19), (9, 13)),
+        ("Fix sink @home %z19", (9, 14), (15, 19)),
+        ("Fix sink %z19 @home", (14, 19), (9, 13)),
     ] {
         let parsed =
             execute(raw).unwrap_or_else(|error| panic!("{raw}: {error}"));
@@ -3314,7 +3317,7 @@ fn snooze_claims_terminal_z_in_either_marker_order() {
 
 #[test]
 fn snooze_marks_unicode_offsets_in_bytes() {
-    let raw = "Réparer évier @home z:19";
+    let raw = "Réparer évier @home %z19";
     let edited = editor(raw);
     assert_eq!(
         ranges(&edited),
@@ -3333,12 +3336,12 @@ fn snooze_marks_unicode_offsets_in_bytes() {
 fn snooze_admits_existing_task_markers_with_either_sigil() {
     for (raw, route_kind, block_kind) in [
         (
-            "@job:email-dan-eod z:1530",
+            "@job:email-dan-eod %z1530",
             SpanKind::PomodoroRoute,
             SpanKind::PomodoroBlockId,
         ),
         (
-            "^job:email-dan-eod z:1530",
+            "^job:email-dan-eod %z1530",
             SpanKind::ActiveTaskRoute,
             SpanKind::ActiveTaskBlockId,
         ),
@@ -3380,7 +3383,7 @@ fn snooze_new_task_routes_cover_authored_and_minted_ids() {
     // An authored block ID survives on the colon marker: the strict kind
     // keeps the Pomodoro marker the mutation phase re-reads as a new task
     // with that ID, and the editor agrees on spans.
-    let authored = execute("Fix sink @home:fix-sink z:19").expect("authored");
+    let authored = execute("Fix sink @home:fix-sink %z19").expect("authored");
     assert_eq!(authored.body, "Fix sink");
     assert!(
         matches!(authored.kind, CaptureKind::Pomodoro { .. }),
@@ -3391,7 +3394,7 @@ fn snooze_new_task_routes_cover_authored_and_minted_ids() {
         authored.snooze.as_ref().map(|snooze| snooze.raw.as_str()),
         Some("19")
     );
-    let edited = editor("Fix sink @home:fix-sink z:19");
+    let edited = editor("Fix sink @home:fix-sink %z19");
     assert_eq!(edited.mode, EditorMode::PomodoroTask);
     assert_eq!(
         ranges(&edited),
@@ -3403,7 +3406,7 @@ fn snooze_new_task_routes_cover_authored_and_minted_ids() {
     );
 
     // The caret-authored form is the established new-task-with-ID shape.
-    let caret = execute("Fix sink @home^fix-sink z:19").expect("caret");
+    let caret = execute("Fix sink @home^fix-sink %z19").expect("caret");
     assert!(
         matches!(caret.kind, CaptureKind::TaskWithBlockId { .. }),
         "{:?}",
@@ -3549,7 +3552,7 @@ fn numeric_route_drop_matches_strict_parse() {
         assert!(edited.route.is_none(), "{raw}");
     }
     // A drop with a snooze marker on the same item is not a drop at all.
-    let raw = "@20261125:here! z:19";
+    let raw = "@20261125:here! %z19";
     let parsed = execute(raw);
     let edited = editor(raw);
     assert_eq!(parsed.is_err(), !codes(&edited).is_empty(), "{raw}");
@@ -3568,29 +3571,29 @@ fn snooze_bare_and_conflicts_agree_across_strict_and_editor() {
     let cases: &[(&str, &[&str])] = &[
         (
             "incomplete_snooze",
-            &["@job:email-dan-eod z:", "Fix sink @home z:"],
+            &["@job:email-dan-eod %z", "Fix sink @home %z"],
         ),
         (
             "invalid_snooze",
             &[
-                "@job:email-dan-eod s:2 z:19",
-                "@job:email-dan-eod z:19 s:2",
-                "^job:email-dan-eod s:2 z:19",
-                "Fix sink @home s:2 z:19",
-                "Fix s:0 @home z:19",
-                "@job:email-dan-eod $2 z:19",
-                "Fix sink @home $2 z:19",
-                "@job:email-dan-eod#night z:19",
-                "Fix sink @job:email-dan-eod#night z:19",
-                "@job:email-dan-eod=3 z:19",
-                "^job:email-dan-eod=3 z:19",
-                "Fix sink @job:email-dan-eod=3 z:19",
-                "@job:email-dan-eod=x z:19",
-                "@job:email-dan-eod z:19\n- kid notes",
-                "jot %n z:19",
-                "Fix @home#Sec z:19",
-                "Fix @home+abc z:19",
-                "note @a+x @b+y z:9",
+                "@job:email-dan-eod %s2 %z19",
+                "@job:email-dan-eod %z19 %s2",
+                "^job:email-dan-eod %s2 %z19",
+                "Fix sink @home %s2 %z19",
+                "Fix %s0 @home %z19",
+                "@job:email-dan-eod %p2 %z19",
+                "Fix sink @home %p2 %z19",
+                "@job:email-dan-eod#night %z19",
+                "Fix sink @job:email-dan-eod#night %z19",
+                "@job:email-dan-eod=3 %z19",
+                "^job:email-dan-eod=3 %z19",
+                "Fix sink @job:email-dan-eod=3 %z19",
+                "@job:email-dan-eod=x %z19",
+                "@job:email-dan-eod %z19\n- kid notes",
+                "jot %n %z19",
+                "Fix @home#Sec %z19",
+                "Fix @home+abc %z19",
+                "note @a+x @b+y %z9",
             ],
         ),
     ];
@@ -3610,7 +3613,7 @@ fn snooze_bare_and_conflicts_agree_across_strict_and_editor() {
 
     // A drop marker with anything else on the item is not a drop at all:
     // the trailing `!` still fails block-ID validation on both paths.
-    let raw = "@job:email-dan-eod! z:19";
+    let raw = "@job:email-dan-eod! %z19";
     let error = execute(raw).expect_err(raw);
     let edited = editor(raw);
     assert_eq!(codes(&edited), vec!["invalid_pomodoro_block_id"], "{raw}");
@@ -3627,38 +3630,28 @@ fn snooze_stays_literal_outside_terminal_claims() {
         assert_eq!(codes(&editor(raw)).len(), 0, "{raw}");
     }
     // Code spans and mid-line prose never become parent markers.
-    let code = "Fix @home `z:19`";
+    let code = "Fix @home `%z19`";
     let parsed = execute(code).expect("code literal parses");
     assert!(parsed.snooze.is_none());
-    assert_eq!(parsed.body, "Fix @home `z:19`");
-    assert_eq!(editor(code).body, "Fix @home `z:19`");
+    assert_eq!(parsed.body, "Fix @home `%z19`");
+    assert_eq!(editor(code).body, "Fix @home `%z19`");
 
     // A non-terminal `z:` inside child prose stays literal and unclaimed.
-    let child = "Fix @home\n- kid z:19 notes";
+    let child = "Fix @home\n- kid %z19 notes";
     let parsed = execute(child).expect("child prose parses");
     assert!(parsed.snooze.is_none(), "{child}");
     assert_eq!(codes(&editor(child)).len(), 0, "{child}");
 }
 
 #[test]
-fn snooze_duplicate_keeps_parsing_with_the_last_claim() {
-    // Duplicates stop terminal parsing exactly like `s:` does: the last
-    // token wins and the earlier one stays literal body text.
-    let raw = "Fix @home z:19 z:20";
-    let parsed = execute(raw).expect("duplicate parses");
-    assert_eq!(parsed.body, "Fix @home z:19");
-    assert_eq!(parsed.route.as_deref(), None, "{raw}");
-    assert_eq!(
-        parsed.snooze.as_ref().map(|snooze| snooze.raw.as_str()),
-        Some("20")
-    );
+fn snooze_duplicate_refuses_a_second_percent_z() {
+    let raw = "Fix @home %z19 %z20";
+    let error = execute(raw).expect_err("duplicate %z");
+    assert!(error.contains("directive (%z)"), "{error}");
     let edited = editor(raw);
-    assert_eq!(edited.body, "Fix @home z:19");
-    assert_eq!(edited.route.as_deref(), None, "{raw}");
     assert!(
-        edited.diagnostics.is_empty(),
+        codes(&edited).contains(&"duplicate_capture_marker"),
         "{raw}: {:?}",
         edited.diagnostics
     );
-    assert_eq!(ranges(&edited), vec![(15, 19, SpanKind::Snooze)], "{raw}");
 }

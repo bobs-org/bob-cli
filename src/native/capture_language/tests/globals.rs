@@ -180,7 +180,7 @@ fn execution_accepts_a_later_declaration_only_line() {
 #[test]
 fn execution_strips_inline_declarations_before_terminal_markers() {
     let draft = parse_capture_draft_with_options(
-        "Buy milk s:2 @@Groceries",
+        "Buy milk %s2 @@Groceries",
         None,
         None,
         &CaptureParseOptions::routing_off(),

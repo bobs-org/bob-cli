@@ -578,7 +578,7 @@ fn capture_project_note_schedule_and_priority_write_inline_date_and_log() {
         .arg("json")
         .arg("@cash^sched1@")
         .arg("Body")
-        .arg("s:2")
+        .arg("%s2")
         .env("BOB_NOW", "2026-09-20 14:31:07")
         .env("TZ", "UTC0")
         .output()
@@ -613,7 +613,7 @@ fn capture_project_note_schedule_and_priority_write_inline_date_and_log() {
         .arg("json")
         .arg("@cash^prio1@")
         .arg("Body")
-        .arg("$4")
+        .arg("%p4")
         .env("BOB_NOW", "2026-09-20 14:31:07")
         .env("TZ", "UTC0")
         .env("BOB_CONFIG_FILE", &config)
@@ -1354,7 +1354,7 @@ fn capture_project_note_task_links_need_the_day_file_only_for_links() {
     write_file(&day_file, "## Pomodoros\n- [ ] (1330-1400) Work\n");
     write_blocked_tasks_settings(&vault);
     let input = concat!(
-        "Body @cash^schedlink1@ s:2\n",
+        "Body @cash^schedlink1@ %s2\n",
         "- Draft the memo :draft-memo\n",
         "- Review blocker ^review-blocker\n",
         "- Plain follow-up\n",
@@ -1898,7 +1898,7 @@ fn capture_project_note_future_schedule_refuses_ready_and_accepts_blocked_move()
     write_file(&ready_source, ready_before);
     let refused = project_note_move_capture(
         &ready_vault,
-        "Project @cash^x@ s:3\n- ^a\n",
+        "Project @cash^x@ %s3\n- ^a\n",
         true,
         None,
     );
@@ -1918,7 +1918,7 @@ fn capture_project_note_future_schedule_refuses_ready_and_accepts_blocked_move()
     );
     let accepted = project_note_move_capture(
         &blocked_vault,
-        "Project @cash^later@ s:3\n- ^b\n",
+        "Project @cash^later@ %s3\n- ^b\n",
         false,
         None,
     );
@@ -2347,7 +2347,7 @@ fn capture_project_note_colon_move_drops_local_prerequisite_and_links() {
 
 #[test]
 fn capture_project_note_colon_move_future_schedule_stays_unlinked() {
-    // Colon MV9: `s:3` + `- :b` ([?]) moves and stays unlinked with
+    // Colon MV9: `%s3` + `- :b` ([?]) moves and stays unlinked with
     // `project_schedule`.
     let temp = TempDir::new("bob-cli-move-colon-mv9");
     let vault = temp.path().join("vault");
@@ -2357,7 +2357,7 @@ fn capture_project_note_colon_move_future_schedule_stays_unlinked() {
     );
     let output = project_note_move_capture(
         &vault,
-        "Project @cash^later@ s:3\n- :b\n",
+        "Project @cash^later@ %s3\n- :b\n",
         false,
         None,
     );
@@ -2671,7 +2671,7 @@ fn capture_project_note_caret_move_reports_blocked_schedule() {
 
 #[test]
 fn capture_project_note_colon_move_future_ready_is_refused() {
-    // Colon MV9 (Ready): `s:3` + `- :a` (Ready) refuses with
+    // Colon MV9 (Ready): `%s3` + `- :a` (Ready) refuses with
     // `move_task_blocked_birth`; vault byte-identical.
     let temp = TempDir::new("bob-cli-move-colon-future-ready");
     let vault = temp.path().join("vault");
@@ -2682,7 +2682,7 @@ fn capture_project_note_colon_move_future_ready_is_refused() {
     let before = fs::read_to_string(vault.join("cash.md")).unwrap();
     let output = project_note_move_capture(
         &vault,
-        "Project @cash^later@ s:3\n- :a\n",
+        "Project @cash^later@ %s3\n- :a\n",
         false,
         None,
     );
@@ -3745,7 +3745,7 @@ fn capture_project_note_choice_matches_dated_project_and_name_guards() {
         choice_vault("bob-cli-choice-dated-blocked", &blocked_parent, day);
     let blocked = project_note_choice_capture(
         &blocked_vault,
-        "Finish @cash^x@ s:3\n- ^^\n",
+        "Finish @cash^x@ %s3\n- ^^\n",
         false,
         Some(&blocked_day),
         &[":1"],
@@ -3773,7 +3773,7 @@ fn capture_project_note_choice_matches_dated_project_and_name_guards() {
         choice_vault("bob-cli-choice-dated-ready", &ready_parent, day);
     let ready = project_note_choice_capture(
         &ready_vault,
-        "Finish @cash^x@ s:3\n- ^^\n",
+        "Finish @cash^x@ %s3\n- ^^\n",
         false,
         Some(&ready_day),
         &[":1"],
@@ -3868,7 +3868,7 @@ fn capture_project_note_choice_prediction_matches_each_execution_guard() {
                 day,
             );
             let draft = if day_kind == "project" {
-                "Finish @cash^x@ s:3\n- ^^\n"
+                "Finish @cash^x@ %s3\n- ^^\n"
             } else {
                 "Finish @cash^x@\n- ^^\n"
             };

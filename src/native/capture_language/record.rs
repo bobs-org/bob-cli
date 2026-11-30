@@ -569,7 +569,11 @@ fn is_edge_task_marker(token: &str) -> bool {
             .any(|occurrence| occurrence.is_marker());
     }
     if token.starts_with('%') {
-        return super::directive::record_claims_token(token);
+        // Item and task directives alike sit beside a record route at
+        // either edge so `refuse_record_markers` can name them. Exact
+        // item-scope spellings (`%c`) and parameterized task tokens
+        // (`%s3`, `%p2`, `%z1530`) both qualify.
+        return true;
     }
     if matches!(token.as_bytes().first(), Some(b'&' | b'*' | b'~')) {
         return true;

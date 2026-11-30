@@ -1193,7 +1193,7 @@ fn snoozed_wake_lifecycle_keeps_today_separate_and_provenance_stable() {
         .args(["capture", "-b"])
         .arg(&vault)
         .args(["-f", "json", "--"])
-        .arg("@tasks:job z:15:00\n\n@!20260828:daily z:15:00")
+        .arg("@tasks:job %z15:00\n\n@!20260828:daily %z15:00")
         .env("BOB_DAY_FILE", &day_file)
         .env("BOB_CONFIG_FILE", &config)
         .env("BOB_NOW", PINNED_NOW)

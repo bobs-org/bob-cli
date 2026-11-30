@@ -21,7 +21,7 @@ fn fixture_vectors_preserve_the_task_body_and_attach_one_type() {
 
 #[test]
 fn slug_literal_and_marker_run_keep_original_byte_ranges() {
-    let raw = "@sase #\"DEEP WORK\" Fix 🧰 it s:2 $3";
+    let raw = "@sase #\"DEEP WORK\" Fix 🧰 it %s2 %p3";
     let parsed = execute(raw).expect("literal name is a type marker");
     assert_eq!(parsed.body, "Fix 🧰 it");
     let marker = parsed.type_marker.expect("type marker");
@@ -30,7 +30,7 @@ fn slug_literal_and_marker_run_keep_original_byte_ranges() {
     assert_eq!(&raw[marker.span], "#\"DEEP WORK\"");
     assert_eq!(&raw[marker.name_span], "DEEP WORK");
 
-    let ranged = scan_line("Fix it &note:block #fix s:2 @sase", 40);
+    let ranged = scan_line("Fix it &note:block #fix %s2 @sase", 40);
     assert!(matches!(
         ranged.as_slice(),
         [TypeMarkerOccurrence::Complete(_)]

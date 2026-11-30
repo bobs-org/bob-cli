@@ -350,15 +350,15 @@ fn masked_items_match_their_baseline_across_grammar_families() {
         " #fix",
     );
     check_masking_parity(
-        "Fix it s:2 @sase",
-        "Fix it s:2 @sase #fix",
+        "Fix it %s2 @sase",
+        "Fix it %s2 @sase #fix",
         15,
         " #fix",
     );
     // A marker between body and transparent markers still sits at an edge.
     check_masking_parity(
-        "Fix it s:2 @sase",
-        "Fix it #fix s:2 @sase",
+        "Fix it %s2 @sase",
+        "Fix it #fix %s2 @sase",
         7,
         "#fix ",
     );

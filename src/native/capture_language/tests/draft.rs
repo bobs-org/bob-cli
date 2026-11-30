@@ -431,14 +431,14 @@ fn execution_rejects_nonbullet_continuation_prose() {
 
 #[test]
 fn execution_rejects_a_child_emptied_by_marker_removal() {
-    let error = execute("parent\n- s:1").unwrap_err();
+    let error = execute("parent\n- %s1").unwrap_err();
     assert_eq!(
         error,
         "capture line 2 has no text left after its capture markers \
 were removed"
     );
 
-    let error = execute("parent\n- $2\n- @work").unwrap_err();
+    let error = execute("parent\n- %p2\n- @work").unwrap_err();
     assert_eq!(
         error,
         "capture line 2 has no text left after its capture markers \
@@ -449,7 +449,7 @@ were removed"
 #[test]
 fn execution_composes_a_trailing_marker_from_any_child_line() {
     let parsed = execute(
-        "Prepare the launch review\n- Confirm the owner\n- Attach the checklist @work $1 s:2",
+        "Prepare the launch review\n- Confirm the owner\n- Attach the checklist @work %p1 %s2",
     )
     .expect("parse");
     assert_eq!(parsed.body, "Prepare the launch review");
@@ -473,12 +473,12 @@ fn execution_rejects_duplicate_route_markers_across_lines() {
 #[test]
 fn execution_rejects_duplicate_schedule_priority_and_clip_markers_across_lines()
 {
-    assert!(execute("@work parent s:1\n- child s:2")
+    assert!(execute("@work parent %s1\n- child %s2")
         .unwrap_err()
-        .contains("schedule marker"));
-    assert!(execute("@work parent $1\n- child $2")
+        .contains("directive (%s)"));
+    assert!(execute("@work parent %p1\n- child %p2")
         .unwrap_err()
-        .contains("priority marker"));
+        .contains("directive (%p)"));
     assert!(execute("@work parent %c\n- child %c")
         .unwrap_err()
         .contains("directive (%c)"));
@@ -487,7 +487,7 @@ fn execution_rejects_duplicate_schedule_priority_and_clip_markers_across_lines()
 #[test]
 fn execution_allows_the_same_marker_kind_once_across_the_whole_draft() {
     let parsed =
-        execute("parent s:1\n- child one\n- child two $3").expect("parse");
+        execute("parent %s1\n- child one\n- child two %p3").expect("parse");
     assert_eq!(parsed.scheduled_offset, Some(1));
     assert_eq!(parsed.priority_level, Some(3));
 }
@@ -495,45 +495,45 @@ fn execution_allows_the_same_marker_kind_once_across_the_whole_draft() {
 #[test]
 fn execution_treats_bare_dollar_as_priority_level_one() {
     for raw in [
-        "foo bar baz @bob $1",
-        "foo bar baz @bob $",
-        "foo bar baz $ @bob",
-        "foo bar baz $ s:3 @bob",
-        "foo bar baz $2 %c @bob",
-        "foo bar baz &dep:id $ @bob",
+        "foo bar baz @bob %p1",
+        "foo bar baz @bob %p",
+        "foo bar baz %p @bob",
+        "foo bar baz %p %s3 @bob",
+        "foo bar baz %p2 %c @bob",
+        "foo bar baz &dep:id %p @bob",
     ] {
         let parsed =
             execute(raw).unwrap_or_else(|error| panic!("{raw}: {error}"));
         assert_eq!(parsed.body, "foo bar baz", "{raw}");
         assert_eq!(parsed.route.as_deref(), Some("bob"), "{raw}");
         match raw {
-            raw if raw.contains("$2") => {
+            raw if raw.contains("%p2") => {
                 assert_eq!(parsed.priority_level, Some(2), "{raw}");
             }
             _ => assert_eq!(parsed.priority_level, Some(1), "{raw}"),
         }
-        if raw.contains("s:3") {
+        if raw.contains("%s3") {
             assert_eq!(parsed.scheduled_offset, Some(3), "{raw}");
         }
     }
 
-    let parsed = execute("foo bar baz\n- more $").expect("parse");
+    let parsed = execute("foo bar baz\n- more %p").expect("parse");
     assert_eq!(parsed.body, "foo bar baz");
     assert_eq!(parsed.priority_level, Some(1));
     assert_eq!(sub_bullet_bodies(&parsed.sub_bullets), vec!["more"]);
 
-    let error = execute("parent $\n- child $2").unwrap_err();
-    assert!(error.contains("priority marker ($<N>)"), "{error}");
+    let error = execute("parent %p\n- child %p2").unwrap_err();
+    assert!(error.contains("directive (%p)"), "{error}");
 }
 
 #[test]
 fn execution_refuses_retired_priority_markers() {
     let message =
-        "`p:2` is retired; write `$2` for priority level 2 (a bare `$` means `$1`)";
+        "`p:2` is retired — write `%p2` for priority level 2 (a bare `%p` means `%p1`)";
     for raw in [
         "foo p:2",
         "foo p:2 @bob",
-        "foo @bob p:2 s:1",
+        "foo @bob p:2 %s1",
         "foo\n- child p:2",
     ] {
         let error = execute(raw).unwrap_err();
@@ -550,7 +550,7 @@ fn execution_unescapes_terminal_priority_dollar_amounts() {
     assert_eq!(parsed.body, "Pay Bob $3");
     assert!(parsed.priority_level.is_none());
 
-    let parsed = execute("Pay Bob \\$3 $2 @cash").expect("parse");
+    let parsed = execute("Pay Bob \\$3 %p2 @cash").expect("parse");
     assert_eq!(parsed.body, "Pay Bob $3");
     assert_eq!(parsed.priority_level, Some(2));
     assert_eq!(parsed.route.as_deref(), Some("cash"));
@@ -649,11 +649,11 @@ fn editor_diagnoses_an_orphaned_nested_child_without_failing() {
 
 #[test]
 fn editor_diagnoses_a_child_emptied_by_marker_removal() {
-    let raw = "parent\n- s:1";
+    let raw = "parent\n- %s1";
     let parse = editor(raw);
     assert!(parse.sub_bullets.is_empty());
     assert_eq!(codes(&parse), vec!["empty_child_after_markers"]);
-    let line2_start = raw.find("- s:1").expect("line 2 offset");
+    let line2_start = raw.find("- %s1").expect("line 2 offset");
     assert_eq!(parse.diagnostics[0].range, Some((line2_start, raw.len())));
 }
 
@@ -668,9 +668,9 @@ fn editor_diagnoses_duplicate_markers_across_lines_but_keeps_the_first() {
         parse.diagnostics
     );
 
-    let parse = editor("parent s:1\n- child s:2");
+    let parse = editor("parent %s1\n- child %s2");
     assert_eq!(codes(&parse), vec!["duplicate_capture_marker"]);
-    assert!(parse.diagnostics[0].message.contains("schedule marker"));
+    assert!(parse.diagnostics[0].message.contains("directive (%s)"));
 }
 
 #[test]
@@ -702,6 +702,27 @@ fn editor_child_line_alone_can_resolve_the_capture_mode() {
     assert_eq!(parse.route.as_deref(), Some("dev"));
     assert_eq!(parse.block_id.as_deref(), Some("focus-1"));
     assert_eq!(sub_bullet_bodies(&parse.sub_bullets), vec!["do it"]);
+}
+
+#[test]
+fn percent_task_directives_apply_at_either_edge() {
+    let scheduled = execute("%s3 Buy milk @home").expect("leading schedule");
+    assert_eq!(scheduled.body, "Buy milk");
+    assert_eq!(scheduled.route.as_deref(), Some("home"));
+    assert_eq!(scheduled.scheduled_offset, Some(3));
+
+    let priority = execute("@home %p2 Buy milk").expect("priority after route");
+    assert_eq!(priority.body, "Buy milk");
+    assert_eq!(priority.route.as_deref(), Some("home"));
+    assert_eq!(priority.priority_level, Some(2));
+
+    let snoozed = execute("Buy milk %z1530 @home").expect("trailing snooze");
+    assert_eq!(snoozed.body, "Buy milk");
+    assert_eq!(snoozed.route.as_deref(), Some("home"));
+    assert_eq!(
+        snoozed.snooze.as_ref().map(|snooze| snooze.raw.as_str()),
+        Some("1530")
+    );
 }
 
 #[test]

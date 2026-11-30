@@ -532,6 +532,23 @@ pub(crate) fn is_trailing_transparent(text: &str) -> bool {
         || is_escaped_priority_token(text)
         || super::snooze::is_snooze_token(text)
         || super::directive::is_directive_token(text)
+        || is_project_task_id_shape(text)
+}
+
+/// `:` / `^` plus a project-task-id candidate, including a lone sigil.
+/// Kept local so this module does not import `project_tasks` (that would
+/// cycle through `tokens`). Matches `lex_project_task_id`'s Some/None.
+fn is_project_task_id_shape(text: &str) -> bool {
+    if text == ":" || text == "^" {
+        return true;
+    }
+    let Some(rest) = text.strip_prefix(':').or_else(|| text.strip_prefix('^'))
+    else {
+        return false;
+    };
+    rest.as_bytes()
+        .first()
+        .is_some_and(|byte| byte.is_ascii_alphanumeric())
 }
 
 fn escaped_star_is_in_modifier_run(
@@ -1762,11 +1779,26 @@ pub(crate) fn refuse_relationship_needs_text(
     parent_tokens: &[Token<'_>],
     has_clip: bool,
     has_children: bool,
+    occurrences: &[super::directive::DirectiveOccurrence],
 ) -> String {
+    let from_occurrence = super::directive::first_task_occurrence_on_line(
+        occurrences,
+        0,
+        usize::MAX,
+    )
+    .map(super::directive::display_token);
     let offending = first_relationship_text_token(parent_tokens, has_clip)
-        .unwrap_or(if has_children { "child bullets" } else { "$2" });
+        .map(str::to_string)
+        .or(from_occurrence)
+        .unwrap_or_else(|| {
+            if has_children {
+                "child bullets".to_string()
+            } else {
+                "$2".to_string()
+            }
+        });
     relationship_needs_text_error(
-        offending,
+        &offending,
         owner,
         &relation_modifier_raws(found),
     )

@@ -24,6 +24,7 @@ fn editor_active() -> EditorParseOptions<'static> {
         notebook_policy: None,
         known_drawer_keys: None,
         global_route: None,
+        priority_level_count: None,
     }
 }
 
@@ -203,9 +204,9 @@ fn unicode_offsets_are_preserved() {
 #[test]
 fn terminal_extraction_crosses_the_run() {
     let variants = [
-        "note s:3 @a+x @b+y",
-        "note @a+x @b+y s:3",
-        "note @a+x s:3 @b+y",
+        "note %s3 @a+x @b+y",
+        "note @a+x @b+y %s3",
+        "note @a+x %s3 @b+y",
     ];
     for raw in variants {
         let parsed = execute_active(raw).expect("parses");
@@ -213,9 +214,9 @@ fn terminal_extraction_crosses_the_run() {
         assert_eq!(parsed.body, "note", "{raw}");
     }
     let priorities = [
-        "note $2 @a+x @b+y",
-        "note @a+x @b+y $2",
-        "note @a+x $2 @b+y",
+        "note %p2 @a+x @b+y",
+        "note @a+x @b+y %p2",
+        "note @a+x %p2 @b+y",
     ];
     for raw in priorities {
         let parsed = execute_active(raw).expect("parses");
@@ -453,8 +454,8 @@ fn each_member_reuses_singleton_semantics_for_toggles_drawers_and_schedule() {
             "@a+x#first @b+y#second note",
             vec!["@a+x#first note", "@b+y#second note"],
         ),
-        ("note s:3 @a+x @b+y", vec!["note s:3 @a+x", "note s:3 @b+y"]),
-        ("note $2 @a+x @b+y", vec!["note $2 @a+x", "note $2 @b+y"]),
+        ("note %s3 @a+x @b+y", vec!["note %s3 @a+x", "note %s3 @b+y"]),
+        ("note %p2 @a+x @b+y", vec!["note %p2 @a+x", "note %p2 @b+y"]),
         (
             "note @a+x @b+y #bugs",
             vec!["note @a+x #bugs", "note @b+y #bugs"],
@@ -585,7 +586,7 @@ fn template_row_fans_out_without_changing_row_identity() {
 
 #[test]
 fn template_fanout_applies_cross_run_schedule_to_each_member() {
-    let parsed = draft_active("Apply {0} to @work+a s:3 @dev+b %t\n\ntask\n")
+    let parsed = draft_active("Apply {0} to @work+a %s3 @dev+b %t\n\ntask\n")
         .expect("scheduled template run parses");
     assert_eq!(parsed.items.len(), 2);
     for (item, route) in parsed.items.iter().zip(["work", "dev"]) {
@@ -772,9 +773,9 @@ fn editor_partial_members_union_needs_without_prose() {
 #[test]
 fn editor_terminal_extraction_matches_execution_across_the_run() {
     for raw in [
-        "note s:3 @a+x @b+y",
-        "note @a+x @b+y s:3",
-        "note @a+x s:3 @b+y",
+        "note %s3 @a+x @b+y",
+        "note @a+x @b+y %s3",
+        "note @a+x %s3 @b+y",
     ] {
         let parse = parse_editor_active(raw);
         let item = &parse.items[0];
@@ -789,9 +790,9 @@ fn editor_terminal_extraction_matches_execution_across_the_run() {
         );
     }
     for raw in [
-        "note $2 @a+x @b+y",
-        "note @a+x @b+y $2",
-        "note @a+x $2 @b+y",
+        "note %p2 @a+x @b+y",
+        "note @a+x @b+y %p2",
+        "note @a+x %p2 @b+y",
     ] {
         let parse = parse_editor_active(raw);
         let item = &parse.items[0];
@@ -967,10 +968,10 @@ fn split_refusal_precedes_duplicate_identity_across_edges() {
 #[test]
 fn leading_run_terminals_reach_each_member_with_original_editor_spans() {
     for (raw, schedule, priority) in [
-        ("@a+x s:3 @b+y note", Some(3), None),
-        ("s:3 @a+x @b+y note", Some(3), None),
-        ("@a+x $2 @b+y note", None, Some(2)),
-        ("$2 @a+x @b+y note", None, Some(2)),
+        ("@a+x %s3 @b+y note", Some(3), None),
+        ("%s3 @a+x @b+y note", Some(3), None),
+        ("@a+x %p2 @b+y note", None, Some(2)),
+        ("%p2 @a+x @b+y note", None, Some(2)),
     ] {
         let parsed =
             draft_active(raw).expect("run with terminal marker parses");
@@ -994,9 +995,9 @@ fn leading_run_terminals_reach_each_member_with_original_editor_spans() {
             assert_eq!(item.parsed.scheduled_offset, schedule, "{raw}");
             assert_eq!(item.parsed.priority_level, priority, "{raw}");
             let singleton = if schedule.is_some() {
-                format!("@{route}+{expected_block_id} note s:3")
+                format!("@{route}+{expected_block_id} note %s3")
             } else {
-                format!("@{route}+{expected_block_id} note $2")
+                format!("@{route}+{expected_block_id} note %p2")
             };
             assert_eq!(item.parsed, parse_singleton(&singleton), "{raw}");
         }
@@ -1006,9 +1007,9 @@ fn leading_run_terminals_reach_each_member_with_original_editor_spans() {
         assert_eq!(item.targets.len(), 2, "{raw}");
         assert_eq!(item.body, "note", "{raw}");
         let (marker, kind) = if schedule.is_some() {
-            ("s:3", SpanKind::Schedule)
+            ("%s3", SpanKind::Schedule)
         } else {
-            ("$2", SpanKind::Priority)
+            ("%p2", SpanKind::Priority)
         };
         let start = raw.find(marker).unwrap();
         assert!(

@@ -33,18 +33,29 @@ pub(super) fn resolve_line<'a>(
     leading: bool,
     detect_route: bool,
 ) -> Result<LineOutcome<'a>, String> {
-    resolve_line_inner(tokens, leading, detect_route)
+    resolve_line_with(tokens, leading, detect_route, None)
+}
+
+pub(super) fn resolve_line_with<'a>(
+    tokens: Vec<Token<'a>>,
+    leading: bool,
+    detect_route: bool,
+    priority_level_count: Option<u32>,
+) -> Result<LineOutcome<'a>, String> {
+    resolve_line_inner(tokens, leading, detect_route, priority_level_count)
 }
 
 fn resolve_line_inner<'a>(
     mut tokens: Vec<Token<'a>>,
     leading: bool,
     detect_route: bool,
+    priority_level_count: Option<u32>,
 ) -> Result<LineOutcome<'a>, String> {
     let declarations = take_global_declarations(&mut tokens);
-    let (markers, _) = extract_terminal_markers(&mut tokens);
-    if let Some(retired) = &markers.retired_priority {
-        return Err(retired_priority_marker_error(&retired.token));
+    let (markers, _) =
+        extract_terminal_markers_with(&mut tokens, priority_level_count);
+    if let Some(retired) = markers.retired.first() {
+        return Err(retired_marker_error(retired));
     }
     if tokens.is_empty() {
         return Ok(LineOutcome {
@@ -204,13 +215,13 @@ impl AggregateMarkers {
         }
         if let Some(offset) = markers.scheduled_offset {
             if self.scheduled_offset.is_some() {
-                return Err(duplicate_marker_error("schedule marker (s:<N>)"));
+                return Err(duplicate_marker_error("directive (%s)"));
             }
             self.scheduled_offset = Some(offset);
         }
         if let Some(level) = markers.priority_level {
             if self.priority_level.is_some() {
-                return Err(duplicate_marker_error("priority marker ($<N>)"));
+                return Err(duplicate_marker_error("directive (%p)"));
             }
             self.priority_level = Some(level);
         }
@@ -387,11 +398,11 @@ pub(super) fn pomodoro_note_forced_route_conflict_error() -> String {
 }
 
 pub(super) fn pomodoro_note_schedule_conflict_error() -> String {
-    "`%n` cannot be combined with 's:<N>'".to_string()
+    "`%n` cannot be combined with '%s'".to_string()
 }
 
 pub(super) fn pomodoro_note_priority_conflict_error() -> String {
-    "`%n` cannot be combined with '$<N>'".to_string()
+    "`%n` cannot be combined with '%p'".to_string()
 }
 
 pub(crate) fn normalize_task_text(raw_text: &str) -> String {

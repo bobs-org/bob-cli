@@ -51,9 +51,9 @@ fn capture_help_lists_options_alphabetically() {
         "expected capture long help:\n{help}"
     );
     assert!(
-        help.contains("Append a trailing lowercase 's:<N>' token")
-            && help.contains("bob capture buy milk s:1")
-            && help.contains("bob capture buy milk s:2 @groceries"),
+        help.contains("Append a `%s` or `%s<N>` directive")
+            && help.contains("bob capture buy milk %s")
+            && help.contains("bob capture buy milk %s2 @groceries"),
         "expected capture schedule help:\n{help}"
     );
     assert!(

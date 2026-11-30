@@ -44,12 +44,12 @@ pub(super) fn reject_pomodoro_split_conflicts(
     }
     if parsed.scheduled_offset.is_some() {
         return Err(CaptureError::usage(
-            "Pomodoro split `=/` cannot be combined with s:<N>; capture the split alone",
+            "Pomodoro split `=/` cannot be combined with %s; capture the split alone",
         ));
     }
     if parsed.priority_level.is_some() {
         return Err(CaptureError::usage(
-            "Pomodoro split `=/` cannot be combined with $<N>; capture the split alone",
+            "Pomodoro split `=/` cannot be combined with %p; capture the split alone",
         ));
     }
     if !parsed.sub_bullets.is_empty() {

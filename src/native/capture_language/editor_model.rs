@@ -59,7 +59,7 @@ pub(crate) enum SpanKind {
     ProjectTaskMoveChoiceMarker,
     GlobalRoute,
     Schedule,
-    /// A whole `z:<when>` terminal snooze token.
+    /// A whole `%z<when>` snooze directive token.
     Snooze,
     Priority,
     /// A whole `%` directive token (`%c`/`%c<N>`, `%n`, `%l`, bare `%`).

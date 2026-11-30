@@ -86,12 +86,12 @@ fn markers_after_the_token_name_the_marker() {
     // markers are masked before the child loop, so both parsers refuse
     // those first (covered below). `#9` stays prose and reaches the move.
     for (body, marker) in [
-        ("^a s:2", "s:2"),
-        ("^a $3", "$3"),
+        ("^a %s2", "%s2"),
+        ("^a %p3", "%p3"),
         ("^a p:2", "p:2"),
         ("^a #9", "#9"),
         ("^a @other", "@other"),
-        (":a s:2 then more", "s:2"),
+        (":a %s2 then more", "%s2"),
     ] {
         let hit = scan(body).expect("move-shaped");
         let MoveBulletHit::Invalid { code, kind, .. } = hit else {
@@ -210,8 +210,8 @@ fn execution_and_editor_agree_on_every_lexical_refusal() {
     let cases = [
         ("Finish @cash^x@\n- ^a tweak", "move_bullet_text"),
         ("Finish @cash^x@\n- :a tweak", "move_bullet_text"),
-        ("Finish @cash^x@\n- ^a s:2", "move_bullet_marker"),
-        ("Finish @cash^x@\n- ^a $3", "move_bullet_marker"),
+        ("Finish @cash^x@\n- ^a %s2", "move_bullet_marker"),
+        ("Finish @cash^x@\n- ^a %p3", "move_bullet_marker"),
         ("Finish @cash^x@\n- ^a #9", "move_bullet_marker"),
         ("Finish @cash^x@\n- ^a @other", "move_bullet_marker"),
         ("Finish @cash^x@\n- [x] ^a", "move_bullet_checkbox"),

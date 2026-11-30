@@ -432,6 +432,15 @@ pub(crate) fn roll_seed() -> u64 {
     nanos ^ mix64(u64::from(std::process::id()))
 }
 
+/// Configured priority-level count for capture `$` retirement.
+/// `None` when the file is missing or invalid, so extraction refuses
+/// every digits-only `$` conservatively.
+pub(crate) fn loaded_priority_level_count() -> Option<u32> {
+    load_priority_property(&config_path())
+        .ok()
+        .map(|property| property.level_count() as u32)
+}
+
 pub(crate) fn load_priority_property(
     path: &Path,
 ) -> Result<PriorityProperty, ConfigError> {

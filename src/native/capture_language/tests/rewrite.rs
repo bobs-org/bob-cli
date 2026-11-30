@@ -434,11 +434,11 @@ fn rewrite_draft_dot_switches_plus_markers_to_caret() {
     assert_eq!(rewrite.text, "@file^id Do work");
     assert_eq!(rewrite.cursor, Some("@file^id".len()));
 
-    let trailing = "Do work @file+id. s:2";
+    let trailing = "Do work @file+id. %s2";
     let trailing_cursor = "Do work @file+id.".len();
     let rewrite = rewrite_draft(trailing, Some(trailing_cursor));
     assert_eq!(rewrite.rule, Some(RewriteRule::SwitchBlockIdSeparator));
-    assert_eq!(rewrite.text, "Do work @file^id s:2");
+    assert_eq!(rewrite.text, "Do work @file^id %s2");
     assert_eq!(rewrite.cursor, Some("Do work @file^id".len()));
 }
 
@@ -793,11 +793,11 @@ fn rewrite_draft_switches_plus_markers_with_unicode_crlf_and_schedule() {
     assert_eq!(rewrite.text, "Do work 🚀 @file+id\r\nNext");
     assert!(rewrite.text.contains("\r\n"));
 
-    let raw = "Do work @file:id+ s:2";
+    let raw = "Do work @file:id+ %s2";
     let cursor = "Do work @file:id+".len();
     let rewrite = rewrite_draft(raw, Some(cursor));
     assert_eq!(rewrite.rule, Some(RewriteRule::SwitchBlockIdSeparator));
-    assert_eq!(rewrite.text, "Do work @file+id s:2");
+    assert_eq!(rewrite.text, "Do work @file+id %s2");
     assert_eq!(rewrite.cursor, Some("Do work @file+id".len()));
 }
 
@@ -922,11 +922,11 @@ fn rewrite_draft_switches_beside_emoji_and_preserves_crlf() {
 
 #[test]
 fn rewrite_draft_switches_before_a_schedule_marker() {
-    let raw = "Do work @file:id^ s:2";
+    let raw = "Do work @file:id^ %s2";
     let cursor = "Do work @file:id^".len();
     let rewrite = rewrite_draft(raw, Some(cursor));
     assert_eq!(rewrite.rule, Some(RewriteRule::SwitchBlockIdSeparator));
-    assert_eq!(rewrite.text, "Do work @file^id s:2");
+    assert_eq!(rewrite.text, "Do work @file^id %s2");
     assert_eq!(rewrite.cursor, Some("Do work @file^id".len()));
 }
 
@@ -3119,7 +3119,7 @@ fn rewrite_draft_close_outcome_aliases_stay_literal() {
         ("2Xx", 3),
         ("tax", 3),
         ("session", 1),
-        ("s:2", 1),
+        ("%s2", 1),
         ("x1s2", 3),
         ("[[xx]]", 4),
         ("`xx`", 3),

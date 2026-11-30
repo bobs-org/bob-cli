@@ -52,12 +52,12 @@ fn capture_priority_level_one_rolls_scheduled_date_in_window() {
         .arg(&vault)
         .arg("buy")
         .arg("milk")
-        .arg("$1")
+        .arg("%p1")
         .env("BOB_NOW", "2026-06-15 10:11:12")
         .env("BOB_CONFIG_FILE", &config)
         .env("BOB_PRIORITY_ROLL_SEED", "1")
         .output()
-        .expect("run $1 capture");
+        .expect("run %p1 capture");
 
     assert_success(&output);
     let task_line =
@@ -99,12 +99,12 @@ fn capture_priority_level_four_rolls_scheduled_date_in_window() {
         .arg(&vault)
         .arg("someday")
         .arg("idea")
-        .arg("$4")
+        .arg("%p4")
         .env("BOB_NOW", "2026-06-15 10:11:12")
         .env("BOB_CONFIG_FILE", &config)
         .env("BOB_PRIORITY_ROLL_SEED", "1")
         .output()
-        .expect("run $4 capture");
+        .expect("run %p4 capture");
 
     assert_success(&output);
     let out = stdout(&output);
@@ -144,12 +144,12 @@ fn capture_priority_with_explicit_schedule_skips_roll() {
         .arg(&vault)
         .arg("buy")
         .arg("milk")
-        .arg("$2")
-        .arg("s:1")
+        .arg("%p2")
+        .arg("%s1")
         .env("BOB_NOW", "2026-06-15 10:11:12")
         .env("BOB_CONFIG_FILE", &config)
         .output()
-        .expect("run $2 s:1 capture");
+        .expect("run %p2 %s1 capture");
 
     assert_success(&output);
     let expected =
@@ -176,36 +176,61 @@ fn capture_priority_out_of_range_is_usage_error_without_writes() {
     let config = temp.path().join("config.yml");
     write_priority_config(&config);
 
-    for level in ["$9", "$0"] {
-        let output = bob_command()
-            .arg("capture")
-            .arg("-b")
-            .arg(&vault)
-            .arg("buy")
-            .arg("milk")
-            .arg(level)
-            .env("BOB_CONFIG_FILE", &config)
-            .output()
-            .unwrap_or_else(|error| panic!("run {level} capture: {error}"));
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("buy")
+        .arg("milk")
+        .arg("%p9")
+        .env("BOB_CONFIG_FILE", &config)
+        .output()
+        .expect("run %p9 capture");
 
-        assert_eq!(
-            output.status.code(),
-            Some(2),
-            "{level}: {}",
-            format_output(&output)
-        );
-        let err = stderr(&output);
-        assert!(
-            err.contains("$ or $1 through $4")
-                && err.contains("P1, P2, P3, P4"),
-            "{level}: unexpected stderr:\n{err}"
-        );
-        assert_eq!(
-            fs::read_dir(&vault).expect("read vault").count(),
-            0,
-            "{level}: expected no files written"
-        );
-    }
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "%p9: {}",
+        format_output(&output)
+    );
+    let err = stderr(&output);
+    assert!(
+        err.contains("%p or %p1 through %p4") && err.contains("P1, P2, P3, P4"),
+        "%p9: unexpected stderr:\n{err}"
+    );
+    assert_eq!(
+        fs::read_dir(&vault).expect("read vault").count(),
+        0,
+        "%p9: expected no files written"
+    );
+
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("buy")
+        .arg("milk")
+        .arg("%p0")
+        .env("BOB_CONFIG_FILE", &config)
+        .output()
+        .expect("run %p0 capture");
+
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "%p0: {}",
+        format_output(&output)
+    );
+    let err = stderr(&output);
+    assert!(
+        err.contains("P0 means no priority level") && err.contains("`%p0`"),
+        "%p0: unexpected stderr:\n{err}"
+    );
+    assert_eq!(
+        fs::read_dir(&vault).expect("read vault").count(),
+        0,
+        "%p0: expected no files written"
+    );
 }
 
 #[test]
@@ -221,10 +246,10 @@ fn capture_priority_missing_config_file_is_io_error_without_writes() {
         .arg(&vault)
         .arg("buy")
         .arg("milk")
-        .arg("$2")
+        .arg("%p2")
         .env("BOB_CONFIG_FILE", &config)
         .output()
-        .expect("run $2 capture with missing config");
+        .expect("run %p2 capture with missing config");
 
     assert_eq!(output.status.code(), Some(1), "{}", format_output(&output));
     let err = stderr(&output);
@@ -252,12 +277,12 @@ fn capture_priority_json_includes_priority_fields_only_when_set() {
         .arg("json")
         .arg("buy")
         .arg("milk")
-        .arg("$3")
+        .arg("%p3")
         .env("BOB_NOW", "2026-06-15 10:11:12")
         .env("BOB_CONFIG_FILE", &config)
         .env("BOB_PRIORITY_ROLL_SEED", "1")
         .output()
-        .expect("run $3 json capture");
+        .expect("run %p3 json capture");
 
     assert_success(&output);
     let json: serde_json::Value = serde_json::from_str(stdout(&output).trim())
@@ -339,7 +364,7 @@ fn capture_priority_renders_before_scheduled_and_before_pomodoro_block_id() {
         .arg("Some")
         .arg("foobar")
         .arg("task.")
-        .arg("$2")
+        .arg("%p2")
         .env("BOB_DAY_FILE", &day_file)
         .env("BOB_NOW", "2026-07-10 13:40:00")
         .env("BOB_CONFIG_FILE", &config)
@@ -381,12 +406,12 @@ fn capture_priority_schedule_log_uses_the_target_notes_indent_unit() {
         .arg("capture")
         .arg("-b")
         .arg(&vault)
-        .args(["buy", "milk", "$2", "@spaced"])
+        .args(["buy", "milk", "%p2", "@spaced"])
         .env("BOB_NOW", "2026-07-10 13:40:00")
         .env("BOB_CONFIG_FILE", &config)
         .env("BOB_PRIORITY_ROLL_SEED", "1")
         .output()
-        .expect("run $2 capture routed into a two-space-indented note");
+        .expect("run %p2 capture routed into a two-space-indented note");
 
     assert_success(&output);
     assert_eq!(
@@ -421,13 +446,13 @@ fn capture_priority_with_clip_orders_clip_children_before_schedule_log() {
         .arg("capture")
         .arg("-b")
         .arg(&vault)
-        .args(["buy", "milk", "$1", "%c"])
+        .args(["buy", "milk", "%p1", "%c"])
         .env("BOB_CLIPBOARD_CMD", &clipboard)
         .env("BOB_NOW", "2026-06-15 10:11:12")
         .env("BOB_CONFIG_FILE", &config)
         .env("BOB_PRIORITY_ROLL_SEED", "1")
         .output()
-        .expect("run $1 capture with a clipboard child");
+        .expect("run %p1 capture with a clipboard child");
 
     assert_success(&output);
     assert_eq!(
@@ -464,12 +489,12 @@ fn capture_priority_sub_bullet_nests_schedule_log_under_the_child() {
         .arg("--task")
         .arg("parent")
         .arg("--")
-        .arg("buy milk $2")
+        .arg("buy milk %p2")
         .env("BOB_NOW", "2026-07-10 13:40:00")
         .env("BOB_CONFIG_FILE", &config)
         .env("BOB_PRIORITY_ROLL_SEED", "1")
         .output()
-        .expect("run sub-bullet capture with $2");
+        .expect("run sub-bullet capture with %p2");
 
     assert_success(&output);
     assert_eq!(
@@ -504,12 +529,12 @@ fn capture_priority_dry_run_prints_schedule_log_without_writing() {
         .arg("-d")
         .arg("buy")
         .arg("milk")
-        .arg("$2")
+        .arg("%p2")
         .env("BOB_NOW", "2026-07-10 13:40:00")
         .env("BOB_CONFIG_FILE", &config)
         .env("BOB_PRIORITY_ROLL_SEED", "1")
         .output()
-        .expect("run $2 --dry-run capture");
+        .expect("run %p2 --dry-run capture");
 
     assert_success(&output);
     assert_eq!(
@@ -569,11 +594,11 @@ fn capture_bare_dollar_matches_priority_level_one() {
         .arg("capture")
         .arg("-b")
         .arg(&vault_dollar)
-        .args(["foo", "bar", "baz", "@bob", "$"])
+        .args(["foo", "bar", "baz", "@bob", "%p"])
         .env("BOB_NOW", "2026-06-15 10:11:12")
         .env("BOB_CONFIG_FILE", &config)
         .env("BOB_PRIORITY_ROLL_SEED", "1");
-    let dollar = command.output().expect("run bare $ capture");
+    let dollar = command.output().expect("run bare %p capture");
     assert_success(&dollar);
 
     let mut command = bob_command();
@@ -581,25 +606,25 @@ fn capture_bare_dollar_matches_priority_level_one() {
         .arg("capture")
         .arg("-b")
         .arg(&vault_one)
-        .args(["foo", "bar", "baz", "@bob", "$1"])
+        .args(["foo", "bar", "baz", "@bob", "%p1"])
         .env("BOB_NOW", "2026-06-15 10:11:12")
         .env("BOB_CONFIG_FILE", &config)
         .env("BOB_PRIORITY_ROLL_SEED", "1");
-    let one = command.output().expect("run $1 capture");
+    let one = command.output().expect("run %p1 capture");
     assert_success(&one);
 
     let dollar_note =
-        fs::read_to_string(vault_dollar.join("bob.md")).expect("read $ note");
+        fs::read_to_string(vault_dollar.join("bob.md")).expect("read %p note");
     let one_note =
-        fs::read_to_string(vault_one.join("bob.md")).expect("read $1 note");
+        fs::read_to_string(vault_one.join("bob.md")).expect("read %p1 note");
     assert_eq!(dollar_note, one_note);
     assert!(
         dollar_note.contains("[priority::high]"),
-        "unexpected $ capture:\n{dollar_note}"
+        "unexpected %p capture:\n{dollar_note}"
     );
     assert!(
         dollar_note.contains("SCHEDULE LOG"),
-        "unexpected $ capture:\n{dollar_note}"
+        "unexpected %p capture:\n{dollar_note}"
     );
 }
 
@@ -639,7 +664,7 @@ fn capture_retired_priority_marker_is_a_usage_error() {
     for args in [
         vec!["foo", "p:2"],
         vec!["foo", "p:2", "@bob"],
-        vec!["foo", "@bob", "p:2", "s:1"],
+        vec!["foo", "@bob", "p:2"],
     ] {
         let output = bob_command()
             .arg("capture")
@@ -657,7 +682,7 @@ fn capture_retired_priority_marker_is_a_usage_error() {
         );
         let err = stderr(&output);
         assert!(
-            err.contains("`p:2` is retired") && err.contains("write `$2`"),
+            err.contains("`p:2` is retired") && err.contains("write `%p2`"),
             "{args:?}: unexpected stderr:\n{err}"
         );
         assert_eq!(
@@ -726,7 +751,7 @@ fn capture_escaped_dollar_amount_stays_task_text() {
         .env("BOB_NOW", "2026-06-15 10:11:12")
         .env("BOB_CONFIG_FILE", &config)
         .output()
-        .expect("run escaped $3 capture");
+        .expect("run escaped %p3 capture");
     assert_success(&escaped);
     assert_eq!(
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
@@ -739,12 +764,12 @@ fn capture_escaped_dollar_amount_stays_task_text() {
         .arg("capture")
         .arg("-b")
         .arg(&mixed_vault)
-        .args(["Pay", "Bob", "\\$3", "$2", "@cash"])
+        .args(["Pay", "Bob", "\\$3", "%p2", "@cash"])
         .env("BOB_NOW", "2026-06-15 10:11:12")
         .env("BOB_CONFIG_FILE", &config)
         .env("BOB_PRIORITY_ROLL_SEED", "1")
         .output()
-        .expect("run escaped $3 with $2 capture");
+        .expect("run escaped %p3 with %p2 capture");
     assert_success(&mixed);
     let note =
         fs::read_to_string(mixed_vault.join("cash.md")).expect("read cash");
@@ -764,7 +789,7 @@ fn capture_escaped_dollar_amount_stays_task_text() {
         .env("BOB_NOW", "2026-06-15 10:11:12")
         .env("BOB_CONFIG_FILE", &config)
         .output()
-        .expect("run mid-line escaped $3 capture");
+        .expect("run mid-line escaped %p3 capture");
     assert_success(&mid);
     assert_eq!(
         fs::read_to_string(mid_vault.join("mac_inbox.md")).expect("read inbox"),
@@ -779,31 +804,31 @@ fn capture_parse_reports_priority_spans_and_retired_markers() {
         .arg("-f")
         .arg("json")
         .arg("--")
-        .arg("body $ @bob")
+        .arg("body %p @bob")
         .output()
-        .expect("run capture-parse bare $");
+        .expect("run capture-parse bare %p");
     assert_success(&dollar);
     let json: serde_json::Value = serde_json::from_str(stdout(&dollar).trim())
         .expect("capture-parse JSON");
     assert_eq!(json["body"], "body");
     assert_eq!(json["spans"][0]["kind"], "priority");
     assert_eq!(json["spans"][0]["start"], 5);
-    assert_eq!(json["spans"][0]["end"], 6);
+    assert_eq!(json["spans"][0]["end"], 7);
 
     let two = bob_command()
         .arg("capture-parse")
         .arg("-f")
         .arg("json")
         .arg("--")
-        .arg("body $2")
+        .arg("body %p2")
         .output()
-        .expect("run capture-parse $2");
+        .expect("run capture-parse %p2");
     assert_success(&two);
     let json: serde_json::Value =
         serde_json::from_str(stdout(&two).trim()).expect("capture-parse JSON");
     assert_eq!(json["spans"][0]["kind"], "priority");
     assert_eq!(json["spans"][0]["start"], 5);
-    assert_eq!(json["spans"][0]["end"], 7);
+    assert_eq!(json["spans"][0]["end"], 8);
 
     let retired = bob_command()
         .arg("capture-parse")
@@ -819,7 +844,7 @@ fn capture_parse_reports_priority_spans_and_retired_markers() {
     assert_eq!(json["diagnostics"][0]["code"], "retired_priority_marker");
     assert_eq!(
         json["diagnostics"][0]["message"],
-        "`p:2` is retired; write `$2` for priority level 2 (a bare `$` means `$1`)"
+        "`p:2` is retired — write `%p2` for priority level 2 (a bare `%p` means `%p1`)"
     );
     assert_eq!(json["diagnostics"][0]["range"], serde_json::json!([4, 7]));
 
@@ -830,7 +855,7 @@ fn capture_parse_reports_priority_spans_and_retired_markers() {
         .arg("--")
         .arg("Pay Bob \\$3")
         .output()
-        .expect("run capture-parse escaped $3");
+        .expect("run capture-parse escaped %p3");
     assert_success(&escaped);
     let json: serde_json::Value = serde_json::from_str(stdout(&escaped).trim())
         .expect("capture-parse JSON");

@@ -118,7 +118,7 @@ fn empty_drawer_menu_json_pins_groups_fields_and_the_unselected_open() {
     let draft = "Postgres 17 minimum @foo+bar#";
     let json = complete(&temp, &vault, draft);
 
-    assert_eq!(json["grammar"], 34);
+    assert_eq!(json["grammar"], 35);
     assert_eq!(json["schema_version"], 1);
     assert_eq!(json["context"], "drawer");
     assert_eq!(json["initial_selection"], "none");
@@ -431,7 +431,7 @@ fn bullet_menu_json_pins_the_target_bold_titles_and_the_continuation() {
     let draft = "@foo+bar\n- #";
     let json = complete(&temp, &vault, draft);
 
-    assert_eq!(json["grammar"], 34);
+    assert_eq!(json["grammar"], 35);
     assert_eq!(json["context"], "drawer");
     assert_eq!(json["initial_selection"], "none");
     assert_eq!(json["query"], "");
@@ -700,7 +700,7 @@ fn target_run_completion_crosses_schedule_and_clipboard_tokens() {
     let temp = TempDir::new("bob-cli-run-completion-transparent-markers");
     let vault = drawer_vault(&temp);
 
-    let task_draft = "@foo+bar s:3 @foo+pl note";
+    let task_draft = "@foo+bar %s3 @foo+pl note";
     let task_cursor = task_draft.find("@foo+pl").unwrap() + "@foo+pl".len();
     let task = complete_at(&temp, &vault, task_draft, task_cursor);
     assert_eq!(task["context"], "task", "{task}");

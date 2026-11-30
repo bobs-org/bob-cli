@@ -58,7 +58,7 @@ fn capture_task_block_id_marker_writes_ordinary_task_and_ignores_daily_note() {
         .arg(&vault)
         .arg("-f")
         .arg("json")
-        .args(["Do", "later", "s:0", "@Dev^scheduled-id"])
+        .args(["Do", "later", "%s0", "@Dev^scheduled-id"])
         .env("BOB_DAY_FILE", &day_file)
         .env("BOB_NOW", "2026-07-10 13:40:00")
         .output()

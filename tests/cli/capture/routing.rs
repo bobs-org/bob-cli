@@ -52,7 +52,7 @@ fn capture_unrouted_scheduled_offset_appends_property() {
         .arg(&vault)
         .arg("buy")
         .arg("milk")
-        .arg("s:1")
+        .arg("%s1")
         .env("BOB_NOW", "2026-06-15 10:11:12")
         .output()
         .expect("run scheduled inbox capture");
@@ -83,7 +83,7 @@ fn capture_scheduled_zero_uses_created_date() {
         .arg(&vault)
         .arg("buy")
         .arg("milk")
-        .arg("s:0")
+        .arg("%s0")
         .env("BOB_NOW", "2026-06-15 10:11:12")
         .output()
         .expect("run zero scheduled capture");
@@ -298,15 +298,15 @@ fn capture_scheduled_offset_routes_in_either_order() {
         fs::read_to_string(vault.join("groceries.md")).expect("read groceries")
     };
 
-    let schedule_then_route = render(&["buy", "milk", "s:2", "@groceries"]);
-    let route_then_schedule = render(&["buy", "milk", "@groceries", "s:2"]);
+    let schedule_then_route = render(&["buy", "milk", "%s2", "@groceries"]);
+    let route_then_schedule = render(&["buy", "milk", "@groceries", "%s2"]);
     assert_eq!(schedule_then_route, route_then_schedule);
     assert_eq!(
         schedule_then_route,
         "- [?] #task buy milk [created::2026-06-15] [scheduled::2026-06-17]\n"
     );
 
-    let leading_route = render(&["@groceries", "buy", "milk", "s:3"]);
+    let leading_route = render(&["@groceries", "buy", "milk", "%s3"]);
     assert_eq!(
         leading_route,
         "- [?] #task buy milk [created::2026-06-15] [scheduled::2026-06-18]\n"
@@ -444,7 +444,7 @@ fn capture_scheduled_dry_run_reports_without_writing() {
         .arg("-d")
         .arg("buy")
         .arg("milk")
-        .arg("s:1")
+        .arg("%s1")
         .arg("@groceries")
         .env("BOB_NOW", "2026-06-15")
         .output()
@@ -528,7 +528,7 @@ fn capture_json_output_includes_scheduled_date() {
         .arg("json")
         .arg("buy")
         .arg("milk")
-        .arg("s:1")
+        .arg("%s1")
         .env("BOB_NOW", "2026-06-15")
         .output()
         .expect("run scheduled json capture");
@@ -672,7 +672,7 @@ fn capture_schedule_only_is_usage_error() {
         .arg("capture")
         .arg("-b")
         .arg(&vault)
-        .arg("s:1")
+        .arg("%s1")
         .env("BOB_NOW", "2026-06-15")
         .output()
         .expect("run schedule-only capture");
@@ -706,7 +706,7 @@ fn capture_scheduled_offset_out_of_range_is_usage_error() {
         .arg(&vault)
         .arg("buy")
         .arg("milk")
-        .arg("s:9999999999")
+        .arg("%s9999999999")
         .env("BOB_NOW", "2026-06-15")
         .output()
         .expect("run schedule overflow capture");

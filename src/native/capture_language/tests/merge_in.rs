@@ -175,7 +175,7 @@ fn source_marker_and_suffix_reuse_transfer_codes() {
 
 #[test]
 fn extra_text_has_move_before_rewrite() {
-    let scan = scan("New outcome < @foo+f s:3");
+    let scan = scan("New outcome < @foo+f %s3");
     let MergeInScan::Invalid { code, rewrite, .. } = scan else {
         panic!("expected invalid, got {scan:?}");
     };

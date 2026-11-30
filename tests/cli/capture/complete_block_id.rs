@@ -114,7 +114,7 @@ fn block_id_link_new_and_project_note_intents() {
     assert_eq!(caret_note["block_id"]["intent"], "project_note");
 
     // Schedule and clipboard markers force new intent.
-    let scheduled = complete_json(&vault, "@sase: s:1", 6, None);
+    let scheduled = complete_json(&vault, "@sase: %s1", 6, None);
     assert_eq!(scheduled["block_id"]["intent"], "new");
     let clipped = complete_json(&vault, "@sase: %", 6, None);
     assert_eq!(clipped["block_id"]["intent"], "new");

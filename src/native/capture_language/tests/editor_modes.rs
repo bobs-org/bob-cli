@@ -1047,23 +1047,23 @@ fn editor_agrees_with_execution_for_resolved_captures() {
         // it cannot appear among resolved captures.
         "@bad! body @Good",
         "Do thing @Dev^Foo-Bar",
-        "@Dev^Foo-Bar Do thing s:2",
-        "Do thing @Dev^Foo-Bar $2 s:1",
+        "@Dev^Foo-Bar Do thing %s2",
+        "Do thing @Dev^Foo-Bar %p2 %s1",
         "Do thing @Dev:Foo-Bar",
-        "@Dev:Foo-Bar Do thing s:2",
-        "Do thing @!Dev:Foo-Bar s:2",
+        "@Dev:Foo-Bar Do thing %s2",
+        "Do thing @!Dev:Foo-Bar %s2",
         "Do thing @Dev:Foo-Bar#bugs",
-        "@Dev:Foo-Bar#bugs Do thing s:2",
-        "Do thing @!Dev:Foo-Bar#bugs s:2",
+        "@Dev:Foo-Bar#bugs Do thing %s2",
+        "Do thing @!Dev:Foo-Bar#bugs %s2",
         "Do work @sase:deep-fix#c++",
         "@sase:deep-fix#c++ Do work",
         "Do work @sase:deep-fix#bob+sase",
         "Called today @Cash+Goog-Exit",
         "Called today %c @Cash+Goog-Exit",
-        "Called today @Cash+Goog-Exit s:1",
+        "Called today @Cash+Goog-Exit %s1",
         "Postgres 17 minimum @foo+bar#requirements",
         "@foo+bar#requirements Postgres 17 minimum",
-        "Postgres 17 minimum @foo+bar#requirements s:1",
+        "Postgres 17 minimum @foo+bar#requirements %s1",
         "Postgres 17 minimum %c @foo+bar#requirements",
         "Postgres 17 minimum @foo+bar#q-and-a",
         "Postgres 17 minimum @foo+bar#non-goals",
@@ -1078,8 +1078,8 @@ fn editor_agrees_with_execution_for_resolved_captures() {
         "@foo#bar Some note",
         "Some note @foo#",
         "@foo# Some note",
-        "body $2 s:1 %c @groceries",
-        "body @groceries %c $3 s:4",
+        "body %p2 %s1 %c @groceries",
+        "body @groceries %c %p3 %s4",
         "Jot @notes#time:box",
         "take s:1 pill",
         "save % now",
@@ -1482,16 +1482,16 @@ fn editor_reports_pomodoro_close_modes_spans_specs_and_diagnostics() {
         "^r:id#n=x"
     );
     assert_eq!(caret_named.diagnostics[0].range, Some((5, 7)), "^r:id#n=x");
-    let scheduled = editor("Text @r:id=x s:2");
+    let scheduled = editor("Text @r:id=x %s2");
     assert_eq!(
         codes(&scheduled),
         vec!["invalid_pomodoro_close"],
-        "Text @r:id=x s:2"
+        "Text @r:id=x %s2"
     );
     assert_eq!(
         scheduled.diagnostics[0].range,
         Some((13, 16)),
-        "Text @r:id=x s:2"
+        "Text @r:id=x %s2"
     );
     // Prose lookalikes stay ordinary tasks with no diagnostics.
     // `=3` is now a whole-item start, not prose, and `x!` is a valid
@@ -1885,7 +1885,7 @@ fn editor_reports_named_pomodoro_start_modes_spans_and_diagnostics() {
     assert_eq!(shape.diagnostics[0].range, Some((6, 10)), "=deep work");
     assert!(shape.pomodoro_start.is_none(), "=deep work");
     // E4 without the hint when the extra text is not name-shaped.
-    let marked = editor("=bugs +2 s:1");
+    let marked = editor("=bugs +2 %s1");
     assert_eq!(codes(&marked), vec!["invalid_pomodoro_start"], "marked");
     assert!(
         !marked.diagnostics[0].message.contains("join the words"),
@@ -2086,7 +2086,7 @@ fn caret_close_conflicts_agree_with_execution() {
     use super::super::parse_capture_text_with_options;
     // Invalid link closes with item conflicts report the conflict in both
     // execution and the editor: a conflict wins over the lexical diagnostic.
-    for raw in ["^r:id=x1,1 s:2", "^r:id=x1, s:2"] {
+    for raw in ["^r:id=x1,1 %s2", "^r:id=x1, %s2"] {
         let execution = parse_capture_text_with_options(
             raw,
             None,
@@ -2099,7 +2099,7 @@ fn caret_close_conflicts_agree_with_execution() {
         let diagnostic = parse.diagnostics.first().expect("diagnostic");
         assert_eq!(diagnostic.message, execution, "{raw}");
         assert!(
-            execution.contains("cannot be combined with s:<N>"),
+            execution.contains("cannot be combined with %s"),
             "{raw}: {execution}"
         );
     }

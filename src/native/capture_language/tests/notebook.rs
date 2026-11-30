@@ -159,7 +159,7 @@ fn assert_code(raw: &str, code: &str) {
 
 #[test]
 fn grammar_revision_is_thirty_four() {
-    assert_eq!(GRAMMAR_REVISION, 34);
+    assert_eq!(GRAMMAR_REVISION, 35);
 }
 
 #[test]
@@ -590,8 +590,11 @@ fn teaching_refusals_name_the_marker() {
     assert_code("#fix Keep @dev", "notebook_marker_unsupported");
     assert_code("Keep #fix @dev", "notebook_marker_unsupported");
     assert_code("Keep @dev #fix", "notebook_marker_unsupported");
-    assert_code("Keep @dev s:3", "notebook_marker_unsupported");
-    assert_code("Keep @dev $2", "notebook_marker_unsupported");
+    assert_code("Keep @dev %s3", "notebook_marker_unsupported");
+    assert_code("Keep @dev %p2", "notebook_marker_unsupported");
+    assert_code("Keep @dev %s3", "notebook_marker_unsupported");
+    assert_code("Keep @dev %p2", "notebook_marker_unsupported");
+    assert_code("Keep @dev %z1530", "notebook_marker_unsupported");
     assert_code("Keep @dev %l", "notebook_marker_unsupported");
     assert_code("Keep @dev %n", "pomodoro_note_conflict");
     assert_code("Keep @dev !", "notebook_marker_unsupported");
@@ -811,8 +814,8 @@ fn incomplete_or_colon_seals_keep_the_pomodoro_note_conflict() {
 fn create_refusals_name_the_unsupported_marker() {
     assert_code("Keep @dev^nvim@ %n %c", "notebook_create_unsupported");
     assert_code("Keep @dev^nvim@ %n %l", "notebook_create_unsupported");
-    assert_code("Keep @dev^nvim@ %n s:3", "notebook_create_unsupported");
-    assert_code("Keep @dev^nvim@ %n $2", "notebook_create_unsupported");
+    assert_code("Keep @dev^nvim@ %n %s3", "notebook_create_unsupported");
+    assert_code("Keep @dev^nvim@ %n %p2", "notebook_create_unsupported");
     assert_code("Keep @dev^nvim@ %n #fix", "notebook_create_unsupported");
     assert_code("Keep @dev^nvim@ %n !", "notebook_create_unsupported");
     assert_code("Keep @dev^nvim@ %n =x", "notebook_create_unsupported");

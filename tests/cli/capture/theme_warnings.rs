@@ -145,15 +145,15 @@ fn capture_deferred_priority_still_warns_when_theme_grows() {
     write_file(&vault.join("sase.md"), "- [ ] #task Work ^foo1\n");
     write_file(&day_file, "## Pomodoros\n");
 
-    // `$<N>` still writes the unconfigured name on the item, but a
+    // `%p<N>` still writes the unconfigured name on the item, but a
     // future schedule is link-guarded, so today's SNACK count does not
-    // grow and the warning stays off. Pair it with `s:0` so the Task
+    // grow and the warning stays off. Pair it with `%s0` so the Task
     // Link (and the new SNACK entry) still land.
     let deferred = capture_json(
         &vault,
         &day_file,
         &config,
-        &["Do work @sase:bar1#SNACK $1 s:0"],
+        &["Do work @sase:bar1#SNACK %p1 %s0"],
     );
     assert_eq!(
         warning_codes(&deferred),

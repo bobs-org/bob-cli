@@ -53,13 +53,13 @@ fn apply_target_run_terminal_markers(
 ) -> Result<(), String> {
     if let Some(offset) = extracted.scheduled_offset {
         if destination.scheduled_offset.is_some() {
-            return Err(duplicate_marker_error("schedule marker (s:<N>)"));
+            return Err(duplicate_marker_error("directive (%s)"));
         }
         destination.scheduled_offset = Some(offset);
     }
     if let Some(level) = extracted.priority_level {
         if destination.priority_level.is_some() {
-            return Err(duplicate_marker_error("priority marker ($<N>)"));
+            return Err(duplicate_marker_error("directive (%p)"));
         }
         destination.priority_level = Some(level);
     }
@@ -71,13 +71,86 @@ fn apply_target_run_terminal_markers(
         }
         destination.snooze = Some(snooze);
     }
-    if let Some(retired) = &extracted.retired_priority {
-        return Err(retired_priority_marker_error(&retired.token));
+    if let Some(retired) = extracted.retired.first() {
+        return Err(retired_marker_error(retired));
     }
     destination
         .priority_escapes
         .extend(extracted.priority_escapes.iter().copied());
     Ok(())
+}
+
+fn apply_task_directives_to_markers(
+    markers: &mut TerminalMarkers,
+    occurrences: &[super::directive::DirectiveOccurrence],
+    line_start: usize,
+    line_end: usize,
+    child_line: bool,
+) -> Result<(), String> {
+    let (_, errors) = super::directive::apply_line_task_directives(
+        markers,
+        occurrences,
+        line_start,
+        line_end,
+        child_line,
+    );
+    super::directive::first_line_task_error(&errors)
+}
+
+/// A child whose body is only `%s` / `%p` / `%z` classifies as empty after
+/// masking. Apply those directives (child `%z` still refuses first) and
+/// then report the emptied line.
+fn refuse_empty_child_task_directives(
+    occurrences: &[super::directive::DirectiveOccurrence],
+    line_start: usize,
+    line_end: usize,
+    line_number: usize,
+) -> Result<(), String> {
+    if !super::directive::line_has_task_occurrence(
+        occurrences,
+        line_start,
+        line_end,
+    ) {
+        return Ok(());
+    }
+    let mut markers = TerminalMarkers::default();
+    apply_task_directives_to_markers(
+        &mut markers,
+        occurrences,
+        line_start,
+        line_end,
+        true,
+    )?;
+    Err(empty_child_after_markers_error(line_number))
+}
+
+/// Masking blanks `%s` / `%p` / `%z` before the move-bullet scan, so a
+/// complete `^id` / `:id` that also carried a task directive still counts
+/// as extra-on-move, matching retired trailing `s:` / `$` extras.
+pub(super) fn overlay_task_directives_on_move(
+    hit: Option<MoveBulletHit>,
+    occurrences: &[super::directive::DirectiveOccurrence],
+    line_start: usize,
+    line_end: usize,
+) -> Option<MoveBulletHit> {
+    let hit = hit?;
+    if !matches!(hit, MoveBulletHit::Complete { .. }) {
+        return Some(hit);
+    }
+    let Some(occurrence) = super::directive::first_task_occurrence_on_line(
+        occurrences,
+        line_start,
+        line_end,
+    ) else {
+        return Some(hit);
+    };
+    Some(MoveBulletHit::Invalid {
+        code: "move_bullet_marker",
+        kind: MoveBulletInvalid::Marker {
+            token: super::directive::display_token(occurrence),
+        },
+        span: occurrence.span().clone(),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +208,7 @@ impl From<String> for CaptureItemParseError {
 fn try_resolve_parent_target_run<'a>(
     mut tokens: Vec<Token<'a>>,
     detect_route: bool,
+    priority_level_count: Option<u32>,
 ) -> Option<
     Result<
         (
@@ -148,7 +222,10 @@ fn try_resolve_parent_target_run<'a>(
     use super::target_runs;
     let declarations = take_global_declarations(&mut tokens);
     let (markers, terminal_spans) =
-        target_runs::extract_terminal_markers_crossing_runs(&mut tokens);
+        target_runs::extract_terminal_markers_crossing_runs_with(
+            &mut tokens,
+            priority_level_count,
+        );
     if tokens.is_empty() {
         return None;
     }
@@ -169,9 +246,9 @@ fn try_resolve_parent_target_run<'a>(
             super::snooze::snooze_multi_target_error(),
         )));
     }
-    if let Some(retired) = &markers.retired_priority {
+    if let Some(retired) = markers.retired.first() {
         return Some(Err(CaptureItemParseError::generic(
-            retired_priority_marker_error(&retired.token),
+            retired_marker_error(retired),
         )));
     }
     if let Err(message) =
@@ -233,6 +310,7 @@ fn try_resolve_parent_target_run<'a>(
 fn try_resolve_child_target_run<'a>(
     mut tokens: Vec<Token<'a>>,
     detect_route: bool,
+    priority_level_count: Option<u32>,
 ) -> Option<
     Result<
         (
@@ -246,7 +324,10 @@ fn try_resolve_child_target_run<'a>(
     use super::target_runs;
     let declarations = take_global_declarations(&mut tokens);
     let (markers, terminal_spans) =
-        target_runs::extract_terminal_markers_crossing_runs(&mut tokens);
+        target_runs::extract_terminal_markers_crossing_runs_with(
+            &mut tokens,
+            priority_level_count,
+        );
     if tokens.is_empty() {
         return None;
     }
@@ -270,9 +351,9 @@ fn try_resolve_child_target_run<'a>(
     if selection.position == target_runs::TargetRunPosition::WholeLine {
         return None;
     }
-    if let Some(retired) = &markers.retired_priority {
+    if let Some(retired) = markers.retired.first() {
         return Some(Err(CaptureItemParseError::generic(
-            retired_priority_marker_error(&retired.token),
+            retired_marker_error(retired),
         )));
     }
     if let Err(message) =
@@ -610,6 +691,7 @@ pub(super) fn parse_capture_item<'a>(
             listen,
             template,
             options,
+            &directive_occurrences,
         )?;
         // Re-slice borrowed declarations back to the original draft text;
         // masking preserves byte offsets, so only the slices change.
@@ -651,6 +733,7 @@ pub(super) fn parse_capture_item<'a>(
         note,
         listen,
         target_run,
+        &directive_occurrences,
     );
     let mut outcome = match parsed {
         Ok(outcome) => {
@@ -881,6 +964,7 @@ pub(super) fn select_target_run_for_item(
     item: &CaptureItem<'_>,
     forced_route: Option<&str>,
     forced_section: Option<&str>,
+    priority_level_count: Option<u32>,
 ) -> Result<Option<TargetRunContext>, CaptureItemParseError> {
     if forced_route.is_some() || forced_section.is_some() || item.list.is_some()
     {
@@ -925,9 +1009,11 @@ pub(super) fn select_target_run_for_item(
     );
     let parent_tokens =
         unescape_execution_tokens(parent_tokens, &parent_dependencies.escapes);
-    if let Some(result) =
-        try_resolve_parent_target_run(parent_tokens.clone(), true)
-    {
+    if let Some(result) = try_resolve_parent_target_run(
+        parent_tokens.clone(),
+        true,
+        priority_level_count,
+    ) {
         return result.map(|(outcome, selection, terminal_spans)| {
             Some(TargetRunContext {
                 line: parent_line.line_number,
@@ -972,7 +1058,9 @@ pub(super) fn select_target_run_for_item(
             let _ = strip_trailing_task_id(&mut tokens);
         }
         let tokens = unescape_execution_tokens(tokens, &dependencies.escapes);
-        if let Some(result) = try_resolve_child_target_run(tokens, true) {
+        if let Some(result) =
+            try_resolve_child_target_run(tokens, true, priority_level_count)
+        {
             return result.map(|(outcome, selection, terminal_spans)| {
                 Some(TargetRunContext {
                     line: line.line_number,
@@ -1241,7 +1329,8 @@ fn parse_list_bullet_item<'a>(
     note: bool,
     listen: bool,
     template: bool,
-    _options: &CaptureParseOptions<'_>,
+    options: &CaptureParseOptions<'_>,
+    directive_occurrences: &[super::directive::DirectiveOccurrence],
 ) -> Result<ParsedCaptureItemOutcome<'a>, CaptureItemParseError> {
     let coded = |code: &'static str, message: String| {
         CaptureItemParseError::coded(code, message)
@@ -1400,8 +1489,21 @@ fn parse_list_bullet_item<'a>(
         parent_tokens,
         &parent_line_dependencies.escapes,
     );
-    let parent_outcome = resolve_line(parent_tokens, false, true)
-        .map_err(CaptureItemParseError::generic)?;
+    let mut parent_outcome = resolve_line_with(
+        parent_tokens,
+        false,
+        true,
+        options.priority_level_count,
+    )
+    .map_err(CaptureItemParseError::generic)?;
+    apply_task_directives_to_markers(
+        &mut parent_outcome.markers,
+        directive_occurrences,
+        parent_line.raw.start,
+        parent_line.raw.end,
+        false,
+    )
+    .map_err(CaptureItemParseError::generic)?;
     let mut declarations = global_declarations_from_tokens(
         parent_outcome.declarations,
         parent_line.line_number,
@@ -1468,7 +1570,16 @@ fn parse_list_bullet_item<'a>(
     for line in item.lines.iter().skip(1) {
         let line_number = line.line_number;
         let authored = match classify_authored_line(line.raw) {
-            AuthoredLineClass::EmptyOrPlaceholder => continue,
+            AuthoredLineClass::EmptyOrPlaceholder => {
+                refuse_empty_child_task_directives(
+                    directive_occurrences,
+                    line.raw.start,
+                    line.raw.end,
+                    line_number,
+                )
+                .map_err(CaptureItemParseError::generic)?;
+                continue;
+            }
             AuthoredLineClass::Item(authored)
                 if level_gate.admits(authored.depth.shallower().level()) =>
             {
@@ -1559,8 +1670,21 @@ fn parse_list_bullet_item<'a>(
             child_tokens,
             &child_line_dependencies.escapes,
         );
-        let outcome = resolve_line(child_tokens, false, true)
-            .map_err(CaptureItemParseError::generic)?;
+        let mut outcome = resolve_line_with(
+            child_tokens,
+            false,
+            true,
+            options.priority_level_count,
+        )
+        .map_err(CaptureItemParseError::generic)?;
+        apply_task_directives_to_markers(
+            &mut outcome.markers,
+            directive_occurrences,
+            line.raw.start,
+            line.raw.end,
+            true,
+        )
+        .map_err(CaptureItemParseError::generic)?;
         declarations.extend(global_declarations_from_tokens(
             outcome.declarations,
             line_number,
@@ -1685,13 +1809,13 @@ fn parse_list_bullet_item<'a>(
     )
     .map_err(CaptureItemParseError::generic)?;
     // List captures never snooze: a list fans one header out to many tasks
-    // and a single `z:` cannot name which one it snoozes.
+    // and a single `%z` cannot name which one it snoozes.
     if let Some(snooze) = aggregate.snooze.as_ref() {
         if snooze.is_bare() {
-            return Err(super::snooze::incomplete_snooze_error("z:").into());
+            return Err(super::snooze::incomplete_snooze_error("%z").into());
         }
         return Err(super::snooze::snooze_unsupported_kind_error(
-            "a list capture takes no `z:<when>`; give the snoozed task its own item",
+            "a list capture takes no `%z`; give the snoozed task its own item",
         )
         .into());
     }
@@ -2247,37 +2371,33 @@ pub(super) fn parse_snooze_drop_item(
     ))
 }
 
-/// Human detail for a `z:` on an item kind with no snoozable task target.
+/// Human detail for a `%z` on an item kind with no snoozable task target.
 fn snooze_unsupported_kind_detail(kind: &CaptureKind) -> &'static str {
     match kind {
         CaptureKind::SubBullet { .. } => {
-            "a `@route+id` sub-bullet capture takes no `z:<when>`"
+            "a `@route+id` sub-bullet capture takes no `%z`"
         }
         CaptureKind::Bullet { .. } => {
-            "a `@route#section` bullet capture takes no `z:<when>`"
+            "a `@route#section` bullet capture takes no `%z`"
         }
         CaptureKind::ProjectNote { .. } => {
-            "a project-note capture takes no `z:<when>`"
+            "a project-note capture takes no `%z`"
         }
         CaptureKind::PomodoroNote => {
-            "a `%n` Pomodoro-note capture takes no `z:<when>`"
+            "a `%n` Pomodoro-note capture takes no `%z`"
         }
-        CaptureKind::Ref(_) => "a reference capture takes no `z:<when>`",
+        CaptureKind::Ref(_) => "a reference capture takes no `%z`",
         CaptureKind::RecordNote { .. } | CaptureKind::RecordUpdate { .. } => {
-            "a record capture takes no `z:<when>`"
+            "a record capture takes no `%z`"
         }
         CaptureKind::NotebookNote { .. }
         | CaptureKind::NotebookSubNote { .. }
         | CaptureKind::NotebookCreate { .. } => {
-            "a notebook capture takes no `z:<when>`"
+            "a notebook capture takes no `%z`"
         }
-        CaptureKind::NotePull { .. } => {
-            "a note-pull capture takes no `z:<when>`"
-        }
-        CaptureKind::TaskComplete { .. } => {
-            "a task completion takes no `z:<when>`"
-        }
-        _ => "this capture form takes no `z:<when>`",
+        CaptureKind::NotePull { .. } => "a note-pull capture takes no `%z`",
+        CaptureKind::TaskComplete { .. } => "a task completion takes no `%z`",
+        _ => "this capture form takes no `%z`",
     }
 }
 
@@ -2290,6 +2410,7 @@ fn parse_capture_item_masked<'a>(
     note: bool,
     listen: bool,
     target_run: Option<&TargetRunContext>,
+    directive_occurrences: &[super::directive::DirectiveOccurrence],
 ) -> Result<ParsedCaptureItemOutcome<'a>, String> {
     let Some((parent_line, child_lines)) = item.lines.split_first() else {
         return Err(missing_text_error());
@@ -2321,6 +2442,21 @@ fn parse_capture_item_masked<'a>(
                     return Err(bang_invalid_error(
                         &dependency.raw,
                         "its forced destination flags",
+                    ));
+                }
+                if let Some(occurrence) =
+                    super::directive::first_task_occurrence_on_line(
+                        directive_occurrences,
+                        parent_line.raw.start,
+                        parent_line.raw.end,
+                    )
+                {
+                    return Err(bang_invalid_error(
+                        &dependency.raw,
+                        &format!(
+                            "`{}`",
+                            super::directive::display_token(occurrence)
+                        ),
                     ));
                 }
                 return Ok(parsed_capture_item_outcome(
@@ -2472,6 +2608,9 @@ fn parse_capture_item_masked<'a>(
     if forced_route.is_none()
         && forced_section.is_none()
         && !options.explicit_destination
+        && !directive_occurrences
+            .iter()
+            .any(super::directive::is_task_occurrence)
         && let Some(drop) = parse_snooze_drop_item(item)
     {
         let (drop_route, drop_block_id, drop_span, marker_text) = drop;
@@ -2536,6 +2675,11 @@ fn parse_capture_item_masked<'a>(
             parent_task_picker_error(selector.token.text)
         });
     }
+    refuse_adjust_task_directive_extras(
+        item,
+        parent_line,
+        directive_occurrences,
+    )?;
     if let Some(outcome) = parse_pomodoro_adjust_item(
         item,
         parent_line,
@@ -2544,13 +2688,64 @@ fn parse_capture_item_masked<'a>(
     )? {
         return Ok(outcome);
     }
-    if let Some(outcome) = parse_pomodoro_link_item(
-        item,
-        parent_line,
-        forced_route,
-        forced_section,
-    )? {
-        return Ok(outcome);
+    {
+        let mut extra_markers = TerminalMarkers::default();
+        apply_task_directives_to_markers(
+            &mut extra_markers,
+            directive_occurrences,
+            parent_line.raw.start,
+            parent_line.raw.end,
+            false,
+        )?;
+        let extra_schedule = extra_markers.scheduled_offset.is_some();
+        let extra_priority = extra_markers.priority_level.is_some();
+        let extra_snooze = extra_markers.snooze.is_some();
+        match parse_pomodoro_link_item(
+            item,
+            parent_line,
+            forced_route,
+            forced_section,
+        ) {
+            Ok(Some(mut outcome)) => {
+                // Masked `%z` must fall through to the snooze gate, matching
+                // a leftover `z:` extra before retirement. Schedule and
+                // priority extras still win over close-selection errors.
+                if extra_snooze {
+                    // fall through
+                } else if extra_schedule {
+                    return Err(
+                        POMODORO_LINK_SCHEDULE_CONFLICT_ERROR.to_string()
+                    );
+                } else if extra_priority {
+                    return Err(
+                        POMODORO_LINK_PRIORITY_CONFLICT_ERROR.to_string()
+                    );
+                } else {
+                    outcome.parsed.scheduled_offset =
+                        extra_markers.scheduled_offset;
+                    outcome.parsed.priority_level =
+                        extra_markers.priority_level;
+                    outcome.parsed.snooze = extra_markers.snooze;
+                    return Ok(outcome);
+                }
+            }
+            Err(error) => {
+                if extra_snooze {
+                    // fall through
+                } else if extra_schedule {
+                    return Err(
+                        POMODORO_LINK_SCHEDULE_CONFLICT_ERROR.to_string()
+                    );
+                } else if extra_priority {
+                    return Err(
+                        POMODORO_LINK_PRIORITY_CONFLICT_ERROR.to_string()
+                    );
+                } else {
+                    return Err(error);
+                }
+            }
+            Ok(None) => {}
+        }
     }
     if listen && clip.is_some() {
         return Err(super::directive::directive_not_applicable_error());
@@ -2559,13 +2754,17 @@ fn parse_capture_item_masked<'a>(
         return Err(super::directive::directive_not_applicable_error());
     }
     if listen {
-        if let Some(outcome) = claim_reference_item(
-            item,
-            options,
-            has_dependencies,
-            forced_route,
-            true,
-        ) {
+        if !directive_occurrences
+            .iter()
+            .any(super::directive::is_task_occurrence)
+            && let Some(outcome) = claim_reference_item(
+                item,
+                options,
+                has_dependencies,
+                forced_route,
+                true,
+            )
+        {
             if clip.is_some() {
                 return Err(super::directive::directive_not_applicable_error());
             }
@@ -2577,6 +2776,9 @@ fn parse_capture_item_masked<'a>(
         return Err(pomodoro_note_forced_route_conflict_error());
     }
     if clip.is_none()
+        && !directive_occurrences
+            .iter()
+            .any(super::directive::is_task_occurrence)
         && let Some(outcome) = claim_reference_item(
             item,
             options,
@@ -2606,7 +2808,11 @@ fn parse_capture_item_masked<'a>(
         &parent_line_dependencies.escapes,
     );
     let mut parent_outcome = if detect_route {
-        match try_resolve_parent_target_run(parent_tokens, detect_route) {
+        match try_resolve_parent_target_run(
+            parent_tokens,
+            detect_route,
+            options.priority_level_count,
+        ) {
             Some(result) => result.map_err(|error| error.message)?.0,
             None => {
                 // Re-tokenize for the singleton fallback: the probe above
@@ -2627,11 +2833,21 @@ fn parse_capture_item_masked<'a>(
                     retry,
                     &parent_line_dependencies.escapes,
                 );
-                resolve_line(retry, true, detect_route)?
+                resolve_line_with(
+                    retry,
+                    true,
+                    detect_route,
+                    options.priority_level_count,
+                )?
             }
         }
     } else {
-        resolve_line(parent_tokens, true, detect_route)?
+        resolve_line_with(
+            parent_tokens,
+            true,
+            detect_route,
+            options.priority_level_count,
+        )?
     };
     if let Some(route) = parent_outcome.route.as_ref()
         && let CaptureKind::Pomodoro { start: Some(_), .. } = &route.token.kind
@@ -2651,6 +2867,13 @@ fn parse_capture_item_masked<'a>(
             &target_run.terminal_markers,
         )?;
     }
+    apply_task_directives_to_markers(
+        &mut parent_outcome.markers,
+        directive_occurrences,
+        parent_line.raw.start,
+        parent_line.raw.end,
+        false,
+    )?;
     declarations.extend(global_declarations_from_tokens(
         parent_outcome.declarations,
         parent_line.line_number,
@@ -2721,7 +2944,15 @@ fn parse_capture_item_masked<'a>(
             .nests_reqs()
         };
         let authored = match classify_authored_line(line.raw) {
-            AuthoredLineClass::EmptyOrPlaceholder => continue,
+            AuthoredLineClass::EmptyOrPlaceholder => {
+                refuse_empty_child_task_directives(
+                    directive_occurrences,
+                    line.raw.start,
+                    line.raw.end,
+                    line_number,
+                )?;
+                continue;
+            }
             AuthoredLineClass::Item(authored)
                 if level_gate.admits(authored.depth.level()) =>
             {
@@ -2768,7 +2999,11 @@ fn parse_capture_item_masked<'a>(
         let tokens =
             unescape_execution_tokens(tokens, &child_line_dependencies.escapes);
         let mut outcome = if detect_route {
-            match try_resolve_child_target_run(tokens, detect_route) {
+            match try_resolve_child_target_run(
+                tokens,
+                detect_route,
+                options.priority_level_count,
+            ) {
                 Some(result) => result.map_err(|error| error.message)?.0,
                 None => {
                     let retry = tokenize_line_with_spans(&child_line);
@@ -2785,11 +3020,21 @@ fn parse_capture_item_masked<'a>(
                         retry,
                         &child_line_dependencies.escapes,
                     );
-                    resolve_line(retry, false, detect_route)?
+                    resolve_line_with(
+                        retry,
+                        false,
+                        detect_route,
+                        options.priority_level_count,
+                    )?
                 }
             }
         } else {
-            resolve_line(tokens, false, detect_route)?
+            resolve_line_with(
+                tokens,
+                false,
+                detect_route,
+                options.priority_level_count,
+            )?
         };
         if let Some(target_run) = target_run
             && target_run.line == line_number
@@ -2799,6 +3044,13 @@ fn parse_capture_item_masked<'a>(
                 &target_run.terminal_markers,
             )?;
         }
+        apply_task_directives_to_markers(
+            &mut outcome.markers,
+            directive_occurrences,
+            line.raw.start,
+            line.raw.end,
+            true,
+        )?;
         declarations.extend(global_declarations_from_tokens(
             outcome.declarations,
             line_number,
@@ -2806,15 +3058,20 @@ fn parse_capture_item_masked<'a>(
         // Move bullets claim the line from its raw shape before the
         // trailing-ID rule runs; the project-note post-pass interprets
         // the hit and the line never reaches the new-task path.
-        let move_hit = (parent_takes_ids && authored.depth.is_first())
-            .then(|| {
-                super::move_bullet::scan_move_bullet(
-                    authored.body,
-                    authored.body_start,
-                    item.source,
-                )
-            })
-            .flatten();
+        let move_hit = overlay_task_directives_on_move(
+            (parent_takes_ids && authored.depth.is_first())
+                .then(|| {
+                    super::move_bullet::scan_move_bullet(
+                        authored.body,
+                        authored.body_start,
+                        item.source,
+                    )
+                })
+                .flatten(),
+            directive_occurrences,
+            line.raw.start,
+            line.raw.end,
+        );
         let drawer_hit = authored
             .depth
             .is_first()
@@ -2930,7 +3187,7 @@ fn parse_capture_item_masked<'a>(
         // same first failure. Suffix checks follow kind resolution.
         if let Some(snooze) = aggregate.snooze.as_ref() {
             if snooze.is_bare() {
-                return Err(super::snooze::incomplete_snooze_error("z:"));
+                return Err(super::snooze::incomplete_snooze_error("%z"));
             }
             if aggregate.scheduled_offset.is_some() {
                 return Err(super::snooze::snooze_schedule_conflict_error());
@@ -2960,6 +3217,7 @@ fn parse_capture_item_masked<'a>(
                 &parent_tokens,
                 aggregate.clip.is_some(),
                 !sub_bullets.is_empty(),
+                directive_occurrences,
             ));
         }
         if forced_route.is_some() || forced_section.is_some() {
@@ -2973,16 +3231,12 @@ fn parse_capture_item_masked<'a>(
                     .to_string());
             }
             if aggregate.scheduled_offset.is_some() {
-                return Err(
-                    "Pomodoro link capture cannot be combined with s:<N>"
-                        .to_string(),
-                );
+                return Err("Pomodoro link capture cannot be combined with %s"
+                    .to_string());
             }
             if aggregate.priority_level.is_some() {
-                return Err(
-                    "Pomodoro link capture cannot be combined with $<N>"
-                        .to_string(),
-                );
+                return Err("Pomodoro link capture cannot be combined with %p"
+                    .to_string());
             }
             if matches!(
                 aggregate.route.as_ref().map(|route| &route.token.kind),
@@ -3242,6 +3496,7 @@ fn parse_capture_item_masked<'a>(
             &parent_tokens,
             aggregate.clip.is_some(),
             !sub_bullets.is_empty(),
+            directive_occurrences,
         ));
     }
     let kind = resolve_sub_bullet_kind(
@@ -3416,7 +3671,7 @@ fn parse_capture_item_masked<'a>(
     // teaching copy so no intent falls through to ordinary writes.
     if let Some(snooze) = aggregate.snooze.as_ref() {
         if snooze.is_bare() {
-            return Err(super::snooze::incomplete_snooze_error("z:"));
+            return Err(super::snooze::incomplete_snooze_error("%z"));
         }
         if aggregate.scheduled_offset.is_some() {
             return Err(super::snooze::snooze_schedule_conflict_error());
@@ -4767,6 +5022,40 @@ pub(super) fn is_plain_whole_item_close(token: &str) -> bool {
 
 /// Whole-item session-operator grammar: one sign resizes, two signs shift.
 ///
+/// Masking blanks `%s` / `%p` / `%z` so a counted operator plus extras
+/// looks exact. Those leftovers are still extra text: refuse the family
+/// shape instead of capturing the adjustment or shift.
+fn refuse_adjust_task_directive_extras(
+    item: &CaptureItem<'_>,
+    parent_line: &ItemLine<'_>,
+    occurrences: &[super::directive::DirectiveOccurrence],
+) -> Result<(), String> {
+    if !super::directive::line_has_task_occurrence(
+        occurrences,
+        parent_line.raw.start,
+        parent_line.raw.end,
+    ) {
+        return Ok(());
+    }
+    let trimmed = parent_line.raw.text.trim();
+    let Some((operator, digits, prefix_len)) = session_operator_token(trimmed)
+    else {
+        return Ok(());
+    };
+    let exact = trimmed.len() == prefix_len && item.lines.len() == 1;
+    if exact && !digits.is_empty() {
+        return Err(match operator {
+            SessionOperator::Resize { .. } => {
+                POMODORO_ADJUST_SHAPE_ERROR.to_string()
+            }
+            SessionOperator::Shift { .. } => {
+                POMODORO_SHIFT_SHAPE_ERROR.to_string()
+            }
+        });
+    }
+    Ok(())
+}
+
 /// A same-line chain has already been split into single-token items
 /// upstream in `draft.rs`, so this parser only ever sees an exact
 /// single-token item here.

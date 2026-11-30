@@ -393,6 +393,7 @@ fn attach_leads(
         notebook_policy: Some(&notebook_policy),
         known_drawer_keys: None,
         global_route: None,
+        priority_level_count: None,
     };
     for candidate in candidates.iter_mut() {
         if candidate.refused.is_some() {

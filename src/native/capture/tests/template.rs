@@ -167,11 +167,11 @@ fn planning_each_template_matches_planning_its_expansion() {
         ),
         (
             "schedule marker",
-            "Task {0} s:1 @work %t\n\none\ntwo\n",
+            "Task {0} %s1 @work %t\n\none\ntwo\n",
         ),
         (
             "priority marker",
-            "Task {0} $1 @work %t\n\none\ntwo\n",
+            "Task {0} %p1 @work %t\n\none\ntwo\n",
         ),
         (
             "prerequisite marker",

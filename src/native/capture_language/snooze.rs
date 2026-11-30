@@ -22,7 +22,7 @@ pub(crate) const INCOMPLETE_SNOOZE_CODE: &str = "incomplete_snooze";
 pub(crate) const INVALID_SNOOZE_CODE: &str = "invalid_snooze";
 
 /// Label used by the duplicate-marker machinery for a second `z:`.
-pub(crate) const SNOOZE_MARKER_LABEL: &str = "snooze marker (z:<when>)";
+pub(crate) const SNOOZE_MARKER_LABEL: &str = "directive (%z)";
 
 /// A lexed snooze intent: an add (`z:<when>`) or a narrow drop
 /// (`@route:id!`). `raw` is the text after `z:`, empty for a bare `z:`
@@ -69,6 +69,7 @@ pub(crate) fn is_snooze_token(text: &str) -> bool {
 /// Split a claimed snooze token into its raw value: `Some` for
 /// `z:<non-empty>`, `None` for bare `z:`. Callers check
 /// [`is_snooze_token`] first.
+#[cfg(test)]
 pub(crate) fn snooze_value(token: &str) -> Option<&str> {
     let value = token.strip_prefix(SNOOZE_PREFIX)?;
     (!value.is_empty()).then_some(value)
@@ -122,43 +123,41 @@ pub(crate) fn parse_snooze_drop_token(token: &str) -> Option<SnoozeDropTarget> {
 /// Bare `z:` names no time yet.
 pub(crate) fn incomplete_snooze_error(token: &str) -> String {
     format!(
-        "`{token}` is incomplete: add the snooze time (`z:1530`, `z:19`, or `z:+1h`)"
+        "`{token}` is incomplete: add the snooze time (`%z1530`, `%z19`, or `%z+1h`)"
     )
 }
 
 /// Human name for a conflicting marker in snooze teaching copy.
 pub(crate) fn snooze_schedule_conflict_error() -> String {
-    "snooze `z:<when>` cannot be combined with `s:<N>`; drop one of them (`z:` snoozes until today at that time, `s:` defers to another day)".to_string()
+    "snooze `%z` is same-day only — Schedule (%s) defers to another day"
+        .to_string()
 }
 
 pub(crate) fn snooze_priority_conflict_error() -> String {
-    "snooze `z:<when>` cannot be combined with `$<N>`; drop one of them"
-        .to_string()
+    "snooze `%z` cannot be combined with `%p<N>`; drop one of them".to_string()
 }
 
 pub(crate) fn snooze_start_conflict_error() -> String {
-    "snooze `z:<when>` cannot be combined with `=<X>`; drop one of them"
-        .to_string()
+    "snooze `%z` cannot be combined with `=<X>`; drop one of them".to_string()
 }
 
 pub(crate) fn snooze_close_conflict_error() -> String {
-    "snooze `z:<when>` cannot be combined with `=x`; drop one of them"
-        .to_string()
+    "snooze `%z` cannot be combined with `=x`; drop one of them".to_string()
 }
 
 pub(crate) fn snooze_drop_conflict_error() -> String {
-    "snooze `z:<when>` cannot be combined with `!`; drop the snooze row with `@route:id!` alone or snooze with `z:<when>` alone"
+    "snooze `%z` cannot be combined with `!`; drop the snooze row with `@route:id!` alone or snooze with `%z` alone"
         .to_string()
 }
 
 pub(crate) fn snooze_session_conflict_error() -> String {
-    "snooze `z:<when>` cannot be combined with `#<pomodoro>`; drop one of them"
+    "snooze `%z` cannot be combined with `#<pomodoro>`; drop one of them"
         .to_string()
 }
 
-/// A `z:` on an item kind that has no snoozable task target.
+/// A `%z` on an item kind that has no snoozable task target.
 pub(crate) fn snooze_unsupported_kind_error(detail: &str) -> String {
-    format!("snooze `z:<when>` needs a task to snooze; {detail}")
+    format!("snooze `%z` needs a task to snooze; {detail}")
 }
 
 /// An existing-task snooze carries no authored children: they would have
@@ -175,7 +174,7 @@ pub(crate) fn snooze_existing_clip_error() -> String {
 
 /// Snooze takes one task: a multi-target run cannot share one `z:`.
 pub(crate) fn snooze_multi_target_error() -> String {
-    "snooze `z:<when>` takes one task; put each `@route+id` target on its own item"
+    "snooze `%z` takes one task; put each `@route+id` target on its own item"
         .to_string()
 }
 

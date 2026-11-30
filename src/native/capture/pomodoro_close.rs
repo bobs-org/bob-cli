@@ -634,12 +634,12 @@ pub(super) fn reject_pomodoro_close_conflicts(
     }
     if parsed.scheduled_offset.is_some() {
         return Err(CaptureError::usage(
-            "Pomodoro close `=x` cannot be combined with s:<N>; capture the close alone",
+            "Pomodoro close `=x` cannot be combined with %s; capture the close alone",
         ));
     }
     if parsed.priority_level.is_some() {
         return Err(CaptureError::usage(
-            "Pomodoro close `=x` cannot be combined with $<N>; capture the close alone",
+            "Pomodoro close `=x` cannot be combined with %p; capture the close alone",
         ));
     }
     if !parsed.sub_bullets.is_empty() {

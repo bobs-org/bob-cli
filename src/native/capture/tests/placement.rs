@@ -542,7 +542,7 @@ fn parses_suffixed_route_token_as_bullet() {
 #[test]
 fn forced_section_forces_exact_bullet_with_forced_route() {
     let parsed = super::super::parse_capture_text(
-        "Some note @other s:1",
+        "Some note @other %s1",
         Some("Foo"),
         Some("Ideas"),
     )

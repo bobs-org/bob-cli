@@ -256,12 +256,12 @@ pub(super) fn reject_pomodoro_link_conflicts(
     }
     if parsed.scheduled_offset.is_some() {
         return Err(CaptureError::usage(
-            "Pomodoro link capture cannot be combined with s:<N>",
+            "Pomodoro link capture cannot be combined with %s",
         ));
     }
     if parsed.priority_level.is_some() {
         return Err(CaptureError::usage(
-            "Pomodoro link capture cannot be combined with $<N>",
+            "Pomodoro link capture cannot be combined with %p",
         ));
     }
     if !parsed.sub_bullets.is_empty()

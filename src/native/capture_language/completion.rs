@@ -26,7 +26,7 @@ use std::collections::HashSet;
 pub(crate) enum CompletionContext {
     Route,
     Section,
-    /// A terminal `z:<when>` value; candidates replace only the value bytes.
+    /// A `%z<when>` snooze directive; candidates replace the whole token.
     Snooze,
     PomodoroBlockId,
     TaskBlockId,
@@ -2265,17 +2265,15 @@ pub(crate) fn completion_field_at_with(
         };
         (&header_item, 0, header_raw)
     };
-    if let Some(field) = directive_completion_field_at(item, cursor) {
+    // `%z<partial>` is a snooze picker, not the generic directive menu.
+    // Dispatch before `%` name completion so a typed `%z15` still offers
+    // times. The parent line owns snoozing; child `%z` stays a refusal.
+    if line_index == 0
+        && let Some(field) = snooze_completion_field_at(item, cursor)
+    {
         return Some(field);
     }
-    // Snooze values are terminal markers, not routes or prose. Let the
-    // shared terminal-marker extractor decide whether this `z:` occupies a
-    // legal edge position, then expose only the value bytes after the sigil.
-    // The parent line owns snoozing; child bullets and drawer prose remain
-    // literal even when they end in `z:`.
-    if line_index == 0
-        && let Some(field) = snooze_completion_field_at(item, line, cursor)
-    {
+    if let Some(field) = directive_completion_field_at(item, cursor) {
         return Some(field);
     }
     // Claim the whole past token before generic `#`/`@` completion can
@@ -2554,40 +2552,43 @@ pub(crate) fn completion_field_at_with(
     marker_field_at_cursor(&token, cursor)
 }
 
-/// Complete the value of a terminal `z:<when>` marker. Extraction mirrors
-/// capture parsing, including dependency stripping and target-run marker
-/// ordering, so inline/code/URL prose cannot claim the same bytes.
+/// Complete a parent-line `%z<when>` directive. The replacement covers the
+/// whole token so accepting `%z1245` rewrites `%z15` in one shot; the query
+/// is the typed value after `%z`.
 fn snooze_completion_field_at(
     item: &CaptureItem<'_>,
-    line: RawLine<'_>,
     cursor: usize,
 ) -> Option<CompletionField> {
-    let mut tokens = tokenize_line_with_spans(&line);
-    take_global_declarations(&mut tokens);
-    let (mut tokens, _) =
-        extract_line_dependencies(tokens, line.text, line.start, true);
+    use super::directive::{DirectiveKind, DirectiveOccurrence};
 
-    let mut run_tokens = tokens.clone();
-    let (mut markers, _) =
-        super::target_runs::extract_terminal_markers_crossing_runs(
-            &mut run_tokens,
-        );
-    if markers.snooze.is_none() {
-        let (ordinary_markers, _) = extract_terminal_markers(&mut tokens);
-        markers = ordinary_markers;
-    }
-    let (start, end) = markers.snooze?.span?;
-    let value_start = start.checked_add(super::snooze::SNOOZE_PREFIX.len())?;
-    if cursor < value_start || cursor > end {
+    let occurrence = super::directive::collect_item(item).into_iter().find(
+        |occurrence| {
+            !matches!(occurrence, DirectiveOccurrence::Escaped { .. })
+                && occurrence.span().start <= cursor
+                && cursor <= occurrence.span().end
+                && matches!(
+                    occurrence,
+                    DirectiveOccurrence::Complete {
+                        kind: DirectiveKind::Snooze { .. },
+                        ..
+                    } | DirectiveOccurrence::Invalid { .. }
+                )
+        },
+    )?;
+    let span = occurrence.span();
+    let token = item.source.get(span.start..span.end)?;
+    if !token.starts_with("%z") {
         return None;
     }
-    let query = item.source.get(value_start..cursor)?.to_string();
+    let query_start = span.start.checked_add(2)?;
+    let query_end = cursor.clamp(query_start, span.end);
+    let query = item.source.get(query_start..query_end)?.to_string();
     Some(CompletionField {
         context: CompletionContext::Snooze,
         route: None,
         block_id: None,
         query,
-        replacement: (value_start, end),
+        replacement: (span.start, span.end),
         bare_name: false,
     })
 }
@@ -2822,7 +2823,12 @@ pub(crate) fn project_task_move_detail(
             return None;
         }
         let token = raw_text.get(span.start..span.end)?;
-        let offset = token.strip_prefix("s:")?.parse::<i64>().ok()?;
+        let rest = token.strip_prefix("%s")?;
+        let offset = if rest.is_empty() {
+            1
+        } else {
+            rest.parse::<i64>().ok()?
+        };
         let today = crate::native::env::current_datetime().date();
         let date = today.checked_add_signed(chrono::Duration::days(offset))?;
         if date <= today {

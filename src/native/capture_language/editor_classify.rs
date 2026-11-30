@@ -2321,20 +2321,36 @@ pub(super) fn token_diagnostic(
     }
 }
 
-/// Surface a retired `p:<N>` token as a diagnostic. The rule itself is
-/// [`retired_priority_marker_error`], so the editor and `bob capture` can
-/// never disagree about which inputs are affected.
+/// Surface retired trailing markers as diagnostics. The rule itself is
+/// the shared retirement copy, so the editor and `bob capture` never
+/// disagree about which inputs are affected.
+pub(super) fn retired_marker_diagnostics(
+    markers: &TerminalMarkers,
+) -> Vec<Diagnostic> {
+    markers
+        .retired
+        .iter()
+        .map(|retired| Diagnostic {
+            severity: Severity::Error,
+            code: super::markers::retired_marker_code(retired.family),
+            message: super::markers::retired_marker_error(retired),
+            range: retired.span,
+            rewrite: retired.span.map(|(start, end)| DiagnosticRewrite {
+                start,
+                end,
+                replacement: retired.replacement.clone(),
+                label: format!("use {}", retired.replacement),
+            }),
+        })
+        .collect()
+}
+
+/// Compatibility wrapper used by older call sites that only expected one
+/// retired-priority diagnostic.
 pub(super) fn retired_priority_marker_diagnostic(
     markers: &TerminalMarkers,
 ) -> Option<Diagnostic> {
-    let retired = markers.retired_priority.as_ref()?;
-    Some(Diagnostic {
-        severity: Severity::Error,
-        code: "retired_priority_marker",
-        message: retired_priority_marker_error(&retired.token),
-        range: retired.span,
-        rewrite: None,
-    })
+    retired_marker_diagnostics(markers).into_iter().next()
 }
 
 // ---------------------------------------------------------------------------

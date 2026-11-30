@@ -101,12 +101,76 @@ pub(super) struct LineEditorParse<'a> {
 /// `parse_for_editor` resolved its single line before this module became
 /// line-aware. `leading` allows a first-token route to win and must only be
 /// set for the parent line.
+fn diagnose_empty_child_task_directives(
+    occurrences: &[super::directive::DirectiveOccurrence],
+    line_start: usize,
+    line_end: usize,
+    line_number: usize,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if !super::directive::line_has_task_occurrence(
+        occurrences,
+        line_start,
+        line_end,
+    ) {
+        return;
+    }
+    let mut markers = TerminalMarkers::default();
+    let (_, errors) = super::directive::apply_line_task_directives(
+        &mut markers,
+        occurrences,
+        line_start,
+        line_end,
+        true,
+    );
+    for error in &errors {
+        diagnostics.push(Diagnostic {
+            severity: Severity::Error,
+            code: error.code,
+            message: error.message.clone(),
+            range: Some((error.span.start, error.span.end)),
+            rewrite: error.rewrite(),
+        });
+    }
+    if errors.is_empty() {
+        diagnostics.push(Diagnostic {
+            severity: Severity::Error,
+            code: "empty_child_after_markers",
+            message: empty_child_after_markers_error(line_number),
+            range: Some((line_start, line_end)),
+            rewrite: None,
+        });
+    }
+}
+
 pub(super) fn parse_editor_line<'a>(
+    tokens: Vec<Token<'a>>,
+    line_text: &str,
+    line_base: usize,
+    leading: bool,
+    strip_task_id: bool,
+) -> LineEditorParse<'a> {
+    parse_editor_line_with(
+        tokens,
+        line_text,
+        line_base,
+        leading,
+        strip_task_id,
+        &[],
+        false,
+        None,
+    )
+}
+
+pub(super) fn parse_editor_line_with<'a>(
     mut tokens: Vec<Token<'a>>,
     line_text: &str,
     line_base: usize,
     leading: bool,
     strip_task_id: bool,
+    occurrences: &[super::directive::DirectiveOccurrence],
+    child_line: bool,
+    priority_level_count: Option<u32>,
 ) -> LineEditorParse<'a> {
     let declarations = take_global_declarations(&mut tokens);
     // Dependency modifiers interleave with destination,
@@ -125,7 +189,8 @@ pub(super) fn parse_editor_line<'a>(
     } else {
         None
     };
-    let (markers, marker_spans) = extract_terminal_markers(&mut tokens);
+    let (mut markers, marker_spans) =
+        extract_terminal_markers_with(&mut tokens, priority_level_count);
     let mut terminal_spans: Vec<Span> = marker_spans
         .into_iter()
         .map(|(kind, start, end)| Span {
@@ -138,21 +203,50 @@ pub(super) fn parse_editor_line<'a>(
             section_action: None,
         })
         .collect();
+    let line_end = line_base + line_text.len();
+    let (task_spans, task_errors) =
+        super::directive::apply_line_task_directives(
+            &mut markers,
+            occurrences,
+            line_base,
+            line_end,
+            child_line,
+        );
+    terminal_spans.extend(task_spans.into_iter().map(|(kind, start, end)| {
+        Span {
+            start,
+            end,
+            kind,
+            project_note: None,
+            title: None,
+            key: None,
+            section_action: None,
+        }
+    }));
     terminal_spans.extend(dependencies.spans.iter().cloned());
 
     let mut diagnostics = Vec::new();
-    if let Some(diagnostic) = retired_priority_marker_diagnostic(&markers) {
-        diagnostics.push(diagnostic);
+    diagnostics.extend(retired_marker_diagnostics(&markers));
+    for error in task_errors {
+        let rewrite = error.rewrite();
+        diagnostics.push(Diagnostic {
+            severity: Severity::Error,
+            code: error.code,
+            message: error.message,
+            range: Some((error.span.start, error.span.end)),
+            rewrite,
+        });
     }
-    // A bare `z:` claims the snooze slot but names no time: keep the span
+    // A bare `%z` claims the snooze slot but names no time: keep the span
     // and teach the value instead of failing the whole line.
     if let Some(intent) = markers.snooze.as_ref()
         && intent.is_bare()
         && let Some((start, end)) = intent.span
     {
         let token_text = line_text
-            .get(start - line_base..end - line_base)
-            .unwrap_or("z:");
+            .get(start.saturating_sub(line_base)..end.saturating_sub(line_base))
+            .filter(|text| !text.trim().is_empty())
+            .unwrap_or("%z");
         diagnostics.push(Diagnostic {
             severity: Severity::Error,
             code: super::snooze::INCOMPLETE_SNOOZE_CODE,
@@ -327,8 +421,8 @@ impl SeenMarkers {
 
 pub(super) fn terminal_marker_label(kind: SpanKind) -> &'static str {
     match kind {
-        SpanKind::Schedule => "schedule marker (s:<N>)",
-        SpanKind::Priority => "priority marker ($<N>)",
+        SpanKind::Schedule => "directive (%s)",
+        SpanKind::Priority => "directive (%p)",
         SpanKind::Snooze => super::snooze::SNOOZE_MARKER_LABEL,
         SpanKind::Directive => "directive (%c)",
         _ => "capture marker",
@@ -3060,7 +3154,13 @@ fn parse_editor_item_singleton_with_target_run<'a>(
     }
     if occurrences.is_empty() && directive_occurrences.is_empty() {
         let mut outcome = parse_editor_item_inner(
-            item, options, false, false, target_run, false,
+            item,
+            options,
+            false,
+            false,
+            target_run,
+            false,
+            &[],
         );
         attach_list_header_marker_diagnostic(item, &mut outcome.item);
         return outcome;
@@ -3087,6 +3187,7 @@ fn parse_editor_item_singleton_with_target_run<'a>(
         has_listen,
         target_run,
         has_note,
+        &directive_occurrences,
     );
     let declarations =
         remap_type_marker_declarations(inner.declarations, item.source);
@@ -4025,10 +4126,29 @@ fn attach_directive_metadata(
     }
     for marker in &markers {
         let span = marker.span();
+        let kind = match marker {
+            super::directive::DirectiveOccurrence::Complete {
+                kind, ..
+            } => super::directive::task_span_kind(kind)
+                .unwrap_or(SpanKind::Directive),
+            super::directive::DirectiveOccurrence::Invalid { raw, .. } => {
+                task_span_kind_for_raw(raw).unwrap_or(SpanKind::Directive)
+            }
+            _ => SpanKind::Directive,
+        };
+        if kind != SpanKind::Directive
+            && parsed.spans.iter().any(|existing| {
+                existing.start == span.start
+                    && existing.end == span.end
+                    && existing.kind == kind
+            })
+        {
+            continue;
+        }
         parsed.spans.push(Span {
             start: span.start,
             end: span.end,
-            kind: SpanKind::Directive,
+            kind,
             project_note: None,
             title: None,
             key: None,
@@ -4064,6 +4184,18 @@ fn attach_directive_metadata(
         }
     }
     parsed.spans.sort_by_key(|span| (span.start, span.end));
+}
+
+fn task_span_kind_for_raw(raw: &str) -> Option<SpanKind> {
+    if raw.starts_with("%s") {
+        Some(SpanKind::Schedule)
+    } else if raw.starts_with("%p") {
+        Some(SpanKind::Priority)
+    } else if raw.starts_with("%z") {
+        Some(SpanKind::Snooze)
+    } else {
+        None
+    }
 }
 
 fn attach_clip_incompatible_kind(parsed: &mut EditorItemParse) {
@@ -4326,8 +4458,8 @@ pub(super) fn list_header_spans(
 pub(super) fn parse_editor_list_item<'a>(
     item: &CaptureItem<'a>,
     options: &EditorParseOptions<'_>,
+    directive_occurrences: &[super::directive::DirectiveOccurrence],
 ) -> EditorItemOutcome<'a> {
-    let _ = options;
     let list = item.list.clone().expect("list bullet item");
     let header = list_header_text(item, &list);
     let file = format!("{}.md", list.route);
@@ -4440,12 +4572,15 @@ pub(super) fn parse_editor_list_item<'a>(
         );
     }
     let parent_tokens = tokenize_line_with_spans(&parent_line.raw);
-    let parent_parse = parse_editor_line(
+    let parent_parse = parse_editor_line_with(
         parent_tokens,
         parent_line.raw.text,
         parent_line.raw.start,
         false,
         !notes,
+        directive_occurrences,
+        false,
+        options.priority_level_count,
     );
     let mut declarations = global_declarations_from_tokens(
         parent_parse.declarations,
@@ -4582,7 +4717,16 @@ pub(super) fn parse_editor_list_item<'a>(
     for line in item.lines.iter().skip(1) {
         let line_number = line.line_number;
         let authored = match classify_authored_line(line.raw) {
-            AuthoredLineClass::EmptyOrPlaceholder => continue,
+            AuthoredLineClass::EmptyOrPlaceholder => {
+                diagnose_empty_child_task_directives(
+                    directive_occurrences,
+                    line.raw.start,
+                    line.raw.end,
+                    line_number,
+                    &mut diagnostics,
+                );
+                continue;
+            }
             AuthoredLineClass::Item(authored)
                 if level_gate.admits(authored.depth.shallower().level()) =>
             {
@@ -4618,12 +4762,15 @@ pub(super) fn parse_editor_list_item<'a>(
             end: line.raw.end,
         };
         let child_tokens = tokenize_line_with_spans(&child_line);
-        let child_parse = parse_editor_line(
+        let child_parse = parse_editor_line_with(
             child_tokens,
             child_line.text,
             child_line.start,
             false,
             !notes,
+            directive_occurrences,
+            true,
+            options.priority_level_count,
         );
         declarations.extend(global_declarations_from_tokens(
             child_parse.declarations,
@@ -5120,32 +5267,28 @@ fn snooze_link_conflict(
 fn snooze_editor_unsupported_detail(mode: EditorMode) -> &'static str {
     match mode {
         EditorMode::SubBullet => {
-            "a `@route+id` sub-bullet capture takes no `z:<when>`"
+            "a `@route+id` sub-bullet capture takes no `%z`"
         }
-        EditorMode::Bullet => {
-            "a `@route#section` bullet capture takes no `z:<when>`"
-        }
+        EditorMode::Bullet => "a `@route#section` bullet capture takes no `%z`",
         EditorMode::ProjectNote | EditorMode::PomodoroProjectNote => {
-            "a project-note capture takes no `z:<when>`"
+            "a project-note capture takes no `%z`"
         }
         EditorMode::PomodoroNote => {
-            "a `%n` Pomodoro-note capture takes no `z:<when>`"
+            "a `%n` Pomodoro-note capture takes no `%z`"
         }
-        EditorMode::Ref => "a reference capture takes no `z:<when>`",
+        EditorMode::Ref => "a reference capture takes no `%z`",
         EditorMode::RecordNote | EditorMode::RecordUpdate => {
-            "a record capture takes no `z:<when>`"
+            "a record capture takes no `%z`"
         }
         EditorMode::NotebookNote
         | EditorMode::NotebookSubNote
-        | EditorMode::NotebookCreate => {
-            "a notebook capture takes no `z:<when>`"
-        }
-        EditorMode::NotePull => "a note-pull capture takes no `z:<when>`",
-        EditorMode::TaskComplete => "a task completion takes no `z:<when>`",
+        | EditorMode::NotebookCreate => "a notebook capture takes no `%z`",
+        EditorMode::NotePull => "a note-pull capture takes no `%z`",
+        EditorMode::TaskComplete => "a task completion takes no `%z`",
         EditorMode::TaskMove | EditorMode::TaskMerge => {
-            "a transfer takes no `z:<when>`"
+            "a transfer takes no `%z`"
         }
-        _ => "this capture form takes no `z:<when>`",
+        _ => "this capture form takes no `%z`",
     }
 }
 
@@ -5156,11 +5299,12 @@ pub(super) fn parse_editor_item_inner<'a>(
     has_listen: bool,
     target_run: Option<&super::item::TargetRunContext>,
     has_note: bool,
+    directive_occurrences: &[super::directive::DirectiveOccurrence],
 ) -> EditorItemOutcome<'a> {
     // List bullets parse as their own task-bullet grammar: no whole-item
     // claims, no operator or picker forms.
     if item.list.is_some() {
-        return parse_editor_list_item(item, options);
+        return parse_editor_list_item(item, options, directive_occurrences);
     }
     if let Some(caret_goto) = parse_editor_caret_goto_item(item) {
         return caret_goto;
@@ -5174,7 +5318,34 @@ pub(super) fn parse_editor_item_inner<'a>(
     if let Some(task_link) = parse_editor_task_link_item(item) {
         return task_link;
     }
-    if let Some(task_complete) = parse_editor_task_complete_item(item) {
+    if let Some(mut task_complete) = parse_editor_task_complete_item(item) {
+        if let Some(occurrence) =
+            super::directive::first_task_occurrence_on_line(
+                directive_occurrences,
+                item.start,
+                item.end,
+            )
+        {
+            let raw = task_complete
+                .item
+                .task_complete
+                .as_ref()
+                .map(|entry| entry.raw.as_str())
+                .unwrap_or("!");
+            task_complete.item.diagnostics.push(Diagnostic {
+                severity: Severity::Error,
+                code: "invalid_task_complete",
+                message: bang_invalid_error(
+                    raw,
+                    &format!(
+                        "`{}`",
+                        super::directive::display_token(occurrence)
+                    ),
+                ),
+                range: Some((occurrence.span().start, occurrence.span().end)),
+                rewrite: None,
+            });
+        }
         return task_complete;
     }
     if let Some(close) = parse_editor_close_item(item) {
@@ -5201,9 +5372,50 @@ pub(super) fn parse_editor_item_inner<'a>(
             }];
             return adjustment;
         }
+        // Masking blanks `%s` / `%p` / `%z`, so a counted operator plus
+        // extras looks exact. Those leftovers are still extra text.
+        if super::directive::line_has_task_occurrence(
+            directive_occurrences,
+            item.start,
+            item.end,
+        ) && (adjustment.item.pomodoro_adjust.is_some()
+            || adjustment.item.pomodoro_shift.is_some())
+        {
+            let (code, message) =
+                if matches!(adjustment.item.mode, EditorMode::PomodoroShift) {
+                    ("invalid_pomodoro_shift", POMODORO_SHIFT_SHAPE_ERROR)
+                } else {
+                    ("invalid_pomodoro_adjustment", POMODORO_ADJUST_SHAPE_ERROR)
+                };
+            let span = adjustment.item.spans.first().cloned().unwrap_or(Span {
+                start: item.start,
+                end: item.end,
+                kind: SpanKind::PomodoroAdjust,
+                project_note: None,
+                title: None,
+                key: None,
+                section_action: None,
+            });
+            return editor_operator_outcome(
+                item,
+                item.lines
+                    .first()
+                    .map(|line| line.raw.text.trim())
+                    .unwrap_or(""),
+                adjustment.item.mode,
+                span,
+                code,
+                message,
+                Some((item.start, item.end)),
+            );
+        }
         return attach_operator_dependency_rejection(adjustment, item);
     }
-    if !has_clip {
+    if !has_clip
+        && !directive_occurrences
+            .iter()
+            .any(super::directive::is_task_occurrence)
+    {
         if let Some(reference) =
             parse_editor_ref_item(item, options, has_listen)
         {
@@ -5223,6 +5435,9 @@ pub(super) fn parse_editor_item_inner<'a>(
     // execution drops it. Numeric prose keeps its meaning everywhere else;
     // only this narrow claimed drop uses the validated parts.
     if target_run.is_none()
+        && !directive_occurrences
+            .iter()
+            .any(super::directive::is_task_occurrence)
         && let Some((
             drop_route,
             drop_block_id,
@@ -5332,12 +5547,15 @@ pub(super) fn parse_editor_item_inner<'a>(
     let parent_item_line = item.lines.first().expect("nonempty item");
     let parent_line = parent_item_line.raw;
     let parent_tokens = tokenize_line_with_spans(&parent_line);
-    let mut parent_parse = parse_editor_line(
+    let mut parent_parse = parse_editor_line_with(
         parent_tokens,
         parent_line.text,
         parent_line.start,
         true,
         false,
+        directive_occurrences,
+        false,
+        options.priority_level_count,
     );
     extend_target_run_terminal_spans(
         &mut parent_parse.terminal_spans,
@@ -5450,7 +5668,16 @@ pub(super) fn parse_editor_item_inner<'a>(
         let nests_reqs = !has_note
             && ReqHost::from_mode(mode, &body, section.as_deref()).nests_reqs();
         let authored = match classify_authored_line(raw) {
-            AuthoredLineClass::EmptyOrPlaceholder => continue,
+            AuthoredLineClass::EmptyOrPlaceholder => {
+                diagnose_empty_child_task_directives(
+                    directive_occurrences,
+                    raw.start,
+                    raw.end,
+                    line_number,
+                    &mut diagnostics,
+                );
+                continue;
+            }
             AuthoredLineClass::Item(authored)
                 if level_gate.admits(authored.depth.level()) =>
             {
@@ -5498,12 +5725,15 @@ pub(super) fn parse_editor_item_inner<'a>(
             end: raw.end,
         };
         let child_tokens = tokenize_line_with_spans(&child_line);
-        let mut child_parse = parse_editor_line(
+        let mut child_parse = parse_editor_line_with(
             child_tokens,
             child_line.text,
             child_line.start,
             false,
             parent_takes_ids,
+            directive_occurrences,
+            true,
+            options.priority_level_count,
         );
         extend_target_run_terminal_spans(
             &mut child_parse.terminal_spans,
@@ -5563,15 +5793,20 @@ pub(super) fn parse_editor_item_inner<'a>(
         // Move bullets claim the line from its raw shape before the
         // trailing-ID rule runs; the project-note post-pass interprets
         // the hit and the line never reaches the new-task path.
-        let move_hit = (parent_takes_ids && authored.depth.is_first())
-            .then(|| {
-                super::move_bullet::scan_move_bullet(
-                    authored.body,
-                    authored.body_start,
-                    item.source,
-                )
-            })
-            .flatten();
+        let move_hit = super::item::overlay_task_directives_on_move(
+            (parent_takes_ids && authored.depth.is_first())
+                .then(|| {
+                    super::move_bullet::scan_move_bullet(
+                        authored.body,
+                        authored.body_start,
+                        item.source,
+                    )
+                })
+                .flatten(),
+            directive_occurrences,
+            raw.start,
+            raw.end,
+        );
         if let Some(super::drawer_bullet::DrawerBulletHit::Complete {
             leftover,
             ..
@@ -6296,39 +6531,71 @@ pub(super) fn parse_editor_item_inner<'a>(
                 local_destination_marker = local_destination_markers
                     .last()
                     .map(|marker| marker.text.clone());
-                if let Some(message) = conflict {
-                    let trailing = parent_line
-                        .text
-                        .get(token_end.saturating_sub(parent_line.start)..)
-                        .unwrap_or_default()
-                        .trim();
-                    let operator_error =
-                        super::item::pomodoro_link_operator_body_error(
-                            parent_line.text,
-                            trailing,
-                            caret.token.text,
-                        );
-                    let (message, conflict_range) = match operator_error {
-                        Some(operator_error) => {
-                            let start = parent_line
-                                .text
-                                .find(trailing)
-                                .map(|start| parent_line.start + start)
-                                .unwrap_or(token_start);
-                            (
-                                operator_error,
-                                Some((start, start + trailing.len())),
-                            )
-                        }
-                        None => (message, Some((token_start, token_end))),
-                    };
-                    diagnostics.push(Diagnostic {
-                        severity: Severity::Error,
-                        code: "invalid_pomodoro_link",
-                        message,
-                        range: conflict_range,
-                        rewrite: None,
-                    });
+                // Masked `%z` is invisible to leftover-token conflict
+                // detection; the snooze gate below reports the single
+                // failure, matching execution.
+                if !seen.snooze {
+                    if seen.schedule {
+                        diagnostics.push(Diagnostic {
+                            severity: Severity::Error,
+                            code: "invalid_pomodoro_link",
+                            message: POMODORO_LINK_SCHEDULE_CONFLICT_ERROR
+                                .to_string(),
+                            range: Some((token_start, token_end)),
+                            rewrite: None,
+                        });
+                    } else if seen.priority {
+                        diagnostics.push(Diagnostic {
+                            severity: Severity::Error,
+                            code: "invalid_pomodoro_link",
+                            message: POMODORO_LINK_PRIORITY_CONFLICT_ERROR
+                                .to_string(),
+                            range: Some((token_start, token_end)),
+                            rewrite: None,
+                        });
+                    } else if seen.clip {
+                        diagnostics.push(Diagnostic {
+                            severity: Severity::Error,
+                            code: "invalid_pomodoro_link",
+                            message: POMODORO_LINK_CLIP_CONFLICT_ERROR
+                                .to_string(),
+                            range: Some((token_start, token_end)),
+                            rewrite: None,
+                        });
+                    } else if let Some(message) = conflict {
+                        let trailing = parent_line
+                            .text
+                            .get(token_end.saturating_sub(parent_line.start)..)
+                            .unwrap_or_default()
+                            .trim();
+                        let operator_error =
+                            super::item::pomodoro_link_operator_body_error(
+                                parent_line.text,
+                                trailing,
+                                caret.token.text,
+                            );
+                        let (message, conflict_range) = match operator_error {
+                            Some(operator_error) => {
+                                let start = parent_line
+                                    .text
+                                    .find(trailing)
+                                    .map(|start| parent_line.start + start)
+                                    .unwrap_or(token_start);
+                                (
+                                    operator_error,
+                                    Some((start, start + trailing.len())),
+                                )
+                            }
+                            None => (message, Some((token_start, token_end))),
+                        };
+                        diagnostics.push(Diagnostic {
+                            severity: Severity::Error,
+                            code: "invalid_pomodoro_link",
+                            message,
+                            range: conflict_range,
+                            rewrite: None,
+                        });
+                    }
                 }
             }
             CaretItemKind::CloseIncomplete {
@@ -6458,7 +6725,37 @@ pub(super) fn parse_editor_item_inner<'a>(
                 local_destination_marker = local_destination_markers
                     .last()
                     .map(|marker| marker.text.clone());
-                if let Some(message) = conflict {
+                if seen.snooze {
+                    // Masked `%z` is invisible to leftover-token conflict
+                    // detection; keep pomodoro_link so the snooze gate
+                    // reports the single failure.
+                } else if seen.schedule {
+                    diagnostics.push(Diagnostic {
+                        severity: Severity::Error,
+                        code: "invalid_pomodoro_link",
+                        message: POMODORO_LINK_SCHEDULE_CONFLICT_ERROR
+                            .to_string(),
+                        range: Some((token_start, token_end)),
+                        rewrite: None,
+                    });
+                } else if seen.priority {
+                    diagnostics.push(Diagnostic {
+                        severity: Severity::Error,
+                        code: "invalid_pomodoro_link",
+                        message: POMODORO_LINK_PRIORITY_CONFLICT_ERROR
+                            .to_string(),
+                        range: Some((token_start, token_end)),
+                        rewrite: None,
+                    });
+                } else if seen.clip {
+                    diagnostics.push(Diagnostic {
+                        severity: Severity::Error,
+                        code: "invalid_pomodoro_link",
+                        message: POMODORO_LINK_CLIP_CONFLICT_ERROR.to_string(),
+                        range: Some((token_start, token_end)),
+                        rewrite: None,
+                    });
+                } else if let Some(message) = conflict {
                     diagnostics.push(Diagnostic {
                         severity: Severity::Error,
                         code: "invalid_pomodoro_link",
@@ -6478,14 +6775,46 @@ pub(super) fn parse_editor_item_inner<'a>(
             } => {
                 // A malformed selection reports `pomodoro_link` with a
                 // precise `invalid_pomodoro_close` diagnostic and no spec.
-                // An item conflict (extra text, child lines) wins instead,
-                // exactly like execution.
-                caret_diagnosed = true;
+                // An item conflict (extra text, child lines, masked `%s` /
+                // `%p` / `%c`) wins instead, exactly like execution.
+                // Masked `%z` defers to the snooze gate.
                 mode = EditorMode::PomodoroLink;
                 if caret.solo_parent {
                     body = String::new();
                 }
-                if let Some(conflict) = conflict {
+                if seen.snooze {
+                    // snooze gate owns the diagnostic
+                } else if seen.schedule {
+                    caret_diagnosed = true;
+                    diagnostics.push(Diagnostic {
+                        severity: Severity::Error,
+                        code: "invalid_pomodoro_link",
+                        message: POMODORO_LINK_SCHEDULE_CONFLICT_ERROR
+                            .to_string(),
+                        range: Some((token_start, token_end)),
+                        rewrite: None,
+                    });
+                } else if seen.priority {
+                    caret_diagnosed = true;
+                    diagnostics.push(Diagnostic {
+                        severity: Severity::Error,
+                        code: "invalid_pomodoro_link",
+                        message: POMODORO_LINK_PRIORITY_CONFLICT_ERROR
+                            .to_string(),
+                        range: Some((token_start, token_end)),
+                        rewrite: None,
+                    });
+                } else if seen.clip {
+                    caret_diagnosed = true;
+                    diagnostics.push(Diagnostic {
+                        severity: Severity::Error,
+                        code: "invalid_pomodoro_link",
+                        message: POMODORO_LINK_CLIP_CONFLICT_ERROR.to_string(),
+                        range: Some((token_start, token_end)),
+                        rewrite: None,
+                    });
+                } else if let Some(conflict) = conflict {
+                    caret_diagnosed = true;
                     diagnostics.push(Diagnostic {
                         severity: Severity::Error,
                         code: "invalid_pomodoro_link",
@@ -6494,6 +6823,7 @@ pub(super) fn parse_editor_item_inner<'a>(
                         rewrite: None,
                     });
                 } else {
+                    caret_diagnosed = true;
                     diagnostics.push(Diagnostic {
                         severity: Severity::Error,
                         code: "invalid_pomodoro_close",
@@ -6822,13 +7152,25 @@ pub(super) fn parse_editor_item_inner<'a>(
                 .min_by_key(|span| span.start)
             {
                 (
-                    item.source.get(span.start..span.end).unwrap_or("$2"),
+                    item.source
+                        .get(span.start..span.end)
+                        .filter(|token| !token.trim().is_empty())
+                        .map(str::to_string)
+                        .or_else(|| {
+                            super::directive::first_task_occurrence_on_line(
+                                directive_occurrences,
+                                span.start,
+                                span.end,
+                            )
+                            .map(super::directive::display_token)
+                        })
+                        .unwrap_or_else(|| "$2".to_string()),
                     Some((span.start, span.end)),
                 )
             } else if seen.clip {
                 // `%c` is masked before this pass, so the directive span is
                 // attached later. Name the extra from the seeded clip flag.
-                ("%c", None)
+                ("%c".to_string(), None)
             } else {
                 let child_range = item.lines.iter().skip(1).find_map(|line| {
                     matches!(
@@ -6837,13 +7179,13 @@ pub(super) fn parse_editor_item_inner<'a>(
                     )
                     .then_some((line.raw.start, line.raw.end))
                 });
-                ("child bullets", child_range)
+                ("child bullets".to_string(), child_range)
             };
             diagnostics.push(Diagnostic {
                 severity: Severity::Error,
                 code: "relationship_needs_text",
                 message: relationship_needs_text_error(
-                    offending,
+                    &offending,
                     owner,
                     &relation_modifier_raws(&item_dependencies),
                 ),

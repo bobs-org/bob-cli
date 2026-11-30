@@ -376,8 +376,8 @@ fn merge_in_equivalence_covers_same_note_drawers_and_configured_labels() {
         area_with_tasks("- [ ] #task Source ^f\n\t- same-note payload\n");
     write_file(&left_vault.join("a.md"), &same_note);
     write_file(&right_vault.join("a.md"), &same_note);
-    let left = "New target @a^same s:3 < @a+f\n- authored note\n- #DETAILS\n  - authored drawer";
-    let right = "New target @a^same s:3\n- authored note\n- #DETAILS\n  - authored drawer\n\n@a+f > @a+same";
+    let left = "New target @a^same %s3 < @a+f\n- authored note\n- #DETAILS\n  - authored drawer";
+    let right = "New target @a^same %s3\n- authored note\n- #DETAILS\n  - authored drawer\n\n@a+f > @a+same";
     let a = capture_json(&left_vault, &left_day, left, false);
     let b = capture_json(&right_vault, &right_day, right, false);
     assert_success(&a);
@@ -755,7 +755,7 @@ fn merge_in_repoints_shared_dependents_and_cycle_refusal_is_atomic() {
 #[test]
 fn merge_in_suppresses_offers_for_blocked_and_already_linked_targets() {
     for (case, draft, existing_target_link) in [
-        ("scheduled", "New target @inbox^target s:3 < @a+f", false),
+        ("scheduled", "New target @inbox^target %s3 < @a+f", false),
         (
             "dependent_blocked",
             "New target @inbox^target &b:b < @a+f",
@@ -832,7 +832,7 @@ fn merge_in_dry_run_matches_commit_and_reconcile_is_a_noop() {
     for (case, draft, pick) in [
         ("offer none", "New target @inbox^target < @a+f", "none"),
         ("offer all", "New target @inbox^target < @a+f", "all"),
-        ("scheduled", "New target @inbox^target s:3 < @a+f", "all"),
+        ("scheduled", "New target @inbox^target %s3 < @a+f", "all"),
         (
             "dependency blocked",
             "New target @inbox^target &b:b < @a+f",

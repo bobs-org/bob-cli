@@ -1324,12 +1324,12 @@ fn capture_pomodoro_close_selection_diagnostics() {
     // Invalid link closes with conflicts report the conflict like the editor.
     for (args, phrase) in [
         (
-            "^r:id=x1,1 s:2",
-            "Pomodoro link capture cannot be combined with s:<N>",
+            "^r:id=x1,1 %s2",
+            "Pomodoro link capture cannot be combined with %s",
         ),
         (
-            "^r:id=x1, s:2",
-            "Pomodoro link capture cannot be combined with s:<N>",
+            "^r:id=x1, %s2",
+            "Pomodoro link capture cannot be combined with %s",
         ),
     ] {
         let error = run_close_expect_error(

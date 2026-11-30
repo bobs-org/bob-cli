@@ -77,9 +77,12 @@ mod type_marker;
 /// forms. Revision 22 makes sized `Nx` closes execute (see
 /// `sized_pomodoro_close.md`); older clients parse the size as literal
 /// task text.
-/// Revision 34 admits child bullets under a note-less existing-task link
-/// as notes, drawers, and requirements; previously these links refused them.
-pub(crate) const GRAMMAR_REVISION: u32 = 34;
+/// Revision 35 moves schedule, priority, and snooze to line-owned `%s` /
+/// `%p` / `%z` task directives; trailing `s:<N>`, `$<N>`, and `z:<when>`
+/// retire with inline rewrites. Revision 34 admits child bullets under a
+/// note-less existing-task link as notes, drawers, and requirements;
+/// previously these links refused them.
+pub(crate) const GRAMMAR_REVISION: u32 = 35;
 
 #[cfg(test)]
 mod tests;

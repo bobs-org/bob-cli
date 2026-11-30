@@ -3,7 +3,7 @@
 use super::bare_name::{can_spell_bare, start_name_spelling};
 use super::editor_model::*;
 use super::model::*;
-use super::snooze::{is_snooze_token, snooze_value, SnoozeIntent};
+use super::snooze::is_snooze_token;
 use super::tokens::*;
 
 /// Parse one whitespace-free token as a schedule offset (`s:<N>`), returning
@@ -53,12 +53,115 @@ pub(crate) fn is_escaped_priority_token(token: &str) -> bool {
         .is_some_and(|rest| parse_priority_token(rest).is_some())
 }
 
-/// Shared execution/editor message for a typed retired `p:<N>` token.
+/// Shared execution/editor message for a typed retired `p:<N>` or `$<N>`
+/// token.
 pub(crate) fn retired_priority_marker_error(token: &str) -> String {
-    let number = parse_retired_priority_token(token).unwrap_or(1);
-    format!(
-        "`{token}` is retired; write `${number}` for priority level {number} (a bare `$` means `$1`)"
-    )
+    let replacement = retired_priority_replacement(token);
+    let number = replacement.strip_prefix("%p").unwrap_or("1");
+    if number.is_empty() || number == "1" {
+        format!(
+            "`{token}` is retired — write `{replacement}` for priority level 1 (a bare `%p` means `%p1`)"
+        )
+    } else {
+        format!(
+            "`{token}` is retired — write `{replacement}` for priority level {number} (a bare `%p` means `%p1`)"
+        )
+    }
+}
+
+pub(crate) fn retired_schedule_marker_error(token: &str) -> String {
+    let replacement = retired_schedule_replacement(token);
+    let example = replacement.strip_prefix("%s").unwrap_or("1");
+    let example = if example.is_empty() { "1" } else { example };
+    if example == "1" {
+        format!(
+            "`{token}` is retired — write `{replacement}` (1 day out; `%s` alone is tomorrow)"
+        )
+    } else {
+        format!(
+            "`{token}` is retired — write `{replacement}` ({example} days out; `%s` alone is tomorrow)"
+        )
+    }
+}
+
+pub(crate) fn retired_snooze_marker_error(token: &str) -> String {
+    let replacement = retired_snooze_replacement(token);
+    format!("`{token}` is retired — write `{replacement}`")
+}
+
+pub(crate) fn retired_marker_error(retired: &RetiredMarker) -> String {
+    match retired.family {
+        RetiredFamily::Schedule => {
+            retired_schedule_marker_error(&retired.token)
+        }
+        RetiredFamily::Priority => {
+            retired_priority_marker_error(&retired.token)
+        }
+        RetiredFamily::Snooze => retired_snooze_marker_error(&retired.token),
+    }
+}
+
+pub(crate) fn retired_marker_code(family: RetiredFamily) -> &'static str {
+    match family {
+        RetiredFamily::Schedule => "retired_schedule_marker",
+        RetiredFamily::Priority => "retired_priority_marker",
+        RetiredFamily::Snooze => "retired_snooze_marker",
+    }
+}
+
+pub(crate) fn retired_schedule_replacement(token: &str) -> String {
+    let digits = token.strip_prefix("s:").unwrap_or("");
+    if digits.is_empty() {
+        "%s".to_string()
+    } else {
+        format!("%s{digits}")
+    }
+}
+
+pub(crate) fn retired_priority_replacement(token: &str) -> String {
+    if let Some(digits) = token.strip_prefix("p:") {
+        return if digits.is_empty() {
+            "%p".to_string()
+        } else {
+            format!("%p{digits}")
+        };
+    }
+    let digits = token.strip_prefix('$').unwrap_or("");
+    if digits.is_empty() {
+        "%p".to_string()
+    } else {
+        format!("%p{digits}")
+    }
+}
+
+pub(crate) fn retired_snooze_replacement(token: &str) -> String {
+    let value = token.strip_prefix("z:").unwrap_or("");
+    if value.is_empty() {
+        "%z".to_string()
+    } else {
+        format!("%z{value}")
+    }
+}
+
+/// Whether a `$` / `$<digits>` token is a retired priority marker under
+/// the invocation's configured level count. `None` refuses every
+/// digits-only `$` conservatively; a known count keeps `$0`, above-range
+/// values, and non-digit tails as prose.
+pub(crate) fn retired_dollar_level(
+    token: &str,
+    priority_level_count: Option<u32>,
+) -> Option<u64> {
+    let number = parse_priority_token(token)?;
+    match priority_level_count {
+        None => Some(number),
+        Some(count) => {
+            if number >= 1 && number <= u64::from(count) {
+                Some(number)
+            } else {
+                None
+            }
+        }
+    }
 }
 
 /// Drop the leading `\` of a terminal-region `\$`/`\$<N>` escape.
@@ -75,7 +178,6 @@ pub(crate) fn unescape_priority_text(
 }
 
 enum ExtractedTerminal {
-    Span(SpanKind),
     Retired,
 }
 
@@ -89,9 +191,20 @@ enum ExtractedTerminal {
 pub(crate) fn extract_terminal_markers<T: ParseToken>(
     tokens: &mut Vec<T>,
 ) -> (TerminalMarkers, Vec<(SpanKind, usize, usize)>) {
+    extract_terminal_markers_with(tokens, None)
+}
+
+/// Remove retired trailing `s:<N>` / `$<N>` / `z:<when>` / `p:<N>` tokens
+/// from the terminal marker region. Active schedule, priority, and snooze
+/// values come from `%s` / `%p` / `%z` via [`super::directive`].
+pub(crate) fn extract_terminal_markers_with<T: ParseToken>(
+    tokens: &mut Vec<T>,
+    priority_level_count: Option<u32>,
+) -> (TerminalMarkers, Vec<(SpanKind, usize, usize)>) {
     let marker_like = |token: &str| {
         parse_schedule_token(token).is_some()
-            || is_priority_marker_token(token)
+            || retired_dollar_level(token, priority_level_count).is_some()
+            || parse_retired_priority_token(token).is_some()
             || is_snooze_token(token)
     };
     let route_index = if tokens
@@ -117,7 +230,7 @@ pub(crate) fn extract_terminal_markers<T: ParseToken>(
     let route_before_trailing_markers =
         route_index.is_some_and(|index| index < tokens.len() - 1);
     let mut markers = TerminalMarkers::default();
-    let mut spans = Vec::new();
+    let spans = Vec::new();
     let mut reached_route = false;
 
     while cursor > 0 {
@@ -130,14 +243,8 @@ pub(crate) fn extract_terminal_markers<T: ParseToken>(
             tokens[index].text(),
             tokens[index].span(),
             &mut markers,
+            priority_level_count,
         ) {
-            Some(ExtractedTerminal::Span(kind)) => {
-                if let Some((start, end)) = tokens[index].span() {
-                    spans.push((kind, start, end));
-                }
-                tokens.remove(index);
-                cursor -= 1;
-            }
             Some(ExtractedTerminal::Retired) => {
                 tokens.remove(index);
                 cursor -= 1;
@@ -147,6 +254,7 @@ pub(crate) fn extract_terminal_markers<T: ParseToken>(
                     tokens[index].text(),
                     tokens[index].span(),
                     &mut markers,
+                    priority_level_count,
                 );
                 break;
             }
@@ -161,14 +269,8 @@ pub(crate) fn extract_terminal_markers<T: ParseToken>(
                 tokens[index].text(),
                 tokens[index].span(),
                 &mut markers,
+                priority_level_count,
             ) {
-                Some(ExtractedTerminal::Span(kind)) => {
-                    if let Some((start, end)) = tokens[index].span() {
-                        spans.push((kind, start, end));
-                    }
-                    tokens.remove(index);
-                    cursor -= 1;
-                }
                 Some(ExtractedTerminal::Retired) => {
                     tokens.remove(index);
                     cursor -= 1;
@@ -178,6 +280,7 @@ pub(crate) fn extract_terminal_markers<T: ParseToken>(
                         tokens[index].text(),
                         tokens[index].span(),
                         &mut markers,
+                        priority_level_count,
                     );
                     break;
                 }
@@ -188,42 +291,61 @@ pub(crate) fn extract_terminal_markers<T: ParseToken>(
     (markers, spans)
 }
 
-/// Consume one terminal marker token, returning the span kind it produced or
-/// `None` when the token is not a marker or repeats an already-seen kind.
+/// Consume one retired terminal marker token. Active schedule/priority/
+/// snooze values are never assigned here.
 fn extract_terminal_marker(
     token: &str,
     span: Option<(usize, usize)>,
     markers: &mut TerminalMarkers,
+    priority_level_count: Option<u32>,
 ) -> Option<ExtractedTerminal> {
     if is_snooze_token(token) {
-        if markers.snooze.is_some() {
+        if markers
+            .retired
+            .iter()
+            .any(|retired| retired.family == RetiredFamily::Snooze)
+        {
             return None;
         }
-        let raw = snooze_value(token).unwrap_or_default().to_string();
-        markers.snooze = Some(SnoozeIntent::add(raw, span));
-        return Some(ExtractedTerminal::Span(SpanKind::Snooze));
-    }
-    if let Some(offset) = parse_schedule_token(token) {
-        if markers.scheduled_offset.is_some() {
-            return None;
-        }
-        markers.scheduled_offset = Some(offset);
-        return Some(ExtractedTerminal::Span(SpanKind::Schedule));
-    }
-    if let Some(number) = parse_priority_token(token) {
-        if markers.priority_level.is_some() {
-            return None;
-        }
-        markers.priority_level = Some(number);
-        return Some(ExtractedTerminal::Span(SpanKind::Priority));
-    }
-    if parse_retired_priority_token(token).is_some() {
-        if markers.retired_priority.is_some() {
-            return None;
-        }
-        markers.retired_priority = Some(RetiredPriority {
+        markers.retired.push(RetiredMarker {
             token: token.to_string(),
             span,
+            family: RetiredFamily::Snooze,
+            replacement: retired_snooze_replacement(token),
+        });
+        return Some(ExtractedTerminal::Retired);
+    }
+    if parse_schedule_token(token).is_some() {
+        if markers
+            .retired
+            .iter()
+            .any(|retired| retired.family == RetiredFamily::Schedule)
+        {
+            return None;
+        }
+        markers.retired.push(RetiredMarker {
+            token: token.to_string(),
+            span,
+            family: RetiredFamily::Schedule,
+            replacement: retired_schedule_replacement(token),
+        });
+        return Some(ExtractedTerminal::Retired);
+    }
+    if retired_dollar_level(token, priority_level_count).is_some()
+        || parse_retired_priority_token(token).is_some()
+    {
+        if markers
+            .retired
+            .iter()
+            .any(|retired| retired.family == RetiredFamily::Priority)
+        {
+            return None;
+        }
+        markers.retired.push(RetiredMarker {
+            token: token.to_string(),
+            span,
+            family: RetiredFamily::Priority,
+            replacement: retired_priority_replacement(token),
         });
         return Some(ExtractedTerminal::Retired);
     }
@@ -234,9 +356,11 @@ fn record_priority_escape(
     token: &str,
     span: Option<(usize, usize)>,
     markers: &mut TerminalMarkers,
+    priority_level_count: Option<u32>,
 ) {
-    if is_escaped_priority_token(token)
-        && let Some((start, _)) = span
+    if token.strip_prefix('\\').is_some_and(|rest| {
+        retired_dollar_level(rest, priority_level_count).is_some()
+    }) && let Some((start, _)) = span
     {
         markers.priority_escapes.push((start, start + 1));
     }
@@ -498,9 +622,9 @@ pub(super) const POMODORO_START_OVERFLOW_ERROR: &str =
 
 pub(super) const POMODORO_START_PROJECT_NOTE_ERROR: &str = "Pomodoro start suffix `=<X>` applies only to `@<route>:<block-id>` task captures, not project-note `@<route>^<block-id>@` forms";
 
-pub(crate) const POMODORO_START_SCHEDULE_CONFLICT_ERROR: &str = "Pomodoro start suffix `=<X>` cannot be combined with `s:<N>`; a scheduled Blocked task cannot start its session";
+pub(crate) const POMODORO_START_SCHEDULE_CONFLICT_ERROR: &str = "Pomodoro start suffix `=<X>` cannot be combined with `%s`; a scheduled Blocked task cannot start its session";
 
-pub(crate) const POMODORO_START_PRIORITY_CONFLICT_ERROR: &str = "Pomodoro start suffix `=<X>` cannot be combined with `$<N>`; a scheduled Blocked task cannot start its session";
+pub(crate) const POMODORO_START_PRIORITY_CONFLICT_ERROR: &str = "Pomodoro start suffix `=<X>` cannot be combined with `%p`; a scheduled Blocked task cannot start its session";
 
 pub(crate) const POMODORO_LINK_SHAPE_ERROR: &str = "`^route:block-id` must be the whole capture item; to create a new Pomodoro-linked task use `<text> @route:block-id`";
 
@@ -909,9 +1033,9 @@ pub(super) fn pomodoro_sized_past_error(
 
 pub(super) const POMODORO_CLOSE_PROJECT_NOTE_ERROR: &str = "Pomodoro close suffix `=x` applies only to `@<route>:<block-id>` task captures, not project-note `@<route>^<block-id>@` forms";
 
-pub(crate) const POMODORO_CLOSE_SCHEDULE_CONFLICT_ERROR: &str = "Pomodoro close suffix `=x` cannot be combined with `s:<N>`; a scheduled task starts Blocked and cannot be worked in the closing session";
+pub(crate) const POMODORO_CLOSE_SCHEDULE_CONFLICT_ERROR: &str = "Pomodoro close suffix `=x` cannot be combined with `%s`; a scheduled task starts Blocked and cannot be worked in the closing session";
 
-pub(crate) const POMODORO_CLOSE_PRIORITY_CONFLICT_ERROR: &str = "Pomodoro close suffix `=x` cannot be combined with `$<N>`; a scheduled task starts Blocked and cannot be worked in the closing session";
+pub(crate) const POMODORO_CLOSE_PRIORITY_CONFLICT_ERROR: &str = "Pomodoro close suffix `=x` cannot be combined with `%p`; a scheduled task starts Blocked and cannot be worked in the closing session";
 
 // ---------------------------------------------------------------------------
 // `x[<N>][*<P>][!<M>][~<K>]` selection diagnostics

@@ -937,7 +937,7 @@ pub(crate) fn shell_completion(
             {
                 let full = format!("{marker_prefix}{}", item.replacement);
                 rows.push(ShellRow {
-                    nospace: false,
+                    nospace: true,
                     full,
                     description: item.label,
                     group: "snooze times".to_string(),

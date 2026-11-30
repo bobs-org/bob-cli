@@ -250,7 +250,7 @@ fn capture_authored_bullets_reject_item_emptied_by_markers() {
         .arg("capture")
         .arg("-b")
         .arg(&vault)
-        .arg("parent text\n- s:1")
+        .arg("parent text\n- %s1")
         .env("BOB_NOW", "2026-06-15")
         .output()
         .expect("run empty-after-markers authored-bullet capture");
@@ -273,7 +273,7 @@ fn capture_authored_bullet_marker_on_child_line_configures_whole_capture() {
         .arg("capture")
         .arg("-b")
         .arg(&vault)
-        .arg("Prepare the launch review\n- Confirm the rollout owner\n- Attach the final checklist @work s:3")
+        .arg("Prepare the launch review\n- Confirm the rollout owner\n- Attach the final checklist @work %s3")
         .env("BOB_NOW", "2026-06-15")
         .output()
         .expect("run child-line-marker authored-bullet capture");
@@ -312,14 +312,14 @@ fn capture_authored_bullets_duplicate_schedule_marker_across_lines_is_usage_erro
         .arg("capture")
         .arg("-b")
         .arg(&vault)
-        .arg("@work parent s:1\n- child s:2")
+        .arg("@work parent %s1\n- child %s2")
         .env("BOB_NOW", "2026-06-15")
         .output()
         .expect("run duplicate-schedule authored-bullet capture");
 
     assert_eq!(output.status.code(), Some(2));
     assert!(
-        stderr(&output).contains("schedule marker")
+        stderr(&output).contains("directive (%s)")
             && stderr(&output).contains("only one line"),
         "{}",
         format_output(&output)
@@ -604,7 +604,7 @@ fn capture_drawer_authored_children_and_composition() {
         .arg(&vault)
         .arg("-f")
         .arg("json")
-        .arg("@cash+parent#requirements buy milk $2 %c\n- authored child")
+        .arg("@cash+parent#requirements buy milk %p2 %c\n- authored child")
         .env("BOB_NOW", "2026-07-10 13:40:00")
         .env("BOB_CONFIG_FILE", &config)
         .env("BOB_PRIORITY_ROLL_SEED", "1")
@@ -648,7 +648,7 @@ fn capture_drawer_authored_children_and_composition() {
         .arg("capture")
         .arg("-b")
         .arg(&vault)
-        .arg("ship it s:2 @cash+parent#requirements")
+        .arg("ship it %s2 @cash+parent#requirements")
         .env("BOB_NOW", "2026-07-10")
         .output()
         .expect("run scheduled drawer capture");

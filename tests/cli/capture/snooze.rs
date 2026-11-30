@@ -82,11 +82,11 @@ fn json(out: &Output) -> Value {
 fn ready_commits_next_and_dry_run_has_identical_plan() {
     let f = Fixture::new("capture-snooze-ready", "- [ ] #task Work ^work\n");
     let before = (f.tasks(), f.day());
-    let out = f.run("@jobs:work z:+45m", true);
+    let out = f.run("@jobs:work %z+45m", true);
     assert_success(&out);
     let preview = json(&out);
     assert_eq!((f.tasks(), f.day()), before);
-    let result = f.ok("@jobs:work z:+45m");
+    let result = f.ok("@jobs:work %z+45m");
     assert_eq!(preview["snooze"], result["snooze"]);
     assert_eq!(preview["task_line"], result["task_line"]);
     assert_eq!(result["snooze"]["time"], "1248");
@@ -118,7 +118,8 @@ fn completion_candidate_is_literal_and_both_parse_and_capture_accept_it() {
         ),
     );
 
-    let draft = "Fix sink @home z:";
+    let draft = "Fix sink @home %z";
+    let token_start = draft.find("%z").expect("snooze token");
     let completion = bob_command()
         .args(["capture-complete", "-b"])
         .arg(&f.vault)
@@ -133,12 +134,12 @@ fn completion_candidate_is_literal_and_both_parse_and_capture_accept_it() {
     let menu: Value = serde_json::from_str(stdout(&completion).trim())
         .expect("capture-complete JSON");
     assert_eq!(menu["context"], "snooze");
-    assert_eq!(menu["replacement"]["start"], draft.len());
+    assert_eq!(menu["replacement"]["start"], token_start);
     assert_eq!(menu["replacement"]["end"], draft.len());
     let candidate = menu["candidates"][0]["replacement"]
         .as_str()
         .expect("literal candidate");
-    assert_eq!(candidate, "1300");
+    assert_eq!(candidate, "%z1300");
     assert_eq!(
         menu["candidates"][0]["label"],
         "13:00 · after Yogi interview"
@@ -160,7 +161,7 @@ fn completion_candidate_is_literal_and_both_parse_and_capture_accept_it() {
         .expect("capture-parse JSON");
     assert!(parsed["spans"].as_array().unwrap().iter().any(|span| {
         span["kind"] == "snooze"
-            && span["start"] == accepted.find("z:").unwrap() as u64
+            && span["start"] == accepted.find("%z").unwrap() as u64
             && span["end"] == accepted.len() as u64
     }));
 
@@ -176,7 +177,7 @@ fn next_and_in_progress_task_bytes_do_not_change() {
             "- [{status}] #task Work [fresh::2026-11-01] ^work\n  - authored\n"
         );
         let f = Fixture::new(&format!("capture-snooze-{name}"), &line);
-        f.ok("@jobs:work z:1530");
+        f.ok("@jobs:work %z1530");
         assert_eq!(f.tasks(), line);
     }
 }
@@ -184,7 +185,7 @@ fn next_and_in_progress_task_bytes_do_not_change() {
 #[test]
 fn new_tasks_keep_children_and_mint_against_staged_and_non_task_ids() {
     let f = Fixture::new("capture-snooze-mint", "- prose ^fix-sink\n");
-    let result = f.ok("Fix sink @jobs z:19\n- bring tools\n\nFix sink @jobs z:20\n\nAuthored @jobs:chosen z:21");
+    let result = f.ok("Fix sink @jobs %z19\n- bring tools\n\nFix sink @jobs %z20\n\nAuthored @jobs:chosen %z21");
     let ids: Vec<_> = result["captures"]
         .as_array()
         .unwrap()
@@ -214,7 +215,7 @@ fn same_note_target_and_daily_edits_coalesce() {
         &f.day,
         &format!("## Tasks\n- [ ] #task Here ^here\n\n{DAY}"),
     );
-    let result = f.ok("@!20261125:here z:19");
+    let result = f.ok("@!20261125:here %z19");
     assert!(f.day().contains("- [*] #task Here"));
     assert!(f.day().contains("- **1900** [[2026/20261125#^here]]"));
     let row = result["snooze"]["row"].as_u64().unwrap() as usize;
@@ -230,7 +231,7 @@ fn same_note_target_and_daily_edits_coalesce() {
 fn add_consumes_live_link_notes_and_keeps_recorded_time() {
     let f = Fixture::new("capture-snooze-consume", "- [/] #task Work ^work\n");
     write_file(&f.day, "## Pomodoros\n- [ ] (**1200-1230**) — RUNNING\n  - [[jobs#^work]]\n    - keep nested\n      - deepest\n- [x] (**1000-1030**) — OLD [t::30m]\n  - [[jobs#^work]]\n\n## Tail\nkeep\n");
-    f.ok("@jobs:work z:1530");
+    f.ok("@jobs:work %z1530");
     let day = f.day();
     assert!(day.contains("(**1200-1230**)"));
     assert!(day.contains("[t::30m]"));
@@ -246,7 +247,7 @@ fn add_consumes_live_link_notes_and_keeps_recorded_time() {
 fn retime_dedupes_resolved_spellings_and_preserves_notes_and_history() {
     let f = Fixture::new("capture-snooze-retime", "- [*] #task Work ^work\n");
     write_file(&f.day, &format!("{DAY}\n## Snoozed\n- **1300** ![[jobs#^work|alias]]\n  - first\n- **1400** [[jobs.md#^work]]\n  - second\n- ~~**1000** [[jobs#^other]]~~ · woke 10:01\n"));
-    let result = f.ok("@jobs:work z:+1h");
+    let result = f.ok("@jobs:work %z+1h");
     assert_eq!(result["snooze"]["action"], "retime");
     assert_eq!(f.day().matches("- **").count(), 1);
     assert!(
@@ -287,7 +288,7 @@ fn link_now_uses_running_destination_and_transfers_nested_notes_once() {
 fn drop_is_row_only_and_struck_history_is_not_active() {
     let line = "- [*] #task Work [fresh::2026-11-01] ^work\n";
     let f = Fixture::new("capture-snooze-drop", line);
-    f.ok("@jobs:work z:1530");
+    f.ok("@jobs:work %z1530");
     let result = f.ok("@jobs:work!");
     assert_eq!(result["snooze"]["action"], "drop");
     assert_eq!(f.tasks(), line);
@@ -301,7 +302,7 @@ fn drop_is_row_only_and_struck_history_is_not_active() {
         ),
     );
     f.refuse("@jobs:work!", "not snoozed");
-    f.ok("@jobs:work z:19");
+    f.ok("@jobs:work %z19");
     assert!(!f.day().contains("woke"));
     assert!(f.day().contains("- **1900** [[jobs#^work]]"));
 }
@@ -314,24 +315,24 @@ fn blocked_and_closed_targets_refuse_without_dependency_or_schedule_changes() {
         "- [ ] #task Work ^work\n  - ⛓️ **DEPENDS ON:** [[jobs#^prereq]]\n- [ ] #task Prerequisite ^prereq\n",
     ] {
         let f = Fixture::new("capture-snooze-blocked", task);
-        f.refuse("@jobs:work z:19", "Blocked");
+        f.refuse("@jobs:work %z19", "Blocked");
     }
     for (status, message) in [('x', "completed"), ('-', "cancelled")] {
         let f = Fixture::new(
             "capture-snooze-closed",
             &format!("- [{status}] #task Work ^work\n"),
         );
-        f.refuse("@jobs:work z:19", message);
+        f.refuse("@jobs:work %z19", message);
     }
     let f = Fixture::new("capture-snooze-nontask", "- prose ^work\n");
-    f.refuse("@jobs:work z:19", "not a task");
+    f.refuse("@jobs:work %z19", "not a task");
 }
 
 #[test]
 fn inherited_project_block_and_event_clock_refuse() {
     let f = Fixture::new("capture-snooze-project", "---\ntype: \"[[project]]\"\n---\n\n## Project\n- [?] #task Project [scheduled::2026-11-26] ^prj\n\n## Tasks\n- [ ] #task Work ^work\n");
-    f.refuse("@jobs:work z:19", "Blocked");
-    f.refuse("New work @jobs:new z:19", "Blocked");
+    f.refuse("@jobs:work %z19", "Blocked");
+    f.refuse("New work @jobs:new %z19", "Blocked");
     write_file(
         &f.day,
         &format!(
@@ -339,7 +340,7 @@ fn inherited_project_block_and_event_clock_refuse() {
         ),
     );
     f.refuse(
-        "@!20261125:meeting z:19",
+        "@!20261125:meeting %z19",
         "Event Tasks wait on their own clock",
     );
 }
@@ -351,16 +352,16 @@ fn later_failure_rolls_back_earlier_snooze_and_new_task() {
         "- [ ] #task Work ^work\n- [x] #task Done ^done\n",
     );
     f.refuse(
-        "@jobs:work z:1530\n\nNew task @jobs:new z:19\n\n@jobs:done z:20",
+        "@jobs:work %z1530\n\nNew task @jobs:new %z19\n\n@jobs:done %z20",
         "completed",
     );
-    f.refuse("@jobs:work z:1530\n\n@jobs:done z:not-a-time", "use 1530");
+    f.refuse("@jobs:work %z1530\n\n@jobs:done %znot-a-time", "use 1530");
 }
 
 #[test]
 fn sequential_same_task_operations_see_staged_rows_and_tasks() {
     let f = Fixture::new("capture-snooze-sequential", "# Jobs\n");
-    let result = f.ok("Work @jobs:work z:15\n\n@jobs:work z:16\n\n@jobs:work!\n\n@jobs:work z:17");
+    let result = f.ok("Work @jobs:work %z15\n\n@jobs:work %z16\n\n@jobs:work!\n\n@jobs:work %z17");
     assert_eq!(f.tasks().matches("#task Work").count(), 1);
     assert_eq!(f.day().matches("#^work").count(), 1);
     assert!(f.day().contains("- **1700** [[jobs#^work]]"));
@@ -378,7 +379,7 @@ fn full_link_budget_does_not_block_snooze_or_count_its_row() {
         &f.day,
         "## Pomodoros\n- [ ] (**1200-1230**) — RUNNING\n  - [[jobs#^other]]\n",
     );
-    let result = f.ok("@jobs:work z:19");
+    let result = f.ok("@jobs:work %z19");
     assert!(result.get("pomodoro_link_destination").is_none());
     if !result["plan_budget"].is_null() {
         assert_eq!(result["plan_budget"]["links"]["count"], 1);
@@ -398,12 +399,12 @@ fn full_link_budget_does_not_block_snooze_or_count_its_row() {
 fn time_refusals_use_same_day_and_dst_rules() {
     let mut f =
         Fixture::new("capture-snooze-clock", "- [ ] #task Work ^work\n");
-    f.refuse("@jobs:work z:11", "link it now, or use `s:1` for tomorrow");
-    f.refuse("@jobs:work z:+24h", "same-day only");
+    f.refuse("@jobs:work %z11", "link it now, or use `%s1` for tomorrow");
+    f.refuse("@jobs:work %z+24h", "same-day only");
     // BOB_DAY_FILE must name the same day as the injected clock.
     f.day = f.vault.join("2026/20260308.md");
     write_file(&f.day, DAY);
-    let out = f.at("@jobs:work z:0230", false, "2026-03-08 01:00:00");
+    let out = f.at("@jobs:work %z0230", false, "2026-03-08 01:00:00");
     assert!(!out.status.success());
     assert_eq!(json(&out)["code"], "dst_gap", "{}", format_output(&out));
     assert_eq!(f.day(), DAY);
@@ -414,10 +415,10 @@ fn local_daily_link_aliases_retime_and_drop() {
     let f = Fixture::new("capture-snooze-local", "# Jobs\n");
     write_file(&f.day, &format!("## Tasks\n- [*] #task Here ^here\n\n{DAY}\n## Snoozed\n- **1300** [[#^here|local]]\n  - keep\n"));
     // Numeric basename retime previews identically dry-run vs real.
-    let preview = f.at("@!20261125:here z:19", true, "2026-11-25 12:03:00");
+    let preview = f.at("@!20261125:here %z19", true, "2026-11-25 12:03:00");
     assert_success(&preview);
     let preview_json = json(&preview);
-    let retimed = f.ok("@!20261125:here z:19");
+    let retimed = f.ok("@!20261125:here %z19");
     assert_eq!(preview_json["snooze"], retimed["snooze"]);
     assert_eq!(preview_json["task_line"], retimed["task_line"]);
     assert_eq!(f.day().matches("#^here").count(), 1);
@@ -478,5 +479,5 @@ fn earlier_status_edit_is_visible_to_snooze_eligibility() {
         "capture-snooze-staged-status",
         "- [ ] #task Work ^work\n",
     );
-    f.refuse("!jobs:work\n\n@jobs:work z:19", "completed");
+    f.refuse("!jobs:work\n\n@jobs:work %z19", "completed");
 }

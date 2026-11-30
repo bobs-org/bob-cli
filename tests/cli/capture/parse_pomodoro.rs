@@ -204,7 +204,7 @@ fn capture_parse_pomodoro_adjust_protocol() {
 
     // Adjustment-first items with extra text, markers, or children are
     // invalid adjustments, never tasks.
-    for text in ["+5 foo", "+5 s:1", "+5 $1", "+5 @work"] {
+    for text in ["+5 foo", "+5 %s1", "+5 %p1", "+5 @work"] {
         let value = parse(text);
         assert_eq!(value["mode"], "pomodoro_adjust", "{text}");
         assert!(value.get("pomodoro_adjust").is_none(), "{text}: {value}");
@@ -291,7 +291,7 @@ fn capture_parse_pomodoro_start_reports_later_units_additively() {
         ("=bugs+2", "+2", 5, 2),
     ] {
         let value = parse(text);
-        assert_eq!(value["grammar"], 34, "{text}");
+        assert_eq!(value["grammar"], 35, "{text}");
         assert_eq!(value["mode"], "pomodoro_start", "{text}");
         assert_eq!(
             value["pomodoro_start"],
@@ -646,7 +646,7 @@ fn capture_parse_pomodoro_shift_protocol() {
 
     // Operator-first items with extra text, markers, or children are
     // invalid shifts, never tasks; the range covers the item.
-    for text in ["++3 more", "++3@work", "--2 s:1", "++3++"] {
+    for text in ["++3 more", "++3@work", "--2 %s1", "++3++"] {
         let value = parse(text);
         assert_eq!(value["mode"], "pomodoro_shift", "{text}");
         assert!(value.get("pomodoro_shift").is_none(), "{text}: {value}");

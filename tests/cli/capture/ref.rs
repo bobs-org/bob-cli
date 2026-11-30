@@ -297,7 +297,7 @@ fn capture_url_with_markers_or_flags_stays_a_task() {
     // references instead.
     let drafts = [
         vec!["https://example.com/post read later"],
-        vec!["https://example.com/post s:1"],
+        vec!["https://example.com/post %s1"],
     ];
     for draft in &drafts {
         let mut args = vec!["-d", "-f", "json"];

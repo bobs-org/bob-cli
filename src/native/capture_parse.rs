@@ -55,6 +55,7 @@ pub(crate) fn parse_template_protocol(text: &str) -> TemplateProtocolParse {
         notebook_policy: None,
         known_drawer_keys: None,
         global_route: None,
+        priority_level_count: None,
     };
     let parsed = CaptureParseResult::new(draft, &options);
     let route = parsed.items.first().and_then(|item| item.route.clone());
@@ -149,6 +150,8 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         notebook_policy: Some(&notebook_policy),
         known_drawer_keys: known_drawer_keys.as_ref(),
         global_route: None,
+        priority_level_count:
+            crate::native::config::loaded_priority_level_count(),
     };
     let mut result = CaptureParseResult::new(raw_text, &options);
     attach_gmail_spans(&mut result);
@@ -412,7 +415,7 @@ link items the `=x…` suffix (the `=` separates it from the block ID) spans the
 and block-ID spans: `@r:id=x1!2` and `^r:id=x1` stay 'pomodoro_link' (or \
 'pomodoro_task' with body text) and carry the spec, `^r:id=x1,` reports \
 'incomplete' needing `pomodoro_close_task`, while `#name=x…`, \
-`s:<N>`/`$<N>`/`%` conflicts, project-note `=x`, the retired `=*`/`=!` link aliases, and malformed lists \
+`%s`/`%p`/`%` conflicts, project-note `=x`, the retired `=*`/`=!` link aliases, and malformed lists \
 report `invalid_pomodoro_close` on the conflicting component or the precise \
 list range. A `@@` declaration never applies to close, `=`/`=<X>`, or \
 `=name` items, and neither is ever rewritten. \
@@ -477,8 +480,8 @@ spans. Body text keeps its established mode and gains a `dependency_target` \
 (`new_task` for a task this capture would create); a bare `&note:block-id` \
 with an explicit `@note+task-id` (or the narrow bare `@note:id` / \
 `^note:id` aliases, leading or trailing) reports mode 'task_dependency' \
-with an `existing_task` target. A bare existing owner with `$<N>`, \
-`s:<N>`, `%c`, or child bullets reports a `relationship_needs_text` \
+with an `existing_task` target. A bare existing owner with `%p`, \
+`%s`, `%c`, or child bullets reports a `relationship_needs_text` \
 diagnostic. An \
 ownerless `&note:block-id` reports mode 'incomplete' needing \
 `dependency_target`, and a partial `&`, `&query`, or `&note:` needs \
@@ -523,7 +526,7 @@ consume, promote, or schedule anything. The retired \
 '@route::...' spelling is a diagnostic directing users to '@route^...'; \
 it is not an incomplete Pomodoro marker. A `%n` directive reports mode \
 'pomodoro_note' with no route, section, or block ID and an empty 'needs' list; \
-combining it with an '@route' marker, 's:<N>', or '$<N>' on the same item \
+combining it with an '@route' marker, '%s', or '%p' on the same item \
 reports a 'pomodoro_note_conflict' diagnostic instead of failing outright. \
 An invalid marker component, a malformed \
 continuation line, an orphaned nested bullet, an item emptied by marker removal, or a duplicate \
@@ -4616,6 +4619,7 @@ record:
             notebook_policy: None,
             known_drawer_keys: None,
             global_route: None,
+            priority_level_count: None,
         };
         CaptureParseResult::new(input.to_string(), &options)
     }
@@ -4766,6 +4770,7 @@ record:
             notebook_policy: None,
             known_drawer_keys: None,
             global_route: None,
+            priority_level_count: None,
         };
         let parsed = CaptureParseResult::new(input.to_string(), &options);
         let value = serde_json::to_value(parsed).unwrap();
@@ -4806,6 +4811,7 @@ record:
             notebook_policy: None,
             known_drawer_keys: None,
             global_route: None,
+            priority_level_count: None,
         };
         let parsed = CaptureParseResult::new(input.to_string(), &options);
         serde_json::to_value(parsed).unwrap()
@@ -5247,7 +5253,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 34);
+        assert_eq!(value["grammar"], 35);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -5282,6 +5288,7 @@ record:
             notebook_policy: None,
             known_drawer_keys: None,
             global_route: None,
+            priority_level_count: None,
         };
         let result = CaptureParseResult::new(raw.to_string(), &options);
         let value = serde_json::to_value(&result).unwrap();
@@ -5314,7 +5321,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 34);
+        assert_eq!(value["grammar"], 35);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -5375,7 +5382,7 @@ record:
         assert_eq!(json("note @dev^focus-1")["mode"], "task");
         assert_eq!(json("note @dev^")["mode"], "incomplete");
 
-        let value = json("body $2 s:1 %c @groceries");
+        let value = json("body %p2 %s1 %c @groceries");
         assert_eq!(value["body"], "body");
         assert_eq!(
             value["spans"]
@@ -5625,7 +5632,7 @@ record:
         let named = json("@r:id#n=x");
         assert_eq!(named["diagnostics"][0]["code"], "invalid_pomodoro_close");
 
-        let scheduled = json("Text @r:id=x s:2");
+        let scheduled = json("Text @r:id=x %s2");
         assert_eq!(
             scheduled["diagnostics"][0]["code"],
             "invalid_pomodoro_close"
@@ -5890,7 +5897,7 @@ record:
         assert!(!styler.is_color());
         // Rendering must not panic for a parse that exercises every branch.
         print_human_success_with_styler(
-            &parse("note @dev+bad.id % s:1"),
+            &parse("note @dev+bad.id % %s1"),
             &styler,
         );
         print_human_success_with_styler(&parse("@"), &styler);
@@ -5906,7 +5913,7 @@ record:
 
     #[test]
     fn spans_stay_ordered_and_on_character_boundaries() {
-        let raw = "caf\u{e9} \u{1f680} @Cash+goog-exit s:2";
+        let raw = "caf\u{e9} \u{1f680} @Cash+goog-exit %s2";
         let result = parse(raw);
         assert!(!result.spans.is_empty());
         for span in &result.spans {
@@ -6168,7 +6175,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 34);
+        assert_eq!(value["grammar"], 35);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");
@@ -6215,7 +6222,7 @@ record:
 
     #[test]
     fn json_reports_merge_in_rewrite_and_reparses() {
-        let value = json("New outcome < @foo+f s:3");
+        let value = json("New outcome < @foo+f %s3");
         assert_eq!(value["ok"], true);
         let diagnostic = value["diagnostics"]
             .as_array()

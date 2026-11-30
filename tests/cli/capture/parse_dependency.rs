@@ -104,7 +104,7 @@ fn dependency_markers_interleave_with_destination_in_either_order() {
         ])
     );
 
-    let scheduled = parse_json("Buy milk s:1 &foo:bar");
+    let scheduled = parse_json("Buy milk %s1 &foo:bar");
     assert_eq!(scheduled["body"], "Buy milk");
     assert_eq!(scheduled["mode"], "task");
     assert_eq!(scheduled["dependencies"][0]["raw"], "&foo:bar");
@@ -113,7 +113,7 @@ fn dependency_markers_interleave_with_destination_in_either_order() {
             { "start": 9, "end": 12, "kind": "schedule" }
         )
     ));
-    let reversed = parse_json("Buy milk &foo:bar s:1");
+    let reversed = parse_json("Buy milk &foo:bar %s1");
     assert_eq!(reversed["body"], "Buy milk");
     assert_eq!(reversed["dependencies"][0]["raw"], "&foo:bar");
 
@@ -219,8 +219,8 @@ fn plus_selector_beside_modifiers_needs_task_parent() {
 
 #[test]
 fn relationship_only_owner_reports_needs_text() {
-    let expected = "`$2` needs task text: `@body+excercise` with no text only adds task relationships; add text to write a sub-bullet (`Note @body+excercise &foo:bar $2`)";
-    let json = parse_json("@body+excercise &foo:bar $2");
+    let expected = "`%p2` needs task text: `@body+excercise` with no text only adds task relationships; add text to write a sub-bullet (`Note @body+excercise &foo:bar %p2`)";
+    let json = parse_json("@body+excercise &foo:bar %p2");
     let diagnostics =
         json["diagnostics"].as_array().expect("diagnostics array");
     assert_eq!(diagnostics.len(), 1);

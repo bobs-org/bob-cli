@@ -337,19 +337,21 @@ line to {verb} it (`@foo+bar Call Morgan {example}`)"
 }
 
 pub(crate) fn multi_note_schedule_error(offset: u64) -> String {
-    multi_note_marker_error(
-        &format!("s:{offset}"),
-        &format!("s:{offset}"),
-        "schedule",
-    )
+    let marker = if offset == 1 {
+        "%s".to_string()
+    } else {
+        format!("%s{offset}")
+    };
+    multi_note_marker_error(&marker, &marker, "schedule")
 }
 
 pub(crate) fn multi_note_priority_error(level: u64) -> String {
-    multi_note_marker_error(
-        &format!("${level}"),
-        &format!("${level}"),
-        "prioritize",
-    )
+    let marker = if level == 1 {
+        "%p".to_string()
+    } else {
+        format!("%p{level}")
+    };
+    multi_note_marker_error(&marker, &marker, "prioritize")
 }
 
 pub(crate) fn multi_note_clip_error() -> String {

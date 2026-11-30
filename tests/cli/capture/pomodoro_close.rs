@@ -553,8 +553,8 @@ fn capture_pomodoro_close_diagnostics() {
         &["x\n- 1 ok\n- detail"],
     );
     assert!(error.contains("start each Work Log bullet"), "{error}");
-    // `s:2` stays literal entry text on the close line, so a real child
-    // line (`x` newline `s:2`) still fails as an invalid child.
+    // `%s2` stays literal entry text on the close line, so a real child
+    // line (`x` newline `%s2`) still fails as an invalid child.
     let output = bob_command()
         .arg("capture")
         .arg("-b")
@@ -579,9 +579,9 @@ fn capture_pomodoro_close_diagnostics() {
         &vault,
         &day_file,
         "2026-09-28 09:37:00",
-        &["Text @bob:draft=x s:2"],
+        &["Text @bob:draft=x %s2"],
     );
-    assert!(error.contains("cannot be combined with `s:<N>`"), "{error}");
+    assert!(error.contains("cannot be combined with `%s`"), "{error}");
     let output = bob_command()
         .arg("capture")
         .arg("-b")
@@ -802,7 +802,7 @@ fn capture_pomodoro_close_diagnostics() {
         .env("BOB_DAY_FILE", &day_file)
         .env("BOB_NOW", "2026-09-28 09:37:00")
         .output()
-        .expect("inline $1 dry run");
+        .expect("inline %p1 dry run");
     assert_success(&output);
     assert_eq!(fs::read_to_string(&day_file).expect("read"), before);
     // A bare `=` is a start, not an incomplete close: with CAPTURE

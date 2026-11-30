@@ -2928,12 +2928,17 @@ fn candidate_selects_plain_marker(
                     }
                 }
             }
-            // Type markers are transparent to the toggle: mask them so a
-            // neighboring `#<type>` never blocks an otherwise plain marker.
-            // Masking preserves byte lengths, so every span still indexes
-            // the original draft.
-            let masked = super::type_marker::masked_line(&RawLine {
+            // Type markers and `%` directives are transparent to the
+            // toggle: mask them so a neighboring `#<type>` or `%s`/`%p`/`%z`
+            // never blocks an otherwise plain marker. Masking preserves
+            // byte lengths, so every span still indexes the original draft.
+            let type_masked = super::type_marker::masked_line(&RawLine {
                 text: line_text,
+                start: line_base,
+                end: line_end,
+            });
+            let masked = super::directive::masked_line(&RawLine {
+                text: &type_masked,
                 start: line_base,
                 end: line_end,
             });

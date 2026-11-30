@@ -71,7 +71,7 @@ requirements on a new task, list task, Pomodoro-created task, or \
 project-note row land in the reqs zone with their subtrees, and that \
 owner's loose notes file into NOTES (created only when a note lands). \
 Every recognized \
-terminal 's:<N>', '$<N>', '%...', and '@route' marker configures only its own \
+terminal '%s', '%p', '%z', '%...', and '@route' marker configures only its own \
 capture item and is stripped from the rendered line it was typed on; a second \
 line in the same item resolving the same marker is ambiguous and fails before \
 anything is written. Only an item's first line keeps the established leading \
@@ -119,22 +119,22 @@ the whole run still plans and writes atomically. Use `{{` and `}}` for literal \
 braces, or the `--expand` option to print the expanded text without capturing. \
 Templates refuse `%c` and Pomodoro session operators because \
 those actions cannot safely repeat across rows.\n\n\
-Append a trailing lowercase 's:<N>' token, where N is a non-negative integer, \
-to schedule the capture N days from today. The token is removed from the task \
-text and rendered as [scheduled::YYYY-MM-DD] after [created::YYYY-MM-DD]. It \
-may appear before or after a trailing @route token and is recognized only at \
-the very end of the input. Checkbox-bearing captures with a resolved scheduled \
-property start Blocked as '[?]', including s:0; ordinary bullet and sub-bullet \
-forms stay checkbox-free.\n\n\
-Append a trailing '$' or '$<N>' token, where N selects the Nth priority \
-level configured in ~/.config/bob/config.yml (1-4 today: P1-P4), to write \
-[priority::<value>] and roll a random [scheduled::YYYY-MM-DD] inside that \
-level's day window. A bare '$' means '$1'. A task with no priority field is \
-implicitly P0, so there is no $0. An explicit s:<N> wins the scheduled date \
-and $<N> still writes the priority. Like s:<N> it is recognized only in the \
-terminal token region and may appear on either side of a trailing @route \
-token. Single-quote '$<N>' in a shell; an unquoted or double-quoted $2 is \
-expanded by the shell.\n\n\
+Append a `%s` or `%s<N>` directive at either edge of any physical line to \
+schedule the capture N days from today (`%s` alone is tomorrow). The token is \
+removed from the task text and rendered as [scheduled::YYYY-MM-DD] after \
+[created::YYYY-MM-DD]. Trailing `s:<N>` is retired and teaches `%s<N>`. \
+Checkbox-bearing captures with a resolved scheduled property start Blocked as \
+'[?]', including %s0; ordinary bullet and sub-bullet forms stay checkbox-free.\n\n\
+Append a `%p` or `%p<N>` directive at either edge of any physical line, where \
+N selects the Nth priority level configured in ~/.config/bob/config.yml \
+(1-4 today: P1-P4), to write [priority::<value>] and roll a random \
+[scheduled::YYYY-MM-DD] inside that level's day window. A bare `%p` means \
+`%p1`. A task with no priority field is implicitly P0, so there is no %p0. An \
+explicit %s<N> wins the scheduled date and %p<N> still writes the priority. \
+Trailing `$<N>` is retired and teaches `%p<N>`.\n\n\
+Append a `%z<when>` directive at either edge of the parent line to snooze \
+until a same-day time (`%z1530`, `%z19`, or `%z+1h`). Trailing `z:<when>` is \
+retired and teaches `%z<when>`.\n\n\
 Append a lowercase '#<type>' token at either edge of any line to type the \
 new task (#fix, #\"DEEP WORK\") or retype the existing task an item targets \
 (whole-item links, Ensure Next, explicit toggle, relationship owners). A \
@@ -154,7 +154,7 @@ used only when its newest entry matches the live clipboard within a 1.5-second \
 wait, and otherwise the capture refuses. `%n` files the item as a Pomodoro note (see below) and \
 composes with `%c`. `%l` queues a bare-URL reference with companion audio \
 (see below); anywhere else it refuses. Each directive appears at most once \
-per item. `%c` composes with s:<N>, $<N>, #<type>, and every route kind. \
+per item. `%c` composes with %s, %p, #<type>, and every route kind. \
 On a note-less `@route+id` (or `@route+id#drawer`), `%c` files the clipboard lines as notes directly \
 under that task (or drawer). Each clipboard value is classified separately: \
 small text stays inline; 2-10 flat text lines and 1-10 flat unordered Markdown \
@@ -202,12 +202,12 @@ the new task beneath it; any open timed entry fails with 'finish the current \
 Pomodoro first'. The started entry moves ahead of every open Pomodoro, right after \
 the last completed one. For '=', the first open placeholder wins, else an unnamed entry \
 is created; for '#name=', an open name match wins, else a canonical named entry is \
-created. '=<X>' cannot combine with 's:<N>' or '$<N>'.\n\n\
+created. '=<X>' cannot combine with '%s' or '%p'.\n\n\
 Capture a whole item '@<route>:<block-id>[=<X>[#<pomodoro>]]' to link an \
 existing task into today's Pomodoro ledger instead of creating one, as in \
 `bob capture '@sase:deep-fix'` or `bob capture '@sase:deep-fix=bugs3'`. \
 The marker must be the entire item: no body text, authored children, '%c', \
-'s:<N>', '$<N>', or forced destination flags. Ready and Blocked tasks \
+'%s', '%p', or forced destination flags. Ready and Blocked tasks \
 become Next (a valid future schedule is retired with a pull-forward log \
 entry); Next and In Progress tasks keep their status. With '#<pomodoro>' \
 the link moves to that named entry (creating it when needed); without a \
@@ -276,7 +276,7 @@ historical rows gain `[off:: Nm]`, and a conflict keeps `[t:: Nm]`, preserving \
 other metadata, child bullets, and newline style. A `@@` declaration still routes ordinary items \
 in the same draft but never turns an adjustment into a task. Forced \
 destination, task, section, and clipboard options (`--route`, `--section`, \
-`--task`, `--drawer`, `--clip`, `%`, `s:<N>`, `$<N>`) are rejected \
+`--task`, `--drawer`, `--clip`, `%`, `%s`, `%p`) are rejected \
 on adjustment items. Later items observe earlier staged edits to the same \
 daily file, dry-run reports without writing, and any failure rolls the \
 whole batch back. JSON reports a distinct `pomodoro_adjust` kind with an \
@@ -444,7 +444,7 @@ Log bullets; a token ending in `,` or `~` (`x1,`, `x*1,`, `x*~`) is incomplete a
 fails, a dangling bullet (`- 1` or `- *`) or dangling inline number (`x 1`) is incomplete and \
 fails, whitespace is \
 never allowed inside the lists, and `xx`/`xa`/`Plan x`/a capitalized `X…` stay ordinary \
-prose. A trailing `*`/`!` with no numbers is a valid wildcard group instead of a dangling state, so `x*` and `x!` are valid. Entry text is literal (`@route`, `@@route`, `s:<N>`, `$<N>`, `%`, \
+prose. A trailing `*`/`!` with no numbers is a valid wildcard group instead of a dangling state, so `x*` and `x!` are valid. Entry text is literal (`@route`, `@@route`, `%s`, `%p`, `%`, \
 `#`, and `:query` stay text; plain wikilinks are allowed), while block \
 links, embeds, and code fences are rejected. An inline entry plus child \
 bullets fails with the bullet to write. A chain line's bullets attach to \
@@ -506,8 +506,8 @@ order exactly as authored '- ^id' / '- :id' bullets, with ID-less picks \
 gaining IDs in the batch. A dry run without '-m' previews rows as none; a \
 real run without '-m' refuses. When there are no move bullets but the \
 parent has movable tasks, the preview shows a '- ^' move hint. \
-'s:<N>' writes inline '[scheduled:: YYYY-MM-DD]' on \
-the '^prj' line and '$<N>' writes an inline priority there, while '%...' and \
+'%s<N>' writes inline '[scheduled:: YYYY-MM-DD]' on \
+the '^prj' line and '%p<N>' writes an inline priority there, while '%...' and \
 --clip are rejected. \
 The '#<pomodoro>' name picks the Pomodoro that ' :<id>' Task Links go under; \
 with no such task the name is rejected as unused. The retired '@<route>^<block-id>+' and '@<route>:<block-id>+' spellings are no longer accepted; \
@@ -567,7 +567,7 @@ as in '@<route>+<block-id>! #<type>'; \
 own note: plain bullets become notes under the task, drawer bullets (a leading \
 '#slug' or a whole-bold header with nested notes) file into that task's drawers, \
 and '@<route>+<block-id>#<drawer>' with no note text files every bullet inside \
-that drawer. Item-wide 's:<N>', '$<N>', '%c', and --clip are refused on this \
+that drawer. Item-wide '%s', '%p', '%c', and --clip are refused on this \
 form, while a separate '#<type>' retypes the target and '&', '*', '~' keep it \
 as owner.\n\n\
 Append `%n` at either edge of any physical line to capture the item as a \
@@ -578,7 +578,7 @@ The daily note comes from BOB_DAY_FILE or <bob-dir>/YYYY/YYYYMMDD.md. \
 Capture prefers the single open timed entry in its Pomodoros section, \
 otherwise the last completed entry, and otherwise the first open entry, \
 appending the new bullet at the end of that entry's child block. The marker \
-composes with '%c' and --clip but is rejected alongside 's:<N>', '$<N>', \
+composes with '%c' and --clip but is rejected alongside '%s', '%p', \
 '#<type>', and --route; a complete '@parent^id@' caret seal plus '%n' \
 creates a notebook, and every other '@route' form is rejected. A draft-wide \
 '@@route' does not apply to a `%n` item. Append `%l` at either edge of a \
@@ -612,9 +612,9 @@ Use expansion mode to print a template draft's expanded capture text and exit be
 In expansion mode all other capture options are accepted and ignored.",
         )
         .after_help(
-            "Examples:\n  bob capture buy milk @groceries\n  bob capture buy milk s:1\n  bob capture buy milk s:2 @groceries\n  bob capture buy milk @groceries s:2\n  bob capture buy milk '$2'\n  bob capture research rust '$4' @dev\n  bob capture buy milk %c\n  bob capture research links %c3\n  bob capture investigate %c @dev:blockid\n  bob capture --clip -- save dashboard\n  bob capture '@dev^foobar' 'Some ordinary task.'\n  bob capture '@dev:foobar' 'Some foobar task.'\n  bob capture '@dev:foobar#bugs' 'Some foobar task.'\n  bob capture '@cash^goog-exit@' 'Finish the Google exit packet!'\n  bob capture @sase\n  bob capture -p 1,3 -- @sase\n  printf 'Finish the Google exit packet! @cash^goog-exit@\\n- Draft the resignation memo\\n' | bob capture
+            "Examples:\n  bob capture buy milk @groceries\n  bob capture buy milk %s\n  bob capture buy milk %s2 @groceries\n  bob capture buy milk @groceries %s2\n  bob capture buy milk %p2\n  bob capture research rust %p4 @dev\n  bob capture buy milk %c\n  bob capture research links %c3\n  bob capture investigate %c @dev:blockid\n  bob capture --clip -- save dashboard\n  bob capture '@dev^foobar' 'Some ordinary task.'\n  bob capture '@dev:foobar' 'Some foobar task.'\n  bob capture '@dev:foobar#bugs' 'Some foobar task.'\n  bob capture '@cash^goog-exit@' 'Finish the Google exit packet!'\n  bob capture @sase\n  bob capture -p 1,3 -- @sase\n  printf 'Finish the Google exit packet! @cash^goog-exit@\\n- Draft the resignation memo\\n' | bob capture
   printf 'Finish the Google exit packet! @cash^goog-exit+#admin\\n- Draft the resignation memo :draft-memo\\n  - keep it short\\n- Collect the equity paperwork ^equity-docs\\n' | bob capture
-  printf 'Finish the Google exit packet! @cash:goog-exit@\\n- Draft the resignation memo\\n- Collect paperwork\\n' | bob capture\n  bob capture -p all -- '@cash:goog-exit@' 'Finish the Google exit packet!'\n  printf 'Finish the Google exit packet! @cash^goog-exit@\\n- ^^\\n' | bob capture -m 1,:2\n  bob capture '@cash+goog-exit' 'Called Morgan Stanley today.'\n  bob capture '@cash+goog-exit!'\n  bob capture +5\n  bob capture -- -2\n  bob capture +\n  bob capture ++3\n  bob capture -- --2\n  bob capture --1\n  bob capture -- --anything\n  printf '+5\\n\\nCall bank @Cash+\\n' | bob capture\n  printf -- '--2\\n\\n+\\n' | bob capture\n  bob capture 'x'\n  bob capture 'x2'\n  bob capture 'x1!2'\n  bob capture 'x!1@2'\n  bob capture 'x1~2'\n  bob capture 'x0'\n  printf 'x2,3\\n- 2 wired the lexer\\n' | bob capture\n  printf 'x =\\n- 1 wired the lexer\\n' | bob capture\n  bob capture '='\n  bob capture '=3'\n  bob capture '=~2'\n  bob capture '=3bugs~1'\n  bob capture '=bugs'\n  bob capture '=3bugs'\n  bob capture '=bugs3'\n  bob capture 'x =bugs'\n  bob capture '@sase:deep-fix=bugs'\n  bob capture 'x =~2'\n  printf 'x\\n\\n=\\n' | bob capture\n  bob capture '+2 x'\n  bob capture 'x ='\n  bob capture '^bob:capture-stop=x'\n  bob capture '^bob:capture-stop=x!1'\n  bob capture -p 1 -- '!sase:fix'\n  bob capture -p all -- '!sase:fix'\n  bob capture -i 1=health -- '@mac_inbox:route-task'\n  printf -- '-2\\n\\nx\\n' | bob capture\n  bob capture 'Postgres 17 minimum @foo+bar#notes'\n  bob capture --route foo --task bar --drawer NOTES -- 'Postgres 17 minimum'\n  bob capture remembered to bump the timeout %n\n  bob capture paste the failing output %c %n\n  bob capture jot idea @notes#Ideas\n  bob capture --route notes --section Ideas -- jot idea\n  bob capture @notes#Ideas jot idea\n  printf '@@foo\\nFirst task\\n\\nSecond task @bar\\n' | bob capture\n  printf 'Apply to {0}! @job^apply-{1} %%t\\n\\nFoobar foo\\n\"Two Sigma\" two-sigma\\n' | bob capture\n  echo 'buy milk @groceries' | bob capture\n  bob capture -f json -- @work send status\n  printf 'Prepare launch\\n- Confirm owner\\n\\nSend status @work\\n' | bob capture\n  printf 'Prepare launch\\n- Confirm owner\\n- Attach checklist\\n' | bob capture\n  bob capture https://example.com/essay\n  printf 'Ramen Nagi @eat/\\n- status:: liked\\n- category:: Ramen\\n' | bob capture\n  bob capture 'Ask Kelly *job:cleanup'\n  bob capture '*job:cleanup @body+work'\n  bob capture '&foo:bar @body+excercise'\n  bob capture '^body:excercise &foo:bar'\n  bob capture '@inbox+bench @work+pgdump > @db'\n  bob capture '@inbox+bench @work+pgdump > @db+upgrade'\n  bob capture '@inbox+bench > @db+upgrade#future-work'\n  bob capture '@mac_inbox+ws-proto > @dev#future-work'\n\nEnvironment:\n  BOB_CAPTURE_TEMPLATES_FILE  exact saved-template shelf path; defaults to $XDG_STATE_HOME/bob-cli/capture/templates.json\n  BOB_CLIPBOARD_CMD          whitespace-split command that prints the live clipboard; overrides platform tools\n  BOB_CLIPBOARD_HISTORY_CMD  whitespace-split history command; receives count and prints a newest-first JSON array of strings\n  BOB_CONFIG_FILE            exact bullet-property config file; defaults to $XDG_CONFIG_HOME/bob/config.yml or ~/.config/bob/config.yml\n  BOB_DAY_FILE               exact daily note used by Pomodoro-linked capture\n  BOB_DIR                    Bob vault root when --bob-dir is omitted\n  BOB_GMAIL_KICK             off, 0, or false disables background Gmail linking\n  BOB_NOW                    current date/time override\n  BOB_PRIORITY_ROLL_SEED     fixed seed for $<N> rolls; unset means random\n  XDG_CONFIG_HOME            base config directory for BOB_CONFIG_FILE's default; defaults to ~/.config\n  XDG_STATE_HOME             base state directory for the saved-template shelf; defaults to ~/.local/state\n\nClipboard source order:\n  Live: BOB_CLIPBOARD_CMD; macOS pbpaste; Linux wl-paste or xclip/xsel; tmux show-buffer\n  History: BOB_CLIPBOARD_HISTORY_CMD; otherwise capture.clipboard_history (default auto: read-only Alfred, then Clipy, on macOS); no automatic provider elsewhere",        )
+  printf 'Finish the Google exit packet! @cash:goog-exit@\\n- Draft the resignation memo\\n- Collect paperwork\\n' | bob capture\n  bob capture -p all -- '@cash:goog-exit@' 'Finish the Google exit packet!'\n  printf 'Finish the Google exit packet! @cash^goog-exit@\\n- ^^\\n' | bob capture -m 1,:2\n  bob capture '@cash+goog-exit' 'Called Morgan Stanley today.'\n  bob capture '@cash+goog-exit!'\n  bob capture +5\n  bob capture -- -2\n  bob capture +\n  bob capture ++3\n  bob capture -- --2\n  bob capture --1\n  bob capture -- --anything\n  printf '+5\\n\\nCall bank @Cash+\\n' | bob capture\n  printf -- '--2\\n\\n+\\n' | bob capture\n  bob capture 'x'\n  bob capture 'x2'\n  bob capture 'x1!2'\n  bob capture 'x!1@2'\n  bob capture 'x1~2'\n  bob capture 'x0'\n  printf 'x2,3\\n- 2 wired the lexer\\n' | bob capture\n  printf 'x =\\n- 1 wired the lexer\\n' | bob capture\n  bob capture '='\n  bob capture '=3'\n  bob capture '=~2'\n  bob capture '=3bugs~1'\n  bob capture '=bugs'\n  bob capture '=3bugs'\n  bob capture '=bugs3'\n  bob capture 'x =bugs'\n  bob capture '@sase:deep-fix=bugs'\n  bob capture 'x =~2'\n  printf 'x\\n\\n=\\n' | bob capture\n  bob capture '+2 x'\n  bob capture 'x ='\n  bob capture '^bob:capture-stop=x'\n  bob capture '^bob:capture-stop=x!1'\n  bob capture -p 1 -- '!sase:fix'\n  bob capture -p all -- '!sase:fix'\n  bob capture -i 1=health -- '@mac_inbox:route-task'\n  printf -- '-2\\n\\nx\\n' | bob capture\n  bob capture 'Postgres 17 minimum @foo+bar#notes'\n  bob capture --route foo --task bar --drawer NOTES -- 'Postgres 17 minimum'\n  bob capture remembered to bump the timeout %n\n  bob capture paste the failing output %c %n\n  bob capture jot idea @notes#Ideas\n  bob capture --route notes --section Ideas -- jot idea\n  bob capture @notes#Ideas jot idea\n  printf '@@foo\\nFirst task\\n\\nSecond task @bar\\n' | bob capture\n  printf 'Apply to {0}! @job^apply-{1} %%t\\n\\nFoobar foo\\n\"Two Sigma\" two-sigma\\n' | bob capture\n  echo 'buy milk @groceries' | bob capture\n  bob capture -f json -- @work send status\n  printf 'Prepare launch\\n- Confirm owner\\n\\nSend status @work\\n' | bob capture\n  printf 'Prepare launch\\n- Confirm owner\\n- Attach checklist\\n' | bob capture\n  bob capture https://example.com/essay\n  printf 'Ramen Nagi @eat/\\n- status:: liked\\n- category:: Ramen\\n' | bob capture\n  bob capture 'Ask Kelly *job:cleanup'\n  bob capture '*job:cleanup @body+work'\n  bob capture '&foo:bar @body+excercise'\n  bob capture '^body:excercise &foo:bar'\n  bob capture '@inbox+bench @work+pgdump > @db'\n  bob capture '@inbox+bench @work+pgdump > @db+upgrade'\n  bob capture '@inbox+bench > @db+upgrade#future-work'\n  bob capture '@mac_inbox+ws-proto > @dev#future-work'\n\nEnvironment:\n  BOB_CAPTURE_TEMPLATES_FILE  exact saved-template shelf path; defaults to $XDG_STATE_HOME/bob-cli/capture/templates.json\n  BOB_CLIPBOARD_CMD          whitespace-split command that prints the live clipboard; overrides platform tools\n  BOB_CLIPBOARD_HISTORY_CMD  whitespace-split history command; receives count and prints a newest-first JSON array of strings\n  BOB_CONFIG_FILE            exact bullet-property config file; defaults to $XDG_CONFIG_HOME/bob/config.yml or ~/.config/bob/config.yml\n  BOB_DAY_FILE               exact daily note used by Pomodoro-linked capture\n  BOB_DIR                    Bob vault root when --bob-dir is omitted\n  BOB_GMAIL_KICK             off, 0, or false disables background Gmail linking\n  BOB_NOW                    current date/time override\n  BOB_PRIORITY_ROLL_SEED     fixed seed for %p<N> rolls; unset means random\n  XDG_CONFIG_HOME            base config directory for BOB_CONFIG_FILE's default; defaults to ~/.config\n  XDG_STATE_HOME             base state directory for the saved-template shelf; defaults to ~/.local/state\n\nClipboard source order:\n  Live: BOB_CLIPBOARD_CMD; macOS pbpaste; Linux wl-paste or xclip/xsel; tmux show-buffer\n  History: BOB_CLIPBOARD_HISTORY_CMD; otherwise capture.clipboard_history (default auto: read-only Alfred, then Clipy, on macOS); no automatic provider elsewhere",        )
         .disable_help_flag(true)
         .arg(bob_dir_arg())
         .arg(cancel_offer_arg())
@@ -792,7 +792,7 @@ pub(super) fn pull_in_arg() -> Arg {
         .short('p')
         .value_name("PICKS")
         .help(
-            "Pull in successor offers or carry a requirement into today's session: all, none, or a comma list of numbers and keys ($<N> in TEXT is still priority); all never selects requirements",
+            "Pull in successor offers or carry a requirement into today's session: all, none, or a comma list of numbers and keys (%p<N> in TEXT is still priority); all never selects requirements",
         )
 }
 

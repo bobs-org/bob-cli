@@ -466,10 +466,10 @@ fn invalid_block_id_characters_still_produce_a_field() {
 
 #[test]
 fn terminal_markers_do_not_interfere_with_route_completion() {
-    let completion = field("body $2 s:1 %c @ca", 18).expect("route field");
+    let completion = field("body %p2 %s1 %c @ca", 19).expect("route field");
     assert_eq!(completion.context, CompletionContext::Route);
     assert_eq!(completion.query, "ca");
-    assert_eq!(completion.replacement, (16, 18));
+    assert_eq!(completion.replacement, (17, 19));
 }
 
 #[test]
@@ -485,7 +485,7 @@ fn target_run_completion_crosses_transparent_markers_with_source_offsets() {
 
     let cases = [
         Case {
-            draft: "@work+a s:3 @dev+| note",
+            draft: "@work+a %s3 @dev+| note",
             context: CompletionContext::Task,
             route: Some("dev"),
             block_id: None,
@@ -493,7 +493,7 @@ fn target_run_completion_crosses_transparent_markers_with_source_offsets() {
             component: "",
         },
         Case {
-            draft: "s:3 @work+a @dev+b#re| note",
+            draft: "%s3 @work+a @dev+b#re| note",
             context: CompletionContext::Drawer,
             route: Some("dev"),
             block_id: Some("b"),
@@ -501,7 +501,7 @@ fn target_run_completion_crosses_transparent_markers_with_source_offsets() {
             component: "#re",
         },
         Case {
-            draft: "@work+a $1 @dev+| note",
+            draft: "@work+a %p1 @dev+| note",
             context: CompletionContext::Task,
             route: Some("dev"),
             block_id: None,
@@ -557,7 +557,7 @@ fn target_run_completion_crosses_transparent_markers_with_source_offsets() {
             component: "de",
         },
         Case {
-            draft: "note s:3 @work+| @dev+b",
+            draft: "note %s3 @work+| @dev+b",
             context: CompletionContext::Task,
             route: Some("work"),
             block_id: None,
@@ -581,7 +581,7 @@ fn target_run_completion_crosses_transparent_markers_with_source_offsets() {
             component: "#req",
         },
         Case {
-            draft: "Parent\n- First child\n- Child note @work+a s:3 @dev+|",
+            draft: "Parent\n- First child\n- Child note @work+a %s3 @dev+|",
             context: CompletionContext::Task,
             route: Some("dev"),
             block_id: None,

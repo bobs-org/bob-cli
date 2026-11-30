@@ -1690,6 +1690,27 @@ fn item_is_claimed_operator(item: &CaptureItem<'_>) -> bool {
     )
 }
 
+fn refuse_notebook_task_directives(
+    item: &CaptureItem<'_>,
+    occurrences: &[super::directive::DirectiveOccurrence],
+    route: &str,
+    owner: Option<&str>,
+) -> Result<(), CaptureItemParseError> {
+    if let Some(occurrence) = occurrences
+        .iter()
+        .find(|occurrence| super::directive::is_task_occurrence(occurrence))
+    {
+        let span = occurrence.span();
+        let raw = item.source.get(span.start..span.end).unwrap_or("%s");
+        return Err(CaptureItemParseError::coded_at(
+            "notebook_marker_unsupported",
+            super::line::notebook_marker_unsupported_error(raw, route, owner),
+            Some((span.start, span.end)),
+        ));
+    }
+    Ok(())
+}
+
 fn refuse_notebook_item_markers(
     item: &CaptureItem<'_>,
     route: &str,
@@ -1697,6 +1718,7 @@ fn refuse_notebook_item_markers(
     marker_range: (usize, usize),
 ) -> Result<Option<super::model::ClipRequest>, CaptureItemParseError> {
     let occurrences = super::directive::collect_item(item);
+    refuse_notebook_task_directives(item, &occurrences, route, owner)?;
     let directives = match super::directive::resolve(&occurrences) {
         Ok(directives) => directives,
         Err((message, code, span)) => {
@@ -2427,6 +2449,18 @@ fn refuse_notebook_create_markers(
         ));
     }
     let occurrences = super::directive::collect_item(item);
+    if let Some(occurrence) = occurrences
+        .iter()
+        .find(|occurrence| super::directive::is_task_occurrence(occurrence))
+    {
+        let span = occurrence.span();
+        let raw = item.source.get(span.start..span.end).unwrap_or("%s");
+        return Err(CaptureItemParseError::coded_at(
+            "notebook_create_unsupported",
+            super::line::notebook_create_marker_unsupported_error(raw),
+            Some((span.start, span.end)),
+        ));
+    }
     let directives = match super::directive::resolve(&occurrences) {
         Ok(directives) => directives,
         Err((message, code, span)) => {
@@ -3903,6 +3937,7 @@ mod tests {
             notebook_policy: Some(&policy),
             known_drawer_keys: None,
             global_route: None,
+            priority_level_count: None,
         };
         let parsed = super::super::parse_for_editor_with(
             "@dev_tools#git Run `#task`\n  - keep this detail verbatim",
@@ -3950,6 +3985,7 @@ mod tests {
             notebook_policy: Some(&policy),
             known_drawer_keys: None,
             global_route: None,
+            priority_level_count: None,
         };
         let parsed =
             super::super::parse_for_editor_with("X @dev^x#tail", &options);

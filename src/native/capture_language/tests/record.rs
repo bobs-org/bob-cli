@@ -63,6 +63,7 @@ fn strict_options(
         global_route: None,
         forced_task: None,
         forced_drawer: None,
+        priority_level_count: None,
     }
 }
 
@@ -76,6 +77,7 @@ fn editor_options(
         notebook_policy: None,
         known_drawer_keys: None,
         global_route: None,
+        priority_level_count: None,
     }
 }
 
@@ -305,8 +307,8 @@ fn unrelated_nested_task_routes_keep_task_meaning() {
 fn task_markers_at_both_route_edges_refuse_as_record_modifiers() {
     let markers = [
         "#dinner",
-        "s:3",
-        "$2",
+        "%s3",
+        "%p2",
         "%c",
         "%n",
         "%l",
@@ -355,7 +357,7 @@ fn task_markers_at_both_route_edges_refuse_as_record_modifiers() {
 
 #[test]
 fn task_modifier_utf8_ranges_point_to_original_bytes() {
-    for raw in ["🍜 @eat/ s:3", "s:3 @eat/ 🍜"] {
+    for raw in ["🍜 @eat/ %s3", "%s3 @eat/ 🍜"] {
         let error = parse_capture_draft_with_options_coded(
             raw,
             None,
@@ -364,7 +366,7 @@ fn task_modifier_utf8_ranges_point_to_original_bytes() {
         )
         .expect_err("schedule marker refuses");
         let (start, end) = error.span.expect("marker span");
-        assert_eq!(&raw[start..end], "s:3", "{raw}");
+        assert_eq!(&raw[start..end], "%s3", "{raw}");
         assert_eq!(error.code, Some(RECORD_MARKER_UNSUPPORTED_CODE));
     }
 }
@@ -561,8 +563,8 @@ fn nested_bullets_under_fields_refuse() {
 fn marker_families_refuse_outside_field_values() {
     for (raw, marker) in [
         ("Ramen #dinner @eat/", "#dinner"),
-        ("Ramen s:3 @eat/", "s:3"),
-        ("Ramen $2 @eat/", "$2"),
+        ("Ramen %s3 @eat/", "%s3"),
+        ("Ramen %p2 @eat/", "%p2"),
         ("Ramen p:2 @eat/", "p:2"),
         ("Ramen %c @eat/", "%c"),
         ("Ramen %n @eat/", "%n"),
@@ -602,7 +604,7 @@ fn marker_families_refuse_outside_field_values() {
 #[test]
 fn field_values_stay_opaque() {
     let parsed = strict(
-        "@eat/ Ramen\n- note:: had #dinner with s:3 and $2 %c &x:y ~z http://x [[Wikilink]] :link ^id +q =3 x2",
+        "@eat/ Ramen\n- note:: had #dinner with %s3 and %p2 %c &x:y ~z http://x [[Wikilink]] :link ^id +q =3 x2",
     )
     .expect("opaque field values");
     let CaptureKind::RecordNote { intent } = &parsed.kind else {

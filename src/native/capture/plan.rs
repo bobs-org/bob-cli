@@ -271,6 +271,8 @@ pub(super) fn plan_capture_batch_with_config_path(
             _ => None,
         },
         forced_drawer: request.forced_drawer.as_deref(),
+        priority_level_count:
+            crate::native::config::loaded_priority_level_count(),
     };
     let parsed_draft = parse_capture_draft_with_options(
         &request.raw_text,
@@ -3632,7 +3634,7 @@ fn plan_capture_item_inner(
             .and_then(|resolved| resolved.rolled_offset)
     });
     if parsed.snooze.is_some() && scheduled_offset.is_some() {
-        return Err(CaptureError::usage("snooze z:<when> cannot be combined with a schedule; remove s: or the scheduled priority"));
+        return Err(CaptureError::usage("snooze `%z` cannot be combined with a schedule; remove %s or the scheduled priority"));
     }
     let scheduled = scheduled_offset
         .map(|offset| scheduled_date_string(today, offset))
@@ -5831,7 +5833,7 @@ pub(super) fn resolve_priority(
         })?;
     let level = property.level(number).ok_or_else(|| {
         CaptureError::usage(format!(
-            "${number} is not a configured priority level; use $ or $1 through ${} ({})",
+            "%p{number} is not a configured priority level; use %p or %p1 through %p{} ({})",
             property.level_count(),
             property.labels()
         ))

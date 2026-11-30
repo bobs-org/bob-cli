@@ -1567,7 +1567,7 @@ mod tests {
         );
         let batch = plan_with_config(
             &vault,
-            "new note @sase+capture $1\n- child one",
+            "new note @sase+capture %p1\n- child one",
             &config_path,
         );
         assert_eq!(batch.task_blocks.len(), 1);

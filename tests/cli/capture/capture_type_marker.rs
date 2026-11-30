@@ -766,7 +766,7 @@ fn blocked_new_tasks_keep_their_explicit_type_without_a_link() {
         &vault,
         &day_file,
         &config,
-        &["Future task @sase:future-1#FIX s:5 #fix"],
+        &["Future task @sase:future-1#FIX %s5 #fix"],
         true,
     );
     assert_eq!(json["task_theme"]["theme"]["name"], "FIX", "{json}");

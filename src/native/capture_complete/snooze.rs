@@ -60,8 +60,12 @@ pub(super) fn candidates(
 
     let query = query.to_ascii_lowercase();
     rows.retain(|row| {
+        let value = row
+            .replacement
+            .strip_prefix("%z")
+            .unwrap_or(&row.replacement);
         query.is_empty()
-            || row.replacement.starts_with(&query)
+            || value.starts_with(&query)
             || row
                 .filter_aliases
                 .iter()
@@ -176,8 +180,9 @@ fn push_candidate(
         // but merge later relative aliases so a deduplicated event-labelled
         // row still matches `+1h` queries. Replacement, label, and ordering
         // never change here; only private non-serialized filter aliases grow.
+        let replacement = format!("%z{}", resolved.hhmm);
         if let Some(existing) =
-            rows.iter_mut().find(|row| row.replacement == resolved.hhmm)
+            rows.iter_mut().find(|row| row.replacement == replacement)
         {
             for alias in filter_aliases {
                 if !existing.filter_aliases.contains(&alias) {
@@ -188,7 +193,7 @@ fn push_candidate(
         return;
     }
     rows.push(SnoozeCandidate {
-        replacement: resolved.hhmm,
+        replacement: format!("%z{}", resolved.hhmm),
         label,
         filter_aliases,
     });

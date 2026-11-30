@@ -103,7 +103,7 @@ fn empty_move_field_serves_parent_rows_and_json_picker_metadata() {
     let draft = "Create packet @cash^exit@#admin\n- ^";
     let value = complete_json(&vault, &day_file, draft, draft.len());
     assert_eq!(value["context"], "project_task_move");
-    assert_eq!(value["grammar"], 34);
+    assert_eq!(value["grammar"], 35);
     assert_eq!(value["query"], "");
     assert_eq!(
         value["replacement"],
@@ -295,7 +295,7 @@ fn move_rows_report_draft_conflicts_future_start_and_missing_parent() {
     assert_eq!(moved["replacement"], "");
     assert_eq!(moved["disabled_reason"], "already moved in item 1");
 
-    let scheduled = "Create future s:3 @cash^future@\n- ^";
+    let scheduled = "Create future %s3 @cash^future@\n- ^";
     let value = complete_json(&vault, &day_file, scheduled, scheduled.len());
     assert!(
         row(&value, "Draft resignation memo")["disabled_reason"]

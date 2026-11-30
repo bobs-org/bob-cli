@@ -77,7 +77,7 @@ pub(super) fn resolve_time(
         let code = error.clone().as_str();
         CaptureError::usage_code(
             format!(
-                "snooze: {}; link it now, or use `s:1` for tomorrow",
+                "snooze: {}; link it now, or use `%s1` for tomorrow",
                 error.message()
             ),
             code,
@@ -373,7 +373,7 @@ pub(super) fn plan_existing(
         || !parsed.relations.is_empty()
         || parsed.merge_in.is_some()
     {
-        return Err(CaptureError::usage("snooze takes one task intent; edit its relationships in a separate item before z:<when>"));
+        return Err(CaptureError::usage("snooze takes one task intent; edit its relationships in a separate item before %z"));
     }
     // Preserve the ordinary forced-destination and existing-task restrictions.
     reject_pomodoro_link_conflicts(parsed, request)?;
@@ -428,7 +428,7 @@ pub(super) fn plan_existing(
         let identities =
             identity_map(ctx, planner, &request.bob_dir, day_relative, &day);
         let plan = core::plan_drop(&DropInput { day: &day, identity: &identity, identities: &identities })
-            .map_err(|_| CaptureError::usage_code("task is not snoozed: no active Snoozed row; use @route:id z:<when> to snooze it", "not_snoozed"))?;
+            .map_err(|_| CaptureError::usage_code("task is not snoozed: no active Snoozed row; use @route:id %z<when> to snooze it", "not_snoozed"))?;
         guard_inputs(planner, &request.bob_dir)?;
         planner.stage(&day_path, plan.day)?;
         result.snooze = Some(SnoozeJson {
@@ -663,7 +663,7 @@ mod tests {
 
     #[test]
     fn snooze_batch_guards_task_daily_membership_and_eligibility_reads() {
-        for capture_text in ["@jobs:work z:1530", "@jobs:work"] {
+        for capture_text in ["@jobs:work %z1530", "@jobs:work"] {
             for drift in ["task", "day", "prerequisite", "membership"] {
                 let dir = tempfile::tempdir().unwrap();
                 let day = dir.path().join("day.md");
@@ -722,7 +722,7 @@ mod tests {
                     .expect("snooze plans with closed prerequisite");
                 assert_eq!(
                     batch.items[0].result.snooze.as_ref().map(|s| s.action),
-                    Some(if capture_text.contains(" z:") {
+                    Some(if capture_text.contains("%z") {
                         "retime"
                     } else {
                         "link_now"

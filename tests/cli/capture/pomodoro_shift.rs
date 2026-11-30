@@ -570,7 +570,7 @@ fn capture_pomodoro_shift_rejects_bad_grammar_and_targets() {
     };
 
     for text in [
-        "++0", "--0", "++00", "++3 more", "++3@work", "--2 s:1", "++3++",
+        "++0", "--0", "++00", "++3 more", "++3@work", "--2 %s1", "++3++",
     ] {
         let (output, before, after) = run(text, day_contents);
         assert_ne!(output.status.code(), Some(0), "{text} should fail");

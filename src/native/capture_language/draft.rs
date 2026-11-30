@@ -2229,8 +2229,12 @@ fn parse_capture_item_members_legacy<'a>(
     forced_section: Option<&str>,
     options: &CaptureParseOptions<'_>,
 ) -> Result<Vec<ParsedCaptureItemOutcome<'a>>, CaptureItemParseError> {
-    let Some(run) =
-        select_target_run_for_item(item, forced_route, forced_section)?
+    let Some(run) = select_target_run_for_item(
+        item,
+        forced_route,
+        forced_section,
+        options.priority_level_count,
+    )?
     else {
         return Ok(vec![parse_capture_item(
             item,

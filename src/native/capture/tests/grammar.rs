@@ -61,43 +61,62 @@ fn parses_retired_priority_tokens() {
 }
 
 #[test]
-fn extracts_priority_markers_from_terminal_region() {
+fn extracts_retired_dollar_priority_from_terminal_region() {
     let mut tokens = vec!["buy", "milk", "$2"];
+    let markers = extract_terminal_markers(&mut tokens).0;
     assert_eq!(
-        extract_terminal_markers(&mut tokens).0.priority_level,
-        Some(2)
+        markers
+            .retired_priority()
+            .map(|retired| retired.token.as_str()),
+        Some("$2")
     );
+    assert!(markers.priority_level.is_none());
     assert_eq!(tokens, vec!["buy", "milk"]);
 
     let mut tokens = vec!["buy", "milk", "$2", "@groceries"];
+    let markers = extract_terminal_markers(&mut tokens).0;
     assert_eq!(
-        extract_terminal_markers(&mut tokens).0.priority_level,
-        Some(2)
+        markers
+            .retired_priority()
+            .map(|retired| retired.token.as_str()),
+        Some("$2")
     );
     assert_eq!(tokens, vec!["buy", "milk", "@groceries"]);
 
     let mut tokens = vec!["buy", "milk", "@groceries", "$3"];
+    let markers = extract_terminal_markers(&mut tokens).0;
     assert_eq!(
-        extract_terminal_markers(&mut tokens).0.priority_level,
-        Some(3)
+        markers
+            .retired_priority()
+            .map(|retired| retired.token.as_str()),
+        Some("$3")
     );
     assert_eq!(tokens, vec!["buy", "milk", "@groceries"]);
 
     let mut tokens = vec!["set", "$2", "priority"];
-    assert_eq!(extract_terminal_markers(&mut tokens).0.priority_level, None);
+    assert!(extract_terminal_markers(&mut tokens)
+        .0
+        .retired_priority()
+        .is_none());
     assert_eq!(tokens, vec!["set", "$2", "priority"]);
 
     let mut tokens = vec!["buy", "$1", "$2"];
+    let markers = extract_terminal_markers(&mut tokens).0;
     assert_eq!(
-        extract_terminal_markers(&mut tokens).0.priority_level,
-        Some(2)
+        markers
+            .retired_priority()
+            .map(|retired| retired.token.as_str()),
+        Some("$2")
     );
     assert_eq!(tokens, vec!["buy", "$1"]);
 
     let mut tokens = vec!["buy", "milk", "$"];
+    let markers = extract_terminal_markers(&mut tokens).0;
     assert_eq!(
-        extract_terminal_markers(&mut tokens).0.priority_level,
-        Some(1)
+        markers
+            .retired_priority()
+            .map(|retired| retired.token.as_str()),
+        Some("$")
     );
     assert_eq!(tokens, vec!["buy", "milk"]);
 }
@@ -108,8 +127,7 @@ fn extracts_retired_priority_tokens_from_the_terminal_region() {
     let markers = extract_terminal_markers(&mut tokens).0;
     assert_eq!(
         markers
-            .retired_priority
-            .as_ref()
+            .retired_priority()
             .map(|retired| retired.token.as_str()),
         Some("p:2")
     );
@@ -120,8 +138,7 @@ fn extracts_retired_priority_tokens_from_the_terminal_region() {
     let markers = extract_terminal_markers(&mut tokens).0;
     assert_eq!(
         markers
-            .retired_priority
-            .as_ref()
+            .retired_priority()
             .map(|retired| retired.token.as_str()),
         Some("p:2")
     );
@@ -130,14 +147,14 @@ fn extracts_retired_priority_tokens_from_the_terminal_region() {
     let mut tokens = vec!["set", "p:2", "priority"];
     assert!(extract_terminal_markers(&mut tokens)
         .0
-        .retired_priority
+        .retired_priority()
         .is_none());
     assert_eq!(tokens, vec!["set", "p:2", "priority"]);
 
     let mut tokens = vec!["buy", "p:x"];
     assert!(extract_terminal_markers(&mut tokens)
         .0
-        .retired_priority
+        .retired_priority()
         .is_none());
     assert_eq!(tokens, vec!["buy", "p:x"]);
 }
@@ -155,7 +172,13 @@ fn extracts_escaped_priority_tokens_from_the_terminal_region() {
 
     let mut tokens = tokenize_with_spans("Pay Bob \\$3 $2 @cash");
     let markers = extract_terminal_markers(&mut tokens).0;
-    assert_eq!(markers.priority_level, Some(2));
+    assert_eq!(
+        markers
+            .retired_priority()
+            .map(|retired| retired.token.as_str()),
+        Some("$2")
+    );
+    assert!(markers.priority_level.is_none());
     assert_eq!(markers.priority_escapes, vec![(8, 9)]);
     assert_eq!(
         tokens.iter().map(|token| token.text).collect::<Vec<_>>(),
@@ -173,29 +196,37 @@ fn extracts_escaped_priority_tokens_from_the_terminal_region() {
 }
 
 #[test]
-fn extracts_trailing_schedule_from_terminal_region() {
+fn extracts_retired_schedule_from_terminal_region() {
+    let retired_token = |tokens: &mut Vec<&str>| {
+        extract_terminal_markers(tokens)
+            .0
+            .retired
+            .first()
+            .map(|retired| retired.token.clone())
+    };
+
     let mut tokens = vec!["buy", "milk", "s:1"];
-    assert_eq!(extract_trailing_schedule(&mut tokens), Some(1));
+    assert_eq!(retired_token(&mut tokens).as_deref(), Some("s:1"));
     assert_eq!(tokens, vec!["buy", "milk"]);
 
     let mut tokens = vec!["buy", "milk", "s:2", "@groceries"];
-    assert_eq!(extract_trailing_schedule(&mut tokens), Some(2));
+    assert_eq!(retired_token(&mut tokens).as_deref(), Some("s:2"));
     assert_eq!(tokens, vec!["buy", "milk", "@groceries"]);
 
     let mut tokens = vec!["buy", "milk", "@groceries", "s:3"];
-    assert_eq!(extract_trailing_schedule(&mut tokens), Some(3));
+    assert_eq!(retired_token(&mut tokens).as_deref(), Some("s:3"));
     assert_eq!(tokens, vec!["buy", "milk", "@groceries"]);
 
     let mut tokens = vec!["take", "s:1", "pill"];
-    assert_eq!(extract_trailing_schedule(&mut tokens), None);
+    assert_eq!(retired_token(&mut tokens), None);
     assert_eq!(tokens, vec!["take", "s:1", "pill"]);
 
     let mut tokens = vec!["buy", "s:1", "s:2"];
-    assert_eq!(extract_trailing_schedule(&mut tokens), Some(2));
+    assert_eq!(retired_token(&mut tokens).as_deref(), Some("s:2"));
     assert_eq!(tokens, vec!["buy", "s:1"]);
 
     let mut tokens = vec!["buy", "s:abc"];
-    assert_eq!(extract_trailing_schedule(&mut tokens), None);
+    assert_eq!(retired_token(&mut tokens), None);
     assert_eq!(tokens, vec!["buy", "s:abc"]);
 }
 
@@ -222,7 +253,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             None,
         ),
         (
-            "body s:1 %c @groceries",
+            "body %s1 %c @groceries",
             "body",
             Some("groceries"),
             Some(1),
@@ -230,7 +261,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             None,
         ),
         (
-            "body %c s:1 @groceries",
+            "body %c %s1 @groceries",
             "body",
             Some("groceries"),
             Some(1),
@@ -238,7 +269,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             None,
         ),
         (
-            "body @groceries s:1 %c",
+            "body @groceries %s1 %c",
             "body",
             Some("groceries"),
             Some(1),
@@ -246,7 +277,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             None,
         ),
         (
-            "body %c @groceries s:1",
+            "body %c @groceries %s1",
             "body",
             Some("groceries"),
             Some(1),
@@ -254,7 +285,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             None,
         ),
         (
-            "body s:1 @groceries %c",
+            "body %s1 @groceries %c",
             "body",
             Some("groceries"),
             Some(1),
@@ -286,7 +317,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             None,
         ),
         (
-            "body %c3 s:2 @groceries",
+            "body %c3 %s2 @groceries",
             "body",
             Some("groceries"),
             Some(2),
@@ -296,7 +327,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             None,
         ),
         (
-            "body @groceries %c3 s:2",
+            "body @groceries %c3 %s2",
             "body",
             Some("groceries"),
             Some(2),
@@ -326,7 +357,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             None,
         ),
         (
-            "body $2 s:1 %c @groceries",
+            "body %p2 %s1 %c @groceries",
             "body",
             Some("groceries"),
             Some(1),
@@ -334,7 +365,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             Some(2),
         ),
         (
-            "body @groceries %c $3 s:4",
+            "body @groceries %c %p3 %s4",
             "body",
             Some("groceries"),
             Some(4),
@@ -483,27 +514,27 @@ fn time_tokens_stay_literal_and_leading_route_wins() {
 #[test]
 fn parses_scheduled_offsets_with_routes() {
     let cases = [
-        ("Buy Milk s:1", "Buy Milk", None, Some(1)),
+        ("Buy Milk %s1", "Buy Milk", None, Some(1)),
         (
-            "Buy Milk s:2 @Groceries",
+            "Buy Milk %s2 @Groceries",
             "Buy Milk",
             Some("groceries"),
             Some(2),
         ),
         (
-            "Buy Milk @Groceries s:2",
+            "Buy Milk @Groceries %s2",
             "Buy Milk",
             Some("groceries"),
             Some(2),
         ),
         (
-            "@Groceries Buy Milk s:3",
+            "@Groceries Buy Milk %s3",
             "Buy Milk",
             Some("groceries"),
             Some(3),
         ),
         ("take s:1 pill", "take s:1 pill", None, None),
-        ("Buy Milk s:1 s:2", "Buy Milk s:1", None, Some(2)),
+        ("Buy Milk %s2", "Buy Milk", None, Some(2)),
         ("Buy Milk s:abc", "Buy Milk s:abc", None, None),
         ("Buy Milk S:1", "Buy Milk S:1", None, None),
     ];
@@ -516,7 +547,7 @@ fn parses_scheduled_offsets_with_routes() {
         assert_eq!(parsed.scheduled_offset, offset, "{raw}");
     }
 
-    let error = parse_capture_text("s:1", None).expect_err("schedule only");
+    let error = parse_capture_text("%s1", None).expect_err("schedule only");
     assert_eq!(error.kind, CaptureErrorKind::Usage);
 }
 
@@ -525,12 +556,12 @@ fn parses_pomodoro_routes_in_terminal_positions_with_schedules() {
     let cases = [
         ("@Dev:Foo-Bar Do thing", "Do thing", None),
         ("Do thing @Dev:Foo-Bar", "Do thing", None),
-        ("Do thing s:2 @Dev:Foo-Bar", "Do thing", Some(2)),
-        ("Do thing @Dev:Foo-Bar s:2", "Do thing", Some(2)),
-        ("@Dev:Foo-Bar Do thing s:2", "Do thing", Some(2)),
+        ("Do thing %s2 @Dev:Foo-Bar", "Do thing", Some(2)),
+        ("Do thing @Dev:Foo-Bar %s2", "Do thing", Some(2)),
+        ("@Dev:Foo-Bar Do thing %s2", "Do thing", Some(2)),
         ("@!Dev:Foo-Bar Do thing", "Do thing", None),
         ("Do thing @!Dev:Foo-Bar", "Do thing", None),
-        ("Do thing @!Dev:Foo-Bar s:2", "Do thing", Some(2)),
+        ("Do thing @!Dev:Foo-Bar %s2", "Do thing", Some(2)),
     ];
 
     for (raw, body, scheduled_offset) in cases {
@@ -559,18 +590,18 @@ fn parses_named_pomodoro_routes_in_terminal_positions() {
         ("@Dev:Foo-Bar#bugs Do thing", "Do thing", None, "bugs"),
         ("Do thing @Dev:Foo-Bar#bugs", "Do thing", None, "bugs"),
         (
-            "Do thing s:2 @Dev:Foo-Bar#bugs",
+            "Do thing %s2 @Dev:Foo-Bar#bugs",
             "Do thing",
             Some(2),
             "bugs",
         ),
         (
-            "Do thing @Dev:Foo-Bar#bugs s:2",
+            "Do thing @Dev:Foo-Bar#bugs %s2",
             "Do thing",
             Some(2),
             "bugs",
         ),
-        ("Do thing $2 @Dev:Foo-Bar#bugs", "Do thing", None, "bugs"),
+        ("Do thing %p2 @Dev:Foo-Bar#bugs", "Do thing", None, "bugs"),
         (
             "Do thing @!Dev:Foo-Bar#after-tui-fix",
             "Do thing",
@@ -629,9 +660,9 @@ fn parses_task_block_id_routes_in_terminal_positions_with_schedules() {
     let cases = [
         ("@Dev^Foo-Bar Do thing", "Do thing", None),
         ("Do thing @Dev^Foo-Bar", "Do thing", None),
-        ("Do thing s:2 @Dev^Foo-Bar", "Do thing", Some(2)),
-        ("Do thing @Dev^Foo-Bar s:2", "Do thing", Some(2)),
-        ("@Dev^Foo-Bar Do thing s:2", "Do thing", Some(2)),
+        ("Do thing %s2 @Dev^Foo-Bar", "Do thing", Some(2)),
+        ("Do thing @Dev^Foo-Bar %s2", "Do thing", Some(2)),
+        ("@Dev^Foo-Bar Do thing %s2", "Do thing", Some(2)),
     ];
 
     for (raw, body, scheduled_offset) in cases {
@@ -656,13 +687,13 @@ fn parses_sub_bullet_routes_with_precedence_and_terminal_markers() {
         ("@Cash+Goog-Exit Called today", "Called today", None, false),
         ("Called today @Cash+Goog-Exit", "Called today", None, false),
         (
-            "Called today s:1 @Cash+Goog-Exit",
+            "Called today %s1 @Cash+Goog-Exit",
             "Called today",
             Some(1),
             false,
         ),
         (
-            "Called today @Cash+Goog-Exit s:1",
+            "Called today @Cash+Goog-Exit %s1",
             "Called today",
             Some(1),
             false,
@@ -817,11 +848,11 @@ fn bare_sub_bullet_markers_toggle_instead_of_erroring() {
         Some("fix")
     );
 
-    let error = parse_capture_text("@cash+id s:2", None)
-        .expect_err("@cash+id s:2 should still need text");
+    let error = parse_capture_text("@cash+id %s2", None)
+        .expect_err("@cash+id %s2 should still need text");
     assert!(
         error.message.contains("task text is required"),
-        "@cash+id s:2: {error:?}"
+        "@cash+id %s2: {error:?}"
     );
 
     let multi = parse_capture_text("@cash+id\n- child text", None)
@@ -898,7 +929,7 @@ fn clipboard_notes_parse_as_sub_bullet_without_text() {
     );
     assert_eq!(drawer.clip, Some(ClipRequest::Current));
 
-    for raw in ["@cash+id %c s:2", "@cash+id %c $2"] {
+    for raw in ["@cash+id %c %s2", "@cash+id %c %p2"] {
         let error = parse_capture_text(raw, None)
             .expect_err(&format!("{raw} should refuse single-note markers"));
         assert_eq!(error.kind, CaptureErrorKind::Usage, "{raw}");
@@ -918,11 +949,11 @@ fn clipboard_notes_parse_as_sub_bullet_without_text() {
             ..
         }
     ));
-    let error = parse_capture_text("@cash+id s:2", None)
-        .expect_err("@cash+id s:2 should still need text");
+    let error = parse_capture_text("@cash+id %s2", None)
+        .expect_err("@cash+id %s2 should still need text");
     assert!(
         error.message.contains("task text is required"),
-        "@cash+id s:2: {error:?}"
+        "@cash+id %s2: {error:?}"
     );
     let error = parse_capture_text("@cash+id! %c", None)
         .expect_err("@cash+id! %c should refuse explicit toggle");
@@ -1066,7 +1097,7 @@ fn forced_route_bypasses_auto_route_parsing() {
     assert_eq!(parsed.scheduled_offset, None);
 
     let parsed =
-        parse_capture_text("Buy milk s:2 @Groceries", Some("Work-Queue"))
+        parse_capture_text("Buy milk %s2 @Groceries", Some("Work-Queue"))
             .expect("parse forced route with schedule");
     assert_eq!(parsed.body, "Buy milk @Groceries");
     assert_eq!(parsed.route.as_deref(), Some("work-queue"));

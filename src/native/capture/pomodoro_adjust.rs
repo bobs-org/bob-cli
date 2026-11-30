@@ -53,12 +53,12 @@ pub(super) fn reject_task_toggle_conflicts(
     }
     if parsed.scheduled_offset.is_some() {
         return Err(CaptureError::usage(
-            "task toggle capture cannot be combined with s:<N>",
+            "task toggle capture cannot be combined with %s",
         ));
     }
     if parsed.priority_level.is_some() {
         return Err(CaptureError::usage(
-            "task toggle capture cannot be combined with $<N>",
+            "task toggle capture cannot be combined with %p",
         ));
     }
     if !parsed.sub_bullets.is_empty() {
@@ -105,12 +105,12 @@ pub(super) fn reject_pomodoro_adjust_conflicts(
     }
     if parsed.scheduled_offset.is_some() {
         return Err(CaptureError::usage(
-            "Pomodoro adjustment `+N`/`-N` cannot be combined with s:<N>; capture the adjustment alone",
+            "Pomodoro adjustment `+N`/`-N` cannot be combined with %s; capture the adjustment alone",
         ));
     }
     if parsed.priority_level.is_some() {
         return Err(CaptureError::usage(
-            "Pomodoro adjustment `+N`/`-N` cannot be combined with $<N>; capture the adjustment alone",
+            "Pomodoro adjustment `+N`/`-N` cannot be combined with %p; capture the adjustment alone",
         ));
     }
     if !parsed.sub_bullets.is_empty() {
@@ -258,12 +258,12 @@ pub(super) fn reject_pomodoro_shift_conflicts(
     }
     if parsed.scheduled_offset.is_some() {
         return Err(CaptureError::usage(
-            "Pomodoro shift `++N`/`--N` cannot be combined with s:<N>; capture the shift alone",
+            "Pomodoro shift `++N`/`--N` cannot be combined with %s; capture the shift alone",
         ));
     }
     if parsed.priority_level.is_some() {
         return Err(CaptureError::usage(
-            "Pomodoro shift `++N`/`--N` cannot be combined with $<N>; capture the shift alone",
+            "Pomodoro shift `++N`/`--N` cannot be combined with %p; capture the shift alone",
         ));
     }
     if !parsed.sub_bullets.is_empty() {

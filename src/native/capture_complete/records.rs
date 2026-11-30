@@ -125,6 +125,7 @@ impl<'a> Session<'a> {
                 notebook_policy: Some(&notebook_policy),
                 known_drawer_keys: None,
                 global_route: None,
+                priority_level_count: None,
             },
         );
         Self {

@@ -373,8 +373,8 @@ fn glued_arrows_need_spaces() {
 fn extra_text_after_destination_is_refused() {
     for text in [
         "@a+x > @c extra",
-        "@a+x > @c s:2",
-        "@a+x > @c $1",
+        "@a+x > @c %s2",
+        "@a+x > @c %p1",
         "@a+x > @c %c",
         "@a+x > @c &note:id",
         "@a+x > @c *",
@@ -425,7 +425,7 @@ fn source_markers_teach_plus_ids() {
 #[test]
 fn bad_destinations_name_the_four_shapes() {
     for text in [
-        "@a+x > s:2",
+        "@a+x > %s2",
         "@a+x > prose",
         "@a+x > @c+tid!",
         "@a+x > @@c",

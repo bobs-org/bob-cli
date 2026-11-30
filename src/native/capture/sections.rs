@@ -62,13 +62,6 @@ pub(super) fn parse_capture_draft_with_options(
     })
 }
 
-#[cfg(test)]
-pub(super) fn extract_trailing_schedule(tokens: &mut Vec<&str>) -> Option<u64> {
-    capture_language::extract_terminal_markers(tokens)
-        .0
-        .scheduled_offset
-}
-
 pub(crate) fn insert_task_line(
     contents: &str,
     task_line: &str,

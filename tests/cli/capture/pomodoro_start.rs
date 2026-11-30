@@ -437,8 +437,8 @@ fn capture_pomodoro_start_rejects_invalid_and_conflicting_syntax() {
     write_file(&day_file, "## Pomodoros\n- [ ] ()\n");
     write_file(&vault.join("sase.md"), "# S\n## Tasks\n");
     for (marker, extra, expected) in [
-        ("@sase:b1=3", "s:1", "cannot be combined with `s:<N>`"),
-        ("@sase:b1=3", "$2", "cannot be combined with `$<N>`"),
+        ("@sase:b1=3", "%s1", "cannot be combined with `%s`"),
+        ("@sase:b1=3", "%p2", "cannot be combined with `%p`"),
     ] {
         let output = bob_command()
             .arg("capture")

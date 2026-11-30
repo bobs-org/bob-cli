@@ -67,8 +67,8 @@ fn snooze_vault(
 
 #[test]
 fn capture_parse_reports_snooze_spans_for_existing_and_new_tasks() {
-    let existing = parse_json("@job:email-dan-eod z:1530");
-    assert_eq!(existing["grammar"], 34);
+    let existing = parse_json("@job:email-dan-eod %z1530");
+    assert_eq!(existing["grammar"], 35);
     assert_eq!(existing["mode"], "pomodoro_link");
     assert_eq!(existing["body"], "");
     assert_eq!(existing["route"], "job");
@@ -83,7 +83,7 @@ fn capture_parse_reports_snooze_spans_for_existing_and_new_tasks() {
         ])
     );
 
-    let caret = parse_json("^job:email-dan-eod z:1530");
+    let caret = parse_json("^job:email-dan-eod %z1530");
     assert_eq!(caret["mode"], "pomodoro_link");
     assert_eq!(
         caret["spans"],
@@ -94,13 +94,13 @@ fn capture_parse_reports_snooze_spans_for_existing_and_new_tasks() {
         ])
     );
 
-    let new_task = parse_json("Fix sink @home z:19");
+    let new_task = parse_json("Fix sink @home %z19");
     assert_eq!(new_task["mode"], "task");
     assert_eq!(new_task["body"], "Fix sink");
     assert_eq!(new_task["route"], "home");
     assert_eq!(new_task["diagnostics"], serde_json::json!([]));
 
-    let reversed = parse_json("Fix sink z:19 @home");
+    let reversed = parse_json("Fix sink %z19 @home");
     assert_eq!(reversed["mode"], "task");
     assert_eq!(reversed["body"], "Fix sink");
     assert_eq!(reversed["route"], "home");
@@ -112,7 +112,7 @@ fn capture_parse_reports_snooze_spans_for_existing_and_new_tasks() {
         ])
     );
 
-    let authored = parse_json("Fix sink @home:fix-sink z:19");
+    let authored = parse_json("Fix sink @home:fix-sink %z19");
     assert_eq!(authored["mode"], "pomodoro_task");
     assert_eq!(authored["body"], "Fix sink");
     assert_eq!(authored["block_id"], "fix-sink");
@@ -122,7 +122,7 @@ fn capture_parse_reports_snooze_spans_for_existing_and_new_tasks() {
 #[test]
 fn capture_parse_reports_drop_span_and_keeps_the_toggle_distinct() {
     let drop = parse_json("@job:email-dan-eod!");
-    assert_eq!(drop["grammar"], 34);
+    assert_eq!(drop["grammar"], 35);
     assert_eq!(drop["mode"], "pomodoro_link");
     assert_eq!(drop["body"], "");
     assert_eq!(drop["diagnostics"], serde_json::json!([]));
@@ -152,7 +152,7 @@ fn capture_parse_reports_drop_span_and_keeps_the_toggle_distinct() {
 fn capture_parse_reports_numeric_route_drop_like_strict_execution() {
     for raw in ["@20261125:here!", "@2026:here!"] {
         let drop = parse_json(raw);
-        assert_eq!(drop["grammar"], 34, "{raw}");
+        assert_eq!(drop["grammar"], 35, "{raw}");
         assert_eq!(drop["mode"], "pomodoro_link", "{raw}");
         assert_eq!(drop["body"], "", "{raw}");
         assert_eq!(
@@ -188,10 +188,10 @@ fn capture_dry_run_executes_recognized_snooze_intents_without_writing() {
     write_file(&day_file, "## Pomodoros\n\n- [ ] Current (0900-0930)\n\n## Snoozed\n\n- **1500** [[job#^email-dan-eod]]\n");
     let before = fs::read_to_string(&day_file).expect("read day");
     for draft in [
-        "@job:email-dan-eod z:1530",
-        "^job:email-dan-eod z:1530",
-        "Fix sink @home z:19",
-        "Fix sink @home:fix-sink z:19",
+        "@job:email-dan-eod %z1530",
+        "^job:email-dan-eod %z1530",
+        "Fix sink @home %z19",
+        "Fix sink @home:fix-sink %z19",
         "@job:email-dan-eod!",
     ] {
         let output = dry_run(&vault, &day_file, draft);
@@ -209,14 +209,14 @@ fn capture_dry_run_and_parse_agree_on_snooze_refusals() {
     let before = fs::read_to_string(&day_file).expect("read day");
     let drafts = [
         "@job:email-dan-eod z:",
-        "@job:email-dan-eod s:2 z:1530",
-        "Fix sink @home s:2 z:19",
-        "@job:email-dan-eod $2 z:1530",
-        "@job:email-dan-eod#night z:1530",
-        "@job:email-dan-eod=3 z:1530",
-        "^job:email-dan-eod=3 z:1530",
-        "@job:email-dan-eod=x z:1530",
-        "@job:email-dan-eod z:1530\n- kid notes",
+        "@job:email-dan-eod %s2 %z1530",
+        "Fix sink @home %s2 %z19",
+        "@job:email-dan-eod %p2 %z1530",
+        "@job:email-dan-eod#night %z1530",
+        "@job:email-dan-eod=3 %z1530",
+        "^job:email-dan-eod=3 %z1530",
+        "@job:email-dan-eod=x %z1530",
+        "@job:email-dan-eod %z1530\n- kid notes",
     ];
     for draft in drafts {
         let parsed = parse_json(draft);
@@ -243,23 +243,14 @@ fn capture_dry_run_and_parse_agree_on_snooze_refusals() {
 
 #[test]
 fn capture_parse_reports_incomplete_and_duplicate_snooze() {
-    let bare = parse_json("@job:email-dan-eod z:");
+    let bare = parse_json("@job:email-dan-eod %z");
     assert_eq!(bare["mode"], "pomodoro_link");
     assert_eq!(bare["diagnostics"].as_array().expect("array").len(), 1);
     assert_eq!(bare["diagnostics"][0]["code"], "incomplete_snooze");
-    assert_eq!(
-        bare["spans"][2],
-        serde_json::json!({ "start": 19, "end": 21, "kind": "snooze" })
-    );
 
-    // A duplicate stops terminal parsing: the last token wins and the
-    // earlier one stays literal body text.
-    let duplicate = parse_json("Fix @home z:19 z:20");
-    assert_eq!(duplicate["body"], "Fix @home z:19");
-    assert!(duplicate["route"].is_null());
-    assert_eq!(duplicate["diagnostics"], serde_json::json!([]));
+    let duplicate = parse_json("Fix @home %z19 %z20");
     assert_eq!(
-        duplicate["spans"],
-        serde_json::json!([{ "start": 15, "end": 19, "kind": "snooze" }])
+        duplicate["diagnostics"][0]["code"],
+        "duplicate_capture_marker"
     );
 }

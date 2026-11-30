@@ -702,7 +702,7 @@ fn schedule_and_priority_rolls_are_shared_within_each_target_run() {
         .arg("-f")
         .arg("json")
         .arg("--")
-        .arg("@cash+a @cash+b Explicit s:3\n\n@cash+a @cash+b Rolled $1")
+        .arg("@cash+a @cash+b Explicit %s3\n\n@cash+a @cash+b Rolled %p1")
         .env("BOB_DAY_FILE", &day)
         .env("BOB_NOW", NOW)
         .env("BOB_CONFIG_FILE", &config)

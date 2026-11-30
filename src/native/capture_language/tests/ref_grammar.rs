@@ -30,6 +30,7 @@ fn routing_options(
         global_route: None,
         forced_task: None,
         forced_drawer: None,
+        priority_level_count: None,
     }
 }
 
@@ -57,6 +58,7 @@ fn editor_routing(raw: &str, policy: Option<&UrlRoutingPolicy>) -> EditorParse {
             notebook_policy: None,
             known_drawer_keys: None,
             global_route: None,
+            priority_level_count: None,
         },
     )
 }
@@ -140,8 +142,8 @@ fn claim_off_cases_stay_tasks() {
     // `URL @route` now claims a reference (explicit parent); it no longer
     // stays a task.
     for raw in [
-        "https://example.com/post s:3",
-        "https://example.com/post $1",
+        "https://example.com/post %s3",
+        "https://example.com/post %p1",
         "https://example.com/post %c",
         "https://example.com/post is worth reading",
         "https://example.com/post https://example.org/other",

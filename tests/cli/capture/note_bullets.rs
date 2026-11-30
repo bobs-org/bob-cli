@@ -355,8 +355,8 @@ fn amp_owner_keeps_target_as_owner() {
 #[test]
 fn single_note_markers_are_refused() {
     for (marker, code) in [
-        ("s:3", "multi_note_marker"),
-        ("$2", "multi_note_marker"),
+        ("%s3", "multi_note_marker"),
+        ("%p2", "multi_note_marker"),
         ("%c", "multi_note_marker"),
     ] {
         let temp =

@@ -597,7 +597,7 @@ fn capture_parse_pomodoro_close_selection_protocol() {
         named["diagnostics"][0]["code"], "invalid_pomodoro_close",
         "{named}"
     );
-    let scheduled = parse("Text @r:id=x1 s:2");
+    let scheduled = parse("Text @r:id=x1 %s2");
     assert_eq!(
         scheduled["diagnostics"][0]["code"], "invalid_pomodoro_close",
         "{scheduled}"

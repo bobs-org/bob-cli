@@ -429,11 +429,11 @@ pub(super) fn append_plan_budget(
 }
 
 /// `today's plan now has 11/10 links; queue it with ^ or defer with
-/// $<N>`.
+/// %p<N>`.
 fn link_warning(count: usize, cap: u32) -> String {
     format!(
         "today's plan now has {count}/{cap} links; queue it with ^ or defer \
-        with $<N>"
+        with %p<N>"
     )
 }
 

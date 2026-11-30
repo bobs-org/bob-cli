@@ -40,6 +40,9 @@ pub(crate) struct CaptureParseOptions<'a> {
     pub(crate) forced_task: Option<&'a str>,
     /// Forced `--drawer`. Notebook notes refuse it.
     pub(crate) forced_drawer: Option<&'a str>,
+    /// Configured priority-level count for selective `$` retirement.
+    /// `None` refuses every digits-only `$` token conservatively.
+    pub(crate) priority_level_count: Option<u32>,
 }
 
 impl<'a> CaptureParseOptions<'a> {
@@ -57,6 +60,7 @@ impl<'a> CaptureParseOptions<'a> {
             global_route: None,
             forced_task: None,
             forced_drawer: None,
+            priority_level_count: None,
         }
     }
 
@@ -101,6 +105,9 @@ pub(crate) struct EditorParseOptions<'a> {
     /// Resolved draft-wide `@@route`, when the declaration is a complete
     /// route. Notebook claiming reads this before task/ref parse.
     pub(crate) global_route: Option<&'a str>,
+    /// Configured priority-level count for selective `$` retirement.
+    /// `None` refuses every digits-only `$` token conservatively.
+    pub(crate) priority_level_count: Option<u32>,
 }
 
 impl<'a> EditorParseOptions<'a> {
@@ -113,6 +120,7 @@ impl<'a> EditorParseOptions<'a> {
             notebook_policy: None,
             known_drawer_keys: None,
             global_route: None,
+            priority_level_count: None,
         }
     }
 }
@@ -1046,21 +1054,40 @@ pub(crate) struct TerminalMarkers {
     pub(crate) clip: Option<ClipRequest>,
     pub(crate) scheduled_offset: Option<u64>,
     pub(crate) priority_level: Option<u64>,
-    /// Optional raw `z:<when>` snooze specification plus its source range.
+    /// Optional raw snooze specification plus its source range.
     /// Lexical only: clock-dependent validation belongs to the shared
     /// time-resolution boundary the mutation phase calls.
     pub(crate) snooze: Option<super::snooze::SnoozeIntent>,
-    /// Retired `p:<digits>` token extracted from the terminal region.
-    pub(crate) retired_priority: Option<RetiredPriority>,
+    /// Retired trailing `s:<N>`, `$<N>`/`p:<N>`, or `z:<when>` tokens.
+    pub(crate) retired: Vec<RetiredMarker>,
     /// Consumed `\` bytes of `\$`/`\$<N>` escapes in the terminal region.
     pub(crate) priority_escapes: Vec<(usize, usize)>,
 }
 
-/// A typed retired `p:<N>` marker: the original token and its source span.
+impl TerminalMarkers {
+    #[cfg(test)]
+    pub(crate) fn retired_priority(&self) -> Option<&RetiredMarker> {
+        self.retired
+            .iter()
+            .find(|retired| retired.family == RetiredFamily::Priority)
+    }
+}
+
+/// A typed retired trailing marker: the original token, its source span,
+/// and the `%` replacement the diagnostic rewrite inserts.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RetiredPriority {
+pub(crate) struct RetiredMarker {
     pub(crate) token: String,
     pub(crate) span: Option<(usize, usize)>,
+    pub(crate) family: RetiredFamily,
+    pub(crate) replacement: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RetiredFamily {
+    Schedule,
+    Priority,
+    Snooze,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
