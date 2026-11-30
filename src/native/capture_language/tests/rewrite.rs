@@ -1905,6 +1905,78 @@ fn rewrite_draft_expands_move_bullet_sigil_aliases() {
 }
 
 #[test]
+fn rewrite_draft_expands_dot_at_a_work_log_bullet_start() {
+    for raw in [
+        "x\n- .",
+        "x2\n- .",
+        "x!1,2\n- 1 wired\n- .",
+        "x\n- a\n- .",
+        "x=read2=!\n- .",
+        "x=meal=* @love:lunch\n- .",
+        "x =\n- .",
+        "x\n* .",
+        "x\n+ .",
+    ] {
+        let cursor = raw.len();
+        let rewrite = rewrite_draft(raw, Some(cursor));
+        assert_eq!(
+            assert_alias_applied(raw, &rewrite),
+            AliasId::WorkLogStar,
+            "{raw:?}"
+        );
+        let expected = format!("{}*{}", &raw[..cursor - 1], &raw[cursor..]);
+        assert_eq!(rewrite.text, expected, "{raw:?}");
+        assert_eq!(rewrite.cursor, Some(cursor), "{raw:?}");
+        assert_eq!(rewrite.edits.len(), 1, "{raw:?}");
+        assert_eq!(rewrite.edits[0].start, cursor - 1, "{raw:?}");
+        assert_eq!(rewrite.edits[0].end, cursor, "{raw:?}");
+        assert_eq!(rewrite.edits[0].replacement, "*", "{raw:?}");
+        assert_eq!(
+            rewrite.summary.as_deref(),
+            Some("Typed * for ."),
+            "{raw:?}"
+        );
+
+        let again = rewrite_draft(&rewrite.text, rewrite.cursor);
+        assert_eq!(again.rule, None, "idempotent {raw:?}");
+        assert_eq!(again.text, expected, "idempotent {raw:?}");
+    }
+
+    let raw = "x\n- .\n- b";
+    let cursor = raw.find('.').expect("dot") + 1;
+    let rewrite = rewrite_draft(raw, Some(cursor));
+    assert_eq!(assert_alias_applied(raw, &rewrite), AliasId::WorkLogStar);
+    assert_eq!(rewrite.text, "x\n- *\n- b");
+    assert_eq!(rewrite.cursor, Some(cursor));
+    assert_eq!(rewrite.edits[0].start, cursor - 1);
+    assert_eq!(rewrite.edits[0].end, cursor);
+}
+
+#[test]
+fn rewrite_draft_leaves_ineligible_work_log_dots_literal() {
+    for (raw, cursor) in [
+        ("x\n- 1 a\n  - .", "x\n- 1 a\n  - .".len()),
+        ("x\n- .gitignore", "x\n- .gitignore".find('.').unwrap() + 1),
+        ("x\n- [ ] .", "x\n- [ ] .".len()),
+        ("@love:lunch=x\n- .", "@love:lunch=x\n- .".len()),
+        ("Buy milk\n- .", "Buy milk\n- .".len()),
+        ("=\n- .", "=\n- .".len()),
+        ("x\n\n- .", "x\n\n- .".len()),
+        ("- .", "- .".len()),
+        ("x\n- a .", "x\n- a .".len()),
+        ("x2\n- a\n- . b", "x2\n- a\n- . b".find('.').unwrap() + 1),
+    ] {
+        let rewrite = rewrite_draft(raw, Some(cursor));
+        assert_ne!(
+            rewrite.alias.as_ref().map(|alias| alias.id),
+            Some(AliasId::WorkLogStar),
+            "{raw:?}@{cursor}"
+        );
+        assert_eq!(rewrite.text, raw, "{raw:?}@{cursor}");
+    }
+}
+
+#[test]
 fn rewrite_draft_expands_move_choice_dot_alias() {
     for (raw, expected) in [
         ("@cash^goog-exit@\n- ^.", "@cash^goog-exit@\n- ^^"),

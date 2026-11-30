@@ -73,6 +73,8 @@ alias_ids! {
     NextParent => "next_parent",
     /// `-` or `.` -> `~` inside an `x=` past token.
     PastSegment => "past_segment",
+    /// `.` -> `*` at a first-level Work Log bullet start.
+    WorkLogStar => "work_log_star",
     /// `x` -> `!` ending a close selection.
     CloseComplete => "close_complete",
     /// `s` -> `*` ending a close selection.
@@ -106,6 +108,8 @@ impl AliasId {
             Self::NextParent => false,
             // Deferred: past segments need their own lesson (R7).
             Self::PastSegment => false,
+            // Deferred: a star bullet opens no list or picker to host the lesson (R7).
+            Self::WorkLogStar => false,
             // Deferred to the Close card (R7).
             Self::CloseComplete => false,
             // Deferred to the Close card (R7).

@@ -164,10 +164,11 @@ where the Task Link picker opens. A '- .' or '- ;' first-level bullet in a \
 sealed project-note item becomes '- ^' or '- :' where the Move picker would \
 open, and '- ^.' becomes '- ^^'. Typing '.' after a space or tab that \
 follows body text, or at an item start, becomes '@' wherever a bare '@' \
-would open route completion and the item is not already routed. It stays \
-literal at a later line of the same item, at a bullet-body or checkbox \
-start, glued to a word, inside an unclosed backtick span or a wikilink, \
-and in positions with no route field. For example, 'Buy milk .' becomes \
+would open route completion and the item is not already routed. Other later \
+lines of the same item stay literal. Bullet-body starts stay literal except \
+for the first-level Work Log star alias below; checkbox starts, glued words, \
+unclosed backtick spans, wikilinks, and positions with no route field stay \
+literal. For example, 'Buy milk .' becomes \
 'Buy milk @' and '.' becomes '@', while '@errands.' still becomes \
 '@errands^' as the first '.' rule. Once the item already owns a route \
 marker, a spaced '.' tries '&' first and falls back to '@' only where '&' \
@@ -223,7 +224,11 @@ where the result opens an empty Links To target. Inside x= tokens both - and \
 '@r:id=xx' becomes '@r:id=x!'. Competing wildcards ('x!s' to 'x!*') stay a \
 viable prefix. The letters stay literal in past names ('x=1s'), after a \
 dangling ',' or '@', on child bullets, and in prose. 'bob capture' and \
-'bob capture-parse' keep the literal text. Without --cursor this rule is \
+'bob capture-parse' keep the literal text. Typing '.' as the first token of a \
+first-level Work Log bullet under a close that takes Work Log bullets ('x' or \
+'x=') becomes '*' wherever bob's parser reads a bare '*' there as a star head: \
+'x\n- .' becomes 'x\n- *'. It stays literal on nested details, glued text, \
+checkbox bullets, and link-form closes. Without --cursor this rule is \
 skipped rather than searching the draft.\n\n\
 Global destination collapse (requires --cursor): typing '#', '/', \
 '^', '.', '+', or ',' glued to a complete '@@route' collapses it to \

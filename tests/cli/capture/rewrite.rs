@@ -1521,6 +1521,50 @@ fn capture_rewrite_json(
 }
 
 #[test]
+fn capture_rewrite_json_expands_a_dot_work_log_star_alias() {
+    let draft = "x\n- .";
+    let json = capture_rewrite_json(draft, Some(draft.len()));
+    assert_eq!(json["input"], draft, "{json}");
+    assert_eq!(json["text"], "x\n- *", "{json}");
+    assert_eq!(json["changed"], true, "{json}");
+    assert_eq!(json["cursor"], draft.len(), "{json}");
+    assert_eq!(json["rule"], "expand_sigil_alias", "{json}");
+    assert_eq!(json["summary"], "Typed * for .", "{json}");
+    assert_eq!(
+        json["alias"],
+        serde_json::json!({ "id": "work_log_star", "key": ".", "sigil": "*" }),
+        "{json}"
+    );
+    assert_eq!(
+        json["edits"],
+        serde_json::json!([
+            { "range": { "start": 4, "end": 5 }, "replacement": "*" },
+        ]),
+        "{json}"
+    );
+
+    let unchanged = capture_rewrite_json("x\n- *", Some(draft.len()));
+    assert_eq!(unchanged["changed"], false, "{unchanged}");
+    assert_eq!(unchanged["text"], "x\n- *", "{unchanged}");
+    assert!(unchanged["sigil_alias_tip"].is_null(), "{unchanged}");
+
+    let parsed = bob_command()
+        .arg("capture-parse")
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg(draft)
+        .output()
+        .expect("run capture-parse for a literal Work Log dot");
+    assert_success(&parsed);
+    let parsed: serde_json::Value =
+        serde_json::from_str(stdout(&parsed).trim())
+            .expect("capture-parse JSON");
+    assert_eq!(parsed["input"], draft, "{parsed}");
+    assert_eq!(parsed["pomodoro_close"]["log"][0]["text"], ".", "{parsed}");
+}
+
+#[test]
 fn capture_rewrite_json_expands_an_admitted_requirement_marker() {
     let draft = "Ship exporter\n- [ ";
     let json = capture_rewrite_json(draft, Some(draft.len()));

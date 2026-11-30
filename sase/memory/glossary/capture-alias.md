@@ -6,7 +6,8 @@ aliases:
 
 A keystroke substitution in Bob Mac Capture's editor: an easy-to-reach key that the app
 swaps for the [[capture]] sigil it stands for, only where that sigil would act at the
-caret by opening its picker or filling a close slot. bob decides every one
+caret by opening its picker, filling a close slot, or starting a Work Log star bullet.
+bob decides every one
 ([[decisions:mac-capture-is-a-thin-client]]). The app sends the post-key draft and caret
 to `bob capture-rewrite --cursor`, which answers with rule `expand_sigil_alias` (summary
 `Typed ^ for .`), and the app applies that one edit natively, so Undo restores the typed
@@ -39,6 +40,9 @@ key. The aliases:
   `~=` / `~~=` flip to `~~` / `~` ([[decisions:relation-equals-alias-and-flips]]).
 - `x` / `s` → `!` / `*` (complete / park) when the lowercase letter ends a close
   selection: `xx` → `x!`, `+2 xs` → `+2 x*`, `2xx` → `2x!`, `@r:id=xx` → `@r:id=x!`.
+- `.` → `*` as the first token of a first-level Work Log bullet under `x` / `x=`
+  (`x` then `- .` → `- *`), where bob reads a bare `*` as a star bullet; nested
+  details, glued text, and link-form closes stay literal.
 
 Open pickers honour bob's `action_continuation_aliases`: `,` acts as `+` in the lone-`+`
 Parent Task picker, and `.` acts as `^` in the `- ^` Move picker. In the relation picker

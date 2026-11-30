@@ -32,6 +32,7 @@ const FORWARD_FIXTURES: &[(&str, AliasId)] = &[
     ("Create task < @cash+line,", AliasId::NextParent),
     ("x=2-", AliasId::PastSegment),
     ("x=build1.", AliasId::PastSegment),
+    ("x\n- .", AliasId::WorkLogStar),
     ("xx", AliasId::CloseComplete),
     ("xs", AliasId::ClosePark),
 ];
@@ -253,6 +254,11 @@ fn sigil_alias_tip_proves_each_positive_row() {
         assert_eq!(tip.position, position, "{raw:?}");
         assert_eq!(tip.range, (raw.len() - 1, raw.len()), "{raw:?}");
     }
+}
+
+#[test]
+fn work_log_star_does_not_offer_a_typing_tip() {
+    assert!(tip_at_end("x\n- *").is_none());
 }
 
 #[test]

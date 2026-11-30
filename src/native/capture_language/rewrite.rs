@@ -718,7 +718,10 @@ fn collapse_global_destination(
 /// or the Depends On picker. A spaced `;` that did not become `:` aliases
 /// `*` wherever a bare `*` would open the Blocks picker. The `&` and `*`
 /// fallbacks share the spaced `.` -> `@` position guard, so a `.` or `;`
-/// at a later line of the same item or at a bullet-body start stays literal.
+/// at a later line of the same item or at an ordinary bullet-body start
+/// stays literal. The `.` lane has one close-specific exception: a bare
+/// first-level Work Log bullet head may become `*` when the shared parser
+/// proves that star head.
 /// A comma glued to a complete `@route:id` / `@route^id` is claimed earlier
 /// by `switch_block_id_separator`, before this alias lane runs. A glued `.`
 /// inside an `x=` past token is claimed earlier by the past-segment alias,
@@ -763,6 +766,11 @@ fn expand_sigil_alias(
         }
         if let Some(rewrite) =
             expand_past_segment_alias(raw_text, start, cursor, ".")
+        {
+            return Some(rewrite);
+        }
+        if let Some(rewrite) =
+            expand_dot_work_log_star_alias(raw_text, start, cursor)
         {
             return Some(rewrite);
         }
@@ -1293,6 +1301,76 @@ fn expand_past_segment_alias(
         start,
         cursor,
         AliasStamp::new(AliasId::PastSegment, key, '~'),
+    ))
+}
+
+/// Typing `.` as the first body token of a first-level Work Log bullet
+/// aliases it to `*` only when the shared editor parser recognizes the
+/// candidate as a close-log head or entry. This stays editor-only: ordinary
+/// capture parsing continues to see the literal dot.
+fn expand_dot_work_log_star_alias(
+    raw_text: &str,
+    start: usize,
+    cursor: usize,
+) -> Option<DraftRewrite> {
+    if raw_text.get(start..cursor)? != "."
+        || !matches!(
+            raw_text.as_bytes().get(cursor),
+            None | Some(b'\n' | b' ' | b'\t')
+        )
+    {
+        return None;
+    }
+
+    let line_start = raw_text[..start].rfind('\n').map_or(0, |index| index + 1);
+    let prefix = raw_text.get(line_start..start)?;
+    let bullet_prefix = prefix.trim_start_matches([' ', '\t']);
+    let bytes = bullet_prefix.as_bytes();
+    if bytes.len() < 2
+        || !matches!(bytes[0], b'-' | b'*' | b'+')
+        || !matches!(bytes[1], b' ' | b'\t')
+        || !bytes[1..].iter().all(|byte| matches!(*byte, b' ' | b'\t'))
+    {
+        return None;
+    }
+
+    let draft = split_capture_draft(raw_text);
+    let line_index = draft.items.iter().find_map(|item| {
+        item.lines
+            .iter()
+            .enumerate()
+            .find(|(_, line)| line.raw.start <= start && start < line.raw.end)
+            .map(|(line_index, _)| line_index)
+    })?;
+    if line_index == 0 {
+        return None;
+    }
+
+    let mut candidate = raw_text.to_string();
+    candidate.replace_range(start..cursor, "*");
+    let parsed = super::editor_parse::parse_for_editor_with(
+        &candidate,
+        &EditorParseOptions::routing_off(),
+    );
+    if !parsed.spans.iter().any(|span| {
+        span.start == start
+            && span.end == cursor
+            && matches!(
+                span.kind,
+                SpanKind::InteractivePlaceholder
+                    | SpanKind::PomodoroCloseLogIndex
+            )
+    }) {
+        return None;
+    }
+
+    Some(finish_sigil_alias(
+        raw_text,
+        &candidate,
+        start,
+        cursor,
+        AliasStamp::new(AliasId::WorkLogStar, ".", '*')
+            .at("at a Work Log bullet start"),
     ))
 }
 

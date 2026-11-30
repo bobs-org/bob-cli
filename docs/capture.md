@@ -6001,7 +6001,9 @@ fixed` names task 2), so to log text that starts with a number, number every
 bullet (`- 3 2 bugs fixed`).
 
 A star bullet `- * <text>` logs the same entry (and its nested details) to
-every task in `W` that no other entry in this close logs to. Several star
+every task in `W` that no other entry in this close logs to. In Mac Capture,
+typing `.` as the first token of a first-level Work Log bullet types the `*`
+(see the Sigil alias contract below). Several star
 bullets each log to that same remaining set, in typed order. Unnumbered
 bullets are assigned with the existing positional rule, counting only
 unnumbered (non-star) bullets, so `W=[1,2,3]` with `- a` plus `- * b` (or
@@ -10141,10 +10143,11 @@ the candidate opens the Task Link picker. A `- .` or `- ;` first-level bullet
 in a sealed project-note item becomes `- ^` or `- :` where the Move picker
 would open, and `- ^.` becomes `- ^^`. Typing `.` after a space or tab that
 follows body text, or at an item start, becomes `@` wherever a bare `@`
-would open route completion and the item is not already routed. It stays
-literal at a later line of the same item, at a bullet-body or checkbox
-start, glued to a word, inside an unclosed backtick span or a wikilink, and
-in positions with no route field. For example, `Buy milk .` becomes
+would open route completion and the item is not already routed. Other later
+lines of the same item stay literal. Bullet-body starts stay literal except
+for the first-level Work Log star alias below; checkbox starts, glued words,
+unclosed backtick spans, wikilinks, and positions with no route field stay
+literal. For example, `Buy milk .` becomes
 `Buy milk @` and `.` becomes `@`, while `@errands.` still becomes
 `@errands^` as the first `.` rule. Once the item already owns a route marker,
 a spaced `.` tries `&` first and falls back to `@` only where `&` cannot
@@ -10219,6 +10222,14 @@ only with `--cursor`. The alias stays off after inline Work Log text
 (`x log xs`), on child bullets (`x` then `- xs`), in past `E` names
 (`x=1s`), after a dangling `,` or `@`, and in prose. This is an editor
 assist only: `bob capture` and `bob capture-parse` keep the letters.
+
+Typing `.` as the first token of a first-level Work Log bullet under a close
+that takes Work Log bullets (`x` or `x=`) becomes `*` wherever bob's parser
+reads a bare `*` there as a star head: `x\n- .` becomes `x\n- *`, and
+`x=read2=!\n- .` becomes `x=read2=!\n- *`. Nested details, glued text,
+checkbox bullets, and link-form closes stay literal. Use Undo or Mac Capture's
+fast `..` escape to enter a literal leading dot. This is an editor assist
+only: `bob capture` and `bob capture-parse` keep the literal text.
 
 Typing `=` after a space or tab aliases `~` only where a bare `~` would open
 the Links To relation picker. It stays literal at a line or bullet-body start,
