@@ -198,6 +198,7 @@ pub(super) struct AggregateMarkers {
     pub(super) scheduled_offset: Option<u64>,
     pub(super) priority_level: Option<u64>,
     pub(super) snooze: Option<super::snooze::SnoozeIntent>,
+    pub(super) fresh: Option<super::model::FreshIntent>,
     pub(super) route: Option<LineRoute>,
 }
 
@@ -232,6 +233,12 @@ impl AggregateMarkers {
                 ));
             }
             self.snooze = Some(snooze);
+        }
+        if let Some(fresh) = markers.fresh {
+            if self.fresh.is_some() {
+                return Err(duplicate_marker_error("directive (%f)"));
+            }
+            self.fresh = Some(fresh);
         }
         if let Some(route) = route {
             if self.route.is_some() {

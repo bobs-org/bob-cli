@@ -62,6 +62,8 @@ pub(crate) enum SpanKind {
     /// A whole `%z<when>` snooze directive token.
     Snooze,
     Priority,
+    /// A whole `%f` / `%f0` fresh directive token.
+    Fresh,
     /// A whole `%` directive token (`%c`/`%c<N>`, `%n`, `%l`, bare `%`).
     Directive,
     DependencySigil,
@@ -174,6 +176,7 @@ impl SpanKind {
             Self::Schedule => "schedule",
             Self::Snooze => "snooze",
             Self::Priority => "priority",
+            Self::Fresh => "fresh",
             Self::Directive => "directive",
             Self::DependencySigil => "dependency_sigil",
             Self::DependencyNote => "dependency_note",

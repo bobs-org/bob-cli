@@ -417,7 +417,10 @@ pub(crate) fn masked_source_for_member_with_terminals(
     for (kind, start, end) in terminal_spans {
         if !matches!(
             kind,
-            SpanKind::Schedule | SpanKind::Priority | SpanKind::Snooze
+            SpanKind::Schedule
+                | SpanKind::Priority
+                | SpanKind::Snooze
+                | SpanKind::Fresh
         ) || start >= end
             || *end > bytes.len()
         {

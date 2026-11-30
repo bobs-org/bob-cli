@@ -1818,6 +1818,8 @@ pub(super) fn plan_project_note_item(
             priority_label: priority
                 .as_ref()
                 .map(|resolved| resolved.label.clone()),
+            fresh: None,
+            fresh_lane: None,
             placement: Placement::Created,
             sub_bullets: Vec::new(),
             notes: Vec::new(),
@@ -3191,6 +3193,7 @@ mod tests {
             },
             scheduled_offset: None,
             priority_level: None,
+            fresh: None,
             snooze: None,
             sub_bullets,
             dependencies: Vec::new(),

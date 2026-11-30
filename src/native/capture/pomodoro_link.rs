@@ -865,6 +865,8 @@ fn planned_item_from_pomodoro_link_plan(
             scheduled: None,
             priority: None,
             priority_label: None,
+            fresh: None,
+            fresh_lane: None,
             placement: note_plan.placement,
             sub_bullets: Vec::new(),
             notes: Vec::new(),

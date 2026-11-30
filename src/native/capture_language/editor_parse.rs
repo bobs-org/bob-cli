@@ -330,6 +330,7 @@ pub(super) struct SeenMarkers {
     pub(super) route: bool,
     pub(super) type_marker: bool,
     pub(super) snooze: bool,
+    pub(super) fresh: bool,
     directives: Vec<bool>,
 }
 
@@ -374,6 +375,7 @@ impl SeenMarkers {
                 SpanKind::Schedule => &mut self.schedule,
                 SpanKind::Priority => &mut self.priority,
                 SpanKind::Snooze => &mut self.snooze,
+                SpanKind::Fresh => &mut self.fresh,
                 _ => continue,
             };
             if *seen {
@@ -423,6 +425,7 @@ pub(super) fn terminal_marker_label(kind: SpanKind) -> &'static str {
     match kind {
         SpanKind::Schedule => "directive (%s)",
         SpanKind::Priority => "directive (%p)",
+        SpanKind::Fresh => "directive (%f)",
         SpanKind::Snooze => super::snooze::SNOOZE_MARKER_LABEL,
         SpanKind::Directive => "directive (%c)",
         _ => "capture marker",
@@ -4193,6 +4196,8 @@ fn task_span_kind_for_raw(raw: &str) -> Option<SpanKind> {
         Some(SpanKind::Priority)
     } else if raw.starts_with("%z") {
         Some(SpanKind::Snooze)
+    } else if raw.starts_with("%f") {
+        Some(SpanKind::Fresh)
     } else {
         None
     }

@@ -3820,6 +3820,8 @@ pub(super) fn plan_dependency_only_item(
             scheduled: None,
             priority: None,
             priority_label: None,
+            fresh: None,
+            fresh_lane: None,
             placement: Placement::Updated,
             sub_bullets: Vec::new(),
             notes: Vec::new(),

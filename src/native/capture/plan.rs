@@ -2483,6 +2483,8 @@ fn plan_ref_item(
             scheduled: None,
             priority: None,
             priority_label: None,
+            fresh: None,
+            fresh_lane: None,
             placement: if queued {
                 Placement::Queued
             } else {
@@ -2832,6 +2834,48 @@ fn plan_capture_item_inner(
     // UTC-clock hosts do not stamp `+0000`.
     //
     let timezone = crate::native::day_timezone().ok().flatten();
+    // Fresh-task eligibility: `%f` / `%f0` create exactly one ordinary new
+    // task. Refuse every other writer with the policy's copy before any
+    // staging, so a later item's failure still leaves the batch unwritten.
+    if let Some(fresh) = parsed_item.parsed.fresh.clone() {
+        let fresh_token = fresh.token().to_string();
+        if let Some(message) =
+            crate::native::freshness::fresh_policy::reject_shape(
+                &parsed_item.parsed,
+                &fresh_token,
+            )
+        {
+            return Err(CaptureError::usage(message));
+        }
+        if let Some(message) =
+            crate::native::freshness::fresh_policy::reject_scope(
+                parsed_item.parsed.route.as_deref(),
+                &parsed_item.parsed.body,
+                &fresh_token,
+            )
+        {
+            return Err(CaptureError::usage(message));
+        }
+        if fresh.ready {
+            let has_pomodoro_link = matches!(
+                parsed_item.parsed.kind,
+                crate::native::capture_language::CaptureKind::Pomodoro { .. }
+            ) && !parsed_item
+                .parsed
+                .body
+                .trim()
+                .is_empty();
+            let has_star = !parsed_item.parsed.blocked_tasks.is_empty();
+            if let Some(message) =
+                crate::native::freshness::fresh_policy::reject_ready_promotion(
+                    has_pomodoro_link,
+                    has_star,
+                )
+            {
+                return Err(CaptureError::usage(message));
+            }
+        }
+    }
     if is_album_guarded_task_kind(&parsed_item.parsed.kind)
         && let Some(route) = parsed_item.parsed.route.as_deref()
     {
@@ -3285,6 +3329,8 @@ fn plan_capture_item_inner(
                 scheduled: None,
                 priority: None,
                 priority_label: None,
+                fresh: None,
+                fresh_lane: None,
                 placement: note_plan.placement,
                 sub_bullets: Vec::new(),
                 notes: Vec::new(),
@@ -3690,24 +3736,54 @@ fn plan_capture_item_inner(
             target.block_id = Some(minted);
         }
     }
+    let fresh_base: Option<&str> =
+        parsed
+            .fresh
+            .as_ref()
+            .map(|fresh| if fresh.ready { " " } else { "*" });
     let mut capture_line = match &parsed.kind {
-        CaptureKind::Task => format_task_line(
-            &parsed.body,
-            &created,
-            priority_field,
-            scheduled.as_deref(),
-        ),
+        CaptureKind::Task => {
+            if let Some(base) = fresh_base {
+                let status = capture_task_status(base, scheduled.as_deref());
+                let mut line = format!(
+                    "- [{status}] #task {} [created::{created}]",
+                    parsed.body
+                );
+                append_priority_property(&mut line, priority_field);
+                append_scheduled_property(&mut line, scheduled.as_deref());
+                line
+            } else {
+                format_task_line(
+                    &parsed.body,
+                    &created,
+                    priority_field,
+                    scheduled.as_deref(),
+                )
+            }
+        }
         CaptureKind::Transfer { .. } => {
             unreachable!("transfer capture is refused before item planning")
         }
         CaptureKind::TaskWithBlockId { block_id } => {
-            format_task_with_block_id_line(
-                &parsed.body,
-                &created,
-                priority_field,
-                scheduled.as_deref(),
-                block_id,
-            )
+            if let Some(base) = fresh_base {
+                let status = capture_task_status(base, scheduled.as_deref());
+                let mut line = format!(
+                    "- [{status}] #task {} [created::{created}]",
+                    parsed.body
+                );
+                append_priority_property(&mut line, priority_field);
+                append_scheduled_property(&mut line, scheduled.as_deref());
+                append_block_id(&mut line, block_id);
+                line
+            } else {
+                format_task_with_block_id_line(
+                    &parsed.body,
+                    &created,
+                    priority_field,
+                    scheduled.as_deref(),
+                    block_id,
+                )
+            }
         }
         CaptureKind::Bullet { block_id, .. } => {
             let mut line = format_bullet_line(
@@ -3952,7 +4028,16 @@ fn plan_capture_item_inner(
             } else {
                 let status = match &parsed.kind {
                     CaptureKind::Pomodoro { .. } => '*',
-                    _ => scheduled.as_deref().map(|_| '?').unwrap_or(' '),
+                    _ => {
+                        if let Some(base) = fresh_base {
+                            scheduled
+                                .as_deref()
+                                .map(|_| '?')
+                                .unwrap_or(base.chars().next().unwrap_or(' '))
+                        } else {
+                            scheduled.as_deref().map(|_| '?').unwrap_or(' ')
+                        }
+                    }
                 };
                 let (augmented, parts) = plan_new_task_dependencies(
                     dependency_ctx,
@@ -4037,6 +4122,43 @@ fn plan_capture_item_inner(
             (augmented.task_line.clone(), children)
         }
         None => (flipped_capture_line.clone(), sub_bullet_lines.clone()),
+    };
+    // Fresh stamping is the final transformation of the newly created root
+    // task line after its fields, identity, type/clock, dependencies,
+    // merge-in, and derived status are settled.
+    let fresh_stamp: Option<(String, String)> = if let Some(fresh) =
+        parsed.fresh.as_ref()
+    {
+        if !matches!(
+            parsed.kind,
+            CaptureKind::Task
+                | CaptureKind::TaskWithBlockId { .. }
+                | CaptureKind::Pomodoro { .. }
+        ) {
+            None
+        } else {
+            let stamped = crate::native::freshness::placement::stamp_fresh(
+                &block_first_line,
+                today,
+            );
+            if let Some(refusal) = stamped.refused {
+                return Err(CaptureError::usage(format!(
+                    "`{}` cannot stamp this task fresh ({})",
+                    fresh.token(),
+                    refusal.as_str(),
+                )));
+            }
+            block_first_line = stamped.line.clone();
+            let lane = crate::native::freshness::fresh_policy::lane_for_ready(
+                fresh.ready,
+            );
+            Some((
+                crate::native::task_fields::format_calendar_date(today),
+                lane.as_str().to_string(),
+            ))
+        }
+    } else {
+        None
     };
     let mut capture_block = assemble_capture_block(
         &block_first_line,
@@ -4411,6 +4533,8 @@ fn plan_capture_item_inner(
                     scheduled: None,
                     priority: None,
                     priority_label: None,
+                    fresh: None,
+                    fresh_lane: None,
                     placement,
                     sub_bullets: Vec::new(),
                     notes: Vec::new(),
@@ -5379,6 +5503,8 @@ fn plan_capture_item_inner(
             priority_label: priority
                 .as_ref()
                 .map(|resolved| resolved.label.clone()),
+            fresh: fresh_stamp.as_ref().map(|(date, _)| date.clone()),
+            fresh_lane: fresh_stamp.as_ref().map(|(_, lane)| lane.clone()),
             placement: note_plan.placement,
             sub_bullets: sub_bullet_lines,
             notes: Vec::new(),
@@ -6811,6 +6937,8 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             scheduled: None,
             priority: None,
             priority_label: None,
+            fresh: None,
+            fresh_lane: None,
             placement: first_placement.unwrap_or(Placement::Appended),
             sub_bullets: Vec::new(),
             notes,

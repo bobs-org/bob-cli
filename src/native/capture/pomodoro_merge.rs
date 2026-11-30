@@ -901,6 +901,8 @@ pub(super) fn plan_pomodoro_merge_item(
             scheduled: None,
             priority: None,
             priority_label: None,
+            fresh: None,
+            fresh_lane: None,
             placement: Placement::Toggled,
             sub_bullets: Vec::new(),
             notes: Vec::new(),

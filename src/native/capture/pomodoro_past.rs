@@ -1814,6 +1814,8 @@ pub(super) fn record_one_member(
             scheduled: None,
             priority: None,
             priority_label: None,
+            fresh: None,
+            fresh_lane: None,
             placement: Placement::Recorded,
             sub_bullets: Vec::new(),
             notes: Vec::new(),

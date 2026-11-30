@@ -946,6 +946,8 @@ pub(super) fn notebook_item_result(
         scheduled: None,
         priority: None,
         priority_label: None,
+        fresh: None,
+        fresh_lane: None,
         placement: crate::native::capture::Placement::Appended,
         sub_bullets,
         notes: Vec::new(),

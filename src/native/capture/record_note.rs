@@ -981,6 +981,8 @@ fn record_item_result(
         scheduled: None,
         priority: None,
         priority_label: None,
+        fresh: None,
+        fresh_lane: None,
         placement,
         sub_bullets: Vec::new(),
         notes: Vec::new(),

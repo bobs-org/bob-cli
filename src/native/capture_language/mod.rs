@@ -82,7 +82,9 @@ mod type_marker;
 /// retire with inline rewrites. Revision 34 admits child bullets under a
 /// note-less existing-task link as notes, drawers, and requirements;
 /// previously these links refused them.
-pub(crate) const GRAMMAR_REVISION: u32 = 35;
+/// Revision 36 adds the fresh task directives, which previously were
+/// unknown.
+pub(crate) const GRAMMAR_REVISION: u32 = 36;
 
 #[cfg(test)]
 mod tests;
@@ -117,6 +119,7 @@ pub(crate) use self::completion::ProjectTaskMoveDetail;
 pub(crate) use self::completion::TransferCompletionRole;
 pub(crate) use self::dependencies::close_blocked_task_error;
 pub(crate) use self::directive::clip_not_read_error;
+pub(crate) use self::directive::fresh_existing_task_error;
 #[cfg(test)]
 pub(crate) use self::directive::incomplete_directive_error;
 pub(crate) use self::directive::registry as directive_registry;

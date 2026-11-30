@@ -349,6 +349,8 @@ pub(super) fn plan_transfer_item(
             scheduled: None,
             priority: None,
             priority_label: None,
+            fresh: None,
+            fresh_lane: None,
             placement: Placement::Updated,
             sub_bullets: Vec::new(),
             notes: Vec::new(),

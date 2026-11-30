@@ -795,6 +795,10 @@ pub(crate) struct ParsedCaptureText {
     pub(crate) kind: CaptureKind,
     pub(crate) scheduled_offset: Option<u64>,
     pub(crate) priority_level: Option<u64>,
+    /// Typed fresh intent (`%f` Next or `%f0` Ready) with its source span.
+    /// `None` for every input without the gesture, preserving existing
+    /// behavior in its absence.
+    pub(crate) fresh: Option<FreshIntent>,
     /// Optional raw `z:<when>` snooze specification plus its source range,
     /// or a narrow `@route:id!` drop. `None` for every older input, so
     /// lexing stays independent of filesystem state. The capture adapter
@@ -1049,6 +1053,33 @@ pub(crate) struct ReqBulletInfo {
     pub(crate) depth: u8,
 }
 
+/// A typed fresh intent: `%f` (fresh Next) or `%f0` (fresh Ready).
+/// `ready` is true only for `%f0`. `span` covers the full token in UTF-8 bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FreshIntent {
+    pub(crate) ready: bool,
+    pub(crate) span: Option<(usize, usize)>,
+}
+
+impl FreshIntent {
+    pub(crate) fn next(span: Option<(usize, usize)>) -> Self {
+        Self { ready: false, span }
+    }
+
+    pub(crate) fn ready(span: Option<(usize, usize)>) -> Self {
+        Self { ready: true, span }
+    }
+
+    /// The typed token (`%f` or `%f0`) for diagnostics and copy.
+    pub(crate) fn token(&self) -> &'static str {
+        if self.ready {
+            "%f0"
+        } else {
+            "%f"
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct TerminalMarkers {
     pub(crate) clip: Option<ClipRequest>,
@@ -1058,6 +1089,9 @@ pub(crate) struct TerminalMarkers {
     /// Lexical only: clock-dependent validation belongs to the shared
     /// time-resolution boundary the mutation phase calls.
     pub(crate) snooze: Option<super::snooze::SnoozeIntent>,
+    /// Optional fresh intent (`%f` Next or `%f0` Ready) plus its source
+    /// span. `None` for every older input.
+    pub(crate) fresh: Option<FreshIntent>,
     /// Retired trailing `s:<N>`, `$<N>`/`p:<N>`, or `z:<when>` tokens.
     pub(crate) retired: Vec<RetiredMarker>,
     /// Consumed `\` bytes of `\$`/`\$<N>` escapes in the terminal region.

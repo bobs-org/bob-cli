@@ -71,6 +71,12 @@ fn apply_target_run_terminal_markers(
         }
         destination.snooze = Some(snooze);
     }
+    if let Some(fresh) = extracted.fresh.clone() {
+        if destination.fresh.is_some() {
+            return Err(duplicate_marker_error("directive (%f)"));
+        }
+        destination.fresh = Some(fresh);
+    }
     if let Some(retired) = extracted.retired.first() {
         return Err(retired_marker_error(retired));
     }
@@ -521,6 +527,7 @@ fn claim_reference_item<'a>(
                     kind,
                     scheduled_offset: None,
                     priority_level: None,
+                    fresh: None,
                     snooze: None,
                     sub_bullets: Vec::new(),
                     dependencies: Vec::new(),
@@ -543,6 +550,7 @@ fn claim_reference_item<'a>(
                 kind,
                 scheduled_offset: None,
                 priority_level: None,
+                fresh: None,
                 snooze: None,
                 sub_bullets: Vec::new(),
                 dependencies: Vec::new(),
@@ -597,6 +605,7 @@ fn claim_reference_item<'a>(
                 kind,
                 scheduled_offset: None,
                 priority_level: None,
+                fresh: None,
                 snooze: None,
                 sub_bullets: Vec::new(),
                 dependencies: Vec::new(),
@@ -1396,6 +1405,7 @@ fn parse_list_bullet_item<'a>(
                     kind: CaptureKind::NotePull { route },
                     scheduled_offset: None,
                     priority_level: None,
+                    fresh: None,
                     snooze: None,
                     sub_bullets: Vec::new(),
                     dependencies: Vec::new(),
@@ -1753,7 +1763,9 @@ fn parse_list_bullet_item<'a>(
     }
     let has_creation_modifiers = aggregate.clip.is_some()
         || aggregate.scheduled_offset.is_some()
-        || aggregate.priority_level.is_some();
+        || aggregate.priority_level.is_some()
+        || aggregate.snooze.is_some()
+        || aggregate.fresh.is_some();
     let (parent_body, note_block_id) = if notes {
         super::notebook::strip_trailing_caret_id(&parent_outcome.body)
     } else {
@@ -1829,6 +1841,7 @@ fn parse_list_bullet_item<'a>(
             scheduled_offset: aggregate.scheduled_offset,
             priority_level: aggregate.priority_level,
             snooze: aggregate.snooze.clone(),
+            fresh: aggregate.fresh.clone(),
             sub_bullets,
             dependencies,
             blocked_tasks: execution_blocked_tasks(&item_dependencies),
@@ -2473,6 +2486,7 @@ fn parse_capture_item_masked<'a>(
                         },
                         scheduled_offset: None,
                         priority_level: None,
+                        fresh: None,
                         snooze: None,
                         sub_bullets: Vec::new(),
                         dependencies: Vec::new(),
@@ -2639,6 +2653,7 @@ fn parse_capture_item_masked<'a>(
                 kind: link_kind,
                 scheduled_offset: None,
                 priority_level: None,
+                fresh: None,
                 snooze: Some(super::snooze::SnoozeIntent::drop(Some(
                     drop_span,
                 ))),
@@ -2700,6 +2715,10 @@ fn parse_capture_item_masked<'a>(
         let extra_schedule = extra_markers.scheduled_offset.is_some();
         let extra_priority = extra_markers.priority_level.is_some();
         let extra_snooze = extra_markers.snooze.is_some();
+        let extra_fresh_token = extra_markers
+            .fresh
+            .as_ref()
+            .map(|fresh| fresh.token().to_string());
         match parse_pomodoro_link_item(
             item,
             parent_line,
@@ -2710,7 +2729,11 @@ fn parse_capture_item_masked<'a>(
                 // Masked `%z` must fall through to the snooze gate, matching
                 // a leftover `z:` extra before retirement. Schedule and
                 // priority extras still win over close-selection errors.
-                if extra_snooze {
+                if let Some(fresh_token) = extra_fresh_token.clone() {
+                    return Err(super::directive::fresh_existing_task_error(
+                        &fresh_token,
+                    ));
+                } else if extra_snooze {
                     // fall through
                 } else if extra_schedule {
                     return Err(
@@ -2726,11 +2749,16 @@ fn parse_capture_item_masked<'a>(
                     outcome.parsed.priority_level =
                         extra_markers.priority_level;
                     outcome.parsed.snooze = extra_markers.snooze;
+                    outcome.parsed.fresh = extra_markers.fresh;
                     return Ok(outcome);
                 }
             }
             Err(error) => {
-                if extra_snooze {
+                if let Some(fresh_token) = extra_fresh_token.clone() {
+                    return Err(super::directive::fresh_existing_task_error(
+                        &fresh_token,
+                    ));
+                } else if extra_snooze {
                     // fall through
                 } else if extra_schedule {
                     return Err(
@@ -3205,6 +3233,7 @@ fn parse_capture_item_masked<'a>(
         let extras = aggregate.clip.is_some()
             || aggregate.scheduled_offset.is_some()
             || aggregate.priority_level.is_some()
+            || aggregate.fresh.is_some()
             || !sub_bullets.is_empty();
         if has_dependencies
             && extras
@@ -3321,6 +3350,7 @@ fn parse_capture_item_masked<'a>(
                 kind: link_kind,
                 scheduled_offset: None,
                 priority_level: None,
+                fresh: aggregate.fresh.clone(),
                 snooze: aggregate.snooze.clone(),
                 sub_bullets,
                 dependencies,
@@ -3377,6 +3407,7 @@ fn parse_capture_item_masked<'a>(
                 scheduled_offset: aggregate.scheduled_offset,
                 priority_level: aggregate.priority_level,
                 snooze: aggregate.snooze.clone(),
+                fresh: aggregate.fresh.clone(),
                 sub_bullets,
                 dependencies: Vec::new(),
                 blocked_tasks: Vec::new(),
@@ -3436,6 +3467,7 @@ fn parse_capture_item_masked<'a>(
                 scheduled_offset: aggregate.scheduled_offset,
                 priority_level: aggregate.priority_level,
                 snooze: aggregate.snooze.clone(),
+                fresh: aggregate.fresh.clone(),
                 sub_bullets,
                 dependencies,
                 blocked_tasks: execution_blocked_tasks(&item_dependencies),
@@ -3474,7 +3506,9 @@ fn parse_capture_item_masked<'a>(
     // action into an existing-task update instead of failing silently.
     let has_creation_modifiers = aggregate.clip.is_some()
         || aggregate.scheduled_offset.is_some()
-        || aggregate.priority_level.is_some();
+        || aggregate.priority_level.is_some()
+        || aggregate.snooze.is_some()
+        || aggregate.fresh.is_some();
     // A note-less `@route+id` item with first-level bullets is the
     // multi-note form: its bullets are notes, not children requiring
     // parent text, and `&`/`*`/`~` keep the target as owner.
@@ -3506,6 +3540,7 @@ fn parse_capture_item_masked<'a>(
         aggregate.scheduled_offset,
         aggregate.priority_level,
         aggregate.clip.is_some(),
+        aggregate.fresh.is_some(),
     )?;
     if matches!(kind, CaptureKind::PomodoroNote) {
         if aggregate.scheduled_offset.is_some() {
@@ -3661,6 +3696,7 @@ fn parse_capture_item_masked<'a>(
             aggregate.scheduled_offset,
             aggregate.priority_level,
             aggregate.clip.is_some(),
+            aggregate.fresh.is_some(),
         )?
     } else {
         kind
@@ -3731,6 +3767,7 @@ fn parse_capture_item_masked<'a>(
             scheduled_offset: aggregate.scheduled_offset,
             priority_level: aggregate.priority_level,
             snooze: aggregate.snooze.clone(),
+            fresh: aggregate.fresh.clone(),
             sub_bullets,
             dependencies,
             blocked_tasks: execution_blocked_tasks(&item_dependencies),
@@ -3881,9 +3918,12 @@ pub(super) fn resolve_sub_bullet_kind(
     scheduled_offset: Option<u64>,
     priority_level: Option<u64>,
     clip_present: bool,
+    fresh_present: bool,
 ) -> Result<CaptureKind, String> {
-    let no_other_item_markers =
-        scheduled_offset.is_none() && priority_level.is_none() && !clip_present;
+    let no_other_item_markers = scheduled_offset.is_none()
+        && priority_level.is_none()
+        && !clip_present
+        && !fresh_present;
     // A multi-note item decorates one note per bullet, so item-wide
     // single-note markers are refused with a teaching error.
     let multi_note_marker_error = || {
@@ -5167,6 +5207,7 @@ pub(super) fn parse_pomodoro_adjust_item<'a>(
             kind,
             scheduled_offset: None,
             priority_level: None,
+            fresh: None,
             snooze: None,
             sub_bullets: Vec::new(),
             dependencies: Vec::new(),
@@ -5884,6 +5925,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                     kind: CaptureKind::PomodoroSplit { spec },
                     scheduled_offset: None,
                     priority_level: None,
+                    fresh: None,
                     snooze: None,
                     sub_bullets: Vec::new(),
                     dependencies: Vec::new(),
@@ -5946,6 +5988,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                     kind: CaptureKind::PomodoroMerge { spec },
                     scheduled_offset: None,
                     priority_level: None,
+                    fresh: None,
                     snooze: None,
                     sub_bullets: Vec::new(),
                     dependencies: Vec::new(),
@@ -6032,6 +6075,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                         kind: CaptureKind::PomodoroPast { spec },
                         scheduled_offset: None,
                         priority_level: None,
+                        fresh: None,
                         snooze: None,
                         sub_bullets: Vec::new(),
                         dependencies: Vec::new(),
@@ -6114,6 +6158,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                                 kind: CaptureKind::PomodoroPast { spec },
                                 scheduled_offset: None,
                                 priority_level: None,
+                                fresh: None,
                                 snooze: None,
                                 sub_bullets: Vec::new(),
                                 dependencies: Vec::new(),
@@ -6227,6 +6272,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                             kind: CaptureKind::PomodoroPast { spec },
                             scheduled_offset: None,
                             priority_level: None,
+                            fresh: None,
                             snooze: None,
                             sub_bullets: Vec::new(),
                             dependencies: Vec::new(),
@@ -6334,6 +6380,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                         kind: CaptureKind::PomodoroClose { spec },
                         scheduled_offset: None,
                         priority_level: None,
+                        fresh: None,
                         snooze: None,
                         sub_bullets: Vec::new(),
                         dependencies: Vec::new(),
@@ -6423,6 +6470,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                                 kind: CaptureKind::PomodoroClose { spec },
                                 scheduled_offset: None,
                                 priority_level: None,
+                                fresh: None,
                                 snooze: None,
                                 sub_bullets: Vec::new(),
                                 dependencies: Vec::new(),
@@ -6573,6 +6621,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                             kind: CaptureKind::PomodoroClose { spec },
                             scheduled_offset: None,
                             priority_level: None,
+                            fresh: None,
                             snooze: None,
                             sub_bullets: Vec::new(),
                             dependencies: Vec::new(),
@@ -6777,6 +6826,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                         },
                         scheduled_offset: None,
                         priority_level: None,
+                        fresh: None,
                         snooze: None,
                         sub_bullets: Vec::new(),
                         dependencies: Vec::new(),
@@ -6918,6 +6968,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                     },
                     scheduled_offset: None,
                     priority_level: None,
+                    fresh: None,
                     snooze: None,
                     sub_bullets: Vec::new(),
                     dependencies: Vec::new(),

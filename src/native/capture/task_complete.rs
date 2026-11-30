@@ -89,6 +89,8 @@ pub(super) fn plan_task_complete_item(
             scheduled: None,
             priority: None,
             priority_label: None,
+            fresh: None,
+            fresh_lane: None,
             placement: Placement::Completed,
             sub_bullets: Vec::new(),
             notes: Vec::new(),

@@ -320,6 +320,8 @@ fn json_success_shape_is_stable() {
             scheduled: None,
             priority: None,
             priority_label: None,
+            fresh: None,
+            fresh_lane: None,
             placement: Placement::Inserted,
             sub_bullets: Vec::new(),
             notes: Vec::new(),

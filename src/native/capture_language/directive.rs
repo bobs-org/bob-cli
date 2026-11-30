@@ -86,6 +86,13 @@ const DIRECTIVE_SPECS: &[DirectiveSpec] = &[
         duplicate_label: "directive (%p)",
         scope: DirectiveScope::Task,
     },
+    DirectiveSpec {
+        token: "%f",
+        name: "Fresh",
+        summary: "Mark fresh Next or Ready",
+        duplicate_label: "directive (%f)",
+        scope: DirectiveScope::Task,
+    },
 ];
 
 pub(crate) fn registry() -> &'static [DirectiveSpec] {
@@ -101,7 +108,7 @@ fn token_matches(spec: &DirectiveSpec, token: &str) -> bool {
                         && suffix.bytes().all(|byte| byte.is_ascii_digit())
                 })
         }
-        "%s" | "%p" | "%z" => {
+        "%s" | "%p" | "%z" | "%f" => {
             token == spec.token || token.starts_with(spec.token)
         }
         _ => token == spec.token,
@@ -149,6 +156,7 @@ pub(crate) enum DirectiveKind {
     Schedule { offset: u64 },
     Priority { level: u64 },
     Snooze { raw: String },
+    Fresh { ready: bool },
 }
 
 impl DirectiveOccurrence {
@@ -389,6 +397,11 @@ fn classify_token(token: &str, span: Range<usize>) -> DirectiveOccurrence {
                 token.strip_prefix("%z").unwrap_or(""),
                 span,
             ),
+            "%f" => classify_fresh(
+                token,
+                token.strip_prefix("%f").unwrap_or(""),
+                span,
+            ),
             _ => unreachable!("registry token has a classifier"),
         };
     }
@@ -577,6 +590,70 @@ fn classify_snooze(
     }
 }
 
+fn classify_fresh(
+    token: &str,
+    rest: &str,
+    span: Range<usize>,
+) -> DirectiveOccurrence {
+    if rest.is_empty() {
+        return DirectiveOccurrence::Complete {
+            kind: DirectiveKind::Fresh { ready: false },
+            span,
+        };
+    }
+    if rest == "0" {
+        return DirectiveOccurrence::Complete {
+            kind: DirectiveKind::Fresh { ready: true },
+            span,
+        };
+    }
+    // `%f1` through `%f9` teach the fresh/priority split.
+    if rest.len() == 1 && rest.bytes().all(|byte| byte.is_ascii_digit()) {
+        return invalid_directive(
+            token,
+            span,
+            format!(
+                "`{token}` isn't a fresh lane: `%f` is fresh Next, `%f0` is fresh Ready — for a priority write `%p{rest}`"
+            ),
+            None,
+        );
+    }
+    // Padded zeroes (`%f00`, `%f01`) and any other suffix refuse.
+    invalid_directive(
+        token,
+        span,
+        format!(
+            "`{token}` isn't a fresh lane: write `%f` for fresh Next or `%f0` for fresh Ready"
+        ),
+        None,
+    )
+}
+
+/// Clock-free conflict copy owned by the registry: two task directives
+/// that both decide when the task returns.
+pub(crate) fn fresh_conflict_error(
+    fresh_token: &str,
+    other_token: &str,
+) -> String {
+    format!(
+        "`{fresh_token}` and `{other_token}` both decide when this task returns — keep one"
+    )
+}
+
+/// Existing-task refusal copy owned by the registry. `fresh_token` is the
+/// typed `%f` / `%f0` token.
+pub(crate) fn fresh_existing_task_error(fresh_token: &str) -> String {
+    format!(
+        "`{fresh_token}` marks a new task fresh; this item edits an existing task — press Alt+F on it in Obsidian"
+    )
+}
+
+/// List-header refusal copy owned by the registry.
+#[allow(dead_code)]
+pub(crate) fn fresh_list_header_error() -> String {
+    "put `%f` on each bullet, not the list header".to_string()
+}
+
 fn invalid_directive(
     token: &str,
     span: Range<usize>,
@@ -629,6 +706,7 @@ pub(crate) fn task_span_kind(kind: &DirectiveKind) -> Option<SpanKind> {
         DirectiveKind::Schedule { .. } => Some(SpanKind::Schedule),
         DirectiveKind::Priority { .. } => Some(SpanKind::Priority),
         DirectiveKind::Snooze { .. } => Some(SpanKind::Snooze),
+        DirectiveKind::Fresh { .. } => Some(SpanKind::Fresh),
         _ => None,
     }
 }
@@ -683,6 +761,13 @@ pub(crate) fn display_token(occurrence: &DirectiveOccurrence) -> String {
             DirectiveKind::Schedule { offset } => format!("%s{offset}"),
             DirectiveKind::Priority { level } => format!("%p{level}"),
             DirectiveKind::Snooze { raw } => format!("%z{raw}"),
+            DirectiveKind::Fresh { ready } => {
+                if *ready {
+                    "%f0".to_string()
+                } else {
+                    "%f".to_string()
+                }
+            }
             DirectiveKind::Clip { count } if count.get() == 1 => {
                 "%c".to_string()
             }
@@ -720,9 +805,11 @@ impl LineTaskError {
     }
 }
 
-/// Project complete `%s` / `%p` / `%z` occurrences on one physical line
-/// onto [`TerminalMarkers`]. Invalid tokens and same-family duplicates
-/// become [`LineTaskError`]s; child-line `%z` always refuses.
+/// Project complete `%s` / `%p` / `%z` / `%f` occurrences on one
+/// physical line onto [`TerminalMarkers`]. Invalid tokens and same-family
+/// duplicates become [`LineTaskError`]s; child-line `%z` always refuses.
+/// `%f` conflicts with `%s` / `%p` / `%z` are validated after gathering
+/// the whole line so token order cannot change the result.
 pub(crate) fn apply_line_task_directives(
     markers: &mut TerminalMarkers,
     occurrences: &[DirectiveOccurrence],
@@ -735,12 +822,19 @@ pub(crate) fn apply_line_task_directives(
     let mut seen_schedule = markers.scheduled_offset.is_some();
     let mut seen_priority = markers.priority_level.is_some();
     let mut seen_snooze = markers.snooze.is_some();
+    let mut seen_fresh = markers.fresh.is_some();
+    // Line-local presence for order-independent `%f` conflict detection.
+    let mut line_has_fresh = false;
+    let mut line_has_schedule = false;
+    let mut line_has_priority = false;
+    let mut line_has_snooze = false;
     for occurrence in occurrences.iter().filter(|occurrence| {
         occurrence_on_line(occurrence, line_start, line_end)
     }) {
         match occurrence {
             DirectiveOccurrence::Complete { kind, span } => match kind {
                 DirectiveKind::Schedule { offset } => {
+                    line_has_schedule = true;
                     if seen_schedule {
                         errors.push(duplicate_task_error("%s", span.clone()));
                         continue;
@@ -750,6 +844,7 @@ pub(crate) fn apply_line_task_directives(
                     spans.push((SpanKind::Schedule, span.start, span.end));
                 }
                 DirectiveKind::Priority { level } => {
+                    line_has_priority = true;
                     if seen_priority {
                         errors.push(duplicate_task_error("%p", span.clone()));
                         continue;
@@ -768,6 +863,7 @@ pub(crate) fn apply_line_task_directives(
                         });
                         continue;
                     }
+                    line_has_snooze = true;
                     if seen_snooze {
                         errors.push(duplicate_task_error("%z", span.clone()));
                         continue;
@@ -778,6 +874,25 @@ pub(crate) fn apply_line_task_directives(
                         Some((span.start, span.end)),
                     ));
                     spans.push((SpanKind::Snooze, span.start, span.end));
+                }
+                DirectiveKind::Fresh { ready } => {
+                    line_has_fresh = true;
+                    if seen_fresh {
+                        errors.push(duplicate_task_error("%f", span.clone()));
+                        continue;
+                    }
+                    seen_fresh = true;
+                    let intent = if *ready {
+                        super::model::FreshIntent::ready(Some((
+                            span.start, span.end,
+                        )))
+                    } else {
+                        super::model::FreshIntent::next(Some((
+                            span.start, span.end,
+                        )))
+                    };
+                    markers.fresh = Some(intent);
+                    spans.push((SpanKind::Fresh, span.start, span.end));
                 }
                 _ => {}
             },
@@ -807,6 +922,42 @@ pub(crate) fn apply_line_task_directives(
                 });
             }
             _ => {}
+        }
+    }
+    if line_has_fresh
+        && (line_has_schedule || line_has_priority || line_has_snooze)
+    {
+        let fresh_token = markers
+            .fresh
+            .as_ref()
+            .map(|fresh| fresh.token())
+            .unwrap_or("%f");
+        let mut other_token: Option<String> = None;
+        let mut other_span: Option<Range<usize>> = None;
+        for occurrence in occurrences.iter().filter(|occurrence| {
+            occurrence_on_line(occurrence, line_start, line_end)
+        }) {
+            if let DirectiveOccurrence::Complete { kind, span } = occurrence {
+                let is_other = matches!(
+                    kind,
+                    DirectiveKind::Schedule { .. }
+                        | DirectiveKind::Priority { .. }
+                        | DirectiveKind::Snooze { .. }
+                );
+                if is_other {
+                    other_token = Some(display_token(occurrence));
+                    other_span = Some(span.clone());
+                    break;
+                }
+            }
+        }
+        if let (Some(other), Some(span)) = (other_token, other_span) {
+            errors.push(LineTaskError {
+                message: fresh_conflict_error(fresh_token, &other),
+                code: "unknown_directive",
+                span,
+                rewrite: None,
+            });
         }
     }
     (spans, errors)
@@ -985,7 +1136,8 @@ fn directive_discriminant(occurrence: &DirectiveOccurrence) -> Option<u8> {
             DirectiveKind::Template => Some(3),
             DirectiveKind::Schedule { .. }
             | DirectiveKind::Priority { .. }
-            | DirectiveKind::Snooze { .. } => None,
+            | DirectiveKind::Snooze { .. }
+            | DirectiveKind::Fresh { .. } => None,
         },
         _ => None,
     }
@@ -1078,7 +1230,8 @@ pub(crate) fn resolve(
                 DirectiveKind::Listen => directives.listen = true,
                 DirectiveKind::Schedule { .. }
                 | DirectiveKind::Priority { .. }
-                | DirectiveKind::Snooze { .. } => {}
+                | DirectiveKind::Snooze { .. }
+                | DirectiveKind::Fresh { .. } => {}
             },
             DirectiveOccurrence::Incomplete { span } => {
                 return Err((
@@ -1186,7 +1339,7 @@ mod registry_tests {
     fn directive_registry_drives_classification_and_error_copy() {
         assert_eq!(
             registry().iter().map(|spec| spec.token).collect::<Vec<_>>(),
-            vec!["%c", "%n", "%t", "%l", "%s", "%z", "%p"],
+            vec!["%c", "%n", "%t", "%l", "%s", "%z", "%p", "%f"],
         );
         assert!(matches!(
             classify_token("%n", 0..2),
@@ -1216,8 +1369,8 @@ mod registry_tests {
                 ..
             }
         ));
-        assert_eq!(incomplete_directive_error(), "`%` is incomplete: add a directive (`%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`), or write `\\%` to keep a literal `%`");
-        assert_eq!(unknown_directive_error("%x"), "`%x` is not a capture directive; write `%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, or `\\%x` to keep the text");
+        assert_eq!(incomplete_directive_error(), "`%` is incomplete: add a directive (`%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`), or write `\\%` to keep a literal `%`");
+        assert_eq!(unknown_directive_error("%x"), "`%x` is not a capture directive; write `%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`, or `\\%x` to keep the text");
     }
 
     #[test]

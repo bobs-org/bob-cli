@@ -6,6 +6,7 @@
 //! conformance vectors verbatim.
 
 pub(crate) mod cli;
+pub(crate) mod fresh_policy;
 pub(crate) mod placement;
 pub(crate) mod scan;
 pub(crate) mod seed;

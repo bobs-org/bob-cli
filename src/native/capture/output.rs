@@ -865,6 +865,16 @@ pub(crate) struct CaptureItemResult {
     pub(super) priority: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) priority_label: Option<String>,
+    /// Fresh-capture birth date (`YYYY-MM-DD`). Present only when a `%f` /
+    /// `%f0` gesture was successfully stamped; omitted otherwise so ordinary
+    /// capture output stays byte-identical. Schema 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) fresh: Option<String>,
+    /// Requested fresh lane (`next` for `%f`, `ready` for `%f0`). Records
+    /// the gesture even when the actual line is Blocked. Omitted when no
+    /// fresh gesture was applied. Schema 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) fresh_lane: Option<String>,
     pub(super) placement: Placement,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) sub_bullets: Vec<String>,
@@ -2465,6 +2475,23 @@ pub(super) fn print_plan_budget(result: &CaptureResult) {
             styler.warning_prefix(),
             warning.message
         );
+    }
+}
+
+/// Fresh-capture human suffix, following `format_placed_type_suffix`
+/// conventions: `· fresh Next`, `· fresh Ready`, or `· Blocked · fresh`,
+/// determined from the final line. `None` when no fresh gesture was applied.
+pub(super) fn format_fresh_suffix(
+    result: &CaptureItemResult,
+) -> Option<String> {
+    let lane = result.fresh_lane.as_deref()?;
+    result.fresh.as_ref()?;
+    if result.task_line.contains("[?]") {
+        Some("· Blocked · fresh".to_string())
+    } else if lane == "next" {
+        Some("· fresh Next".to_string())
+    } else {
+        Some("· fresh Ready".to_string())
     }
 }
 
@@ -4530,6 +4557,9 @@ pub(super) fn print_human_item_success(
         print_human_multi_note_notes(result, &styler);
     } else if !(result.kind == "sub_bullet" && result.task_line.is_empty()) {
         println!("  {}", styler.dim(&result.task_line));
+        if let Some(suffix) = format_fresh_suffix(result) {
+            println!("  {}", styler.dim(&suffix));
+        }
     }
     print_human_link_guard(result, &styler);
     if !result.notes.is_empty() {
@@ -8881,6 +8911,8 @@ mod tests {
             scheduled: None,
             priority: None,
             priority_label: None,
+            fresh: None,
+            fresh_lane: None,
             placement: Placement::Completed,
             sub_bullets: Vec::new(),
             notes: Vec::new(),
