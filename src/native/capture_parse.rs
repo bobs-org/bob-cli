@@ -18,10 +18,11 @@ use super::{
         AuthoredSubBullet, CloseSize, DependencyEntry, DependencyTarget,
         Diagnostic, DiagnosticRewrite, EditorGlobalDestination,
         EditorItemParse, EditorMode, EditorParseOptions, EditorTarget,
-        ListContext, MoveBullet, MoveChoiceBullet, Need, PomodoroAdjustSpec,
-        PomodoroCloseSpec, PomodoroMergeSpec, PomodoroPastSpec,
-        PomodoroShiftSpec, PomodoroSplitSpec, PomodoroStartSpec, ProjectTaskId,
-        RelationDirection, RelationEntry, ResolvedTypeName, Severity, Span,
+        ListContext, MoveBullet, MoveChoiceBullet, Need, NewlineEdit,
+        PomodoroAdjustSpec, PomodoroCloseSpec, PomodoroMergeSpec,
+        PomodoroPastSpec, PomodoroShiftSpec, PomodoroSplitSpec,
+        PomodoroStartSpec, ProjectTaskId, RelationDirection, RelationEntry,
+        ResolvedTypeName, Severity, Span,
     },
     capture_links, capture_task_wikilinks,
     pomodoro_themes::{ThemeLookup as ThemeCatalog, ThemeRef},
@@ -386,6 +387,7 @@ while the default gets none, and entry text keeps its wikilink spans. A \
 dangling inline number (`bob capture-parse -f json -- 'x 2'`) reports mode \
 'incomplete' needing `pomodoro_close_log_text` with the partial spec and an \
 `interactive_placeholder` span over the number instead of its index span. A dangling star (`bob capture-parse -f json -- 'x *'`) reports the same need with the placeholder over `*`. \
+A close or past line with one inline Work Log entry reports an additive `newline_edits` entry so an editor's start-the-next-bullet key (Bob Mac Capture's Ctrl+J) can move that entry onto its own `- ` bullet; the field is omitted when empty and the grammar revision is unchanged. \
 Several entries still use child bullets below the close (`- [<n>] <text>`, `- * <text>`, with \
 two-space `  - <detail>` details nesting under their entry): bullets are numbered \
 all or none except star bullets, which never fix the list's kind, and unnumbered bullets log in order to the close's worked tasks \
@@ -800,6 +802,12 @@ struct CaptureParseResult {
     /// every other draft, so schema version 1 is unchanged for older inputs.
     #[serde(skip_serializing_if = "Option::is_none")]
     goto: Option<super::capture_caret_goto::CaretGoto>,
+    /// Additive editor newline edits that move a lone inline Work Log
+    /// entry onto its own bullet. Omitted when empty, so every other
+    /// draft's JSON stays byte-identical. The grammar revision is
+    /// unchanged.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    newline_edits: Vec<NewlineEdit>,
 }
 
 /// One complete `~note:block-id[|label]` modifier with its sigil-inclusive
@@ -1460,6 +1468,8 @@ impl CaptureParseResult {
         }
 
         let parse = capture_language::parse_for_editor_with(&input, options);
+        let newline_edits =
+            capture_language::newline_edits(&input, &parse, options);
         let record_plans = super::capture_record::resolve_record_intents(
             &parse.record_intents,
             options.record_policy,
@@ -1614,6 +1624,7 @@ impl CaptureParseResult {
             }),
             targets: parse_targets(&parse.targets),
             goto: None,
+            newline_edits,
         }
     }
 
@@ -2169,6 +2180,7 @@ impl CaptureParseResult {
             }),
             targets: parse_targets(&parsed.targets),
             goto: None,
+            newline_edits: Vec::new(),
         }
     }
 }
@@ -5323,6 +5335,7 @@ record:
         assert_eq!(value["diagnostics"].as_array().expect("array").len(), 0);
         assert!(value.get("items").is_none(), "{value}");
         assert!(value.get("global_destination").is_none(), "{value}");
+        assert!(value.get("newline_edits").is_none(), "{value}");
     }
 
     #[test]

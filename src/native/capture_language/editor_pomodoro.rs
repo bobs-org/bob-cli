@@ -3155,6 +3155,206 @@ pub(super) fn parse_editor_close_item<'a>(
     }
 }
 
+/// Byte ranges for one cleanly lexed inline Work Log entry on a close or
+/// past parent line. `entry_start`/`entry_end` cover the verbatim source
+/// from the index token, `*`, or first text token through the last text
+/// token. `token_end` is the owning close or past token's end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CloseInlineEntrySite {
+    pub(crate) token_end: usize,
+    pub(crate) entry_start: usize,
+    pub(crate) entry_end: usize,
+    pub(crate) dangling: bool,
+    /// True when the entry typed its index (not a defaulted or star entry).
+    pub(crate) typed_index: bool,
+}
+
+/// How a parent line relates to an inline Work Log entry. `OtherTail`
+/// covers a non-empty tail that is not a clean entry (all-link past tails
+/// and lex errors), matching [`cursor_in_close_log_text`]'s early false.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InlineCloseParent {
+    None,
+    Entry(CloseInlineEntrySite),
+    OtherTail,
+}
+
+fn site_from_lex(
+    token_end: usize,
+    lexed: CloseInlineLex,
+) -> CloseInlineEntrySite {
+    match lexed {
+        CloseInlineLex::Entry {
+            index_range,
+            text_range,
+            all,
+            ..
+        } => CloseInlineEntrySite {
+            token_end,
+            entry_start: index_range
+                .map(|(start, _)| start)
+                .unwrap_or(text_range.0),
+            entry_end: text_range.1,
+            dangling: false,
+            typed_index: index_range.is_some() && !all,
+        },
+        CloseInlineLex::Dangling { index_range, .. } => CloseInlineEntrySite {
+            token_end,
+            entry_start: index_range.0,
+            entry_end: index_range.1,
+            dangling: true,
+            typed_index: false,
+        },
+    }
+}
+
+/// Re-lex a parent line's inline Work Log entry the same way
+/// [`cursor_in_close_log_text`] does. Chain owners pass their truncated
+/// owner slice so a trailing session operator is not eaten as entry text.
+pub(crate) fn inline_close_parent(parent: &RawLine<'_>) -> InlineCloseParent {
+    let tokens = super::editor_parse::tokenize_line_with_spans(parent);
+    if tokens.is_empty() {
+        return InlineCloseParent::None;
+    }
+    let trimmed = parent.text.trim();
+    let Some(head) = trimmed.split_whitespace().next() else {
+        return InlineCloseParent::None;
+    };
+    // Past tokens (including spaced exact names) suppress completion
+    // in their inline entries and child logs the same way closes do.
+    // Check Past first so `x=` never falls through to the Close path
+    // below (which would truncate a spaced literal at `head`).
+    if let Some(past_len) = super::item::past_token_len(trimmed) {
+        let raw_token = trimmed.get(..past_len).unwrap_or(trimmed);
+        let Some(split) = super::past::split_past_token(raw_token) else {
+            return InlineCloseParent::None;
+        };
+        match super::past::validate_past_e(raw_token, &split) {
+            super::past::PastEOutcome::Valid(_) => {}
+            _ => return InlineCloseParent::None,
+        };
+        let token_abs =
+            parent.start + (parent.text.len() - parent.text.trim_start().len());
+        let token_end = token_abs + raw_token.len();
+        let close_base = token_abs + split.close_offset;
+        let (in_progress, park, complete, drop, park_all, complete_all) =
+            match super::close_selection::lex_close_selection(
+                &split.close_text,
+                close_base,
+                raw_token,
+            ) {
+                Ok(super::close_selection::CloseSelectionOutcome::Valid(
+                    lex,
+                )) => (
+                    lex.in_progress,
+                    lex.park,
+                    lex.complete,
+                    lex.drop,
+                    lex.park_all,
+                    lex.complete_all,
+                ),
+                _ => return InlineCloseParent::None,
+            };
+        let tail_text = trimmed.get(raw_token.len()..).unwrap_or("");
+        if tail_text.is_empty() {
+            return InlineCloseParent::None;
+        }
+        let tail_start = token_abs + raw_token.len();
+        let tail_raw = RawLine {
+            text: tail_text,
+            start: tail_start,
+            end: tail_start + tail_text.len(),
+        };
+        let tail = tokenize_line_with_spans(&tail_raw);
+        if tail.is_empty() {
+            return InlineCloseParent::None;
+        }
+        // An all-link tail holds task links and `:` picker queries,
+        // never Work Log text, so its tokens keep their completion.
+        if tail
+            .iter()
+            .all(|token| is_past_task_link_tail_token(token.text))
+        {
+            return InlineCloseParent::OtherTail;
+        }
+        return match lex_close_inline_entry_with_all(
+            &tail,
+            raw_token,
+            in_progress.as_deref(),
+            &park,
+            &complete,
+            &drop,
+            park_all,
+            complete_all,
+        ) {
+            Ok(lexed) => {
+                InlineCloseParent::Entry(site_from_lex(token_end, lexed))
+            }
+            Err(_) => InlineCloseParent::OtherTail,
+        };
+    }
+    if !matches!(
+        super::item::session_equals_token(head),
+        Some(super::item::EqualsToken::Close)
+    ) {
+        return InlineCloseParent::None;
+    }
+    if super::close_selection::retired_whole_item_close_rewrite(head).is_some()
+    {
+        return InlineCloseParent::None;
+    }
+    let after_x = super::close_selection::whole_item_close_after_x(head);
+    let (in_progress, park, complete, drop, park_all, complete_all) =
+        match after_x {
+            None => (None, Vec::new(), Vec::new(), Vec::new(), false, false),
+            Some(after) => {
+                let base = parent.start
+                    + (parent.text.len() - parent.text.trim_start().len())
+                    + (head.len() - after.len());
+                match super::close_selection::lex_close_selection(
+                    after, base, head,
+                ) {
+                    Ok(
+                        super::close_selection::CloseSelectionOutcome::Valid(
+                            lex,
+                        ),
+                    ) => (
+                        lex.in_progress,
+                        lex.park,
+                        lex.complete,
+                        lex.drop,
+                        lex.park_all,
+                        lex.complete_all,
+                    ),
+                    _ => return InlineCloseParent::None,
+                }
+            }
+        };
+    let tail: Vec<Token<'_>> =
+        if tokens.first().is_some_and(|token| token.text == head) {
+            tokens[1..].to_vec()
+        } else {
+            return InlineCloseParent::None;
+        };
+    if tail.is_empty() {
+        return InlineCloseParent::None;
+    }
+    let token_end = tokens[0].end;
+    match lex_close_inline_entry_with_all(
+        &tail,
+        head,
+        in_progress.as_deref(),
+        &park,
+        &complete,
+        &drop,
+        park_all,
+        complete_all,
+    ) {
+        Ok(lexed) => InlineCloseParent::Entry(site_from_lex(token_end, lexed)),
+        Err(_) => InlineCloseParent::OtherTail,
+    }
+}
+
 /// `true` when `cursor` sits in Work Log text: a bullet line (any physical
 /// line after the parent line inside a close item) or an inline entry on
 /// the close line itself (from the entry's first byte through the line end).
@@ -3176,180 +3376,13 @@ pub(crate) fn cursor_in_close_log_text(raw_text: &str, cursor: usize) -> bool {
         }
         // Parent line: suppress only inside an inline entry.
         let parent = &item.lines[0];
-        let tokens = super::editor_parse::tokenize_line_with_spans(&parent.raw);
-        if tokens.is_empty() {
-            continue;
-        }
-        let trimmed = parent.raw.text.trim();
-        let Some(head) = trimmed.split_whitespace().next() else {
-            continue;
-        };
-        // Past tokens (including spaced exact names) suppress completion
-        // in their inline entries and child logs the same way closes do.
-        // Check Past first so `x=` never falls through to the Close path
-        // below (which would truncate a spaced literal at `head`).
-        if let Some(past_len) = super::item::past_token_len(trimmed) {
-            let raw_token = trimmed.get(..past_len).unwrap_or(trimmed);
-            let Some(split) = super::past::split_past_token(raw_token) else {
-                continue;
-            };
-            match super::past::validate_past_e(raw_token, &split) {
-                super::past::PastEOutcome::Valid(_) => {}
-                _ => continue,
-            };
-            let token_abs = parent.raw.start
-                + (parent.raw.text.len() - parent.raw.text.trim_start().len());
-            let close_base = token_abs + split.close_offset;
-            let (in_progress, park, complete, drop, park_all, complete_all) =
-                match super::close_selection::lex_close_selection(
-                    &split.close_text,
-                    close_base,
-                    raw_token,
-                ) {
-                    Ok(
-                        super::close_selection::CloseSelectionOutcome::Valid(
-                            lex,
-                        ),
-                    ) => (
-                        lex.in_progress,
-                        lex.park,
-                        lex.complete,
-                        lex.drop,
-                        lex.park_all,
-                        lex.complete_all,
-                    ),
-                    _ => continue,
-                };
-            let tail_text = trimmed.get(raw_token.len()..).unwrap_or("");
-            if tail_text.is_empty() {
-                continue;
+        match inline_close_parent(&parent.raw) {
+            InlineCloseParent::Entry(site) => {
+                return cursor >= site.entry_start && cursor <= parent.raw.end;
             }
-            let tail_start = token_abs + raw_token.len();
-            let tail_raw = RawLine {
-                text: tail_text,
-                start: tail_start,
-                end: tail_start + tail_text.len(),
-            };
-            let tail = tokenize_line_with_spans(&tail_raw);
-            if tail.is_empty() {
-                continue;
-            }
-            // An all-link tail holds task links and `:` picker queries,
-            // never Work Log text, so its tokens keep their completion.
-            if tail
-                .iter()
-                .all(|token| is_past_task_link_tail_token(token.text))
-            {
-                return false;
-            }
-            match lex_close_inline_entry_with_all(
-                &tail,
-                raw_token,
-                in_progress.as_deref(),
-                &park,
-                &complete,
-                &drop,
-                park_all,
-                complete_all,
-            ) {
-                Ok(CloseInlineLex::Entry {
-                    index_range,
-                    text_range,
-                    ..
-                }) => {
-                    let start =
-                        index_range.map(|(s, _)| s).unwrap_or(text_range.0);
-                    if cursor >= start && cursor <= parent.raw.end {
-                        return true;
-                    }
-                }
-                Ok(CloseInlineLex::Dangling { index_range, .. }) => {
-                    if cursor >= index_range.0 && cursor <= parent.raw.end {
-                        return true;
-                    }
-                }
-                Err(_) => {}
-            }
-            return false;
+            InlineCloseParent::OtherTail => return false,
+            InlineCloseParent::None => {}
         }
-        if !matches!(
-            super::item::session_equals_token(head),
-            Some(super::item::EqualsToken::Close)
-        ) {
-            continue;
-        }
-        if super::close_selection::retired_whole_item_close_rewrite(head)
-            .is_some()
-        {
-            continue;
-        }
-        let after_x = super::close_selection::whole_item_close_after_x(head);
-        let (in_progress, park, complete, drop, park_all, complete_all) =
-            match after_x {
-                None => {
-                    (None, Vec::new(), Vec::new(), Vec::new(), false, false)
-                }
-                Some(after) => {
-                    let base = parent.raw.start
-                        + (parent.raw.text.len()
-                            - parent.raw.text.trim_start().len())
-                        + (head.len() - after.len());
-                    match super::close_selection::lex_close_selection(
-                    after, base, head,
-                ) {
-                    Ok(
-                        super::close_selection::CloseSelectionOutcome::Valid(
-                            lex,
-                        ),
-                    ) => (
-                        lex.in_progress,
-                        lex.park,
-                        lex.complete,
-                        lex.drop,
-                        lex.park_all,
-                        lex.complete_all,
-                    ),
-                    _ => continue,
-                }
-                }
-            };
-        let tail: Vec<Token<'_>> =
-            if tokens.first().is_some_and(|token| token.text == head) {
-                tokens[1..].to_vec()
-            } else {
-                continue;
-            };
-        if tail.is_empty() {
-            continue;
-        }
-        match lex_close_inline_entry_with_all(
-            &tail,
-            head,
-            in_progress.as_deref(),
-            &park,
-            &complete,
-            &drop,
-            park_all,
-            complete_all,
-        ) {
-            Ok(CloseInlineLex::Entry {
-                index_range,
-                text_range,
-                ..
-            }) => {
-                let start = index_range.map(|(s, _)| s).unwrap_or(text_range.0);
-                if cursor >= start && cursor <= parent.raw.end {
-                    return true;
-                }
-            }
-            Ok(CloseInlineLex::Dangling { index_range, .. }) => {
-                if cursor >= index_range.0 && cursor <= parent.raw.end {
-                    return true;
-                }
-            }
-            Err(_) => {}
-        }
-        return false;
     }
     false
 }

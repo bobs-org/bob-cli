@@ -32,6 +32,7 @@ mod markers;
 pub(crate) mod merge_in;
 mod model;
 mod move_bullet;
+mod newline_edits;
 pub(crate) mod notebook;
 pub(crate) mod past;
 pub(crate) mod place;
@@ -249,6 +250,8 @@ pub(crate) use self::model::RefParentSource;
 pub(crate) use self::model::SubBulletTarget;
 pub(crate) use self::model::TaskToggleIntent;
 pub(crate) use self::model::TemplateRowSummary;
+pub(crate) use self::newline_edits::newline_edits;
+pub(crate) use self::newline_edits::NewlineEdit;
 pub(crate) use self::notebook::{
     candidate_notebook_route, candidate_notebook_routes,
     discover_notebook_creates, notebook_section_ambiguous_message,

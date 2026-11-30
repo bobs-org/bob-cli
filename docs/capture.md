@@ -5941,6 +5941,9 @@ to every worked task, exactly like `x` plus `- * <text>`. Text after the star
 is literal with no index parsing (`x * 2 bugs fixed` logs `2 bugs fixed`);
 a lone `x *` is incomplete; a close that works no task fails; to log text
 starting with `*`, write `x 1 * foo` (or `x * * foo` for every task).
+An editor can move the entry onto its own bullet, because `capture-parse`
+reports a `newline_edits` entry for the line, and Bob Mac Capture applies it
+on Ctrl+J.
 
 ##### Several entries on bullets
 
@@ -9367,6 +9370,28 @@ classification with `bob capture`. Parse consults local metadata but never
 executes the draft; a successful parse does not guarantee a successful
 capture. Wikilink highlighting is syntax-only and additive; it does
 not change capture routing or diagnostics.
+
+When a whole-item `x` close or `x=` past line holds one cleanly lexed inline
+Work Log entry and no child bullets, JSON may include an additive
+`newline_edits` array. Each entry has `rule: "close_log_entry_bullet"`, an
+inclusive UTF-8 caret window (`caret_min` through `caret_max`), a half-open
+`range` (`start` / `end`) from the owning token's end to the end of the
+line's content, a `replacement`, and a `cursor` offset into the edited draft.
+Pressing the editor's start-the-next-bullet key (Bob Mac Capture's Ctrl+J)
+with a collapsed caret in that window replaces `range` with `replacement`
+and parks the caret at `cursor`. `caret_min` is the end of the line's last
+non-whitespace byte; `caret_max` is the end of the line's content, before
+its terminator, so the caret must end the line with only spaces or tabs after
+it. `replacement` keeps a trailing session chain on the head line, uses the
+draft's preferred line terminator (`\r\n`, else `\r`, else `\n`), and for a
+complete entry adds a fresh `- ` row. A dangling number or star (`x 2`,
+`x *`) moves the token onto `- N |` or `- * |` with no extra placeholder
+row. bob emits an edit only after re-parsing the edited draft with the same
+lexical editor parse: the edited parse keeps the same items and modes, the
+owning item keeps the original `needs` and close selection, and a complete
+entry's log matches (an unnumbered inline entry becomes a positional bullet
+whose `index` is omitted). The field is omitted when empty, so every other
+draft's JSON stays byte-identical, and the grammar revision is unchanged.
 
 Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings. Grammar 37 adds the `%o` off-clock task directive. Grammar 36 adds the fresh `%f` / `%f0` task directives. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives. Grammar 34 admits authored child bullets under a note-less existing-task link
 (`@route:id` or `^route:id`) as task notes, drawers, and requirements; link

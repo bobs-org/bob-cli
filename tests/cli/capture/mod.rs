@@ -63,6 +63,7 @@ mod open_notes;
 mod parse;
 mod parse_blocked_task;
 mod parse_dependency;
+mod parse_newline_edits;
 mod parse_pomodoro;
 mod parse_pomodoro_close;
 mod parse_pomodoro_past;

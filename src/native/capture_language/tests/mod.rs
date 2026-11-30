@@ -139,6 +139,7 @@ mod grammar;
 mod lists;
 mod merge_in;
 mod move_bullet;
+mod newline_edits;
 mod note_goto;
 mod notebook;
 mod past;
