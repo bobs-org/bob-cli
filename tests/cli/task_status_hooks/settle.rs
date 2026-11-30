@@ -324,6 +324,147 @@ fn settle_ignores_cancelled_done_unlinked_and_on_clock_events() {
 }
 
 #[test]
+fn settle_before_buffer_widens_the_meet() {
+    let temp = TempDir::new("bob-cli-settle-before-buffer");
+    let vault = temp.path().join("vault");
+    let daily = vault.join("2026/20260716.md");
+    write_vault(
+        &daily,
+        concat!(
+            "# Daily\n\n",
+            "## Events\n\n",
+            "- [*] #task **1200-1300** Lunch with Kelly #offclock [buffer:: -30m] [type:: MEET] ^lunch-with-kelly\n",
+            "\n## Pomodoros\n\n",
+            "- [ ] () — MEET\n",
+            "  - [[#^lunch-with-kelly]]\n",
+        ),
+    );
+
+    let json = settle_json(&vault, &daily, "2026-07-16 13:00");
+    let settled = json["settled"].as_array().unwrap();
+    assert_eq!(settled.len(), 1);
+    assert_eq!(settled[0]["span"], "1130-1300");
+    assert_eq!(settled[0]["minutes"], 90);
+
+    let after = fs::read_to_string(&daily).unwrap();
+    assert!(
+        after.contains("- [x] (**1130-1300** [off:: 90m]) — MEET"),
+        "buffered closed off-clock MEET:\n{after}"
+    );
+    assert!(
+        after.contains("- [x] #task **1200-1300** Lunch with Kelly"),
+        "meeting span on the event row is untouched:\n{after}"
+    );
+}
+
+#[test]
+fn settle_after_buffer_delays_ended_until_buffer_passes() {
+    let temp = TempDir::new("bob-cli-settle-after-buffer");
+    let vault = temp.path().join("vault");
+    let daily = vault.join("2026/20260716.md");
+    write_vault(
+        &daily,
+        concat!(
+            "# Daily\n\n",
+            "## Events\n\n",
+            "- [*] #task **1200-1300** Lunch #offclock [buffer:: +15m] [type:: MEET] ^lunch\n",
+            "\n## Pomodoros\n\n",
+            "- [ ] () — MEET\n",
+            "  - [[#^lunch]]\n",
+        ),
+    );
+
+    // The meeting ended at 13:00 but the buffered span runs to 13:15.
+    let early = settle_json(&vault, &daily, "2026-07-16 13:00");
+    assert_eq!(early["settled"].as_array().unwrap().len(), 0);
+    assert!(
+        fs::read_to_string(&daily)
+            .unwrap()
+            .contains("- [*] #task **1200-1300** Lunch"),
+        "event stays open while its buffer runs",
+    );
+
+    let json = settle_json(&vault, &daily, "2026-07-16 13:15");
+    let settled = json["settled"].as_array().unwrap();
+    assert_eq!(settled.len(), 1);
+    assert_eq!(settled[0]["span"], "1200-1315");
+    assert_eq!(settled[0]["minutes"], 75);
+
+    let after = fs::read_to_string(&daily).unwrap();
+    assert!(
+        after.contains("- [x] (**1200-1315** [off:: 75m]) — MEET"),
+        "buffered closed off-clock MEET:\n{after}"
+    );
+}
+
+#[test]
+fn settle_both_buffer_sides_widen_the_meet() {
+    let temp = TempDir::new("bob-cli-settle-both-buffers");
+    let vault = temp.path().join("vault");
+    let daily = vault.join("2026/20260716.md");
+    write_vault(
+        &daily,
+        concat!(
+            "# Daily\n\n",
+            "## Events\n\n",
+            "- [*] #task **1200-1300** Lunch #offclock [buffer:: -30m +15m] [type:: MEET] ^lunch\n",
+            "\n## Pomodoros\n\n",
+            "- [ ] () — MEET\n",
+            "  - [[#^lunch]]\n",
+        ),
+    );
+
+    let json = settle_json(&vault, &daily, "2026-07-16 13:15");
+    let settled = json["settled"].as_array().unwrap();
+    assert_eq!(settled.len(), 1);
+    assert_eq!(settled[0]["span"], "1130-1315");
+    assert_eq!(settled[0]["minutes"], 105);
+
+    let after = fs::read_to_string(&daily).unwrap();
+    assert!(
+        after.contains("- [x] (**1130-1315** [off:: 105m]) — MEET"),
+        "buffered closed off-clock MEET:\n{after}"
+    );
+}
+
+#[test]
+fn settle_buffered_span_trims_around_on_clock_session() {
+    let temp = TempDir::new("bob-cli-settle-buffer-trim");
+    let vault = temp.path().join("vault");
+    let daily = vault.join("2026/20260716.md");
+    write_vault(
+        &daily,
+        concat!(
+            "# Daily\n\n",
+            "## Events\n\n",
+            "- [*] #task **1200-1300** Lunch #offclock [buffer:: -30m +15m] [type:: MEET] ^lunch\n",
+            "\n## Pomodoros\n\n",
+            "- [ ] () — MEET\n",
+            "  - [[#^lunch]]\n",
+            "- [x] (**1200-1230** [t:: 30m]) — BUILD\n",
+            "  - [[tasks#^work]]\n",
+        ),
+    );
+    write_file(&vault.join("tasks.md"), "- [ ] #task Work ^work\n");
+
+    let json = settle_json(&vault, &daily, "2026-07-16 13:15");
+    let settled = json["settled"].as_array().unwrap();
+    assert_eq!(settled.len(), 1);
+    assert_eq!(settled[0]["span"], "1130-1315");
+    assert_eq!(settled[0]["minutes"], 75);
+
+    let after = fs::read_to_string(&daily).unwrap();
+    assert!(
+        after.contains("- [x] (**1130-1200** [off:: 30m]) — MEET"),
+        "pre-buffer piece before the worked session:\n{after}"
+    );
+    assert!(
+        after.contains("- [x] (**1230-1315** [off:: 45m]) — MEET"),
+        "post-buffer piece after the worked session:\n{after}"
+    );
+}
+
+#[test]
 fn settle_human_output_names_events() {
     let temp = TempDir::new("bob-cli-settle-human");
     let vault = temp.path().join("vault");

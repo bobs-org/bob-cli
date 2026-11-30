@@ -274,7 +274,8 @@ Tasks still parked under an unstarted `()` placeholder. Every open Event Task
 that is off-clock by the effective clock — `#off` (or a deprecated alias
 `#offclock` / `#off-clock` / `#untracked`) or an inherited area/project clock
 policy (`offclock: true` or a matching `offclock_types:` list), with `#on`
-and `offclock: false` as overrides — whose span
+and `offclock: false` as overrides — whose buffered span
+(`max(00:00, start − before)` to `end + after` from its `[buffer::]` field)
 has ended and whose only Task Link sits under an open untimed `()` MEET
 placeholder settles: back-to-back events cluster (`next.start ≤ cluster end`), every
 on-clock timed session's span (closed or running) is subtracted, and each
@@ -284,7 +285,9 @@ remaining piece of at least 5 minutes becomes a closed
 (the empty-Pomodoro rule then deletes a childless placeholder), and each
 settled event row is completed (`[x]` plus its done date) through the same
 completion path a timed close uses for a meeting that ended inside the
-session. A cluster fully covered by on-clock sessions does not settle.
+session. The closed MEETs occupy the buffered span, so travel and prep
+leave no phantom gaps; the event row itself keeps its meeting span. A cluster
+fully covered by on-clock sessions does not settle.
 Cancelled, done, and unlinked rows never settle. Settling is idempotent, and
 `--dry-run` previews it.
 Reconcile settles only today's ledger; `bob gcal sync -D yesterday` closes

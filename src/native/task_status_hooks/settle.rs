@@ -1,7 +1,7 @@
 //! Settle ended off-clock Event Tasks into closed off-clock MEETs.
 //!
 //! `bob task reconcile` runs this on the current ledger at `now`: every open,
-//! off-clock Event Task whose span has ended and whose only Task Link sits
+//! off-clock Event Task whose buffered span has ended and whose only Task Link sits
 //! under an open untimed `()` placeholder settles. Clustered like sync's past
 //! clusters (`next.start <= cluster end`), trimmed so no piece overlaps an
 //! on-clock timed session, each remaining piece of at least 5 minutes becomes
@@ -102,18 +102,17 @@ pub(crate) fn plan_settle<S: HomeSource>(
         if span.crosses_midnight {
             continue;
         }
-        let start_min = i32::from(span.start_min);
-        let end_min = i32::from(span.end_min);
+        // The event occupies its buffered span: max(00:00, start − before)
+        // through end + after, via the same `EventSpan::buffered` helper the
+        // MEET event run and the agenda use. An event is "ended" when its
+        // buffered end is at or before now.
+        let buffered = span.buffered(event.buffer);
+        let start_min = i32::from(buffered.start_min);
+        let end_min = buffered.end_on_timeline();
         if end_min > now_min {
             continue;
         }
-        let span_text = format!(
-            "{:02}{:02}-{:02}{:02}",
-            span.start_min / 60,
-            span.start_min % 60,
-            span.end_min / 60,
-            span.end_min % 60,
-        );
+        let span_text = buffered.text();
         candidates.push(Candidate {
             line_index: event.line_index,
             block_id,

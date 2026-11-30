@@ -895,6 +895,9 @@ that `#on` wins.
 An ended `#off` Event Task nobody started settles into a closed
 `[off:: Nm]` MEET on the next `bob task reconcile` (see
 [Settled off-clock events](task-status-hooks.md#settled-off-clock-events)).
+Settling uses the buffered span, so the closed MEET covers travel and prep;
+an event whose meeting ended but whose buffer still runs stays open until
+the buffered end passes.
 Cancel the row before it ends to keep it off the record.
 
 ## Buffers
