@@ -199,7 +199,7 @@ anything is written, and any failure rolls the whole batch back.
 | `%p` / `%p<N>` | Write priority level N (bare `%p` = 1) and roll a scheduled date in that level's window |
 | `%c` / `%c<N>` | Capture clipboard content as child bullets (`%c` is one live value; `%c3` is three) |
 | `%t` | Mark the draft's first item as a template; its rows follow the first blank line |
-| `%` | Incomplete directive: add `%c`, `%n`, `%t`, `%l` or write `\%` to keep a literal `%` |
+| `%` | Incomplete directive: add `%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`, `%o` or write `\%` to keep a literal `%` |
 | bare `#` / `%` | Open the task-type or directive menu with no row preselected |
 | `#<type>` | Type a new task or retype the existing task it targets (`#fix`); at either item edge, one per item; unknown names are refused |
 | `#off`, `#on`, `#offclock`, `#off-clock`, `#untracked` | At an item edge, keep the clock tag as task text; it never selects a type |
@@ -10834,13 +10834,19 @@ returns `relation_to_replacement` and `relation_from_replacement` for
 the Add block ID flow. See
 [Linking tasks with '~' and '~~'](#linking-tasks).
 
-A bare `%` opens the `directive` context. Rows are ordered Clip (`%c`),
-Pomodoro note (`%n`), Template (`%t`), then Listen (`%l`) only for a bare-URL
-reference item. A typed letter filters the rows. Each row carries Bob-authored
-`token`, `name`, `summary`, optional `detail` and `disabled_reason`, plus its
-draft replacement and absolute `cursor_after` offset. The details identify
-the Pomodoro `%n` would receive and whether a listen command is configured;
-the menu never reads the clipboard. Disabled rows explain composition rules
+A bare `%` opens the `directive` context. The Item group comes first:
+Clip (`%c`), Pomodoro note (`%n`), Template (`%t`), then Listen (`%l`) only
+on a bare-URL reference item. A Task group follows: Fresh (`%f`), Schedule
+(`%s`), Snooze (`%z`), Priority (`%p`), Off-clock (`%o`). It appears only
+when all three hold: the query is empty, the draft has no template
+directive, and the item creates a task or targets an existing one. Rows
+carry the additive `group` (`item` or `task`) and `kind`. A typed letter
+filters the rows. `%f`, `%s`, `%p`, and `%o` open their Stage-2 rows; `%z`
+uses the `snooze` context. Each row carries Bob-authored `token`, `name`,
+`summary`, optional `detail` and `disabled_reason`, plus its draft
+replacement and absolute `cursor_after` offset. The details identify the
+Pomodoro `%n` would receive and whether a listen command is configured; the
+menu never reads the clipboard. Disabled rows explain composition rules
 such as `%n` beside a route, `%t` on a later item, and `%c` in a template.
 
 Record field-name completion (`record_field`) covers a fresh first-level
