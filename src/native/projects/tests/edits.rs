@@ -210,7 +210,7 @@ fn frontmatter_keys_must_start_at_column_zero() {
 fn terminal_projects_do_not_reconcile_task_schedules() {
     let project = parse_clean_project(
         "Done.md",
-        "---\ntype: [[project]]\nstatus: done\nscheduled: 2026-07-10\n---\n- [x] #task Finished #hide ^prj\n",
+        "---\ntype: [[project]]\nstatus: done\nscheduled: 2026-07-10\n---\n\n- [x] #task Finished #hide ^prj\n",
     );
     let plan = plan_project_sync_at(
         &project,
@@ -227,7 +227,7 @@ fn terminal_projects_do_not_reconcile_task_schedules() {
 fn scheduled_tasks_precede_prj_surfacing_at_local_date_boundary() {
     let future = parse_clean_project(
         "Future.md",
-        "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n- [ ] #task Ship ^prj\n- [ ] #task Work\n",
+        "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n\n- [ ] #task Ship ^prj\n- [ ] #task Work\n",
     );
     let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
     assert_eq!(
@@ -258,7 +258,7 @@ fn scheduled_tasks_precede_prj_surfacing_at_local_date_boundary() {
     ] {
         let due = parse_clean_project(
             "Due.md",
-            "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n- [ ] #task Ship #hide ^prj\n- [x] #task Done #hide\n",
+            "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n\n- [ ] #task Ship #hide ^prj\n- [x] #task Done #hide\n",
         );
         assert_eq!(
             plan_project_sync_at(&due, false, due_today).changes,
@@ -284,7 +284,7 @@ fn scheduled_tasks_precede_prj_surfacing_at_local_date_boundary() {
     // The old sole-`^prj` special case unhides through the normal rule.
     let sole_prj = parse_clean_project(
         "Sole.md",
-        "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n- [ ] #task Ship #hide ^prj\n",
+        "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n\n- [ ] #task Ship #hide ^prj\n",
     );
     assert_eq!(
         plan_project_sync_at(
@@ -304,7 +304,7 @@ fn scheduled_tasks_precede_prj_surfacing_at_local_date_boundary() {
 
 #[test]
 fn scheduled_project_does_not_stamp_or_unhide_a_requirement() {
-    let contents = "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n\
+    let contents = "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n\n\
 - [ ] #task Ship ^prj\n\
 \t- [ ] #hide keep this req\n";
     let project = parse_clean_project("Alpha.md", contents);
@@ -333,7 +333,7 @@ fn due_scheduled_projects_follow_the_normal_surfacing_rule() {
     ] {
         let sites = parse_clean_project(
             "Sites.md",
-            "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n- [ ] #task Ship #hide ^prj\n- [x] #task Done\n",
+            "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n\n- [ ] #task Ship #hide ^prj\n- [x] #task Done\n",
         );
         assert!(
             plan_project_sync_at(&sites, false, today)
@@ -346,7 +346,7 @@ fn due_scheduled_projects_follow_the_normal_surfacing_rule() {
     // Future dates still force exactly one `#hide` and skip surfacing.
     let future = parse_clean_project(
         "Future.md",
-        "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n- [ ] #task Ship ^prj\n",
+        "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n\n- [ ] #task Ship ^prj\n",
     );
     let plan = plan_project_sync_at(
         &future,
@@ -375,7 +375,7 @@ fn due_scheduled_projects_follow_the_normal_surfacing_rule() {
     // `#hide`; a hidden one keeps it.
     let busy_visible = parse_clean_project(
         "Busy.md",
-        "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n- [ ] #task Ship ^prj\n- [ ] #task Work\n",
+        "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n\n- [ ] #task Ship ^prj\n- [ ] #task Work\n",
     );
     assert_eq!(
         plan_project_sync_at(
@@ -399,7 +399,7 @@ fn due_scheduled_projects_follow_the_normal_surfacing_rule() {
     // strips its `#hide`: the `^prj` stays hidden.
     let recovering = parse_clean_project(
         "Recovering.md",
-        "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n- [ ] #task Ship #hide ^prj\n- [ ] #task Work #hide\n",
+        "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n\n- [ ] #task Ship #hide ^prj\n- [ ] #task Work #hide\n",
     );
     let recovering_plan = plan_project_sync_at(
         &recovering,
@@ -417,7 +417,7 @@ fn due_scheduled_projects_follow_the_normal_surfacing_rule() {
     // Past date with an open sub-project stays hidden.
     let parent = parse_clean_project(
         "Parent.md",
-        "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n- [ ] #task Ship parent #hide ^prj\n",
+        "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n\n- [ ] #task Ship parent #hide ^prj\n",
     );
     assert!(
         plan_project_sync_at(
@@ -436,7 +436,7 @@ fn due_scheduled_projects_follow_the_normal_surfacing_rule() {
 fn scheduled_tasks_keep_subproject_ledger_planning() {
     let project = parse_clean_project(
         "Parent.md",
-        "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n- [ ] #task Ship ^prj\n",
+        "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n\n- [ ] #task Ship ^prj\n",
     );
     let plan = plan_project_sync_at(
         &project,
@@ -520,4 +520,59 @@ fn project_parser_splits_surfacing_and_dash_visibility_counts() {
     );
     assert_eq!(project.open_unhidden_count, 4);
     assert_eq!(project.dash_visible_count, 1);
+}
+
+#[test]
+fn project_changes_space_prj_preserves_crlf() {
+    let output = apply_changes(
+        "---\r\ntype: [[project]]\r\n---\r\n- [ ] #task Ship ^prj\r\n",
+        &[ProjectChange::SpacePrjFromProperties],
+    );
+    assert_eq!(
+        output,
+        "---\r\ntype: [[project]]\r\n---\r\n\r\n- [ ] #task Ship ^prj\r\n"
+    );
+}
+
+#[test]
+fn project_changes_space_prj_preserves_bom_and_missing_final_newline() {
+    let output = apply_changes(
+        "\u{feff}---\ntype: [[project]]\n---\n- [ ] #task Ship ^prj",
+        &[ProjectChange::SpacePrjFromProperties],
+    );
+    assert_eq!(
+        output,
+        "\u{feff}---\ntype: [[project]]\n---\n\n- [ ] #task Ship ^prj"
+    );
+}
+
+#[test]
+fn project_changes_space_prj_composes_with_hoist_and_hide() {
+    let contents = "---\ntype: [[project]]\nstatus: wip\nscheduled: 2026-07-11\n---\n- [ ] #task Ship ^prj\n- [ ] #task Work\n";
+    let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
+    let project = parse_clean_project("Combined.md", contents);
+    let plan = plan_project_sync_at(&project, false, today);
+    assert_eq!(
+        plan.changes,
+        vec![
+            ProjectChange::HoistScheduled {
+                scheduled: "2026-07-11".to_string(),
+            },
+            ProjectChange::ReconcileTaskSchedules {
+                scheduled: "2026-07-11".to_string(),
+                policy: TaskSchedulePolicy::for_schedule(
+                    NaiveDate::from_ymd_opt(2026, 7, 11).unwrap(),
+                    today,
+                ),
+                scheduled_task_count: 1,
+                removed_hide_count: 0,
+                prj_hide_changed: true,
+            },
+            ProjectChange::SpacePrjFromProperties,
+        ]
+    );
+    assert_eq!(
+        apply_changes(contents, &plan.changes),
+        "---\ntype: [[project]]\nstatus: wip\n---\n\n- [ ] #task Ship [scheduled:: 2026-07-11] #hide ^prj\n- [ ] #task Work [scheduled:: 2026-07-11]\n"
+    );
 }

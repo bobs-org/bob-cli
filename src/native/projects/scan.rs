@@ -212,6 +212,9 @@ pub(super) fn parse_project(
     };
     let prj_task =
         classify_prj_task(relative_path, &prj_candidates, sub_block, issues);
+    let prj_flush_with_frontmatter = task_lines.iter().any(|task| {
+        task.is_prj && task.line_number == frontmatter.body_start_line + 1
+    });
 
     Some(Project {
         relative_path: relative_path.to_path_buf(),
@@ -226,6 +229,7 @@ pub(super) fn parse_project(
         dash_visible_count,
         task_lines,
         prj_task,
+        prj_flush_with_frontmatter,
     })
 }
 

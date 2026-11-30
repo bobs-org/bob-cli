@@ -40,6 +40,9 @@ pub(super) fn apply_project_changes(
             ProjectChange::HoistScheduled { .. } => {
                 edits.push(remove_frontmatter_scheduled_key(contents)?);
             }
+            ProjectChange::SpacePrjFromProperties => {
+                edits.push(space_prj_from_properties_edit(contents)?);
+            }
         }
     }
     if hoist_scheduled.is_some() || prj_hide.is_some() {
@@ -381,6 +384,20 @@ pub(super) fn prj_line_edit(
     }
 
     Err("failed to locate ^prj task".to_string())
+}
+
+fn space_prj_from_properties_edit(contents: &str) -> Result<TextEdit, String> {
+    let frontmatter = parse_frontmatter(contents)
+        .ok_or_else(|| "failed to locate project frontmatter".to_string())?;
+    let fence = line_spans(contents)
+        .into_iter()
+        .find(|line| line.line_number == frontmatter.body_start_line)
+        .ok_or_else(|| "failed to locate project frontmatter".to_string())?;
+    Ok(TextEdit {
+        start: fence.next_start,
+        end: fence.next_start,
+        replacement: line_ending(contents, fence).to_string(),
+    })
 }
 
 pub(super) fn remove_frontmatter_scheduled_key(

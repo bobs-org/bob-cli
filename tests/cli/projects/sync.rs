@@ -80,7 +80,7 @@ fn project_note(status: &str, parent: Option<&str>, prj: &str) -> String {
         .map(|target| format!("parent: \"[[{target}]]\"\n"))
         .unwrap_or_default();
     format!(
-        "---\ntype: [[project]]\nstatus: {status}\n{parent_line}---\n{prj}\n"
+        "---\ntype: [[project]]\nstatus: {status}\n{parent_line}---\n\n{prj}\n"
     )
 }
 
@@ -92,7 +92,7 @@ fn projects_sync_combines_lifecycle_catalog_and_legacy_removal_in_one_write() {
     // marker that must retire into the generated catalog in the same write.
     write_file(
         &vault.join("Parent.md"),
-        "---\ntype: [[project]]\nstatus: wip\n---\n- [x] #task Ship parent #hide ^prj\n\t- 🧩 **Sub-projects:** [[Kid]]\n\nUnrelated prose.\n\n- [x] #task Log entry\n",
+        "---\ntype: [[project]]\nstatus: wip\n---\n\n- [x] #task Ship parent #hide ^prj\n\t- 🧩 **Sub-projects:** [[Kid]]\n\nUnrelated prose.\n\n- [x] #task Log entry\n",
     );
     write_file(
         &vault.join("Kid.md"),
@@ -227,7 +227,7 @@ fn projects_sync_maintains_area_and_terminal_hosts_and_warns_safely() {
     // an invalid lifecycle host still gets safe catalog maintenance.
     write_file(
         &vault.join("Broken.md"),
-        "---\ntype: [[project]]\nstatus: wip\n---\n- [ ] #task Broken parent #hide ^prj\n",
+        "---\ntype: [[project]]\nstatus: wip\n---\n\n- [ ] #task Broken parent #hide ^prj\n",
     );
     write_file(
         &vault.join("WarnKid.md"),
@@ -330,7 +330,7 @@ fn projects_sync_damaged_host_keeps_bytes_while_healthy_hosts_commit() {
     );
     write_file(
         &vault.join("Bad.md"),
-        "---\ntype: [[project]]\nstatus: wip\n---\n- [ ] #task Bad ^prj\n\n## Projects\n\n> [!projects\n>\n> - **[[Kid]]** — Old.\n",
+        "---\ntype: [[project]]\nstatus: wip\n---\n\n- [ ] #task Bad ^prj\n\n## Projects\n\n> [!projects\n>\n> - **[[Kid]]** — Old.\n",
     );
     commit_all(&vault, "damaged fixture");
     let base = head(&vault);
@@ -529,5 +529,91 @@ fn unreachable_remote_yields_sync_failed_with_network_kind() {
             .contains("the vault remote is unreachable"),
         "{}",
         payload["error"]
+    );
+}
+
+#[test]
+fn projects_sync_dry_run_reports_prj_spacing_line_and_summary() {
+    let temp = TempDir::new("bob-cli-projects-spacing-dry");
+    let vault = online_vault(&temp);
+    write_file(
+        &vault.join("Flush.md"),
+        "---\ntype: [[project]]\nstatus: wip\n---\n- [ ] #task Ship ^prj\n",
+    );
+    commit_all(&vault, "flush fixture");
+
+    let dry = run_sync(&vault, &temp, &["-d"], NOW);
+    assert_success(&dry);
+    let out = stdout(&dry);
+    assert!(
+        out.contains("would add blank line above ^prj  property card spacing"),
+        "dry run must name the spacing rule:\n{}",
+        format_output(&dry)
+    );
+    assert_eq!(
+        fs::read_to_string(vault.join("Flush.md")).unwrap(),
+        "---\ntype: [[project]]\nstatus: wip\n---\n- [ ] #task Ship ^prj\n"
+    );
+}
+
+#[test]
+fn projects_sync_json_reports_prj_spacing_event() {
+    let temp = TempDir::new("bob-cli-projects-spacing-json");
+    let vault = online_vault(&temp);
+    write_file(
+        &vault.join("Flush.md"),
+        "---\ntype: [[project]]\nstatus: wip\n---\n- [ ] #task Ship ^prj\n",
+    );
+    commit_all(&vault, "flush fixture");
+
+    let dry = run_sync(&vault, &temp, &["-f", "json", "-d"], NOW);
+    assert_success(&dry);
+    let payload = json_output(&dry);
+    let events = payload["events"].as_array().unwrap();
+    assert!(
+        events.iter().any(|event| {
+            event["kind"] == "prj_spacing" && event["project"] == "Flush"
+        }),
+        "json dry run must emit prj_spacing:\n{payload}"
+    );
+}
+
+#[test]
+fn projects_sync_writes_blank_line_above_flush_prj_in_one_commit() {
+    let temp = TempDir::new("bob-cli-projects-spacing-live");
+    let vault = online_vault(&temp);
+    write_file(
+        &vault.join("Flush.md"),
+        "---\ntype: [[project]]\nstatus: wip\n---\n- [ ] #task Ship ^prj\n",
+    );
+    commit_all(&vault, "flush fixture");
+    let base = head(&vault);
+
+    let applied = run_sync(&vault, &temp, &[], NOW);
+    assert_success(&applied);
+    assert_eq!(commits_since(&vault, &base), 1, "one scoped commit");
+    assert_eq!(
+        fs::read_to_string(vault.join("Flush.md")).unwrap(),
+        "---\ntype: [[project]]\nstatus: wip\n---\n\n- [ ] #task Ship ^prj\n"
+    );
+    let applied_out = stdout(&applied);
+    assert!(
+        applied_out
+            .contains("added blank line above ^prj  property card spacing"),
+        "live run must report the write:\n{}",
+        format_output(&applied)
+    );
+    assert!(
+        applied_out.contains("1 ^prj lines spaced"),
+        "live run must include the spacing summary:\n{}",
+        format_output(&applied)
+    );
+
+    let rerun = run_sync(&vault, &temp, &[], NOW);
+    assert_success(&rerun);
+    assert_eq!(
+        commits_since(&vault, &base),
+        1,
+        "rerun must not commit again"
     );
 }

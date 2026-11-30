@@ -63,6 +63,10 @@ pub(super) struct Project {
     pub(super) dash_visible_count: usize,
     pub(super) task_lines: Vec<ProjectTaskLine>,
     pub(super) prj_task: PrjTask,
+    /// True when the first body line after the closing frontmatter fence
+    /// is the note's valid `^prj` task (no blank line, heading, or prose
+    /// in between).
+    pub(super) prj_flush_with_frontmatter: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

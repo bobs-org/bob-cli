@@ -16,7 +16,7 @@ fn projects_sync_propagates_scheduled_task_properties_at_date_boundary() {
     let temp = TempDir::new("bob-cli-projects-scheduled-properties");
     let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
     let project = vault.join("Future.md");
-    let original = "---\r\ntype: [[project]]\r\nstatus: wip\r\nscheduled: 2026-07-11\r\n---\r\n- [ ] #task Ship [p:: 1] [scheduled:: 2026-06-01] ^prj\r\n  - [/] #task Nested work ^nested\r\n1. [x] #task Completed #hide\r\n- [-] Canceled #hidden\r\n```md\r\n- [ ] fenced example\r\n```\r\nThis mentions - [ ] checkbox prose\r\n";
+    let original = "---\r\ntype: [[project]]\r\nstatus: wip\r\nscheduled: 2026-07-11\r\n---\r\n\r\n- [ ] #task Ship [p:: 1] [scheduled:: 2026-06-01] ^prj\r\n  - [/] #task Nested work ^nested\r\n1. [x] #task Completed #hide\r\n- [-] Canceled #hidden\r\n```md\r\n- [ ] fenced example\r\n```\r\nThis mentions - [ ] checkbox prose\r\n";
     write_file(&project, original);
     commit_all(&vault, "fixture");
 
@@ -66,7 +66,7 @@ fn projects_sync_propagates_scheduled_task_properties_at_date_boundary() {
         "unexpected sync output:\n{}",
         format_output(&applied)
     );
-    let hoisted = "---\r\ntype: [[project]]\r\nstatus: wip\r\n---\r\n- [ ] #task Ship [p:: 1] [scheduled:: 2026-07-11] #hide ^prj\r\n  - [/] #task Nested work [scheduled:: 2026-07-11] ^nested\r\n1. [x] #task Completed\r\n- [-] Canceled #hidden\r\n```md\r\n- [ ] fenced example\r\n```\r\nThis mentions - [ ] checkbox prose\r\n";
+    let hoisted = "---\r\ntype: [[project]]\r\nstatus: wip\r\n---\r\n\r\n- [ ] #task Ship [p:: 1] [scheduled:: 2026-07-11] #hide ^prj\r\n  - [/] #task Nested work [scheduled:: 2026-07-11] ^nested\r\n1. [x] #task Completed\r\n- [-] Canceled #hidden\r\n```md\r\n- [ ] fenced example\r\n```\r\nThis mentions - [ ] checkbox prose\r\n";
     assert_eq!(fs::read_to_string(&project).unwrap(), hoisted);
 
     let due = bob_command()
@@ -113,7 +113,7 @@ fn projects_sync_then_task_status_hooks_blocks_and_recovers_propagated_tasks() {
     let due_daily = vault.join("2026/20260717.md");
     write_file(
         &project,
-        "---\ntype: [[project]]\nstatus: wip\nscheduled: 2026-07-17\n---\n- [ ] #task Ship roadmap ^prj\n- [/] #task Implement milestone #hide ^milestone\n",
+        "---\ntype: [[project]]\nstatus: wip\nscheduled: 2026-07-17\n---\n\n- [ ] #task Ship roadmap ^prj\n- [/] #task Implement milestone #hide ^milestone\n",
     );
     write_file(&before_daily, "## Pomodoros\n");
     write_file(&due_daily, "## Pomodoros\n");
@@ -203,7 +203,7 @@ fn project_schedule_tasks_flip_between_dash_and_blocked_queries_when_due() {
     let due_daily = vault.join("2026/20260717.md");
     write_file(
         &project,
-        "---\ntype: [[project]]\nstatus: wip\nscheduled: 2026-07-17\n---\n- [ ] #task Ship roadmap ^prj\n- [ ] #task Implement query transition #hide ^transition\n",
+        "---\ntype: [[project]]\nstatus: wip\nscheduled: 2026-07-17\n---\n\n- [ ] #task Ship roadmap ^prj\n- [ ] #task Implement query transition #hide ^transition\n",
     );
     write_file(&before_daily, "## Pomodoros\n");
     write_file(&due_daily, "## Pomodoros\n");
@@ -337,7 +337,7 @@ fn projects_sync_shows_sole_prj_task_when_schedule_is_due() {
     let project = vault.join("Sole.md");
     write_file(
         &project,
-        "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n- [ ] #task Ship #hide ^prj\n",
+        "---\ntype: [[project]]\nscheduled: 2026-07-11\n---\n\n- [ ] #task Ship #hide ^prj\n",
     );
     commit_all(&vault, "fixture");
 
@@ -364,7 +364,7 @@ fn projects_sync_shows_sole_prj_task_when_schedule_is_due() {
     );
     assert_eq!(
         fs::read_to_string(project).unwrap(),
-        "---\ntype: [[project]]\n---\n- [ ] #task Ship [scheduled:: 2026-07-11] ^prj\n"
+        "---\ntype: [[project]]\n---\n\n- [ ] #task Ship [scheduled:: 2026-07-11] ^prj\n"
     );
 
     let again = bob_command()
@@ -392,7 +392,7 @@ fn projects_sync_surfaces_due_scheduled_project_with_only_closed_tasks() {
     let temp = TempDir::new("bob-cli-projects-scheduled-sites");
     let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
     let project = vault.join("Sites.md");
-    let original = "---\ntype: [[project]]\n---\n- [ ] #task Ship #hide [scheduled:: 2026-08-08] ^prj\n- [x] #task Done\n";
+    let original = "---\ntype: [[project]]\n---\n\n- [ ] #task Ship #hide [scheduled:: 2026-08-08] ^prj\n- [x] #task Done\n";
     write_file(&project, original);
     commit_all(&vault, "fixture");
 
@@ -426,7 +426,7 @@ fn projects_sync_surfaces_due_scheduled_project_with_only_closed_tasks() {
     assert_success(&applied);
     assert_eq!(
         fs::read_to_string(&project).unwrap(),
-        "---\ntype: [[project]]\n---\n- [ ] #task Ship [scheduled:: 2026-08-08] ^prj\n- [x] #task Done\n"
+        "---\ntype: [[project]]\n---\n\n- [ ] #task Ship [scheduled:: 2026-08-08] ^prj\n- [x] #task Done\n"
     );
 
     let again = bob_command()
@@ -456,9 +456,9 @@ fn projects_schedule_errors_are_per_file_and_leave_invalid_file_untouched() {
     write_file(&invalid, invalid_contents);
     write_file(
         &vault.join("Quoted.md"),
-        "---\ntype: [[project]]\nscheduled: \"2026-07-11\"\n---\n- [ ] #task Quoted ^prj\n",
+        "---\ntype: [[project]]\nscheduled: \"2026-07-11\"\n---\n\n- [ ] #task Quoted ^prj\n",
     );
-    let terminal_contents = "---\ntype: [[project]]\nstatus: done\nscheduled: 2026-07-11\n---\n- [x] #task Closed #hide ^prj\n";
+    let terminal_contents = "---\ntype: [[project]]\nstatus: done\nscheduled: 2026-07-11\n---\n\n- [x] #task Closed #hide ^prj\n";
     write_file(&vault.join("Closed.md"), terminal_contents);
     commit_all(&vault, "fixture");
 

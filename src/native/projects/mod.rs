@@ -73,7 +73,8 @@ anchored with ^prj.\n\n\
 The list subcommand is read-only: it scans project notes, validates leftover \
 scheduled: YYYY-MM-DD frontmatter and inline [scheduled:: YYYY-MM-DD] on \
 ^prj, counts open #task items, counts open non-hidden tasks, and shows the \
-current ^prj state. The sync subcommand updates project lifecycles, hoists leftover \
+current ^prj state. The sync subcommand updates project lifecycles, inserts a \
+blank line between the property card and a flush ^prj task, hoists leftover \
 frontmatter scheduled onto ^prj, propagates that date onto ordinary tasks, \
 and repairs the generated ## Projects catalog in one guarded transaction.",
         )
@@ -115,7 +116,10 @@ A checked ^prj task sets frontmatter status to done. A canceled ^prj task sets \
 status to canceled. Active projects with no non-hidden open tasks and no \
 open sub-projects have the #hide tag removed from their open ^prj task so \
 it surfaces in dash.md's Tasks section; projects with non-hidden open tasks \
-or open sub-projects get #hide added back. Leftover scheduled: YYYY-MM-DD \
+or open sub-projects get #hide added back. When the first line after the \
+closing frontmatter fence is the ^prj task, sync inserts one blank line \
+between them (already-spaced notes and notes with other content there stay \
+untouched). Leftover scheduled: YYYY-MM-DD \
 frontmatter is hoisted onto ^prj as [scheduled:: YYYY-MM-DD] and the key is \
 deleted when ^prj is open (frontmatter wins when both exist). Terminal projects \
 are skipped silently. A missing ^prj leaves the key in place with the 'cannot \

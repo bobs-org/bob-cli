@@ -817,6 +817,7 @@ fn journal_identity_applies_without_a_calendar_badge() {
 
 #[test]
 fn row_badge_decodes_without_a_journal_entry() {
+    let _now = guard_now();
     let dir = tempfile::tempdir().expect("vault");
     let vault = dir.path();
     let url = calendar_url("badge-only");

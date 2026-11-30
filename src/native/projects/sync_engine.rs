@@ -242,6 +242,13 @@ impl SyncReport {
             .count()
     }
 
+    fn prj_spacing_count(&self) -> usize {
+        self.lifecycle_events
+            .iter()
+            .filter(|event| matches!(event, SyncEvent::PrjSpacing { .. }))
+            .count()
+    }
+
     fn warning_count(&self) -> usize {
         self.lifecycle_events
             .iter()
@@ -329,6 +336,10 @@ fn lifecycle_event_json(event: &SyncEvent) -> Value {
             "kind": "hoisted_schedule",
             "project": project_name,
             "scheduled": scheduled,
+        }),
+        SyncEvent::PrjSpacing { project_name } => json!({
+            "kind": "prj_spacing",
+            "project": project_name,
         }),
         SyncEvent::Warning {
             project_name,
@@ -934,6 +945,7 @@ pub(crate) fn print_human(report: &SyncReport) {
                 | SyncEvent::PrjEdit { project_name, .. }
                 | SyncEvent::TaskSchedules { project_name, .. }
                 | SyncEvent::HoistedSchedule { project_name, .. }
+                | SyncEvent::PrjSpacing { project_name, .. }
                 | SyncEvent::Warning { project_name, .. } => project_name.len(),
             })
             .max()
@@ -987,6 +999,7 @@ pub(crate) fn print_human(report: &SyncReport) {
             | SyncEvent::PrjEdit { project_name, .. }
             | SyncEvent::TaskSchedules { project_name, .. }
             | SyncEvent::HoistedSchedule { project_name, .. }
+            | SyncEvent::PrjSpacing { project_name, .. }
             | SyncEvent::Warning { project_name, .. } => project_name.len(),
         })
         .max()
@@ -1049,6 +1062,10 @@ pub(crate) fn print_human(report: &SyncReport) {
     if hoisted > 0 {
         summary.push_str(&format!(" {separator} {hoisted} schedules hoisted"));
     }
+    let spaced = report.prj_spacing_count();
+    if spaced > 0 {
+        summary.push_str(&format!(" {separator} {spaced} ^prj lines spaced"));
+    }
     let catalog_changed = report
         .catalog_events
         .iter()
@@ -1081,6 +1098,7 @@ fn render_lifecycle(
         | SyncEvent::PrjEdit { project_name, .. }
         | SyncEvent::TaskSchedules { project_name, .. }
         | SyncEvent::HoistedSchedule { project_name, .. }
+        | SyncEvent::PrjSpacing { project_name, .. }
         | SyncEvent::Warning { project_name, .. } => project_name,
     };
     let padded = pad_right(project_name, width);
@@ -1175,6 +1193,15 @@ fn render_lifecycle(
             format!(
                 "  {prefix} {project_cell}  {verb} scheduled {scheduled} onto ^prj  leftover frontmatter"
             )
+        }
+        SyncEvent::PrjSpacing { .. } => {
+            let prefix = styler.success_prefix(dry_run);
+            let verb = if dry_run {
+                "would add blank line above ^prj"
+            } else {
+                "added blank line above ^prj"
+            };
+            format!("  {prefix} {project_cell}  {verb}  property card spacing")
         }
         SyncEvent::Warning {
             message, detail, ..

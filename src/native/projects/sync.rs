@@ -27,6 +27,9 @@ pub(crate) enum SyncEvent {
         project_name: String,
         scheduled: String,
     },
+    PrjSpacing {
+        project_name: String,
+    },
     Warning {
         project_name: String,
         message: String,
@@ -66,6 +69,7 @@ pub(super) enum ProjectChange {
     HoistScheduled {
         scheduled: String,
     },
+    SpacePrjFromProperties,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +126,9 @@ impl ProjectChange {
             Self::HoistScheduled { scheduled } => SyncEvent::HoistedSchedule {
                 project_name: project_name.to_string(),
                 scheduled: scheduled.clone(),
+            },
+            Self::SpacePrjFromProperties => SyncEvent::PrjSpacing {
+                project_name: project_name.to_string(),
             },
         }
     }
@@ -320,6 +327,10 @@ pub(super) fn plan_project_sync_at(
                 plan.changes.push(ProjectChange::AddHideTag { reason });
             }
         }
+    }
+
+    if project.prj_flush_with_frontmatter {
+        plan.changes.push(ProjectChange::SpacePrjFromProperties);
     }
 
     plan

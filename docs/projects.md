@@ -10,7 +10,8 @@ anchored with `^prj`. Typical CLI order:
    — derive `[?]` Blocked markers for any schedules just written
 
 `sync` writes `#hide`, `## Projects` catalogs, and inline `[scheduled::]`
-fields, and hoists leftover frontmatter `scheduled` onto `^prj`. It does
+fields, hoists leftover frontmatter `scheduled` onto `^prj`, and inserts a
+blank line when `^prj` sits flush against the property card. It does
 not change checkboxes. The Bob Navigation
 Hotkeys Task Card in Obsidian can write schedules or priorities and reconcile
 Blocked in one editor transaction; those gestures are not part of the CLI
@@ -104,6 +105,18 @@ type: "[[project]]"
 
 Bare `type: [[project]]` is accepted too. The scan skips `done/`, `.git/`,
 `.obsidian/`, `_templates/`, and `_generated/`.
+
+The canonical note head puts one blank line between the closing frontmatter
+fence (the Project Card) and the `^prj` task:
+
+```markdown
+---
+type: "[[project]]"
+status: wip
+---
+
+- [ ] #task #prj <completion criteria> #hide ^prj
+```
 
 `sync` also reads an optional `parent` frontmatter field when it is an Obsidian
 wikilink, such as `parent: "[[Parent Project]]"`.
@@ -280,6 +293,16 @@ project's completion criteria.
   non-task lines, and checkbox-like prose are ignored. `BOB_NOW` overrides the
   local date boundary for deterministic previews and tests; repeated syncs are
   idempotent.
+- When the first line after the closing frontmatter `---` is the note's `^prj`
+  task, sync inserts exactly one blank line between them. It never removes or
+  collapses blank lines, and it leaves notes where other content (an H1, a nav
+  line, prose) sits between the fence and `^prj`. The inserted line ending
+  matches the closing fence (`\r\n` on CRLF notes). BOM, YAML, the `^prj`
+  line, and the final-newline state stay byte-identical. Dry runs report
+  `would add blank line above ^prj`; live runs report
+  `added blank line above ^prj`, both with reason `property card spacing`.
+  The summary appends `N ^prj lines spaced` when the count is nonzero.
+  Repeated syncs are idempotent. This applies at every project status.
 
 For a valid project date `P`, the ordinary-task contract is:
 
@@ -1471,6 +1494,7 @@ Typical action output (the exact rows depend on the vault):
   ok sase_blog  would set status: wip -> done  ^prj task checked
   ok bob        would remove #hide from ^prj  no non-hidden open tasks or open sub-projects
   ok athena     would add #hide to ^prj  project has open sub-projects
+  ok abby_connect_four  would add blank line above ^prj  property card spacing
   ok roadmap    would hoist scheduled 2026-07-16 onto ^prj  leftover frontmatter
   ok roadmap    would schedule 4 tasks 2026-07-16  ^prj scheduled is future
   ok roadmap    would write projects catalog
