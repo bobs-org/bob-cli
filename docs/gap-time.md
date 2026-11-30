@@ -282,5 +282,23 @@ The idle agenda day ribbon row, its tick, folding, and accessibility land in
 
 ### Menu bar
 
-The menu bar consumes `[GAPS]` and adds Gap Time tooltip lines and the phi
-anchor in `menu-bar-gaps`.
+Hammerspoon's Pomodoro status item is a read-only consumer of
+`bob pomodoro --show-stale --worked --last --gaps`. It paints bob's idle
+tokens and never recomputes Gap Time. An older `bob` that rejects `--gaps`
+(exit 2) falls back to `--show-stale --worked --last`, then to
+`--show-stale --worked` if `--last` is also unknown.
+
+The idle parser accepts an optional `[GAPS <minutes>m <percent>%]` token
+between `[WORKED …]` and `[LAST …]`. The token is omitted when the day has
+no span. Any other unknown idle token still hides the item.
+
+The idle tooltip and dropdown gain a disabled
+`Gap time today 6h 00m · 37% tracked` line from that token (minutes
+formatted like bob's `display.gaps`, coverage taken as bob printed it). The
+menu-bar title is unchanged.
+
+When `[LAST HHMM-HHMM]` gives today's last end, the Fibonacci `φ Nm`
+reminder anchors to that end so it tracks the true open gap. With no last
+end, the reminder keeps the app-local anchor. Wake and unlock re-anchor to
+now only when no last end is known; with a last end they keep that ledger
+end.
