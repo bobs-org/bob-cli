@@ -12,84 +12,84 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 
 ## Token index
 
-| Token | Meaning | Heading |
-| --- | --- | --- |
-| Bare public URL | Queue in `mac_inbox` | [Bare public URL](#bare-public-url) |
-| `URL @route` / `@route URL` | Route the reference | [`URL @route`](#url-at-route) |
-| `URL %l` / `URL %l @route` | Reference plus audio | [`URL %l`](#url-listen) |
-| `-r route` | Force URL or task route | [`-r`](#cli-route) |
-| `@@route` | Default destination for unrouted items | [`@@route`](#global-route) |
-| `%t` | Expand one capture per template row | [`%t`](#template) |
-| `%` | **Picker:** choose a capture directive | [Bare `%`](#percent-picker) |
-| `#` | **Picker:** choose a task type | [Bare `#`](#hash-picker) |
-| `@route` | Task to `<route>.md` | [`@route`](#at-route) |
-| `@dir/` / `@dir/^stem` / `@dir/stem` | Record create, explicit stem, or update | [Record notes](#record-notes) |
-| `@route#Section` / `@route#section^id` | Bullet under a matching heading | [`@route#Section`](#at-route-section) |
-| Notebook `@route`, `@route#section`, `@route^id`, `@route+id` | Notebook note, section, ID, or child | [Notebook capture](../notebooks.md#capture) |
-| `@route#` | Bullet under any non-`Tasks` heading | [`@route#`](#at-route-any-section) |
-| `@route^block-id` | New task with explicit block ID | [`@route^block-id`](#at-route-caret) |
-| whole-draft `@route^block-id` | **Go To:** open the block in Obsidian | [`@route^block-id` Go To](#at-route-caret-goto) |
-| `@route:block-id` | New Next task and Pomodoro Task Link | [`@route:block-id`](#at-route-colon) |
-| `@route:block-id#pomodoro` | Same under a named Pomodoro | [`@route:block-id#pomodoro`](#at-route-colon-named) |
-| `@route:block-id=<X>` / `@route:block-id=name` | Same, then start the session | [`@route:block-id=<X>`](#at-route-colon-start) |
-| `@route:block-id` with no other text | Link an existing task into today's ledger | [Link an existing task](#link-existing) |
-| `^route:block-id` | Active-task link spelling | [`^route:block-id`](#caret-active-task) |
-| `:<query>` | **Picker:** choose an open task to link | [`:<query>`](#colon-picker) |
-| `/<query>` | **Picker:** choose an open task to open | [`/<query>`](#slash-picker) |
-| `//<query>` | **Picker:** choose a living note | [`//<query>`](#double-slash-picker) |
-| `+query` | **Picker:** choose a parent task | [`+query`](#plus-parent-picker) |
-| lone `+` | Editor parent picker; Escape leaves `+5m` unchanged | [lone `+`](#lone-plus) |
-| `&note:block-id` | Add a prerequisite to the captured task | [`&note:block-id`](#ampersand-prereq) |
-| `&` / `&query` | **Picker:** choose a prerequisite | [`&`](#ampersand-picker) |
-| `^route:block-id &note:id` | Add prerequisite to an existing task | [Add a prerequisite](#add-prereq-existing) |
-| `*note:block-id` | Block the captured task with a named task | [`*note:block-id`](#star-blocks) |
-| `*query` | **Picker:** choose a blocked task | [`*query`](#star-picker) |
-| `^route:block-id *note:id` | Existing owner blocks an existing task | [Block from an existing owner](#star-existing) |
-| `~note:block-id` | This task links to that task, with an optional label | [`~note:block-id`](#tilde-link) |
-| `~note:block-id\|\|label` | Same link; hide this one-off label after capture | [`~note:block-id`](#tilde-link) |
-| `~~note:block-id` | That task links to this task, with an optional label | [`~~note:block-id`](#tilde-tilde-link) |
-| `^route:block-id ~note:id` | Relate an existing owner | [Relate an existing owner](#tilde-existing) |
-| `!` / `!query` | **Picker:** choose a task to complete | [`!`](#bang-picker) |
-| `!note:block-id` | Complete an existing open task | [`!note:block-id`](#bang-complete) |
-| `+[N]` | Extend today's timed Pomodoro | [`+[N]`](#plus-adjust) |
-| `-[N]` | Shorten today's timed Pomodoro | [`-[N]`](#minus-adjust) |
-| `++[N]` | Shift the session later | [`++[N]`](#plus-plus-shift) |
-| `--[N]` | Shift the session earlier | [`--[N]`](#minus-minus-shift) |
-| `=` / `=<X>` | Start next Pomodoro or restart | [`=`](#equals-start) |
-| `=name` | Start a named Pomodoro | [`=name`](#equals-named) |
-| `=/[base][#type…]` | Split types into separate planned Pomodoros | [`=/`](#equals-split) |
-| `=*[source][#destination…]` | Merge the next planned Pomodoro or named destinations into one open session | [`=*`](#equals-merge) |
-| `~<K>` | Drop queued Task Links from the start | [`~<K>`](#tilde-drop) |
-| `x` | Close today's timed Pomodoro | [`x`](#x-close) |
-| `[N]x` | Close at N blocks | [`[N]x`](#nx-close) |
-| `x=E[s][!][=X]` | Record a past Pomodoro by end time, segment, or clock (`~HHMM`) | [Recording past Pomodoros](#recording-past-pomodoros) |
-| `x!<M>` | Close and complete Task Links | [`x!<M>`](#x-complete-links) |
-| `x*<P>` | Close and park Task Links | [`x*<P>`](#x-park-links) |
-| `x~<K>` | Close and drop Task Links | [`x~<K>`](#x-drop-links) |
-| Work Log | Log work onto closed tasks | [Work Log](#x-work-log) |
-| `+2 x` / `x =` | Chain session operators on one line | [Operator chain](#operator-chain) |
-| `@route:block-id=x` | Link task, then close | [`@route:block-id=x`](#link-then-close) |
-| `@route^block-id@` | Project note; notebook with `%n` | [`@route^block-id@`](#project-note-seal) |
-| `@route:block-id@` | Create project note and offer open tasks | [`@route:block-id@`](#project-note-offer) |
-| `:id` | Project-note child: name, Next, link | [`:id` child](#project-colon-child) |
-| `^id` | Project-note child: name only | [`^id` child](#project-caret-child) |
-| `@route+block-id` | Child bullet under a task | [`@route+block-id`](#plus-child) |
-| `@route+id @route+id` | Apply capture to a target run | [Target run](#plus-child-target-run) |
-| `@a+x @b+y > @c` / `@a+x @b+y > @c+id` / `@a+x > @c+id#drawer` / `@a+x > @c#section` | Transfer or merge tasks with `>` | [`>` transfer](#transfer) |
-| `T < @a+x @b+y` | Merge into the new task | [`<` merge-in](#merge-in) |
-| `@route+block-id#drawer` | Child inside a task drawer | [`@route+block-id#drawer`](#plus-child-section) |
-| `- #drawer` / `- #Section` | Drawer, or notebook section under `@nb`/`%n` | [Drawer bullets](#drawer-bullets) |
-| `- [ ] text` | Requirement | [Requirement bullets](../capture.md#requirement-bullets) |
-| `@route+block-id` with no other text | Ensure Next; move its Task Link | [Ensure Next](#plus-ensure-next) |
-| `@route+block-id!` | Toggle the task's Pomodoro Task Link | [`@route+block-id!`](#plus-toggle) |
-| `%n` | Pomodoro note, or notebook with `@parent^id@` | [`%n`](#trailing-hash) |
-| `%f` / `%f0` | Fresh Next, or fresh Ready P0 that skips today's walk | [`%f`](#percent-fresh) |
-| `%s` / `%s<N>` | Schedule N days ahead; checkbox tasks start Blocked | [`%s`](#percent-schedule) |
-| `%z<when>` | Snooze until later today | [`%z`](#percent-snooze) |
-| `%p` / `%p<N>` | Set priority and roll scheduled date | [`%p`](#percent-priority) |
-| `%o` | Tag new task `#off` | [`%o`](#percent-offclock) |
-| `%c` / `%c<N>` | Capture clipboard as child bullets | [`%c`](#percent-clipboard) |
-| `#<type>` | Type a task or retype its target | [`#<type>`](#hash-type) |
+| Token | Meaning |
+| --- | --- |
+| [Bare public URL](#bare-public-url) | Queue in `mac_inbox` |
+| [`URL @route` / `@route URL`](#url-at-route) | Route the reference |
+| [`URL %l` / `URL %l @route`](#url-listen) | Reference plus audio |
+| [`-r route`](#cli-route) | Force URL or task route |
+| [`@@route`](#global-route) | Default destination for unrouted items |
+| [`%t`](#template) | Expand one capture per template row |
+| [`%`](#percent-picker) | **Picker:** choose a capture directive |
+| [`#`](#hash-picker) | **Picker:** choose a task type |
+| [`@route`](#at-route) | Task to `<route>.md` |
+| [`@dir/` / `@dir/^stem` / `@dir/stem`](#record-notes) | Record create, explicit stem, or update |
+| [`@route#Section` / `@route#section^id`](#at-route-section) | Bullet under a matching heading |
+| [Notebook `@route`, `@route#section`, `@route^id`, `@route+id`](../notebooks.md#capture) | Notebook note, section, ID, or child |
+| [`@route#`](#at-route-any-section) | Bullet under any non-`Tasks` heading |
+| [`@route^block-id`](#at-route-caret) | New task with explicit block ID |
+| [whole-draft `@route^block-id`](#at-route-caret-goto) | **Go To:** open the block in Obsidian |
+| [`@route:block-id`](#at-route-colon) | New Next task and Pomodoro Task Link |
+| [`@route:block-id#pomodoro`](#at-route-colon-named) | Same under a named Pomodoro |
+| [`@route:block-id=<X>` / `@route:block-id=name`](#at-route-colon-start) | Same, then start the session |
+| [`@route:block-id` with no other text](#link-existing) | Link an existing task into today's ledger |
+| [`^route:block-id`](#caret-active-task) | Active-task link spelling |
+| [`:<query>`](#colon-picker) | **Picker:** choose an open task to link |
+| [`/<query>`](#slash-picker) | **Picker:** choose an open task to open |
+| [`//<query>`](#double-slash-picker) | **Picker:** choose a living note |
+| [`+query`](#plus-parent-picker) | **Picker:** choose a parent task |
+| [lone `+`](#lone-plus) | Editor parent picker; Escape leaves `+5m` unchanged |
+| [`&note:block-id`](#ampersand-prereq) | Add a prerequisite to the captured task |
+| [`&` / `&query`](#ampersand-picker) | **Picker:** choose a prerequisite |
+| [`^route:block-id &note:id`](#add-prereq-existing) | Add prerequisite to an existing task |
+| [`*note:block-id`](#star-blocks) | Block the captured task with a named task |
+| [`*query`](#star-picker) | **Picker:** choose a blocked task |
+| [`^route:block-id *note:id`](#star-existing) | Existing owner blocks an existing task |
+| [`~note:block-id`](#tilde-link) | This task links to that task, with an optional label |
+| [`~note:block-id\|\|label`](#tilde-link) | Same link; hide this one-off label after capture |
+| [`~~note:block-id`](#tilde-tilde-link) | That task links to this task, with an optional label |
+| [`^route:block-id ~note:id`](#tilde-existing) | Relate an existing owner |
+| [`!` / `!query`](#bang-picker) | **Picker:** choose a task to complete |
+| [`!note:block-id`](#bang-complete) | Complete an existing open task |
+| [`+[N]`](#plus-adjust) | Extend today's timed Pomodoro |
+| [`-[N]`](#minus-adjust) | Shorten today's timed Pomodoro |
+| [`++[N]`](#plus-plus-shift) | Shift the session later |
+| [`--[N]`](#minus-minus-shift) | Shift the session earlier |
+| [`=` / `=<X>`](#equals-start) | Start next Pomodoro or restart |
+| [`=name`](#equals-named) | Start a named Pomodoro |
+| [`=/[base][#type…]`](#equals-split) | Split types into separate planned Pomodoros |
+| [`=*[source][#destination…]`](#equals-merge) | Merge the next planned Pomodoro or named destinations into one open session |
+| [`~<K>`](#tilde-drop) | Drop queued Task Links from the start |
+| [`x`](#x-close) | Close today's timed Pomodoro |
+| [`[N]x`](#nx-close) | Close at N blocks |
+| [`x=E[s][!][=X]`](#recording-past-pomodoros) | Record past work; optionally attach existing tasks |
+| [`x!<M>`](#x-complete-links) | Close and complete Task Links |
+| [`x*<P>`](#x-park-links) | Close and park Task Links |
+| [`x~<K>`](#x-drop-links) | Close and drop Task Links |
+| [Work Log](#x-work-log) | Log work while closing a session |
+| [`+2 x` / `x =`](#operator-chain) | Chain session operators on one line |
+| [`@route:block-id=x`](#link-then-close) | Link task, then close |
+| [`@route^block-id@`](#project-note-seal) | Project note; notebook with `%n` |
+| [`@route:block-id@`](#project-note-offer) | Create project note and offer open tasks |
+| [`:id`](#project-colon-child) | Project-note child: name, Next, link |
+| [`^id`](#project-caret-child) | Project-note child: name only |
+| [`@route+block-id`](#plus-child) | Child bullet under a task |
+| [`@route+id @route+id`](#plus-child-target-run) | Apply capture to a target run |
+| [`@a+x @b+y > @c` / `@a+x @b+y > @c+id` / `@a+x > @c+id#drawer` / `@a+x > @c#section`](#transfer) | Transfer or merge tasks with `>` |
+| [`T < @a+x @b+y`](#merge-in) | Merge into the new task |
+| [`@route+block-id#drawer`](#plus-child-section) | Child inside a task drawer |
+| [`- #drawer` / `- #Section`](#drawer-bullets) | Drawer, or notebook section under `@nb`/`%n` |
+| [`- [ ] text`](../capture.md#requirement-bullets) | Requirement |
+| [`@route+block-id` with no other text](#plus-ensure-next) | Ensure Next; move its Task Link |
+| [`@route+block-id!`](#plus-toggle) | Toggle the task's Pomodoro Task Link |
+| [`%n`](#trailing-hash) | Pomodoro note, or notebook with `@parent^id@` |
+| [`%f` / `%f0`](#percent-fresh) | Fresh Next, or fresh Ready P0 that skips today's walk |
+| [`%s` / `%s<N>`](#percent-schedule) | Schedule N days ahead; checkbox tasks start Blocked |
+| [`%z<when>`](#percent-snooze) | Snooze until later today |
+| [`%p` / `%p<N>`](#percent-priority) | Set priority and roll scheduled date |
+| [`%o`](#percent-offclock) | Tag new task `#off` |
+| [`%c` / `%c<N>`](#percent-clipboard) | Capture clipboard as child bullets |
+| [`#<type>`](#hash-type) | Type a task or retype its target |
 
 ## Overloaded markers
 
@@ -97,7 +97,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | --- | --- | --- |
 | `+` | `+[N]`, `++[N]`, `+query` | Resize, shift, or open the parent-task picker |
 | `,` | Parent picker; glued `@route:id` / `@route^id` | Alias `+`; continue target runs with ` +`; change `:`/`^` to `+` |
-| `.` | Mac Capture picker positions | `@` before route, `^` after route, `&` spaced after route; spaced `;` gives `*` |
+| `.` | Mac Capture picker positions | `@` before route, `^` after route, `&` spaced after route; Work Log head `*`; spaced `;` gives `*` |
 | `+` | `@route+id`; typed-last owner; after `#name` | Child/Ensure Next, typed-last alias, or name suffix |
 | `%n` | Item edge; `@parent^id@` | Pomodoro note; create a notebook |
 | `#` | `@route#Section`, edge `#type`, existing-task `#type` | Heading, task type, or retype |
@@ -160,12 +160,28 @@ Contract: [Retired close spellings](../capture.md#retired-close-spellings).
 
 ### `x=E[s][!][=X]` {#recording-past-pomodoros}
 
-`x=E[s][!][=X]` records a past Pomodoro. `E` is empty (25 minutes), a
-positive count, or a name. Counts can go before or after bare names
+`x=E[s][!][=X]` records a past Pomodoro. `E` is an optional count of five-minute
+blocks or a name. Counts can go before or after bare names
 (`x=3fix`, `x=fix3`); names with `-`, a trailing digit or `+`, or close
-shape use `#` (`x=#c++`). Records stack backward from the
-next five-minute boundary unless a segment suffix (`~…`) places them;
-`!` permits trimming an older closed edge. See the
+shape use `#` (`x=#c++`). Without a suffix, records stack backward from the
+next five-minute boundary, 25 minutes each unless a count is given. `!` permits
+trimming one older closed edge, never erasing or splitting a row.
+
+| Form | Placement |
+| --- | --- |
+| `x=~` / `x=~n` | Start at the last closed end / numbered segment; default at most 25 minutes |
+| `x=~n+` / `x=~~` | End at segment `n` / the first session's start |
+| `x=~HHMM` / `x=~HHMM+` | Fill uncovered time from / to a four-digit clock pin; explicit counts set duration |
+
+Clock pins use today's exact minute, create fresh rows, and leave planned
+placeholders untouched. They refuse occupied time, pins at/after now, and
+days without timed rows. Completion offers whole-gap clock rows.
+
+A past-recording line can end with bare `@route:id` or `^route:id` task links.
+Use child bullets for Work Logs with that lineup; `:query` opens its task picker.
+For example, `x=lunch~1130=* @love:lunch` fills from 11:30 and parks the linked
+task. The recording is off-clock only when it has links and every retained task is off-clock.
+See the
 [past Pomodoro contract](../capture.md#placing-it-on-todays-timeline) and
 [Filling gaps](../capture.md#filling-gaps).
 
@@ -1133,12 +1149,14 @@ Contract: [Choosing each Task Link's outcome](../capture.md#choosing-each-task-l
 
 ### Work Log {#x-work-log}
 
-Write one inline entry or child bullets. Without wildcards, explicit lists assign
-unnumbered bullets to listed worked tasks in order; one task takes all. `x!2 note`
-logs to 2; `x~2 note` fails. A leading number selects a task; `x 1` needs
-`pomodoro_close_log_text`. Entries gain `*YYYY-MM-DD HH:MM* —` stamps; number
-bullets all or none, `- * summary` logs to remaining worked tasks, and
-two-space bullets nest undated details.
+Use one inline entry or child bullets, never both. A leading number selects a
+worked task; unnumbered entries follow worked-task order, and one task takes all.
+`x!2 note` logs to task 2; `x~2 note` fails. Number bullets all or none.
+`x * summary` logs to every worked task; `- * summary` logs to those without
+another entry. Two-space bullets nest undated details; entries gain
+`*YYYY-MM-DD HH:MM* —` stamps. Bare `x *` needs `pomodoro_close_log_text`.
+Mac Capture rewrites `.` at an inline or bullet Work Log head to `*`; the CLI
+keeps a literal dot.
 
 ```bash
 bob capture --dry-run 'x wired the lexer'
@@ -1550,11 +1568,10 @@ Contract: [Directives (`%`)](../capture.md#directives) · [Clipboard](../capture
 
 ### Bare `#` {#hash-picker}
 
-A bare `#` at an item edge is an incomplete type marker. In an editor it opens
-task-type completion, with rows in configured type order (or recent catalog
-order) and no row selected. Write `\#` to keep a literal hash. In Mac Capture,
-`/` where `#` would open a menu becomes `#` (not at a line start);
-doubling it leaves one literal.
+A bare `#` at an item edge needs a type. Completion uses configured type order
+or recent catalog order, initially selecting none. `\#` keeps a literal hash.
+Mac Capture rewrites item-start `\` to `#`, or `/` where `#` opens a menu
+except at line start; doubling `/` keeps it literal.
 
 Contract: [Typing tasks with `#<type>`](../capture.md#typing-tasks-with-type).
 

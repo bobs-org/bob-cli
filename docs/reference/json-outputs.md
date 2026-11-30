@@ -21,7 +21,7 @@ bob capture-parse -f json -- 'Buy milk @dev'
 ```
 
 ```text { .no-copy title="Output (selected fields)" }
-{"ok":true,"schema_version":1,"grammar":34,"input":"Buy milk @dev","body":"Buy milk","mode":"task","route":"dev","section":null,"block_id":null,"needs":[],"spans":[{"start":9,"end":13,"kind":"route"}],"diagnostics":[]}
+{"ok":true,"schema_version":1,"grammar":40,"input":"Buy milk @dev","body":"Buy milk","mode":"task","route":"dev","section":null,"block_id":null,"needs":[],"spans":[{"start":9,"end":13,"kind":"route"}],"diagnostics":[]}
 ```
 
 ```bash
@@ -38,17 +38,18 @@ bob plan -f json -b /path/to/synthetic-vault
 
 ## Capture and protocol helpers
 
-`bob capture` writes; helpers are read-only.
-Moving labels add `dependents`, `moves_dependents`, `dependents_estimate`,
-`moving_labels`, `moved_dependent` ([MD7](../task-relations.md#md7-contracts)).
+`capture-parse`, `capture-complete`, and `capture-rewrite` never submit the draft.
+`capture-task-id` and `capture-pomodoro-name` write unless `-d`;
+template mutations change the saved shelf.
+Moving labels expose `moves_dependents` on parse spans and completion candidates.
 
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
 | `bob clipboard` | `-f json` | Read-only selection and provider diagnostics; `would_succeed`, ages, or refusal `code` and message. Clipboard text is omitted | `schema_version: 1` | [Capture](../capture.md#clipboard) |
 | `bob capture` | `-f json` | Capture effects and previews, plus optional `snooze: {action, time?, wake_at?, route, block_id, daily_file, row?}`, requirements, drawer, Gmail, and record results | Unversioned (`ok`, no `schema_version`) | [Capture JSON](../capture.md#input-stdin-and-json-output), [capture snooze](#capture-snooze), [task requirements](../task-requirements.md#5-authoring), [Mail-close results](#mail-close-results) |
-| `bob capture-parse` | `-f json` | Modes, spans, diagnostics, and needs (`grammar: 36`); additive `snooze` full-token span, requirement markers, notebook flag, and `goto` | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
-| `bob capture-complete` | `-f json` | Contexts, candidates, ranges, pickers, effects, creation choices; snooze replacements use `HHMM`. Relation candidates add `dependency_tie` (`"prerequisite"`/`"dependent"`); deprecated `also_prerequisite: true` marks prerequisites only. Editor `task_type` rows may add `lead` title text | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
+| `bob capture-parse` | `-f json` | Modes, spans, diagnostics, and needs (`grammar: 40`); additive `snooze` full-token span, requirement markers, notebook flag, and `goto` | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
+| `bob capture-complete` | `-f json` | `grammar: 40`, contexts, candidates, ranges, effects; snooze replacements use `HHMM`. Whole-gap rows use `~HHMM`; past-recording link tails offer task pickers. Relations carry `dependency_tie` (`"prerequisite"`/`"dependent"`); `also_prerequisite` marks prerequisites only. Type rows may add `lead` | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
 | `bob capture-pomodoro-name` | `-f json` | Name write (or `-d` plan) for one open Pomodoro, plus optional `warnings` | `schema_version: 1` | [Capture](../capture.md) |
 | `bob capture-pomodoros` | `-f json` | Ledger entries, warnings, `max_task_link_count`, optional `start_token`. `--tasks` adds intentions, headline, task agendas, `snoozed: {rows[], next_wake_at}`, optional events, clock data, totals, and buffers. Matched agenda items add `woke_at`/`snoozed_target`; `items[].lines[]` add optional `req: {depth, state}` | `schema_version: 1` | [Capture](../capture.md#discovery-commands), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
 | `bob capture-related` | `-f json` | Similar tasks or same-folder records, UTF-8 draft anchors, actions, and already-linked tasks; `--query` ranks titles | `schema_version: 1` | [Capture](../capture.md#bob-capture-related) |
@@ -86,7 +87,7 @@ bob capture-parse -f json -- 'Ramen Nagi @eat/'
 ```
 
 ```text { .no-copy title="Output (selected fields)" }
-{"ok":true,"schema_version":1,"grammar":34,"input":"Ramen Nagi @eat/","body":"Ramen Nagi","mode":"record_note","route":"eat","needs":["record_value"],"record":{"action":"create","type":"restaurant","label":"Restaurant","dir":"eat","path":"eat/ramen_nagi.md","stem":"ramen_nagi","stem_source":"title","title":"Ramen Nagi","missing":["status","category","location"],"notes":0,"assist_version":1,"fields":[{"key":"status","kind":"choices","required":true,"state":"missing"}]}}
+{"ok":true,"schema_version":1,"grammar":40,"input":"Ramen Nagi @eat/","body":"Ramen Nagi","mode":"record_note","route":"eat","needs":["record_value"],"record":{"action":"create","type":"restaurant","label":"Restaurant","dir":"eat","path":"eat/ramen_nagi.md","stem":"ramen_nagi","stem_source":"title","title":"Ramen Nagi","missing":["status","category","location"],"notes":0,"assist_version":1,"fields":[{"key":"status","kind":"choices","required":true,"state":"missing"}]}}
 ```
 
 Existing `@eat/ninja_sushi` is `record_update` (`stem_source: "existing"`). Fields
@@ -129,7 +130,7 @@ bob capture-complete -n -c 16 -f json -- 'Ramen Nagi @eat/'
 ```
 
 ```text { .no-copy title="Output (selected fields)" }
-{"ok":true,"schema_version":1,"grammar":34,"cursor":16,"context":"record_value","record":{"type":"restaurant","dir":"eat","label":"Restaurant","field":"status","assist_version":1},"candidates":[{"replacement":"\n- status:: liked","value":"liked","display":"💚 Liked","kind":"choices","cursor_after":33,"continuation":{"cursor":33,"next_missing_field":true}}]}
+{"ok":true,"schema_version":1,"grammar":40,"cursor":16,"context":"record_value","record":{"type":"restaurant","dir":"eat","label":"Restaurant","field":"status","assist_version":1},"candidates":[{"replacement":"\n- status:: liked","value":"liked","display":"💚 Liked","kind":"choices","cursor_after":33,"continuation":{"cursor":33,"next_missing_field":true}}]}
 ```
 
 Accepting inserts `- status:: liked`. `-n` walks remaining required fields.
@@ -140,7 +141,7 @@ bob capture-complete -F visited -c 16 -f json -- 'Ramen Nagi @eat/'
 ```
 
 ```text { .no-copy title="Output (selected fields)" }
-{"ok":true,"schema_version":1,"grammar":34,"cursor":16,"context":"record_value","record":{"type":"restaurant","dir":"eat","label":"Restaurant","field":"visited","assist_version":1,"edit":{"replacement_range":{"start":16,"end":16},"replacement":"\n- visited:: ","cursor_after":29,"continuation":{"cursor":29,"next_missing_field":false}}},"candidates":[{"replacement":"\n- visited:: today","value":"today","display":"today","kind":"date","cursor_after":34}]}
+{"ok":true,"schema_version":1,"grammar":40,"cursor":16,"context":"record_value","record":{"type":"restaurant","dir":"eat","label":"Restaurant","field":"visited","assist_version":1,"edit":{"replacement_range":{"start":16,"end":16},"replacement":"\n- visited:: ","cursor_after":29,"continuation":{"cursor":29,"next_missing_field":false}}},"candidates":[{"replacement":"\n- visited:: today","value":"today","display":"today","kind":"date","cursor_after":34}]}
 ```
 
 `@` inserts `eat/ ` (`kind: "record"`). Empty `@eat#` expands `replacement`
@@ -151,7 +152,7 @@ bob capture-complete -c 5 -f json -- '@eat#'
 ```
 
 ```text { .no-copy title="Output (selected fields)" }
-{"ok":true,"schema_version":1,"grammar":34,"cursor":5,"replacement":{"start":0,"end":5},"context":"section","candidates":[{"kind":"record_create","replacement":"@eat/ ","label":"🍽️ New restaurant · eat/","route":"eat/","type":"restaurant","cursor_after":6,"continuation":{"cursor":6,"next_missing_field":true}},{"replacement":"@eat#Ideas","title":"Ideas","level":1}]}
+{"ok":true,"schema_version":1,"grammar":40,"cursor":5,"replacement":{"start":0,"end":5},"context":"section","candidates":[{"kind":"record_create","replacement":"@eat/ ","label":"🍽️ New restaurant · eat/","route":"eat/","type":"restaurant","cursor_after":6,"continuation":{"cursor":6,"next_missing_field":true}},{"replacement":"@eat#Ideas","title":"Ideas","level":1}]}
 ```
 
 Near-spellings warn `record_value_near` with no rewrite. Parse reports
@@ -275,13 +276,10 @@ an opaque snapshot-bound `owner` (with `key`), one row per Pending req
 (`offer` envelope, `req`, bob-authored `consequences`), canonical `copy`,
 and historical `folded` counts only when nonzero; `req.parent_key` is
 `null` at depth 1, `req_outcomes[].reason` appears only on a drop with a
-nonblank reason, and `carried` appears only on a carry. See the [successor
-JSON contract](../task-dependencies.md#125-reporting-model) with its
-req-only close example, the [normative requirement
-contract](../task-dependencies.md#1225-requirements-on-the-successor-card)
-with its mixed-card example, the [RV
-vectors](../task-dependencies.md#1226-rv-requirement-close-vectors),
-and [relation events](../task-dependencies.md#1218-relation-successors-starts-after).
+nonblank reason, and `carried` appears only on a carry. See [successor JSON](../task-dependencies.md#125-reporting-model),
+[requirements](../task-dependencies.md#1225-requirements-on-the-successor-card),
+[conformance vectors](../task-dependencies.md#1226-rv-requirement-close-vectors), and
+[relation events](../task-dependencies.md#1218-relation-successors-starts-after).
 
 ### Move-choice results
 
@@ -383,9 +381,8 @@ Guarded Gmail Task closes add `mail_close` (`digest`, `verb`, card copy,
 
 ### Similar-task draft results
 
-`bob capture-related -f json -- DRAFT` returns one `items` entry per
-task-creating or record-create item. `index` is the item's draft position.
-Templates and drafts without new tasks/records return `items: []`.
+`capture-related` returns `items[]` for new tasks/records; `index` is the draft
+position. Templates and other drafts return `items: []`.
 
 | Field | Wire representation |
 | --- | --- |
@@ -400,9 +397,8 @@ Templates and drafts without new tasks/records return `items: []`.
 | `matches[].scope` + record fields | Record rows only (`scope` `"record"`): type, stem, status/fields, `add_to` |
 | `linked` | Keys already referenced by the item, with their link kind |
 
-Draft results omit scores. The full
-[capture-related contract](../capture.md#bob-capture-related) owns actions,
-candidate eligibility, and error behavior.
+Scores are omitted. See [capture-related](../capture.md#bob-capture-related)
+for actions, eligibility, and errors.
 
 ## Plan, readiness, freshness, and stats
 
@@ -548,8 +544,8 @@ capture unversioned).
 | `bob gmail new`, `reply` | `-f json` | `status`, `note`, and `cursor: {line, column}` for the local edit | `schema_version: 1` | [Compose notes](../gmail.md#compose-notes) |
 | `bob gmail draft`, `send` | `-f json` | Draft and `send -d`: `status: preview`, `preview`, and `digest` after storing a remote draft. Send: status and message identities. Send recovery runs first, including with `-d`, and can return without a preview | `schema_version: 1` | [Gmail drafts](../gmail.md#gmail-drafts), [Writing and sending](../gmail.md#writing-and-sending) |
 | `bob gmail doctor`, `login`, `logout` | `-f json` | Setup checks, account, sign-in, and revocation results | `schema_version: 1` | [Bob Gmail](../gmail.md#json-output) |
-| `bob plugins` and `bob plugins list` | `-f json` (default is `table`) | Repo plugins with version, sync, vault state, and optional deployment provenance | Unversioned (`ok`, no `schema_version`) | [Bob Plugins](../plugins.md) |
-| `bob plugins sync` | `-f json` | Copied, skipped, and unchanged files with backups and optional deployment provenance, plus `not_configured` repo ids the `plugins.sync` allowlist leaves out | Unversioned (`ok`, no `schema_version`) | [Bob Plugins](../plugins.md) |
+| `bob plugins` and `bob plugins list` | `-f json` (default is `table`) | Version, sync, vault state, deployment provenance; leftover retired ids have `sync: "retired"` and a nonzero `retired` count | Unversioned (`ok`, no `schema_version`) | [Bob Plugins](../plugins.md) |
+| `bob plugins sync` | `-f json` | File outcomes, backups, deployment provenance, `not_configured` ids; nonempty `retired[]` reports folder and enablement removal outcomes | Unversioned (`ok`, no `schema_version`) | [Bob Plugins](../plugins.md#retirement) |
 | `bob vault-sync status` | `--json` / `-j` | Direct `StatusRecord`: `last_attempt_at`, `last_success_at`, `local_sha`, `remote_sha`, `files_committed`, `push_retries`, `duration_ms`, `conflicts`, `interrupted_merge_recovered`, `aborted_merge_head`, `halted_merge_head`, `interrupted_fast_forward_recovered`, `last_error`, `last_error_kind` (`network` when the remote was unreachable), `clobbers`, `recent_clobbers`, `pending_task_losses` (`id`, `path`, `kind`, `open`, `task`, `base_commit`, `line`, `first_seen`, `inbound_links`), `task_losses` and `recent_task_losses` (`id`, `path`, `kind`, `task`, `inbound_links`, `base_commit`, `restore_hint`, `detected_at`) | Unversioned (no `ok`, no `schema_version`) | [Vault Git sync](../vault-git-sync.md) |
 | `bob tick` | `-f json`; `-d` preview, `-s` status | `command: "tick"`, host, vault, trigger, timestamps, `exit_code`, and ordered `steps[]` with outcomes (`ok`, `failed`, `waiting`, `skipped`), reasons, summaries, gates, and scheduling history. Consecutive contention waits spanning two hours become `outcome: "failed"`, `reason: "stalled"`; gate waits never escalate. Read-only views add `mode`; plan rows add `would_run`. No top-level `ok`. | `schema_version: 1` | [Results and recovery](../tick.md#results-and-recovery) |
 | `bob completion status` | `--json` / `-j` | Protocol, executable, and per-shell install state | `schema_version: 1`, `protocol: 1` | [Completion](../completion.md) |
