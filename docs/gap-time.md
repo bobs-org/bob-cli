@@ -277,8 +277,23 @@ plugin changes here.
 
 ### Capture panel
 
-The idle agenda day ribbon row, its tick, folding, and accessibility land in
-`mac-day-ribbon`. No Mac Capture changes here.
+The empty capture panel shows today's recorded sessions and gaps
+immediately beneath Today, with settled coverage and gap totals, a live
+edge, and Bob's fill hint. The full form shows span labels, right-aligned
+`37% · 6h 00m gaps` (plus `· ┄ 35m open` for an open gap), and a 16-point
+track; the compact form is one text line. Partial quality replaces the
+coverage portion with an orange `◆` indicator. Settled totals always come
+from `display`; the open gap extends beyond the settled span and never
+joins settled minutes or coverage. Live minutes advance one whole minute at
+a time from the offset-aware `as_of`; a backward clock never retracts, and
+yesterday's row hides on rollover. Missing span, `not_started`, `none`,
+missing/null `day_span`, and unsupported versions draw no row. The ribbon
+shows even with no open groups, sits fixed after title and before headline,
+tries its compact form before the group/Calendar/Later-today fold ladder,
+ticks each minute only for live running/open-gap ribbons, and speaks Bob's
+`display.summary` with advancing live minutes in its value. Gap Time records
+absence of sessions, not idleness, and hints are read-only text in this
+phase with no clicks or copy actions.
 
 ### Menu bar
 
