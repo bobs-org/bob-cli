@@ -152,6 +152,38 @@ impl RichTaskIndex {
         self.settings.task_format
     }
 
+    /// Return the descriptions of the tasks matching a native Tasks
+    /// query against this shared index: the same parse-and-execute path
+    /// as [`query_matching_descriptions`], without re-reading the vault.
+    pub(crate) fn query_descriptions(
+        &self,
+        vault: &Path,
+        query: &str,
+    ) -> Result<Vec<String>, DataviewError> {
+        let parsed = parse::parse(
+            vault,
+            None,
+            query,
+            &self.settings,
+            parse::ParseDialect::Native,
+        )?;
+        let mut javascript =
+            maybe_sandbox(&parsed, &self.index.tasks, self.now)?;
+        let execution = execute_query(
+            parsed,
+            &self.settings,
+            &self.index,
+            self.now,
+            javascript.as_mut(),
+        )?;
+        Ok(execution
+            .result
+            .tasks
+            .iter()
+            .map(|task| task.description.clone())
+            .collect())
+    }
+
     /// Return rich rows matching a native Tasks query. Queries still make
     /// their own sandbox decision, so ordinary queries never build JS.
     pub(crate) fn query(
@@ -216,29 +248,13 @@ pub(crate) fn scan_all_rich_tasks(
 /// Tasks engine, so plan-budget lane counts honor the vault's Tasks
 /// settings. Callers apply their own whole-token tag predicates (the
 /// engine's `tags include` also matches subtags like `#hide/x`).
+#[allow(dead_code)]
 pub(crate) fn query_matching_descriptions(
     vault: &Path,
     query: &str,
     now: chrono::NaiveDateTime,
 ) -> Result<Vec<String>, DataviewError> {
-    let settings = TasksSettings::read(vault)?;
-    let index = TaskIndex::read(vault, &settings, now)?;
-    let parsed = parse::parse(
-        vault,
-        None,
-        query,
-        &settings,
-        parse::ParseDialect::Native,
-    )?;
-    let mut javascript = maybe_sandbox(&parsed, &index.tasks, now)?;
-    let execution =
-        execute_query(parsed, &settings, &index, now, javascript.as_mut())?;
-    Ok(execution
-        .result
-        .tasks
-        .iter()
-        .map(|task| task.description.clone())
-        .collect())
+    RichTaskIndex::read(vault, now)?.query_descriptions(vault, query)
 }
 
 /// The rich rows matching `query` through the native Tasks engine.

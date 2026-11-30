@@ -558,26 +558,36 @@ pub(crate) fn count_lanes(
     let now = today
         .and_hms_opt(12, 0, 0)
         .unwrap_or(chrono::NaiveDateTime::MIN);
+    // Both lanes evaluate against one shared Tasks index, so each
+    // `.md` file opens once per `bob plan` instead of once per lane.
+    let index = dataview::RichTaskIndex::read(bob_dir, now).ok();
     Lanes {
-        next: count_lane(bob_dir, dataview::NEXT_QUERY, now, config.max_next()),
+        next: count_lane(
+            index
+                .as_ref()
+                .and_then(|index| {
+                    index.query_descriptions(bob_dir, dataview::NEXT_QUERY).ok()
+                })
+                .map(|descriptions| descriptions.len())
+                .unwrap_or(0),
+            config.max_next(),
+        ),
         pending: count_lane(
-            bob_dir,
-            dataview::PENDING_QUERY,
-            now,
+            index
+                .as_ref()
+                .and_then(|index| {
+                    index
+                        .query_descriptions(bob_dir, dataview::PENDING_QUERY)
+                        .ok()
+                })
+                .map(|descriptions| descriptions.len())
+                .unwrap_or(0),
             config.max_pending(),
         ),
     }
 }
 
-fn count_lane(
-    bob_dir: &Path,
-    query: &str,
-    now: chrono::NaiveDateTime,
-    cap: u32,
-) -> LaneBudget {
-    let count = dataview::query_matching_descriptions(bob_dir, query, now)
-        .map(|descriptions| descriptions.len())
-        .unwrap_or(0);
+fn count_lane(count: usize, cap: u32) -> LaneBudget {
     let over = u64::try_from(count).unwrap_or(u64::MAX) > u64::from(cap);
     LaneBudget { count, cap, over }
 }

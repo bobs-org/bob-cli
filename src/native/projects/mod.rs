@@ -179,17 +179,14 @@ fn format_arg() -> Arg {
 fn run_list(matches: &ArgMatches) -> i32 {
     let bob_dir = bob_dir_from_matches(matches);
 
-    let report = scan_projects(&bob_dir);
+    // One directory walk reads each Markdown file once for both the
+    // project report and the typed notes (dedupe-tasks).
+    let (report, typed_notes, note_contents) =
+        scan_projects_and_typed_notes(&bob_dir);
     let today = projects_list_today(&bob_dir);
-    let typed_notes = walk_typed_notes(&bob_dir);
-    let mut note_contents = BTreeMap::new();
     let mut typed_paths = HashSet::new();
-    for note in typed_notes {
-        let path = PathBuf::from(&note.path);
-        typed_paths.insert(path.clone());
-        if let Ok(contents) = fs::read_to_string(bob_dir.join(&path)) {
-            note_contents.insert(path, contents);
-        }
+    for note in &typed_notes {
+        typed_paths.insert(PathBuf::from(&note.path));
     }
     let link_resolver =
         crate::native::vault_links::VaultLinkResolver::new(bob_dir.clone());

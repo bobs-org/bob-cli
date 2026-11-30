@@ -281,7 +281,7 @@ fn path_qualified_dependency_ids_keep_duplicate_block_fragments_distinct() {
 }
 
 #[test]
-fn tasks_native_filterless_paths_golden_includes_underscore_folders() {
+fn tasks_native_filterless_paths_golden_excludes_underscore_folders() {
     let output = run_fixture(&["--tasks", ""]);
 
     assert_success(&output);
@@ -292,8 +292,6 @@ fn tasks_native_filterless_paths_golden_includes_underscore_folders() {
             "Tasks/Statuses.md\n",
             "Tasks/MetadataDataview.md\n",
             "Daily/2026-07-10.md\n",
-            "_generated/Generated.md\n",
-            "_templates/Task.md\n",
             "Tasks/Dependencies.md\n",
             "Tasks/MetadataEmoji.md\n",
             "Tasks/Nested.md\n",
@@ -322,19 +320,17 @@ fn tasks_native_filterless_json_golden_reads_settings_and_tasks() {
             "Tasks/Statuses.md",
             "Tasks/MetadataDataview.md",
             "Daily/2026-07-10.md",
-            "_generated/Generated.md",
-            "_templates/Task.md",
             "Tasks/Dependencies.md",
             "Tasks/MetadataEmoji.md",
             "Tasks/Nested.md"
         ])
     );
     assert_eq!(actual["result"]["type"], "tasks");
-    assert_eq!(actual["result"]["count"], 34);
+    assert_eq!(actual["result"]["count"], 32);
     let tasks = actual["result"]["tasks"]
         .as_array()
         .expect("Tasks result array");
-    assert_eq!(tasks.len(), 34);
+    assert_eq!(tasks.len(), 32);
     for task in tasks {
         for field in [
             "file",
@@ -592,7 +588,7 @@ fn tasks_short_flags_files_stdin_and_comments_reach_filterless_slice() {
         assert_success(&output);
         assert_eq!(
             stdout(&output).lines().count(),
-            9,
+            7,
             "{}",
             format_output(&output)
         );
@@ -602,7 +598,7 @@ fn tasks_short_flags_files_stdin_and_comments_reach_filterless_slice() {
     assert_success(&origin);
     assert_eq!(
         stdout(&origin).lines().count(),
-        7,
+        6,
         "{}",
         format_output(&origin)
     );
@@ -631,7 +627,7 @@ fn tasks_short_flags_files_stdin_and_comments_reach_filterless_slice() {
     assert_success(&output);
     assert_eq!(
         stdout(&output).lines().count(),
-        9,
+        7,
         "{}",
         format_output(&output)
     );
@@ -818,7 +814,7 @@ fn tasks_note_executes_every_dashboard_block_with_origin_defaults() {
     for (index, heading, query, count) in [
         (1, "WIP", "status.type is IN_PROGRESS", 1),
         (2, "NEXT", "status.name includes Next", 1),
-        (3, "READY", "status.type is TODO", 14),
+        (3, "READY", "status.type is TODO", 13),
     ] {
         let block = &blocks[index - 1];
         assert_eq!(block["index"], index);
@@ -1047,7 +1043,7 @@ fn tasks_by_function_exposes_tasks_query_context_and_real_moment_dates() {
         "filter by function task.due.moment.isSame(moment(\"2026-07-12\"), \"day\") && task.scheduled.formatAsDate() === \"2026-07-10\"\n",
         "filter by function task.file.path === \"Tasks/MetadataDataview.md\" && task.file.folder === \"Tasks/\" && task.heading === \"Dataview Task Metadata\" && task.lineNumber === 2\n",
         "filter by function task.isRecurring && task.id === \"dv-all\" && task.dependsOn.includes(\"done-root\") && !task.isBlocked(query.allTasks)\n",
-        "filter by function query.allTasks.length === 34 && query.file.path === \"Daily/2026-07-10.md\" && query.file.hasProperty(\"date\") && query.file.property(\"date\") === \"2026-07-10\"\n",
+        "filter by function query.allTasks.length === 32 && query.file.path === \"Daily/2026-07-10.md\" && query.file.hasProperty(\"date\") && query.file.property(\"date\") === \"2026-07-10\"\n",
         "filter by function moment().format(\"YYYY-MM-DD HH:mm\") === \"2026-07-10 12:00\"\n",
     );
     let output = run_fixture(&[
@@ -1117,7 +1113,7 @@ fn tasks_javascript_exposes_priority_digits_and_pins_all_moment_clocks() {
         ),
     ]);
     assert_success(&output);
-    assert_eq!(json_stdout(&output)["result"]["count"], 34);
+    assert_eq!(json_stdout(&output)["result"]["count"], 32);
 }
 
 #[test]
@@ -1199,7 +1195,7 @@ fn tasks_group_by_function_keeps_null_empty_array_and_empty_string_tasks() {
         ]);
         assert_success(&output);
         let actual = json_stdout(&output);
-        assert_eq!(actual["result"]["count"], 34, "{expression}");
+        assert_eq!(actual["result"]["count"], 32, "{expression}");
         assert_eq!(actual["result"]["groups"][0]["names"], json!([""]));
     }
 
@@ -1650,7 +1646,7 @@ fn tasks_native_dashboard_defaults_run_function_filters_with_pinned_moment() {
     assert_success(&output);
     let actual = json_stdout(&output);
     let descriptions = result_descriptions(&actual);
-    assert_eq!(actual["result"]["count"], 14);
+    assert_eq!(actual["result"]["count"], 13);
     for excluded in [
         "#task Blocked child",
         "#task Mixed dependencies",

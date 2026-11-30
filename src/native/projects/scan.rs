@@ -1,11 +1,32 @@
 //! Directory scanning and project/task/wikilink parsing.
 use super::*;
 
-pub(super) fn scan_projects(bob_dir: &Path) -> ScanReport {
+/// Combined vault scan for `projects list`: one directory walk that
+/// reads each Markdown file once, collecting the project [`ScanReport`]
+/// and the typed area/project notes (with their contents) together.
+///
+/// Directory exclusions match the typed-notes walk; per-file behavior
+/// matches the old project scan one by one (project parsing sees every
+/// Markdown file, while typed notes skip archive and `dash.md` paths),
+/// and both outputs keep their sort orders. Reading each file once
+/// removes the second full vault scan `projects list` used to pay.
+pub(super) fn scan_projects_and_typed_notes(
+    bob_dir: &Path,
+) -> (ScanReport, Vec<TypedNote>, BTreeMap<PathBuf, String>) {
     let mut projects = Vec::new();
     let mut issues = Vec::new();
+    let mut notes = Vec::new();
+    let mut contents_by_path = BTreeMap::new();
     let today = bob_env::current_datetime().date();
-    scan_directory(bob_dir, bob_dir, &mut projects, &mut issues, today);
+    scan_combined_directory(
+        bob_dir,
+        bob_dir,
+        today,
+        &mut projects,
+        &mut issues,
+        &mut notes,
+        &mut contents_by_path,
+    );
     projects.sort_by(|left, right| {
         left.status
             .sort_rank()
@@ -13,15 +34,18 @@ pub(super) fn scan_projects(bob_dir: &Path) -> ScanReport {
             .then_with(|| left.name.cmp(&right.name))
             .then_with(|| left.relative_path.cmp(&right.relative_path))
     });
-    ScanReport { projects, issues }
+    notes.sort_by(|a: &TypedNote, b: &TypedNote| a.path.cmp(&b.path));
+    (ScanReport { projects, issues }, notes, contents_by_path)
 }
 
-pub(super) fn scan_directory(
+fn scan_combined_directory(
     root: &Path,
     directory: &Path,
+    today: NaiveDate,
     projects: &mut Vec<Project>,
     issues: &mut Vec<ScanIssue>,
-    today: NaiveDate,
+    notes: &mut Vec<TypedNote>,
+    contents_by_path: &mut BTreeMap<PathBuf, String>,
 ) {
     let entries = match read_sorted_directory(directory) {
         Ok(entries) => entries,
@@ -55,13 +79,79 @@ pub(super) fn scan_directory(
             {
                 continue;
             }
-            scan_directory(root, &path, projects, issues, today);
+            scan_combined_directory(
+                root,
+                &path,
+                today,
+                projects,
+                issues,
+                notes,
+                contents_by_path,
+            );
             continue;
         }
 
-        if file_type.is_file() && is_markdown_file(&path) {
-            scan_markdown_file(root, &path, projects, issues, today);
+        if !file_type.is_file() || !is_markdown_file(&path) {
+            continue;
         }
+        let relative_path = relative_or_original(root, &path);
+        let contents = match fs::read_to_string(&path) {
+            Ok(contents) => contents,
+            Err(error) => {
+                issues.push(ScanIssue::path(
+                    relative_path,
+                    format!("failed to read file: {error}"),
+                ));
+                continue;
+            }
+        };
+
+        if let Some(project) =
+            parse_project_at(&relative_path, &contents, today, issues)
+        {
+            projects.push(project);
+        }
+
+        let relative_slash = relative_path.to_string_lossy().replace('\\', "/");
+        // Contract exclusions beyond directories: `done/` and daily
+        // paths are never per-note entries; `dash.md` never is either.
+        if crate::native::done_archive::is_archive_path(&relative_path)
+            || relative_slash == "dash.md"
+        {
+            continue;
+        }
+        let Some(frontmatter) = parse_frontmatter(&contents) else {
+            continue;
+        };
+        let kind = if frontmatter_is_area(&frontmatter) {
+            "area"
+        } else if frontmatter_is_project(&frontmatter) {
+            "project"
+        } else {
+            continue;
+        };
+        let status = crate::native::projects::ProjectStatus::parse(
+            frontmatter_value(&frontmatter, "status"),
+        );
+        let parent =
+            frontmatter_value(&frontmatter, "parent").and_then(wikilink_target);
+        let ready_cap_raw = frontmatter_value(&frontmatter, "ready_cap")
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        let stem = relative_path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("")
+            .to_string();
+        contents_by_path.insert(PathBuf::from(&relative_slash), contents);
+        notes.push(TypedNote {
+            path: relative_slash,
+            stem,
+            kind: kind.to_string(),
+            status,
+            parent,
+            ready_cap_raw,
+        });
     }
 }
 
@@ -72,33 +162,6 @@ pub(super) fn read_sorted_directory(
         fs::read_dir(directory)?.collect::<Result<Vec<_>, io::Error>>()?;
     entries.sort_by_key(|entry| entry.path());
     Ok(entries)
-}
-
-pub(super) fn scan_markdown_file(
-    root: &Path,
-    path: &Path,
-    projects: &mut Vec<Project>,
-    issues: &mut Vec<ScanIssue>,
-    today: NaiveDate,
-) {
-    let relative_path = relative_or_original(root, path);
-    let contents = match fs::read_to_string(path) {
-        Ok(contents) => contents,
-        Err(error) => {
-            issues.push(ScanIssue::path(
-                relative_path,
-                format!("failed to read file: {error}"),
-            ));
-            return;
-        }
-    };
-
-    let Some(project) =
-        parse_project_at(&relative_path, &contents, today, issues)
-    else {
-        return;
-    };
-    projects.push(project);
 }
 
 /// A project note is finished when its `^prj` line is closed or its

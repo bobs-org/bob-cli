@@ -166,8 +166,12 @@ fn collect_markdown_paths(
         })?;
         if file_type.is_dir() {
             let name = entry.file_name();
+            // Honor the shared always-excluded note directories (which
+            // cover `_conflicts`, `_generated`, and `_templates`), so the
+            // Tasks index stops reading those trees like every other
+            // vault walk; dot directories stay excluded as before.
             if !name.to_string_lossy().starts_with('.')
-                && name != OsStr::new("_conflicts")
+                && !crate::native::is_always_excluded_note_directory_name(&name)
             {
                 collect_markdown_paths(&path, paths)?;
             }
@@ -479,7 +483,7 @@ mod tests {
     }
 
     #[test]
-    fn fixture_index_builds_hierarchy_and_ignores_fences_and_dot_directories() {
+    fn fixture_index_builds_hierarchy_and_skips_excluded_directories() {
         let vault = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/tasks_parity/vault");
         let settings = TasksSettings::read(&vault).unwrap();
@@ -487,10 +491,20 @@ mod tests {
             TaskIndex::read(&vault, &settings, bob_env::current_datetime())
                 .unwrap();
 
-        assert_eq!(index.tasks.len(), 34);
+        // The `_generated` and `_templates` fixture notes each hold one
+        // task, and both stay out of the index.
+        assert_eq!(index.tasks.len(), 32);
         assert!(
             index.tasks.iter().all(|task| !task.path.starts_with('.')),
             "dot directories must not be indexed"
+        );
+        assert!(
+            index.tasks.iter().all(|task| {
+                !task.path.starts_with("_generated/")
+                    && !task.path.starts_with("_templates/")
+                    && !task.path.starts_with("_conflicts/")
+            }),
+            "always-excluded note directories must not be indexed"
         );
         assert!(index
             .tasks

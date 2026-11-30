@@ -298,6 +298,13 @@ do not require Obsidian or a separate JavaScript runtime. Ordinary filters,
 sorts, groups, and dependency queries run without building a JavaScript
 sandbox.
 
+The Tasks index skips the shared always-excluded note directories
+(`.bob`, `.git`, `.obsidian`, `_conflicts`, `_generated`, `_templates`),
+like every other vault walk: tasks under those trees are invisible to
+`--tasks` and `--tasks-note` queries, including filterless ones. Keep
+templates and generated notes task-free, or keep the tasks they must
+carry out of the lanes you query.
+
 `filter by function`, `sort by function`, and `group by function` run in an
 embedded QuickJS sandbox with the vendored Moment library. A Boolean
 expression that contains one of those instructions also enables the sandbox.
