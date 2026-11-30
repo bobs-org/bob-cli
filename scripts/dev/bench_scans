@@ -243,9 +243,10 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: plan, walks, stats, periods, refs, props, projects, gmail, "
             "capture-pomodoros, task-reconcile, logs. The props sample is selected "
-            "from `projects list -f json` before timing. --cold removes only the "
-            "Bob CLI cache directory before each warmup and measured invocation; "
-            "it never clears OS caches. p95 uses nearest-rank percentiles."
+            "from `projects list -f json` before timing. --cold empties a private "
+            "per-binary Bob CLI cache before each warmup and measured invocation; "
+            "your own cache is never touched. It never clears OS caches. p95 uses "
+            "nearest-rank percentiles."
         ),
     )
     parser.add_argument(
@@ -259,7 +260,10 @@ def build_parser() -> argparse.ArgumentParser:
         "-c",
         "--cold",
         action="store_true",
-        help="empty Bob's CLI cache before every warmup and measured invocation",
+        help=(
+            "empty a private per-binary Bob CLI cache before every warmup and "
+            "measured invocation; your own cache is never touched"
+        ),
     )
     parser.add_argument(
         "-d",
@@ -330,6 +334,7 @@ def result_object(
         "host": host,
         "measured_at": datetime.now(timezone.utc).isoformat(),
         "bob_dir": str(vault),
+        "cache": "private-per-binary",
         "runs": runs,
         "warmup": warmup,
         "cold": cold,
@@ -342,6 +347,7 @@ def result_object(
 def format_text(results: Dict[str, object]) -> str:
     lines = [
         f"Bob scan benchmark on {results['host']} ({results['bob_dir']})",
+        "cache: private-per-binary",
         f"runs={results['runs']} warmup={results['warmup']} "
         f"cold={str(results['cold']).lower()} DATE={results['date_env'] or '(unset)'}",
         "",
@@ -375,52 +381,77 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             raise BenchError(f"BOB_DIR is not a directory: {vault}")
         initial_status = git_status(vault)
         binaries = args.bob or ["bob"]
-        run_env = os.environ.copy()
-        run_env["BOB_DIR"] = str(vault)
-        run_env.pop("DATE", None)
-        run_env.pop("BOB_NOW", None)
+        base_env = os.environ.copy()
+        base_env["BOB_DIR"] = str(vault)
+        base_env.pop("DATE", None)
+        base_env.pop("BOB_NOW", None)
         if args.date_env:
-            run_env["DATE"] = args.date_env
+            base_env["DATE"] = args.date_env
 
         project_note = None
-        if any(command.name == "props" for command in selected):
-            project_note = discover_project_note(
-                binaries[0], vault, run_env, expected_status=initial_status
-            )
-
         timings: Dict[str, Dict[str, List[float]]] = {
             command.name: {binary: [] for binary in binaries}
             for command in selected
         }
         command_argvs = {}
-        for command in selected:
-            command_argv = (
-                ("props", "show", project_note, "-f", "json")
-                if command.name == "props" and project_note is not None
-                else command.argv
-            )
-            command_argvs[command.name] = command_argv
-            for binary in binaries:
-                for _ in range(args.warmup):
-                    invoke(
+        wants_props = any(command.name == "props" for command in selected)
+        for binary in binaries:
+            with tempfile.TemporaryDirectory(
+                prefix="bob-cli-bench-cache-"
+            ) as cache_home:
+                run_env = base_env.copy()
+                run_env["XDG_CACHE_HOME"] = cache_home
+                binary_project_note = None
+                if wants_props:
+                    binary_project_note = discover_project_note(
                         binary,
-                        command_argv,
                         vault,
                         run_env,
-                        cold=args.cold,
-                        measure=False,
                         expected_status=initial_status,
                     )
-                for _ in range(args.runs):
-                    _, elapsed = invoke(
-                        binary,
-                        command_argv,
-                        vault,
-                        run_env,
-                        cold=args.cold,
-                        expected_status=initial_status,
+                    if project_note is None:
+                        project_note = binary_project_note
+                    elif binary_project_note != project_note:
+                        raise BenchError(
+                            "binaries selected different props notes; benchmark "
+                            "stopped before comparing unlike commands"
+                        )
+
+                for command in selected:
+                    command_argv = (
+                        ("props", "show", binary_project_note, "-f", "json")
+                        if command.name == "props"
+                        and binary_project_note is not None
+                        else command.argv
                     )
-                    timings[command.name][binary].append(elapsed)
+                    previous_argv = command_argvs.setdefault(
+                        command.name, command_argv
+                    )
+                    if previous_argv != command_argv:
+                        raise BenchError(
+                            "binaries selected different props notes; benchmark "
+                            "stopped before comparing unlike commands"
+                        )
+                    for _ in range(args.warmup):
+                        invoke(
+                            binary,
+                            command_argv,
+                            vault,
+                            run_env,
+                            cold=args.cold,
+                            measure=False,
+                            expected_status=initial_status,
+                        )
+                    for _ in range(args.runs):
+                        _, elapsed = invoke(
+                            binary,
+                            command_argv,
+                            vault,
+                            run_env,
+                            cold=args.cold,
+                            expected_status=initial_status,
+                        )
+                        timings[command.name][binary].append(elapsed)
 
         results = result_object(
             socket.gethostname(),

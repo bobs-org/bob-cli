@@ -118,6 +118,73 @@ fn vault_sync_current_repo_updates_status_without_taking_lock() {
 }
 
 #[test]
+fn vault_sync_no_work_precheck_does_not_refresh_git_index() {
+    let temp = TempDir::new("bob-cli-vault-sync-no-optional-locks");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+
+    // Install the repository-local settings so the next clean run can take
+    // the precheck path instead of entering the locked cycle.
+    let initial = vault_sync_command(&vault, &temp)
+        .output()
+        .expect("run initial vault-sync");
+    assert_success(&initial);
+
+    let tracked = vault.join("initial.md");
+    let content = fs::read(&tracked).expect("read tracked file");
+    touch_mtime_offset(&tracked, -3600);
+    assert_eq!(fs::read(&tracked).unwrap(), content);
+
+    let index = vault.join(".git/index");
+    let index_bytes = fs::read(&index).expect("read Git index");
+    let index_mtime = fs::metadata(&index)
+        .expect("stat Git index")
+        .modified()
+        .expect("Git index mtime");
+    let git_dir = temp.path().join("git-bin");
+    fs::create_dir_all(&git_dir).expect("create Git wrapper directory");
+    let real_git =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|directory| directory.join("git"))
+            .find(|path| path.is_file())
+            .expect("find real git executable");
+    let git_log = temp.path().join("git-env.log");
+    write_executable(
+        &git_dir.join("git"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\t%s\\n' \"${{GIT_OPTIONAL_LOCKS-<unset>}}\" \"$*\" >> \"$GIT_ENV_LOG\"\nexec {} \"$@\"\n",
+            shell_single_quote(path_str(&real_git))
+        ),
+    );
+    let output = vault_sync_command(&vault, &temp)
+        .env("PATH", path_with_prefix(&git_dir))
+        .env("GIT_ENV_LOG", &git_log)
+        .output()
+        .expect("run no-work vault-sync precheck");
+
+    assert_success(&output);
+    assert!(
+        format_output(&output).contains("skipped bob_sync.lock"),
+        "run should finish through the lock-free precheck:\n{}",
+        format_output(&output)
+    );
+    let git_calls = fs::read_to_string(&git_log).expect("read Git wrapper log");
+    assert!(
+        git_calls.lines().all(|line| line.starts_with("0\t")),
+        "every precheck Git call must disable optional locks:\n{git_calls}"
+    );
+    assert_eq!(
+        fs::read(&index).unwrap(),
+        index_bytes,
+        "Git index changed after the lock-free precheck:\n{git_calls}"
+    );
+    assert_eq!(
+        fs::metadata(&index).unwrap().modified().unwrap(),
+        index_mtime,
+        "a read-only precheck must not refresh the index stat cache"
+    );
+}
+
+#[test]
 fn vault_sync_tunes_git_config_once_per_setting() {
     let temp = TempDir::new("bob-cli-vault-sync-git-tuning");
     let (vault, _remote, _peer) = init_vault_sync_pair(&temp);

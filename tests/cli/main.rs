@@ -59,5 +59,6 @@ mod themes_migrate;
 mod themes_rename;
 mod themes_split;
 mod tick;
+mod tick_time_boundaries;
 mod vault_sync;
 mod walks;

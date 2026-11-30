@@ -3,12 +3,16 @@
 
 import importlib.machinery
 import importlib.util
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).with_name("bench_scans")
@@ -20,6 +24,35 @@ LOADER.exec_module(bench_scans)
 
 
 class BenchScansTests(unittest.TestCase):
+    def make_vault(self, root: Path) -> Path:
+        vault = root / "vault"
+        vault.mkdir()
+        subprocess.run(
+            ["git", "init", "--quiet", str(vault)],
+            check=True,
+            capture_output=True,
+        )
+        return vault
+
+    def make_fake_binary(self, path: Path) -> None:
+        path.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, sys\n"
+            "with open(os.environ['CACHE_LOG'], 'a', encoding='utf-8') as log:\n"
+            "    log.write(json.dumps({'binary': pathlib.Path(sys.argv[0]).name, "
+            "'argv': sys.argv[1:], 'cache': os.environ['XDG_CACHE_HOME']}) + '\\n')\n"
+            "if sys.argv[1:3] == ['projects', 'list']:\n"
+            "    print(json.dumps({'projects': [{'kind': 'project', "
+            "'path': 'projects/alpha.md'}]}))\n"
+            "elif os.environ.get('FAIL_ON_PROPS') == '1' and sys.argv[1] == 'props':\n"
+            "    print('intentional failure', file=sys.stderr)\n"
+            "    raise SystemExit(7)\n"
+            "else:\n"
+            "    print('{}')\n",
+            encoding="utf-8",
+        )
+        path.chmod(0o755)
+
     def test_commands_match_the_read_only_client_argv(self):
         commands = {command.name: command.argv for command in bench_scans.COMMANDS}
         self.assertEqual(commands["plan"], ("plan", "-f", "json"))
@@ -85,6 +118,123 @@ class BenchScansTests(unittest.TestCase):
                     {"XDG_CACHE_HOME": str(vault / ".cache")}, vault
                 )
 
+    def test_cold_runs_use_distinct_private_per_binary_caches(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            vault = self.make_vault(root)
+            home = root / "home"
+            home_cache = home / ".cache" / "bob-cli"
+            home_cache.mkdir(parents=True)
+            (home_cache / "sentinel").write_text("keep", encoding="utf-8")
+            user_xdg = root / "user-xdg"
+            user_cache = user_xdg / "bob-cli"
+            user_cache.mkdir(parents=True)
+            (user_cache / "sentinel").write_text("keep", encoding="utf-8")
+            cache_log = root / "cache-log.jsonl"
+            binaries = [root / "bob-a", root / "bob-b"]
+            for binary in binaries:
+                self.make_fake_binary(binary)
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with patch.dict(
+                os.environ,
+                {
+                    "BOB_DIR": str(vault),
+                    "HOME": str(home),
+                    "XDG_CACHE_HOME": str(user_xdg),
+                    "CACHE_LOG": str(cache_log),
+                    "FAIL_ON_PROPS": "",
+                },
+            ), redirect_stdout(stdout), redirect_stderr(stderr):
+                result = bench_scans.main(
+                    [
+                        "--cold",
+                        "--only",
+                        "props",
+                        "--runs",
+                        "1",
+                        "--warmup",
+                        "1",
+                        "--bob",
+                        str(binaries[0]),
+                        "--bob",
+                        str(binaries[1]),
+                        "--json",
+                    ]
+                )
+
+            self.assertEqual(result, 0, stderr.getvalue())
+            self.assertEqual(
+                (home_cache / "sentinel").read_text(encoding="utf-8"), "keep"
+            )
+            self.assertEqual(
+                (user_cache / "sentinel").read_text(encoding="utf-8"), "keep"
+            )
+            records = [json.loads(line) for line in cache_log.read_text().splitlines()]
+            self.assertEqual({row["binary"] for row in records}, {"bob-a", "bob-b"})
+            caches = {
+                binary: {row["cache"] for row in records if row["binary"] == binary}
+                for binary in ("bob-a", "bob-b")
+            }
+            for binary in ("bob-a", "bob-b"):
+                invocations = [row for row in records if row["binary"] == binary]
+                self.assertEqual(len(invocations), 3)
+                self.assertEqual(invocations[0]["argv"][:2], ["projects", "list"])
+                self.assertTrue(
+                    all(row["cache"] == next(iter(caches[binary])) for row in invocations)
+                )
+            self.assertEqual(len(caches["bob-a"]), 1)
+            self.assertEqual(len(caches["bob-b"]), 1)
+            self.assertNotEqual(
+                next(iter(caches["bob-a"])), next(iter(caches["bob-b"]))
+            )
+            self.assertTrue(
+                all(
+                    not Path(path).exists()
+                    for paths in caches.values()
+                    for path in paths
+                )
+            )
+            self.assertEqual(json.loads(stdout.getvalue())["cache"], "private-per-binary")
+
+    def test_private_cache_is_removed_after_benchmark_failure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            vault = self.make_vault(root)
+            cache_log = root / "cache-log.jsonl"
+            binary = root / "bob-failing"
+            self.make_fake_binary(binary)
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with patch.dict(
+                os.environ,
+                {
+                    "BOB_DIR": str(vault),
+                    "CACHE_LOG": str(cache_log),
+                    "FAIL_ON_PROPS": "1",
+                },
+            ), redirect_stdout(stdout), redirect_stderr(stderr):
+                result = bench_scans.main(
+                    [
+                        "--only",
+                        "props",
+                        "--runs",
+                        "1",
+                        "--warmup",
+                        "0",
+                        "--bob",
+                        str(binary),
+                    ]
+                )
+
+            self.assertEqual(result, 1)
+            self.assertIn("intentional failure", stderr.getvalue())
+            records = [json.loads(line) for line in cache_log.read_text().splitlines()]
+            cache = Path(records[0]["cache"])
+            self.assertTrue(cache.is_absolute())
+            self.assertFalse(cache.exists())
+
     def test_status_change_reports_the_command_that_caused_it(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -132,6 +282,7 @@ class BenchScansTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--date-env", result.stdout)
         self.assertIn("--cold", result.stdout)
+        self.assertIn("your own cache is never touched", result.stdout)
         self.assertIn("uses nearest-rank percentiles", result.stdout.replace("\n", " "))
 
 

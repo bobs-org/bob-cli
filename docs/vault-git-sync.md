@@ -12,7 +12,9 @@ SHAs. When those checks prove the vault is current and its Git settings are in p
 vault-sync skips `bob_sync.lock` and atomically updates the status record's attempt and
 success timestamps. If it finds work or cannot prove the vault is current, it takes
 the lock and runs the full cycle below, which rechecks the vault under the lock. Dry
-runs continue through the full cycle.
+runs continue through the full cycle. The precheck runs Git without optional index
+locks and falls through to the locked cycle if the status record changes after its
+snapshot.
 
 The full cycle is:
 

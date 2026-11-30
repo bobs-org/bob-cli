@@ -323,8 +323,13 @@ fn changed_markdown_paths(
     child_env: &ChildEnv,
     base_commit: &str,
 ) -> Result<Vec<PathBuf>, String> {
+    // `GIT_OPTIONAL_LOCKS=0` does not override Git's default
+    // diff.autoRefreshIndex behavior. This diff compares the worktree, so
+    // disable that stat-only index refresh explicitly as well.
     let output = ob::git_command(vault, child_env)
         .args([
+            "-c",
+            "diff.autoRefreshIndex=false",
             "diff",
             "--no-renames",
             "--name-only",

@@ -251,17 +251,30 @@ struct ClobberRecord {
 
 fn run_cycle(options: RunOptions) -> i32 {
     let child_env = ob::child_env();
+    let mut precheck_env = child_env.clone();
+    precheck_env.retain(|(key, _)| key != OsStr::new("GIT_OPTIONAL_LOCKS"));
+    precheck_env
+        .push((OsString::from("GIT_OPTIONAL_LOCKS"), OsString::from("0")));
     let vault = bob_env::bob_dir();
     let precheck_started = Instant::now();
     if !options.dry_run
-        && let Ok(Some(sha)) = no_work_precheck(&vault, &child_env)
+        && let Ok(Some(precheck)) = no_work_precheck(&vault, &precheck_env)
     {
-        if let Err(error) = write_no_work_status(&sha, precheck_started) {
-            eprintln!("{COMMAND_NAME}: failed to write status: {error}");
-            return 1;
+        match write_no_work_status(
+            &precheck.status_snapshot,
+            &precheck.sha,
+            precheck_started,
+        ) {
+            Ok(true) => {
+                print_log(&options, "vault is current; skipped bob_sync.lock");
+                return 0;
+            }
+            Ok(false) => {}
+            Err(error) => {
+                eprintln!("{COMMAND_NAME}: failed to write status: {error}");
+                return 1;
+            }
         }
-        print_log(&options, "vault is current; skipped bob_sync.lock");
-        return 0;
     }
 
     let _lock = match ob::acquire_lock_quiet_if_held() {
@@ -274,10 +287,15 @@ fn run_cycle(options: RunOptions) -> i32 {
 /// Return the common SHA when a read-only check proves that a standalone
 /// sync has no work. Any uncertainty is an error so the caller falls through
 /// to the existing locked cycle, which remains the authority.
+struct NoWorkPrecheck {
+    sha: String,
+    status_snapshot: Option<Vec<u8>>,
+}
+
 fn no_work_precheck(
     vault: &Path,
     child_env: &ChildEnv,
-) -> Result<Option<String>, CycleError> {
+) -> Result<Option<NoWorkPrecheck>, CycleError> {
     ob::verify_bob_worktree(vault, child_env).map_err(CycleError::fatal)?;
 
     if crate::native::highlights_ref::overwrite::recovery::has_pending_intent(
@@ -312,9 +330,8 @@ fn no_work_precheck(
     }
 
     let state_file = state_file_path();
-    let status = read_status_record(&state_file)
-        .map_err(CycleError::fatal)?
-        .unwrap_or_default();
+    let (status_snapshot, status) =
+        read_status_snapshot(&state_file).map_err(CycleError::fatal)?;
     let task_losses = vault_task_loss::scan(
         vault,
         child_env,
@@ -345,14 +362,36 @@ fn no_work_precheck(
     if git_tuning_needed(vault, child_env)? {
         return Ok(None);
     }
-    Ok(Some(remote_sha))
+    Ok(Some(NoWorkPrecheck {
+        sha: remote_sha,
+        status_snapshot,
+    }))
 }
 
-fn write_no_work_status(sha: &str, started: Instant) -> io::Result<()> {
-    let state_file = state_file_path();
-    let mut status = read_status_record(&state_file)
-        .map_err(io::Error::other)?
-        .unwrap_or_default();
+fn write_no_work_status(
+    expected_snapshot: &Option<Vec<u8>>,
+    sha: &str,
+    started: Instant,
+) -> io::Result<bool> {
+    write_no_work_status_at(&state_file_path(), expected_snapshot, sha, started)
+}
+
+fn write_no_work_status_at(
+    state_file: &Path,
+    expected_snapshot: &Option<Vec<u8>>,
+    sha: &str,
+    started: Instant,
+) -> io::Result<bool> {
+    let current_snapshot = read_status_bytes(state_file)?;
+    if &current_snapshot != expected_snapshot {
+        return Ok(false);
+    }
+    let mut status = match current_snapshot {
+        Some(bytes) => {
+            serde_json::from_slice(&bytes).map_err(io::Error::other)?
+        }
+        None => StatusRecord::default(),
+    };
     let now = now_rfc3339();
     status.last_attempt_at = Some(now.clone());
     status.last_success_at = Some(now);
@@ -373,7 +412,8 @@ fn write_no_work_status(sha: &str, started: Instant) -> io::Result<()> {
     status.clobbers.clear();
     status.pending_task_losses.clear();
     status.task_losses.clear();
-    write_status_record(&state_file, &status)
+    write_status_record(state_file, &status)?;
+    Ok(true)
 }
 
 fn desired_git_tuning_keys(is_macos: bool) -> Vec<&'static str> {
@@ -2681,6 +2721,28 @@ fn read_status_record(path: &Path) -> Result<Option<StatusRecord>, String> {
     }
 }
 
+fn read_status_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn read_status_snapshot(
+    path: &Path,
+) -> Result<(Option<Vec<u8>>, StatusRecord), String> {
+    let snapshot =
+        read_status_bytes(path).map_err(|error| error.to_string())?;
+    let record = match &snapshot {
+        Some(bytes) => {
+            serde_json::from_slice(bytes).map_err(|error| error.to_string())?
+        }
+        None => StatusRecord::default(),
+    };
+    Ok((snapshot, record))
+}
+
 fn write_status_record(path: &Path, status: &StatusRecord) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -3192,6 +3254,43 @@ mod tests {
         assert!(status.clobbers.is_empty());
         assert!(status.recent_clobbers.is_empty());
         assert!(status.auto_merged.is_empty());
+    }
+
+    #[test]
+    fn no_work_status_write_skips_a_changed_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let state_file = temp.path().join("vault-sync.json");
+        let precheck_snapshot = None;
+        let pending = PendingTaskLoss {
+            id: "lost-task".to_string(),
+            path: "tasks.md".to_string(),
+            kind: "linked".to_string(),
+            open: true,
+            task: "important work".to_string(),
+            base_commit: "deadbeef".to_string(),
+            line: 12,
+            first_seen: "2026-11-30T12:00:00Z".to_string(),
+            inbound_links: Vec::new(),
+        };
+        let concurrent_status = StatusRecord {
+            pending_task_losses: vec![pending.clone()],
+            ..StatusRecord::default()
+        };
+        write_status_record(&state_file, &concurrent_status).unwrap();
+        let before = fs::read(&state_file).unwrap();
+
+        let wrote = write_no_work_status_at(
+            &state_file,
+            &precheck_snapshot,
+            "deadbeef",
+            Instant::now(),
+        )
+        .unwrap();
+
+        assert!(!wrote, "changed status must make the precheck fall through");
+        assert_eq!(fs::read(&state_file).unwrap(), before);
+        let after = read_status_record(&state_file).unwrap().unwrap();
+        assert_eq!(after.pending_task_losses, [pending]);
     }
 
     #[test]
