@@ -208,7 +208,9 @@ pub(crate) fn plan_catalogs(
             continue;
         }
         let mut issues = Vec::new();
-        let Some(project) = parse_project(path, contents, &mut issues) else {
+        let Some(project) =
+            super::scan::parse_project_at(path, contents, today, &mut issues)
+        else {
             continue;
         };
         let Some(parent) = resolve_project_parent(path, contents, index) else {

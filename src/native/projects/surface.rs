@@ -81,7 +81,8 @@ fn project_surface_inner(
         return None;
     }
     let mut issues = Vec::new();
-    let project = parse_project(relative, contents, &mut issues)?;
+    let project =
+        super::scan::parse_project_at(relative, contents, today, &mut issues)?;
     if !issues.is_empty() {
         return None;
     }

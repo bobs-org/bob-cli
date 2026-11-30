@@ -150,6 +150,35 @@ status: wip
 }
 
 #[test]
+fn projects_list_output_is_byte_identical_for_the_same_vault_and_day() {
+    let temp = TempDir::new("bob-cli-projects-list-stable-output");
+    let vault = temp.path().join("vault");
+    write_file(
+        &vault.join("Alpha.md"),
+        "---\ntype: [[project]]\nstatus: wip\n---\n- [ ] #task Ship Alpha #hide ^prj\n",
+    );
+
+    let run = || {
+        bob_command()
+            .args(["projects", "list", "-f", "json", "-b"])
+            .arg(&vault)
+            .env("DATE", PROJECTS_LIST_NOW)
+            .env_remove("BOB_NOW")
+            .output()
+            .expect("run bob projects list")
+    };
+    let first = run();
+    let second = run();
+
+    assert_success(&first);
+    assert_success(&second);
+    assert_eq!(
+        first.stdout, second.stdout,
+        "projects list output changed between identical scans"
+    );
+}
+
+#[test]
 fn projects_list_reports_prj_errors_without_aborting_scan() {
     let temp = TempDir::new("bob-cli-projects-errors");
     let vault = temp.path().join("vault");

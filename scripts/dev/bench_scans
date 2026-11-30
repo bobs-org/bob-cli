@@ -1,0 +1,449 @@
+#!/usr/bin/env python3
+"""Benchmark Bob's read-only vault-scanning commands."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import shlex
+import shutil
+import socket
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Dict, List, Optional, Sequence, Tuple
+
+
+@dataclass(frozen=True)
+class ScanCommand:
+    name: str
+    argv: Tuple[str, ...]
+
+
+# These mirror the read-only JSON calls used by bob-plugins and
+# bob-mac-capture. Keep the arguments fixed so results compare across hosts.
+COMMANDS = (
+    ScanCommand("plan", ("plan", "-f", "json")),
+    ScanCommand("walks", ("walks", "--format", "json")),
+    ScanCommand("stats", ("stats", "show", "-a", "-f", "json", "-r", "4w")),
+    ScanCommand("periods", ("periods", "show", "-f", "json")),
+    ScanCommand("refs", ("ref", "list", "-A", "-R", "all", "-f", "json")),
+    ScanCommand("props", ("props", "show")),
+    ScanCommand("projects", ("projects", "list", "-f", "json")),
+    ScanCommand("gmail", ("gmail", "list", "-a", "-f", "json")),
+    ScanCommand(
+        "capture-pomodoros",
+        ("capture-pomodoros", "--format", "json", "--tasks"),
+    ),
+    ScanCommand(
+        "task-reconcile",
+        ("task", "reconcile", "--dry-run", "-f", "json"),
+    ),
+    ScanCommand("logs", ("logs", "list", "-f", "json", "-l", "cancel")),
+)
+COMMAND_BY_NAME = {command.name: command for command in COMMANDS}
+COMMAND_TIMEOUT_SECONDS = 180
+
+
+class BenchError(Exception):
+    """An actionable benchmark setup or command failure."""
+
+
+def percentile(values: Sequence[float], quantile: float) -> float:
+    """Return the nearest-rank percentile (p95 is max for five samples)."""
+    if not values:
+        raise ValueError("percentile needs at least one value")
+    if not 0 < quantile <= 1:
+        raise ValueError("quantile must be in (0, 1]")
+    ordered = sorted(values)
+    rank = math.ceil(quantile * len(ordered))
+    return ordered[rank - 1]
+
+
+def cache_directory(env: Dict[str, str]) -> Path:
+    cache_home = env.get("XDG_CACHE_HOME") or ""
+    if cache_home:
+        root = Path(cache_home).expanduser()
+    elif env.get("HOME"):
+        root = Path(env["HOME"]).expanduser() / ".cache"
+    else:
+        uid = os.getuid() if hasattr(os, "getuid") else os.getpid()
+        root = Path(tempfile.gettempdir()) / f"bob-cli-cache-{uid}"
+    return root / "bob-cli"
+
+
+def clear_cli_cache(env: Dict[str, str], vault: Path) -> None:
+    cache = cache_directory(env)
+    if cache.is_symlink():
+        raise BenchError(f"refusing to clear symlinked Bob CLI cache: {cache}")
+    resolved_vault = vault.resolve()
+    resolved_cache = cache.resolve()
+    try:
+        resolved_cache.relative_to(resolved_vault)
+    except ValueError:
+        pass
+    else:
+        raise BenchError(
+            f"refusing to clear Bob CLI cache inside BOB_DIR: {resolved_cache}"
+        )
+    if cache.exists():
+        if not cache.is_dir():
+            raise BenchError(f"refusing to clear non-directory Bob CLI cache: {cache}")
+        shutil.rmtree(cache)
+
+
+def git_status(vault: Path) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(vault), "status", "--porcelain"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"git exited {result.returncode}"
+        raise BenchError(f"cannot check vault Git status: {detail}")
+    return result.stdout
+
+
+def command_label(binary: str, argv: Sequence[str]) -> str:
+    return shlex.join([binary, *argv])
+
+
+def invoke(
+    binary: str,
+    argv: Sequence[str],
+    vault: Path,
+    env: Dict[str, str],
+    *,
+    cold: bool = False,
+    measure: bool = True,
+    expected_status: Optional[str] = None,
+) -> Tuple[subprocess.CompletedProcess[str], float]:
+    label = command_label(binary, argv)
+    before = git_status(vault)
+    if cold:
+        clear_cli_cache(env, vault)
+    start = time.perf_counter_ns()
+    try:
+        result = subprocess.run(
+            [binary, *argv],
+            cwd=vault,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+            timeout=COMMAND_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        after = git_status(vault)
+        if after != before or (expected_status is not None and after != expected_status):
+            raise BenchError(
+                "vault Git status changed while running "
+                f"{label}; benchmark stopped before another command"
+            ) from error
+        raise BenchError(f"{label} failed: {error}") from error
+    elapsed_ms = (time.perf_counter_ns() - start) / 1_000_000
+    after = git_status(vault)
+    if after != before or (expected_status is not None and after != expected_status):
+        raise BenchError(
+            "vault Git status changed while running "
+            f"{label}; benchmark stopped before another command"
+        )
+    if result.returncode != 0:
+        detail = result.stderr.strip().splitlines()
+        summary = "\n".join(detail[:8]) or f"exit code {result.returncode}"
+        raise BenchError(f"{label} failed:\n{summary}")
+    return result, elapsed_ms if measure else 0.0
+
+
+def discover_project_note(
+    binary: str,
+    vault: Path,
+    env: Dict[str, str],
+    *,
+    expected_status: Optional[str] = None,
+) -> str:
+    result, _ = invoke(
+        binary,
+        ("projects", "list", "-f", "json"),
+        vault,
+        env,
+        expected_status=expected_status,
+    )
+    try:
+        report = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise BenchError(
+            f"{binary} projects list returned invalid JSON while selecting a props note"
+        ) from error
+    projects = report.get("projects") if isinstance(report, dict) else None
+    if not isinstance(projects, list):
+        raise BenchError(
+            f"{binary} projects list JSON has no projects array; cannot select a props note"
+        )
+    candidates = [
+        row
+        for row in projects
+        if isinstance(row, dict)
+        and isinstance(row.get("path"), str)
+        and row["path"].strip()
+    ]
+    project_rows = [row for row in candidates if row.get("kind") == "project"]
+    selected = (project_rows or candidates)
+    if not selected:
+        raise BenchError(
+            "no project note is available for `props show`; use --only to run "
+            "commands that do not need one"
+        )
+    return selected[0]["path"]
+
+
+def selected_commands(values: Optional[Sequence[str]]) -> Tuple[ScanCommand, ...]:
+    if not values:
+        return COMMANDS
+    requested = {
+        name.strip()
+        for value in values
+        for name in value.split(",")
+        if name.strip()
+    }
+    unknown = sorted(requested - COMMAND_BY_NAME.keys())
+    if unknown:
+        choices = ", ".join(command.name for command in COMMANDS)
+        raise BenchError(f"unknown --only command(s): {', '.join(unknown)}; choose from {choices}")
+    return tuple(command for command in COMMANDS if command.name in requested)
+
+
+def parse_positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be an integer") from error
+    if number < 0:
+        raise argparse.ArgumentTypeError("must be zero or greater")
+    return number
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Compare Bob's read-only vault scans across binaries. Set BOB_DIR to "
+            "the tracked vault; each command is checked for Git-status changes. "
+            "Unless --date-env is supplied, DATE and BOB_NOW are unset for every run."
+        ),
+        epilog=(
+            "Commands: plan, walks, stats, periods, refs, props, projects, gmail, "
+            "capture-pomodoros, task-reconcile, logs. The props sample is selected "
+            "from `projects list -f json` before timing. --cold removes only the "
+            "Bob CLI cache directory before each warmup and measured invocation; "
+            "it never clears OS caches. p95 uses nearest-rank percentiles."
+        ),
+    )
+    parser.add_argument(
+        "-b",
+        "--bob",
+        action="append",
+        metavar="PATH",
+        help="Bob executable to benchmark; repeat for an A/B comparison (default: bob)",
+    )
+    parser.add_argument(
+        "-c",
+        "--cold",
+        action="store_true",
+        help="empty Bob's CLI cache before every warmup and measured invocation",
+    )
+    parser.add_argument(
+        "-d",
+        "--date-env",
+        choices=("gdate",),
+        help="set DATE=gdate for every command (default: unset DATE)",
+    )
+    parser.add_argument(
+        "-j",
+        "--json",
+        action="store_true",
+        help="write machine-readable results as JSON",
+    )
+    parser.add_argument(
+        "-o",
+        "--only",
+        action="append",
+        metavar="COMMAND[,COMMAND...]",
+        help="run selected command names; repeat or give a comma-separated list",
+    )
+    parser.add_argument(
+        "-r",
+        "--runs",
+        type=parse_positive_int,
+        default=5,
+        metavar="N",
+        help="measured runs per command and binary (must be at least 1; default: 5)",
+    )
+    parser.add_argument(
+        "-w",
+        "--warmup",
+        type=parse_positive_int,
+        default=1,
+        metavar="N",
+        help="unreported warmup runs per command and binary (default: 1)",
+    )
+    return parser
+
+
+def result_object(
+    host: str,
+    vault: Path,
+    binaries: Sequence[str],
+    selected: Sequence[ScanCommand],
+    runs: int,
+    warmup: int,
+    cold: bool,
+    date_env: Optional[str],
+    timings: Dict[str, Dict[str, List[float]]],
+    command_argvs: Dict[str, Tuple[str, ...]],
+    project_note: Optional[str],
+) -> Dict[str, object]:
+    commands = {}
+    for command in selected:
+        command_result = {}
+        for binary in binaries:
+            values = timings[command.name][binary]
+            command_result[binary] = {
+                "median_ms": round(statistics.median(values), 3),
+                "p95_ms": round(percentile(values, 0.95), 3),
+                "min_ms": round(min(values), 3),
+                "samples_ms": [round(value, 3) for value in values],
+                "argv": list(command_argvs[command.name]),
+            }
+        commands[command.name] = command_result
+    return {
+        "schema_version": 1,
+        "host": host,
+        "measured_at": datetime.now(timezone.utc).isoformat(),
+        "bob_dir": str(vault),
+        "runs": runs,
+        "warmup": warmup,
+        "cold": cold,
+        "date_env": date_env,
+        "props_note": project_note,
+        "commands": commands,
+    }
+
+
+def format_text(results: Dict[str, object]) -> str:
+    lines = [
+        f"Bob scan benchmark on {results['host']} ({results['bob_dir']})",
+        f"runs={results['runs']} warmup={results['warmup']} "
+        f"cold={str(results['cold']).lower()} DATE={results['date_env'] or '(unset)'}",
+        "",
+    ]
+    commands = results["commands"]
+    assert isinstance(commands, dict)
+    for name, binaries in commands.items():
+        lines.append(f"{name}")
+        assert isinstance(binaries, dict)
+        for binary, stats in binaries.items():
+            assert isinstance(stats, dict)
+            lines.append(
+                f"  {binary}: median {stats['median_ms']:.1f} ms, "
+                f"p95 {stats['p95_ms']:.1f} ms, min {stats['min_ms']:.1f} ms"
+            )
+    return "\n".join(lines)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.runs < 1:
+        parser.error("--runs must be at least 1")
+    try:
+        selected = selected_commands(args.only)
+        vault_text = os.environ.get("BOB_DIR", "").strip()
+        if not vault_text:
+            raise BenchError("BOB_DIR must name the tracked Bob vault")
+        vault = Path(vault_text).expanduser().resolve()
+        if not vault.is_dir():
+            raise BenchError(f"BOB_DIR is not a directory: {vault}")
+        initial_status = git_status(vault)
+        binaries = args.bob or ["bob"]
+        run_env = os.environ.copy()
+        run_env["BOB_DIR"] = str(vault)
+        run_env.pop("DATE", None)
+        run_env.pop("BOB_NOW", None)
+        if args.date_env:
+            run_env["DATE"] = args.date_env
+
+        project_note = None
+        if any(command.name == "props" for command in selected):
+            project_note = discover_project_note(
+                binaries[0], vault, run_env, expected_status=initial_status
+            )
+
+        timings: Dict[str, Dict[str, List[float]]] = {
+            command.name: {binary: [] for binary in binaries}
+            for command in selected
+        }
+        command_argvs = {}
+        for command in selected:
+            command_argv = (
+                ("props", "show", project_note, "-f", "json")
+                if command.name == "props" and project_note is not None
+                else command.argv
+            )
+            command_argvs[command.name] = command_argv
+            for binary in binaries:
+                for _ in range(args.warmup):
+                    invoke(
+                        binary,
+                        command_argv,
+                        vault,
+                        run_env,
+                        cold=args.cold,
+                        measure=False,
+                        expected_status=initial_status,
+                    )
+                for _ in range(args.runs):
+                    _, elapsed = invoke(
+                        binary,
+                        command_argv,
+                        vault,
+                        run_env,
+                        cold=args.cold,
+                        expected_status=initial_status,
+                    )
+                    timings[command.name][binary].append(elapsed)
+
+        results = result_object(
+            socket.gethostname(),
+            vault,
+            binaries,
+            selected,
+            args.runs,
+            args.warmup,
+            args.cold,
+            args.date_env,
+            timings,
+            command_argvs,
+            project_note,
+        )
+        if args.json:
+            print(json.dumps(results, indent=2, sort_keys=True))
+        else:
+            print(format_text(results))
+        return 0
+    except BenchError as error:
+        print(f"bench_scans: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -3,6 +3,8 @@ use std::{
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     process::Command,
+    sync::{Mutex, OnceLock},
+    time::UNIX_EPOCH,
 };
 
 #[cfg(unix)]
@@ -487,24 +489,89 @@ pub fn current_datetime() -> NaiveDateTime {
         }
 
         // A date *command* (the dotfiles export `DATE=date` on every
-        // host) reads the current time, so it runs in Bob's day zone.
-        if let Some(parsed) =
-            date_command_datetime(&date_value, configured_timezone())
-        {
-            return parsed;
+        // host) reads the current time, so it runs in Bob's day zone. Bare
+        // `date`/`gdate` names are aliases for Bob's live clock and need no
+        // child process; custom commands keep their existing behavior.
+        let timezone = configured_timezone();
+        if !is_live_clock_command(&date_value) {
+            if let Some(parsed) = date_command_datetime(&date_value, timezone) {
+                return parsed;
+            }
         }
+        return localized_datetime(Utc::now(), timezone);
     }
 
     localized_datetime(Utc::now(), configured_timezone())
 }
 
 /// The config `timezone` that defines Bob's day, or `None` for the host
-/// zone. Startup validation already rejected an invalid name.
+/// zone. Startup validation already rejected an invalid name. The config
+/// path and its length/mtime fingerprint keep repeated clock reads from
+/// reparsing YAML while still observing in-process config changes.
 pub fn configured_timezone() -> Option<Tz> {
-    super::config::load_day_timezone(&super::config::config_path())
-        .unwrap_or_else(|error| {
+    let path = super::config::config_path();
+    let fingerprint = timezone_config_fingerprint(&path);
+    static CACHE: OnceLock<Mutex<Option<CachedTimezone>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    if let (Some(fingerprint), Some(entry)) =
+        (fingerprint.as_ref(), cache.as_ref())
+        && entry.path == path
+        && entry.fingerprint == *fingerprint
+    {
+        return entry.timezone;
+    }
+
+    let timezone =
+        super::config::load_day_timezone(&path).unwrap_or_else(|error| {
             panic!("invalid Bob timezone configuration: {error}")
-        })
+        });
+    if let Some(fingerprint) = fingerprint {
+        *cache = Some(CachedTimezone {
+            path,
+            fingerprint,
+            timezone,
+        });
+    }
+    timezone
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum TimezoneConfigFingerprint {
+    Missing,
+    Present { len: u64, mtime_ns: u128 },
+}
+
+struct CachedTimezone {
+    path: PathBuf,
+    fingerprint: TimezoneConfigFingerprint,
+    timezone: Option<Tz>,
+}
+
+fn timezone_config_fingerprint(
+    path: &Path,
+) -> Option<TimezoneConfigFingerprint> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => {
+            let mtime_ns = metadata
+                .modified()
+                .ok()?
+                .duration_since(UNIX_EPOCH)
+                .ok()?
+                .as_nanos();
+            Some(TimezoneConfigFingerprint::Present {
+                len: metadata.len(),
+                mtime_ns,
+            })
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Some(TimezoneConfigFingerprint::Missing)
+        }
+        Err(_) => None,
+    }
 }
 
 fn localized_datetime(
@@ -667,6 +734,17 @@ fn split_command(command: &str) -> Vec<OsString> {
     command.split_whitespace().map(OsString::from).collect()
 }
 
+fn is_live_clock_command(command: &str) -> bool {
+    let parts = split_command(command);
+    if parts.len() != 1 {
+        return false;
+    }
+    Path::new(&parts[0])
+        .file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|name| matches!(name, "date" | "gdate"))
+}
+
 #[cfg(test)]
 mod tests {
     use std::ffi::OsStr;
@@ -674,8 +752,8 @@ mod tests {
     use chrono::{Duration, TimeZone, Timelike, Utc};
 
     use super::{
-        current_datetime, ensure_bob_cli_cache_dir, localized_datetime,
-        TestEnvGuard,
+        configured_timezone, current_datetime, ensure_bob_cli_cache_dir,
+        is_live_clock_command, localized_datetime, TestEnvGuard,
     };
 
     #[cfg(unix)]
@@ -737,6 +815,97 @@ mod tests {
         assert!(
             before <= reported && reported <= after,
             "{reported} not within {before}..={after}"
+        );
+    }
+
+    #[test]
+    fn configured_timezone_cache_observes_config_edits_and_path_switches() {
+        let dir = tempfile::tempdir().expect("config dir");
+        let first = dir.path().join("first.yml");
+        let second = dir.path().join("second.yml");
+        std::fs::write(&first, "timezone: Pacific/Kiritimati\n")
+            .expect("first config");
+        std::fs::write(&second, "timezone: Europe/Paris\n")
+            .expect("second config");
+        let _first_guard = TestEnvGuard::set(&[
+            ("BOB_CONFIG_FILE", Some(first.as_os_str())),
+            ("BOB_NOW", None),
+            ("DATE", None),
+        ]);
+
+        assert_eq!(configured_timezone(), Some(chrono_tz::Pacific::Kiritimati));
+        std::fs::write(&first, "timezone: America/New_York\n")
+            .expect("rewrite config");
+        assert_eq!(configured_timezone(), Some(chrono_tz::America::New_York));
+
+        {
+            let _second_guard = TestEnvGuard::set(&[(
+                "BOB_CONFIG_FILE",
+                Some(second.as_os_str()),
+            )]);
+            assert_eq!(configured_timezone(), Some(chrono_tz::Europe::Paris));
+        }
+        assert_eq!(configured_timezone(), Some(chrono_tz::America::New_York));
+    }
+
+    #[test]
+    fn date_command_names_are_live_clock_aliases_only_without_arguments() {
+        assert!(is_live_clock_command("date"));
+        assert!(is_live_clock_command("gdate"));
+        assert!(is_live_clock_command("/opt/homebrew/bin/gdate"));
+        assert!(!is_live_clock_command("gdate --utc"));
+        assert!(!is_live_clock_command("some-command gdate"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bare_gdate_path_skips_spawn_but_gdate_with_arguments_still_runs() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("date command dir");
+        let config = dir.path().join("config.yml");
+        let date_program = dir.path().join("gdate");
+        let marker = dir.path().join("spawned");
+        std::fs::write(&config, "timezone: America/New_York\n")
+            .expect("config");
+        std::fs::write(
+            &date_program,
+            format!(
+                "#!/bin/sh\nprintf 'spawned\\n' >> '{}'\nprintf '2026-11-11 10:00:00\\n'\n",
+                marker.display()
+            ),
+        )
+        .expect("fake gdate");
+        let mut permissions = std::fs::metadata(&date_program)
+            .expect("gdate metadata")
+            .permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&date_program, permissions)
+            .expect("make gdate executable");
+
+        let _guard = TestEnvGuard::set(&[
+            ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+            ("BOB_NOW", None),
+            ("DATE", Some(date_program.as_os_str())),
+        ]);
+        let timezone = chrono_tz::America::New_York;
+        let before = Utc::now().with_timezone(&timezone).naive_local()
+            - Duration::seconds(1);
+        let reported = current_datetime();
+        let after = Utc::now().with_timezone(&timezone).naive_local()
+            + Duration::seconds(1);
+        assert!(before <= reported && reported <= after);
+        assert!(!marker.exists(), "bare gdate unexpectedly spawned");
+
+        let command = format!("{} --utc", date_program.display());
+        let _args_guard =
+            TestEnvGuard::set(&[("DATE", Some(OsStr::new(&command)))]);
+        assert_eq!(current_datetime().to_string(), "2026-11-11 10:00:00");
+        assert_eq!(
+            std::fs::read_to_string(marker)
+                .expect("spawn marker")
+                .trim(),
+            "spawned"
         );
     }
 

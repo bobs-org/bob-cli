@@ -4,7 +4,8 @@ use super::*;
 pub(super) fn scan_projects(bob_dir: &Path) -> ScanReport {
     let mut projects = Vec::new();
     let mut issues = Vec::new();
-    scan_directory(bob_dir, bob_dir, &mut projects, &mut issues);
+    let today = bob_env::current_datetime().date();
+    scan_directory(bob_dir, bob_dir, &mut projects, &mut issues, today);
     projects.sort_by(|left, right| {
         left.status
             .sort_rank()
@@ -20,6 +21,7 @@ pub(super) fn scan_directory(
     directory: &Path,
     projects: &mut Vec<Project>,
     issues: &mut Vec<ScanIssue>,
+    today: NaiveDate,
 ) {
     let entries = match read_sorted_directory(directory) {
         Ok(entries) => entries,
@@ -53,12 +55,12 @@ pub(super) fn scan_directory(
             {
                 continue;
             }
-            scan_directory(root, &path, projects, issues);
+            scan_directory(root, &path, projects, issues, today);
             continue;
         }
 
         if file_type.is_file() && is_markdown_file(&path) {
-            scan_markdown_file(root, &path, projects, issues);
+            scan_markdown_file(root, &path, projects, issues, today);
         }
     }
 }
@@ -77,6 +79,7 @@ pub(super) fn scan_markdown_file(
     path: &Path,
     projects: &mut Vec<Project>,
     issues: &mut Vec<ScanIssue>,
+    today: NaiveDate,
 ) {
     let relative_path = relative_or_original(root, path);
     let contents = match fs::read_to_string(path) {
@@ -90,7 +93,9 @@ pub(super) fn scan_markdown_file(
         }
     };
 
-    let Some(project) = parse_project(&relative_path, &contents, issues) else {
+    let Some(project) =
+        parse_project_at(&relative_path, &contents, today, issues)
+    else {
         return;
     };
     projects.push(project);
@@ -103,7 +108,9 @@ pub(crate) fn project_is_finished(
     contents: &str,
 ) -> bool {
     let mut issues = Vec::new();
-    let Some(project) = parse_project(relative_path, contents, &mut issues)
+    let today = bob_env::current_datetime().date();
+    let Some(project) =
+        parse_project_at(relative_path, contents, today, &mut issues)
     else {
         return false;
     };
@@ -114,9 +121,24 @@ pub(crate) fn project_is_finished(
         )
 }
 
+#[cfg(test)]
 pub(super) fn parse_project(
     relative_path: &Path,
     contents: &str,
+    issues: &mut Vec<ScanIssue>,
+) -> Option<Project> {
+    parse_project_at(
+        relative_path,
+        contents,
+        bob_env::current_datetime().date(),
+        issues,
+    )
+}
+
+pub(super) fn parse_project_at(
+    relative_path: &Path,
+    contents: &str,
+    today: NaiveDate,
     issues: &mut Vec<ScanIssue>,
 ) -> Option<Project> {
     let frontmatter = parse_frontmatter(contents)?;
@@ -136,8 +158,6 @@ pub(super) fn parse_project(
     let mut prj_candidates = Vec::new();
     let lines = line_spans(contents);
     let mut fence = None;
-    let today = bob_env::current_datetime().date();
-
     for (line_index, line_span) in lines.iter().enumerate() {
         if line_span.line_number <= frontmatter.body_start_line {
             continue;

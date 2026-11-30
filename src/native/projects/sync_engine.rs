@@ -466,8 +466,6 @@ fn retained_notes(snapshot: &VaultSnapshot) -> BTreeMap<PathBuf, String> {
 
 fn pure_plan(snapshot: &VaultSnapshot, today: NaiveDate) -> PurePlan {
     use super::catalog::plan_catalogs;
-    use super::scan::parse_project;
-
     let notes = retained_notes(snapshot);
     let index = snapshot.index();
 
@@ -479,8 +477,12 @@ fn pure_plan(snapshot: &VaultSnapshot, today: NaiveDate) -> PurePlan {
     let mut project_count = 0;
     for (path, contents) in &notes {
         let mut file_issues = Vec::new();
-        let Some(project) = parse_project(path, contents, &mut file_issues)
-        else {
+        let Some(project) = super::scan::parse_project_at(
+            path,
+            contents,
+            today,
+            &mut file_issues,
+        ) else {
             continue;
         };
         // Only project notes have lifecycle work; areas are catalog-only.
