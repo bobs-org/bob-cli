@@ -1046,40 +1046,46 @@ registry is unreadable or its Blocked definition is missing, duplicated, or
 incompatible. Dry-run uses the same guard. This prevents both an unknown `[?]`
 marker and partial composition with daily-note structural edits.
 
-Live runs take the shared vault-maintenance lock (`BOB_VAULT_SYNC_LOCK_FILE`,
-the same lock as `bob vault-sync` and `bob nightly`) before planning and hold
-it through application. Before the first note replacement the command re-reads
-every planning input — scanned notes, the current and previous daily, loaded
-archive notes, Tasks settings (missing or present), and the scan manifest —
-and compares complete bytes plus regular-file identity, not only mtime or
-length. A concurrent save, a replacement inode, a symlink substitution, a
-changed Tasks settings file, or a new or deleted scan candidate cancels the
-run with no note writes. Replacements are staged as uniquely created
-temporaries in the destination directories; originals and proposed bytes are
-stored first under
+Live runs compute the complete plan outside the shared
+vault-maintenance lock (`BOB_VAULT_SYNC_LOCK_FILE`, the same lock as
+`bob vault-sync` and `bob nightly`): scans, planning, and the two-second
+structural quiet wait all happen unlocked, so ordinary edits and other
+writers are never blocked by planning. Only then does the command acquire
+the lock, verify the two-second quiet interval without sleeping, and
+validate every captured planning input — scanned notes, the current and
+previous daily, loaded archive notes, Tasks settings (missing or present),
+inventories, and the scan manifest — comparing complete bytes plus
+regular-file identity, not only mtime or length. Validation covers live
+no-op plans too: a changed read-only input still cancels a no-op with no
+note writes. A concurrent save, a replacement inode, a symlink substitution,
+a changed Tasks settings file, a new or deleted scan candidate, or a
+planning clock crossing a minute or day boundary cancels the run with no
+note writes. Replacements are staged as uniquely created temporaries in the
+destination directories; originals and proposed bytes are stored first under
 `${XDG_STATE_HOME:-$HOME/.local/state}/bob-cli/task-status-hooks/<vault-hash>/<run-id>/`.
 Recovery failure prevents note writes. A later failure after some notes have
 already been replaced reports the applied and remaining paths and does not
-roll earlier notes back. Byte checks and atomic rename reduce lost-update
-risk but cannot provide a true compare-and-swap against an editor that does
-not coordinate with the command. When a note needs structural status grouping
-or a dependency projection-only write, the live writer also requires a
-two-second quiet interval after that note's observed modification time; if
-the timestamp is uncertain, in the future, or changes during the bounded
-wait, the run is deferred with no note writes.
+roll earlier notes back. The guard is released immediately after application
+or failure, before read-only plan-budget enrichment. Byte checks and atomic
+rename reduce lost-update risk but cannot provide a true compare-and-swap
+against an editor that does not coordinate with the command. When a note
+needs structural status grouping or a dependency projection-only write, the
+live writer also requires a two-second quiet interval after that note's
+observed modification time; if the timestamp is uncertain, in the future,
+or changes during the bounded wait, the run is deferred with no note writes.
 `BOB_NOW` does not affect this real filesystem check. An unsaved Obsidian
 buffer is not observable, and a save can still race the final check. Recovery
 copies are the observed originals and intended outputs for compare/merge into
 the current note, not a blind vault restore. `--dry-run` does not wait, lock,
-stage, or write recovery records. A live no-op may create the ordinary lock
-file, but no recovery or note staging artifacts. Lock contention, a changed
-input, and a quiet-period deferral all exit with status 1; the retry
-controller described in [Retries](#retries) reruns each of those
-automatically within its budget. A partial apply also exits with status 1
-but is never retried automatically — its reason can combine different
-failure stages, so treat it as an instruction to inspect the recovery
-directory and rerun by hand once the vault settles, not as something the
-automatic policy replays for you.
+stage, or write recovery records. A live no-op acquires the lock to
+validate and then releases it, but writes no recovery or note staging
+artifacts. Lock contention, a changed input, and a quiet-period deferral all
+exit with status 1; the retry controller described in [Retries](#retries)
+reruns each of those automatically within its budget. A partial apply also
+exits with status 1 but is never retried automatically — its reason can
+combine different failure stages, so treat it as an instruction to inspect
+the recovery directory and rerun by hand once the vault settles, not as
+something the automatic policy replays for you.
 
 Unresolved direct or dependency links are warnings, not failures. If duplicate
 task block IDs occur in one resolved note, every matching task is synchronized
@@ -1094,14 +1100,18 @@ cancellation states are warned and retained.
 Live runs (anything without `--dry-run`) wrap one complete sync attempt in a
 bounded, jittered-backoff retry controller. `-r, --retry-timeout SECONDS` sets
 the budget (default `120`); `0` performs exactly one attempt and preserves
-the pre-retry fail-fast behavior. Each retried attempt is a wholly fresh
-attempt: returning from one drops its maintenance lock and every snapshot
-before any backoff, and the next attempt reacquires the same lock, rereads
-every input, and recomputes the whole plan from scratch — never replaying a
-stale plan or staged output from an earlier attempt. Backing off between
-attempts therefore never holds the shared maintenance lock, and an
-in-flight attempt is always allowed to finish; the budget only gates
-whether another attempt starts, never a running one.
+the pre-retry fail-fast behavior. Lock contention and every other retryable
+reason share the same per-attempt backoff ceiling, but they spend the window
+differently: a pending plan blocked only by the lock keeps its computed plan
+and polls the acquisition every 150 ms until the window ends or the overall
+remaining budget runs out, whichever comes first — the planner never reruns
+on a poll tick. Any other retryable failure (a changed vault, a missed quiet
+interval, an unstable read) sleeps through the full jittered backoff and
+then rebuilds the plan from scratch, never replaying a stale plan or staged
+output from an earlier attempt. Backing off between attempts therefore never
+holds the shared maintenance lock, and an in-flight attempt is always
+allowed to finish; the budget only gates whether another attempt starts,
+never a running one.
 
 Only these existing failure reasons are ever retried automatically, using
 an explicit allowlist rather than error-message matching or a blanket retry
@@ -1109,17 +1119,19 @@ on exit status 1:
 
 | Failure | Automatic action |
 | --- | --- |
-| `lock_contention` | Retry within the budget. |
-| `vault_changed`, `quiet_period`, `unstable_read` | Retry only when the attempt applied no files. |
+| `lock_contention` | Poll the pending acquisition every 150 ms inside the backoff window; when the window expires without the lock, advance the schedule and rebuild. |
+| `vault_changed`, `quiet_period`, `unstable_read` | Sleep the full backoff and rebuild; retry only when the attempt applied no files. |
 | `partial_apply`, or any error that lists applied files | Stop and retain recovery details. |
 | `recovery_failed`, `unsupported_file`, `io`, validation errors, and unknown or missing reasons | Stop immediately. |
 
 Backoff delays follow ceilings of 2, 4, 8, 16, then 30 seconds and capped
 there, drawing a random subsecond delay from the upper half of each ceiling
 so retries do not synchronize with the 15-second vault-sync LaunchAgent
-timer. Each sleep is clamped to the remaining budget, and the elapsed
-budget is checked again before every new attempt, so the command never
-starts another attempt once the budget is exhausted.
+timer. Lock-contention polling uses that same window as its deadline instead
+of sleeping through it, checking the lock roughly every 150 ms without
+replanning or rewriting anything. Each sleep is clamped to the remaining
+budget, and the elapsed budget is checked again before every new attempt, so
+the command never starts another attempt once the budget is exhausted.
 
 Each retry decision prints one concise timestamped line with a run identifier,
 attempt number, elapsed time, failure reason, error detail, next delay, and
@@ -1483,6 +1495,11 @@ JSON mode prints one object on stdout with these stable fields:
   "applied_files": [],
   "deferred_files": [],
   "recovery_directory": null,
+  "lock": {
+    "waited_ms": 0,
+    "attempts": 1,
+    "held_ms": 4
+  },
   "kept_next": 0,
   "kept_in_progress": 1,
   "unresolved_references": [],
@@ -1616,10 +1633,17 @@ same counts.
 application. On dry-run and live no-op, `applied_files` and `deferred_files`
 are empty and `recovery_directory` is `null`; on a successful live write,
 `applied_files` lists the vault-relative notes replaced and
-`recovery_directory` points to the recovery record. JSON failures also remain
-machine-readable as `{ "ok": false, "error": "...", "reason": "..." }` and
-include applied/deferred paths plus recovery directory when available; they
-carry `"plan_budget": null`.
+`recovery_directory` points to the recovery record. Every success and error
+document also carries a `lock` object with three nonnegative integers:
+`waited_ms` sums contention waiting (excluding planning and non-lock
+backoffs), `attempts` counts actual OS lock probes across the invocation,
+and `held_ms` sums guarded intervals from acquisition through release. An
+uncontended live acquisition reports one probe with zero wait; dry-run and
+failures before acquisition report all zeros. `bob tick` appends the same
+numbers to the tasks step `detail` (see [tick](tick.md)). JSON failures also
+remain machine-readable as `{ "ok": false, "error": "...", "reason": "..." }`
+and include applied/deferred paths plus recovery directory when available;
+they carry `"plan_budget": null`.
 `embedded_completed_references` is a deprecated, always-empty compatibility
 field for one contract cycle.
 

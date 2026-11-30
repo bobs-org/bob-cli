@@ -710,6 +710,62 @@ fn task_status_hooks_cron_redirection_captures_terminal_failure_and_exit_status(
     );
 }
 
+#[test]
+fn task_status_hooks_live_write_reports_single_uncontended_lock_probe() {
+    let temp = TempDir::new("bob-cli-task-status-hooks-live-lock-timings");
+    let vault = temp.path().join("vault");
+    let daily = vault.join("2026/20260710.md");
+    let tasks = vault.join("tasks.md");
+    let lock = temp.path().join("bob_sync.lock");
+    let state = temp.path().join("state");
+    write_file(
+        &daily,
+        "## Pomodoros\n\n- [ ] Current (0900-0930)\n  - [[tasks#^work]]\n",
+    );
+    write_file(&tasks, "- [ ] #task Work ^work\n");
+    write_blocked_tasks_settings(&vault);
+
+    let output = bob_command()
+        .args(["task", "reconcile"])
+        .arg("--format")
+        .arg("json")
+        .arg("--bob-dir")
+        .arg(&vault)
+        .arg("-r")
+        .arg("0")
+        .env("BOB_DAY_FILE", &daily)
+        .env("BOB_NOW", "2026-07-10")
+        .env("BOB_VAULT_SYNC_LOCK_FILE", &lock)
+        .env("XDG_STATE_HOME", &state)
+        .output()
+        .expect("live reconcile JSON");
+    assert_success(&output);
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("live JSON");
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["dry_run"], false);
+    assert!(
+        !json["applied_files"].as_array().unwrap().is_empty(),
+        "expected a live write, not a no-op: {json}"
+    );
+    assert_eq!(
+        json["lock"]["attempts"], 1,
+        "an uncontended live acquisition is one probe: {json}"
+    );
+    assert_eq!(
+        json["lock"]["waited_ms"], 0,
+        "an uncontended live acquisition waits nowhere: {json}"
+    );
+    assert!(
+        json["lock"]["held_ms"].as_u64().is_some(),
+        "a live write reports guarded hold time: {json}"
+    );
+    assert_eq!(
+        fs::read_to_string(&tasks).unwrap(),
+        "- [*] #task Work ^work\n"
+    );
+}
+
 /// Poll `path` until its contents contain `needle` or `deadline` elapses,
 /// returning whatever was last read. Used instead of a fixed sleep to wait
 /// for a cron-redirected log to receive a retry diagnostic.

@@ -234,7 +234,7 @@ Options:
           Show help
 
   -r, --retry-timeout <SECONDS>
-          Retry recoverable failures (lock contention, a changed vault, an unstable read) for up to this many seconds with jittered backoff; 0 attempts once and fails fast
+          Retry recoverable failures for up to this many seconds; 0 attempts once and fails fast. Lock contention polls the pending acquisition every 150ms inside the normal backoff window without replanning; a changed vault, an unstable read, or a missed quiet interval backs off with jitter and rebuilds the plan
 
           [default: 120]
 

@@ -426,7 +426,31 @@ fn task_status_hooks_syncs_fixture_and_is_idempotent() {
                 panic!("run compatibility alias {alias} JSON no-op: {error}")
             });
         assert_success(&alias_json);
-        assert_eq!(stdout(&alias_json), stdout(&canonical_json));
+        // Lock timings vary run to run, so byte equality would flake:
+        // compare the parsed documents with the timing fields normalized.
+        let mut canonical_value: serde_json::Value =
+            serde_json::from_str(stdout(&canonical_json).trim())
+                .expect("canonical JSON no-op");
+        let mut alias_value: serde_json::Value =
+            serde_json::from_str(stdout(&alias_json).trim())
+                .expect("alias JSON no-op");
+        for value in [&mut canonical_value, &mut alias_value] {
+            let lock = value
+                .get("lock")
+                .expect("reconcile JSON carries lock timings");
+            for field in ["waited_ms", "attempts", "held_ms"] {
+                assert!(
+                    lock.get(field).and_then(|item| item.as_u64()).is_some(),
+                    "lock.{field} must be a nonnegative integer: {lock}"
+                );
+            }
+            value["lock"] = serde_json::json!({
+                "waited_ms": 0,
+                "attempts": 0,
+                "held_ms": 0,
+            });
+        }
+        assert_eq!(alias_value, canonical_value);
     }
     assert!(
         !temp.path().join("alias-cache/bob-cli/scripts").exists(),
