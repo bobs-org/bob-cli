@@ -493,10 +493,10 @@ pub fn current_datetime() -> NaiveDateTime {
         // `date`/`gdate` names are aliases for Bob's live clock and need no
         // child process; custom commands keep their existing behavior.
         let timezone = configured_timezone();
-        if !is_live_clock_command(&date_value) {
-            if let Some(parsed) = date_command_datetime(&date_value, timezone) {
-                return parsed;
-            }
+        if !is_live_clock_command(&date_value)
+            && let Some(parsed) = date_command_datetime(&date_value, timezone)
+        {
+            return parsed;
         }
         return localized_datetime(Utc::now(), timezone);
     }

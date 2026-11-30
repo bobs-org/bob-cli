@@ -569,10 +569,10 @@ pub(crate) fn acquire_lock_waiting(
 ) -> Result<MaintenanceLock, LockWaitError> {
     let mut callback = Some(on_first_wait);
     acquire_lock_waiting_with_diagnostics(timeout, move |event| {
-        if matches!(event, LockWaitEvent::Contended(_)) {
-            if let Some(callback) = callback.take() {
-                callback();
-            }
+        if matches!(event, LockWaitEvent::Contended(_))
+            && let Some(callback) = callback.take()
+        {
+            callback();
         }
     })
 }
