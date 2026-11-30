@@ -9,21 +9,6 @@ use super::{
     recovery::{create_recovery, prune_completed, update_manifest},
     staging::{cleanup_temps, stage_outputs},
 };
-use crate::native::ob;
-
-pub(crate) fn acquire_maintenance_lock(
-) -> Result<ob::MaintenanceLock, ApplyError> {
-    match ob::try_acquire_lock() {
-        Ok(file) => Ok(file),
-        Err(ob::LockAcquireError::Contended { .. }) => {
-            Err(ApplyError::lock_contention())
-        }
-        Err(ob::LockAcquireError::Open { path, error })
-        | Err(ob::LockAcquireError::Acquire { path, error }) => {
-            Err(ApplyError::lock_io(&path, error))
-        }
-    }
-}
 
 pub(crate) fn apply_plan(
     plan: &WritePlan,
@@ -34,11 +19,42 @@ pub(crate) fn apply_plan(
     }
 
     wait_quiet_period(plan, session)?;
+    preflight_then_commit(plan, session)
+}
+
+/// Reconcile-specific apply: always validate the captured read set,
+/// including live no-op plans, and never sleep for the quiet period.
+/// Unrelated `apply_plan` consumers keep the empty-output short-circuit
+/// and the sleeping quiet wait.
+pub(crate) fn apply_reconcile_plan(
+    plan: &WritePlan,
+    session: &ApplySession,
+) -> Result<ApplyOutcome, ApplyError> {
     if let Some(callback) = &session.before_preflight {
         callback();
     }
     preflight(plan, session, &[])?;
+    if plan.outputs.is_empty() {
+        return Ok(ApplyOutcome::NoOp);
+    }
+    commit_plan(plan, session)
+}
 
+fn preflight_then_commit(
+    plan: &WritePlan,
+    session: &ApplySession,
+) -> Result<ApplyOutcome, ApplyError> {
+    if let Some(callback) = &session.before_preflight {
+        callback();
+    }
+    preflight(plan, session, &[])?;
+    commit_plan(plan, session)
+}
+
+fn commit_plan(
+    plan: &WritePlan,
+    session: &ApplySession,
+) -> Result<ApplyOutcome, ApplyError> {
     let recovery_dir = create_recovery(plan, session)?;
     let staged = stage_outputs(plan, session, &recovery_dir)?;
     if let Some(callback) = &session.after_staging {

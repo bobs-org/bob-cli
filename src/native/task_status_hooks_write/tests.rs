@@ -260,6 +260,31 @@ fn noop_creates_no_recovery_or_staging() {
 }
 
 #[test]
+fn reconcile_noop_still_validates_changed_inputs() {
+    let (temp, vault, first, second) = fixture();
+    let scan = vec![first.clone(), second.clone()];
+    let plan = WritePlan {
+        vault_path: vault.clone(),
+        vault_canonical: vault.canonicalize().unwrap(),
+        inputs: vec![
+            snapshot(&first, InputKind::Note),
+            snapshot(&second, InputKind::Note),
+        ],
+        scan_paths: scan.clone(),
+        outputs: Vec::new(),
+    };
+    let session = make_session(&temp, scan, "reconcile-noop");
+    fs::write(&first, "changed\n").unwrap();
+    assert!(
+        matches!(apply_plan(&plan, &session).unwrap(), ApplyOutcome::NoOp),
+        "unrelated apply_plan consumers keep the empty-output skip"
+    );
+    let error = apply_reconcile_plan(&plan, &session)
+        .expect_err("live reconcile must validate a no-op read set");
+    assert_eq!(error.reason, ReasonCode::VaultChanged);
+}
+
+#[test]
 fn equal_length_change_with_restored_mtime_prevents_write() {
     let (temp, vault, first, second) = fixture();
     let scan = vec![first.clone(), second.clone()];

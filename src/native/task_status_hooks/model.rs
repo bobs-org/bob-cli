@@ -324,6 +324,37 @@ pub(super) struct SyncResult {
     pub(super) coalesced_pomodoros: Vec<CoalescedPomodoro>,
     pub(super) type_agreement: Vec<TypeAgreementRename>,
     pub(super) type_agreement_unrepaired: Vec<TypeAgreementUnrepaired>,
+    /// Additive lock timings for this invocation. Dry-run and failures
+    /// before acquisition stay at zero; live uncontended acquisition is
+    /// one probe.
+    pub(super) lock: LockTimings,
+}
+
+/// Nonnegative lock timings published on reconcile success and error JSON.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub(super) struct LockTimings {
+    /// Milliseconds spent waiting on contention, excluding planning and
+    /// non-lock backoffs.
+    pub(super) waited_ms: u64,
+    /// Actual OS lock probes across the invocation.
+    pub(super) attempts: u64,
+    /// Milliseconds the guard was held, summed across attempts.
+    pub(super) held_ms: u64,
+}
+
+impl LockTimings {
+    pub(super) fn add_wait(&mut self, waited: Duration, probes: u64) {
+        self.waited_ms = self.waited_ms.saturating_add(duration_millis(waited));
+        self.attempts = self.attempts.saturating_add(probes);
+    }
+
+    pub(super) fn add_hold(&mut self, held: Duration) {
+        self.held_ms = self.held_ms.saturating_add(duration_millis(held));
+    }
+}
+
+pub(super) fn duration_millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// One Pomodoro name repair applied by the type-agreement pass.

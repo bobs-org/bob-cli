@@ -1024,6 +1024,7 @@ pub(crate) struct SyncError {
     pub(super) applied_files: Vec<String>,
     pub(super) deferred_files: Vec<String>,
     pub(super) recovery_directory: Option<String>,
+    pub(super) lock: LockTimings,
 }
 
 impl SyncError {
@@ -1039,7 +1040,13 @@ impl SyncError {
             applied_files: Vec::new(),
             deferred_files: Vec::new(),
             recovery_directory: None,
+            lock: LockTimings::default(),
         }
+    }
+
+    pub(super) fn with_lock(mut self, lock: LockTimings) -> Self {
+        self.lock = lock;
+        self
     }
 
     pub(super) fn io(action: &str, path: &Path, error: io::Error) -> Self {
@@ -1081,6 +1088,7 @@ impl SyncError {
             recovery_directory: error
                 .recovery_directory
                 .map(|path| path.display().to_string()),
+            lock: LockTimings::default(),
         }
     }
 }
@@ -1104,6 +1112,11 @@ pub(super) fn print_error(error: SyncError, format: OutputFormat) -> i32 {
                     "deferred_files": error.deferred_files,
                     "recovery_directory": error.recovery_directory,
                     "plan_budget": serde_json::Value::Null,
+                    "lock": {
+                        "waited_ms": error.lock.waited_ms,
+                        "attempts": error.lock.attempts,
+                        "held_ms": error.lock.held_ms,
+                    },
                 })
             )
         }

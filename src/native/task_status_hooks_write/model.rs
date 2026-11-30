@@ -300,7 +300,7 @@ pub(crate) struct ApplyError {
 }
 
 impl ApplyError {
-    pub(super) fn lock_contention() -> Self {
+    pub(crate) fn lock_contention() -> Self {
         Self {
             reason: ReasonCode::LockContention,
             message: "another Bob vault maintenance run is already active; rerun later"
@@ -311,7 +311,7 @@ impl ApplyError {
         }
     }
 
-    pub(super) fn lock_io(path: &Path, error: io::Error) -> Self {
+    pub(crate) fn lock_io(path: &Path, error: io::Error) -> Self {
         Self {
             reason: ReasonCode::Io,
             message: format!(
@@ -354,7 +354,7 @@ impl ApplyError {
         }
     }
 
-    pub(super) fn vault_changed(
+    pub(crate) fn vault_changed(
         plan: &WritePlan,
         applied: &[PathBuf],
         recovery: Option<PathBuf>,

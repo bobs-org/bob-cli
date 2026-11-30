@@ -4,15 +4,15 @@
 //! identity + bytes, then parsed from those bytes. Planning never
 //! re-reads the filesystem mid-plan, so a config edit after the first
 //! read cannot change decisions without invalidating the captured set.
-//! The maintenance lock stays at its current location; the next phase
-//! moves planning outside it and adds full validation.
+//! The reconcile-window phase plans from this captured set outside the
+//! lock, then validates every snapshot and inventory before writing.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveDateTime, Timelike};
 
 use crate::native::{
     config as bob_config,
@@ -24,6 +24,18 @@ use crate::native::{
 use super::super::task_status_hooks_write::{
     capture_optional, snapshot_for_path, InputKind, InputSnapshot,
 };
+
+/// Conservative minute/day invalidation for a pending plan: a clock
+/// that crossed a day or minute boundary is stale. This does not
+/// publish `next_boundary` or tick gates.
+pub(crate) fn planning_clock_stale(
+    planned: NaiveDateTime,
+    now: NaiveDateTime,
+) -> bool {
+    planned.date() != now.date()
+        || planned.hour() != now.hour()
+        || planned.minute() != now.minute()
+}
 
 /// Configuration parsed once from captured bytes. Every planning
 /// consumer (dependencies, relations, plan config, type sources,
@@ -492,6 +504,25 @@ pub(crate) fn push_snapshot_input(
 mod tests {
     use super::*;
     use crate::native::task_status_hooks_write::InputSnapshot;
+    use chrono::NaiveTime;
+
+    #[test]
+    fn planning_clock_stale_on_minute_or_day_boundary() {
+        let noon = NaiveDateTime::new(
+            NaiveDate::from_ymd_opt(2026, 7, 10).unwrap(),
+            NaiveTime::from_hms_opt(12, 0, 30).unwrap(),
+        );
+        assert!(!planning_clock_stale(noon, noon.with_second(59).unwrap()));
+        assert!(planning_clock_stale(noon, noon.with_minute(1).unwrap()));
+        assert!(planning_clock_stale(noon, noon.with_hour(13).unwrap()));
+        assert!(planning_clock_stale(
+            noon,
+            NaiveDateTime::new(
+                NaiveDate::from_ymd_opt(2026, 7, 11).unwrap(),
+                noon.time(),
+            )
+        ));
+    }
 
     fn config_snapshot(path: &Path, text: &str) -> InputSnapshot {
         // Build snapshots through the real capture path so tests exercise

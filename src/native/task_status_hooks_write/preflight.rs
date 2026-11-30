@@ -15,17 +15,20 @@ use super::{
     staging::inspect_destination_parent,
 };
 
-pub(super) fn wait_quiet_period(
+/// Remaining quiet-period wait for structural regrouping outputs.
+/// Future or unreadable mtimes fail with `quiet_period`; a zero result
+/// means the notes are already old enough.
+pub(crate) fn structural_quiet_wait(
     plan: &WritePlan,
     session: &ApplySession,
-) -> Result<(), ApplyError> {
+) -> Result<Duration, ApplyError> {
     let structural = plan
         .outputs
         .iter()
         .filter(|output| output.structural_regrouping)
         .collect::<Vec<_>>();
     if structural.is_empty() {
-        return Ok(());
+        return Ok(Duration::ZERO);
     }
 
     let now = session.now();
@@ -71,8 +74,32 @@ pub(super) fn wait_quiet_period(
     if wait > session.quiet_period {
         wait = session.quiet_period;
     }
+    Ok(wait)
+}
+
+pub(crate) fn wait_quiet_period(
+    plan: &WritePlan,
+    session: &ApplySession,
+) -> Result<(), ApplyError> {
+    let wait = structural_quiet_wait(plan, session)?;
     if wait > Duration::ZERO {
         (session.sleep)(wait);
+    }
+    Ok(())
+}
+
+/// Under the lock, refuse to sleep: a still-recent structural mtime is
+/// `quiet_period` so the caller retries outside the lock.
+pub(crate) fn verify_quiet_without_sleep(
+    plan: &WritePlan,
+    session: &ApplySession,
+) -> Result<(), ApplyError> {
+    let wait = structural_quiet_wait(plan, session)?;
+    if wait > Duration::ZERO {
+        return Err(ApplyError::quiet_period(
+            plan,
+            "a recent structural edit requires another quiet interval",
+        ));
     }
     Ok(())
 }

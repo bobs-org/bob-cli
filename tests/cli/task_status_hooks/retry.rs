@@ -44,6 +44,9 @@ fn task_status_hooks_dry_run_creates_no_lock_or_recovery() {
         serde_json::from_str(stdout(&output).trim()).expect("dry-run JSON");
     assert_eq!(json["ok"], true);
     assert_eq!(json["dry_run"], true);
+    assert_eq!(json["lock"]["waited_ms"], 0);
+    assert_eq!(json["lock"]["attempts"], 0);
+    assert_eq!(json["lock"]["held_ms"], 0);
     assert!(!json["cleared"].as_array().unwrap().is_empty());
     assert!(
         !lock.exists(),
@@ -57,6 +60,49 @@ fn task_status_hooks_dry_run_creates_no_lock_or_recovery() {
         fs::read_to_string(&tasks).unwrap(),
         "- [*] #task Stale next ^stale\n"
     );
+}
+
+#[test]
+fn task_status_hooks_dry_run_succeeds_while_lock_is_held() {
+    let temp = TempDir::new("bob-cli-task-status-hooks-dry-held");
+    let vault = temp.path().join("vault");
+    let daily = vault.join("2026/20260710.md");
+    let tasks = vault.join("tasks.md");
+    let lock_path = temp.path().join("bob_sync.lock");
+    write_file(
+        &daily,
+        "## Pomodoros\n\n- [ ] Current (0900-0930)\n\n## Tasks\n\n- [*] #task Stale next ^stale\n",
+    );
+    write_file(&tasks, "- [*] #task Stale next ^stale\n");
+
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .expect("open lock");
+    lock.try_lock_exclusive().expect("hold lock");
+
+    let output = bob_command()
+        .args(["task", "reconcile"])
+        .arg("--dry-run")
+        .arg("--format")
+        .arg("json")
+        .arg("--bob-dir")
+        .arg(&vault)
+        .env("BOB_DAY_FILE", &daily)
+        .env("BOB_VAULT_SYNC_LOCK_FILE", &lock_path)
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .output()
+        .expect("dry-run while lock held");
+    drop(lock);
+    assert_success(&output);
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("dry-run JSON");
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["dry_run"], true);
+    assert_eq!(json["lock"]["attempts"], 0);
 }
 
 #[test]
@@ -131,6 +177,9 @@ fn task_status_hooks_defers_when_maintenance_lock_is_held() {
         serde_json::from_str(stdout(&output).trim()).expect("lock JSON");
     assert_eq!(json["ok"], false);
     assert_eq!(json["reason"], "lock_contention");
+    assert_eq!(json["lock"]["attempts"], 1);
+    assert_eq!(json["lock"]["waited_ms"], 0);
+    assert_eq!(json["lock"]["held_ms"], 0);
     assert!(json["error"]
         .as_str()
         .unwrap()
@@ -215,19 +264,6 @@ fn task_status_hooks_human_retry_progress_goes_to_stdout() {
     }
 
     lock.unlock().expect("release lock");
-    // Confirm the lock is free during the child's backoff window: a fresh
-    // handle can also take it immediately, proving backoff never holds the
-    // shared maintenance lock.
-    let verifier = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&lock_path)
-        .expect("open lock for verification");
-    verifier
-        .try_lock_exclusive()
-        .expect("the lock must be free while the child backs off");
-    verifier.unlock().expect("release verification hold");
-    drop(verifier);
     drop(lock);
 
     // Drain the remaining retry diagnostics and final human report from the
@@ -370,6 +406,10 @@ fn task_status_hooks_json_retry_progress_stays_off_stdout() {
     let json: serde_json::Value =
         serde_json::from_str(out.trim()).expect("retry JSON");
     assert_eq!(json["ok"], true);
+    assert!(
+        json["lock"]["attempts"].as_u64().unwrap() >= 1,
+        "live retry must report at least one lock probe: {json}"
+    );
     assert!(
         seen.iter().any(|line| line.contains("succeeded")),
         "expected a retry success summary on stderr; saw:\n{}",

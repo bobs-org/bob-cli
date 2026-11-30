@@ -87,6 +87,37 @@ fn child_detail(value: &Value) -> String {
     }
 }
 
+/// Additive reconcile lock summary. Older child JSON without `lock`
+/// leaves the existing detail unchanged.
+fn lock_detail(value: &Value) -> Option<String> {
+    let lock = value.get("lock")?;
+    let waited = lock.get("waited_ms")?.as_u64()?;
+    let attempts = lock.get("attempts")?.as_u64()?;
+    let held = lock.get("held_ms")?.as_u64()?;
+    Some(format!(
+        "lock wait {waited}ms · {attempts} probes · held {held}ms"
+    ))
+}
+
+fn append_lock_detail(mut adapted: Adapted, value: Option<&Value>) -> Adapted {
+    let Some(value) = value else {
+        return adapted;
+    };
+    let Some(summary) = lock_detail(value) else {
+        return adapted;
+    };
+    if adapted.detail.is_empty() {
+        adapted.detail = summary;
+    } else {
+        adapted.detail = format!("{}\n{summary}", adapted.detail);
+    }
+    adapted
+}
+
+fn append_lock_from_output(adapted: Adapted, output: &RawRunOutput) -> Adapted {
+    append_lock_detail(adapted, stdout_value(output).as_ref())
+}
+
 fn child_code(value: &Value) -> Option<String> {
     if let Some(code) = value.get("code").and_then(Value::as_str) {
         return Some(code.to_string());
@@ -718,12 +749,12 @@ pub(super) fn projects(output: &RawRunOutput, reason: &str) -> Adapted {
 pub(super) fn tasks(output: &RawRunOutput, reason: &str) -> Adapted {
     if output.interrupted || output.timed_out || output.status != Some(0) {
         if let Some(wait) = contention_wait(output) {
-            return wait;
+            return append_lock_from_output(wait, output);
         }
         if let Some(wait) = offline_wait(output) {
-            return wait;
+            return append_lock_from_output(wait, output);
         }
-        return generic_ok(output, reason);
+        return append_lock_from_output(generic_ok(output, reason), output);
     }
     let Some(value) = stdout_value(output) else {
         let text = String::from_utf8_lossy(&output.stdout);
@@ -780,13 +811,16 @@ pub(super) fn tasks(output: &RawRunOutput, reason: &str) -> Adapted {
             .map(|a| a.len())
             .unwrap_or(0);
     }
-    Adapted {
-        outcome: Outcome::Ok,
-        reason: reason.into(),
-        summary: counts(vec![(total, "status change", "status changes")]),
-        detail: String::new(),
-        consumes_interval: true,
-    }
+    append_lock_detail(
+        Adapted {
+            outcome: Outcome::Ok,
+            reason: reason.into(),
+            summary: counts(vec![(total, "status change", "status changes")]),
+            detail: String::new(),
+            consumes_interval: true,
+        },
+        Some(&value),
+    )
 }
 
 pub(super) fn tidy(output: &RawRunOutput, reason: &str) -> Adapted {
@@ -1433,5 +1467,82 @@ mod tests {
         assert_eq!(zone.reason, "skipped");
         assert_eq!(zone.summary, "skipped: timezone unconfigured");
         assert!(zone.consumes_interval);
+    }
+
+    #[test]
+    fn tasks_success_appends_lock_summary_and_accepts_older_json() {
+        let with_lock = RawRunOutput {
+            status: Some(0),
+            stdout: serde_json::json!({
+                "ok": true,
+                "marked_next": [{"path": "tasks.md"}],
+                "lock": {
+                    "waited_ms": 150,
+                    "attempts": 2,
+                    "held_ms": 12,
+                },
+            })
+            .to_string()
+            .into_bytes(),
+            stderr: Vec::new(),
+            timed_out: false,
+            interrupted: false,
+            stdout_truncated: false,
+            output_incomplete: false,
+        };
+        let adapted = tasks(&with_lock, "due");
+        assert_eq!(adapted.outcome, Outcome::Ok);
+        assert_eq!(adapted.detail, "lock wait 150ms · 2 probes · held 12ms");
+
+        let older = RawRunOutput {
+            status: Some(0),
+            stdout: serde_json::json!({
+                "ok": true,
+                "marked_next": [{"path": "tasks.md"}],
+            })
+            .to_string()
+            .into_bytes(),
+            stderr: Vec::new(),
+            timed_out: false,
+            interrupted: false,
+            stdout_truncated: false,
+            output_incomplete: false,
+        };
+        let adapted = tasks(&older, "due");
+        assert_eq!(adapted.outcome, Outcome::Ok);
+        assert_eq!(adapted.detail, "");
+    }
+
+    #[test]
+    fn tasks_failure_appends_lock_summary() {
+        let output = RawRunOutput {
+            status: Some(1),
+            stdout: serde_json::json!({
+                "ok": false,
+                "reason": "lock_contention",
+                "error": "another Bob vault maintenance run is already active",
+                "lock": {
+                    "waited_ms": 1000,
+                    "attempts": 8,
+                    "held_ms": 0,
+                },
+            })
+            .to_string()
+            .into_bytes(),
+            stderr: Vec::new(),
+            timed_out: false,
+            interrupted: false,
+            stdout_truncated: false,
+            output_incomplete: false,
+        };
+        let adapted = tasks(&output, "due");
+        assert_eq!(adapted.outcome, Outcome::Failed);
+        assert!(
+            adapted
+                .detail
+                .contains("lock wait 1000ms · 8 probes · held 0ms"),
+            "{}",
+            adapted.detail
+        );
     }
 }

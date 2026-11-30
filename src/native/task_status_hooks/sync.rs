@@ -264,15 +264,176 @@ fn file_would_defer_quietly(path: &Path, now: SystemTime) -> bool {
     now.duration_since(mtime).is_err()
 }
 
+pub(super) struct PendingPlan {
+    pub(super) inputs: Vec<InputSnapshot>,
+    pub(super) scan_paths: Vec<PathBuf>,
+    pub(super) journal_paths: Vec<PathBuf>,
+    pub(super) outputs: Vec<ComposedOutput>,
+    pub(super) result: SyncResult,
+    pub(super) daily_contents: String,
+    pub(super) daily_path: PathBuf,
+    pub(super) captured_config: snapshot_inputs::CapturedConfig,
+    pub(super) snapshot_catalog: crate::native::pomodoro_themes::Catalog,
+    pub(super) planning_now: NaiveDateTime,
+    pub(super) anchor: NaiveDate,
+}
+
 pub(super) fn sync_task_statuses(
     request: &Request,
 ) -> Result<SyncResult, SyncError> {
-    let _lock = if request.dry_run {
-        None
-    } else {
-        Some(acquire_maintenance_lock().map_err(SyncError::from_apply)?)
+    let pending = plan_pending(request)?;
+    complete_once(request, pending)
+}
+
+pub(super) fn complete_once(
+    request: &Request,
+    pending: PendingPlan,
+) -> Result<SyncResult, SyncError> {
+    if request.dry_run {
+        return Ok(finish_with_budget(
+            request,
+            &pending,
+            ApplyReport::default(),
+            LockTimings::default(),
+        ));
+    }
+    let env = RetryEnv::production_clocks();
+    let mut timings = LockTimings::default();
+    apply_pending_live(request, &pending, &env, Duration::ZERO, &mut timings)
+}
+
+pub(super) fn finish_with_budget(
+    request: &Request,
+    pending: &PendingPlan,
+    apply_report: ApplyReport,
+    timings: LockTimings,
+) -> SyncResult {
+    let plan_budget = plan_budget_for_sync(
+        &request.bob_dir,
+        &pending.daily_contents,
+        pending.anchor,
+        &pending.daily_path,
+        &pending.captured_config,
+        &pending.snapshot_catalog,
+    );
+    let mut result = pending.result.clone();
+    result.applied_files = apply_report.applied_files;
+    result.deferred_files = apply_report.deferred_files;
+    result.recovery_directory = apply_report.recovery_directory;
+    result.plan_budget = plan_budget;
+    result.lock = timings;
+    result
+}
+
+pub(super) fn apply_pending_live(
+    request: &Request,
+    pending: &PendingPlan,
+    env: &RetryEnv,
+    lock_timeout: Duration,
+    timings: &mut LockTimings,
+) -> Result<SyncResult, SyncError> {
+    let sleep = Rc::clone(&env.sleep);
+    let (plan, session) = write_plan_and_session(
+        &request.bob_dir,
+        &pending.inputs,
+        &pending.scan_paths,
+        &pending.journal_paths,
+        pending.outputs.clone(),
+        Box::new(move |duration| sleep(duration)),
+    )?;
+
+    wait_quiet_period(&plan, &session)
+        .map_err(|error| SyncError::from_apply(error).with_lock(*timings))?;
+
+    let mut waited = Duration::ZERO;
+    let mut probes = 0_u64;
+    let acquired = ob::acquire_lock_waiting_with_clock(
+        lock_timeout,
+        || (env.now)(),
+        |duration| (env.sleep)(duration),
+        |event| match event {
+            ob::LockWaitEvent::Acquired {
+                waited: event_waited,
+                probes: event_probes,
+            }
+            | ob::LockWaitEvent::TimedOut {
+                waited: event_waited,
+                probes: event_probes,
+            }
+            | ob::LockWaitEvent::Failed {
+                waited: event_waited,
+                probes: event_probes,
+            } => {
+                waited = event_waited;
+                probes = event_probes;
+            }
+            ob::LockWaitEvent::Contended(_) => {}
+        },
+    );
+    let lock = match acquired {
+        Ok(guard) => {
+            timings.add_wait(guard.waited, guard.probes);
+            guard
+        }
+        Err(ob::LockWaitError::Timeout { .. }) => {
+            timings.add_wait(waited, probes.max(1));
+            return Err(SyncError::from_apply(ApplyError::lock_contention())
+                .with_lock(*timings));
+        }
+        Err(ob::LockWaitError::Open { path, error })
+        | Err(ob::LockWaitError::Acquire { path, error }) => {
+            timings.add_wait(waited, probes);
+            return Err(SyncError::from_apply(ApplyError::lock_io(
+                &path, error,
+            ))
+            .with_lock(*timings));
+        }
     };
 
+    let hold_start = lock.acquired_at;
+    let mut fail_hold = || {
+        timings.add_hold((env.now)().saturating_duration_since(hold_start));
+    };
+
+    if let Err(error) = verify_quiet_without_sleep(&plan, &session) {
+        fail_hold();
+        drop(lock);
+        return Err(SyncError::from_apply(error).with_lock(*timings));
+    }
+    if snapshot_inputs::planning_clock_stale(
+        pending.planning_now,
+        bob_env::current_datetime(),
+    ) {
+        fail_hold();
+        drop(lock);
+        return Err(SyncError::from_apply(ApplyError::vault_changed(
+            &plan,
+            &[],
+            None,
+            "planning clock crossed a minute or day boundary",
+        ))
+        .with_lock(*timings));
+    }
+
+    let apply_result = apply_reconcile_plan(&plan, &session);
+    fail_hold();
+    drop(lock);
+    let apply_report = match apply_result {
+        Ok(outcome) => apply_report_from_outcome(&request.bob_dir, outcome),
+        Err(error) => {
+            return Err(SyncError::from_apply_with_vault(
+                error,
+                &request.bob_dir,
+            )
+            .with_lock(*timings));
+        }
+    };
+    Ok(finish_with_budget(request, pending, apply_report, *timings))
+}
+
+pub(super) fn plan_pending(
+    request: &Request,
+) -> Result<PendingPlan, SyncError> {
     // Snapshot-inputs: one effective planning clock for the whole run.
     // A new attempt refreshes it; a plan is rejected across a relevant
     // clock boundary before writing.
@@ -303,7 +464,6 @@ pub(super) fn sync_task_statuses(
         &mut inputs,
         captured_config.snapshot.clone(),
     );
-    let _ = &captured_config;
     let daily_lines = logical_lines(&daily_contents);
     let section = native_pomodoro::pomodoros_section_range(&daily_lines)
         .ok_or_else(|| {
@@ -1130,86 +1290,78 @@ pub(super) fn sync_task_statuses(
         .iter()
         .map(|snapshot| snapshot.path.clone())
         .collect();
-    let apply_report = if request.dry_run {
-        ApplyReport::default()
-    } else {
-        apply_guarded_outputs_with_journals(
-            &request.bob_dir,
-            &inputs,
-            &scan_paths,
-            &journal_paths,
-            compose.outputs,
-        )?
-    };
-
-    let plan_budget = plan_budget_for_sync(
-        &request.bob_dir,
-        &daily_contents,
+    Ok(PendingPlan {
+        inputs,
+        scan_paths,
+        journal_paths,
+        outputs: compose.outputs,
+        result: SyncResult {
+            ok: true,
+            dry_run: request.dry_run,
+            daily_file: daily_relative
+                .map(display_path)
+                .unwrap_or_else(|| daily_path.to_string_lossy().into_owned()),
+            previous_daily_file: previous_daily_relative
+                .as_deref()
+                .map(display_path),
+            open_pomodoros: pomodoro_model.open_pomodoros,
+            references: pomodoro_model.raw_references.len(),
+            previous_daily_references: previous_daily_references.len(),
+            recent_activity_references,
+            dependency_references: dependency_desired.len(),
+            scanned_files: files.len(),
+            marked_next,
+            marked_in_progress,
+            cleared,
+            cleared_in_progress,
+            marked_blocked,
+            unblocked,
+            struck_completed_references: structural_plan.struck,
+            embedded_completed_references: Vec::new(),
+            moved_completed_references: structural_plan.moved,
+            marker_added_references: structural_plan.marker_added,
+            marker_removed_references: structural_plan.marker_removed,
+            removed_canceled_references: structural_plan.removed_canceled,
+            consumed_blocked_references,
+            removed_duplicate_lines,
+            removed_empty_pomodoros,
+            grouped_task_sections: compose.grouped_task_sections,
+            grouping_warnings: compose.grouping_warnings,
+            applied_files: Vec::new(),
+            deferred_files: Vec::new(),
+            recovery_directory: None,
+            kept_next,
+            kept_in_progress,
+            unresolved_references: unresolved,
+            dependency_projection_updates: reconcile.projection_updates,
+            adopted_dependency_lines: reconcile.adopted,
+            healed_dependency_links: reconcile.healed,
+            canonicalized_dependency_lines: reconcile.canonicalized,
+            dependency_warnings,
+            blocks_line_updates: blocks.updates,
+            minted_dependent_block_ids: blocks.mints,
+            absorbed_plain_links: relations.absorbed_plain_links,
+            linked_from_line_updates: relations.updates,
+            minted_relation_source_block_ids: relations.mints,
+            relation_warnings: relations.warnings,
+            mention_edges: relations.mention_edges,
+            prj_is_blocked_tags_added,
+            prj_is_blocked_tags_stripped,
+            unblocked_fields_written,
+            unblocked_fields_pruned,
+            plan_budget: None,
+            settled: settled_events,
+            coalesced_pomodoros,
+            type_agreement,
+            type_agreement_unrepaired,
+            lock: LockTimings::default(),
+        },
+        daily_contents,
+        daily_path,
+        captured_config,
+        snapshot_catalog,
+        planning_now,
         anchor,
-        &daily_path,
-        &captured_config,
-        &snapshot_catalog,
-    );
-
-    Ok(SyncResult {
-        ok: true,
-        dry_run: request.dry_run,
-        daily_file: daily_relative
-            .map(display_path)
-            .unwrap_or_else(|| daily_path.to_string_lossy().into_owned()),
-        previous_daily_file: previous_daily_relative
-            .as_deref()
-            .map(display_path),
-        open_pomodoros: pomodoro_model.open_pomodoros,
-        references: pomodoro_model.raw_references.len(),
-        previous_daily_references: previous_daily_references.len(),
-        recent_activity_references,
-        dependency_references: dependency_desired.len(),
-        scanned_files: files.len(),
-        marked_next,
-        marked_in_progress,
-        cleared,
-        cleared_in_progress,
-        marked_blocked,
-        unblocked,
-        struck_completed_references: structural_plan.struck,
-        embedded_completed_references: Vec::new(),
-        moved_completed_references: structural_plan.moved,
-        marker_added_references: structural_plan.marker_added,
-        marker_removed_references: structural_plan.marker_removed,
-        removed_canceled_references: structural_plan.removed_canceled,
-        consumed_blocked_references,
-        removed_duplicate_lines,
-        removed_empty_pomodoros,
-        grouped_task_sections: compose.grouped_task_sections,
-        grouping_warnings: compose.grouping_warnings,
-        applied_files: apply_report.applied_files,
-        deferred_files: apply_report.deferred_files,
-        recovery_directory: apply_report.recovery_directory,
-        kept_next,
-        kept_in_progress,
-        unresolved_references: unresolved,
-        dependency_projection_updates: reconcile.projection_updates,
-        adopted_dependency_lines: reconcile.adopted,
-        healed_dependency_links: reconcile.healed,
-        canonicalized_dependency_lines: reconcile.canonicalized,
-        dependency_warnings,
-        blocks_line_updates: blocks.updates,
-        minted_dependent_block_ids: blocks.mints,
-        absorbed_plain_links: relations.absorbed_plain_links,
-        linked_from_line_updates: relations.updates,
-        minted_relation_source_block_ids: relations.mints,
-        relation_warnings: relations.warnings,
-        mention_edges: relations.mention_edges,
-        prj_is_blocked_tags_added,
-        prj_is_blocked_tags_stripped,
-        unblocked_fields_written,
-        unblocked_fields_pruned,
-        plan_budget,
-        settled: settled_events,
-        coalesced_pomodoros,
-        type_agreement,
-        type_agreement_unrepaired,
     })
 }
 

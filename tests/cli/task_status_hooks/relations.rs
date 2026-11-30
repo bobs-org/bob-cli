@@ -1409,6 +1409,7 @@ fn lr35_dry_run_absorption_matches_apply_and_next_run_is_clean() {
         object.remove("dry_run");
         object.remove("applied_files");
         object.remove("recovery_directory");
+        object.remove("lock");
     }
     assert_eq!(
         applied_value, dry_value,

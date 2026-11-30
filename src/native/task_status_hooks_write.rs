@@ -16,11 +16,12 @@ mod staging;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use apply::{acquire_maintenance_lock, apply_plan};
+pub(crate) use apply::{apply_plan, apply_reconcile_plan};
 pub(crate) use model::{
     new_run_id, ApplyError, ApplyOutcome, ApplySession, CaptureError,
     InputKind, InputSnapshot, PlannedWrite, ReasonCode, WritePlan,
 };
+pub(crate) use preflight::{verify_quiet_without_sleep, wait_quiet_period};
 pub(crate) use snapshot::{
     capture_optional, capture_required, planned_write, snapshot_for_path,
 };

@@ -294,13 +294,14 @@ pub(super) fn grouping_warning_report(
     }
 }
 
-pub(super) fn apply_guarded_outputs_with_journals(
+pub(super) fn write_plan_and_session(
     vault: &Path,
     inputs: &[InputSnapshot],
     scan_paths: &[PathBuf],
     journal_paths: &[PathBuf],
     outputs: Vec<ComposedOutput>,
-) -> Result<ApplyReport, SyncError> {
+    sleep: Box<dyn Fn(Duration)>,
+) -> Result<(WritePlan, ApplySession), SyncError> {
     let mut planned = Vec::new();
     for output in outputs {
         let original =
@@ -329,34 +330,41 @@ pub(super) fn apply_guarded_outputs_with_journals(
     // plan, just like a note addition or removal.
     let mut full_scan_paths = scan_paths.to_vec();
     full_scan_paths.extend(journal_paths.iter().cloned());
-    let session = ApplySession::production(Box::new(move || {
+    let mut session = ApplySession::production(Box::new(move || {
         let mut rescanned = markdown_files(&rescan_vault)?;
         rescanned.extend(list_journal_paths(&rescan_vault));
         Ok(rescanned)
     }));
-    match apply_plan(
-        &WritePlan {
+    session.sleep = sleep;
+    Ok((
+        WritePlan {
             vault_path: vault.to_path_buf(),
             vault_canonical,
             inputs: inputs.to_vec(),
             scan_paths: full_scan_paths,
             outputs: planned,
         },
-        &session,
-    ) {
-        Ok(ApplyOutcome::NoOp) => Ok(ApplyReport::default()),
-        Ok(ApplyOutcome::Applied {
+        session,
+    ))
+}
+
+pub(super) fn apply_report_from_outcome(
+    vault: &Path,
+    outcome: ApplyOutcome,
+) -> ApplyReport {
+    match outcome {
+        ApplyOutcome::NoOp => ApplyReport::default(),
+        ApplyOutcome::Applied {
             applied_files,
             recovery_directory,
-        }) => Ok(ApplyReport {
+        } => ApplyReport {
             applied_files: applied_files
                 .iter()
                 .map(|path| display_report_path(vault, path))
                 .collect(),
             deferred_files: Vec::new(),
             recovery_directory: Some(recovery_directory.display().to_string()),
-        }),
-        Err(error) => Err(SyncError::from_apply_with_vault(error, vault)),
+        },
     }
 }
 

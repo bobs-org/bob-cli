@@ -21,7 +21,7 @@ use super::env as bob_env;
 /// Environment variables injected into every `git` child process.
 pub(crate) type ChildEnv = Vec<(OsString, OsString)>;
 
-const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(150);
+pub(crate) const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(150);
 const LOCK_OWNER_RECORD_LIMIT: usize = 2048;
 const LOCK_OWNER_HOST_LIMIT: usize = 128;
 const LOCK_OWNER_COMMAND_LIMIT: usize = 200;
