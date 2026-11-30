@@ -6,7 +6,15 @@ the MacBook. Obsidian Sync is no longer the automation path for `~/bob`.
 ## Sync cycle
 
 `bob vault-sync` runs one lock-protected reconcile cycle against `BOB_DIR` (`~/bob` by
-default):
+default). A normal run first checks recovery markers, the worktree (including
+untracked files), task-loss candidates, and the remote, cached, and local `master`
+SHAs. When those checks prove the vault is current and its Git settings are in place,
+vault-sync skips `bob_sync.lock` and atomically updates the status record's attempt and
+success timestamps. If it finds work or cannot prove the vault is current, it takes
+the lock and runs the full cycle below, which rechecks the vault under the lock. Dry
+runs continue through the full cycle.
+
+The full cycle is:
 
 1. Recover an interrupted merge, rebase, or cherry-pick before doing new work, and
    complete a fast-forward whose index and worktree were updated before a Git lock
@@ -50,6 +58,12 @@ Every Git command bob runs for vault work disables detached auto-maintenance wit
 `maintenance.autoDetach=false` and `gc.autoDetach=false`. Git's detached maintenance
 child can hold `.git/HEAD.lock` while a later vault operation updates refs; running
 maintenance in the foreground keeps those operations serialized.
+
+Each locked vault-sync cycle also enables any missing local performance settings:
+`core.untrackedCache=true` and `fetch.writeCommitGraph=true`, plus
+`core.fsmonitor=true` on macOS. It logs each setting only when it changes it. A clean
+vault with one of these settings missing takes one locked cycle to install it; later
+idle runs use the lock-free check.
 
 Set the same options in each vault repository for Git commands that bypass bob. Run on
 athena, apollo, and the MacBook:

@@ -383,6 +383,17 @@ pub(crate) fn load_intent(
     load_intent_from(&state_ref_dir(), config)
 }
 
+/// Read whether standalone vault-sync has an overwrite intent to recover.
+/// This check is deliberately side-effect-free so idle sync can avoid taking
+/// the shared maintenance lock.
+pub(crate) fn has_pending_intent(
+    vault: &Path,
+) -> std::result::Result<bool, String> {
+    load_intent(&super::super::Config::for_vault(vault))
+        .map(|intent| intent.is_some())
+        .map_err(|error| error.to_string())
+}
+
 /// Remove the intent for `config`'s vault. Missing files are fine.
 /// Consumed by the transaction phase alongside recovery's own clears.
 pub(crate) fn clear_intent(config: &Config) -> std::result::Result<(), String> {

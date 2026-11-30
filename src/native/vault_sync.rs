@@ -6,6 +6,7 @@ use std::{
     iter,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -35,6 +36,7 @@ pub(crate) const LARGE_FILE_LIMIT_BYTES: u64 = 95 * 1024 * 1024;
 const MAX_PUSH_RETRIES: usize = 3;
 const RECENT_CLOBBER_CAP: usize = 10;
 const RECENT_TASK_LOSS_CAP: usize = 10;
+static STATUS_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn run(args: Vec<OsString>) -> i32 {
     let args = default_run_args(args);
@@ -248,12 +250,206 @@ struct ClobberRecord {
 }
 
 fn run_cycle(options: RunOptions) -> i32 {
+    let child_env = ob::child_env();
+    let vault = bob_env::bob_dir();
+    let precheck_started = Instant::now();
+    if !options.dry_run {
+        if let Ok(Some(sha)) = no_work_precheck(&vault, &child_env) {
+            if let Err(error) = write_no_work_status(&sha, precheck_started) {
+                eprintln!("{COMMAND_NAME}: failed to write status: {error}");
+                return 1;
+            }
+            print_log(&options, "vault is current; skipped bob_sync.lock");
+            return 0;
+        }
+    }
+
     let _lock = match ob::acquire_lock_quiet_if_held() {
         Ok(lock) => lock,
         Err(code) => return code,
     };
-    let child_env = ob::child_env();
     run_cycle_with_env(options, &child_env)
+}
+
+/// Return the common SHA when a read-only check proves that a standalone
+/// sync has no work. Any uncertainty is an error so the caller falls through
+/// to the existing locked cycle, which remains the authority.
+fn no_work_precheck(
+    vault: &Path,
+    child_env: &ChildEnv,
+) -> Result<Option<String>, CycleError> {
+    ob::verify_bob_worktree(vault, child_env).map_err(CycleError::fatal)?;
+
+    if crate::native::highlights_ref::overwrite::recovery::has_pending_intent(
+        vault,
+    )
+    .map_err(CycleError::fatal)?
+        || crate::native::vault_rewrite::has_pending(vault)
+            .map_err(|failure| CycleError::fatal(failure.message))?
+    {
+        return Ok(None);
+    }
+
+    for marker in [
+        "MERGE_HEAD",
+        "rebase-merge",
+        "rebase-apply",
+        "CHERRY_PICK_HEAD",
+    ] {
+        if git_path_exists(vault, child_env, marker)? {
+            return Ok(None);
+        }
+    }
+    if interrupted_fast_forward_pending(vault, child_env)? {
+        return Ok(None);
+    }
+
+    let changed_paths = working_tree_status(vault, child_env)?;
+    // Clobber candidates are a subset of changed tracked Markdown paths, so
+    // an empty porcelain result proves there are none to quarantine.
+    if !changed_paths.is_empty() {
+        return Ok(None);
+    }
+
+    let state_file = state_file_path();
+    let status = read_status_record(&state_file)
+        .map_err(CycleError::fatal)?
+        .unwrap_or_default();
+    let task_losses = vault_task_loss::scan(
+        vault,
+        child_env,
+        &status.pending_task_losses,
+        &status.recent_task_losses,
+        &now_rfc3339(),
+    )
+    .map_err(CycleError::fatal)?;
+    if !task_losses.pending.is_empty()
+        || !task_losses.confirmed.is_empty()
+        || !task_losses.would_report.is_empty()
+    {
+        return Ok(None);
+    }
+
+    let remote_sha = ls_remote_master(vault, child_env)?;
+    let Some(remote_sha) = remote_sha else {
+        return Ok(None);
+    };
+    let cached_sha = cached_origin_master(vault, child_env)?;
+    let local_sha = rev_parse(vault, child_env, "HEAD")?;
+    if cached_sha.as_deref() != Some(remote_sha.as_str())
+        || local_sha.as_deref() != Some(remote_sha.as_str())
+    {
+        return Ok(None);
+    }
+
+    if git_tuning_needed(vault, child_env)? {
+        return Ok(None);
+    }
+    Ok(Some(remote_sha))
+}
+
+fn write_no_work_status(sha: &str, started: Instant) -> io::Result<()> {
+    let state_file = state_file_path();
+    let mut status = read_status_record(&state_file)
+        .map_err(io::Error::other)?
+        .unwrap_or_default();
+    let now = now_rfc3339();
+    status.last_attempt_at = Some(now.clone());
+    status.last_success_at = Some(now);
+    status.local_sha = Some(sha.to_string());
+    status.remote_sha = Some(sha.to_string());
+    status.files_committed = 0;
+    status.push_retries = 0;
+    status.duration_ms = elapsed_ms(started);
+    status.conflicts.clear();
+    status.last_error_kind = None;
+    status.auto_merged.clear();
+    status.quarantined.clear();
+    status.interrupted_merge_recovered = false;
+    status.aborted_merge_head = None;
+    status.halted_merge_head = None;
+    status.interrupted_fast_forward_recovered = false;
+    status.last_error = None;
+    status.clobbers.clear();
+    status.pending_task_losses.clear();
+    status.task_losses.clear();
+    write_status_record(&state_file, &status)
+}
+
+fn desired_git_tuning_keys(is_macos: bool) -> Vec<&'static str> {
+    let mut keys = vec!["core.untrackedCache", "fetch.writeCommitGraph"];
+    if is_macos {
+        keys.push("core.fsmonitor");
+    }
+    keys
+}
+
+fn git_tuning_needed(
+    vault: &Path,
+    child_env: &ChildEnv,
+) -> Result<bool, CycleError> {
+    for key in desired_git_tuning_keys(cfg!(target_os = "macos")) {
+        let output = git_output(
+            vault,
+            child_env,
+            ["config", "--local", "--type=bool", "--get", key],
+        )?;
+        match output.status.code() {
+            Some(0)
+                if String::from_utf8_lossy(&output.stdout)
+                    .trim()
+                    .eq_ignore_ascii_case("true") => {}
+            Some(0) | Some(1) => return Ok(true),
+            _ => {
+                return Err(CycleError::from_output(
+                    "git config --get",
+                    output,
+                ));
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn tune_git(
+    vault: &Path,
+    child_env: &ChildEnv,
+    options: &RunOptions,
+) -> Result<(), CycleError> {
+    for key in desired_git_tuning_keys(cfg!(target_os = "macos")) {
+        let output = git_output(
+            vault,
+            child_env,
+            ["config", "--local", "--type=bool", "--get", key],
+        )?;
+        match output.status.code() {
+            Some(0)
+                if String::from_utf8_lossy(&output.stdout)
+                    .trim()
+                    .eq_ignore_ascii_case("true") =>
+            {
+                continue;
+            }
+            Some(0) | Some(1) => {
+                git_success(
+                    vault,
+                    child_env,
+                    ["config", "--local", key, "true"],
+                )?;
+                print_log(
+                    options,
+                    &format!("enabled local git config {key}=true"),
+                );
+            }
+            _ => {
+                return Err(CycleError::from_output(
+                    "git config --get",
+                    output,
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn run_cycle_with_existing_lock(child_env: &ChildEnv) -> i32 {
@@ -443,6 +639,9 @@ fn run_cycle_inner(
     status: &mut StatusRecord,
 ) -> Result<(), CycleError> {
     ob::verify_bob_worktree(vault, child_env).map_err(CycleError::fatal)?;
+    if !options.dry_run {
+        tune_git(vault, child_env, options)?;
+    }
     print_log(
         options,
         &format!("reconciling Bob vault at {}", vault.display()),
@@ -1148,19 +1347,7 @@ fn complete_interrupted_fast_forward(
     options: &RunOptions,
     styler: &Styler,
 ) -> Result<bool, CycleError> {
-    const ORIGIN_MASTER: &str = "refs/remotes/origin/master";
-
-    let Some(remote_sha) = cached_origin_master(vault, child_env)? else {
-        return Ok(false);
-    };
-    let Some(local_sha) = rev_parse(vault, child_env, "HEAD")? else {
-        return Ok(false);
-    };
-    if local_sha == remote_sha
-        || !is_ancestor(vault, child_env, "HEAD", ORIGIN_MASTER)?
-        || !git_diff_cached(vault, child_env, None)?
-        || git_diff_cached(vault, child_env, Some(ORIGIN_MASTER))?
-    {
+    if !interrupted_fast_forward_pending(vault, child_env)? {
         return Ok(false);
     }
 
@@ -1175,6 +1362,28 @@ fn complete_interrupted_fast_forward(
             "completing a fast-forward to origin/master that a git lock interrupted",
         );
         fast_forward_to_origin_master(vault, child_env, styler)?;
+    }
+    Ok(true)
+}
+
+fn interrupted_fast_forward_pending(
+    vault: &Path,
+    child_env: &ChildEnv,
+) -> Result<bool, CycleError> {
+    const ORIGIN_MASTER: &str = "refs/remotes/origin/master";
+
+    let Some(remote_sha) = cached_origin_master(vault, child_env)? else {
+        return Ok(false);
+    };
+    let Some(local_sha) = rev_parse(vault, child_env, "HEAD")? else {
+        return Ok(false);
+    };
+    if local_sha == remote_sha
+        || !is_ancestor(vault, child_env, "HEAD", ORIGIN_MASTER)?
+        || !git_diff_cached(vault, child_env, None)?
+        || git_diff_cached(vault, child_env, Some(ORIGIN_MASTER))?
+    {
+        return Ok(false);
     }
     Ok(true)
 }
@@ -2476,12 +2685,41 @@ fn write_status_record(path: &Path, status: &StatusRecord) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let temp_path = path.with_extension("json.tmp");
     let json =
         serde_json::to_string_pretty(status).map_err(io::Error::other)?;
-    fs::write(&temp_path, json)?;
-    fs::File::open(&temp_path)?.sync_all()?;
-    fs::rename(temp_path, path)
+    let file_name = path
+        .file_name()
+        .unwrap_or_else(|| OsStr::new("vault-sync-status"))
+        .to_string_lossy();
+    let (temp_path, mut temp_file) = loop {
+        let sequence = STATUS_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = path.with_file_name(format!(
+            ".{file_name}.{}.{}.tmp",
+            std::process::id(),
+            sequence
+        ));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => break (candidate, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    let result = (|| {
+        temp_file.write_all(json.as_bytes())?;
+        temp_file.sync_all()?;
+        drop(temp_file);
+        fs::rename(&temp_path, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp_path);
+    }
+    result
 }
 
 fn refresh_status_shas(

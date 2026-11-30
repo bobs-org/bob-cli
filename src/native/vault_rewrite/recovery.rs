@@ -138,6 +138,52 @@ fn vault_intent_dir(canonical_vault: &Path) -> PathBuf {
     intent_root().join(vault_hash(canonical_vault))
 }
 
+/// Report whether this vault has an interrupted rewrite to recover. This is
+/// the read-only half of `recover_pending`, used by vault-sync before it
+/// decides whether to acquire the shared maintenance lock.
+pub(crate) fn has_pending(vault: &Path) -> Result<bool, TxnFailure> {
+    let canonical = match fs::canonicalize(vault) {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(false);
+        }
+        Err(error) => {
+            return Err(TxnFailure::new(
+                "io",
+                format!("could not resolve the vault path: {error}"),
+                Some("check that the Bob vault exists and retry"),
+            ));
+        }
+    };
+    let dir = vault_intent_dir(&canonical);
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(false);
+        }
+        Err(error) => {
+            return Err(TxnFailure::new(
+                "io",
+                format!("could not read {}: {error}", dir.display()),
+                Some("check the state directory and retry"),
+            ));
+        }
+    };
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            TxnFailure::new(
+                "io",
+                format!("could not read {}: {error}", dir.display()),
+                Some("check the state directory and retry"),
+            )
+        })?;
+        if entry.path().join(INTENT_FILE).exists() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn canonical_vault_string(vault: &Path) -> Result<String, TxnFailure> {
     fs::canonicalize(vault)
         .map(|path| path.to_string_lossy().into_owned())

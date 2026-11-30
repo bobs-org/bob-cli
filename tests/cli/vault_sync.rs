@@ -57,6 +57,113 @@ fn vault_sync_no_change_cycle_writes_status_without_committing() {
 }
 
 #[test]
+fn vault_sync_current_repo_updates_status_without_taking_lock() {
+    let temp = TempDir::new("bob-cli-vault-sync-lock-free");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+
+    // The first locked cycle installs the repository-local performance
+    // settings; subsequent current runs should be able to skip the lock.
+    let initial = vault_sync_command(&vault, &temp)
+        .output()
+        .expect("run initial vault-sync");
+    assert_success(&initial);
+    assert_eq!(
+        stdout(&git_in(
+            &vault,
+            ["config", "--local", "--get", "core.untrackedCache"]
+        )),
+        "true\n"
+    );
+    assert_eq!(
+        stdout(&git_in(
+            &vault,
+            ["config", "--local", "--get", "fetch.writeCommitGraph"]
+        )),
+        "true\n"
+    );
+
+    let lock_path = vault_sync_lock_file(&temp);
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .expect("open lock");
+    lock.try_lock_exclusive().expect("hold lock");
+
+    let state_path = vault_sync_state_file(&temp);
+    let mut old_status = read_vault_sync_status(&temp);
+    old_status["last_attempt_at"] = serde_json::json!("2000-01-01T00:00:00Z");
+    old_status["last_success_at"] = serde_json::json!("2000-01-01T00:00:00Z");
+    fs::write(
+        &state_path,
+        serde_json::to_vec_pretty(&old_status).expect("serialize status"),
+    )
+    .expect("seed old timestamps");
+
+    let output = vault_sync_command(&vault, &temp)
+        .arg("--quiet")
+        .output()
+        .expect("run current vault-sync while the lock is held");
+
+    assert_success(&output);
+    assert_eq!(stdout(&output), "");
+    assert_eq!(stderr(&output), "");
+    let status = read_vault_sync_status(&temp);
+    assert_ne!(status["last_attempt_at"], "2000-01-01T00:00:00Z");
+    assert_ne!(status["last_success_at"], "2000-01-01T00:00:00Z");
+    assert_eq!(status["local_sha"], status["remote_sha"]);
+    assert_eq!(status["files_committed"], 0);
+}
+
+#[test]
+fn vault_sync_tunes_git_config_once_per_setting() {
+    let temp = TempDir::new("bob-cli-vault-sync-git-tuning");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+    write_file(&vault.join("first.md"), "first edit\n");
+
+    let first = vault_sync_command(&vault, &temp)
+        .output()
+        .expect("run first tuning cycle");
+    assert_success(&first);
+    let first_output = format_output(&first);
+    assert_eq!(
+        first_output
+            .matches("enabled local git config core.untrackedCache=true")
+            .count(),
+        1
+    );
+    assert_eq!(
+        first_output
+            .matches("enabled local git config fetch.writeCommitGraph=true")
+            .count(),
+        1
+    );
+    if cfg!(target_os = "macos") {
+        assert_eq!(
+            first_output
+                .matches("enabled local git config core.fsmonitor=true")
+                .count(),
+            1
+        );
+    } else {
+        assert!(!first_output.contains("core.fsmonitor"));
+    }
+
+    write_file(&vault.join("second.md"), "second edit\n");
+    let second = vault_sync_command(&vault, &temp)
+        .output()
+        .expect("run second tuning cycle");
+    assert_success(&second);
+    assert!(
+        !format_output(&second).contains("enabled local git config"),
+        "already enabled settings should not be logged again:\n{}",
+        format_output(&second)
+    );
+}
+
+#[test]
 fn vault_sync_local_only_change_commits_and_pushes() {
     let temp = TempDir::new("bob-cli-vault-sync-local");
     let (vault, remote, _peer) = init_vault_sync_pair(&temp);
@@ -116,6 +223,68 @@ fn vault_sync_remote_only_change_fast_forwards() {
             "master"
         ])),
         "local HEAD should match remote after fast-forward"
+    );
+}
+
+#[test]
+fn vault_sync_rechecks_worktree_changes_after_precheck() {
+    let temp = TempDir::new("bob-cli-vault-sync-precheck-race");
+    let (vault, remote, peer) = init_vault_sync_pair(&temp);
+    write_file(&peer.join("remote.md"), "remote edit\n");
+    git_in(&peer, ["add", "."]);
+    git_in(&peer, ["commit", "-q", "-m", "remote edit"]);
+    git_in(&peer, ["push", "-q", "origin", "master"]);
+
+    let git_dir = temp.path().join("git-bin");
+    fs::create_dir_all(&git_dir).expect("create git wrapper directory");
+    let real_git =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|directory| directory.join("git"))
+            .find(|path| path.is_file())
+            .expect("find real git executable");
+    let wrapper = format!(
+        "#!/bin/sh\n{} \"$@\"\nstatus=$?\ncase \" $* \" in\n  *\" ls-remote origin master \"*)\n    if [ \"$status\" -eq 0 ] && [ ! -e \"$RACE_MARKER\" ]; then\n      : > \"$RACE_MARKER\"\n      printf '%s\\n' 'changed after the status check' > \"$RACE_NOTE\"\n    fi\n    ;;\nesac\nexit \"$status\"\n",
+        shell_single_quote(path_str(&real_git))
+    );
+    write_executable(&git_dir.join("git"), &wrapper);
+    let race_marker = temp.path().join("precheck-race.done");
+    let race_note = vault.join("raced.md");
+
+    let output = vault_sync_command(&vault, &temp)
+        .env("PATH", path_with_prefix(&git_dir))
+        .env("RACE_MARKER", &race_marker)
+        .env("RACE_NOTE", &race_note)
+        .output()
+        .expect("run vault-sync with a precheck race");
+
+    assert_success(&output);
+    assert!(
+        race_marker.exists(),
+        "the wrapper should run during ls-remote"
+    );
+    assert_eq!(
+        fs::read_to_string(&race_note).expect("read raced note"),
+        "changed after the status check\n"
+    );
+    assert_eq!(
+        stdout(&git([
+            "--git-dir",
+            path_str(&remote),
+            "show",
+            "master:raced.md"
+        ])),
+        "changed after the status check\n",
+        "the locked cycle must see and publish the worktree change"
+    );
+    assert_eq!(
+        stdout(&git([
+            "--git-dir",
+            path_str(&remote),
+            "show",
+            "master:remote.md"
+        ])),
+        "remote edit\n",
+        "the same locked cycle must reconcile the remote work"
     );
 }
 

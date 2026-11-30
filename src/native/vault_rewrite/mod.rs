@@ -23,7 +23,7 @@
 
 mod recovery;
 
-pub(crate) use recovery::recover_pending;
+pub(crate) use recovery::{has_pending, recover_pending};
 
 use std::{
     collections::{BTreeMap, BTreeSet},
