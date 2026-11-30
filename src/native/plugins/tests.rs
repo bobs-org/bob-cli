@@ -20,7 +20,8 @@ use super::{
     git::{pull_repo, PullOutcome},
     model::{
         BackupOutcome, DiffKind, FileAction, FileDiff, FileSync, RepoSource,
-        SyncOptions, SyncReport, SyncState, VaultState,
+        RetiredConfigAction, RetiredFolderAction, SyncOptions, SyncReport,
+        SyncState, VaultState,
     },
     render::{success_json, sync_success_json},
     scan::{plugin_ids_in_repo, scan_plugins, sync_state, vault_state},
@@ -2236,6 +2237,311 @@ fn clean_nonancestor_is_refused() {
         fs::read_to_string(vault.join(".obsidian/plugins/alpha/main.js"))
             .unwrap(),
         "// from-a\n"
+    );
+}
+
+#[test]
+fn retire_stamped_plugin_backs_up_and_removes_folder_and_config() {
+    let temp = TempDir::new("bob-cli-plugins-retire-stamped");
+    let repo = temp.path().join("repo");
+    let vault = temp.path().join("vault");
+    write_plugin(&repo, "alpha", "1.0.0", "Alpha", "alpha");
+    write_retired_manifest(&repo, "old", Some("alpha"), "2026-11-20");
+    write_vault_plugin(&vault, "old", "0.9.0", "Old plugin", "old-body");
+    write_file(
+        &vault.join(".obsidian/plugins/old/.bob-deploy.json"),
+        "{}\n",
+    );
+    write_file(
+        &vault.join(".obsidian/plugins/old/data.json"),
+        "{\"kept\":true}\n",
+    );
+    write_file(
+        &vault.join(".obsidian/community-plugins.json"),
+        "[\"alpha\", \"old\"]\n",
+    );
+
+    let (opts, _guard) = options(&repo, &vault);
+    let report = sync_plugins(&opts);
+    assert!(report.issues.is_empty(), "{:?}", report.issues);
+    assert_eq!(report.retired.len(), 1);
+    let retired = &report.retired[0];
+    assert_eq!(retired.id, "old");
+    assert_eq!(retired.replaced_by.as_deref(), Some("alpha"));
+    assert_eq!(retired.folder, RetiredFolderAction::Removed);
+    assert_eq!(retired.community_plugins, RetiredConfigAction::Removed);
+    assert!(
+        retired.backup.as_ref().is_some_and(|backup| backup.written),
+        "expected a written backup: {:?}",
+        retired.backup
+    );
+    assert!(
+        !vault.join(".obsidian/plugins/old").exists(),
+        "stamped retired folder must be removed"
+    );
+    let backup = retired.backup.as_ref().unwrap();
+    assert_eq!(
+        fs::read_to_string(backup.path.join("main.js")).unwrap(),
+        "// old-body\n"
+    );
+    assert_eq!(
+        fs::read_to_string(backup.path.join("data.json")).unwrap(),
+        "{\"kept\":true}\n"
+    );
+    let enabled: Vec<String> = serde_json::from_str(
+        &fs::read_to_string(vault.join(".obsidian/community-plugins.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(enabled, vec!["alpha".to_string()]);
+
+    let value: serde_json::Value =
+        serde_json::from_str(&sync_success_json(&report.result(false)))
+            .expect("json");
+    assert_eq!(value["retired"][0]["id"], "old");
+    assert_eq!(value["retired"][0]["replaced_by"], "alpha");
+    assert_eq!(value["retired"][0]["retired"], "2026-11-20");
+    assert_eq!(value["retired"][0]["folder"], "removed");
+    assert_eq!(value["retired"][0]["community_plugins"], "removed");
+    assert_eq!(value["retired"][0]["listed_in_sync"], false);
+}
+
+#[test]
+fn retire_unstamped_plugin_is_left_in_place() {
+    let temp = TempDir::new("bob-cli-plugins-retire-unstamped");
+    let repo = temp.path().join("repo");
+    let vault = temp.path().join("vault");
+    write_plugin(&repo, "alpha", "1.0.0", "Alpha", "alpha");
+    write_retired_manifest(&repo, "old", Some("alpha"), "2026-11-20");
+    write_vault_plugin(&vault, "old", "0.9.0", "Old plugin", "old-body");
+    write_file(
+        &vault.join(".obsidian/community-plugins.json"),
+        "[\"old\"]\n",
+    );
+
+    let (opts, _guard) = options(&repo, &vault);
+    let report = sync_plugins(&opts);
+    assert!(report.issues.is_empty(), "{:?}", report.issues);
+    assert_eq!(report.retired[0].folder, RetiredFolderAction::LeftUnstamped);
+    assert_eq!(
+        report.retired[0].community_plugins,
+        RetiredConfigAction::Removed
+    );
+    assert!(
+        vault.join(".obsidian/plugins/old/main.js").is_file(),
+        "unstamped folder must stay"
+    );
+    let enabled: Vec<String> = serde_json::from_str(
+        &fs::read_to_string(vault.join(".obsidian/community-plugins.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(enabled.is_empty());
+}
+
+#[test]
+fn retire_skips_dirty_community_plugins_json_unless_forced() {
+    let temp = TempDir::new("bob-cli-plugins-retire-dirty-json");
+    let repo = temp.path().join("repo");
+    let vault = temp.path().join("vault");
+    write_plugin(&repo, "alpha", "1.0.0", "Alpha", "alpha");
+    write_retired_manifest(&repo, "old", None, "2026-11-20");
+    write_vault_plugin(&vault, "old", "0.9.0", "Old plugin", "old-body");
+    write_file(
+        &vault.join(".obsidian/plugins/old/.bob-deploy.json"),
+        "{}\n",
+    );
+    write_file(&vault.join("README.md"), "vault\n");
+    write_stamp_ignore(&vault);
+    write_file(
+        &vault.join(".obsidian/community-plugins.json"),
+        "[\"alpha\"]\n",
+    );
+    git_init_commit(&vault);
+    write_file(
+        &vault.join(".obsidian/community-plugins.json"),
+        "[\"alpha\", \"old\"]\n",
+    );
+
+    let (opts, _guard) = options(&repo, &vault);
+    let skipped = sync_plugins(&opts);
+    assert!(skipped.issues.is_empty(), "{:?}", skipped.issues);
+    assert_eq!(skipped.retired[0].folder, RetiredFolderAction::Removed);
+    assert_eq!(
+        skipped.retired[0].community_plugins,
+        RetiredConfigAction::SkippedDirty
+    );
+    assert_eq!(
+        fs::read_to_string(vault.join(".obsidian/community-plugins.json"))
+            .unwrap(),
+        "[\"alpha\", \"old\"]\n"
+    );
+
+    write_vault_plugin(&vault, "old", "0.9.0", "Old plugin", "old-body");
+    write_file(
+        &vault.join(".obsidian/plugins/old/.bob-deploy.json"),
+        "{}\n",
+    );
+    let (mut forced, _guard_f) = options(&repo, &vault);
+    forced.force = true;
+    let report = sync_plugins(&forced);
+    assert!(report.issues.is_empty(), "{:?}", report.issues);
+    assert_eq!(
+        report.retired[0].community_plugins,
+        RetiredConfigAction::Removed
+    );
+    let enabled: Vec<String> = serde_json::from_str(
+        &fs::read_to_string(vault.join(".obsidian/community-plugins.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(enabled, vec!["alpha".to_string()]);
+}
+
+#[test]
+fn retire_dry_run_previews_without_writing() {
+    let temp = TempDir::new("bob-cli-plugins-retire-dry");
+    let repo = temp.path().join("repo");
+    let vault = temp.path().join("vault");
+    write_plugin(&repo, "alpha", "1.0.0", "Alpha", "alpha");
+    write_retired_manifest(&repo, "old", Some("alpha"), "2026-11-20");
+    write_vault_plugin(&vault, "old", "0.9.0", "Old plugin", "old-body");
+    write_file(
+        &vault.join(".obsidian/plugins/old/.bob-deploy.json"),
+        "{}\n",
+    );
+    write_file(
+        &vault.join(".obsidian/community-plugins.json"),
+        "[\"old\"]\n",
+    );
+
+    let (mut opts, _guard) = options(&repo, &vault);
+    opts.dry_run = true;
+    let report = sync_plugins(&opts);
+    assert!(report.issues.is_empty(), "{:?}", report.issues);
+    assert_eq!(report.retired[0].folder, RetiredFolderAction::WouldRemove);
+    assert_eq!(
+        report.retired[0].community_plugins,
+        RetiredConfigAction::WouldRemove
+    );
+    assert!(report.retired[0]
+        .backup
+        .as_ref()
+        .is_some_and(|backup| !backup.written));
+    assert!(vault.join(".obsidian/plugins/old/main.js").is_file());
+    assert_eq!(
+        fs::read_to_string(vault.join(".obsidian/community-plugins.json"))
+            .unwrap(),
+        "[\"old\"]\n"
+    );
+    let value: serde_json::Value =
+        serde_json::from_str(&sync_success_json(&report.result(true)))
+            .expect("json");
+    assert_eq!(value["dry_run"], true);
+    assert_eq!(value["retired"][0]["folder"], "would_remove");
+    assert_eq!(value["retired"][0]["community_plugins"], "would_remove");
+}
+
+#[test]
+fn retire_is_idempotent_when_already_gone() {
+    let temp = TempDir::new("bob-cli-plugins-retire-idempotent");
+    let repo = temp.path().join("repo");
+    let vault = temp.path().join("vault");
+    write_plugin(&repo, "alpha", "1.0.0", "Alpha", "alpha");
+    write_retired_manifest(&repo, "old", Some("alpha"), "2026-11-20");
+    write_file(
+        &vault.join(".obsidian/community-plugins.json"),
+        "[\"alpha\"]\n",
+    );
+
+    let (opts, _guard) = options(&repo, &vault);
+    let report = sync_plugins(&opts);
+    assert!(report.issues.is_empty(), "{:?}", report.issues);
+    assert!(report.retired.is_empty());
+    let value: serde_json::Value =
+        serde_json::from_str(&sync_success_json(&report.result(false)))
+            .expect("json");
+    assert!(
+        value.get("retired").is_none(),
+        "empty retired array must be omitted: {value}"
+    );
+}
+
+#[test]
+fn retire_warns_when_still_listed_in_plugins_sync() {
+    let temp = TempDir::new("bob-cli-plugins-retire-sync-listed");
+    let repo = temp.path().join("repo");
+    let vault = temp.path().join("vault");
+    write_plugin(&repo, "alpha", "1.0.0", "Alpha", "alpha");
+    write_retired_manifest(&repo, "old", Some("alpha"), "2026-11-20");
+    write_vault_plugin(&vault, "old", "0.9.0", "Old plugin", "old-body");
+    write_file(
+        &vault.join(".obsidian/plugins/old/.bob-deploy.json"),
+        "{}\n",
+    );
+
+    let (mut opts, _guard) = options(&repo, &vault);
+    opts.configured.insert("old".to_string());
+    let report = sync_plugins(&opts);
+    assert!(report.issues.is_empty(), "{:?}", report.issues);
+    assert!(
+        report.retired[0].listed_in_sync,
+        "retired id still in plugins.sync must warn"
+    );
+}
+
+#[test]
+fn list_reports_retired_vault_leftover() {
+    let temp = TempDir::new("bob-cli-plugins-list-retired");
+    let repo = temp.path().join("repo");
+    let vault = temp.path().join("vault");
+    write_plugin(&repo, "alpha", "1.0.0", "Alpha plugin", "alpha");
+    write_retired_manifest(&repo, "old", Some("alpha"), "2026-11-20");
+    write_vault_plugin(&vault, "old", "0.9.0", "Old plugin", "old-body");
+    write_file(
+        &vault.join(".obsidian/community-plugins.json"),
+        "[\"old\"]\n",
+    );
+
+    let report = scan_plugins(
+        &repo,
+        &vault,
+        RepoSource::Flag,
+        allow_all(&repo).as_ref(),
+    );
+    assert!(report.issues.is_empty(), "{:?}", report.issues);
+    assert_eq!(report.plugins.len(), 2);
+    let old = report
+        .plugins
+        .iter()
+        .find(|plugin| plugin.id == "old")
+        .expect("retired row");
+    assert_eq!(old.sync, SyncState::Retired);
+    assert_eq!(old.vault, VaultState::Enabled);
+    assert_eq!(report.counts().retired, 1);
+
+    let value: serde_json::Value =
+        serde_json::from_str(&success_json(&report.result())).expect("json");
+    assert_eq!(value["retired"], 1);
+    assert_eq!(value["plugins"][1]["id"], "old");
+    assert_eq!(value["plugins"][1]["sync"], "retired");
+}
+
+fn write_retired_manifest(
+    repo: &Path,
+    id: &str,
+    replaced_by: Option<&str>,
+    retired: &str,
+) {
+    let replacement = match replaced_by {
+        Some(value) => format!(", \"replaced_by\": \"{value}\""),
+        None => String::new(),
+    };
+    write_file(
+        &repo.join("retired-plugins.json"),
+        &format!(
+            "[{{\"id\": \"{id}\"{replacement}, \"retired\": \"{retired}\"}}]\n"
+        ),
     );
 }
 

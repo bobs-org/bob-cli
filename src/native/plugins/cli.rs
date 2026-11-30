@@ -93,7 +93,11 @@ has uncommitted changes in the vault Git repo unless --force is given. For \
 files that would change, sync prints a diff, and every overwritten vault file \
 is backed up before it is replaced. In a Git vault, sync and list also warn \
 when a plugin's whole vault folder is not ignored or holds tracked files; \
-the warning rides along in table and JSON output and never edits .gitignore.",
+the warning rides along in table and JSON output and never edits .gitignore. \
+Sync also retires plugins listed in the repo's retired-plugins.json: a \
+stamped vault folder is backed up and removed, an unstamped folder is left \
+in place with a warning, and the id is dropped from community-plugins.json \
+under the same dirty-file guard that protects managed files.",
         )
         .after_help(
             "Examples:\n  bob plugins\n  bob plugins list\n  bob plugins list -f json\n  bob plugins sync --dry-run\n  bob plugins sync -d\n  bob plugins sync --no-pull --dry-run\n  bob plugins sync -p bob-project-tasks",
@@ -116,7 +120,9 @@ In a Git vault, list also warns when a plugin's whole vault folder \
 prints under the plugin row and appears as `vault_ignore` in JSON output; it \
 never edits .gitignore and never changes the SYNC/VAULT columns. Rows whose \
 id is left out of `plugins.sync` in bob's config file carry `configured: \
-false` and a detail line noting that `bob plugins sync` skips them.",
+false` and a detail line noting that `bob plugins sync` skips them. Ids \
+listed in the repo's retired-plugins.json that are still in the vault show \
+`retired` in the SYNC column.",
         )
         .after_help(
             "Examples:\n  bob plugins list\n  bob plugins list -f json\n  bob plugins list --no-pull\n  bob plugins list -b ~/bob -r ~/projects/github/bobs-org/bob-plugins",
@@ -160,8 +166,15 @@ dry-run too, and never blocks the copy, edits .gitignore, or untracks files. \
 Sync also warns when a deployed plugin id is missing from the vault's \
 .obsidian/community-plugins.json; the warning prints under the plugin row and \
 appears as `disabled_warning` in JSON output, in dry-run too, and never blocks \
-the copy or edits the vault config. List already reports enablement in its \
-VAULT column; only sync gains this warning. \
+the copy. That warning never enables a plugin. The one vault-config edit is \
+retirement: when the repo root holds retired-plugins.json, sync removes each \
+listed id that is still in the vault. A folder with a `.bob-deploy.json` stamp \
+is copied to the backup directory and deleted; an unstamped folder is left in \
+place with a warning. The id is removed from community-plugins.json under the \
+same dirty-vault-file guard that protects managed files (`--force` overrides). \
+`--dry-run` previews every retirement. Table output prints a retired row per \
+id, and JSON includes an additive `retired` array. List reports leftover \
+retired plugins with a RETIRED sync state. \
 The plugins repo is refreshed with a non-interactive `git pull` \
 before analysis unless --no-pull is given; when the pull fails the refresh \
 falls back to `git fetch` so remote-tracking refs stay fresh while checkout \
@@ -231,7 +244,7 @@ fn dry_run_arg() -> Arg {
         .long("dry-run")
         .short('d')
         .action(ArgAction::SetTrue)
-        .help("Preview the copies without writing any files")
+        .help("Preview copies and retirements without writing any files")
 }
 
 fn force_arg() -> Arg {

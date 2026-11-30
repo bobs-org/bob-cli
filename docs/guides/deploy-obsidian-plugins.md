@@ -29,7 +29,10 @@ plugins:
 ```
 
 Sync copies plugin files. It does not
-enable plugins or create dashboard notes.
+enable plugins or create dashboard notes. It does retire plugins listed in
+the source checkout's `retired-plugins.json`: a stamped leftover folder is
+backed up and removed, and the id is dropped from
+`.obsidian/community-plugins.json`.
 
 ## 1. List repo versions against the vault
 

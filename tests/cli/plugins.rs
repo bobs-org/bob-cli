@@ -549,6 +549,124 @@ fn plugins_sync_json_reports_errors_as_object() {
 }
 
 #[test]
+fn plugins_sync_retires_stamped_plugin() {
+    let temp = TempDir::new("bob-cli-plugins-sync-retire");
+    let sync_config = write_sync_config(temp.path(), &["alpha"]);
+    let repo = temp.path().join("repo");
+    let vault = temp.path().join("vault");
+    let backups = temp.path().join("backups");
+    write_plugin(&repo.join("plugins/alpha"), "alpha", "1.0.0", "alpha");
+    write_file(
+        &repo.join("retired-plugins.json"),
+        "[{\"id\": \"old\", \"replaced_by\": \"alpha\", \"retired\": \"2026-11-20\"}]\n",
+    );
+    write_plugin(&vault.join(".obsidian/plugins/old"), "old", "0.9.0", "old");
+    write_file(
+        &vault.join(".obsidian/plugins/old/.bob-deploy.json"),
+        "{}\n",
+    );
+    write_file(
+        &vault.join(".obsidian/community-plugins.json"),
+        "[\"alpha\", \"old\"]\n",
+    );
+
+    let output = bob_command()
+        .arg("plugins")
+        .arg("sync")
+        .arg("-f")
+        .arg("json")
+        .arg("-B")
+        .arg(&backups)
+        .arg("-r")
+        .arg(&repo)
+        .arg("-b")
+        .arg(&vault)
+        .arg("--no-pull")
+        .env("BOB_NOW", "2026-06-26 14:30:00")
+        .env("BOB_CONFIG_FILE", &sync_config)
+        .output()
+        .expect("run bob plugins sync retire");
+
+    assert_success(&output);
+    let value: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("parse json");
+    assert_eq!(value["retired"][0]["id"], "old");
+    assert_eq!(value["retired"][0]["folder"], "removed");
+    assert_eq!(value["retired"][0]["community_plugins"], "removed");
+    assert!(
+        !vault.join(".obsidian/plugins/old").exists(),
+        "stamped retired folder must be removed"
+    );
+    let enabled: Vec<String> = serde_json::from_str(
+        &fs::read_to_string(vault.join(".obsidian/community-plugins.json"))
+            .expect("read community-plugins.json"),
+    )
+    .expect("parse community-plugins.json");
+    assert_eq!(enabled, vec!["alpha".to_string()]);
+
+    let table = bob_command()
+        .arg("plugins")
+        .arg("sync")
+        .arg("--dry-run")
+        .arg("-B")
+        .arg(&backups)
+        .arg("-r")
+        .arg(&repo)
+        .arg("-b")
+        .arg(&vault)
+        .arg("--no-pull")
+        .env("BOB_NOW", "2026-06-26 14:30:00")
+        .env("BOB_CONFIG_FILE", &sync_config)
+        .output()
+        .expect("run bob plugins sync retire dry-run");
+    assert_success(&table);
+    assert!(
+        !stdout(&table).contains("would retire"),
+        "idempotent dry-run must not preview a gone plugin:\n{}",
+        stdout(&table)
+    );
+}
+
+#[test]
+fn plugins_list_shows_retired_sync_state() {
+    let temp = TempDir::new("bob-cli-plugins-list-retire");
+    let repo = temp.path().join("repo");
+    let vault = temp.path().join("vault");
+    write_plugin(&repo.join("plugins/alpha"), "alpha", "1.0.0", "alpha");
+    write_file(
+        &repo.join("retired-plugins.json"),
+        "[{\"id\": \"old\", \"replaced_by\": \"alpha\", \"retired\": \"2026-11-20\"}]\n",
+    );
+    write_plugin(&vault.join(".obsidian/plugins/old"), "old", "0.9.0", "old");
+    write_file(
+        &vault.join(".obsidian/community-plugins.json"),
+        "[\"old\"]\n",
+    );
+
+    let output = bob_command()
+        .arg("plugins")
+        .arg("list")
+        .arg("-r")
+        .arg(&repo)
+        .arg("-b")
+        .arg(&vault)
+        .arg("--no-pull")
+        .output()
+        .expect("run bob plugins list retired");
+
+    assert_success(&output);
+    let out = stdout(&output);
+    assert!(
+        out.contains("old") && out.contains("retired"),
+        "list must show a retired row:\n{out}"
+    );
+    assert!(
+        out.contains("1 retired"),
+        "list footer must count retired plugins:\n{out}"
+    );
+}
+
+#[test]
 fn plugins_sync_missing_config_exits_2_with_snippet() {
     let temp = TempDir::new("bob-cli-plugins-sync-no-config");
     let repo = temp.path().join("repo");

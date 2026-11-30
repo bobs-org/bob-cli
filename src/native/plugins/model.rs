@@ -9,6 +9,8 @@ pub(super) const REPO_PLUGINS_SUBDIR: &str = "plugins";
 pub(super) const VAULT_PLUGINS_SUBDIR: &str = ".obsidian/plugins";
 pub(super) const COMMUNITY_PLUGINS_FILE: &str =
     ".obsidian/community-plugins.json";
+/// Retired-plugin manifest at the bob-plugins repo root.
+pub(super) const RETIRED_PLUGINS_FILE: &str = "retired-plugins.json";
 /// Files the repo owns and `bob plugins sync` deploys; never `data.json`.
 pub(super) const MANAGED_FILES: &[&str] =
     &["manifest.json", "main.js", "styles.css"];
@@ -49,6 +51,7 @@ pub(super) struct SyncReport {
     pub(super) backup_run_dir: PathBuf,
     pub(super) plugins: Vec<PluginSync>,
     pub(super) not_configured: Vec<String>,
+    pub(super) retired: Vec<RetiredPluginSync>,
     pub(super) issues: Vec<String>,
 }
 
@@ -75,11 +78,14 @@ impl SyncReport {
 
     pub(super) fn has_backup_paths(&self) -> bool {
         self.files().any(|file| file.backup.is_some())
+            || self.retired.iter().any(|plugin| plugin.backup.is_some())
     }
 
     pub(super) fn has_written_backups(&self) -> bool {
         self.files().any(|file| {
             file.backup.as_ref().is_some_and(|backup| backup.written)
+        }) || self.retired.iter().any(|plugin| {
+            plugin.backup.as_ref().is_some_and(|backup| backup.written)
         })
     }
 
@@ -116,6 +122,22 @@ impl SyncReport {
                     proving_commit: plugin.proving_commit.clone(),
                 })
                 .collect(),
+            retired: self
+                .retired
+                .iter()
+                .map(|plugin| RetiredPluginResult {
+                    id: plugin.id.clone(),
+                    replaced_by: plugin.replaced_by.clone(),
+                    retired: plugin.retired.clone(),
+                    folder: plugin.folder,
+                    community_plugins: plugin.community_plugins,
+                    backup: plugin
+                        .backup
+                        .as_ref()
+                        .map(|backup| backup.path.display().to_string()),
+                    listed_in_sync: plugin.listed_in_sync,
+                })
+                .collect(),
         }
     }
 
@@ -136,6 +158,8 @@ pub(super) struct SyncResult {
     pub(super) unchanged: usize,
     pub(super) not_configured: Vec<String>,
     pub(super) plugins: Vec<PluginSyncResult>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) retired: Vec<RetiredPluginResult>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -157,6 +181,78 @@ pub(super) struct FileSyncResult {
     pub(super) name: String,
     pub(super) action: FileAction,
     pub(super) backup: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct RetiredPluginResult {
+    pub(super) id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) replaced_by: Option<String>,
+    pub(super) retired: String,
+    pub(super) folder: RetiredFolderAction,
+    pub(super) community_plugins: RetiredConfigAction,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) backup: Option<String>,
+    pub(super) listed_in_sync: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct RetiredPluginSync {
+    pub(super) id: String,
+    pub(super) replaced_by: Option<String>,
+    pub(super) retired: String,
+    pub(super) folder: RetiredFolderAction,
+    pub(super) community_plugins: RetiredConfigAction,
+    pub(super) backup: Option<BackupOutcome>,
+    pub(super) listed_in_sync: bool,
+}
+
+impl RetiredPluginSync {
+    pub(super) fn is_reportable(&self) -> bool {
+        self.folder != RetiredFolderAction::Absent
+            || self.community_plugins != RetiredConfigAction::Absent
+            || self.listed_in_sync
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum RetiredFolderAction {
+    Removed,
+    WouldRemove,
+    LeftUnstamped,
+    Absent,
+    Failed,
+}
+
+impl RetiredFolderAction {
+    pub(super) fn is_warning(self) -> bool {
+        matches!(self, Self::LeftUnstamped | Self::Failed)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum RetiredConfigAction {
+    Removed,
+    WouldRemove,
+    SkippedDirty,
+    Absent,
+    Failed,
+}
+
+impl RetiredConfigAction {
+    pub(super) fn is_warning(self) -> bool {
+        matches!(self, Self::SkippedDirty | Self::Failed)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct RetiredPluginSpec {
+    pub(super) id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) replaced_by: Option<String>,
+    pub(super) retired: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,6 +356,7 @@ impl PluginsReport {
                 SyncState::Synced => counts.synced += 1,
                 SyncState::Drift => counts.drift += 1,
                 SyncState::Missing => counts.not_installed += 1,
+                SyncState::Retired => counts.retired += 1,
             }
         }
         counts
@@ -276,6 +373,7 @@ impl PluginsReport {
             synced: counts.synced,
             drift: counts.drift,
             not_installed: counts.not_installed,
+            retired: counts.retired,
             plugins: self.plugins.clone(),
         }
     }
@@ -290,6 +388,7 @@ pub(super) struct StateCounts {
     pub(super) synced: usize,
     pub(super) drift: usize,
     pub(super) not_installed: usize,
+    pub(super) retired: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -302,7 +401,13 @@ pub(super) struct PluginsResult {
     pub(super) synced: usize,
     pub(super) drift: usize,
     pub(super) not_installed: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub(super) retired: usize,
     pub(super) plugins: Vec<PluginEntry>,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -325,6 +430,7 @@ pub(super) enum SyncState {
     Synced,
     Drift,
     Missing,
+    Retired,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

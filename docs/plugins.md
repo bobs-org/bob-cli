@@ -20,6 +20,7 @@ the source of truth — those files are overwritten on the next sync.
 - [Exit status](#exit-status)
 - [JSON output](#json-output)
 - [Sync](#sync)
+- [Retirement](#retirement)
 - [Examples](#examples)
 
 ## Commands
@@ -36,10 +37,14 @@ in bob's config file into the vault (see [Sync](#sync)).
 When a plugin has a `.bob-deploy.json` stamp, list prints a dimmed provenance
 line under the row — including the exact phrase `deployed from uncommitted build`
 for a dirty source checkout — without changing the SYNC/VAULT columns or counts.
-Rows whose id the allowlist leaves out carry a dim
+Ids listed in the repo's `retired-plugins.json` that are still in the vault
+appear as extra rows with `retired` in the SYNC column; the footer adds
+`N retired` when that count is greater than zero. Rows whose id the allowlist
+leaves out carry a dim
 `not in plugins.sync; bob plugins sync skips it` line (suppressed when the
 list itself is unset or invalid) without changing the SYNC/VAULT columns,
-counts, header, or footer.
+counts, header, or footer. A retired row that is still listed in
+`plugins.sync` carries a dim `retired; still listed in plugins.sync` line.
 In a Git vault, list also prints a `warning` line under the row when the
 plugin's whole vault folder is not ignored or holds tracked files (see
 [Vault-ignore warnings](#vault-ignore-warnings)); the warning never changes
@@ -70,6 +75,8 @@ folder. The plugin id, version, and description come from that folder's
 `manifest.json`; an empty or absent manifest `id` falls back to the folder name.
 A folder whose `manifest.json` is missing or unparseable is reported as an error
 on stderr and the command exits non-zero, but the remaining plugins still list.
+It also reads `retired-plugins.json` at the repo root and adds a row for each
+listed id that still has a vault folder or a `community-plugins.json` entry.
 
 Three inputs feed the report:
 
@@ -96,7 +103,7 @@ Three inputs feed the report:
 | ------------- | ---------------------------------------------------------------------- |
 | `PLUGIN`      | manifest `id` (repo folder name when the manifest omits it)            |
 | `VERSION`     | manifest `version`                                                     |
-| `SYNC`        | repo files vs. vault files                                             |
+| `SYNC`        | repo files vs. vault files, or `retired` for a leftover retired id     |
 | `VAULT`       | `community-plugins.json` plus the installed-folder check               |
 | `DESCRIPTION` | manifest `description`, truncated to the remaining terminal width (`COLUMNS` when it is a positive integer, otherwise 100 columns) |
 
@@ -109,6 +116,8 @@ Three inputs feed the report:
 - `drift` — the vault has the plugin folder, but at least one managed file is
   missing or differs.
 - `missing` — the vault has no folder for this plugin.
+- `retired` — the id is listed in `retired-plugins.json` and still has a vault
+  folder or a `community-plugins.json` entry.
 
 Only the managed files are compared. Runtime files such as `data.json` are
 never read.
@@ -129,7 +138,8 @@ enabled" rather than an error, so installed plugins then read as `disabled`.
 The header names the repo and the plugin count, such as
 `Bob Plugins · 6 · /home/bryan/projects/github/bobs-org/bob-plugins`. The
 footer summarizes the sync states, such as
-`6 synced · 0 drift · 0 not installed`. On a non-color or piped stream the
+`6 synced · 0 drift · 0 not installed`. Leftover retired plugins append
+`N retired` when that count is greater than zero. On a non-color or piped stream the
 separator renders as `-` and the colored state glyphs are dropped.
 
 ## Exit Status
@@ -173,11 +183,12 @@ error to stderr.
 
 `repo_source` is `flag`, `enclosing_checkout`, `env`, or `default`,
 naming which resolution rule selected the repo root. The `sync` field is
-`synced`, `drift`, or `missing`; the `vault` field is
+`synced`, `drift`, `missing`, or `retired`; the `vault` field is
 `enabled`, `disabled`, or `not_installed`. `configured` is `true` when the
 plugin id is listed in `plugins.sync` in bob's config file and `false`
 otherwise — including every row when the list is unset or invalid, in which
 case list also notes the problem on stderr and stays exit `0`.
+`retired` is the count of leftover retired rows and is omitted when zero.
 `deployment` is omitted when the
 plugin has no stamp (legacy installs and plugins that have never been synced
 by a stamp-aware `bob`). When present it includes `status`, `source_root`,
@@ -195,7 +206,9 @@ carries the warning as `{"status": "tracked" | "not_ignored" | "unknown",
 files — `manifest.json`, `main.js`, and `styles.css` when the repo has one —
 from `<repo>/plugins/<id>/` into `<bob-dir>/.obsidian/plugins/<id>/`. Runtime
 files such as `data.json` are never read or written, so plugin settings survive
-a sync. Repo plugins the list leaves out are skipped entirely: no copies,
+a sync. After those copies, sync also retires ids listed in the repo's
+`retired-plugins.json` (see [Retirement](#retirement)). Repo plugins the
+list leaves out are skipped entirely: no copies,
 stamps, backups, or guard evaluation, one dim
 `not in plugins.sync; skipped` row per id in table output, and their ids in
 the JSON `not_configured` array. Each listed id with no matching repo plugin
@@ -251,9 +264,9 @@ For every managed file, `sync` reports one of:
   of `BOB_PLUGIN_BACKUPS_DIR` or
   `~/.local/state/bob-cli/plugin-backups`.
 - `-b, --bob-dir <DIR>` selects the vault root.
-- `-d, --dry-run` previews every action, including diffs, backup paths, and
-  deploy-guard refusals, without writing vault files, stamps, backups, or lock
-  files.
+- `-d, --dry-run` previews every action, including diffs, backup paths,
+  deploy-guard refusals, and retirements, without writing vault files, stamps,
+  backups, lock files, or `community-plugins.json`.
 - `-F, --force` overwrites a protected plugin deploy or a vault file with
   uncommitted Git changes. It does not bypass a tracked or unignored stamp,
   lock contention, or I/O failures.
@@ -363,12 +376,33 @@ landed-build remedy before the preview and force commands. That remedy names a
 commit on an already-fetched remote-tracking ref that holds the deployed
 build, or otherwise tells you to fetch.
 
+### Retirement
+
+The plugins repo may hold `retired-plugins.json` at its root, an array of
+objects `{ "id", "replaced_by"?, "retired" }`. `sync` reads that manifest and,
+for each id that is still in the vault:
+
+- copies a folder that has a `.bob-deploy.json` stamp to the backup directory
+  and deletes the vault folder
+- warns about an unstamped folder and leaves it in place
+- removes the id from `.obsidian/community-plugins.json`, under the same
+  [dirty-file guard](#dirty-file-guard) that protects managed plugin files
+  (`--force` overrides)
+- warns when the id is still listed in `plugins.sync`, without treating that as
+  a missing repo plugin
+
+`--dry-run` previews every retirement. Table output prints a retired row per
+id; JSON includes an additive `retired` array omitted when empty. A second
+sync is a no-op once the leftover is gone. An id that is still a live repo
+plugin is not retired; that mismatch is an error.
+
 ### Dirty-file guard
 
 Before overwriting an existing vault file that differs from the repo, `sync`
 runs `git status --porcelain` on it. If the file has uncommitted changes it is
 skipped with a warning so local edits are never clobbered silently; pass
-`-F, --force` to overwrite anyway. A vault that is not a Git repo has no
+`-F, --force` to overwrite anyway. The same guard covers the retirement edit
+to `.obsidian/community-plugins.json`. A vault that is not a Git repo has no
 committed state to protect, so the copy proceeds. A file that already matches
 the repo is reported as unchanged and never triggers the guard.
 
@@ -388,8 +422,8 @@ on one host deletes the files on the others at their next pull. A vault that
 is not a Git repo needs no ignore rule, so there is no warning.
 
 Dry-run mode follows the same decision path and prints the same diffs, but it
-uses `would copy` and `would back up to` wording and writes nothing. This makes
-`bob plugins sync -d` the review step before a real sync.
+uses `would copy`, `would back up to`, and `would retire` wording and writes
+nothing. This makes `bob plugins sync -d` the review step before a real sync.
 
 ### Exit status
 
@@ -448,6 +482,11 @@ writes, so installer restart detection is unchanged for stamp-only
 reconciliation. In a dry run, `copied` counts the files that would be copied.
 `not_configured` lists every repo plugin id the `plugins.sync` allowlist
 leaves out; it is always present and `[]` when everything is listed.
+`retired` is an additive array of retirement outcomes, omitted when empty.
+Each entry carries `id`, `retired` (the date from the manifest), `folder`
+(`removed`, `would_remove`, `left_unstamped`, `absent`, or `failed`),
+`community_plugins` (`removed`, `would_remove`, `skipped_dirty`, `absent`,
+or `failed`), `listed_in_sync`, and optionally `replaced_by` and `backup`.
 Each plugin entry also carries `vault_ignore` when its vault folder is not
 ignored or holds tracked files (see [Vault-ignore warnings](#vault-ignore-warnings));
 it is omitted otherwise. A sync that overwrites a dirty deploy through an

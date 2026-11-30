@@ -11,6 +11,7 @@ use super::{
         VaultState, COMMUNITY_PLUGINS_FILE, MANAGED_FILES, REPO_PLUGINS_SUBDIR,
         VAULT_PLUGINS_SUBDIR,
     },
+    retire::{load_retired_plugins, retired_list_entry},
 };
 
 pub(super) fn scan_plugins(
@@ -83,6 +84,24 @@ pub(super) fn scan_plugins(
             id,
             configured: is_configured,
         });
+    }
+
+    let listed: BTreeSet<String> =
+        plugins.iter().map(|plugin| plugin.id.clone()).collect();
+    for spec in load_retired_plugins(repo, &mut issues) {
+        if listed.contains(&spec.id) {
+            issues.push(format!(
+                "{} lists {}, but the repo still has that plugin",
+                super::model::RETIRED_PLUGINS_FILE,
+                spec.id
+            ));
+            continue;
+        }
+        if let Some(entry) =
+            retired_list_entry(bob_dir, &spec, &enabled, configured)
+        {
+            plugins.push(entry);
+        }
     }
 
     plugins.sort_by(|left, right| left.id.cmp(&right.id));

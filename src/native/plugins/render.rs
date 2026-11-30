@@ -8,6 +8,7 @@ use super::{
     },
     model::{
         DiffKind, FileAction, FileDiff, FileSync, PluginsReport, PluginsResult,
+        RetiredConfigAction, RetiredFolderAction, RetiredPluginSync,
         SyncReport, SyncResult, SyncState, VaultState,
     },
 };
@@ -20,6 +21,7 @@ impl SyncState {
             Self::Synced => "synced",
             Self::Drift => "drift",
             Self::Missing => "missing",
+            Self::Retired => "retired",
         };
         match self.glyph().filter(|_| color) {
             Some(glyph) => format!("{glyph} {word}"),
@@ -32,6 +34,7 @@ impl SyncState {
             Self::Synced => Some("\u{2713}"),
             Self::Drift => Some("\u{26a0}"),
             Self::Missing => Some("\u{2717}"),
+            Self::Retired => Some("\u{2716}"),
         }
     }
 
@@ -40,6 +43,7 @@ impl SyncState {
             Self::Synced => styler.green(text),
             Self::Drift => styler.yellow(text),
             Self::Missing => styler.red(text),
+            Self::Retired => styler.dim(text),
         }
     }
 }
@@ -80,6 +84,12 @@ pub(super) fn print_sync_report(
         .iter()
         .map(|plugin| display_width(&plugin.id))
         .chain(report.not_configured.iter().map(|id| display_width(id)))
+        .chain(
+            report
+                .retired
+                .iter()
+                .map(|plugin| display_width(&plugin.id)),
+        )
         .max()
         .unwrap_or(0);
 
@@ -143,6 +153,10 @@ pub(super) fn print_sync_report(
         );
     }
 
+    for plugin in &report.retired {
+        print_retired_row(plugin, id_width, dry_run, styler);
+    }
+
     println!();
     let copied_label = if dry_run { "to copy" } else { "copied" };
     let mut summary = format!(
@@ -155,6 +169,13 @@ pub(super) fn print_sync_report(
         summary.push_str(&format!(
             " {separator} {} not configured",
             report.not_configured.len()
+        ));
+    }
+    if !report.retired.is_empty() {
+        let retired_label = if dry_run { "to retire" } else { "retired" };
+        summary.push_str(&format!(
+            " {separator} {} {retired_label}",
+            report.retired.len()
         ));
     }
     if !report.issues.is_empty() {
@@ -306,6 +327,120 @@ fn print_disabled_warning(
     println!("{DETAIL_INDENT}{prefix} {}", styler.yellow(&info.warning));
 }
 
+fn print_retired_row(
+    plugin: &RetiredPluginSync,
+    id_width: usize,
+    dry_run: bool,
+    styler: &Styler,
+) {
+    let id = styler.cyan(&pad_right(&plugin.id, id_width));
+    let warning = plugin.folder.is_warning()
+        || plugin.community_plugins.is_warning()
+        || plugin.listed_in_sync;
+    let prefix = if warning {
+        styler.warning_prefix()
+    } else {
+        styler.success_prefix(dry_run)
+    };
+    println!("  {prefix} {id}  {}", retired_detail(plugin));
+    if let Some(backup) = &plugin.backup {
+        let label = if dry_run {
+            "would back up to"
+        } else if backup.written {
+            "backed up to"
+        } else {
+            "backup failed at"
+        };
+        let text = format!("\u{21b3} {label} {}", backup.path.display());
+        let rendered = if backup.written || dry_run {
+            styler.blue(&text)
+        } else {
+            styler.red(&text)
+        };
+        println!("{DETAIL_INDENT}{rendered}");
+    }
+    match plugin.community_plugins {
+        RetiredConfigAction::Removed
+            if plugin.folder != RetiredFolderAction::Absent =>
+        {
+            println!(
+                "{DETAIL_INDENT}{}",
+                styler.dim("removed from community-plugins.json")
+            );
+        }
+        RetiredConfigAction::WouldRemove
+            if plugin.folder != RetiredFolderAction::Absent =>
+        {
+            println!(
+                "{DETAIL_INDENT}{}",
+                styler.dim("would remove from community-plugins.json")
+            );
+        }
+        RetiredConfigAction::SkippedDirty => {
+            let prefix = styler.warning_prefix();
+            println!(
+                "{DETAIL_INDENT}{prefix} {}",
+                styler.yellow(
+                    "skipped community-plugins.json (dirty in vault; use -F/--force)"
+                )
+            );
+        }
+        RetiredConfigAction::Failed => {
+            let prefix = styler.warning_prefix();
+            println!(
+                "{DETAIL_INDENT}{prefix} {}",
+                styler.yellow("failed to edit community-plugins.json")
+            );
+        }
+        RetiredConfigAction::Removed
+        | RetiredConfigAction::WouldRemove
+        | RetiredConfigAction::Absent => {}
+    }
+    if plugin.listed_in_sync {
+        let prefix = styler.warning_prefix();
+        println!(
+            "{DETAIL_INDENT}{prefix} {}",
+            styler.yellow("still listed in plugins.sync")
+        );
+    }
+}
+
+fn retired_detail(plugin: &RetiredPluginSync) -> String {
+    let replaced = plugin
+        .replaced_by
+        .as_deref()
+        .map(|id| format!(" (replaced by {id})"))
+        .unwrap_or_default();
+    match plugin.folder {
+        RetiredFolderAction::Removed => format!("retired{replaced}"),
+        RetiredFolderAction::WouldRemove => {
+            format!("would retire{replaced}")
+        }
+        RetiredFolderAction::LeftUnstamped => {
+            format!("retired but unstamped; left in place{replaced}")
+        }
+        RetiredFolderAction::Failed => format!("failed to retire{replaced}"),
+        RetiredFolderAction::Absent => match plugin.community_plugins {
+            RetiredConfigAction::Removed => format!(
+                "retired; removed from community-plugins.json{replaced}"
+            ),
+            RetiredConfigAction::WouldRemove => format!(
+                "would retire; would remove from community-plugins.json{replaced}"
+            ),
+            RetiredConfigAction::SkippedDirty => format!(
+                "retired; skipped community-plugins.json (dirty in vault; use -F/--force){replaced}"
+            ),
+            RetiredConfigAction::Failed => format!(
+                "retired; failed to edit community-plugins.json{replaced}"
+            ),
+            RetiredConfigAction::Absent if plugin.listed_in_sync => {
+                format!("retired; still listed in plugins.sync{replaced}")
+            }
+            RetiredConfigAction::Absent => format!("retired{replaced}"),
+        },
+    }
+}
+
 fn print_proving_commit(proving: &Option<String>, styler: &Styler) {
     let Some(commit) = proving else {
         return;
@@ -391,14 +526,25 @@ pub(super) fn print_plugins_table(
                 styler.dim("not in plugins.sync; bob plugins sync skips it")
             );
         }
+        if plugin.sync == super::model::SyncState::Retired && plugin.configured
+        {
+            println!(
+                "{DETAIL_INDENT}{}",
+                styler.dim("retired; still listed in plugins.sync")
+            );
+        }
     }
 
     println!();
     let counts = report.counts();
-    println!(
+    let mut summary = format!(
         "{} synced {separator} {} drift {separator} {} not installed",
         counts.synced, counts.drift, counts.not_installed
     );
+    if counts.retired > 0 {
+        summary.push_str(&format!(" {separator} {} retired", counts.retired));
+    }
+    println!("{summary}");
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

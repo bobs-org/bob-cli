@@ -17,6 +17,7 @@ use super::{
         BackupOutcome, FileAction, FileDiff, FileSync, PluginSync, SyncOptions,
         SyncReport, REPO_PLUGINS_SUBDIR,
     },
+    retire::{load_retired_plugins, retire_plugins, retired_ids},
     scan::{read_manifest, read_sorted_directory},
 };
 
@@ -37,6 +38,7 @@ pub(super) fn sync_plugins(options: &SyncOptions) -> SyncReport {
         backup_run_dir: options.backup_run_dir.clone(),
         plugins: Vec::new(),
         not_configured: Vec::new(),
+        retired: Vec::new(),
         issues: Vec::new(),
     };
 
@@ -66,6 +68,9 @@ pub(super) fn sync_plugins(options: &SyncOptions) -> SyncReport {
     let deployed_at = deploy_timestamp();
     let mut backup_run_dir = options.backup_run_dir.clone();
     let mut backup_dir_allocated = false;
+
+    let retired_specs = load_retired_plugins(&options.repo, &mut report.issues);
+    let retired_id_set = retired_ids(&retired_specs);
 
     let mut matched = false;
     let mut seen: std::collections::BTreeSet<String> =
@@ -131,8 +136,18 @@ pub(super) fn sync_plugins(options: &SyncOptions) -> SyncReport {
         report.plugins.push(plugin);
     }
 
+    report.retired = retire_plugins(
+        options,
+        &retired_specs,
+        &seen,
+        &mut backup_run_dir,
+        &mut backup_dir_allocated,
+        &mut report.issues,
+    );
+
     if let Some(only) = &single
         && !matched
+        && !retired_id_set.contains(only)
     {
         report
             .issues
@@ -141,7 +156,7 @@ pub(super) fn sync_plugins(options: &SyncOptions) -> SyncReport {
     if single.is_none() {
         let config = options.config_path.display();
         for id in &options.configured {
-            if !seen.contains(id) {
+            if !seen.contains(id) && !retired_id_set.contains(id) {
                 report.issues.push(format!(
                     "plugins.sync in {config} lists {id}, but {} has no plugin with that id",
                     options.repo.join(REPO_PLUGINS_SUBDIR).display()

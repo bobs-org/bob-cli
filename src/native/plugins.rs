@@ -2,8 +2,8 @@
 //!
 //! Small facade over focused child modules. Production dependencies flow
 //! `cli -> {git, guard, scan, sync, render, model}`, `sync -> {deploy, model,
-//! diff, git, scan}`, `scan/diff/git -> model`, `deploy -> model`, and
-//! `render -> model`.
+//! diff, git, scan, retire}`, `scan/diff/git -> model`, `deploy -> model`,
+//! `retire -> {deploy, git, model}`, and `render -> model`.
 
 mod cli;
 mod deploy;
@@ -12,6 +12,7 @@ mod git;
 mod guard;
 mod model;
 mod render;
+mod retire;
 mod scan;
 mod sync;
 #[cfg(test)]
