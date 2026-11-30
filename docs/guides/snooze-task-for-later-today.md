@@ -10,7 +10,7 @@ tags:
 
 Snoozing commits an open task to today while keeping it out of the active
 Pomodoro plan until a clock time. Bob then returns its Task Link and notes to
-an open Pomodoro. For another day, schedule the task with `s:<N>` instead.
+an open Pomodoro. For another day, schedule the task with `%s<N>` instead.
 
 ## Before you start
 
@@ -36,14 +36,14 @@ bob snooze add jobs:email-dan-eod 15:30
 ```
 
 Use `bob snooze` to see today's queue. To create a task and snooze it in one
-capture, add `z:<when>` to the routed task text:
+capture, add `%z<when>` to the routed task text:
 
 ```bash
-bob capture 'Draft the follow-up @jobs z:1530'
+bob capture 'Draft the follow-up @jobs %z1530'
 ```
 
-For an existing task, capture `@route:block-id z:<when>`, such as
-`@jobs:email-dan-eod z:1530`. Adding an existing task again retimes its active
+For an existing task, capture `@route:block-id %z<when>`, such as
+`@jobs:email-dan-eod %z1530`. Adding an existing task again retimes its active
 row.
 
 Times include `15:30`, `3p`, and relative offsets such as `+45m`. Relative

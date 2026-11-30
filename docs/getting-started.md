@@ -273,7 +273,7 @@ Optional config lives at `~/.config/bob/config.yml`, selected by
 intervals. [BLOCKS lines](task-dependencies.md#1410-kill-switch) documents
 `dependencies.blocks_lines`, and [Task
 relations](task-relations.md#12-kill-switch-outputs-and-warnings)
-documents `relations.linked_from_lines`. `$1`–`$4` capture and `bob task reroll` also
+documents `relations.linked_from_lines`. `%p1`–`%p4` capture and `bob task reroll` also
 require the [priority configuration](projects.md#priority-property-and-scheduled-rolls).
 
 ## Save and read references

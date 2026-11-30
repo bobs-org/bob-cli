@@ -174,14 +174,20 @@
   location: /reference/capture-syntax/#drawer-bullets
 - query: "%n"
   location: /reference/capture-syntax/#trailing-hash
-- query: "s:<N>"
-  location: /reference/capture-syntax/#s-schedule
-- query: "z:<when>"
-  location: /reference/capture-syntax/#z-snooze
-- query: "$"
-  location: /reference/capture-syntax/#dollar-priority
-- query: "$<N>"
-  location: /reference/capture-syntax/#dollar-priority
+- query: "%f"
+  location: /reference/capture-syntax/#percent-fresh
+- query: "%f0"
+  location: /reference/capture-syntax/#percent-fresh
+- query: "%s"
+  location: /reference/capture-syntax/#percent-schedule
+- query: "%s<N>"
+  location: /reference/capture-syntax/#percent-schedule
+- query: "%z<when>"
+  location: /reference/capture-syntax/#percent-snooze
+- query: "%p"
+  location: /reference/capture-syntax/#percent-priority
+- query: "%p<N>"
+  location: /reference/capture-syntax/#percent-priority
 - query: "%c"
   location: /reference/capture-syntax/#percent-clipboard
 - query: "%c<N>"

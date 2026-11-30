@@ -93,7 +93,7 @@ note (see [Lists](#lists-several-tasks-or-notes-at-once) and
 `@route#section` remains an empty section list. Each item is planned before
 anything is written, and any failure rolls the whole batch back.
 
-**`@` says where. `#` names a place or a task type. `%` says how to capture. `z:` snoozes a task until later today.**
+**`@` says where. `#` names a place or a task type. `%` says how: item directives shape the whole item, task directives (`%f`, `%s`, `%z`, `%p`) configure the task their own physical line writes.**
 
 | Marker | Meaning |
 | --- | --- |
@@ -126,15 +126,15 @@ anything is written, and any failure rolls the whole batch back.
 | `- <task> :<task-id>` (list bullet) | Same as the project-note bullet: name the task, make it Next, and link it into the Pomodoro the task's type places |
 | `- <task> ^<task-id>` (list bullet) | Same as the project-note bullet: name the task only |
 | `@route^block-id` | Ordinary open task with a user-authored block ID |
-| `@route:block-id` | Next-status (`[*]`) task plus a Pomodoro task link; a future schedule (`s:<N>`, N ≥ 1) starts Blocked (`[?]`) and unlinked; the bare link lands in the Pomodoro the new task's type places |
-| `text @route z:<when>` or `text z:<when> @route` | Create a Next task and place its Task Link in today's `## Snoozed`; a missing block ID is minted through the normal capture ID helper |
+| `@route:block-id` | Next-status (`[*]`) task plus a Pomodoro task link; a future schedule (`%s<N>`, N ≥ 1) starts Blocked (`[?]`) and unlinked; the bare link lands in the Pomodoro the new task's type places |
+| `text @route %z<when>` or `text %z<when> @route` | Create a Next task and place its Task Link in today's `## Snoozed`; a missing block ID is minted through the normal capture ID helper |
 | `@route:block-id#pomodoro` | Same, linked under a matching named open Pomodoro or a new named future Pomodoro |
 | `@route:block-id=<X>` | Same, and atomically start the selected session; `<X>` mirrors the `se<X>` snippet (empty is 25 minutes); the bare start lands in the Pomodoro the new task's type places, creating a started `— T` entry when none fits |
 | `@route:block-id#pomodoro=<X>` / `@route:block-id=name` | Same under the named Pomodoro, starting that session (`@sase:deep-fix=bugs` links under `BUGS` and starts it, exactly like `@sase:deep-fix#bugs=`); under the shared suffix rule a link takes every spelling a lone start takes except drop lists (`=bugs3`, `=3bugs`, `=#deep-work`) |
 | `@route:block-id[#pomodoro][=<X>]` with no other text, optionally followed by note bullets | Link the existing `^block-id` task in `route.md` into today's ledger (no new task); a task Blocked only by its own prerequisites drops them first; `=<X>` starts the resolved session atomically; child bullets file as notes under that task |
 | `^route:block-id[#pomodoro][=<X>]` with no other text, optionally followed by note bullets | Identical execution; `^` is the active-task spelling and completes In Progress and Next tasks; child bullets file as notes under that task |
 | `@route:block-id` / `^route:block-id` followed by `- note` bullets | Link the existing task, then file each first-level bullet and its nested children as a note; drawer and requirement bullets keep the multi-note grammar |
-| `@route:block-id z:<when>` | Snooze that existing task until a same-day time, without adding a Pomodoro link or dropping its dependencies |
+| `@route:block-id %z<when>` | Snooze that existing task until a same-day time, without adding a Pomodoro link or dropping its dependencies |
 | Snoozed `@route:block-id` | Link the task now with ordinary placement and carry its snooze-row notes to the destination |
 | Snoozed `@route:block-id!` | Drop only the active snooze row; this is not the `@route+block-id!` Task Link toggle |
 | `:<query>` | Incomplete: pick any open task to link (`capture-parse` needs `task_link`); accepting inserts `@route:block-id`, and execution never captures it |
@@ -195,8 +195,8 @@ anything is written, and any failure rolls the whole batch back.
 | `T < @a+x [@b+y …]` | Create task T, then merge each listed task into it through the explicit merge engine (see [Merging tasks into a new task with `<`](#merging-tasks-into-a-new-task-with)) |
 | `T <` / `T < @r` / `T < @r+` / `T < +q` | Incomplete merge-in: pick tasks to merge in (`capture-parse` needs `merge_in_source`); `bob capture` refuses until the picker resolves |
 | `%n` | Plain-text note on a Pomodoro, or a notebook on a complete `@parent^id@` caret seal; `%n` does not open task-type completion |
-| `s:<N>` | `[scheduled::]` N days from today; checkbox-bearing captures start Blocked (`[?]`) |
-| `$` / `$<N>` | Write priority level N (bare `$` = 1) and roll a scheduled date in that level's window |
+| `%s` / `%s<N>` | `[scheduled::]` N days from today (`%s` is tomorrow); checkbox-bearing captures start Blocked (`[?]`) |
+| `%p` / `%p<N>` | Write priority level N (bare `%p` = 1) and roll a scheduled date in that level's window |
 | `%c` / `%c<N>` | Capture clipboard content as child bullets (`%c` is one live value; `%c3` is three) |
 | `%t` | Mark the draft's first item as a template; its rows follow the first blank line |
 | `%` | Incomplete directive: add `%c`, `%n`, `%t`, `%l` or write `\%` to keep a literal `%` |
@@ -237,7 +237,7 @@ apply to each member.
 Each member has the same meaning it would have if its marker stood alone.
 Suffixes stay local: `@a+x#notes @b+y note` puts the note in ^x's NOTES
 drawer and as a plain child of ^y; `@a+x! @b+y` toggles ^x and Ensures Next
-for ^y. Note-less child bullets, clipboard notes, `#type`, `s:<N>`/`$<N>`,
+for ^y. Note-less child bullets, clipboard notes, `#type`, `%s<N>`/`%p<N>`,
 `&`/`*`/`~`, drawers, Ensure Next, and `!` toggle keep their existing
 semantics for every member.
 
@@ -245,7 +245,7 @@ Bob validates the whole run before staging it, including duplicate task
 identities reached through normalized paths or symlink aliases. Members then
 plan in marker order against the same transaction snapshots; any refusal rolls
 back the entire capture. A clipboard value is read once per capture invocation, and
-each `$<N>` priority date is rolled once and reused for all members. Identical
+each `%p<N>` priority date is rolled once and reused for all members. Identical
 warnings from the members are shown once. Errors include the marker that
 failed. Human output prints a `targets  @a+x · @b+y` line, and JSON adds
 `fanout: {line, position, count, marker}` to the item result and each member
@@ -257,7 +257,7 @@ capture.
 | `@a+x @b+y` plus child bullets | Each first-level bullet as a note; drawer bullets merge into or create each task's drawer. |
 | `@a+x @b+y <note> %c` or `%c<N>` | The shared clipboard content under the child note. |
 | `@a+x @b+y %c` | Clipboard notes directly under each task. |
-| `@a+x @b+y <note> s:3` or `$1` | The same schedule or rolled priority on each capture. |
+| `@a+x @b+y <note> %s3` or `%p1` | The same schedule or rolled priority on each capture. |
 | `@a+x @b+y` | Ensure both tasks are Next and relocate their existing Pomodoro links. |
 | `@a+x! @b+y!` | Toggle each task's Pomodoro link. |
 | `@a+x @b+y #fix` (with or without a note) | Retype both tasks; marker-only input also Ensures Next. |
@@ -456,7 +456,7 @@ A separate `#<type>` token after `@route^id` types the new task. After
 Leading `@route text` is accepted only on an item's first physical line. Later
 lines in the same item take trailing markers only. `@@...` has no such
 restriction: a declaration token may appear on any parent or authored child
-line. Terminal `s:<N>`, `$<N>`, `%...`, and `@...` markers configure the whole
+line. Terminal `%s<N>`, `%p<N>`, `%...`, and `@...` markers configure the whole
 item no matter which of its lines they appear on.
 
 ## `bob capture`
@@ -610,26 +610,30 @@ and any failure rolls every target back.
 
 ### Scheduling and priority
 
-Append a lowercase `s:<N>` token to schedule the capture `N` days from today.
-It is recognized only in the terminal token region and may appear on either
-side of a trailing route marker. The token is removed from the body and adds
+Append a `%s` or `%s<N>` task directive at either edge of any physical line
+to schedule the capture `N` days from today (`%s` alone is tomorrow).
+Only other markers may stand between the token and the line edge, and masking
+preserves the leading-route rule, so `%s3 Buy milk @home` routes to `@home`.
+The token is removed from the body and adds
 `[scheduled::YYYY-MM-DD]` after the created stamp. Checkbox-bearing captures
-with a resolved scheduled property start Blocked (`[?]`), including `s:0`.
+with a resolved scheduled property start Blocked (`[?]`), including `%s0`.
 Ordinary bullet and sub-bullet captures still render without a checkbox.
 `N` is a non-negative integer. An offset that cannot be added to today
-inside the representable calendar — for example `s:9999999999` — fails
+inside the representable calendar — for example `%s9999999999` — fails
 before any write. Human output is
 `bob capture: scheduled offset is out of range` (exit 2). With
 `--format json`, stdout is
-`{"ok": false, "error": "scheduled offset is out of range"}`. A `$<N>`
+`{"ok": false, "error": "scheduled offset is out of range"}`. A `%p<N>`
 roll that lands outside that calendar uses the same error.
 
-Append a `$` or `$<N>` token to write a priority level, where `N` selects
-the Nth level in the bullet-property config file. A bare `$` means `$1`.
+Append a `%p` or `%p<N>` task directive at either edge of any physical line
+to write a priority level, where `N` selects
+the Nth level in the bullet-property config file. A bare `%p` means `%p1`.
 Bob looks for that file at
 `BOB_CONFIG_FILE`, then `$XDG_CONFIG_HOME/bob/config.yml`, then
 `~/.config/bob/config.yml` — the same file the Obsidian picker reads. A missing
-or unreadable file is an error; `$<N>` has no built-in default levels. The
+or unreadable file is an error; `%p<N>` has no built-in default levels. There
+is no `%p0`: P0 means no priority level. The
 currently deployed file uses four levels:
 
 | N | Label | Value    | Day window |
@@ -643,8 +647,8 @@ The token writes `[priority::<value>]` and rolls a random
 `[scheduled::YYYY-MM-DD]` date inside that level's day window. Each capture
 rolls independently, so a `--dry-run` preview differs from the real capture
 unless `BOB_PRIORITY_ROLL_SEED` is set. A task with no priority field is
-implicitly P0 (do it now, no roll), so there is no `$0`. An explicit `s:<N>`
-wins the scheduled date; `$<N>` still writes the priority. A rolled `$<N>`
+implicitly P0 (do it now, no roll), so there is no `%p0`. An explicit `%s<N>`
+wins the scheduled date; `%p<N>` still writes the priority. A rolled `%p<N>`
 date also writes a `🗓️ **SCHEDULE LOG**` child bullet with one dated `🎲 …`
 entry recording why, byte-for-byte matching what the Obsidian
 `Ctrl+Shift+P` picker writes for the same level with no reason prompt:
@@ -662,29 +666,28 @@ entry that run writes, across every target.
 The bold number is the exact relative day offset selected for that scheduled
 date. The parenthesized range is the configured priority window.
 
-A `$<N> s:<N>` capture writes no entry, since `s:<N>` wins the scheduled date
-and no roll happened. A `$<N>` past the configured level count is a usage
+A `%p<N> %s<N>` capture writes no entry, since `%s<N>` wins the scheduled date
+and no roll happened. A `%p<N>` past the configured level count is a usage
 error (exit 2). The message is
-`$<N> is not a configured priority level; use $ or $1 through $<count> (<labels>)`.
+`%p<N> is not a configured priority level; use %p or %p1 through %p<count> (<labels>)`.
 Any resolved scheduled property makes a checkbox-bearing capture start Blocked
 (`[?]`); `bob task reconcile` still reconciles tasks whose schedules are
 edited later.
 
-`$`/`$<N>` is recognized only in the terminal marker region, so a mid-line
-amount stays text: `Pay $3 to Bob`. In a shell, single-quote the token
-(`bob capture buy milk '$2'`); an unquoted or double-quoted `$2` is expanded
-by the shell.
+`%p`/`%p<N>` lives at either line edge, so a mid-line
+amount stays text: `Pay $3 to Bob`. A trailing `$<N>` inside the configured
+levels is retired and teaches `%p<N>`; `Pay Bob $50` and `$19.99` stay prose.
 
 To keep a trailing dollar amount as task text, escape it the same way as
 `\&` / `\*`: `Pay Bob \$3` writes body `Pay Bob $3` with no priority, and
-`Pay Bob \$3 $2 @cash` writes body `Pay Bob $3` at level 2 routed to
+`Pay Bob \$3 %p2 @cash` writes body `Pay Bob $3` at level 2 routed to
 `cash`. Elsewhere `\$` stays verbatim (`cost \$3 today` keeps the
-backslash).
+backslash). Shell quoting is no longer needed for priority: `%p2` has no `$` to expand.
 
-#### Snoozing until later today with `z:` {#capture-snooze}
+#### Snoozing until later today with `%z` {#capture-snooze}
 
-Append one lowercase terminal `z:<when>` at an item edge, before or after
-its route. It accepts the shared [snooze time grammar](snooze.md#time-grammar):
+Append one `%z<when>` task directive at either edge of the parent line,
+before or after its route. It accepts the shared [snooze time grammar](snooze.md#time-grammar):
 `1530`, `15:30`, `3:30p`, `3p`, `19`, `+45m`, `+2h`, `+1h30m`, and the
 next-occurrence-today reading of bare `330`. Relative offsets round up to a
 multiple of five minutes and are added to the current minute: at 12:03
@@ -692,24 +695,27 @@ multiple of five minutes and are added to the current minute: at 12:03
 12:08. Bob resolves and validates the value through the same
 zoned clock used by `bob snooze`; `BOB_NOW` fixes that clock in tests, and
 `BOB_DAY_FILE` selects the daily note. Only a future time today is accepted.
-Past, tomorrow, daylight-saving gaps, duplicate `z:` markers, and
-combinations with `s:<N>`, `$<N>`, a Pomodoro name, session start/close, or
-another `!` operation refuse the whole draft before writes. For later days,
-use `s:<N>`.
+Past, tomorrow, daylight-saving gaps, duplicate `%z` markers, and
+combinations with `%s<N>`, `%p<N>`, a Pomodoro name, session start/close, or
+another `!` operation refuse the whole draft before writes. A bare `%z` is
+incomplete and opens the time picker. For later days,
+use `%s<N>`.
 
-`@jobs:email-dan-eod z:1530` snoozes one existing eligible task. Ready tasks
+`@jobs:email-dan-eod %z1530` snoozes one existing eligible task. Ready tasks
 become Next; Next and In Progress task lines stay unchanged. A snooze does not
 pull a schedule forward or remove prerequisites, so locally or inherited
 Blocked tasks refuse. Event Tasks, completed or cancelled tasks, and
-non-task targets also refuse. Retime an active row with another `z:` time;
-the resolved task identity can have only one active row.
+non-task targets also refuse. Retime an active row with another `%z` time;
+the resolved task identity can have only one active row. Trailing `z:<when>`
+is retired and teaches `%z<when>`.
 
-`Fix sink @home z:19` creates a Next task and snoozes it without placing a
-Pomodoro link. `- Fix sink @home z:19` does the same for a routed task list
+`Fix sink @home %z19` creates a Next task and snoozes it without placing a
+Pomodoro link. `- Fix sink @home %z19` does the same for a routed task list
 item. The normal capture block-ID helper mints an ID when none was authored
 and preserves an authored ID. This form commits an ordinary routable task;
 notes, drawers, references, records, requirements, session operations, and
-navigation forms have no snoozable task target.
+navigation forms have no snoozable task target. A `%z` on a child line
+refuses: put it on the first line.
 
 While a task is snoozed, `@jobs:email-dan-eod` links it now using ordinary
 capture placement, carries the snooze row's child notes to the destination,
@@ -719,9 +725,10 @@ must stand alone and refuses when no active row exists. See
 [Snoozed tasks](snooze.md) for row editing, wake behavior, and the complete
 clock and refusal contract.
 
-`capture-parse` exposes the full `z:` token as a `spans[]` row with
+`capture-parse` exposes the full `%z` token as a `spans[]` row with
 `kind: "snooze"` and UTF-8 byte offsets. `capture-complete` exposes a
-`snooze` context whose replacement range covers only the value after `z:`.
+`snooze` context whose replacement range covers the full token; typed `%z<partial>`
+values map to full-token `%z<HHMM>` replacements with no trailing space.
 Candidate `replacement` is a literal four-digit `HHMM`; `label` keeps its
 earliest source, such as `15:30 · after Yogi interview` or `+1h · 16:00`. The menu
 orders future meeting ends first, then valid `+30m`, `+1h`, `+2h`, then future
@@ -729,7 +736,7 @@ times already used in today's `## Snoozed` section. It deduplicates by minute,
 keeps the first label, and filters typed prefixes without changing source
 order. A deduplicated event-labelled row still matches its relative prefixes
 (for example `+1` and `+1h` still find the `13:00` event row) through private
-filter aliases that never appear in JSON. A bare `z:` opens with
+filter aliases that never appear in JSON. A bare `%z` opens with
 `initial_selection: "none"`; typed queries omit that field.
 
 Capture results add an optional `snooze` object for these operations:
@@ -754,6 +761,28 @@ identify the task and daily note for every action. Dry-run reports the same
 planned snooze object as a real capture, without writing. Human output says
 `snoozed until 13:00` or `dropped snooze`; link-now uses the ordinary link
 summary. See [JSON outputs](reference/json-outputs.md#capture-snooze).
+
+#### Fresh tasks with `%f` {#fresh-tasks}
+
+Append `%f` or `%f0` at either edge of any physical line to capture a task
+that is already reviewed, so it skips today's GTD walk. `%f` creates fresh
+Next (`[*]` plus `[fresh:: today]`); `%f0` creates fresh Ready P0
+(`[ ]` plus `[fresh:: today]`, with no priority field). One run resolves one
+local date, shared by template rows. The gesture adds no Task Link, block ID,
+priority, refresh interval, keep streak, or Rotten Log. `%f` composes with
+`%c`, `#type`, free clock tags, `~` / `*`, and `<`, and with a new `@route:id`
+link (the link owns Next and Today, so a later unlink does not drop the row
+into NEW). A derived schedule or prerequisite still yields `[?]` Blocked, and
+the stamp stays for TICKLER recovery. `%f` refuses on existing-task items,
+child lines that write notes, records, notebooks, references, `%l`, `%n`,
+transfers, Pomodoro starts, list headers, new `^prj` lines, recurring or
+PRE/POST rows, and destinations outside freshness scope; `%f0` plus a link
+that makes the task Next also refuses. `%f` / `%f0` with `%s`, `%p`, or `%z`
+on the same line refuses: they answer the same "when does this return"
+question. `%f1`–`%f9` teach the fresh/priority split. A `%f0` birth stamp
+counts toward the daily `✓ N today` upkeep meter like any Ready stamp. JSON
+gains additive `fresh` and `fresh_lane`; human output adds `· fresh Next`,
+`· fresh Ready`, or `· Blocked · fresh`.
 
 ### Typing tasks with `#<type>`
 
@@ -855,7 +884,7 @@ Leading, trailing, and repeated separator runs are ignored, so
 a draft with at least one nonempty item is valid even if it starts or ends
 with blank rows. Each item uses the normal capture grammar independently:
 the first nonblank line is that item's parent, later contiguous authored
-bullet rows belong only to that item, and terminal `s:<N>`, `$<N>`,
+bullet rows belong only to that item, and terminal `%s<N>`, `%p<N>`,
 `%...`, and `@...` markers configure only that item.
 
 Bob plans the whole batch against in-memory note and daily-ledger snapshots
@@ -969,7 +998,7 @@ foo: bam! @sase:foo-bam
 
 Values are inserted once and are not scanned again. Every ordinary marker in
 the template applies independently to each row, including routes and sections,
-`s:<N>`, `$<N>`, `&` and `*` dependencies, completion (`!note:id`), task
+`%s<N>`, `%p<N>`, `&` and `*` dependencies, completion (`!note:id`), task
 links, `%n`, `%l`, and reference URLs. Duplicate block IDs across rows are
 refused by the normal planner. A row with an empty or incomplete picker value
 gets the existing capture error, scoped to that template row.
@@ -1127,11 +1156,11 @@ prose is a usage error naming the physical line number. A nonempty nested
 item before any first-level authored item is an `orphaned_nested_bullet`
 error, and an item that becomes empty only because its whole body was a
 capture marker is rejected the same way. Every recognized
-terminal `s:<N>`, `$<N>`, `%...`, and `@route`/`@route#`/`@route^block-id`/
+terminal `%s<N>`, `%p<N>`, `%...`, and `@route`/`@route#`/`@route^block-id`/
 `@route:block-id`/`@route+block-id`/`@route^block-id@`
 marker is an item-wide directive no matter
 which physical line in that item it appears on -- as shown above, `@work` and
-`$1` on the last child still route and prioritize that item -- and is
+`%p1` on the last child still route and prioritize that item -- and is
 stripped from the rendered line it was typed on. A second line in the same
 item that resolves the same marker slot is ambiguous and fails with a usage
 error before anything is written. An adjacent target run consumes one route
@@ -1284,7 +1313,7 @@ capturing
 @dev
 - Fix flaky gkeep test :fix-flaky-gkeep
   - repro on CI first
-- Write release notes ^release-notes s:2
+- Write release notes ^release-notes %s2
 - Ping Alice about the cutover
 ```
 
@@ -1306,8 +1335,8 @@ Pomodoro the new task's type places in today's daily note.
 Each bullet captures exactly as `<bullet text> @route` would on its own
 line: a trailing ` :<id>` is `@route:<id>` (Next plus the Pomodoro link),
 a trailing ` ^<id>` is `@route^<id>` (name only), and the ID token may sit
-anywhere in the line's trailing marker run (`:call-bank s:2` and
-`s:2 :call-bank` are the same task). A bullet under `@route#section`
+anywhere in the line's trailing marker run (`:call-bank %s2` and
+`%s2 :call-bank` are the same task). A bullet under `@route#section`
 captures as `<bullet text> @route#section`; a ` :id` / ` ^id` there stays
 literal text and opens no prompt. Every per-task behavior that already
 exists — insertion point, duplicate-ID check, future-schedule and
@@ -1320,7 +1349,7 @@ byte-for-byte what the equivalent blank-line batch writes.
 | `- Call the bank` | `- [ ] #task Call the bank [created::D]` at the ordinary `@dev` insertion point |
 | `- Call the bank ^call-bank` | Ordinary task with that block ID (`@dev^call-bank`); `[?]` when scheduled |
 | `- Call the bank :call-bank` | Next `[*]` task plus `[[dev#^call-bank]]` under the Pomodoro the task's type places in today's daily note |
-| `- Call the bank s:2 #fix :call-bank` | Trailing markers configure **this** task. A future `s:<N>` gives `[?]`, unlinked; a blocked destination project gives `[?]` + `#prj_is_blocked`, unlinked |
+| `- Call the bank %s2 #fix :call-bank` | Trailing markers configure **this** task. A future `%s<N>` gives `[?]`, unlinked; a blocked destination project gives `[?]` + `#prj_is_blocked`, unlinked |
 | `- Deploy &dev:build` | `&`, `*`, `~`, `~~`, and `%c` work per task. A later bullet may name a task an earlier bullet creates, because items plan in order against staged content |
 | `  - detail` (nested) | A child of that task, one indentation unit beneath it |
 | `- [ ] Call the bank` | A leading open checkbox is dropped; the bullet becomes an open task |
@@ -1442,20 +1471,31 @@ the backslash; mid-line `\%` stays verbatim. In an editor, typing `\` where
 a bare `%` would open the directive menu types `%` instead (the `\%` and
 `\#` double-tap escapes still type one literal).
 
-This grammar recognizes:
+This grammar recognizes item directives, which shape the whole item, and
+task directives, which configure the task their own physical line writes.
+Both sit at either edge of that line with only other markers between the
+token and the edge.
 
-| Token | Meaning |
-| --- | --- |
-| `%c` | Read the live clipboard into child bullets of this item |
-| `%c<N>` (N ≥ 2) | Live clipboard plus history, N values in all. `%c1` is `%c` |
-| `%n` | Capture the item as a plain-text note on a Pomodoro, or create a notebook on a complete `@parent^id@` caret seal |
-| `%t` | Mark this item as the draft's template; see [Bulk templates](#bulk-templates) |
-| `%l` | Queue a bare-URL reference with companion audio (`URL %l`) |
-| `%` | Incomplete (add `%c`, `%n`, `%t`, `%l`, or write `\%`) |
-| anything else (`%3`, `%C`, `%clip`, `%build_log`) | `unknown_directive` |
+| Token | Scope | Meaning |
+| --- | --- | --- |
+| `%c` | item | Read the live clipboard into child bullets of this item |
+| `%c<N>` (N ≥ 2) | item | Live clipboard plus history, N values in all. `%c1` is `%c` |
+| `%n` | item | Capture the item as a plain-text note on a Pomodoro, or create a notebook on a complete `@parent^id@` caret seal |
+| `%t` | item | Mark this item as the draft's template; see [Bulk templates](#bulk-templates) |
+| `%l` | item | Queue a bare-URL reference with companion audio (`URL %l`) |
+| `%f` | task | Fresh Next: `[*]` plus `[fresh:: today]`, no Today link, no block ID |
+| `%f0` | task | Fresh Ready P0: `[ ]` plus `[fresh:: today]`, no priority field |
+| `%s` / `%s<N>` | task | Schedule N days out (`%s` is `%s1`); `%s0` stays valid |
+| `%z<when>` | task | Snooze until later today; bare `%z` is incomplete |
+| `%p` / `%p<N>` | task | Priority level N with a rolled date (`%p` is `%p1`); no `%p0` |
+| `%` | — | Incomplete (add an item or task directive, or write `\%`) |
+| anything else (`%3`, `%C`, `%clip`, `%build_log`, `%S3`) | — | `unknown_directive` |
+| `s:<N>`, `z:<when>`, `$<N>`, `p:<N>` | retired | Teaching refusals with rewrites to `%s<N>`, `%z<when>`, `%p<N>` |
 
 `%c0`, a leading zero (`%c01`), and a count that overflows `usize` are
-invalid (`unknown_directive`). Each directive appears at most once per item
+invalid (`unknown_directive`). The malformed task forms `%f1`–`%f9`, `%s01`,
+`%p01`, `%s:3`, `%p:2`, `%z:1530`, `%sx`, `%px`, and `%p0` refuse with
+teaching copy; `\%` keeps literal text and a mid-line `%` stays prose. Each directive appears at most once per item
 (`duplicate_capture_marker`, label `directive (%c)`, `directive (%t)`, and so
 on). Letters are lowercase only. `%t` is valid only on the draft's first item;
 a `%t` anywhere else is `template_directive_misplaced`.
@@ -1518,7 +1558,7 @@ codes:
 | `clipboard_history_not_text` | A requested history entry was a file, image, or unusable text value. |
 | `clipboard_history_unavailable` | History is disabled, the configuration is invalid, or the selected provider could not be read. |
 
-The marker composes with `s:<N>`, `$<N>`, `#<type>`, ordinary routes, bullet
+The marker composes with `%s<N>`, `%p<N>`, `#<type>`, ordinary routes, bullet
 routes, ID-only task routes, and Pomodoro routes in either terminal order. A
 counted capture requires every requested entry to read, normalize, classify,
 and plan successfully; insufficient or invalid history aborts the capture
@@ -1698,7 +1738,7 @@ adds audio to existing captures: a marked duplicate, pending job, or
 library hit queues nothing and shows `no new listen job was queued · to
 attach audio run: bob ref create <URL> -P <parent> -L`.
 
-Anything more — an extra word, `#tag`, `s:`, `$<N>`, `%c`, an operator, a child
+Anything more — an extra word, `#tag`, `%s`, `%p<N>`, `%c`, an operator, a child
 line, task/destination flags beyond `-r`
 (`-s -t -S -c`, `--task-ref`), or a second `@route` — keeps the item a task.
 `-R` also keeps it a task. Hosts without a dot (`http://go/x`, `localhost`),
@@ -1800,13 +1840,18 @@ refusal unless `NOW` is configured. Write `\#now` to keep it as an ordinary
 tag. Existing vault lines that still carry `#now` keep working — the text
 is ignored.
 
-### `p:<N>` is retired
+### `s:`, `z:`, `$`, and `p:` are retired
 
-The `p:<N>` priority marker is retired. Write `$<N>` instead (a bare `$`
-means `$1`). A typed `p:2` fails with
-`` `p:2` is retired; write `$2` for priority level 2 (a bare `$` means `$1`) ``
-and capture-parse reports `retired_priority_marker` on that token. A
-malformed `p:x` was never a marker and stays ordinary text.
+The trailing `s:<N>`, `z:<when>`, `$<N>`, and `p:<N>` markers are retired.
+Write `%s<N>`, `%z<when>`, and `%p<N>` instead (bare `%s` means `%s1` and
+bare `%p` means `%p1`). A typed `s:3` fails with
+`` `s:3` is retired — write `%s3` (3 days out; `%s` alone is tomorrow) ``
+and capture-parse reports `retired_schedule_marker` on that token; `z:1530`
+teaches `%z1530` (`retired_snooze_marker`); `$2` and `p:2` teach `%p2`
+(`retired_priority_marker`), so nobody learns a two-hop migration. A `$`
+above the configured range (`Pay Bob $50`), `$0`, and decimals such as
+`$19.99` stay prose. A leading `s:3` or a mid-line `z:` stays prose exactly
+as before, and bare `s:` never becomes valid.
 
 ### Pomodoro-linked tasks
 
@@ -1825,7 +1870,7 @@ the same rule as `@route^id`. Scheduled offsets work in either
 terminal order; a scheduled Pomodoro-linked task starts `[?]`, and the block ID
 remains the final task token after any `[scheduled::YYYY-MM-DD]` property.
 A newly captured task that is Blocked after the gesture is never linked (`docs/task-dependencies.md`
-§13.5): a future `s:<N>` (N ≥ 1), open `&` prerequisites, or a blocked
+§13.5): a future `%s<N>` (N ≥ 1), open `&` prerequisites, or a blocked
 destination project lands the new task `[?]` (plus `#prj_is_blocked` in a
 blocked project) with no Task Link. The open prerequisites rise along the
 task's edges instead, and JSON reports `link_guard` (`reasons` with the §13.9
@@ -1944,7 +1989,7 @@ forward stay valid, and a session that starts today and ends after midnight
 
 The suffix is item-local and applies only to new `:` task captures — not
 `+` ensures, project-note `@` forms, global `@@` declarations, or ordinary
-text. It cannot combine with `s:<N>` or `$<N>`: a scheduled Blocked task
+text. It cannot combine with `%s<N>` or `%p<N>`: a scheduled Blocked task
 cannot start its session, so those combinations fail before anything is
 written. Only an untimed, open placeholder is ever started. Any open timed
 Pomodoro — including one past its nominal end — is restarted by a whole-item
@@ -1972,7 +2017,7 @@ task; its exact-name (`-e`) and entry-ref (`-P`) targets are
 `^deep-fix` task in `sase.md` and starts its session, and
 `bob capture '@sase:deep-fix=bugs'` links it under `BUGS` and starts that session. The link marker occupies the whole first line and has no body text. A non-close link may be followed by authored child bullets, which use the same multi-note grammar as `@route+block-id`: each first-level bullet and its nested children becomes a note, `- **Title**` and `- #drawer` target drawers, and `- [ ] text` adds a requirement. The link stages first, including any retype, safe prerequisite drop, pull-forward, Pomodoro link, and optional session start; notes are then planned against the staged task text. Both writes commit atomically.
 
-For example, `@cash:goog-exit` followed by `- Call Morgan` and `- **Future Work**` with a nested note links the existing task, then files those notes under it. If the project guard leaves the task unlinked, capture still files and reports the notes after its `not linked` output. Link-close forms such as `@route:id=x` and `^route:id=x` continue to refuse child bullets. Snooze links with children, `%c`, `s:<N>`, `$<N>`, forced destination flags, and relationship modifiers keep their existing refusals. A token with the complete
+For example, `@cash:goog-exit` followed by `- Call Morgan` and `- **Future Work**` with a nested note links the existing task, then files those notes under it. If the project guard leaves the task unlinked, capture still files and reports the notes after its `not linked` output. Link-close forms such as `@route:id=x` and `^route:id=x` continue to refuse child bullets. Snooze links with children, `%c`, `%s<N>`, `%p<N>`, forced destination flags, and relationship modifiers keep their existing refusals. A token with the complete
 `^route:block-id…` shape claims its item; anything else on the item fails with
 an `invalid_pomodoro_link` error instead of becoming task text. Partial shapes
 (`^`, `^fragment`, `^route:`, `^route:block-id#`) are incomplete editing
@@ -2379,7 +2424,7 @@ it is one item on one physical line, and that line is one whitespace-delimited
 token `@<route>^<block-id>`. `<route>` uses today's route charset and is
 matched lower-cased, as minting resolves it. `<block-id>` is non-empty and
 passes `[A-Za-z0-9-]+`. The token has no body text at either edge, no `@`
-seal, `#section`, `#type`, `s:`, `$`, `%` directive, `=` suffix, `+`/`:`
+seal, `#section`, `#type`, `%s`, `%p`, `%` directive, `=` suffix, `+`/`:`
 separator, children, second item, or `@@` declaration. This is the same
 whole-draft rule `/` and `//` use.
 
@@ -2525,7 +2570,7 @@ Modifiers sit at the leading or trailing marker positions of the parent
 line, interleaving with destination, schedule, priority, and clipboard
 markers in either order, or close an authored child line (a child holding
 only modifiers contributes no empty bullet). Both runs skip the same
-trailing-transparent marker shapes (`@…`, `#…`, `s:`, `$`/`$<N>`, schedule,
+trailing-transparent marker shapes (`@…`, `#…`, `%s`, `%p`/`%p<N>`, schedule,
 priority, and clip tokens), so `@cash &foo:bar Buy milk` is a dependency
 on a `cash.md` task, not literal text. An explicit `@route+task-id`
 selects the existing parent even with child-bullet text; a bare solo
@@ -2727,8 +2772,8 @@ Quote `*` on the shell, because zsh globs it:
 1. **Placement.** It starts a whitespace-delimited token in the parent
    line's leading run or in any line's trailing run, exactly where `&`
    is allowed. A mid-line `*foo:bar` stays body text. Both runs skip
-   the `is_trailing_transparent` marker shapes (`@…`, `%…`, `s:`,
-   `$`/`$<N>`, schedule, priority, and clip tokens).
+   the `is_trailing_transparent` marker shapes (`@…`, `%…`, `%s`,
+   `%p`/`%p<N>`, schedule, priority, and clip tokens).
 2. **Next byte.** The byte after `*` is neither whitespace nor `*`.
    This keeps `**bold**`, `* bullet`, and `5 * 3` literal.
 3. **Rest of the token.** The rest of the token contains no `*`, which
@@ -3209,16 +3254,16 @@ task relationships need a dependent: add task text or '@note+task-id' for the ta
 The interactive `+` picker is the route for selecting an existing owner.
 
 A relationship-only item with an existing owner edits only the Depends-On and
-BLOCKS lines. It cannot carry `$<N>`, `s:<N>`, `%…`, or authored child
+BLOCKS lines. It cannot carry `%p<N>`, `%s<N>`, `%…`, or authored child
 bullets because those need task text. Parse emits the ranged error diagnostic
 `relationship_needs_text`, and execution returns the same message. The
 offending token is named in the message; for example:
 
 ```text
-`$2` needs task text: `@body+excercise` with no text only adds task relationships; add text to write a sub-bullet (`Note @body+excercise &foo:bar $2`)
+`%p2` needs task text: `@body+excercise` with no text only adds task relationships; add text to write a sub-bullet (`Note @body+excercise &foo:bar %p2`)
 ```
 
-The same template applies to `s:3`, a clipboard directive such as `%c`, and
+The same template applies to `%s3`, a clipboard directive such as `%c`, and
 `child bullets`. To write a child bullet, add parent task text to the owner
 line, as in `Waiting @body+excercise &foo:bar` followed by `- detail`.
 
@@ -3351,7 +3396,7 @@ and `job.md#^cleanup` is Do cleanup tasks.
 | RX5 | `@body:excercise &foo:bar` | Existing bare `@route:id` alias behavior remains unchanged |
 | RX7 | `@foo+old *job:cleanup`, `Note @foo+old *job:cleanup`; owner `[x]` or `[-]` | Refuse with the closed-owner `*` message; vault bytes are unchanged |
 | RX8 | `+ &foo:bar`, `+ex &foo:bar`, `&foo:bar +`, `*job:cleanup +ex` | Parse needs `task_parent`, no diagnostics; submit refuses with the exact `+` message above; never create a `+…` task |
-| RX9 | `@body+excercise &foo:bar $2`, `s:3`, or `%` | `relationship_needs_text` in parse and the identical execution error |
+| RX9 | `@body+excercise &foo:bar %p2`, `%s3`, or `%` | `relationship_needs_text` in parse and the identical execution error |
 | RX10 | `@body+excercise &foo:bar` plus child `- note` | Same refusal, naming `child bullets` |
 | RX11 | `@body+excercise &foo:bar *foo:bar` | Refuse the cycle with `foo.md^bar -> body.md^excercise -> foo.md^bar` |
 | RX12 | `Waiting @body+excercise &foo:bar` plus child `- detail` | Print the sub-bullet and child, then `⛓`; `under` shows `[ ] → [?]` |
@@ -3458,7 +3503,7 @@ error.
 
 **Refusals.** A relation after `x` is an `operator_relation_error`.
 Suffixed owners (`#name`, `=…`, `!`) keep the existing "must be bare"
-refusal. A relation-only item cannot carry `$<N>`, `s:<N>`, `%…`, or
+refusal. A relation-only item cannot carry `%p<N>`, `%s<N>`, `%…`, or
 authored child bullets (`relationship_needs_text`).
 
 **Shell quoting.** Quote `~` where the shell expands it
@@ -3600,7 +3645,7 @@ Single-quote the draft on shells that history-expand `!`:
 [Confirming email-task closes](#confirming-email-task-closes).
 
 A complete token must be the entire capture item: no body text, children,
-`%`, `s:`, `$<N>`, `#name`, `=…`, `@@`, or forced destination flags.
+`%`, `%s`, `%p<N>`, `#name`, `=…`, `@@`, or forced destination flags.
 Anything extra is a teaching error, never a junk inbox task. Bulk means
 one `!` item per blank-line-separated block; every item is planned
 against the same staged snapshot, and any failure rolls the whole batch
@@ -4183,7 +4228,7 @@ line; the `x` closes before `=` plans, so no override warning appears);
 `^bob:ready` starts then links a
 task into the now-running session. A `@@` declaration never applies to start
 items, and forced `--route`/`--section`/`--task`/`--task-ref`/
-`--drawer`/`--clip` fail on them; `%`, `s:<N>`, and `$<N>` after a
+`--drawer`/`--clip` fail on them; `%`, `%s<N>`, and `%p<N>` after a
 counted token are shape errors by construction.
 
 The started session reports its queued Task Links (direct-child Task Links
@@ -4901,7 +4946,7 @@ units and actual applied minutes when clamping changes the delta.
 A `@@route` declaration still routes ordinary items in the same draft but
 never turns `+5` into a task or changes its destination. Forced
 destination/task/section and clipboard options (`--route`, `--section`,
-`--task`, `--task-ref`, `--drawer`, `--clip`, `%`, `s:<N>`, `$<N>`)
+`--task`, `--task-ref`, `--drawer`, `--clip`, `%`, `%s<N>`, `%p<N>`)
 are rejected on adjustment items with a specific error. Later items observe
 earlier staged edits to the same daily file through `CaptureBatchPlanner`,
 so a `+5` after a session-start item can adjust the session created earlier
@@ -4958,7 +5003,7 @@ off-clock row stays `(**HHMM-HHMM** [off:: Nm])`, preserving its checkbox, name,
 non-duration metadata, child bullets, newline style, and surrounding bytes.
 A `@@route` declaration never applies to shift items, and forced
 destination/task/section and clipboard options (`--route`, `--section`,
-`--task`, `--task-ref`, `--drawer`, `--clip`, `%`, `s:<N>`, `$<N>`)
+`--task`, `--task-ref`, `--drawer`, `--clip`, `%`, `%s<N>`, `%p<N>`)
 are rejected on shift items with a specific error. Later items observe
 earlier staged edits, dry-run computes without committing, and any failure
 rolls the whole batch back, so `--2` then `+` in one draft composes (or
@@ -5363,7 +5408,7 @@ the ordinary link-and-close path runs. Otherwise the status stays as-is (a
 Blocked task never rises on a history link) while the link still lands under
 the closing entry as history; the open prerequisites rise and the result
 reports `link_guard` with `drop_refused` when an own dependency reason kept
-the prerequisites. Whole-item `x#name` fails (`` `x` always closes the running Pomodoro; remove `#name`, or write `x =name` to close it and then start that Pomodoro; `=name` swaps it in without closing the running session ``). Link `#name=x` fails (`` `=x` always closes the running Pomodoro; remove `#name` (drop `=x` to link under a named Pomodoro instead) ``). So do `s:<N>`/`$<N>`, project-note `@` forms, and forced flags on a whole-item close. A `@@` declaration never applies to
+the prerequisites. Whole-item `x#name` fails (`` `x` always closes the running Pomodoro; remove `#name`, or write `x =name` to close it and then start that Pomodoro; `=name` swaps it in without closing the running session ``). Link `#name=x` fails (`` `=x` always closes the running Pomodoro; remove `#name` (drop `=x` to link under a named Pomodoro instead) ``). So do `%s<N>`/`%p<N>`, project-note `@` forms, and forced flags on a whole-item close. A `@@` declaration never applies to
 close items.
 
 Sub-bullet classification (after stripping 🍅 markers): fenced lines stay
@@ -5972,7 +6017,7 @@ lexically, or
 against the running session).
 
 Entry and detail text are literal and whitespace-normalized like every
-capture line: `@route`, `@@route`, `s:<N>`, `$<N>`, `%`, `#`, and `:query`
+capture line: `@route`, `@@route`, `%s<N>`, `%p<N>`, `%`, `#`, and `:query`
 are not markers here, plain wikilinks (`[[Design notes]]`,
 `[[note#Heading]]`) are allowed, and the bullets never feed `@@`
 declarations, item-wide markers, or `capture-rewrite` absorption. Two
@@ -6357,7 +6402,7 @@ sub-project note instead of a task. A `#<pomodoro>` name after the seal
 (`@<route>^<block-id>@#<pomodoro>`) picks the Pomodoro that ` :<id>` Task
 Links go under. Task bullets name their IDs with a ` :<id>` (link
 into the Pomodoro) or ` ^<id>` (name only) anywhere in the bullet's trailing
-marker run: `- Draft the memo s:2 :draft-memo` schedules and names the
+marker run: `- Draft the memo %s2 :draft-memo` schedules and names the
 task, and a lone ` :` / ` ^` ending a bullet or one of its nested lines is
 an unfinished ID for that bullet's owner. To also be offered the new
 note's open tasks, write `@<route>:<block-id>@` instead; see
@@ -6440,11 +6485,11 @@ the item's normalized parent text, never truncated. It is `[ ]` normally and
 linked. `bob task reconcile` reconciles derived Blocked state later, as it
 does for every other capture.
 
-`$<N>` writes `[priority::<value>]` inline on the `^prj` line, before
-`#hide ^prj`, and a rolled `$<N>` date still writes its
+`%p<N>` writes `[priority::<value>]` inline on the `^prj` line, before
+`#hide ^prj`, and a rolled `%p<N>` date still writes its
 `🗓️ **SCHEDULE LOG**` child under `^prj`. A resolved scheduled date itself
 lands as `[scheduled:: YYYY-MM-DD]` on the `^prj` line, with the other task
-metadata, and `^prj` keeps capture's documented `s:<N>` `[?]` rule.
+metadata, and `^prj` keeps capture's documented `%s<N>` `[?]` rule.
 `bob projects sync` never writes frontmatter `scheduled`.
 
 Authored child bullets are re-routed into the new note rather than nested
@@ -6468,9 +6513,9 @@ A task ID token is one whitespace-free token with a `:` or `^` sigil
 followed by at least one character, where the first character after the sigil
 is an ASCII letter or digit — so `:)`, `:-)`, and `:(` stay prose. It counts
 only as the last word of a first-level bullet's text, after that line's
-item-wide markers (`s:<N>`, `$<N>`, `%…`, trailing `@route…`) are set aside:
+item-wide markers (`%s<N>`, `%p<N>`, `%…`, trailing `@route…`) are set aside:
 `- Draft memo :draft-memo s:2` works, while `- Draft memo s:2 :draft-memo`
-leaves `s:2` as literal text. The token is stripped from the rendered body
+leaves `%s2` as literal text. The token is stripped from the rendered body
 and appended as the last token of the rendered task, after `[created::…]`.
 A `:` task renders as `[*]`, or `[?]` when the project resolved a scheduled
 date, and gets its `[[<stem>#^<id>]]` Task Link — unless that date is in the
@@ -6557,7 +6602,7 @@ Authored children are re-routed into `## Tasks` and `##` sections, so
 clipboard children under the captured parent have no unambiguous home; this
 is a deliberate deferral a future change can lift. Forced destination flags
 (`--route`, `--section`, `--task`, `--task-ref`, `--drawer`) keep
-`@tokens` literal, so they never reach this family. `s:<N>` and `$<N>` are
+`@tokens` literal, so they never reach this family. `%s<N>` and `%p<N>` are
 allowed and behave as described above. A `=<X>` / `=x` suffix is rejected on
 project notes with a message naming `@<route>^<block-id>@`; `!` stays
 reserved for the sub-bullet toggle and is not accepted on this family; a
@@ -6775,7 +6820,7 @@ it is picked. The table pins the card and planner copy:
 | Blocked only by its own future date | `Moves into cash_goog_exit.md · stays Blocked until Nov 9` | `Moves in · pulls Nov 9 forward · becomes Next · links under ADMIN` |
 | Linked today under an unnamed Pomodoro | `Moves into cash_goog_exit.md · today's link follows` | `Moves in · keeps today's link` (`adds_link: false`) |
 | Blocked for another reason | `Moves into cash_goog_exit.md · stays Blocked` | `Moves in · stays unlinked: waits on ^lawyer-call` (`adds_link: false`) |
-| `[?]` into a project with a future `s:N` | `Moves into cash_goog_exit.md · stays Blocked` | `Moves in · stays unlinked until the project starts Nov 6` (`adds_link: false`) |
+| `[?]` into a project with a future `%s<N>` | `Moves into cash_goog_exit.md · stays Blocked` | `Moves in · stays unlinked until the project starts Nov 6` (`adds_link: false`) |
 | ID-less row (either choice) | Append `· adds ^renew-the-passport` | Append `· adds ^renew-the-passport` |
 
 Without `#name`, `links under ADMIN` reads `links into today's plan`. The
@@ -6788,7 +6833,7 @@ Moves require a movable root in the parent: a column-zero `#task` outside
 frontmatter and fences, with open status `[ ]`, `[*]`, `[/]`, or `[?]`, and
 not `^prj`. A task without a block ID can be selected in the editor after
 Bob offers an ID suggestion. Closed, nested, missing, ambiguous, and `^prj`
-tasks cannot move. A future `s:<N>` project can accept only `[?]` tasks;
+tasks cannot move. A future `%s<N>` project can accept only `[?]` tasks;
 an already Blocked `- :<id>` remains unlinked until the project starts.
 Capture resolves moves against staged parent notes, so earlier items in the
 same batch can create a parent for later moves. Any refusal leaves the whole
@@ -6801,7 +6846,7 @@ the parent route and new-note name come from the item's seal:
 | Code | Trigger | Message |
 | --- | --- | --- |
 | `move_bullet_text` | Words after a move token | `` `- ^call-ms` moves a task from cash.md and takes no other text; to write a new task, put the ID last: `- tweak it ^call-ms` `` |
-| `move_bullet_marker` | `s:`, `$`, `%`, `#type`, or `@…` after it | `a moved task keeps its own schedule, priority, and type; remove s:2` |
+| `move_bullet_marker` | `%s`, `%p`, `%`, `#type`, or `@…` after it | `a moved task keeps its own schedule, priority, and type; remove %s2` |
 | `move_bullet_checkbox` | `- [x] ^id` | `a moved task keeps its own checkbox; remove [x]` |
 | `move_bullet_nested` | Nested bullets under a move bullet | `notes under a moved task are not supported yet; add them after capture with @cash_goog_exit+call-ms` |
 | `move_bullet_duplicate` | Same parent route and ID moved twice in one item | `` `^call-ms` is already moved on line 3 `` |
@@ -6893,7 +6938,7 @@ as their contract:
 | MV6 | `^a` is closed, nested, missing, or duplicated in `cash.md` | `move_task_*` refusal; vault remains byte-identical |
 | MV7 | Duplicate move, move plus authored `:a`, or imported descendant ID collision | `move_bullet_duplicate`, `move_bullet_id_collision` at parse/capture, or `move_task_id_collision` |
 | MV8 | `- ^a tweak`, `- ^a s:2`, `- [x] ^a`, `- ^a` plus nested bullet, `- ^r:a`, or `- ^prj` | Matching `move_bullet_*` diagnostic |
-| MV9 | `s:3` with Ready `- ^a`, Blocked `- ^b`, and Blocked `- :b` | `^a` refuses; `^b` moves; `:b` moves and remains unlinked with `project_schedule` |
+| MV9 | `%s3` with Ready `- ^a`, Blocked `- ^b`, and Blocked `- :b` | `^a` refuses; `^b` moves; `:b` moves and remains unlinked with `project_schedule` |
 | MV10 | Item 1 moves `^a`; item 2 moves `^a` from `cash` too | `move_task_already_moved`; whole batch rolls back |
 | MV11 | Item 2 creates `cash_x_y` under `cash_x` and moves `^a` from it | Works using staged parent reads |
 | MV12 | A repaired file changes during planning | `NoteChanged`; nothing is written |
@@ -7049,7 +7094,7 @@ files, byte for byte, as `@<route>^<block-id>@` with every offered bullet
 authored as ` :<id>`, using the IDs the pick minted:
 
 - The picked task becomes Next (`[*]`, or `[?]` under a resolved
-  `s:<N>` schedule, exactly as ` :` tasks do), is linked into the Pomodoro
+  `%s<N>` schedule, exactly as ` :` tasks do), is linked into the Pomodoro
   its type places (or the `#pomodoro` one), and is retyped by `#name`. A
   row with no ID is given one, chosen so it never collides with an authored
   ID, with `prj`, or with another minted ID.
@@ -7086,7 +7131,7 @@ offer nor an explicit ` :` task is refused:
 open task to offer or ` :` task to link; add a task bullet or remove
 `#admin` ``.
 
-A **blocked project** offers nothing. When `s:<N>` puts the project's
+A **blocked project** offers nothing. When `%s<N>` puts the project's
 schedule in the future, the existing `project_schedule` link guard applies:
 `successors` is `[]`, the `link_guard` reports `project_schedule`, and
 explicit ` :` tasks stay unlinked, even under `-p all`.
@@ -7172,7 +7217,7 @@ file change per affected album, rendered from every final postimage and guarded
 by the album preimage, so a concurrent album edit refuses the whole batch and
 installs nothing. Forced-destination flags
 (`--route` and friends) and escaped `\@eat/` keep the text literal. Task
-markers outside field values (`#TYPE`, `s:N`, `$N`, `%c`, `%n`, `%l`, `&`,
+markers outside field values (`#TYPE`, `%s<N>`, `%p<N>`, `%c`, `%n`, `%l`, `&`,
 `*`, `~`, `!`, `+`, `:`, session operators, task-ID bullets) refuse with
 `record_marker_unsupported`.
 
@@ -7421,7 +7466,7 @@ authored bullets; see [Linking and starting existing tasks](#linking-and-startin
 
 When the selected task already has a direct-child Schedule Log, Work Log, or
 Rotten Log, the complete new child — including any authored children, clipboard
-children, or a `$<N>`-generated Schedule Log nested under that child — is
+children, or a `%p<N>`-generated Schedule Log nested under that child — is
 inserted immediately before the earliest of those managed logs. A Schedule Log is the
 `🗓️ **SCHEDULE LOG**` child that records schedule changes; a Work Log is the
 `🛠️ **WORK LOG**` child that records work summaries; a Rotten Log is the
@@ -7434,7 +7479,7 @@ A task that owns a [requirement](task-requirements.md) keeps its notes in a
 drawer is created (first among the task's drawers) only when a note lands in
 it. A task with no requirements keeps the placement described above.
 
-The marker composes with terminal `s:<N>`, `$<N>`, and `%c` in
+The marker composes with terminal `%s<N>`, `%p<N>`, and `%c` in
 either order. Scheduled properties are still rendered for consistency even
 though Obsidian Tasks does not read them from an ordinary bullet. Existing child
 indentation is copied; otherwise capture uses the note's dominant tab-or-two-space
@@ -7527,7 +7572,7 @@ shortcut is refused because capture never creates an empty drawer. On a
 `^prj` target drawers are the note's `##` sections. With a glued
 drawer and no note text (`@route+id#drawer` + bullets) every bullet files
 inside that drawer. A same-line note (`@route+id <note>` + bullets) still
-nests, and plain uppercase stays literal there. Item-wide `s:<N>`, `$<N>`, `%c`,
+nests, and plain uppercase stays literal there. Item-wide `%s<N>`, `%p<N>`, `%c`,
 and `--clip` are refused on this form (see [Clipboard notes](#clipboard-notes)
 for the note-less `%c` shape), while a separate `#type` retypes the
 target and `&`, `*`, `~` keep it as owner.
@@ -7564,7 +7609,7 @@ anchor. On a `^prj` target the selector names a `##` section. A separate
 a single note. `bob capture --clip '@route+id'` matches `@route+id %c`
 byte for byte.
 
-Item-wide `s:<N>` and `$<N>` are refused on this form with the
+Item-wide `%s<N>` and `%p<N>` are refused on this form with the
 `multi_note_marker` teaching error. `--dry-run` previews exactly the lines
 that would be written; with `--dry-run --no-clip` it reports
 `clip: {"status": "not_read", "count": N}`, validates the parent and drawer,
@@ -7613,7 +7658,7 @@ partial right-hand side never becomes note text: it is an `incomplete` draft
 inserts its `@route+id`; `bob capture` refuses the unresolved selector.
 
 A transfer item carries nothing else. Child bullets, body text, schedule
-(`s:<N>`), priority (`$<N>`), type (`#`), clipboard (`%`), dependency (`&`),
+(`%s<N>`), priority (`%p<N>`), type (`#`), clipboard (`%`), dependency (`&`),
 blocking (`*`), relation (`~`), completion (`!`), and any trailing text all
 fail with `transfer_extra_text`. Other malformed shapes have their own codes:
 glued arrows (`transfer_arrow_spacing`), a source with `#drawer` or `!`
@@ -7674,7 +7719,7 @@ merge hand-off offer rows, omitted when empty) and `repaired_files[]`;
 ordinary items omit the empty fields. Merge-only offers get their own Pull-In
 copy (`Link “T” in place of “S”` / `Link “T” in place of N merged tasks`), and
 the CLI's dependent rows print titles from `consequences`.
-`capture-parse` and `capture-complete` report grammar revision 34. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `z:<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
+`capture-parse` and `capture-complete` report grammar revision 36. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
 refuses an operator-only first-line body after an existing-task link start,
 teaching a glued later-start `+` for a single `++[N]` operator. Grammar 18
 treats trailing `+` after a bare start name as later-start timing (`=fix2+`,
@@ -7754,7 +7799,7 @@ commit:
 | Plain text, `@route` text, `@@`-inherited route, `@route^id` text, `%c` clip, `%t` row as expanded | Valid (`task` / `task with block ID`) |
 | `text @route:id` (Pomodoro-linked new task) | Valid (`pomodoro_task` with no start and no close; the merge offer is then suppressed) |
 | First-level bullets under a lone `@route` task-list header | Valid per bullet (unlike `>`, which refuses there with `list_bullet_marker`) |
-| T with authored child bullets or drawers, `&`, `*`, `~`, `s:N`, `$N`, `#type` | Valid; T's authored notes land first, merged groups after |
+| T with authored child bullets or drawers, `&`, `*`, `~`, `%s<N>`, `%p<N>`, `#type` | Valid; T's authored notes land first, merged groups after |
 | `:id=` start or `=x` born closed | Refused `merge_in_needs_new_task`: “the new task must stay open to take in other tasks; start or close it in a later item” |
 | Project-note creation `@r^id@` / `@r:id@` and its bullets | Refused `merge_in_needs_new_task`: “a new project keeps tasks as tasks: list them as - ^id bullets to move them in” |
 | Existing-task lines (`@c+id` toggles, sub-bullets, target runs, dependency-only items) | Refused `merge_in_needs_new_task`, plus the `>` rewrite when the left is exactly one valid `>` destination token |
@@ -7924,8 +7969,8 @@ Pomodoro`, `Bob daily note has multiple open timed Pomodoros`, and invalid
 Pomodoro names with ``Pomodoro name must contain only A-Z, 0-9 or `& ' ( ) + , . / -` and must start with a letter or digit``. A task toggle (`@route+block-id!`) also
 rejects forced destination flags with `task toggle capture cannot be combined
 with <flags>`, `--clip` with `task toggle capture cannot be combined with
---clip`, `%c` with `task toggle capture cannot be combined with %c`, `s:<N>` with `task toggle capture cannot be combined with s:<N>`,
-`$<N>` with `task toggle capture cannot be combined with $<N>`, and authored
+--clip`, `%c` with `task toggle capture cannot be combined with %c`, `%s<N>` with `task toggle capture cannot be combined with %s<N>`,
+`%p<N>` with `task toggle capture cannot be combined with %p<N>`, and authored
 child bullets with `task toggle capture cannot have authored child bullets`.
 A marker-only `@route+id` with `%c` or `--clip` files [Clipboard notes](#clipboard-notes)
 instead of toggling.
@@ -8062,7 +8107,7 @@ possible.
 
 The marker composes with `%c` and `--clip` in either terminal order, since
 "capture what I just copied onto this Pomodoro" is a plausible use, but it is
-rejected alongside `s:<N>`, `$<N>`, any `@route` token, and `--route`, since
+rejected alongside `%s<N>`, `%p<N>`, any `@route` token, and `--route`, since
 a plain Pomodoro bullet has no field for a schedule, priority, or routed
 destination. The one route exception is a complete `@parent^id@` caret seal,
 which creates a notebook (see [Notebook notes](#notebook-notes)):
@@ -8070,8 +8115,8 @@ which creates a notebook (see [Notebook notes](#notebook-notes)):
 | Marker                                                         | With `%n` |
 | ---------------------------------------------------------------| -------- |
 | `%c`, `%c<N>`, `--clip`                                         | allowed  |
-| `s:<N>`                                                         | rejected |
-| `$<N>`                                                         | rejected |
+| `%s<N>`                                                         | rejected |
+| `%p<N>`                                                         | rejected |
 | `@parent^id@` (complete caret seal)                            | creates a notebook |
 | `@route`, `@route#Sec`, `@route:id`, `@route:id#name`, `@route^id`, `@route+id`, `@route+id#sec` | rejected |
 | `--route` / `--section` / `--task` / `--task-ref` / `--drawer` | rejected |
@@ -8310,17 +8355,17 @@ is that single entry when exactly one drawer received every note, else null.
 Human output mirrors the draft order with drawer titles and `new drawer`
 tags.
 
-A `$<N>` capture additionally includes `priority` (the written value, such as
+A `%p<N>` capture additionally includes `priority` (the written value, such as
 `"high"`) and `priority_label` (the configured label, such as `"P1"`); a
-capture without `$<N>` omits both fields.
+capture without `%p<N>` omits both fields.
 
-A `$<N>` capture that actually rolled the scheduled date additionally
+A `%p<N>` capture that actually rolled the scheduled date additionally
 includes a `schedule_log` object: `reason` (the `🎲 …` text) and `lines` (the
 exact rendered `🗓️ **SCHEDULE LOG**` marker and entry lines, in note order).
 The entry line opens with the run's write stamp (`*STAMP · DATE* — …`). The
 schema is unchanged; the reason text records the exact selected day count
 in bold and the configured range in parentheses. `schedule_log` is omitted
-when `$<N>` was not given, or when `s:<N>` won the scheduled date and no roll
+when `%p<N>` was not given, or when `%s<N>` won the scheduled date and no roll
 happened.
 
 Clipboard captures additionally include a `clip` object. A dry run under
@@ -9057,7 +9102,7 @@ each supplied or prompted component, emits only the canonical colon marker,
 and retains staged values when validation or capture fails. Existing `@`,
 `@#`, and `@route#` picker flows are unchanged.
 
-Supported terminal `%c`, `%c<N>`, `s:<N>`, and `$<N>` markers may
+Supported terminal `%c`, `%c<N>`, `%s<N>`, and `%p<N>` markers may
 appear on either side of these interactive `@...` tokens and survive the
 target, section, block-ID, or task picker. For example, `<task> @sase# %c`
 opens the section picker for `sase.md`; the panel consumes only `@sase#`, and
@@ -9151,9 +9196,9 @@ executes the draft; a successful parse does not guarantee a successful
 capture. Wikilink highlighting is syntax-only and additive; it does
 not change capture routing or diagnostics.
 
-Grammar 34 admits authored child bullets under a note-less existing-task link
+Grammar 36 adds the fresh `%f` / `%f0` task directives. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives. Grammar 34 admits authored child bullets under a note-less existing-task link
 (`@route:id` or `^route:id`) as task notes, drawers, and requirements; link
-closes continue to refuse children. Grammar 33 adds the terminal `z:<when>` task snooze marker. A recognized
+closes continue to refuse children. Grammar 33 adds the terminal `%z<when>` task snooze marker. A recognized
 marker adds one full-token `spans[]` entry with `kind: "snooze"`; its
 half-open `start` and `end` are UTF-8 byte offsets into the original draft.
 The parser keeps the raw time grammar shared with capture and reports the
@@ -9413,7 +9458,7 @@ and mid-body `x`/`=3`/`=bugs` stay ordinary prose. A bare token never emits the 
 `@r:id=x1!2` and `^r:id=x1` stay `pomodoro_link` (or `pomodoro_task` with body
 text) and carry the spec, `^r:id=x1,`, `^r:id=x1!`, and `^r:id=x1~` report
 `incomplete` needing `pomodoro_close_task`, while `#name=x…`,
-`s:<N>`/`$<N>`/`%` conflicts,
+`%s<N>`/`%p<N>`/`%` conflicts,
 project-note `=x`, and malformed lists report `invalid_pomodoro_close` on
 the conflicting component or the precise list range. A `@@` declaration
 never applies to close or `=`/`=<X>` items, and neither is ever rewritten.
@@ -9474,7 +9519,7 @@ Schema version stays 1; grammar 16 introduces these spans and saved-thread
 substitution on submit. Gmail links never become `ref` items.
 
 `input` is the raw text as received, before whitespace normalization. `body` is
-the normalized capture body after terminal `s:<N>`, `$<N>`, and applicable
+the normalized capture body after terminal `%s<N>`, `%p<N>`, and applicable
 `%c` directives and the recognized `@...` token are removed, matching what `bob capture` would
 write for any input it accepts. `mode` is `task`, `bullet`, `pomodoro_task`,
 `pomodoro_note`, `sub_bullet`, `task_toggle`, `project_note`,
@@ -9516,7 +9561,7 @@ because it reads the ledger to place its offers. A lone
 `incomplete` with `needs: ["block_id"]` and an `interactive_placeholder`
 span over the sigil, never a diagnostic. A `%n` directive reports `pomodoro_note` with
 `route`, `section`, and `block_id` all `null` and an empty `needs` list. Combining
-that marker with `@route`, `s:<N>`, or `$<N>` on the same item still reports
+that marker with `@route`, `%s<N>`, or `%p<N>` on the same item still reports
 mode `pomodoro_note` plus a `pomodoro_note_conflict` diagnostic; `bob capture`
 rejects the same input. A trailing `#n` or `#no` is an incomplete task-type marker at an eligible
 task edge. `route`, `section`, and `block_id` are the
@@ -9543,7 +9588,7 @@ complete childless `- #Git` there reports `["section_notes"]`, and `@route:id#` 
 is a Pomodoro name.
 
 `relationship_needs_text` is an error diagnostic, not a picker need. It is
-ranged on the `$<N>`, `s:<N>`, `%c`, or `child bullets` token
+ranged on the `%p<N>`, `%s<N>`, `%c`, or `child bullets` token
 when a bare existing-task owner has relationships but no task text; the
 diagnostic message is identical to the `bob capture` refusal. See
 [Relating existing tasks with `&` and `*`](#relating-existing-tasks).
@@ -9735,9 +9780,9 @@ Today's codes are `invalid_task_block_id_route`, `invalid_task_block_id`,
 `reserved_drawer` (a Bob-managed drawer name selected by a first-level
 shortcut, ranged on the bullet's name; a catalog-matching plain bullet can report the warning `caps_drawer_retired`; structural `^prj` headings and
 near-duplicates stay commit-time, because only the vault knows),
-`invalid_pomodoro_route`, `invalid_pomodoro_block_id`, `invalid_pomodoro_name`, `invalid_pomodoro_start` (a malformed `=<X>` suffix, one on a project-note `@` form, a whole-item start near miss such as `=3 more` or `=3x`, or a whole-item named-start near miss such as `=bugs=3`, `=deep work`, or `=3bugs more`, with the range on the extra text, child line, name, or token for overflow), `invalid_pomodoro_adjustment` (a zero magnitude, an overflow, or extra text/markers/child lines on an adjustment-first item), `invalid_pomodoro_shift` (a zero magnitude, an overflow, or extra text/markers/child lines on a shift-first item), `invalid_pomodoro_close` (a leading selection-shaped token with extra text/markers/child lines, a malformed task-number list, `#name=x…`, a project-note `=x`, or an `s:<N>`/`$<N>`/`%` conflict on a close item, with the range on the extra text, child line, offending list part, `#name`, or conflicting marker), `invalid_pomodoro_link` (a near miss or conflict on a solo `@route:block-id…` / `^route:block-id…` item, such as extra text, authored children, terminal markers on a complete shape, or an operator-only first-line body after a link start; the operator-only case ranges the operators and teaches the glued `+` spelling for one `++[N]` token), `invalid_project_note_marker` (a project-note shape error: a misordered `@`, a `#name` without its `@` seal, text after the seal, or an `=` suffix), `retired_project_note_marker` (a `+` project-note spelling, teaching both `@`-sealed forms), `misplaced_project_task_id` (a task ID on the parent line or a nested bullet), `invalid_project_task_id` (a malformed, reserved, empty-body, or checkbox-bearing ` :` / ` ^` task ID), `duplicate_project_task_id` (two equal IDs in one list or item, naming both lines), `empty_list` (a list header with no bullets), `list_header_marker` (item-wide markers on a list header line, which stands alone), `list_bullet_marker` (a route-changing marker on a list bullet), `list_bullet_checkbox` (a non-open checkbox on a list bullet), `template_list` (a list header in a `%t` template body), `unused_project_note_pomodoro` (a `^`-form `#name` with no ` :` task, ranged on the name; the `:` offer form is never flagged at parse time, and `bob capture` refuses its `#name` only when the note has nothing to offer or link), `unsupported_explicit_toggle`, `retired_priority_marker` (a typed `p:<N>` token, teaching `$<N>`),
+`invalid_pomodoro_route`, `invalid_pomodoro_block_id`, `invalid_pomodoro_name`, `invalid_pomodoro_start` (a malformed `=<X>` suffix, one on a project-note `@` form, a whole-item start near miss such as `=3 more` or `=3x`, or a whole-item named-start near miss such as `=bugs=3`, `=deep work`, or `=3bugs more`, with the range on the extra text, child line, name, or token for overflow), `invalid_pomodoro_adjustment` (a zero magnitude, an overflow, or extra text/markers/child lines on an adjustment-first item), `invalid_pomodoro_shift` (a zero magnitude, an overflow, or extra text/markers/child lines on a shift-first item), `invalid_pomodoro_close` (a leading selection-shaped token with extra text/markers/child lines, a malformed task-number list, `#name=x…`, a project-note `=x`, or an `%s<N>`/`%p<N>`/`%` conflict on a close item, with the range on the extra text, child line, offending list part, `#name`, or conflicting marker), `invalid_pomodoro_link` (a near miss or conflict on a solo `@route:block-id…` / `^route:block-id…` item, such as extra text, authored children, terminal markers on a complete shape, or an operator-only first-line body after a link start; the operator-only case ranges the operators and teaches the glued `+` spelling for one `++[N]` token), `invalid_project_note_marker` (a project-note shape error: a misordered `@`, a `#name` without its `@` seal, text after the seal, or an `=` suffix), `retired_project_note_marker` (a `+` project-note spelling, teaching both `@`-sealed forms), `misplaced_project_task_id` (a task ID on the parent line or a nested bullet), `invalid_project_task_id` (a malformed, reserved, empty-body, or checkbox-bearing ` :` / ` ^` task ID), `duplicate_project_task_id` (two equal IDs in one list or item, naming both lines), `empty_list` (a list header with no bullets), `list_header_marker` (item-wide markers on a list header line, which stands alone), `list_bullet_marker` (a route-changing marker on a list bullet), `list_bullet_checkbox` (a non-open checkbox on a list bullet), `template_list` (a list header in a `%t` template body), `unused_project_note_pomodoro` (a `^`-form `#name` with no ` :` task, ranged on the name; the `:` offer form is never flagged at parse time, and `bob capture` refuses its `#name` only when the note has nothing to offer or link), `unsupported_explicit_toggle`, `retired_priority_marker` (a typed `p:<N>` token, teaching `%p<N>`),
 `pomodoro_note_conflict` (a `%n` directive on the same item as `@route`,
-`s:<N>`, or `$<N>`),
+`%s<N>`, or `%p<N>`),
 `invalid_child_line` (a later physical line is not blank, a column-zero
 authored bullet, or a two-space nested authored bullet),
 `orphaned_nested_bullet` (a nonempty nested item has no preceding first-level
@@ -10357,11 +10402,11 @@ character boundary within `TEXT`. It is not the same flag as `bob capture -c` /
 since cursor `0` against an empty draft is an ordinary interactive state, not a
 mistake.
 
-The terminal `z:<when>` value opens context `snooze` when the cursor is on
-the value after `z:`. Its half-open UTF-8 `replacement` range covers only
-that value, and `query` is the typed prefix before the cursor. Each candidate
-has `{replacement, label}`: `replacement` is a literal four-digit `HHMM`
-inserted after the preserved `z:`, while `label` explains its source (for
+The terminal `%z<when>` token opens context `snooze` when the cursor is on
+the value after `%z`. Its half-open UTF-8 `replacement` range covers the full
+token, and `query` is the typed prefix before the cursor. Each candidate
+has `{replacement, label}`: `replacement` is a full-token `%z<HHMM>` literal
+with no trailing space, while `label` explains its source (for
 example `15:30 · after Yogi interview` or `+1h · 16:00`). Bob reads today's
 Events with the Events parser, uses the meeting end rather than its buffer,
 then offers valid `+30m`, `+1h`, and `+2h` times, then future active times in
@@ -10369,7 +10414,7 @@ today's `## Snoozed` section. Event ends rank chronologically; duplicate
 resolved minutes keep the earliest source label. Prefix filtering preserves
 that order. Closed/cancelled Event Tasks, all-day rows, malformed times, and
 non-future suggestions are omitted. Missing daily or Events data still leaves
-valid relative suggestions. The menu opens a bare `z:` with
+valid relative suggestions. The menu opens a bare `%z` with
 `initial_selection: "none"`; typed prefixes omit that field.
 
 For a blank-line-separated batch draft, completion always scopes to the item
@@ -11123,7 +11168,7 @@ trailing `^id` removed, trimmed to 160 characters; `[]` when the note is
 missing and for `project_note` intent). Intent is `project_note` when the `@`
 seal follows the ID part of either the `^` or the `:` form; `^` is otherwise always `new`; `:` is `link` exactly when
 the whole-item parse would classify the item as `pomodoro_link` once a valid
-ID fills the part (marker-only items), else `new` (items with text, `s:`/`$<N>`
+ID fills the part (marker-only items), else `new` (items with text, `%s`/`%p<N>`
 /`%` markers, child-line and batch positions behave the same way). The
 `project_task_block_id` always carries intent `new` with empty `candidates`.
 For a project-note task, `route` is the project-note stem (for example
@@ -11692,7 +11737,7 @@ JSON failure is `{"ok": false, "error": "..."}` and is write-free, as are
 stale, ambiguous, completed, already-named, missing-note, missing-section, and
 unreadable-note errors.
 
-A `$<N>` capture writes `[?]` when it rolls a scheduled date; unscheduled task
+A `%p<N>` capture writes `[?]` when it rolls a scheduled date; unscheduled task
 captures remain `[ ]`, and unscheduled Pomodoro-linked tasks remain `[*]`.
 Project notes and their `^prj` lifecycle tasks are covered in
 [projects.md](projects.md). The command index lives in the

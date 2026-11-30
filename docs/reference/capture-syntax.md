@@ -83,9 +83,10 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | `@route+block-id` with no other text | Ensure Next; move its Task Link | [Ensure Next](#plus-ensure-next) |
 | `@route+block-id!` | Toggle the task's Pomodoro Task Link | [`@route+block-id!`](#plus-toggle) |
 | `%n` | Pomodoro note, or notebook with `@parent^id@` | [`%n`](#trailing-hash) |
-| `s:<N>` | Schedule N days ahead; checkbox tasks start Blocked | [`s:<N>`](#s-schedule) |
-| `z:<when>` | Snooze | [`z:<when>`](#z-snooze) |
-| `$` / `$<N>` | Set priority and roll scheduled date | [`$`](#dollar-priority) |
+| `%f` / `%f0` | Fresh Next, or fresh Ready P0 that skips today's walk | [`%f`](#percent-fresh) |
+| `%s` / `%s<N>` | Schedule N days ahead; checkbox tasks start Blocked | [`%s`](#percent-schedule) |
+| `%z<when>` | Snooze until later today | [`%z`](#percent-snooze) |
+| `%p` / `%p<N>` | Set priority and roll scheduled date | [`%p`](#percent-priority) |
 | `%c` / `%c<N>` | Capture clipboard as child bullets | [`%c`](#percent-clipboard) |
 | `#<type>` | Type a task or retype its target | [`#<type>`](#hash-type) |
 
@@ -110,7 +111,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | `~` | `~/path`, `~5m`, mid-line `~x:y` | Not relation syntax |
 | `~~` | `~~note:id`; `~~old~~` | Reverse relation; strikethrough |
 | `!` | `!note:id`, `x!`, `x=E!` | Complete task/links or permit closed-edge repair |
-| `%` | Bare `%`, `%c` / `%c<N>`, `%n` | Directive picker, clipboard, or Pomodoro note |
+| `%` | Bare `%`, `%c` / `%c<N>`, `%n`, `%f`, `%s`, `%z`, `%p` | Directive picker: item and task directives |
 
 Contract: [Grammar at a glance](../capture.md#grammar-at-a-glance).
 
@@ -136,6 +137,10 @@ A sign or `=` followed by prose (`Plan +5`, `= foo`) stays task text. Capital `X
 | `@route^id+` / `@route:id+` (with or without `#pomodoro`) | Retired project-note forms; write `@route:id@` to choose which tasks to link or `@route^id@` to link none |
 | `@route^id#pomodoro@` / `@route:id#pomodoro@` | Error: the seal goes right after the ID (`@route:id@#pomodoro`) |
 | `@route::id` | Retired ordinary block-ID form; write `@route^id` |
+| `s:<N>` | Retired; write `%s<N>` |
+| `z:<when>`, bare `z:` | Retired; write `%z<when>` |
+| `$<N>`, bare `$` | Retired; write `%p<N>` |
+| `p:<N>` | Retired; write `%p<N>` |
 
 | `#now` / a free `#tag` at an item edge | Refused with `type_not_configured` unless the name is configured; a bare `@route` adds the heading hint |
 | `t:fix` | Ordinary prose; `t:` is retired as a type marker |
@@ -414,7 +419,7 @@ Contract: [Going to a task with '@route^id'](../capture.md#going-to-a-task-with-
 
 ### `@route:block-id` {#at-route-colon}
 
-Create a Next (`[*]`) task and a Pomodoro Task Link. A future `s:<N>`
+Create a Next (`[*]`) task and a Pomodoro Task Link. A future `%s<N>`
 (N ≥ 1) starts Blocked (`[?]`) and unlinked.
 
 ```bash
@@ -1448,15 +1453,25 @@ bob capture 'remembered the timeout %n'
 
 Contract: [Pomodoro notes](../capture.md#pomodoro-notes).
 
-## Scheduling, priority, and clipboard
+## Task directives, scheduling, and clipboard
 
-### `s:<N>` {#s-schedule}
+### `%f` / `%f0` {#percent-fresh}
 
-`[scheduled::]` N days from today, recognized in the terminal token region.
-Checkbox-bearing captures start Blocked (`[?]`), including `s:0`.
+`%f` is fresh Next; `%f0` is fresh Ready P0. Either edge; refuses with `%s`, `%p`, `%z`.
 
 ```bash
-bob capture 'File taxes @work s:1'
+bob capture 'Fix sink %f'
+bob capture 'Triage inbox %f0'
+```
+
+Contract: [Fresh tasks](../capture.md#fresh-tasks).
+
+### `%s` / `%s<N>` {#percent-schedule}
+
+`[scheduled::]` N days out at either edge (`%s` is tomorrow).
+
+```bash
+bob capture 'File taxes @work %s1'
 ```
 
 ```text { .no-copy title="Output" }
@@ -1470,36 +1485,27 @@ bob capture 'File taxes @work s:1'
 
 Contract: [Scheduling and priority](../capture.md#scheduling-and-priority).
 
-### `z:<when>` {#z-snooze}
+### `%z<when>` {#percent-snooze}
 
-`z:<when>` snoozes until a future time today. `@route:id!` deletes the
-Snoozed row and its notes, preserving the task's lane. Plain `@route:id` links it Today.
-See [time forms and restrictions](../capture.md#capture-snooze).
+`%z<when>` snoozes until later today; bare `%z` opens the picker.
 
 ```bash
-bob capture --dry-run '@work:outline z:1530'
-bob capture --dry-run 'Review the draft @work z:+45m'
+bob capture --dry-run '@work:outline %z1530'
+bob capture --dry-run 'Review the draft @work %z+45m'
 bob capture --dry-run '@work:outline!'
 ```
 
-### `$` / `$<N>` {#dollar-priority}
+### `%p` / `%p<N>` {#percent-priority}
 
-Write priority level N (bare `$` = 1) and roll a scheduled date in that
-level's window. A missing config file is an error; there is no built-in
-default. An explicit `s:<N>` wins the date; `$<N>` still writes priority.
-Mid-line amounts stay text (`Pay $3 to Bob`).
+Priority level N with a rolled date at either edge (`%p` is `%p1`).
 
 ```bash
-bob capture-parse -f json -- 'File taxes @work $1'
+bob capture-parse -f json -- 'File taxes @work %p1'
 ```
 
 ```text { .no-copy title="Output (excerpt)" }
 {"ok":true,"schema_version":1,"mode":"task","route":"work","body":"File taxes"}
 ```
-
-A configured P1 window writes the priority field and rolls `[scheduled::]`
-in that window. This illustration is the resulting task text, not a captured
-envelope:
 
 ```bob-task
 - [?] #task File taxes [created::2026-10-20] [priority:: high] [scheduled::2026-10-21]
@@ -1509,9 +1515,7 @@ Contract: [Scheduling and priority](../capture.md#scheduling-and-priority).
 
 ### Bare `%` {#percent-picker}
 
-A bare `%` is an incomplete directive picker. In an editor, it opens a menu with
-Clip (`%c`), Pomodoro note (`%n`), Template (`%t`), and Listen (`%l`) for a
-bare-URL reference. The rows show the Pomodoro target and configuration status;
+A bare `%` is an incomplete directive picker. In an editor, it opens item rows (`%c`, `%n`, `%t`, `%l`) then task rows (`%f`, `%s`, `%z`, `%p`) with live dates and windows. The rows show the Pomodoro target and configuration status;
 unavailable choices explain why and are omitted by shell completion without
 reading clipboard content. In Mac Capture, `\` where `%` would
 open the directive menu becomes `%` (not at a line start); type `\` `\` `%`

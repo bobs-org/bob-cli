@@ -76,14 +76,14 @@ Bob's zone against an injected clock (`SnoozeClock { date, now_minutes,
 zone }`), and this module never reads process state itself:
 
 - strictly future on the same day; past times refuse with teaching copy
-  (`same-day only — Schedule (s:) defers to another day`);
+  (`same-day only — Schedule (%s) defers to another day`);
 - relative targets past midnight refuse as `next_day`;
 - DST gaps refuse as `dst_gap`;
 - folded wall times resolve to the first occurrence — never silently the
   second when the first has passed (that case refuses as `past`).
 
-`parse_snooze_when(input, clock)` is the shared parser; capture's `z:`
-token reuses it, and `WhenRefusal::message` carries the teaching copy
+`parse_snooze_when(input, clock)` is the shared parser; capture's `%z`
+directive reuses it, and `WhenRefusal::message` carries the teaching copy
 every entry surface shares. Times render as four-digit `HHMM` and RFC 3339 instants in Bob's
 zone; vectors pin input, instant, zone, and result.
 
@@ -178,7 +178,7 @@ shifted line offsets after a Ready→Next stamp.
 Ordinary link routing, MEET placement, and subtree-appending callers
 keep their defaults: `place(..., never_running: false)` and
 `SubtreeInsert::Append`. The guarded CLI below is the first caller;
-capture's `z:` batch reuses the same planners.
+capture's `%z` batch reuses the same planners.
 
 ## CLI
 

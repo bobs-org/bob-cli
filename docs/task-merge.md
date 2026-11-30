@@ -416,7 +416,7 @@ grammar and picker vectors remain owned by their sibling phases.
 | MI6 | Closed, recurring, `^prj`, open-subtask, duplicate, alias, overlapping, and missing sources refuse; vault byte-identical | execute |
 | MI7 | Every context-table refusal row with its code; `@n+t < @a+x` and `@db < @a+x` carry the `>` rewrite | grammar |
 | MI8 | Lexical: prose `<`, `<=`, `<<`, autolinks, code, glued (rewrite), `\<` whole-clause escape, terminal `<`, `< +q`, `< @r`, `< @r+`, extra text (rewrite), second `<`, Unicode and multi-line spans, editor/execution agreement | grammar |
-| MI9 | Offers: plain T offered at the earliest vacated slot; `:id` T gets no offer; `s:N`/`&` T gets no offer while the prune lands | execute |
+| MI9 | Offers: plain T offered at the earliest vacated slot; `:id` T gets no offer; `%s<N>`/`&` T gets no offer while the prune lands | execute |
 | MI10 | `merge_labels: []` still merges and writes `merged into` | execute |
 | MI11 | Re-submit: explicit-ID collision refuses; auto-ID retry refuses with “already merged into …”; zero writes | execute |
 | MI12 | Atomicity: a bad second source or later bulk item leaves no T and no retired source; guarded-write rollback | execute |

@@ -8,6 +8,7 @@ metadata:
     - decisions:capture-reserves-clock-tags
     - decisions:capture-bullets-mirror-the-task-block
     - decisions:notebook-routes-write-notes
+    - decisions:capture-task-directives-are-line-owned
 aka:
   - capture sigils say where what how
   - where what how grammar
@@ -52,3 +53,4 @@ Superseded in part: a `#` at a first-level bullet start now names a drawer, not 
 ([[decisions:capture-bullets-mirror-the-task-block]]).
 Superseded in part: free clock tags at capture item edges are literal task tags, not task types; see [[decisions:capture-reserves-clock-tags]].
 `%n` on a `^`-sealed project capture now creates a notebook; see [[decisions:notebook-routes-write-notes]].
+Superseded in part: the `%`-says-how directive list is now line-owned task directives `%s` / `%z` / `%p` (plus `%f` at birth); trailing `s:` / `z:` / `$` refuse with rewrites; see [[decisions:capture-task-directives-are-line-owned]].

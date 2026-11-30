@@ -23,7 +23,7 @@ Its [[task-link]] waits as one row in the `## Snoozed` section after today's led
 from the `=`/`x` lineups, `]s` and `]w` walks, and the dash PENDING/NEXT sections, and
 does not count in `plan.max_links`. Its definition wears an alarm clock and the time
 (`⏰ 15:30`, amber once due) where a Today task wears 🍅. Snoozing with Alt+Z on a
-Task Link or task, `z:` in capture, or `bob snooze add` raises Ready to Next and stamps
+Task Link or task, `%z<when>` in capture, or `bob snooze add` raises Ready to Next and stamps
 freshness, like linking.
 
 At or after the time, `bob snooze wake` — run by `bob tick`, Bob Mac Capture, or

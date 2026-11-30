@@ -91,12 +91,12 @@ Edit the human-owned inputs. Reconciliation and capture project the rest.
 
 | Field | Form | Ownership |
 | --- | --- | --- |
-| `scheduled` | `[scheduled:: YYYY-MM-DD]` | Authored. Capture `s:<N>` and `$<N>`, Task Card, and `bob task reroll` write it. A Gmail reply hold also writes it while exact `#awaiting_reply` is present (send-local date plus `gmail.sync.reply_wait_days`); a new outgoing turn replaces it, and a reply or bounce removes the tag and this field together. A date after today blocks the task. |
+| `scheduled` | `[scheduled:: YYYY-MM-DD]` | Authored. Capture `%s<N>` and `%p<N>`, Task Card, and `bob task reroll` write it. A Gmail reply hold also writes it while exact `#awaiting_reply` is present (send-local date plus `gmail.sync.reply_wait_days`); a new outgoing turn replaces it, and a reply or bounce removes the tag and this field together. A date after today blocks the task. |
 | `due` | `[due:: YYYY-MM-DD]` | Authored Tasks field. Bob almost never writes it; date marks do not render it. |
 | `created` | `[created::YYYY-MM-DD]` | Written on capture (local date from `BOB_NOW`, `DATE`, or the clock). Not a confirmation stamp. |
 | `completion` | `[completion:: YYYY-MM-DD]` | Written when the task is Done. |
 | `cancelled` | `[cancelled:: YYYY-MM-DD]` | Written when the task is Cancelled. |
-| `priority` | `[priority:: high]` (and the configured values) | Authored by `$<N>` / Task Card. A missing field is implicit P0. |
+| `priority` | `[priority:: high]` (and the configured values) | Authored by `%p<N>` / Task Card. A missing field is implicit P0. |
 | `id` | `[id:: note__blockid]` | Derived. Minted when a dependency writer needs one. Do not treat a hand edit as the identity source. |
 | `dependsOn` | `[dependsOn:: a, b]` | Derived from the Depends-On line. |
 | `fresh` | `[fresh:: YYYY-MM-DD]` | Human confirmation only. Creation and automation never stamp it. |
