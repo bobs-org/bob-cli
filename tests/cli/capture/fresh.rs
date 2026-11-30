@@ -299,7 +299,7 @@ fn fresh_grammar_is_37_and_spans_are_semantic() {
     let json: serde_json::Value =
         serde_json::from_str(stdout(&output).trim()).expect("parse json");
     assert_eq!(json["schema_version"], 1);
-    assert_eq!(json["grammar"], 37);
+    assert_eq!(json["grammar"], 38);
     let text = stdout(&output).to_string();
     assert!(text.contains("fresh"), "{text}");
 }

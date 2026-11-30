@@ -84,6 +84,7 @@ pub(super) struct PastPreflight {
     pub(super) pin: Option<super::pomodoro_timeline::Pin>,
     pub(super) segment_member: Option<usize>,
     pub(super) suffix_raw: Option<String>,
+    pub(super) clock_pinned: bool,
 }
 
 fn format_hhmm(minutes: i64) -> String {
@@ -205,6 +206,7 @@ pub(super) fn compute_preflight(
         pin: None,
         segment_member: None,
         suffix_raw: None,
+        clock_pinned: false,
     })
 }
 
@@ -262,6 +264,9 @@ fn segment_to_query(
                 PastEdge::Start => SegmentQuery::Start(index),
                 PastEdge::End => SegmentQuery::End(index),
             }
+        }
+        PastSegmentKind::Clock => {
+            unreachable!("clock pins use compute_clock_preflight")
         }
     }
 }
@@ -555,6 +560,24 @@ pub(super) fn compute_pinned_preflight(
         .and_hms_opt(now.hour(), now.minute(), 0)
         .ok_or_else(|| CaptureError::io("record clock invariant failed"))?;
     let now_min = truncated.hour() as i64 * 60 + truncated.minute() as i64;
+    let suffix_idx =
+        specs.iter().position(|s| s.segment.is_some()).unwrap_or(0);
+    let suffix_spec = &specs[suffix_idx];
+    let segment = suffix_spec.segment.as_ref().ok_or_else(|| {
+        CaptureError::io("record stack invariant failed: missing segment")
+    })?;
+    if segment.is_clock() {
+        return compute_clock_preflight(
+            specs,
+            truncated,
+            today,
+            now_min,
+            pre_stack_contents,
+            suffix_idx,
+            suffix_spec,
+            segment,
+        );
+    }
     let t = ceil5(now_min);
     let anchor = if t == 1440 {
         "0000".to_string()
@@ -562,12 +585,6 @@ pub(super) fn compute_pinned_preflight(
         format_hhmm(t)
     };
     let timeline = Timeline::build(pre_stack_contents, now_min, t);
-    let suffix_idx =
-        specs.iter().position(|s| s.segment.is_some()).unwrap_or(0);
-    let suffix_spec = &specs[suffix_idx];
-    let segment = suffix_spec.segment.as_ref().ok_or_else(|| {
-        CaptureError::io("record stack invariant failed: missing segment")
-    })?;
     let query = segment_to_query(segment);
     let pin = timeline.resolve(query).map_err(|error| {
         CaptureError::usage(format_timeline_error(
@@ -582,6 +599,7 @@ pub(super) fn compute_pinned_preflight(
         .map(|spec| MemberLength {
             requested_minutes: u64::from(spec.blocks) * 5,
             typed: spec.blocks_typed,
+            remaining_stretch: false,
         })
         .collect();
     let laid = super::pomodoro_timeline::layout_run(&pin, &lengths).map_err(
@@ -631,7 +649,219 @@ pub(super) fn compute_pinned_preflight(
         pin: Some(pin),
         segment_member: Some(suffix_idx),
         suffix_raw,
+        clock_pinned: false,
     })
+}
+
+fn compute_clock_preflight(
+    specs: &[PomodoroPastSpec],
+    truncated: NaiveDateTime,
+    today: NaiveDate,
+    now_min: i64,
+    pre_stack_contents: &str,
+    suffix_idx: usize,
+    suffix_spec: &PomodoroPastSpec,
+    segment: &crate::native::capture_language::PastSegment,
+) -> Result<PastPreflight, CaptureError> {
+    use crate::native::day_span::adapter::adapt_contents;
+    use crate::native::day_span::stretch::{
+        resolve_clock_pin, uncovered_stretches, ClockEdge,
+    };
+    let pin_min = segment.clock_minutes().ok_or_else(|| {
+        CaptureError::io("record stack invariant failed: invalid clock pin")
+    })?;
+    let edge = match segment.edge {
+        crate::native::capture_language::PastEdge::Start => ClockEdge::Start,
+        crate::native::capture_language::PastEdge::End => ClockEdge::End,
+    };
+    let rows = adapt_contents(pre_stack_contents);
+    let map = uncovered_stretches(&rows, now_min);
+    let clock = resolve_clock_pin(&map, pin_min, edge).map_err(|error| {
+        CaptureError::usage(format_clock_pin_error(&suffix_spec.raw, &error))
+    })?;
+    let timeline = Timeline::build(pre_stack_contents, now_min, now_min);
+    let pin = pin_from_clock(&clock, &map, now_min);
+    let lengths: Vec<MemberLength> = specs
+        .iter()
+        .map(|spec| MemberLength {
+            requested_minutes: u64::from(spec.blocks) * 5,
+            typed: spec.blocks_typed,
+            remaining_stretch: !spec.blocks_typed,
+        })
+        .collect();
+    let laid = super::pomodoro_timeline::layout_run(&pin, &lengths).map_err(
+        |error| {
+            CaptureError::usage(format_layout_error(
+                specs, &timeline, &pin, &error,
+            ))
+        },
+    )?;
+    let anchor = format_hhmm(now_min);
+    let mut members = Vec::with_capacity(specs.len());
+    for (idx, (spec, window)) in specs.iter().zip(laid.iter()).enumerate() {
+        let minutes = (window.end - window.start).max(0) as u64;
+        if minutes == 0 {
+            return Err(CaptureError::usage(format_layout_error(
+                specs,
+                &timeline,
+                &pin,
+                &LayoutError::NoRoom { member: idx },
+            )));
+        }
+        let requested = if window.cut.is_some() {
+            Some(window.requested_minutes)
+        } else {
+            None
+        };
+        members.push(make_member_window(
+            idx,
+            spec,
+            spec.blocks,
+            spec.stack.offset_blocks,
+            window.start,
+            window.end,
+            minutes,
+            window.cut,
+            requested,
+            &anchor,
+            now_min,
+        ));
+    }
+    let suffix_raw = suffix_spec.segment.as_ref().map(|s| s.raw.clone());
+    Ok(PastPreflight {
+        now_truncated: truncated,
+        today,
+        anchor,
+        t_minutes: now_min,
+        members,
+        pin: Some(pin),
+        segment_member: Some(suffix_idx),
+        suffix_raw,
+        clock_pinned: true,
+    })
+}
+
+fn pin_from_clock(
+    clock: &crate::native::day_span::stretch::ClockPin,
+    map: &crate::native::day_span::stretch::StretchMap,
+    now: i64,
+) -> Pin {
+    use super::pomodoro_timeline::{Edge, Segment, Wall};
+    use crate::native::day_span::stretch::ClockEdge;
+    let wall = map
+        .occupied
+        .iter()
+        .filter(|session| {
+            session.open && session.start > clock.at && session.start < now
+        })
+        .min_by_key(|session| (session.start, session.line));
+    let (forward_limit, limit) = match wall {
+        Some(session) => (
+            session.start,
+            LimitKind::Wall(Wall {
+                start: session.start,
+                name: session.name.clone(),
+                line: session.line,
+            }),
+        ),
+        None => (now, LimitKind::Now),
+    };
+    let (edge, far_edge) = match clock.edge {
+        ClockEdge::Start => (Edge::Start, clock.stretch.end),
+        ClockEdge::End => (Edge::End, clock.stretch.start),
+    };
+    Pin {
+        segment: Segment {
+            kind: super::pomodoro_timeline::SegmentKind::Clock,
+            index: None,
+            start: clock.stretch.start,
+            end: clock.stretch.end,
+            name: None,
+            line: None,
+        },
+        edge,
+        at: clock.at,
+        far_edge,
+        forward_limit: Some(forward_limit),
+        limit,
+    }
+}
+
+fn format_clock_pin_error(
+    raw: &str,
+    error: &crate::native::day_span::stretch::ClockPinError,
+) -> String {
+    use crate::native::day_span::stretch::{start_token, ClockPinError};
+    match error {
+        ClockPinError::NoTimedRows => format!(
+            "`{raw}` needs a timed Pomodoro on today's note before it can fill a clock; start one, or write x= to record ending now"
+        ),
+        ClockPinError::AtOrBeyondHorizon { now, .. } => {
+            format!(
+                "`{raw}` is at or after now ({}); a clock pin must be earlier than {}",
+                format_hhmm(*now),
+                format_hhmm(*now),
+            )
+        }
+        ClockPinError::Occupied {
+            session,
+            before,
+            after,
+            ..
+        } => {
+            let name = display_name(session.name.as_deref());
+            let span = format!(
+                "{}-{}",
+                format_hhmm(session.start),
+                format_hhmm(session.end)
+            );
+            let mut offers = Vec::new();
+            if let Some(stretch) = before {
+                offers.push(start_token(stretch.start));
+            }
+            if let Some(stretch) = after {
+                offers.push(start_token(stretch.start));
+            }
+            let mut message = format!(
+                "`{raw}` is inside {name} ({span}, line {});",
+                session.line
+            );
+            match offers.as_slice() {
+                [] => message.push_str(" that clock is already occupied"),
+                [one] => {
+                    message.push_str(&format!(" fill the nearest gap: {one}"));
+                }
+                [first, second] => {
+                    message.push_str(&format!(
+                        " fill the gap before it: {first}, or the gap after: {second}"
+                    ));
+                }
+                more => {
+                    message.push_str(&format!(
+                        " fill a nearby gap: {}",
+                        more.join(", ")
+                    ));
+                }
+            }
+            message
+        }
+        ClockPinError::NoStretch { stretches, .. } => {
+            if stretches.is_empty() {
+                format!(
+                    "`{raw}` does not match an uncovered stretch; today has no uncovered stretch to fill"
+                )
+            } else {
+                let tokens: Vec<String> = stretches
+                    .iter()
+                    .map(|stretch| start_token(stretch.start))
+                    .collect();
+                format!(
+                    "`{raw}` does not match an uncovered stretch; today's fillable clocks: {}",
+                    tokens.join(", ")
+                )
+            }
+        }
+    }
 }
 
 fn overlaps(a_start: i64, a_end: i64, b_start: i64, b_end: i64) -> bool {
@@ -1096,6 +1326,35 @@ pub(super) fn stage_trim_plans(
     Ok(())
 }
 
+/// Clock-pinned members always create a fresh row: they never consume a
+/// placeholder, refuse an open timed namesake, or reuse a completed name.
+pub(super) fn resolve_clock_member_target(
+    spec: &PomodoroPastSpec,
+) -> Result<(usize, String, PastTargetSource, Option<String>), CaptureError> {
+    if let Some(name) = spec.name.as_deref() {
+        let canonical = if spec.name_is_literal {
+            capture_pomodoros::canonicalize_exact_name(name).ok_or_else(
+                || {
+                    CaptureError::usage(format!(
+                        "cannot create Pomodoro `#{name}`"
+                    ))
+                },
+            )?
+        } else {
+            capture_pomodoros::canonicalize_pomodoro_name(name).ok_or_else(
+                || {
+                    CaptureError::usage(format!(
+                        "cannot create Pomodoro `#{name}`"
+                    ))
+                },
+            )?
+        };
+        Ok((usize::MAX, canonical, PastTargetSource::Created, None))
+    } else {
+        Ok((usize::MAX, String::new(), PastTargetSource::Created, None))
+    }
+}
+
 /// Resolve one member's target against staged contents.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_member_target(
@@ -1392,19 +1651,32 @@ pub(super) fn record_one_member(
     if target_index == usize::MAX {
         let staged = planner.read_existing(day_file)?;
         let selector = member.spec.name.as_deref().unwrap_or(&resolved_name);
-        let (with_placeholder, created_line, name) =
-            capture_task_toggle::insert_named_placeholder(
-                &staged,
-                &resolved_name,
-                member.spec.name_is_literal,
-            )
-            .map_err(|_| {
-                CaptureError::io(
+        let (with_placeholder, created_line) = if resolved_name.is_empty() {
+            let (content, line) =
+                capture_task_toggle::insert_unnamed_placeholder(&staged)
+                    .map_err(|_| {
+                        CaptureError::io(
+                            "cannot record past Pomodoro: no place for a new session",
+                        )
+                    })?;
+            (content, line)
+        } else {
+            let insert = if preflight.clock_pinned {
+                capture_task_toggle::insert_named_placeholder_allowing_multiple_open
+            } else {
+                capture_task_toggle::insert_named_placeholder
+            };
+            let (content, line, name) =
+                insert(&staged, &resolved_name, member.spec.name_is_literal)
+                    .map_err(|_| {
+                        CaptureError::io(
                     "cannot record past Pomodoro: no place for a new session",
                 )
-            })?;
+                    })?;
+            let _ = name;
+            (content, line)
+        };
         let _ = selector;
-        let _ = name;
         planner.stage(day_file, with_placeholder)?;
         let staged2 = planner.read_existing(day_file)?;
         // Re-resolve the created line: it is the newly inserted row.
@@ -1713,6 +1985,9 @@ pub(super) fn record_one_member(
                     }
                     super::pomodoro_timeline::SegmentKind::Head => {
                         "head".to_string()
+                    }
+                    super::pomodoro_timeline::SegmentKind::Clock => {
+                        "clock".to_string()
                     }
                 };
                 let edge = match pin.edge {

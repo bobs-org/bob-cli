@@ -87,7 +87,9 @@ mod type_marker;
 /// Revision 37 adds the `%o` off-clock task directive, which writes `#off`
 /// onto the new task its line creates; previously `%o` was an unknown
 /// directive.
-pub(crate) const GRAMMAR_REVISION: u32 = 37;
+/// Revision 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on
+/// past recordings; three-or-more-digit suffixes were previously reserved.
+pub(crate) const GRAMMAR_REVISION: u32 = 38;
 
 #[cfg(test)]
 mod tests;

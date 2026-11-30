@@ -504,19 +504,23 @@ fn lex_past_suffix(
         kind: PastSegmentKind::Tail,
         index: None,
         edge: PastEdge::Start,
+        clock: None,
     };
     let mk_head = |raw: &str| PastSegment {
         raw: raw.to_string(),
         kind: PastSegmentKind::Head,
         index: None,
         edge: PastEdge::End,
+        clock: None,
     };
     let mk_index = |raw: &str, index: u32, edge: PastEdge| PastSegment {
         raw: raw.to_string(),
         kind: PastSegmentKind::Index,
         index: Some(index),
         edge,
+        clock: None,
     };
+
     // `~~` head first (longest match).
     if let Some(after) = rest.strip_prefix("~~") {
         if after.is_empty() {
@@ -633,11 +637,21 @@ fn lex_past_suffix(
         let digit_len = after.bytes().take_while(u8::is_ascii_digit).count();
         let digits = &after[..digit_len];
         let after_digits = &after[digit_len..];
-        // Three-or-more-digit indexes are reserved for a future clock,
-        // even with a leading zero (`~0800`).
+        // Four-digit suffixes are clock pins (`~HHMM` / `~HHMM+`).
+        // Three digits or five-or-more stay teaching errors; 1–99 indexes
+        // keep the existing leading-zero rules below.
         if digit_len >= 3 {
+            if digit_len == 4 {
+                return lex_clock_suffix(
+                    raw_token,
+                    parsed_prefix,
+                    digits,
+                    after_digits,
+                    split,
+                );
+            }
             return Err(format!(
-                "`{raw_token}` reserves three-or-more-digit suffixes for a future clock suffix; segments are 1-99"
+                "`{raw_token}` is not a clock pin: clocks are four digits (`0000`-`2359`); segments are 1-99"
             ));
         }
         // Leading-zero and zero shapes.
@@ -819,6 +833,136 @@ fn lex_past_suffix(
         split,
         &parsed_with_suffix,
         after,
+        PastRestContext {
+            has_leading: !parsed_prefix.is_empty(),
+            has_name: true,
+            name_is_bare: false,
+        },
+    ))
+}
+
+/// Lex a four-digit clock pin (`~HHMM` / `~HHMM+`) after the leading `~`.
+fn lex_clock_suffix(
+    raw_token: &str,
+    parsed_prefix: &str,
+    digits: &str,
+    after_digits: &str,
+    split: &PastSplit,
+) -> Result<(super::PastSegment, usize), String> {
+    use super::{PastEdge, PastSegment, PastSegmentKind};
+    let repair_close = past_suffix(split);
+    let Some(minutes) = crate::native::day_span::interval::parse_hhmm(digits)
+    else {
+        return Err(format!(
+            "`{raw_token}` is not a clock pin: hours are 00-23 and minutes are 00-59"
+        ));
+    };
+    let _ = minutes;
+    let mk_clock = |raw: &str, edge: PastEdge| PastSegment {
+        raw: raw.to_string(),
+        kind: PastSegmentKind::Clock,
+        index: None,
+        edge,
+        clock: Some(digits.to_string()),
+    };
+    if after_digits.is_empty() {
+        let raw = format!("~{digits}");
+        return Ok((mk_clock(&raw, PastEdge::Start), 1 + digits.len()));
+    }
+    if let Some(after_plus) = after_digits.strip_prefix('+') {
+        let raw = format!("~{digits}+");
+        let len = 1 + digits.len() + 1;
+        if after_plus.is_empty() {
+            return Ok((mk_clock(&raw, PastEdge::End), len));
+        }
+        if after_plus.starts_with('~') {
+            return Err(format!(
+                "`{raw_token}` has two segment suffixes; one segment suffix per item"
+            ));
+        }
+        if after_plus.contains(',') {
+            let moved = format!("{raw}{after_plus}");
+            let rewrite = past_close_rewrite(parsed_prefix, &moved, split);
+            return Err(format!(
+                "a comma list is a drop: `{raw_token}` drops links, write `{rewrite}`"
+            ));
+        }
+        if after_plus
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'#')
+        {
+            let new_e = format!("{parsed_prefix}{after_plus}{raw}");
+            return Err(format!(
+                "the suffix comes last in `E`: `{raw_token}` places it before the name, write `x={new_e}{repair_close}`"
+            ));
+        }
+        let parsed_with_suffix = format!("{parsed_prefix}{raw}");
+        return Err(past_rest_error(
+            raw_token,
+            split,
+            &parsed_with_suffix,
+            after_plus,
+            PastRestContext {
+                has_leading: !parsed_prefix.is_empty(),
+                has_name: true,
+                name_is_bare: false,
+            },
+        ));
+    }
+    if after_digits.starts_with('~') {
+        return Err(format!(
+            "`{raw_token}` has two segment suffixes; one segment suffix per item"
+        ));
+    }
+    if after_digits.contains(',') {
+        let moved = format!("~{digits}{after_digits}");
+        let rewrite = past_close_rewrite(parsed_prefix, &moved, split);
+        return Err(format!(
+            "a comma list is a drop: `{raw_token}` drops links, write `{rewrite}`"
+        ));
+    }
+    if after_digits
+        .as_bytes()
+        .first()
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'#')
+    {
+        let raw = format!("~{digits}");
+        let new_e = format!("{parsed_prefix}{after_digits}{raw}");
+        return Err(format!(
+            "the suffix comes last in `E`: `{raw_token}` places it before the name, write `x={new_e}{repair_close}`"
+        ));
+    }
+    if let Some(bang_plus) = after_digits.strip_prefix('!')
+        && bang_plus.starts_with('+')
+    {
+        let rewrite = if split.repair {
+            format!(
+                "x={parsed_prefix}~{digits}+!{close_tail}",
+                close_tail = if split.has_second_eq {
+                    format!("={}", split.close_text)
+                } else {
+                    String::new()
+                }
+            )
+        } else {
+            format!(
+                "x={parsed_prefix}~{digits}+!{repair_close_trimmed}",
+                repair_close_trimmed = repair_close
+                    .strip_prefix('!')
+                    .unwrap_or(repair_close.as_str()),
+            )
+        };
+        return Err(format!(
+            "`+` belongs to the suffix, before `!`: `{raw_token}` ends at the segment edge, write `{rewrite}`"
+        ));
+    }
+    let parsed_with_suffix = format!("{parsed_prefix}~{digits}");
+    Err(past_rest_error(
+        raw_token,
+        split,
+        &parsed_with_suffix,
+        after_digits,
         PastRestContext {
             has_leading: !parsed_prefix.is_empty(),
             has_name: true,

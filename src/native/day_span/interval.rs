@@ -17,6 +17,21 @@ pub(crate) fn parse_interval(range: &str) -> Option<(i64, i64)> {
     Some((start, end))
 }
 
+/// Parse a compact `HHMM` or colon-separated `HH:MM` clock.
+pub(crate) fn parse_hhmm(text: &str) -> Option<i64> {
+    parse_hhmm_part(text)
+}
+
+/// Format minutes from midnight as compact `HHMM`. `1440` is `0000`.
+pub(crate) fn format_hhmm(minutes: i64) -> String {
+    let minutes = minutes.clamp(0, 1440);
+    if minutes == 1440 {
+        "0000".to_string()
+    } else {
+        format!("{:02}{:02}", minutes / 60, minutes % 60)
+    }
+}
+
 fn parse_hhmm_part(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
     if bytes.len() == 5

@@ -33,7 +33,7 @@ fn past_parse_reports_full_contract_and_grammar_14() {
     // Single unnamed past.
     let one = parse("x=3");
     assert_eq!(one["schema_version"], 1);
-    assert_eq!(one["grammar"], 37);
+    assert_eq!(one["grammar"], 38);
     assert_eq!(one["mode"], "pomodoro_past");
     assert_eq!(one["body"], "x=3");
     assert_eq!(one["section"], serde_json::Value::Null);
@@ -165,6 +165,8 @@ fn past_parse_teaching_errors_and_incomplete() {
         ("x=1!2", "x==1!2"),
         ("x=fix!2", "x=fix=!2"),
         ("x=3x", "x=3#"),
+        ("x=~123", "four digits"),
+        ("x=~2460", "hours are 00-23"),
     ];
     for (typed, rewrite) in cases {
         let value = parse(typed);
@@ -223,6 +225,43 @@ fn past_parse_segment_suffix_json_spans_and_runs() {
     assert_eq!(
         indexed_end["pomodoro_past"]["segment"],
         serde_json::json!({"raw": "~2+", "kind": "index", "index": 2, "edge": "end"})
+    );
+    let clock = parse("x=~0800");
+    assert_eq!(
+        clock["pomodoro_past"]["segment"],
+        serde_json::json!({
+            "raw": "~0800",
+            "kind": "clock",
+            "edge": "start",
+            "clock": "0800",
+        })
+    );
+    let clock_end = parse("x=lunch~1130+");
+    assert_eq!(
+        clock_end["pomodoro_past"]["segment"],
+        serde_json::json!({
+            "raw": "~1130+",
+            "kind": "clock",
+            "edge": "end",
+            "clock": "1130",
+        })
+    );
+    assert_eq!(clock_end["pomodoro_past"]["name"], "LUNCH");
+    let clock_kinds: Vec<(i64, i64, &str)> = clock["spans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["start"].as_i64().unwrap(),
+                s["end"].as_i64().unwrap(),
+                s["kind"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert!(
+        clock_kinds.contains(&(2, 7, "pomodoro_past_segment")),
+        "{clock_kinds:?}"
     );
     // Segment span covers the suffix bytes: `x=fix~2` names 5..7.
     let kinds: Vec<(i64, i64, &str)> = indexed["spans"]

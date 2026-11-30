@@ -758,11 +758,22 @@ pub(super) fn plan_capture_batch_with_config_path(
                         error
                     },
                 )?;
-                let target = super::pomodoro_past::resolve_member_target(
-                    &staged,
-                    &member.spec,
-                    "",
-                )
+                let clock_pinned = stack_specs.iter().any(|spec| {
+                    spec.segment
+                        .as_ref()
+                        .is_some_and(|segment| segment.is_clock())
+                });
+                let target = if clock_pinned {
+                    super::pomodoro_past::resolve_clock_member_target(
+                        &member.spec,
+                    )
+                } else {
+                    super::pomodoro_past::resolve_member_target(
+                        &staged,
+                        &member.spec,
+                        "",
+                    )
+                }
                 .map_err(|mut error| {
                     error.message =
                         format!("{error_context}: {}", error.message);

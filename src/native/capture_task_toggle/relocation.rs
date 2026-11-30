@@ -482,6 +482,25 @@ pub(crate) fn insert_named_placeholder(
     selector: &str,
     is_literal: bool,
 ) -> Result<(String, usize, String), LinkRelocationError> {
+    insert_named_placeholder_inner(contents, selector, is_literal, false)
+}
+
+/// Clock-pinned past recordings create a fresh named row even when more
+/// than one timed Pomodoro is already running.
+pub(crate) fn insert_named_placeholder_allowing_multiple_open(
+    contents: &str,
+    selector: &str,
+    is_literal: bool,
+) -> Result<(String, usize, String), LinkRelocationError> {
+    insert_named_placeholder_inner(contents, selector, is_literal, true)
+}
+
+fn insert_named_placeholder_inner(
+    contents: &str,
+    selector: &str,
+    is_literal: bool,
+    allow_multiple_open: bool,
+) -> Result<(String, usize, String), LinkRelocationError> {
     let scan = capture_pomodoros::scan(contents);
     if !scan.has_section {
         return Err(LinkRelocationError::NoPomodorosSection);
@@ -493,7 +512,7 @@ pub(crate) fn insert_named_placeholder(
             entry.state == PomodoroState::Open && entry.time_range.is_some()
         })
         .count();
-    if timed_open > 1 {
+    if timed_open > 1 && !allow_multiple_open {
         return Err(LinkRelocationError::MultipleOpenTimedEntries);
     }
     // A literal's canonical name is final: `#"SASE-V18"` never reuses a

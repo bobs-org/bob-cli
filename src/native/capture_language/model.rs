@@ -622,26 +622,54 @@ pub(crate) enum PastEdge {
 }
 
 /// Which shape a segment suffix took: the tail (`~`), an indexed segment
-/// (`~n` / `~n+`), or the head (`~~`).
+/// (`~n` / `~n+`), the head (`~~`), or a four-digit clock pin (`~HHMM` /
+/// `~HHMM+`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PastSegmentKind {
     Tail,
     Index,
     Head,
+    Clock,
 }
 
 /// A validated segment suffix at the end of `E`: the raw suffix text plus
-/// its kind, optional 1–99 index, and pinned edge.
+/// its kind, optional 1–99 index, optional four-digit clock, and pinned edge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct PastSegment {
-    /// Suffix exactly as typed (`~`, `~2`, `~2+`, `~~`).
+    /// Suffix exactly as typed (`~`, `~2`, `~2+`, `~~`, `~1130`, `~1130+`).
     pub(crate) raw: String,
     pub(crate) kind: PastSegmentKind,
-    /// Segment index for `~n` / `~n+`, omitted for tail and head.
+    /// Segment index for `~n` / `~n+`, omitted for tail, head, and clock.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) index: Option<u32>,
     pub(crate) edge: PastEdge,
+    /// Four-digit clock pin `HHMM` when `kind` is [`PastSegmentKind::Clock`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) clock: Option<String>,
+}
+
+impl PastSegment {
+    pub(crate) fn is_clock(&self) -> bool {
+        self.kind == PastSegmentKind::Clock
+    }
+
+    /// Minutes from midnight for a clock pin (`0000`–`2359`).
+    pub(crate) fn clock_minutes(&self) -> Option<i64> {
+        let clock = self.clock.as_deref()?;
+        if clock.len() != 4 || !clock.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return None;
+        }
+        let bytes = clock.as_bytes();
+        let hour = i64::from(bytes[0] - b'0') * 10 + i64::from(bytes[1] - b'0');
+        let minute =
+            i64::from(bytes[2] - b'0') * 10 + i64::from(bytes[3] - b'0');
+        if hour > 23 || minute > 59 {
+            return None;
+        }
+        Some(hour * 60 + minute)
+    }
 }
 
 /// A whole-item `x=` past Pomodoro specification. `raw` is the trimmed

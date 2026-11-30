@@ -319,10 +319,10 @@ pub(super) struct PomodoroPastSummaryJson {
 }
 
 /// Resolved timeline segment for the suffix-carrying member: `raw` is the
-/// typed suffix (`~`, `~2`, `~2+`, `~~`); `kind` is `pomodoro`/`gap`/`tail`/
-/// `head`; `edge` is `start`/`end`; `start`/`end` are `HHMM`; `minutes` is
-/// the true segment length. `index`, `name`, and `line` appear only when
-/// they apply.
+/// typed suffix (`~`, `~2`, `~2+`, `~~`, `~HHMM`, `~HHMM+`); `kind` is
+/// `pomodoro`/`gap`/`tail`/`head`/`clock`; `edge` is `start`/`end`;
+/// `start`/`end` are `HHMM`; `minutes` is the true segment length. `index`,
+/// `name`, and `line` appear only when they apply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct PomodoroPastSegmentJson {
     pub(super) raw: String,

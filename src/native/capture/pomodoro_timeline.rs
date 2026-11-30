@@ -67,6 +67,7 @@ pub(crate) enum SegmentKind {
     Gap,
     Tail,
     Head,
+    Clock,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,6 +109,7 @@ impl Segment {
                     display_name(self.name.as_deref())
                 )
             }
+            SegmentKind::Clock => format!("clock {span}"),
         }
     }
 }
@@ -440,6 +442,9 @@ impl Timeline {
 pub(crate) struct MemberLength {
     pub(crate) requested_minutes: u64,
     pub(crate) typed: bool,
+    /// Untyped clock members consume the remaining stretch at the cursor
+    /// instead of a default 25-minute request.
+    pub(crate) remaining_stretch: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -493,7 +498,14 @@ fn layout_forward(
         }
         let requested = minutes_i64(member.requested_minutes, member_index)?;
         let room_to_edge = pin.far_edge.saturating_sub(cursor);
-        let mut end = if member.typed {
+        let mut end = if member.remaining_stretch {
+            if room_to_edge <= 0 {
+                return Err(LayoutError::NoRoom {
+                    member: member_index,
+                });
+            }
+            cursor.saturating_add(room_to_edge)
+        } else if member.typed {
             cursor.saturating_add(requested)
         } else {
             if room_to_edge <= 0 {
@@ -503,7 +515,9 @@ fn layout_forward(
             }
             cursor.saturating_add(requested.min(room_to_edge))
         };
-        let segment_cut = !member.typed && requested > room_to_edge;
+        let segment_cut = !member.remaining_stretch
+            && !member.typed
+            && requested > room_to_edge;
         let limit_cut = end > limit;
         let cut = if limit_cut {
             end = limit;
@@ -529,7 +543,11 @@ fn layout_forward(
         laid.push(Laid {
             start: cursor,
             end,
-            requested_minutes: member.requested_minutes,
+            requested_minutes: if member.remaining_stretch {
+                (end - cursor).max(0) as u64
+            } else {
+                member.requested_minutes
+            },
             cut,
         });
         cursor = end;
@@ -550,7 +568,14 @@ fn layout_backward(
         let member = members[member_index];
         let requested = minutes_i64(member.requested_minutes, member_index)?;
         let room_to_edge = cursor.saturating_sub(pin.far_edge);
-        let mut start = if member.typed {
+        let mut start = if member.remaining_stretch {
+            if room_to_edge <= 0 {
+                return Err(LayoutError::NoRoom {
+                    member: member_index,
+                });
+            }
+            cursor.saturating_sub(room_to_edge)
+        } else if member.typed {
             cursor.saturating_sub(requested)
         } else {
             if room_to_edge <= 0 {
@@ -560,7 +585,9 @@ fn layout_backward(
             }
             cursor.saturating_sub(requested.min(room_to_edge))
         };
-        let segment_cut = !member.typed && requested > room_to_edge;
+        let segment_cut = !member.remaining_stretch
+            && !member.typed
+            && requested > room_to_edge;
         let cut = segment_cut.then_some(Cut::Segment);
         if start < 0 {
             return Err(LayoutError::BeforeMidnight {
@@ -575,13 +602,17 @@ fn layout_backward(
         }
         // `far_edge` is zero for a head pin. A typed exact count can cross its
         // segment edge; only midnight is a hard stop.
-        if !member.typed && start < pin.far_edge {
+        if !member.typed && !member.remaining_stretch && start < pin.far_edge {
             start = pin.far_edge;
         }
         reversed.push(Laid {
             start,
             end: cursor,
-            requested_minutes: member.requested_minutes,
+            requested_minutes: if member.remaining_stretch {
+                (cursor - start).max(0) as u64
+            } else {
+                member.requested_minutes
+            },
             cut,
         });
         cursor = start;
@@ -629,6 +660,7 @@ mod tests {
         MemberLength {
             requested_minutes,
             typed,
+            remaining_stretch: false,
         }
     }
 
@@ -947,6 +979,27 @@ mod tests {
             layout_run(&no_room, &[one(5, false)]),
             Err(LayoutError::NoRoom { member: 0 })
         );
+    }
+
+    #[test]
+    fn remaining_stretch_consumes_the_far_edge_and_starves_later_members() {
+        let day = timeline(EXAMPLE, 553);
+        let gap = day.resolve(SegmentQuery::Start(2)).unwrap();
+        let rest = MemberLength {
+            requested_minutes: 25,
+            typed: false,
+            remaining_stretch: true,
+        };
+        let laid = layout_run(&gap, &[rest]).unwrap();
+        assert_eq!((laid[0].start, laid[0].end), (8 * 60, 8 * 60 + 30));
+        assert_eq!(laid[0].cut, None);
+        assert_eq!(
+            layout_run(&gap, &[rest, rest]),
+            Err(LayoutError::NoRoom { member: 1 })
+        );
+        let end = day.resolve(SegmentQuery::End(2)).unwrap();
+        let laid = layout_run(&end, &[rest]).unwrap();
+        assert_eq!((laid[0].start, laid[0].end), (8 * 60, 8 * 60 + 30));
     }
 
     #[test]

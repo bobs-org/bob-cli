@@ -168,6 +168,15 @@ fn segment_replacement(
                 (format!("~{index}"), PastSegmentEdge::Start)
             }
         }
+        SegmentKind::Clock => {
+            let hhmm =
+                format!("{:02}{:02}", segment.start / 60, segment.start % 60);
+            if end_edge {
+                (format!("~{hhmm}+"), PastSegmentEdge::End)
+            } else {
+                (format!("~{hhmm}"), PastSegmentEdge::Start)
+            }
+        }
     }
 }
 
@@ -181,6 +190,7 @@ fn segment_candidate(
         SegmentKind::Gap => PastSegmentKind::Gap,
         SegmentKind::Tail => PastSegmentKind::Tail,
         SegmentKind::Head => PastSegmentKind::Head,
+        SegmentKind::Clock => PastSegmentKind::Gap,
     };
     PastSegmentCandidate {
         replacement,

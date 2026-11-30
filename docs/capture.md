@@ -6153,30 +6153,42 @@ and BUILD 08:30–09:00 closed, and CHORE/READ as untimed placeholders:
 | `~n` | Start at segment `n` (`~1` is the closed row that ended last) |
 | `~n+` | End at segment `n` |
 | `~~` | End where the first Pomodoro starts (the head) |
+| `~HHMM` | Start at clock `HHMM` on the uncovered stretch that contains it |
+| `~HHMM+` | End at clock `HHMM` on the uncovered stretch that contains it |
 
-`n` is 1–99 with no leading zero; three-or-more-digit suffixes are reserved
-for a future clock suffix. The suffix is last in `E`, before `!` and the
-second `=`. A plain `x=` stays byte-for-byte unchanged.
+`n` is 1–99 with no leading zero. A four-digit `HHMM` (`0000`–`2359`) is a
+clock pin: it records against the uncovered stretch that contains that
+minute, including a gap immediately before a running row that has no `~n`.
+Three digits or five-or-more stay teaching errors. Clock pins use the exact
+current minute; numbered `~n` and unpinned `x=` still hang from `T`. The
+suffix is last in `E`, before `!` and the second `=`. A plain `x=` stays
+byte-for-byte unchanged.
 
 A typed count is exact and may run past its segment into a neighbour (the
 guard decides: `!` trims one edge; erase, split, or open overlap refuses).
-An untyped count stops at the segment's far edge (`min(25, room)`); with no
-room it refuses. Nothing records past now: start-pinned windows cut at `T`
-or at a running wall, and end-pinned starts below midnight refuse through
-the midnight gate. Every cut is reported (`now`, `wall`, or `segment`), and
-recorded minutes are the true `end − start` in `[t:: Nm]`. The suffix never
-selects tasks from the session it carves.
+An untyped numbered count stops at the segment's far edge (`min(25, room)`);
+an untyped clock member consumes the remaining stretch in the placement
+direction, including lengths that are not a multiple of five minutes. With
+no room it refuses. Nothing records past now: numbered start-pinned windows
+cut at `T` or at a running wall, clock start-pinned windows cut at the exact
+current minute or at a running wall, and end-pinned starts below midnight
+refuse through the midnight gate. Every cut is reported (`now`, `wall`, or
+`segment`), and recorded minutes are the true `end − start` in `[t:: Nm]`.
+The suffix never selects tasks from the session it carves.
 
-A run hangs from one pin: a start suffix (`~`, `~n`) goes on the run's first
-item and flows forward; an end suffix (`~n+`, `~~`) goes on the last and
-flows backward. Any other placement is an `invalid_pomodoro_past` error.
-Each pinned run resolves against the staged snapshot just before the run,
-so numbers never move within a run.
+A run hangs from one pin: a start suffix (`~`, `~n`, `~HHMM`) goes on the
+run's first item and flows forward; an end suffix (`~n+`, `~HHMM+`, `~~`)
+goes on the last and flows backward. Any other placement is an
+`invalid_pomodoro_past` error. Each pinned run resolves against the staged
+snapshot just before the run, so numbers never move within a run.
 
 Empty days refuse with teaching copy: no closed rows, an empty tail, no
 head, an out-of-range index (which lists `today has N segments: …`), no
-room for an untyped member, or a start at/after the limit. `!` still only
-trims one edge, and never trims a row this capture already recorded.
+room for an untyped member, or a start at/after the limit. A clock pin with
+no timed row, a pin at or after now, a pin inside occupied time (even with
+`!`), or a pin that matches no stretch refuses with the nearest executable
+`x=~HHMM` token(s) when they exist. `!` still only trims one edge, and never
+trims a row this capture already recorded.
 
 At `BOB_NOW=2026-11-04 09:13`:
 
@@ -6205,6 +6217,17 @@ At `BOB_NOW=2026-11-04 09:13`:
 | `x x=2~1!` with BUILD running since 0830 | `x` closes BUILD at 0913; CHORE 0830–0840; BUILD → 0840–0913 |
 | `x=read2~2 x=fix` | READ 0800–0810; FIX 0810–0830 (20m, 25m cut to fit ~2) |
 | `x=email1 x=read2~2+` | EMAIL 0815–0820; READ 0820–0830 |
+| `x=~0800` | unnamed 0800–0830 (30m) on a fresh row; CHORE/READ stay |
+| `x=~0830+` | unnamed 0800–0830 from the end pin |
+| `x=~0900` | unnamed 0900–0913 (13m to exact now) |
+| `x=~0000` | unnamed 0000–0730 (450m) |
+| `x=chore~0800` | CHORE 0800–0830 on a fresh row; the CHORE placeholder stays |
+| `x=2email~0800 x=read` | EMAIL 0800–0810; READ 0810–0830, both created |
+| `x=email x=2read~0830+` | EMAIL 0800–0820; READ 0820–0830, both created |
+| `x=8~0800` | refuses: takes 10m from BUILD; `add ! to take it: x=8~0800!` |
+| `x=8~0800!` | 0800–0840; BUILD → 0840–0900 |
+| `x=~0830` | refuses: inside BUILD; fill `x=~0800` or `x=~0900` |
+| `x=~0913`, `x=~2359` | refuses: at or after now (0913) |
 | `x=~4` | refuses and lists the segments |
 | first row at 0020, `x=~~` | 0000–0020 (20m, 25m cut to fit ~~); `x=5~~` refuses at the midnight gate |
 
@@ -6231,11 +6254,15 @@ An unnamed token uses the first open untimed placeholder. It does not use a
 MEET placeholder. If none is available, name the session. A named token
 resolves like `=name`: it reuses an open untimed placeholder, creates a new
 row for a completed match or an unknown name, and refuses to target an open
-timed row. `x=meet` uses the typed duration rather than the calendar event
-run. A recorded row is inserted chronologically among completed rows and
-before open rows. Carried links keep a continuation at the source
-placeholder's slot; when nothing carries, Bob leaves no empty replacement
-placeholder. Any running session stays in place and unchanged.
+timed row. Every member of a clock-pinned run instead creates a fresh row:
+an unnamed clock member writes an unnamed closed row even with no planned
+placeholder, and a named clock member creates its own row even when the name
+matches a planned or running session. Neither target selection nor recording
+borrows a placeholder's children. `x=meet` uses the typed duration rather
+than the calendar event run. A recorded row is inserted chronologically
+among completed rows and before open rows. Carried links keep a continuation
+at the source placeholder's slot; when nothing carries, Bob leaves no empty
+replacement placeholder. Any running session stays in place and unchanged.
 
 Before recording the stack, Bob checks every member against all timed rows in
 today's Pomodoros section. Intervals are half-open, so touching endpoints do
@@ -6270,7 +6297,8 @@ Common teaching errors show the exact rewrite:
 | `x=~+`, `x=~0+` | To end now write `x=`, `x=3`; to fill since your last Pomodoro write `x=~`, `x=3~` |
 | `x=~~+`, `x=~~2` | `~~` already ends at your first Pomodoro and takes no number: write `x=~~` |
 | `x=2~01` | No leading zero: write `x=2~1` |
-| `x=2~123`, `x=2~0800` | Three-or-more-digit suffixes are reserved for a future clock suffix; segments are 1–99 |
+| `x=2~123`, `x=2~08000` | Clocks are four digits (`0000`–`2359`); segments are 1–99 |
+| `x=2~2460`, `x=2~0860` | Hours are 00–23 and minutes are 00–59 |
 | `x=~2fix`, `x=~2#deep-work` | The suffix comes last in `E`: write `x=fix~2`, `x=#deep-work~2` |
 | `x=2~1~2`, `x=2~~1` | One segment suffix per item |
 | `x=3~1!+` | `+` belongs to the suffix, before `!`: write `x=3~1+!` |
@@ -7723,7 +7751,7 @@ merge hand-off offer rows, omitted when empty) and `repaired_files[]`;
 ordinary items omit the empty fields. Merge-only offers get their own Pull-In
 copy (`Link “T” in place of “S”` / `Link “T” in place of N merged tasks`), and
 the CLI's dependent rows print titles from `consequences`.
-`capture-parse` and `capture-complete` report grammar revision 37. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
+`capture-parse` and `capture-complete` report grammar revision 38. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
 refuses an operator-only first-line body after an existing-task link start,
 teaching a glued later-start `+` for a single `++[N]` operator. Grammar 18
 treats trailing `+` after a bare start name as later-start timing (`=fix2+`,
@@ -9193,14 +9221,14 @@ bob capture-parse [-f|--format human|json] [-R|--no-ref] [--] [TEXT]...
 
 Reports the authoritative capture grammar's reading of `TEXT` so an editor can
 highlight capture syntax and Obsidian wikilinks while the user is still typing.
-Success JSON includes top-level `grammar: 37` while keeping `schema_version: 1`.
+Success JSON includes top-level `grammar: 38` while keeping `schema_version: 1`.
 It shares the tokenizer, terminal-marker extraction, and `@token`
 classification with `bob capture`. Parse consults local metadata but never
 executes the draft; a successful parse does not guarantee a successful
 capture. Wikilink highlighting is syntax-only and additive; it does
 not change capture routing or diagnostics.
 
-Grammar 37 adds the `%o` off-clock task directive. Grammar 36 adds the fresh `%f` / `%f0` task directives. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives. Grammar 34 admits authored child bullets under a note-less existing-task link
+Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings. Grammar 37 adds the `%o` off-clock task directive. Grammar 36 adds the fresh `%f` / `%f0` task directives. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives. Grammar 34 admits authored child bullets under a note-less existing-task link
 (`@route:id` or `^route:id`) as task notes, drawers, and requirements; link
 closes continue to refuse children. Grammar 33 adds the terminal `%z<when>` task snooze marker. A recognized
 marker adds one full-token `spans[]` entry with `kind: "snooze"`; its

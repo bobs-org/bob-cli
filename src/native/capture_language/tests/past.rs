@@ -452,6 +452,18 @@ fn past_segment_suffix_valid_shapes() {
         ),
         ("x=~~", "~~", "head", None, "end", 5, None),
         ("x=2~1!=!1", "~1", "index", Some(1), "start", 2, None),
+        ("x=~0800", "~0800", "clock", None, "start", 5, None),
+        ("x=2~1130+", "~1130+", "clock", None, "end", 2, None),
+        (
+            "x=#\"DEEP WORK\"~0000",
+            "~0000",
+            "clock",
+            None,
+            "start",
+            5,
+            Some("DEEP WORK"),
+        ),
+        ("x=~2359!", "~2359", "clock", None, "start", 5, None),
     ];
     for (typed, raw, kind, index, edge, blocks, name) in rows {
         let parsed = execute(typed).unwrap_or_else(|e| panic!("{typed}: {e}"));
@@ -464,9 +476,18 @@ fn past_segment_suffix_valid_shapes() {
             PastSegmentKind::Tail => "tail",
             PastSegmentKind::Index => "index",
             PastSegmentKind::Head => "head",
+            PastSegmentKind::Clock => "clock",
         };
         assert_eq!(kind_label, kind, "{typed}");
         assert_eq!(segment.index, index, "{typed}");
+        if kind == "clock" {
+            let clock =
+                segment.raw.trim_start_matches('~').trim_end_matches('+');
+            assert_eq!(segment.clock.as_deref(), Some(clock), "{typed}");
+            assert!(segment.is_clock(), "{typed}");
+        } else {
+            assert!(segment.clock.is_none(), "{typed}");
+        }
         let edge_label = match segment.edge {
             PastEdge::Start => "start",
             PastEdge::End => "end",
@@ -501,8 +522,6 @@ fn past_segment_suffix_lexical_teaching_rows() {
         ("x=~~+", "x=~~"),
         ("x=~~2", "x=~~"),
         ("x=2~01", "x=2~1"),
-        ("x=2~123", "future clock"),
-        ("x=2~0800", "future clock"),
         ("x=~2fix", "x=fix~2"),
         ("x=~2#deep-work", "x=#deep-work~2"),
         ("x=2~1~2", "one segment suffix"),
@@ -514,6 +533,10 @@ fn past_segment_suffix_lexical_teaching_rows() {
         ("x=3-", "x=3~"),
         ("x=deep-work", "x=#deep-work"),
         ("x=deep~work", "x=#deep-work"),
+        ("x=2~123", "four digits"),
+        ("x=2~08000", "four digits"),
+        ("x=2~2460", "hours are 00-23"),
+        ("x=2~0860", "hours are 00-23"),
     ];
     for (typed, rewrite) in rows {
         let err =
