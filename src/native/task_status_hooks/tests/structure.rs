@@ -291,6 +291,7 @@ fn both_managed_dependency_lines_are_not_pomodoro_task_links() {
         "- [ ] Open (0900-0930)",
         "  - ⛓️ **DEPENDS ON:** [[#^prerequisite]]",
         "  - 🧱 **BLOCKS:** [[#^dependent]]",
+        "  - 🧱 **MOVED:** [[#^dependent]] → [[#^target]]", // MC22
         "  - 🪢 **LINKS:** [[#^related]]",
         "  - 🪢 **LINKED FROM:** [[#^source]]",
         "  - [[#^worked]]",
@@ -312,6 +313,30 @@ fn blocks_lines_are_recognized_as_managed() {
         assert!(task_dependencies::blocks::is_blocks_line(line));
         assert!(task_dependencies::is_managed_dependency_line(line));
         assert!(task_dependencies::is_managed_link_line(line));
+    }
+}
+
+#[test]
+fn moved_lines_are_recognized_as_managed() {
+    // MC22: every MOVED verdict except not-a-line joins the managed
+    // registry, so Pomodoro and Task Link scanners skip it.
+    for line in [
+        "  - 🧱 **MOVED:** [[#^dependent]] → [[#^target]]",
+        "  - 🧱 **MOVED:** [[#^d]] -> [[#^t]]",
+        "  - 🧱 **MOVED:** [[#^d]] →",
+    ] {
+        assert!(task_dependencies::moved::is_moved_line(line), "{line}");
+        assert!(
+            task_dependencies::is_managed_dependency_line(line),
+            "{line}"
+        );
+        assert!(task_dependencies::is_managed_link_line(line), "{line}");
+    }
+    for line in [
+        "  - 🧱 **moved:** [[#^d]] → [[#^t]]",
+        "  - 🧱 **BLOCKS:** [[#^dependent]]",
+    ] {
+        assert!(!task_dependencies::moved::is_moved_line(line), "{line}");
     }
 }
 

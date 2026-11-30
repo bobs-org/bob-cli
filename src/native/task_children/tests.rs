@@ -14,6 +14,14 @@ fn classifies_managed_links_logs_drawers_and_nested_tasks() {
             TaskChildKind::ManagedLink(ManagedLinkKind::Blocks),
         ),
         (
+            "\t- 🧱 **MOVED:** [[#^dependent]] → [[#^target]]",
+            TaskChildKind::ManagedLink(ManagedLinkKind::Moved),
+        ),
+        (
+            "\t- 🧱 **MOVED:** [[#^d]] →",
+            TaskChildKind::ManagedLink(ManagedLinkKind::Moved),
+        ),
+        (
             "\t- 🪢 **LINKS:** [[#^related]]",
             TaskChildKind::ManagedLink(ManagedLinkKind::Links),
         ),

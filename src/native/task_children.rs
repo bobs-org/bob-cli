@@ -16,6 +16,7 @@ use super::{
 pub(crate) enum ManagedLinkKind {
     DependsOn,
     Blocks,
+    Moved,
     Links,
     LinkedFrom,
     SubProjects,
@@ -90,6 +91,8 @@ pub(crate) fn classify_task_child_with_filter(
             ManagedLinkKind::DependsOn
         } else if task_dependencies::blocks::is_blocks_line(line) {
             ManagedLinkKind::Blocks
+        } else if task_dependencies::moved::is_moved_line(line) {
+            ManagedLinkKind::Moved
         } else if task_relations::is_links_line(line) {
             ManagedLinkKind::Links
         } else {

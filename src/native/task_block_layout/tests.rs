@@ -335,6 +335,7 @@ fn zones_name_every_task_child_kind() {
     for (line, zone) in [
         ("\t- ❌ **CANCEL LOG**", Zone::CancelLog),
         ("\t- ⛓️ **DEPENDS ON:** [[#^a]]", Zone::ManagedLinks),
+        ("\t- 🧱 **MOVED:** [[#^d]] → [[#^t]]", Zone::ManagedLinks),
         ("\t- [ ] a requirement", Zone::Reqs),
         ("\t- [-] dropped requirement", Zone::Reqs),
         ("\t- a plain note", Zone::Authored),

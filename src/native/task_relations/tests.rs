@@ -5,6 +5,7 @@ use super::super::capture::parse_managed_task_log_marker;
 use super::super::task_dependencies::{
     blocks::{self, BlocksLine, BlocksLinePlan, BlocksUpdateKind},
     format::canonical_link,
+    moved,
     parse::{self as dep_parse, DependencyLine},
 };
 use super::super::vault_links::NoteIndex;
@@ -221,6 +222,7 @@ fn lk19_cross_parse_vectors() {
     let linked_from = "- 🪢 **LINKED FROM:** [[#^b]]";
     let depends = "- ⛓️ **DEPENDS ON:** [[#^a]]"; // DP1
     let blocks = "- 🧱 **BLOCKS:** [[#^a]]"; // BK1
+    let moved_line = "- 🧱 **MOVED:** [[#^d]] → [[#^t]]"; // MD-L1
     assert_eq!(
         dep_parse::parse_dependency_line(links),
         DependencyLine::NotALine
@@ -237,6 +239,18 @@ fn lk19_cross_parse_vectors() {
     assert_eq!(parse_links_line(blocks), LinksLine::NotALine);
     assert_eq!(parse_linked_from_line(depends), LinkedFromLine::NotALine);
     assert_eq!(parse_linked_from_line(blocks), LinkedFromLine::NotALine);
+    // MC26: relation recognisers never claim a MOVED line, and the
+    // MOVED parser never claims relation lines.
+    assert_eq!(parse_links_line(moved_line), LinksLine::NotALine);
+    assert_eq!(parse_linked_from_line(moved_line), LinkedFromLine::NotALine);
+    assert!(!is_links_line(moved_line));
+    assert!(!is_linked_from_line(moved_line));
+    assert!(!is_relation_line(moved_line));
+    assert_eq!(moved::parse_moved_line(links), moved::MovedLine::NotALine);
+    assert_eq!(
+        moved::parse_moved_line(linked_from),
+        moved::MovedLine::NotALine
+    );
 }
 
 #[test]
@@ -444,6 +458,28 @@ fn lw7_lw8_insert_slots() {
         RelationSlotKind::Links,
     );
     assert_eq!(slot.line_index, 1); // LW8 first child
+}
+
+#[test]
+fn links_slot_lands_after_moved_lines() {
+    // §4 slot extension: LINKS goes after the last direct-child
+    // subtree of Cancel Log, Depends-On, BLOCKS, MOVED, or legacy
+    // Sub-projects. A MOVED line anchors like BLOCKS; an existing
+    // MOVED line is never relocated (MD-L24).
+    let with_moved = [
+        "- [-] #task S ^s",
+        "  - ⛓️ **DEPENDS ON:** [[#^a]]",
+        "  - 🧱 **MOVED:** [[#^d]] → [[#^t]]",
+        "  - user child",
+    ];
+    let slot = relation_insert_slot(
+        &with_moved,
+        &BTreeSet::new(),
+        0,
+        RelationSlotKind::Links,
+    );
+    assert_eq!(slot.line_index, 3);
+    assert_eq!(slot.indent, "  ");
 }
 
 #[test]

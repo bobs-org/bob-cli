@@ -8,6 +8,7 @@ use super::super::task_dependencies::{
         cmp_blocks_links, direct_child_lines, is_blocks_line, is_cancel_log,
         leading_whitespace, subtree_end,
     },
+    moved::is_moved_line,
     parse::is_dependency_line,
 };
 use super::parse::{is_subprojects_line, links_children_of};
@@ -100,6 +101,7 @@ pub(crate) fn relation_insert_slot(
         if is_cancel_log(line)
             || is_dependency_line(line)
             || is_blocks_line(line)
+            || is_moved_line(line)
             || is_subprojects_line(line)
         {
             last_anchor = Some(index);

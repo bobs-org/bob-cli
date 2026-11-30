@@ -464,18 +464,24 @@ fn pathless_archive_links_gain_the_source_note_path() {
     ]);
     let stayed_headings = BTreeSet::new();
     let repair = repair_pathless_archive_links(
-        "- [x] #task Archived ^moved\n  - ⛓️ **DEPENDS ON:** [[#^open]] • [[#^moved]]\n  - 🧱 **BLOCKS:** [[#^blocks]]\n  - 🪢 **LINKS:** [[#^related]]\n  - 🪢 **LINKED FROM:** [[#^source]]\n  - ![[#^held]]\n  - [[other#^open]]\n```\n- [[#^open]]\n```\n`[[#^open]]`\n",
+        "- [x] #task Archived ^moved\n  - ⛓️ **DEPENDS ON:** [[#^open]] • [[#^moved]]\n  - 🧱 **BLOCKS:** [[#^blocks]]\n  - 🧱 **MOVED:** [[#^moved]] → [[#^open]]\n  - 🪢 **LINKS:** [[#^related]]\n  - 🪢 **LINKED FROM:** [[#^source]]\n  - ![[#^held]]\n  - [[other#^open]]\n```\n- [[#^open]]\n```\n`[[#^open]]`\n",
         "projects/Work",
         &stayed,
         &stayed_headings,
     );
-    assert_eq!(repair.link_count, 5);
+    assert_eq!(repair.link_count, 6);
     assert!(repair.contents.contains(
         "- ⛓️ **DEPENDS ON:** [[projects/Work#^open]] • [[#^moved]]"
     ));
     assert!(repair
         .contents
         .contains("- 🧱 **BLOCKS:** [[projects/Work#^blocks]]"));
+    // MC27: both MOVED links qualify like any managed line — the moved
+    // dependent stays pathless (it moved with the block) while the
+    // stayed target gains the source note path.
+    assert!(repair
+        .contents
+        .contains("- 🧱 **MOVED:** [[#^moved]] → [[projects/Work#^open]]"));
     assert!(repair
         .contents
         .contains("- 🪢 **LINKS:** [[projects/Work#^related]]"));

@@ -14,17 +14,25 @@ use std::{
 
 pub(crate) mod blocks;
 pub(crate) mod format;
+pub(crate) mod moved;
 pub(crate) mod parse;
 
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod moved_tests;
+
 pub(crate) use parse::{is_dependency_line, DependencyLine};
 
-/// Whether `line` is either machine-owned dependency child line. Keep
-/// both managed lines out of Task Link and embedded-tree scans.
+/// Whether `line` is a machine-owned dependency child line. Keep
+/// every managed line out of Task Link and embedded-tree scans.
+/// A malformed MOVED line still counts: every verdict except
+/// not-a-line is a managed line for exclusion purposes.
 pub(crate) fn is_managed_dependency_line(line: &str) -> bool {
-    is_dependency_line(line) || blocks::is_blocks_line(line)
+    is_dependency_line(line)
+        || blocks::is_blocks_line(line)
+        || moved::is_moved_line(line)
 }
 
 /// Whether `line` is a machine-owned dependency or relation child.

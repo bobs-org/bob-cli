@@ -958,6 +958,9 @@ mod managed_dependency_tests {
             "- [ ] #task Root ^root\n",
             "  - ⛓️ **DEPENDS ON:** ![[#^prerequisite]]\n",
             "  - 🧱 **BLOCKS:** ![[#^dependent]]\n",
+            // MC23: a frozen MOVED line is never a tree edge, so tree
+            // close skips its dependents.
+            "  - 🧱 **MOVED:** ![[#^moved]] → ![[#^target]]\n",
             "  - 🪢 **LINKS:** ![[#^related]]\n",
             "  - 🪢 **LINKED FROM:** ![[#^source]]\n",
             "  - user child ![[#^subtask]]\n",
@@ -971,7 +974,7 @@ mod managed_dependency_tests {
             description: "Root".to_string(),
             block_id: Some("root".to_string()),
             section: None,
-            child_count: 5,
+            child_count: 6,
             block_end: contents.len(),
             digest: "00000000".to_string(),
             task_kind: Some("task"),
