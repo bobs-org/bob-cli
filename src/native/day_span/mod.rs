@@ -1,0 +1,17 @@
+//! Pure day-span engine for Gap Time.
+//!
+//! One engine computes every Gap Time fact from the ledger at read time.
+//! It shares normalized half-open intervals and union/gap subtraction
+//! between the reporting view (`compute`) and the legacy capture catalog
+//! (`catalog`), so the gap a surface shows is always a gap `x=` can fill.
+
+// The span-engine phase (bob-cli-s8.1) ships the pure engine, vectors,
+// and contract. Later bob-cli-s8 phases consume it: clock-pin-fills
+// (s8.3), stats-gap-time, and agenda-gap-time.
+pub(crate) mod adapter;
+pub(crate) mod catalog;
+pub(crate) mod compute;
+pub(crate) mod interval;
+pub(crate) mod schema;
+#[cfg(test)]
+mod vector_tests;

@@ -10,7 +10,7 @@ groups:
         reader: guides/add-prerequisites.md
       - stem: command-catalog
         summary: "Command catalog protocol: `bob __catalog --protocol 1` handshake, fields, inclusion, and coverage"
-        order: 43
+        order: 44
       - stem: completion
         summary: "Shell completion: the runtime model, protocol 1, and what completes"
         order: 3
@@ -53,7 +53,7 @@ groups:
         reader: guides/deploy-obsidian-plugins.md
       - stem: tick
         summary: "`bob tick` ordered background work, cadence, gates, and results"
-        order: 53
+        order: 54
   - title: "Tasks and projects"
     entries:
       - stem: dashboard
@@ -97,75 +97,78 @@ groups:
       - stem: stats
         summary: "Daily Stats metrics, `bob stats`, JSON, the v1 review journal, and the Obsidian Stats page"
         order: 29
+      - stem: gap-time
+        summary: "Gap Time: the day-span engine, `day_span` JSON, and the read-only untracked-time contract"
+        order: 30
       - stem: task-dependencies
         summary: "Task dependency links: Depends-On line, BLOCKS mirror, successor offers, project-dependency contract, plus conformance vectors"
-        order: 30
+        order: 31
         reader: guides/add-prerequisites.md
       - stem: task-relations
         summary: "Task relations: directed LINKS edges, the generated LINKED FROM mirror, inert text mentions, and `~` / `~~` capture"
-        order: 31
+        order: 32
       - stem: log-recall
         summary: "Vault-derived phrase history from Schedule, Work, Rotten, and Cancel Logs, including `bob logs list` and shared client behavior"
-        order: 54
+        order: 55
       - stem: task-move
         summary: "`bob task move` selection, preservation, link repair, guarded writes, and sync behavior"
-        order: 32
+        order: 33
       - stem: task-archive
         summary: "`bob task archive` eligibility, holds, pairing, link repair, guarded writes, preview, JSON, and Git behavior"
-        order: 33
+        order: 34
       - stem: task-merge
         summary: "`bob task merge` folding tasks into a task, drawer, or section, merge labels, and guarded writes"
-        order: 34
+        order: 35
       - stem: task-split
         summary: "`bob task split` promoting bullets into tasks, stubs, mentions, and conformance vectors"
-        order: 35
+        order: 36
       - stem: task-requirements
         summary: "Task requirements: recognition, derived state, layout, rendering, authoring, carry, card, promotion, migration, and vectors"
-        order: 55
+        order: 56
       - stem: task-drawers
         summary: "Task drawer headers: dual recognition, identity, Notes home, Obsidian trays and typing, limited title round-trip, source ranges, and marker JSON"
-        order: 57
+        order: 58
       - stem: snooze
         summary: "Snoozed tasks: later-today Task Links, the ## Snoozed row grammar, the injected zoned time grammar, resolved-state classification, live_targets, and conformance vectors"
-        order: 60
+        order: 61
       - stem: snooze-marks
         summary: "Snooze marks: the display-only alarm clock, woken pill, Snoozed row paint, heading summary, plan chip, and SM-* conformance vectors"
-        order: 61
+        order: 62
       - stem: task-status-hooks
         summary: "`bob task reconcile` Pomodoro-driven task status"
-        order: 36
+        order: 37
         reader: concepts/tasks-and-lanes.md
       - stem: task-link-marks
         summary: "Task link marks: status rings on links that point to tasks, in Live Preview and Reading view"
-        order: 37
+        order: 38
       - stem: task-tag-marks
         summary: "Task tag marks: the teal hash glyph that replaces the `#task` pill; explicit types render as colored `#TYPE`"
-        order: 38
+        order: 39
       - stem: mail-link-marks
         summary: "Mail link marks: the display-only reply badge, no-reply pill, and Also-replied tooltip pip on Gmail-watched tasks"
-        order: 48
+        order: 49
       - stem: mail-close-card
         summary: "Mail Close Card: the shared Gmail Task close model, copy, digest vectors, and per-surface confirmation contract"
-        order: 58
+        order: 59
       - stem: today-marks
         summary: "Today marks: a display-only tomato on task lines linked under today's open Pomodoros"
-        order: 39
+        order: 40
         reader: concepts/today-and-the-pomodoro-ledger.md
       - stem: frees-marks
         summary: "Frees marks: a quiet `🔑 N` after Task Links in today's ledger whose task is the last blocker of N open tasks"
-        order: 40
+        order: 41
       - stem: keep-moving-marks
         summary: "Keep-moving marks: a quiet `⏭ N` after the last planned Task Link of a project, forecasting the Keep ‹N› moving picker"
-        order: 41
+        order: 42
       - stem: off-clock-link-chips
         summary: "Off-clock link chips: the Event Task `off` chip after ledger Task Links whose task resolves off the clock, tagged or inherited"
-        order: 45
+        order: 46
       - stem: event-link-times
         summary: "Event link times: the Event Task's time pill beside ledger Task Links that point at it"
-        order: 46
+        order: 47
       - stem: decay-ladder
         summary: "Decay ladder live verification: isolated Obsidian e2e for keeps, the rung-aware card, step, stay, drop, undo, and batch skip"
-        order: 44
+        order: 45
   - title: "References"
     entries:
       - stem: dataview
@@ -181,7 +184,7 @@ groups:
         reader: guides/recover-reference-job.md
       - stem: meeting-notes
         summary: "`bob ref meet` meeting notes as a `meetings` reference, with recap ownership, overwrite, and queue"
-        order: 59
+        order: 60
         reader: guides/file-meeting-notes.md
   - title: "Vault"
     entries:
@@ -191,24 +194,24 @@ groups:
         historical: true
       - stem: vault-git-sync
         summary: "Git-only Bob vault sync operations, triggers, conflict copies, Keep receipts, and the Stats review journal"
-        order: 42
+        order: 43
         reader: guides/sync-vault-across-machines.md
       - stem: attachments
         summary: "Attachment origin journal, resolution states, `bob attachments import` / `origin`, and `%c` recording"
-        order: 47
+        order: 48
       - stem: records
         summary: "Albums and record notes: list/check, album create/sync/update, owner catalogs, schemas, record capture/update, and guarded writes"
-        order: 49
+        order: 50
       - stem: areas
         summary: "`bob areas` list and check, nested `## Areas` catalogs, JSON, and findings"
-        order: 50
+        order: 51
       - stem: notebooks
         summary: "`bob notebooks` list, check, sync, and create, the generated Notebooks catalog, JSON, and teaching refusals"
-        order: 51
+        order: 52
       - stem: bank
         summary: "Bank hub, month notes, row grammar, reports, acknowledgements, guarded OFX/CSV imports, journal, and JSON"
-        order: 52
+        order: 53
         reader: guides/acknowledge-bank-transactions.md
       - stem: props
         summary: "Note properties: ordered frontmatter inventory, ownership roles, guarded `bob props show` / `update`, undo, and JSON"
-        order: 56
+        order: 57

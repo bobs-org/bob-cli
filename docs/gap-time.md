@@ -1,0 +1,242 @@
+# Gap Time
+
+Gap Time is the untracked time inside each day's span: the minutes between
+the first timed Pomodoro's start and the last timed session's end that no
+session covers. Bob computes every value from the ledger at read time.
+Nothing is ever written to the vault: no gap rows, no `gap::` keys, no
+frontmatter counters.
+
+Gap Time is absence of a session record, not evidence of idleness,
+distraction, or waste.
+
+## Definition
+
+For canonical daily note D, at instant _now_ (today) or day end (past days):
+
+- **Timed session:** a `## Pomodoros` row with a `**HHMM-HHMM**` span that
+  is closed (`[x]` with `[t::]`/`[off::]` or a legacy bare span). Today
+  only, an open row that has already started (running, including overdue)
+  also counts, occupying `start → now`. Never counted: `()` placeholders,
+  zero-length rows, canceled `[-]` rows, rows not yet started, and open rows
+  on past days (those get an `open_past_pomodoro` warning).
+- **Intervals** are half-open `[start, end)`: touching sessions neither
+  overlap nor gap. A row whose end is before its start wraps (`end + 1440`)
+  and is clamped to D's `[00:00, 24:00)` frame. Time a previous day's row
+  carries past midnight is not part of D. Rows sort by time, never by file
+  order. The written range is authoritative for position; credit fields are
+  ignored for geometry, though credit totals elsewhere are untouched. Times
+  are ledger wall-clock.
+- **Span:** `[min start, max end]` over timed sessions. No timed session
+  means no span: every value is missing, never zero.
+- **Tracked:** the measure of the union of timed intervals. `worked` and
+  `off_clock` split it by clock; `overlap` is reported separately as a
+  diagnostic. For a disjoint breakdown, a minute covered by both clocks
+  counts once in Worked; the remainder counts in Off-clock.
+- **Gap:** a maximal uncovered interval inside the span. Gap Time is the sum
+  of gaps. Gaps of 5 minutes or more are _numbered_ (the `~n gap` segments
+  `x=` fills) and _ranked_ by minutes descending (ties go to the earlier
+  start). Sub-5-minute slivers count in the total but stay unnumbered,
+  unranked, and unlabelled. A gap is `labelled` when its rank is ≤ 3 and it
+  lasts at least 30 minutes.
+- **Open gap (today):** the latest session end → now, while nothing runs and
+  at least one session has ended. It is reported apart and never included in
+  settled Gap Time or coverage. At zero elapsed tail, the state is still
+  `open_gap` with zero live minutes.
+- **States:** `none` (past day, no span), `not_started` (today, no timed
+  session yet), `running`, `open_gap`, and `closed` (past day with a span).
+  No previous-day live edge survives rollover.
+- **Quality** is `ok` or `partial`. It is `partial` when warnings make the
+  number doubtful: `open_past_pomodoro`, `multiple_open_pomodoros`,
+  `overdue_pomodoro` (more than 10 minutes past the planned end), or
+  `malformed_row`. Overlap alone is a diagnostic, never partial.
+- **Periods (later):** period Gap Time is the sum of daily Gap Time. Period
+  coverage is pooled (`Σ tracked ÷ Σ span` over days with a span), never an
+  average of daily percentages. Today is excluded from completed-period
+  comparisons and shown as "so far". These rules are the contract for later
+  phases; this phase implements no period facts.
+
+## Not Gap Time
+
+- Off-clock time: Worked and Off-clock sessions are both tracked. Recording
+  lunch off-clock _reduces_ Gap Time.
+- `#untracked`: a deprecated `#off` alias. It selects the Off-clock lens; it
+  does not mean a gap.
+- `-k untracked`: the Off-clock Stats lens. Gap Time is clock-blind.
+- The agenda's forward `events.gap` ("38m free"): a calendar free window,
+  not ledger absence.
+- Stats `not_tracked`: a pre-adoption day with no tracked minutes, not a gap
+  total.
+- Total's overlapping sum: Total sums sessions and can double-count overlaps.
+  Gap Time uses the union, counted once.
+
+## Limitations
+
+- Ledger wall-clock: daylight-saving transitions are a two-days-a-year
+  limitation. Times are read as written.
+- No carry-in: time a previous day's row carries past midnight is not part of
+  today. Stats homes pins an overnight `2200-0100` as `(1320, 1500)` for
+  cross-day overlap detection; day-span geometry clips the same row to
+  `(1320, 1440)`.
+- Credit versus geometry: `[t:: Nm]` and `[off:: Nm]` change credit totals,
+  never positions. A session's written range is authoritative for Gap Time.
+- Overlap breakdown: a minute covered by both clocks counts once in Worked.
+  `overlap` is the duration covered by two or more session intervals,
+  counted once even for triple overlaps. It does not lower quality.
+
+## The `day_span` block (schema 1, `version: 1`)
+
+One serializer in `src/native/day_span/` produces this block for every
+surface. Clients may rely only on these fields. Public commands do not emit
+the block in the span-engine phase; all current command goldens are
+unchanged.
+
+```json
+"day_span": {
+  "version": 1,
+  "date": "2026-11-29",
+  "as_of": "2026-11-29T17:45:00-05:00",
+  "state": "open_gap",
+  "quality": "ok",
+  "span": {"start": "07:35", "end": "17:10", "minutes": 575},
+  "tracked": {"minutes": 215, "worked": 190, "off_clock": 25, "overlap": 0},
+  "gaps": {"minutes": 360, "count": 12, "numbered": 9},
+  "coverage_bp": 3739,
+  "live": {"kind": "open_gap", "since": "17:10", "minutes": 35},
+  "segments": [
+    {"kind": "session", "start": "07:35", "end": "08:00", "minutes": 25,
+     "clock": "worked", "name": "PLAN", "line": 31, "hue": null},
+    {"kind": "gap", "start": "11:30", "end": "12:55", "minutes": 85,
+     "rank": 1, "labelled": true, "segment": "~11"}
+  ],
+  "display": {
+    "span": "9h 35m", "tracked": "3h 35m", "gaps": "6h 00m", "coverage": "37%",
+    "open": "35m",
+    "summary": "Day span 07:35 to 17:10, 9 hours 35 minutes: 3 hours 35 minutes tracked, 37 percent; 6 hours in 12 gaps; largest 11:30 to 12:55, 1 hour 25 minutes; open gap 35 minutes since 17:10."
+  },
+  "warnings": [{"code": "open_past_pomodoro", "line": 61, "message": "…"}]
+}
+```
+
+- `as_of` is present only for today. `live` is present only in `running`
+  or `open_gap`. A running `live` has `kind: "running"`, `since` set to the
+  session start, and the session's `line`.
+- Segments are chronological. Sessions may overlap one another, but gaps
+  never overlap anything. The running session is a `session` segment with
+  `"running": true` whose `end` is `as_of`'s minute.
+- `segment` (the current `~n`) is informational only; fills never use it.
+  `fill` appears only on today's numbered gaps and on `live` for an open
+  gap, and is added by `clock-pin-fills`. Earlier phases ship the block
+  without it.
+- `hue` is Bob's root hue slot when the producer already has it, else
+  `null`. Stats producers also add `root` and `type`. Clients render the hue
+  Bob reports.
+- `display.summary` is the one spoken sentence every surface uses for
+  accessibility. Coverage display rounds half-up to whole percent, but never
+  shows `100%` while any gap minute exists and never `0%` while any tracked
+  minute exists. Missing values display `–`. Summaries distinguish settled
+  totals, live elapsed minutes, and doubtful rows.
+- `span.end` renders end-of-day as `24:00`, never `00:00`. Capture retains
+  its existing `0000` label.
+
+### Numbered-catalog boundary
+
+The full reporting envelope can contain a newly bracketed gap after the last
+closed end when a session is running. It counts and ranks normally but is
+outside the legacy numbered catalog. `numbered` counts all gaps meeting the
+five-minute rule, while `segment` is optional when there is no existing `~n`.
+The engine never invents a selector and never renumbers capture to decorate
+the envelope. Gap rank (longest first) and capture index (newest first) are
+different orderings; both are carried so each surface can sort its own way.
+The later clock-pin phase adds stable fills for these gaps. See Surfaces →
+Fills.
+
+## Visual language and copy deck
+
+The day is a thread, sessions are beads, and gaps are bare thread. There is
+no red, no hatch, no shame, and no score. Worked beads take the lane hue,
+off-clock beads are dashed, the open gap is a dashed thread to a hairline
+now tick, and only the three largest gaps of 30 minutes or more get quiet
+duration labels. The same ribbon appears in the Day Strip, in week notes'
+When weave, in the Stats Dash day panel, as a terminal text ribbon, and in
+the capture panel's idle view.
+
+| Element        | Obsidian (CSS)                                                  | Mac (SwiftUI) | Terminal |
+| -------------- | --------------------------------------------------------------- | ------------- | -------- |
+| Track          | span-scaled, 8 px row; faint 1 px hour ticks under it           | 16 pt fixed row | ~48 cells |
+| Worked bead    | 6 px, 2 px radius, lane hue; 1 px notch between touching beads  | root hue slot, else neutral | `█` in hue |
+| Off-clock bead | same hue at a light tint with a 1 px dashed outline             | dash `[3, 2]` | `▒` |
+| Gap            | 1 px hairline thread in `--text-faint`                          | `.tertiary` hairline | `·` |
+| Labelled gap   | `1h 25m`, 10 px tabular `--text-muted`, centred with padding    | only when ≥ 44 pt wide | — |
+| Open gap       | 1 px dashed thread to now in `--interactive-accent` at ~55%     | accent dashed | `┄` |
+| Running bead   | filled to now with a 2 px accent leading edge                   | pink (the Now colour) | `█` |
+| Now tick       | 1 px × 12 px hairline, accent                                   | hairline | `│` |
+| Ends           | start time left, end (or now) right; 10 px tabular muted        | caption, monospaced digits | `07:35 … 17:45` |
+| Doubtful data  | `◆ 1 open row needs closing` in `--text-warning`                | `.orange` text | `◆` |
+
+Copy (exact strings, shared everywhere):
+
+| Where              | Text                                                         |
+| ------------------ | ------------------------------------------------------------ |
+| Fact label / value | `Gaps` / `6h 00m`                                            |
+| Today hint         | `┄ +35m open`, beside the typical line                       |
+| Coverage           | `37% tracked`                                                |
+| Gap tooltip        | `Gap 11:30–12:55 · 1h 25m`; today adds `· click to copy x=~1130` |
+| Open gap tooltip   | `Open gap since 17:10 · 35m · counts once the next session starts · click to copy x=~1710` |
+| Session tooltip    | `BUILD 11:00–11:25 · 25m · bob`; off-clock reads `◌ MEET 08:30–08:45 · 15m off-clock · love` |
+| Running tooltip    | `BUILD running since 17:20 · 25m so far`                     |
+| No span            | fact `–`; no ribbon row                                      |
+
+Rules for every surface:
+
+- Everything carried by colour is also carried by text.
+- Numerals are tabular. Updates happen at minute granularity with no
+  per-second animation, and reduced motion is respected.
+- Forced-colours mode maps beads to `CanvasText` and thread to `GrayText`.
+- Warning treatment is reserved for doubtful data, never for a long gap.
+
+## Surfaces
+
+Later phases paint this contract. Nothing below has shipped in the
+span-engine phase; public commands, flags, and goldens are unchanged.
+
+### Fills
+
+Clock pins (`x=~HHMM`), whole-gap picker rows, fill tokens, and off-clock
+fills land in `clock-pin-fills`. The engine already carries the `segment`
+association that phase needs; it emits no `fill` and no executable hint yet.
+The `open_hint` teaching text (open gaps of 15 minutes or more) is a later
+extension point in `display`.
+
+### Stats
+
+The `span` metric kind (`gaps`, `coverage`), `day_spans` JSON, the open
+past-row lint, gap-size and hour parts, the `gap_time` window block, and
+health counters land in `stats-gap-time`. No Stats output changes here.
+
+### Agenda
+
+The idle agenda `day_span` block, the coloured text ribbon, and
+`bob pomodoro -g/--gaps` land in `agenda-gap-time`. No agenda output changes
+here.
+
+### Periods
+
+The Gaps period fact, pooled coverage, `charts.when`, briefs, and
+cross-surface parity land in `periods-gap-time`. No period facts change here.
+
+### Obsidian
+
+The Day Strip GAPS fact, the shared day-ribbon renderer, the period weave and
+When view, and the Stats Dash coverage/gaps tiles and Gap time panels land
+in `day-strip-ribbon`, `period-strip-when`, and `stats-dash-gap-time`. No
+plugin changes here.
+
+### Capture panel
+
+The idle agenda day ribbon row, its tick, folding, and accessibility land in
+`mac-day-ribbon`. No Mac Capture changes here.
+
+### Menu bar
+
+The `[GAPS]` token, Gap time tooltip lines, and the phi anchor land in
+`menu-bar-gaps`. No Hammerspoon changes here.

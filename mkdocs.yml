@@ -121,6 +121,7 @@ plugins:
           - randomize.md
           - periods.md
           - stats.md
+          - gap-time.md
           - task-dependencies.md
           - task-requirements.md
           - task-drawers.md
@@ -365,6 +366,7 @@ nav:
               - "Randomize": randomize.md
               - "Period Notes": periods.md
               - "Daily Stats": stats.md
+              - "Gap Time": gap-time.md
               - "Task dependency links": task-dependencies.md
               - "Task relations": task-relations.md
               - "Move open tasks between notes": task-move.md

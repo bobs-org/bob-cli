@@ -1,0 +1,540 @@
+//! Shared schema-1 serializer for `day_span`.
+//!
+//! Independent of any command. Public commands do not emit this block in
+//! the span-engine phase; later phases consume it without new time math.
+//! The `open_hint` teaching text (>=15-minute open gaps) is a later
+//! extension point and is intentionally absent here.
+
+use serde_json::{Map, Value};
+
+use super::compute::{DaySpan, LiveView, Segment, State};
+use crate::native::stats::series::format_minutes;
+
+fn format_hhmm_colon(minutes: i64) -> String {
+    let minutes = minutes.clamp(0, 1440);
+    if minutes == 1440 {
+        return "24:00".to_string();
+    }
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+fn format_long(minutes: i64) -> String {
+    let minutes = minutes.max(0);
+    let hours = minutes / 60;
+    let rest = minutes % 60;
+    match (hours, rest) {
+        (0, 0) => "0 minutes".to_string(),
+        (0, 1) => "1 minute".to_string(),
+        (0, _) => format!("{rest} minutes"),
+        (1, 0) => "1 hour".to_string(),
+        (_, 0) if hours == 1 => "1 hour".to_string(),
+        (_, 0) => format!("{hours} hours"),
+        (1, 1) => "1 hour 1 minute".to_string(),
+        (1, _) => format!("1 hour {rest} minutes"),
+        (_, 1) => format!("{hours} hours 1 minute"),
+        (_, _) => format!("{hours} hours {rest} minutes"),
+    }
+}
+
+fn coverage_display(day: &DaySpan) -> Option<u32> {
+    let bp = day.coverage_bp?;
+    let mut percent = (bp + 50) / 100;
+    if day.gaps_minutes > 0 && percent >= 100 {
+        percent = 99;
+    }
+    if day.tracked.minutes > 0 && percent == 0 {
+        percent = 1;
+    }
+    Some(percent)
+}
+
+fn summary_for(day: &DaySpan) -> String {
+    let date = day.date.format("%Y-%m-%d").to_string();
+    let Some(span) = day.span else {
+        return match day.state {
+            State::NotStarted => {
+                let mut text = format!("No timed Pomodoros yet on {date}.");
+                if !day.warnings.is_empty() {
+                    text.push_str(" Some rows need attention.");
+                }
+                text
+            }
+            _ => {
+                let mut text = format!("No timed Pomodoros on {date}.");
+                if !day.warnings.is_empty() {
+                    text.push_str(" Some rows need attention.");
+                }
+                text
+            }
+        };
+    };
+    let start = format_hhmm_colon(span.start);
+    let end = format_hhmm_colon(span.end);
+    let coverage = coverage_display(day)
+        .map_or("–".to_string(), |percent| format!("{percent} percent"));
+    let mut text = format!(
+        "Day span {start} to {end}, {}: {} tracked, {coverage}; {} in {} gaps",
+        format_long(span.minutes),
+        format_long(day.tracked.minutes),
+        format_long(day.gaps_minutes),
+        day.gaps_count,
+    );
+    let mut largest: Option<(i64, i64, i64)> = None;
+    for segment in &day.segments {
+        if let Segment::Gap(gap) = segment
+            && let Some(current) = largest
+        {
+            if (gap.minutes, -(gap.start as i64))
+                > (current.2, -(current.0 as i64))
+            {
+                largest = Some((gap.start, gap.end, gap.minutes));
+            }
+        } else if let Segment::Gap(gap) = segment {
+            largest = Some((gap.start, gap.end, gap.minutes));
+        }
+    }
+    if let Some((start, end, minutes)) = largest.filter(|gap| gap.2 > 0) {
+        text.push_str(&format!(
+            "; largest {} to {}, {}",
+            format_hhmm_colon(start),
+            format_hhmm_colon(end),
+            format_long(minutes),
+        ));
+    }
+    match &day.live {
+        Some(LiveView::Running { since, minutes, .. }) => {
+            text.push_str(&format!(
+                "; running since {}, {} so far",
+                format_hhmm_colon(*since),
+                format_long(*minutes),
+            ));
+        }
+        Some(LiveView::OpenGap { since, minutes }) => {
+            text.push_str(&format!(
+                "; open gap {} since {}",
+                format_long(*minutes),
+                format_hhmm_colon(*since),
+            ));
+        }
+        None => {}
+    }
+    if !day.warnings.is_empty() {
+        text.push_str(" Some rows need attention.");
+    }
+    text.push('.');
+    text
+}
+
+/// Typed shared writer for schema 1.
+pub(crate) fn to_json_value(
+    day: &DaySpan,
+    as_of: Option<&str>,
+    is_today: bool,
+) -> Value {
+    let mut root = Map::new();
+    root.insert("version".to_string(), Value::from(1));
+    root.insert(
+        "date".to_string(),
+        Value::from(day.date.format("%Y-%m-%d").to_string()),
+    );
+    if is_today && let Some(as_of) = as_of {
+        root.insert("as_of".to_string(), Value::from(as_of.to_string()));
+    }
+    root.insert(
+        "state".to_string(),
+        Value::from(day.state.as_str().to_string()),
+    );
+    root.insert(
+        "quality".to_string(),
+        Value::from(day.quality.as_str().to_string()),
+    );
+    match day.span {
+        Some(span) => {
+            let mut value = Map::new();
+            value.insert(
+                "start".to_string(),
+                Value::from(format_hhmm_colon(span.start)),
+            );
+            value.insert(
+                "end".to_string(),
+                Value::from(format_hhmm_colon(span.end)),
+            );
+            value.insert("minutes".to_string(), Value::from(span.minutes));
+            root.insert("span".to_string(), Value::Object(value));
+        }
+        None => {
+            root.insert("span".to_string(), Value::Null);
+        }
+    }
+    let mut tracked = Map::new();
+    tracked.insert("minutes".to_string(), Value::from(day.tracked.minutes));
+    tracked.insert("worked".to_string(), Value::from(day.tracked.worked));
+    tracked.insert("off_clock".to_string(), Value::from(day.tracked.off_clock));
+    tracked.insert("overlap".to_string(), Value::from(day.tracked.overlap));
+    root.insert("tracked".to_string(), Value::Object(tracked));
+    let mut gaps = Map::new();
+    gaps.insert("minutes".to_string(), Value::from(day.gaps_minutes));
+    gaps.insert(
+        "count".to_string(),
+        Value::from(i64::try_from(day.gaps_count).unwrap_or(i64::MAX)),
+    );
+    gaps.insert(
+        "numbered".to_string(),
+        Value::from(i64::try_from(day.gaps_numbered).unwrap_or(i64::MAX)),
+    );
+    root.insert("gaps".to_string(), Value::Object(gaps));
+    match day.coverage_bp {
+        Some(bp) => {
+            root.insert("coverage_bp".to_string(), Value::from(i64::from(bp)));
+        }
+        None => {
+            root.insert("coverage_bp".to_string(), Value::Null);
+        }
+    }
+
+    let mut segments = Vec::new();
+    for segment in &day.segments {
+        match segment {
+            Segment::Session(session) => {
+                let mut value = Map::new();
+                value.insert(
+                    "kind".to_string(),
+                    Value::from("session".to_string()),
+                );
+                value.insert(
+                    "start".to_string(),
+                    Value::from(format_hhmm_colon(session.start)),
+                );
+                value.insert(
+                    "end".to_string(),
+                    Value::from(format_hhmm_colon(session.end)),
+                );
+                value.insert(
+                    "minutes".to_string(),
+                    Value::from(session.minutes),
+                );
+                value.insert(
+                    "clock".to_string(),
+                    Value::from(match session.clock {
+                        super::adapter::RowClock::Worked => "worked",
+                        super::adapter::RowClock::OffClock => "off_clock",
+                    }),
+                );
+                match &session.name {
+                    Some(name) => {
+                        value.insert(
+                            "name".to_string(),
+                            Value::from(name.clone()),
+                        );
+                    }
+                    None => {
+                        value.insert("name".to_string(), Value::Null);
+                    }
+                }
+                value.insert(
+                    "line".to_string(),
+                    Value::from(i64::try_from(session.line).unwrap_or(0)),
+                );
+                match &session.hue {
+                    Some(hue) => {
+                        value.insert(
+                            "hue".to_string(),
+                            Value::from(hue.clone()),
+                        );
+                    }
+                    None => {
+                        value.insert("hue".to_string(), Value::Null);
+                    }
+                }
+                if let Some(root_name) = &session.root {
+                    value.insert(
+                        "root".to_string(),
+                        Value::from(root_name.clone()),
+                    );
+                }
+                if let Some(session_type) = &session.session_type {
+                    value.insert(
+                        "type".to_string(),
+                        Value::from(session_type.clone()),
+                    );
+                }
+                if session.running {
+                    value.insert("running".to_string(), Value::from(true));
+                }
+                segments.push(Value::Object(value));
+            }
+            Segment::Gap(gap) => {
+                let mut value = Map::new();
+                value
+                    .insert("kind".to_string(), Value::from("gap".to_string()));
+                value.insert(
+                    "start".to_string(),
+                    Value::from(format_hhmm_colon(gap.start)),
+                );
+                value.insert(
+                    "end".to_string(),
+                    Value::from(format_hhmm_colon(gap.end)),
+                );
+                value.insert("minutes".to_string(), Value::from(gap.minutes));
+                if let Some(rank) = gap.rank {
+                    value.insert(
+                        "rank".to_string(),
+                        Value::from(i64::from(rank)),
+                    );
+                }
+                if let Some(segment) = &gap.segment {
+                    value.insert(
+                        "segment".to_string(),
+                        Value::from(segment.clone()),
+                    );
+                }
+                value.insert("labelled".to_string(), Value::from(gap.labelled));
+                segments.push(Value::Object(value));
+            }
+        }
+    }
+    root.insert("segments".to_string(), Value::Array(segments));
+
+    if let Some(live) = &day.live {
+        let mut value = Map::new();
+        match live {
+            LiveView::Running {
+                since,
+                minutes,
+                line,
+            } => {
+                value.insert(
+                    "kind".to_string(),
+                    Value::from("running".to_string()),
+                );
+                value.insert(
+                    "since".to_string(),
+                    Value::from(format_hhmm_colon(*since)),
+                );
+                value.insert("minutes".to_string(), Value::from(*minutes));
+                value.insert(
+                    "line".to_string(),
+                    Value::from(i64::try_from(*line).unwrap_or(0)),
+                );
+            }
+            LiveView::OpenGap { since, minutes } => {
+                value.insert(
+                    "kind".to_string(),
+                    Value::from("open_gap".to_string()),
+                );
+                value.insert(
+                    "since".to_string(),
+                    Value::from(format_hhmm_colon(*since)),
+                );
+                value.insert("minutes".to_string(), Value::from(*minutes));
+            }
+        }
+        root.insert("live".to_string(), Value::Object(value));
+    }
+
+    let display_span = day
+        .span
+        .map_or("–".to_string(), |span| format_minutes(span.minutes));
+    let display_tracked = day
+        .span
+        .map_or("–".to_string(), |_| format_minutes(day.tracked.minutes));
+    let display_gaps = day
+        .span
+        .map_or("–".to_string(), |_| format_minutes(day.gaps_minutes));
+    let display_open =
+        day.live
+            .as_ref()
+            .map_or("–".to_string(), |live| match live {
+                LiveView::Running { minutes, .. }
+                | LiveView::OpenGap { minutes, .. } => format_minutes(*minutes),
+            });
+    let display_coverage = coverage_display(day)
+        .map_or("–".to_string(), |percent| format!("{percent}%"));
+    let mut display = Map::new();
+    display.insert("span".to_string(), Value::from(display_span));
+    display.insert("tracked".to_string(), Value::from(display_tracked));
+    display.insert("gaps".to_string(), Value::from(display_gaps));
+    display.insert("open".to_string(), Value::from(display_open));
+    display.insert("coverage".to_string(), Value::from(display_coverage));
+    display.insert("summary".to_string(), Value::from(summary_for(day)));
+    // Extension point: the later clock-pin phase adds `open_hint` for
+    // open gaps of 15 minutes or more. It stays absent here.
+    root.insert("display".to_string(), Value::Object(display));
+
+    let warnings: Vec<Value> = day
+        .warnings
+        .iter()
+        .map(|warning| {
+            let mut value = Map::new();
+            value.insert(
+                "code".to_string(),
+                Value::from(warning.code.as_str().to_string()),
+            );
+            match warning.line {
+                Some(line) => {
+                    value.insert(
+                        "line".to_string(),
+                        Value::from(i64::try_from(line).unwrap_or(0)),
+                    );
+                }
+                None => {
+                    value.insert("line".to_string(), Value::Null);
+                }
+            }
+            value.insert(
+                "message".to_string(),
+                Value::from(warning.message.clone()),
+            );
+            Value::Object(value)
+        })
+        .collect();
+    root.insert("warnings".to_string(), Value::Array(warnings));
+
+    Value::Object(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::day_span::adapter::RowClock;
+    use crate::native::day_span::compute::{
+        GapInfo, Quality, SessionInfo, SpanInfo, State, TrackedInfo,
+    };
+    use chrono::NaiveDate;
+
+    fn empty_day() -> DaySpan {
+        DaySpan {
+            date: NaiveDate::from_ymd_opt(2026, 11, 29).expect("date"),
+            state: State::NoSpan,
+            quality: Quality::Ok,
+            span: None,
+            tracked: TrackedInfo::default(),
+            gaps_minutes: 0,
+            gaps_count: 0,
+            gaps_numbered: 0,
+            coverage_bp: None,
+            segments: Vec::new(),
+            live: None,
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn missing_values_display_dash() {
+        let value = to_json_value(&empty_day(), None, false);
+        assert_eq!(value["span"], Value::Null);
+        assert_eq!(value["display"]["span"], "–");
+        assert_eq!(value["display"]["coverage"], "–");
+    }
+
+    #[test]
+    fn span_end_of_day_renders_24h00() {
+        let mut day = empty_day();
+        day.span = Some(SpanInfo {
+            start: 1320,
+            end: 1440,
+            minutes: 120,
+        });
+        day.tracked = TrackedInfo {
+            minutes: 60,
+            worked: 60,
+            off_clock: 0,
+            overlap: 0,
+        };
+        day.gaps_minutes = 60;
+        day.gaps_count = 1;
+        day.gaps_numbered = 1;
+        day.coverage_bp = Some(5000);
+        day.segments = vec![Segment::Session(SessionInfo {
+            start: 1320,
+            end: 1440,
+            minutes: 120,
+            clock: RowClock::Worked,
+            name: Some("LATE".to_string()),
+            line: 2,
+            hue: None,
+            root: None,
+            session_type: None,
+            running: false,
+        })];
+        let value = to_json_value(&day, None, false);
+        assert_eq!(value["span"]["end"], "24:00");
+        assert_eq!(value["display"]["coverage"], "50%");
+        assert!(value.get("live").is_none());
+        assert!(value
+            .get("display")
+            .and_then(|display| display.get("open_hint"))
+            .is_none());
+    }
+
+    #[test]
+    fn coverage_display_clamps_below_100_and_above_0() {
+        let mut day = empty_day();
+        day.span = Some(SpanInfo {
+            start: 480,
+            end: 540,
+            minutes: 60,
+        });
+        day.tracked = TrackedInfo {
+            minutes: 59,
+            worked: 59,
+            off_clock: 0,
+            overlap: 0,
+        };
+        day.gaps_minutes = 1;
+        day.gaps_count = 1;
+        day.gaps_numbered = 0;
+        day.coverage_bp = Some(9999);
+        let value = to_json_value(&day, None, false);
+        assert_eq!(value["display"]["coverage"], "99%");
+
+        let mut thin = empty_day();
+        thin.span = Some(SpanInfo {
+            start: 480,
+            end: 1440,
+            minutes: 960,
+        });
+        thin.tracked = TrackedInfo {
+            minutes: 1,
+            worked: 1,
+            off_clock: 0,
+            overlap: 0,
+        };
+        thin.gaps_minutes = 959;
+        thin.coverage_bp = Some(10);
+        let thin_value = to_json_value(&thin, None, false);
+        assert_eq!(thin_value["display"]["coverage"], "1%");
+    }
+
+    #[test]
+    fn gap_segments_omit_rank_and_segment_for_slivers() {
+        let mut day = empty_day();
+        day.span = Some(SpanInfo {
+            start: 480,
+            end: 510,
+            minutes: 30,
+        });
+        day.tracked = TrackedInfo {
+            minutes: 28,
+            worked: 28,
+            off_clock: 0,
+            overlap: 0,
+        };
+        day.gaps_minutes = 2;
+        day.gaps_count = 1;
+        day.coverage_bp = Some(9333);
+        day.segments = vec![Segment::Gap(GapInfo {
+            start: 500,
+            end: 502,
+            minutes: 2,
+            rank: None,
+            segment: None,
+            labelled: false,
+        })];
+        let value = to_json_value(&day, None, false);
+        let gap = &value["segments"][0];
+        assert!(gap.get("rank").is_none());
+        assert!(gap.get("segment").is_none());
+        assert_eq!(gap["labelled"], false);
+    }
+}

@@ -60,6 +60,11 @@ pub(crate) mod completion;
 mod config;
 mod daily_headline;
 mod dataview;
+// Day-span engine for bob-cli-s8; consumed by clock-pin-fills (s8.3),
+// stats-gap-time, and agenda-gap-time. Production callers land in later
+// phases; tests are the only caller until then.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod day_span;
 pub(crate) mod desktop_notify;
 pub(crate) mod done_archive;
 pub(crate) mod env;

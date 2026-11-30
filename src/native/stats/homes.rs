@@ -901,30 +901,20 @@ fn resolve_link_clock(
 /// Overnight spans normalize past midnight; touching endpoints stay
 /// empty, so adjacent sessions never overlap. Returns `None` for
 /// unparseable ranges and zero-length spans.
+///
+/// The shared day-span interval owns the wrap rule (`end += 1440` only
+/// when `end < start`); this thin adapter keeps the historical
+/// unclamped-end contract and the `None`-for-empty signature.
 fn parse_session_interval(time_range: Option<&str>) -> Option<(u32, u32)> {
     let range = time_range?;
-    let (start_text, end_text) = range.split_once('-')?;
-    let (start_hour, start_min) = parse_hhmm(start_text)?;
-    let (end_hour, end_min) = parse_hhmm(end_text)?;
-    let start = start_hour * 60 + start_min;
-    let mut end = end_hour * 60 + end_min;
-    if end < start {
-        end += 24 * 60;
-    }
-    (end > start).then_some((start, end))
-}
-
-fn parse_hhmm(text: &str) -> Option<(u32, u32)> {
-    let digits: String = text
-        .chars()
-        .filter(|character| character.is_ascii_digit())
-        .collect();
-    if digits.len() != 4 {
+    let (start, end) =
+        crate::native::day_span::interval::parse_interval(range)?;
+    if end <= start {
         return None;
     }
-    let hour = digits[..2].parse::<u32>().ok()?;
-    let minute = digits[2..].parse::<u32>().ok()?;
-    (hour <= 23 && minute <= 59).then_some((hour, minute))
+    let start = u32::try_from(start).ok()?;
+    let end = u32::try_from(end).ok()?;
+    Some((start, end))
 }
 
 /// Cap for the reported overlapping pairs. The aggregate stays exact past

@@ -5,6 +5,8 @@
 
 use super::line_spans;
 use crate::native::capture_pomodoros::{self, PomodoroState};
+use crate::native::day_span::adapter::{RowClock, SpanRow};
+use crate::native::day_span::{catalog, interval};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TimedRow {
@@ -18,18 +20,7 @@ pub(crate) struct TimedRow {
 }
 
 pub(crate) fn parse_range_minutes(range: &str) -> Option<(i64, i64)> {
-    let (s, e) = range.split_once('-')?;
-    if s.len() != 4 || e.len() != 4 {
-        return None;
-    }
-    let sh: i64 = s[..2].parse().ok()?;
-    let sm: i64 = s[2..].parse().ok()?;
-    let eh: i64 = e[..2].parse().ok()?;
-    let em: i64 = e[2..].parse().ok()?;
-    if sh >= 24 || sm >= 60 || eh >= 24 || em >= 60 {
-        return None;
-    }
-    Some((sh * 60 + sm, eh * 60 + em))
+    interval::parse_interval(range)
 }
 
 /// Read every timed Pomodoro row without imposing timeline-specific filtering.
@@ -43,16 +34,15 @@ pub(crate) fn collect_timed_rows(contents: &str) -> Vec<TimedRow> {
         let Some(range) = entry.time_range.clone() else {
             continue;
         };
-        let Some((s, mut e)) = parse_range_minutes(&range) else {
+        // The shared interval already applies the overnight wrap
+        // (`end += 1440` only when `end < start`); equal endpoints
+        // occupy no time and stay with the caller.
+        let Some((s, e)) = parse_range_minutes(&range) else {
             continue;
         };
         if s == e {
             // Zero-length rows occupy no time.
             continue;
-        }
-        if e <= s {
-            // Genuine midnight-ending spans wrap across 1440.
-            e += 1440;
         }
         let line_text = line_texts
             .get(entry.line.saturating_sub(1))
@@ -205,84 +195,43 @@ impl Timeline {
 
         let closed: Vec<&TimedRow> =
             rows.iter().filter(|row| !row.is_open).collect();
-        let mut numbered = Vec::new();
-        for row in &closed {
-            // The timeline ends at midnight. A row that crosses midnight keeps
-            // the part belonging to this day's 0..=1440 frame.
-            let end = row.end.min(1440);
-            if end > row.start {
-                numbered.push(Segment {
+        // Gap eligibility and catalog numbering live in the shared day-span
+        // layer so capture and reporting cannot diverge. Placement-specific
+        // pins, walls, head/tail, and errors stay here.
+        let catalog_rows: Vec<SpanRow> = rows
+            .iter()
+            .map(|row| {
+                SpanRow::timed(
+                    row.line,
+                    row.start,
+                    row.end,
+                    row.is_open,
+                    RowClock::Worked,
+                    row.name.clone(),
+                )
+            })
+            .collect();
+        let numbered: Vec<Segment> = catalog::legacy_catalog(&catalog_rows, t)
+            .into_iter()
+            .map(|entry| match entry.kind {
+                catalog::CatalogKind::Pomodoro => Segment {
                     kind: SegmentKind::Pomodoro,
-                    index: None,
-                    start: row.start,
-                    end,
-                    name: row.name.clone(),
-                    line: Some(row.line),
-                });
-            }
-        }
-
-        if let (Some(first), Some(last_closed_end)) = (
-            rows.iter().map(|row| row.start).min(),
-            closed.iter().map(|row| row.end.min(1440)).max(),
-        ) && last_closed_end > first
-        {
-            let mut covered: Vec<(i64, i64)> = rows
-                .iter()
-                .filter_map(|row| {
-                    let start = row.start.max(first);
-                    let end = if row.is_open { t } else { row.end.min(1440) }
-                        .min(last_closed_end);
-                    (start < end).then_some((start, end))
-                })
-                .collect();
-            covered.sort_unstable();
-            let mut merged: Vec<(i64, i64)> = Vec::new();
-            for (start, end) in covered {
-                if let Some(last) = merged.last_mut()
-                    && start <= last.1
-                {
-                    last.1 = last.1.max(end);
-                } else {
-                    merged.push((start, end));
-                }
-            }
-            let mut cursor = first;
-            for (start, end) in merged {
-                if start - cursor >= 5 {
-                    numbered.push(Segment {
-                        kind: SegmentKind::Gap,
-                        index: None,
-                        start: cursor,
-                        end: start,
-                        name: None,
-                        line: None,
-                    });
-                }
-                cursor = cursor.max(end);
-            }
-            if last_closed_end - cursor >= 5 {
-                numbered.push(Segment {
+                    index: Some(entry.index),
+                    start: entry.start,
+                    end: entry.end,
+                    name: entry.name,
+                    line: entry.line,
+                },
+                catalog::CatalogKind::Gap => Segment {
                     kind: SegmentKind::Gap,
-                    index: None,
-                    start: cursor,
-                    end: last_closed_end,
+                    index: Some(entry.index),
+                    start: entry.start,
+                    end: entry.end,
                     name: None,
                     line: None,
-                });
-            }
-        }
-
-        // Newest end first. On a tie, the later start and later source line win.
-        numbered.sort_by(|a, b| {
-            b.end
-                .cmp(&a.end)
-                .then_with(|| b.start.cmp(&a.start))
-                .then_with(|| b.line.unwrap_or(0).cmp(&a.line.unwrap_or(0)))
-        });
-        for (index, segment) in numbered.iter_mut().enumerate() {
-            segment.index = Some((index + 1) as u32);
-        }
+                },
+            })
+            .collect();
 
         let first_row = rows.iter().min_by_key(|row| (row.start, row.line));
         let head = first_row.filter(|row| row.start > 0).map(|row| Segment {

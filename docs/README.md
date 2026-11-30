@@ -61,6 +61,7 @@ queued intake; full scans also synchronize annotations. The
 | [ref.md](ref.md) | Reference lookup, reading state, the Obsidian Reading Board, Today linking, renaming, JSON, and migration/rollback |
 | [ref-jobs.md](ref-jobs.md) | `bob ref jobs` background capture progress, worker, fallback, and recovery |
 | [stats.md](stats.md) | Daily Stats metrics, `bob stats`, JSON, the v1 review journal, and the Obsidian Stats page |
+| [gap-time.md](gap-time.md) | Gap Time: the day-span engine, `day_span` JSON, and the read-only untracked-time contract |
 | [task-dependencies.md](task-dependencies.md) | Task dependency links: Depends-On line, BLOCKS mirror, successor offers, project-dependency contract, plus conformance vectors |
 | [task-relations.md](task-relations.md) | Task relations: directed LINKS edges, the generated LINKED FROM mirror, inert text mentions, and `~` / `~~` capture |
 | [task-move.md](task-move.md) | `bob task move` selection, preservation, link repair, guarded writes, and sync behavior |
