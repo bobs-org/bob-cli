@@ -1496,6 +1496,18 @@ For a cancel or complete label configured with `dependents: move`, Bob re-points
 open dependents from the source to the target before closing the source; its frozen
 `🧱 **MOVED:**` line records each dependent that moved.
 
+When a configured cancel or complete label carries `dependents: move`, committing it
+hands the source's open [Task Dependency Link](#task-dependency-link) dependents to the target before the
+source closes, and records every move on the closed source as a frozen 🧱 **MOVED:**
+line, one per target. Moved dependents are never offered and never transiently
+unblocked; a dependent that cannot wait on the target stays and is freed by the close
+as today. Nothing ever reads a MOVED line as input.
+
+Configured close labels can also use `dependents: move` to retarget open dependents from
+the source to the label target. The closed source keeps an inert
+`🧱 **MOVED:** [[dependent]] → [[target]]` row as history; that row is neither a Task
+Relation nor a Task Link, and its links never act as live dependency input.
+
 A relation whose label is a configured successor label (such as `starts after`) also
 offers its source as a [Successor Offer](#successor-offer) when its target is parked (left Pending with
 no live Task Link today) or done; it still never blocks, and its mirror reads

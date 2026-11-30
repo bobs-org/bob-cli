@@ -1803,11 +1803,12 @@ pub(super) fn record_one_member(
     );
     // Bypass the reset branch: record closes even for `x==0`.
     let plan =
-        crate::native::capture_pomodoro_close::plan_pomodoro_close_for_entry(
+        crate::native::capture_pomodoro_close::plan_pomodoro_close_for_entry_at(
             day_file,
             &day_contents,
             &entry,
             closed_at_dt,
+            preflight.now_truncated,
             &vault,
             selection.as_ref(),
             types.as_ref().map(|t| &t.naming),

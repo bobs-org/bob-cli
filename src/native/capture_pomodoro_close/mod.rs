@@ -40,9 +40,9 @@ pub(crate) use ledger::{
 #[allow(unused_imports)]
 pub(crate) use linked_tasks::{
     clock_resolver, lookup_task, plan_pomodoro_close,
-    plan_pomodoro_close_for_entry, plan_pomodoro_close_outcome, CloseVault,
-    CloseVaultHomeSource, PomodoroCloseOutcome, PomodoroClosePlan,
-    PomodoroClosePlanError,
+    plan_pomodoro_close_for_entry, plan_pomodoro_close_for_entry_at,
+    plan_pomodoro_close_outcome, CloseVault, CloseVaultHomeSource,
+    PomodoroCloseOutcome, PomodoroClosePlan, PomodoroClosePlanError,
 };
 pub(crate) use links::{
     bare_embedded_link, bare_plain_link, dedicated_task_link,

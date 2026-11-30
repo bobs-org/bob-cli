@@ -255,7 +255,8 @@ whole-item close, and structured diagnostics. \
 An `x=` item adds a text-only `pomodoro_past` object (the typed name, \
 blocks, repair flag, optional segment suffix, stack position with optional \
 pin and lead blocks, existing close spec, and optional `links[]` entries \
-with normalized route, block ID, active-task sigil, and source spans) plus \
+with normalized route, block ID, and an active-task sigil; their source \
+ranges are in the top-level semantic `spans` array) plus \
 `pomodoro_past`, \
 `pomodoro_past_repair`, and `pomodoro_past_segment` spans. A run of `x=` \
 items hangs from one place: a start suffix (`~`, `~n`, `~HHMM`) goes on its first \

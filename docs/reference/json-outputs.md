@@ -5,13 +5,13 @@ description: Machine-readable Bob output contracts.
 
 # JSON outputs
 
-Examples use a synthetic vault with isolated `HOME`/`XDG_*`,
-`BOB_NOW='2026-10-20 12:00:00'`, and `TZ=UTC`.
+Examples use an isolated synthetic vault (`HOME`/`XDG_*`,
+`BOB_NOW='2026-10-20 12:00:00'`, `TZ=UTC`).
 
 ## Framing
 
-JSON on stdout, chatter on stderr; usage errors exit 2.
-Tables name versions. Some helper errors are unversioned
+JSON is stdout, chatter stderr; usage errors exit 2.
+Tables list versions. Some helper errors are unversioned
 `{"ok":false,"error":"…"}`.
 
 `…` marks omitted fields.
@@ -67,8 +67,8 @@ bob plan -f json -b /path/to/synthetic-vault
 
 Capture results may carry body-free `gmail: [{url, verdict, thread_id?, note?, link?, date_hint?, message}]` previews; see [Gmail links](../capture.md#gmail-links).
 
-Capture line numbers are 1-based, after Bob reorders task blocks.
-Dry runs report the planned positions without writing. See
+Capture line numbers follow Bob's block reordering; dry runs report planned
+positions without writes. See
 [capture coordinates](../capture.md#input-stdin-and-json-output).
 
 ### Capture snooze {#capture-snooze}
@@ -103,15 +103,13 @@ bob capture -f json --dry-run -- "$(printf '%s\n' 'Ramen Nagi @eat/' '- status::
 {"ok":true,"dry_run":true,"kind":"record_note","placement":"created","relative_target":"eat/ramen_nagi.md","record_note":{"action":"create","label":"Restaurant","emoji":"🍽️","path":"eat/ramen_nagi.md","notes":0,"properties":[{"key":"status","label":"Status","value":"liked","display":"💚 Liked","source":"typed"}]},"note_files":[{"path":"eat/ramen_nagi.md","action":"create","record_type":"restaurant","body":"","properties":[{"key":"status","label":"Status","value":"liked","display":"💚 Liked","source":"typed"}],"markdown":"---\n…\n\n[[eat|↑ Eat]]\n","lines":[{"text":"[[eat|↑ Eat]]","depth":0,"change":"added"}]}]}
 ```
 
-Record items add `record_note` summaries; incomplete drafts include `draft`,
-`missing[]`, `invalid[]`. Targets enrich identity fields. Album-backed writes add top-level `album_files[]` (`path`, `state`,
-`before`, `after`) whenever the records index changes. Record creates also add
-`walk_files[]` for pre-existing neighbours whose walk line changes; each entry
-contains the original and final Markdown. The created record's `markdown` is the
-exact committed text, including its walk line, while `body` remains authored
-content. Capture record updates do not add `walk_files[]`. Damaged neighbours
-appear as `record_walk_damaged` warnings and are not rewritten. Dry-run and
-commit share those bytes.
+Record items add `record_note`; incomplete drafts include `draft`, `missing[]`,
+and `invalid[]`. Targets add identity. Album-index changes add `album_files[]`
+(`path`, `state`, `before`, `after`). Creates add `walk_files[]` with changed
+neighbours' original and final Markdown. The created record's `markdown` is the
+exact committed text, including its walk line; `body` stays authored. Updates
+omit `walk_files[]`. Damaged neighbours warn `record_walk_damaged` and are not
+rewritten. Dry runs match commits.
 
 ```bash
 bob capture -f json --dry-run -- "$(printf '%s\n' 'Went back, still great @eat/ninja_sushi' '- status:: liked')"
@@ -157,9 +155,14 @@ bob capture-complete -c 5 -f json -- '@eat#'
 
 Near-spellings warn `record_value_near` with no rewrite. Parse reports
 `severity`/`code`/`message`/`range`; complete adds `authored`/`proposed`.
-Parsed `pomodoro_past.links[]` has `route`/`block_id` and optional `active: true`
-(`^`); aliases resolve at capture. Close includes retained links and clock
-(`off_clock: true` off-clock; omitted/false Worked).
+Parsed `pomodoro_past.links[]` has `route`/`block_id`, optional `active: true`
+(`^`); source ranges are top-level `spans`. Aliases resolve at capture. Close
+reports retained links and clock (`off_clock: true`; omitted/false means Worked).
+The lexical `capture-parse` `segment` has `raw`, `kind: "clock"`,
+`edge: "start"`/`"end"`, and `clock: "HHMM"`; it identifies the pin.
+Execution reports resolved geometry and `window`. See
+[past Pomodoros](../capture.md#recording-a-past-pomodoro) and
+[Gap Time fills](../gap-time.md#fills).
 
 `relation_label` rows include `label`, `key`, `count`, `replacement`,
 `inverse`, `hide_replacement` (`||`). A typed query row is first (`typed`,

@@ -285,6 +285,7 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
         day_contents: &str,
         initial_ledger: &LedgerClosePlan,
         now: NaiveDateTime,
+        work_log_at: NaiveDateTime,
     ) -> Self {
         let settings = note_tasks::read_settings(vault.bob_dir());
         let mut all_task_settings = settings.clone();
@@ -300,7 +301,7 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
             .unwrap_or_else(|| now.date())
             .format("%Y-%m-%d")
             .to_string();
-        let work_log_stamp = capture_work_log::work_log_stamp(now);
+        let work_log_stamp = capture_work_log::work_log_stamp(work_log_at);
         Self {
             vault,
             day_path,
@@ -1040,6 +1041,33 @@ pub(crate) fn plan_pomodoro_close_for_entry<V: CloseVault>(
     naming: Option<&CloseNaming>,
     policy: LedgerClosePolicy,
 ) -> Result<PomodoroClosePlan, PomodoroClosePlanError> {
+    plan_pomodoro_close_for_entry_at(
+        day_path,
+        day_contents,
+        entry,
+        now,
+        now,
+        vault,
+        selection,
+        naming,
+        policy,
+    )
+}
+
+/// Explicit-entry close where the ledger close time and Work Log write time
+/// differ. Past recording closes a historical interval but writes its task
+/// Work Log now.
+pub(crate) fn plan_pomodoro_close_for_entry_at<V: CloseVault>(
+    day_path: &Path,
+    day_contents: &str,
+    entry: &RunningPomodoro,
+    now: NaiveDateTime,
+    work_log_at: NaiveDateTime,
+    vault: &V,
+    selection: Option<&CloseSelection>,
+    naming: Option<&CloseNaming>,
+    policy: LedgerClosePolicy,
+) -> Result<PomodoroClosePlan, PomodoroClosePlanError> {
     let running = entry.clone();
     let close_clock =
         build_close_clock(day_path, day_contents, &running, now, vault);
@@ -1130,8 +1158,14 @@ pub(crate) fn plan_pomodoro_close_for_entry<V: CloseVault>(
         &working_contents,
         &running,
     );
-    let mut planner =
-        ClosePlanner::new(vault, day_path, day_contents, &ledger, now);
+    let mut planner = ClosePlanner::new(
+        vault,
+        day_path,
+        day_contents,
+        &ledger,
+        now,
+        work_log_at,
+    );
 
     for link in &ledger.classified_links {
         let allow_non_task = link.role == LedgerLinkRole::Embedded;

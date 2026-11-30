@@ -1565,6 +1565,39 @@ fn capture_rewrite_json_expands_a_dot_work_log_star_alias() {
 }
 
 #[test]
+fn capture_rewrite_expands_dot_to_star_under_a_linked_past_fill() {
+    let draft = "x=lunch~1130 @love:lunch\n- . ate before school";
+    let cursor = draft.find('.').expect("Work Log dot") + 1;
+    let json = capture_rewrite_json(draft, Some(cursor));
+    assert_eq!(
+        json["text"], "x=lunch~1130 @love:lunch\n- * ate before school",
+        "{json}"
+    );
+    assert_eq!(json["rule"], "expand_sigil_alias", "{json}");
+    assert_eq!(json["alias"]["id"], "work_log_star", "{json}");
+
+    let parsed = bob_command()
+        .arg("capture-parse")
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg(json["text"].as_str().expect("rewritten draft"))
+        .output()
+        .expect("parse linked past fill with star child log");
+    assert_success(&parsed);
+    let parsed: serde_json::Value =
+        serde_json::from_str(stdout(&parsed).trim())
+            .expect("capture-parse JSON");
+    assert_eq!(parsed["mode"], "pomodoro_past", "{parsed}");
+    assert_eq!(parsed["pomodoro_past"]["links"][0]["block_id"], "lunch");
+    assert_eq!(
+        parsed["pomodoro_past"]["close"]["log"][0]["text"],
+        "ate before school"
+    );
+    assert_eq!(parsed["pomodoro_past"]["close"]["log"][0]["all"], true);
+}
+
+#[test]
 fn capture_rewrite_json_expands_an_admitted_requirement_marker() {
     let draft = "Ship exporter\n- [ ";
     let json = capture_rewrite_json(draft, Some(draft.len()));
