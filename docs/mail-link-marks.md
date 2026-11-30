@@ -119,8 +119,9 @@ Ledger Tools reads the complete offline `bob gmail list -a -f json` snapshot
 through one coalesced in-memory cache. It prefers Bob Mail's shared
 `api.mailArchive` cache when available and otherwise keeps its own cache.
 Relevant mail-note or journal changes, completed sync or undo, and view
-activation revalidate the snapshot. Rendering a row never starts a process or
-contacts Gmail. Unavailable or older Bob data shows no chip; it is never
+activation revalidate the snapshot; activation reuses a snapshot settled
+within the last minute instead of re-running the scan. Rendering a row never
+starts a process or contacts Gmail. Unavailable or older Bob data shows no chip; it is never
 reconstructed from note cards, labels, or task text. Both Live Preview and
 Reading view use listener-free text nodes and the `toggle-mail-link-marks`
 gate.
