@@ -23,7 +23,7 @@ mod coverage;
 mod defaults;
 mod hints;
 mod hue;
-mod journal;
+pub(crate) mod journal;
 pub(crate) mod merged;
 pub(crate) mod migrate;
 pub(crate) mod preselect;
@@ -219,6 +219,33 @@ impl Catalog {
         fresh: bool,
     ) -> std::io::Result<Self> {
         Self::load_inner(vault, today, fresh, None, None, Some(BTreeMap::new()))
+    }
+
+    /// Snapshot build: records, days, prefs, and areas already come
+    /// from captured buffers, so no filesystem or cache read happens
+    /// here. Reconcile planning uses this so one captured version is
+    /// shared by every consumer.
+    pub(crate) fn from_snapshot_parts(
+        today: NaiveDate,
+        records: BTreeMap<String, ThemeRecord>,
+        days: BTreeMap<NaiveDate, BTreeSet<String>>,
+        prefs: journal::Prefs,
+        areas: BTreeMap<String, Option<Hue>>,
+        sources: config::themes::ThemeSources,
+        warnings: Vec<String>,
+    ) -> Self {
+        Self {
+            today,
+            records,
+            days,
+            prefs,
+            areas,
+            exempt: sources.exempt,
+            inventory: sources.inventory,
+            themes: sources.themes,
+            config_warning: sources.warning,
+            warnings,
+        }
     }
 
     fn load_inner(

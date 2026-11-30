@@ -94,7 +94,7 @@ pub(crate) fn load_theme_sources_from(path: &Path) -> ThemeSources {
     theme_sources_from_text(&text, path)
 }
 
-fn theme_sources_from_text(text: &str, path: &Path) -> ThemeSources {
+pub(crate) fn theme_sources_from_text(text: &str, path: &Path) -> ThemeSources {
     let mut sources = ThemeSources::defaults();
     match super::parse_plan_config(text, path) {
         Ok(plan) => {

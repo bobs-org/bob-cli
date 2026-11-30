@@ -211,10 +211,10 @@ impl<S: HomeSource> HomeResolver<S> {
         &self.health
     }
 
-    /// Explicit type rules for tests. Commands that already hold a
+    /// Explicit type rules. Commands that already hold a
     /// `PlanConfig` may inject it here instead of relying on the lazy
-    /// config load.
-    #[cfg(test)]
+    /// config load. Reconcile planning always injects captured rules so
+    /// a config edit cannot change decisions mid-plan.
     pub(crate) fn set_type_rules(&mut self, rules: TypeRules) {
         self.type_rules = Some(rules);
     }

@@ -247,7 +247,7 @@ fn scan_root_areas_matching(
 /// Shared with the explicit list's note-facts cache. `None` when the note
 /// is not a top-level area; `Some(None)` for a grey area (R8). An invalid
 /// `color:` still hashes the stem.
-pub(super) fn root_area_hue(stem: &str, contents: &str) -> Option<Option<Hue>> {
+pub(crate) fn root_area_hue(stem: &str, contents: &str) -> Option<Option<Hue>> {
     let frontmatter = parse_frontmatter(contents)?;
     if !frontmatter_is_area(&frontmatter) {
         return None;

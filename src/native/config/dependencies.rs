@@ -33,7 +33,7 @@ pub(crate) fn load_dependencies_config(
     parse_dependencies_config(&text, path)
 }
 
-fn parse_dependencies_config(
+pub(crate) fn parse_dependencies_config(
     text: &str,
     path: &Path,
 ) -> Result<DependenciesConfig, ConfigError> {

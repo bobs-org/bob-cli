@@ -48,6 +48,8 @@ pub(crate) enum InputKind {
     PreviousDaily,
     Archive,
     TasksSettings,
+    Config,
+    Journal,
 }
 
 #[derive(Debug, Clone)]

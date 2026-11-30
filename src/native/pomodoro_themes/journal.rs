@@ -235,7 +235,7 @@ pub(crate) fn parse_event(
     })
 }
 
-fn parse_payload(event: &StoredEvent) -> Option<EventPayload> {
+pub(crate) fn parse_payload(event: &StoredEvent) -> Option<EventPayload> {
     let object = event.value.as_object()?;
     match event.kind.as_str() {
         "theme.hide" => Some(EventPayload::Hide {

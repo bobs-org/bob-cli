@@ -24,13 +24,8 @@ pub(crate) use json::{
 pub(crate) use palette::{fallback_hue, Hue};
 pub(crate) use resolve::{
     path_string, root_label, unfiled_home, unlinked_home, DiskHomeSource, Home,
-    HomeResolver, HomeSource, IndexedHomeSource, ResolverHealth,
+    HomeResolver, HomeSource, IndexedHomeSource, ResolverHealth, TypeRules,
 };
-// `TypeRules` is named by unit tests (which inject rules so they never
-// read the developer's real config); the runtime path uses it without
-// naming it, so the re-export is test-only.
-#[cfg(test)]
-pub(crate) use resolve::TypeRules;
 #[cfg(test)]
 pub(crate) use session::session_links;
 pub(crate) use session::{

@@ -14,7 +14,8 @@ use super::super::project_dependencies::{
 };
 use super::super::projects::edits::normalize_prj_is_blocked_tag;
 use super::super::task_complete::is_recurring_task_line;
-use crate::native::pomodoro_homes::{DiskHomeSource, HomeResolver};
+use super::snapshot_inputs;
+use crate::native::pomodoro_homes::HomeResolver;
 
 pub(crate) fn daily_anchor_date(
     daily_path: &Path,
@@ -152,11 +153,27 @@ pub(super) fn plan_budget_for_sync(
     daily_contents: &str,
     anchor: NaiveDate,
     daily_path: &Path,
+    captured: &snapshot_inputs::CapturedConfig,
+    snapshot_catalog: &crate::native::pomodoro_themes::Catalog,
 ) -> Option<plan_budget::PlanReport> {
-    let config = match bob_config::load_plan_config(&bob_config::config_path())
+    // Snapshot-inputs: plan config comes from the captured bytes. An
+    // invalid captured config still yields `None` with one warning,
+    // matching the live loader.
+    let config = captured.plan.clone();
+    // Preserve the live invalid-config warning when the captured bytes
+    // fail to parse, using the same message shape.
     {
-        Ok(config) => config,
-        Err(error) => {
+        let path = &captured.snapshot.path;
+        let text = captured
+            .snapshot
+            .utf8_contents()
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if captured.snapshot.bytes().is_some()
+            && bob_config::parse_plan_config(&text, path).is_err()
+            && let Err(error) = bob_config::parse_plan_config(&text, path)
+        {
             let message = match error {
                 bob_config::ConfigError::Read(message)
                 | bob_config::ConfigError::Invalid(message) => message,
@@ -166,7 +183,7 @@ pub(super) fn plan_budget_for_sync(
                 );
             return None;
         }
-    };
+    }
     let daily_file = daily_path
         .strip_prefix(bob_dir)
         .map(|path| path.display().to_string())
@@ -206,14 +223,9 @@ pub(super) fn plan_budget_for_sync(
     }
     let report =
         plan_budget::with_today_roots(report, bob_dir, Path::new(&daily_file));
-    Some(
-        match super::super::pomodoro_themes::Catalog::load(
-            bob_dir, anchor, false,
-        ) {
-            Ok(catalog) => plan_budget::with_theme_refs(report, &catalog),
-            Err(_) => report,
-        },
-    )
+    // Snapshot-inputs: one captured catalog version for every consumer.
+    // Plan-budget enrichment never re-reads the vault for themes.
+    Some(plan_budget::with_theme_refs(report, snapshot_catalog))
 }
 
 pub(super) fn note_kind(contents: &str) -> NoteKind {
@@ -226,66 +238,6 @@ pub(super) fn note_kind(contents: &str) -> NoteKind {
         NoteKind::Project
     } else {
         NoteKind::Other
-    }
-}
-
-/// Load `dependencies.blocks_lines`, falling back to `true` and warning
-/// on stderr when the value is invalid (BR25).
-fn load_blocks_lines_enabled() -> bool {
-    match bob_config::load_dependencies_config(&bob_config::config_path()) {
-        Ok(config) => config.blocks_lines,
-        Err(error) => {
-            eprintln!(
-                "{COMMAND_NAME}: warning: invalid dependencies config: {error}; using dependencies.blocks_lines=true"
-            );
-            true
-        }
-    }
-}
-
-/// Load `relations.linked_from_lines`, falling back to `true` and warning
-/// on stderr when the value is invalid (LR17).
-fn load_relations_linked_from_enabled() -> bool {
-    match bob_config::load_relations_config(&bob_config::config_path()) {
-        Ok(config) => {
-            if let Some(warning) = config.warnings.iter().find(|warning| {
-                warning.starts_with("relations.linked_from_lines")
-            }) {
-                eprintln!(
-                    "{COMMAND_NAME}: warning: invalid relations config: {warning}"
-                );
-            }
-            config.linked_from_lines
-        }
-        Err(error) => {
-            eprintln!(
-                "{COMMAND_NAME}: warning: invalid relations config: {error}; using relations.linked_from_lines=true"
-            );
-            true
-        }
-    }
-}
-
-/// Load `relations.linked_from_mentions`, falling back to `true` and
-/// warning on stderr when the value is invalid.
-fn load_relations_linked_from_mentions_enabled() -> bool {
-    match bob_config::load_relations_config(&bob_config::config_path()) {
-        Ok(config) => {
-            if let Some(warning) = config.warnings.iter().find(|warning| {
-                warning.starts_with("relations.linked_from_mentions")
-            }) {
-                eprintln!(
-                    "{COMMAND_NAME}: warning: invalid relations config: {warning}"
-                );
-            }
-            config.linked_from_mentions
-        }
-        Err(error) => {
-            eprintln!(
-                "{COMMAND_NAME}: warning: invalid relations config: {error}; using relations.linked_from_mentions=true"
-            );
-            true
-        }
     }
 }
 
@@ -321,6 +273,16 @@ pub(super) fn sync_task_statuses(
         Some(acquire_maintenance_lock().map_err(SyncError::from_apply)?)
     };
 
+    // Snapshot-inputs: one effective planning clock for the whole run.
+    // A new attempt refreshes it; a plan is rejected across a relevant
+    // clock boundary before writing.
+    let planning_now = bob_env::current_datetime();
+    // Configuration captured once, then parsed from those bytes for
+    // every planning consumer (dependencies, relations, plan config,
+    // type sources, resolver type rules). A controlled edit after the
+    // first read cannot affect the plan without invalidating the set.
+    let captured_config = snapshot_inputs::capture_config();
+
     let daily_path = native_pomodoro::day_file_for(&request.bob_dir);
     let daily_snapshot = match capture_required(&daily_path, InputKind::Daily) {
         Ok(snapshot) => snapshot,
@@ -337,6 +299,11 @@ pub(super) fn sync_task_statuses(
     let daily_contents = required_utf8(&daily_snapshot)
         .map_err(|error| capture_to_sync("read daily note", error))?;
     let mut inputs = vec![daily_snapshot.clone()];
+    snapshot_inputs::push_snapshot_input(
+        &mut inputs,
+        captured_config.snapshot.clone(),
+    );
+    let _ = &captured_config;
     let daily_lines = logical_lines(&daily_contents);
     let section = native_pomodoro::pomodoros_section_range(&daily_lines)
         .ok_or_else(|| {
@@ -371,7 +338,7 @@ pub(super) fn sync_task_statuses(
         SyncError::io("scan vault", &request.bob_dir, error)
     })?;
     let scan_paths = markdown_files.clone();
-    let now = bob_env::current_datetime();
+    let now = planning_now;
     let anchor = daily_anchor_date(&daily_path, now.date());
     let previous_daily_path =
         previous_daily_path(&request.bob_dir, &markdown_files, anchor);
@@ -561,9 +528,12 @@ pub(super) fn sync_task_statuses(
                 );
             }
         }
-        let now_dt = bob_env::current_datetime();
-        let mut settle_resolver =
-            HomeResolver::new(DiskHomeSource::new(&request.bob_dir));
+        let now_dt = planning_now;
+        let mut settle_resolver = snapshot_inputs::snapshot_resolver(
+            &files,
+            &[],
+            captured_config.type_rules.clone(),
+        );
         let settle = plan_settle(
             &normalized_daily,
             &daily_rel_buf,
@@ -589,8 +559,11 @@ pub(super) fn sync_task_statuses(
     // the final structural ledger and before any later stage reads it.
     let mut coalesced_pomodoros = Vec::new();
     if let Some(daily_rel) = daily_relative {
-        let mut coalesce_resolver =
-            HomeResolver::new(DiskHomeSource::new(&request.bob_dir));
+        let mut coalesce_resolver = snapshot_inputs::snapshot_resolver(
+            &files,
+            &[],
+            captured_config.type_rules.clone(),
+        );
         let coalesced =
             plan_coalesce(&normalized_daily, daily_rel, &mut coalesce_resolver);
         if coalesced.contents != normalized_daily {
@@ -657,7 +630,17 @@ pub(super) fn sync_task_statuses(
         .as_ref()
         .and_then(|path| files.iter().position(|file| &file.path == path));
     let quiet_deferred = quiet_deferred_files(&files);
-    let blocks_enabled = load_blocks_lines_enabled();
+    // Snapshot-inputs: dependencies/relations flags come from the captured
+    // config bytes, never a second filesystem read. Warnings match the
+    // live loaders' stderr behaviour.
+    for warning in &captured_config.relation_warnings {
+        if warning.starts_with("relations.linked_from_lines") {
+            eprintln!(
+                "{COMMAND_NAME}: warning: invalid relations config: {warning}"
+            );
+        }
+    }
+    let blocks_enabled = captured_config.blocks_enabled;
     let mut pre_reconcile = reconcile.original_contents;
     let blocks = reconcile_blocks_lines(
         &mut files,
@@ -681,8 +664,15 @@ pub(super) fn sync_task_statuses(
             "BLOCKS projection never adds or removes task lines"
         );
     }
-    let relations_enabled = load_relations_linked_from_enabled();
-    let mentions_enabled = load_relations_linked_from_mentions_enabled();
+    let relations_enabled = captured_config.relations_enabled;
+    let mentions_enabled = captured_config.mentions_enabled;
+    for warning in &captured_config.relation_warnings {
+        if warning.starts_with("relations.linked_from_mentions") {
+            eprintln!(
+                "{COMMAND_NAME}: warning: invalid relations config: {warning}"
+            );
+        }
+    }
     let relation_archives = load_relation_archives(
         &request.bob_dir,
         &settings,
@@ -1094,6 +1084,28 @@ pub(super) fn sync_task_statuses(
     let mut removed_empty_pomodoros = empty_pomodoro_plan.removed;
     removed_empty_pomodoros.extend(settle_removed_empty);
     removed_empty_pomodoros.extend(consumed_empty_pomodoros);
+    // Snapshot-inputs: theme journals captured once, then folded from
+    // those bytes. The catalog is built from captured daily-history /
+    // root-area buffers plus the captured config and journal bytes, with
+    // no cache and no filesystem read. Area/project notes are already in
+    // `inputs`; journals join them here so the guarded write validates
+    // the complete read set, including a journal directory appearing.
+    let captured_journals = snapshot_inputs::capture_journals(&request.bob_dir);
+    for snapshot in &captured_journals.snapshots {
+        snapshot_inputs::push_snapshot_input(&mut inputs, snapshot.clone());
+    }
+    for warning in &captured_journals.warnings {
+        // Journal warnings match the live reader's bounded phrasing.
+        let _ = warning;
+    }
+    let snapshot_catalog = snapshot_inputs::catalog_from_snapshots(
+        anchor,
+        &captured_config.theme_sources,
+        captured_journals.prefs.clone(),
+        captured_journals.warnings.clone(),
+        &files,
+        &daily_contents,
+    );
     // Type-agreement pass: run the shared applier over today's open
     // entries after blocked-link consumption. Renaming never empties an
     // entry, so no later cleanup is needed.
@@ -1109,14 +1121,23 @@ pub(super) fn sync_task_statuses(
         &settings,
         anchor,
         &request.bob_dir,
+        &captured_config,
+        snapshot_catalog.clone(),
+        &relation_archives,
     );
+    let journal_paths: Vec<PathBuf> = captured_journals
+        .snapshots
+        .iter()
+        .map(|snapshot| snapshot.path.clone())
+        .collect();
     let apply_report = if request.dry_run {
         ApplyReport::default()
     } else {
-        apply_guarded_outputs(
+        apply_guarded_outputs_with_journals(
             &request.bob_dir,
             &inputs,
             &scan_paths,
+            &journal_paths,
             compose.outputs,
         )?
     };
@@ -1126,6 +1147,8 @@ pub(super) fn sync_task_statuses(
         &daily_contents,
         anchor,
         &daily_path,
+        &captured_config,
+        &snapshot_catalog,
     );
 
     Ok(SyncResult {
@@ -1586,6 +1609,9 @@ fn apply_type_agreement(
     settings: &TasksSettings,
     anchor: NaiveDate,
     vault: &Path,
+    captured: &snapshot_inputs::CapturedConfig,
+    snapshot_catalog: crate::native::pomodoro_themes::Catalog,
+    relation_archives: &[FileScan],
 ) -> (Vec<TypeAgreementRename>, Vec<TypeAgreementUnrepaired>) {
     let daily_output_index = compose.outputs.iter().position(|output| {
         output.path == daily_path
@@ -1614,20 +1640,13 @@ fn apply_type_agreement(
                     PathBuf::from(daily_path.to_string_lossy().into_owned())
                 })
         });
-    let sources = bob_config::themes::load_theme_sources();
-    let catalog = match crate::native::pomodoro_themes::Catalog::load(
-        vault, anchor, false,
-    ) {
-        Ok(catalog) => catalog,
-        Err(_) => {
-            return (Vec::new(), Vec::new());
-        }
-    };
-    let plan_config =
-        match bob_config::load_plan_config(&bob_config::config_path()) {
-            Ok(config) => config,
-            Err(_) => crate::native::config::PlanConfig::default(),
-        };
+    // Snapshot-inputs: theme sources, catalog, and plan config all come
+    // from captured bytes. No filesystem or cache read happens here, so
+    // one captured version is shared by every planning consumer.
+    let sources = captured.theme_sources.clone();
+    let catalog = snapshot_catalog;
+    let plan_config = captured.plan.clone();
+    let _ = anchor;
     // Staged post-images: this run's rewrites typed from the new line.
     // Each entry's own children are inspected; the deduplicated
     // `today_tasks` list is never used.
@@ -1673,15 +1692,33 @@ fn apply_type_agreement(
             }
         }
     }
+    // Snapshot-inputs: archives never written still contribute their
+    // captured lines to type lookup, so no disk fallback is needed.
+    for archive in relation_archives {
+        let lines = logical_lines(&archive.contents);
+        for task in parse_tasks(&archive.contents, settings) {
+            let Some(block_id) = task.block_id.clone() else {
+                continue;
+            };
+            if let Some(line) = lines.get(task.line_index).copied() {
+                staged
+                    .entry((archive.relative_path.clone(), block_id))
+                    .or_insert_with(|| line.to_string());
+            }
+        }
+    }
     let mut lookup = StagedAgreementLookup {
-        vault: vault.to_path_buf(),
         daily_rel: daily_rel.clone(),
         daily_text: daily_text.clone(),
         staged,
         catalog,
         plan_config,
-        resolver: HomeResolver::new(DiskHomeSource::new(vault)),
-        settings: crate::native::note_tasks::read_settings(vault),
+        resolver: snapshot_inputs::snapshot_resolver(
+            files,
+            relation_archives,
+            captured.type_rules.clone(),
+        ),
+        settings: settings.clone(),
     };
     let outcome =
         crate::native::pomodoro_themes::agree_apply::agree_ledger_entries(
@@ -1691,15 +1728,11 @@ fn apply_type_agreement(
             &mut lookup,
             &sources,
         );
-    // Extend the guarded read-set to the type configuration so a run
+    // Snapshot-inputs: the type configuration is already in the
+    // guarded read-set from the initial capture (Config kind), so a run
     // changing it between planning and writing defers instead of
-    // writing stale names.
-    let config_path = bob_config::config_path();
-    if snapshot_for_path(inputs, &config_path).is_none()
-        && let Ok(snapshot) = capture_optional(&config_path, InputKind::Note)
-    {
-        push_unique_input(inputs, snapshot);
-    }
+    // writing stale names. No second capture happens here.
+    let _ = inputs;
     let mut renames = Vec::new();
     for entry in &outcome.entries {
         renames.push(TypeAgreementRename {
@@ -1751,14 +1784,16 @@ fn agreement_reason(added: &[String], removed: &[String]) -> String {
 }
 
 /// Task-type lookup over staged post-images with one shared resolver.
+/// Snapshot-inputs: the resolver reads captured buffers only, and the
+/// lookup never touches the filesystem. Unrecorded disk fallbacks are
+/// removed; missing inputs follow the existing unresolved contract.
 struct StagedAgreementLookup {
-    vault: PathBuf,
     daily_rel: PathBuf,
     daily_text: String,
     staged: BTreeMap<(PathBuf, String), String>,
     catalog: crate::native::pomodoro_themes::Catalog,
     plan_config: crate::native::config::PlanConfig,
-    resolver: HomeResolver<crate::native::pomodoro_homes::DiskHomeSource>,
+    resolver: HomeResolver<snapshot_inputs::SnapshotHomeSource>,
     settings: crate::native::note_tasks::NoteTaskSettings,
 }
 
@@ -1785,6 +1820,10 @@ impl crate::native::pomodoro_themes::agree_apply::TaskTypeLookup
                 }
             }
         };
+        // Snapshot-inputs: staged post-images first, then the daily
+        // buffer. Archives contribute their captured lines via `staged`.
+        // No filesystem fallback: unrecorded reads would bypass the
+        // guarded read-set, so missing inputs stay unresolved.
         let line_text: Option<String> = self
             .staged
             .get(&(residence.clone(), block_id.to_string()))
@@ -1808,28 +1847,6 @@ impl crate::native::pomodoro_themes::agree_apply::TaskTypeLookup
                 } else {
                     None
                 }
-            })
-            .or_else(|| {
-                std::fs::read_to_string(self.vault.join(&residence))
-                    .ok()
-                    .and_then(|contents| {
-                        let scan = crate::native::note_tasks::scan(
-                            &contents,
-                            &self.settings,
-                        );
-                        match scan.by_block_id(block_id) {
-                            crate::native::note_tasks::BlockIdLookup::Found(
-                                task,
-                            ) => contents
-                                .lines()
-                                .nth(task.line_index)
-                                .map(str::to_string),
-                            crate::native::note_tasks::BlockIdLookup::Duplicate(
-                                _,
-                            ) => None,
-                            _ => None,
-                        }
-                    })
             });
         let Some(line) = line_text else {
             // Distinguish duplicate (ambiguous) from missing would need

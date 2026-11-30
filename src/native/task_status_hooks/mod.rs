@@ -272,6 +272,7 @@ mod relations;
 mod retry;
 mod settings;
 mod settle;
+pub(crate) mod snapshot_inputs;
 mod structure;
 mod sync;
 #[cfg(test)]

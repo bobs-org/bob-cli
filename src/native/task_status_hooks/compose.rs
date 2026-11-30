@@ -294,10 +294,11 @@ pub(super) fn grouping_warning_report(
     }
 }
 
-pub(super) fn apply_guarded_outputs(
+pub(super) fn apply_guarded_outputs_with_journals(
     vault: &Path,
     inputs: &[InputSnapshot],
     scan_paths: &[PathBuf],
+    journal_paths: &[PathBuf],
     outputs: Vec<ComposedOutput>,
 ) -> Result<ApplyReport, SyncError> {
     let mut planned = Vec::new();
@@ -322,15 +323,23 @@ pub(super) fn apply_guarded_outputs(
     let vault_canonical =
         vault.canonicalize().unwrap_or_else(|_| vault.to_path_buf());
     let rescan_vault = vault.to_path_buf();
+    // Snapshot-inputs: the guarded write validates the complete read
+    // set. Journal files join the note membership so a new journal file
+    // or an absent journal directory becoming present invalidates the
+    // plan, just like a note addition or removal.
+    let mut full_scan_paths = scan_paths.to_vec();
+    full_scan_paths.extend(journal_paths.iter().cloned());
     let session = ApplySession::production(Box::new(move || {
-        markdown_files(&rescan_vault)
+        let mut rescanned = markdown_files(&rescan_vault)?;
+        rescanned.extend(list_journal_paths(&rescan_vault));
+        Ok(rescanned)
     }));
     match apply_plan(
         &WritePlan {
             vault_path: vault.to_path_buf(),
             vault_canonical,
             inputs: inputs.to_vec(),
-            scan_paths: scan_paths.to_vec(),
+            scan_paths: full_scan_paths,
             outputs: planned,
         },
         &session,
@@ -349,6 +358,19 @@ pub(super) fn apply_guarded_outputs(
         }),
         Err(error) => Err(SyncError::from_apply_with_vault(error, vault)),
     }
+}
+
+fn list_journal_paths(vault: &Path) -> Vec<PathBuf> {
+    let dir = vault.join(".bob/themes");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+        .collect();
+    paths.sort();
+    paths
 }
 
 pub(super) fn display_report_path(vault: &Path, path: &Path) -> String {
