@@ -32,8 +32,8 @@ use super::{
     config::GmailConfig,
     gog::Gog,
     ids,
-    note::index::{MailIndex, MailIndexEntry},
-    resolve, search_peek,
+    note::index::{MailIndex, MailIndexBuilder, MailIndexEntry},
+    search_peek,
     sync::{
         archive_projection::{self, ArchiveReceiptView, ListReceiptProjection},
         archive_state::ArchiveJournal,
@@ -41,7 +41,7 @@ use super::{
     ui, GmailError,
 };
 use crate::native::{
-    is_always_excluded_note_directory_name, style, style::Styler,
+    done_archive, is_always_excluded_note_directory_name, style, style::Styler,
 };
 
 /// Newest rows shown unless `--all` passes.
@@ -105,8 +105,8 @@ fn report(args: &ListArgs) -> Result<ListReport, GmailError> {
         ));
     }
     let folder = Path::new(config.folder());
-    let index = resolve::scan_index(&vault, folder, config.link_label())?;
-    let backlinks = count_backlinks(&vault, &index);
+    let (index, backlinks, footer) =
+        scan_list_notes(&vault, folder, config.link_label())?;
     let mut rows = sorted_rows(&index, config.account(), &backlinks);
     let mut receipt_diagnostics = Vec::new();
     if args.format.is_json() {
@@ -175,9 +175,208 @@ fn report(args: &ListArgs) -> Result<ListReport, GmailError> {
         truncated,
         duplicates: index.duplicates.clone(),
         skipped_malformed: index.skipped_malformed,
-        footer: super::link::waiting_gone_footer(&vault, folder),
+        footer,
         receipt_diagnostics,
     })
+}
+
+fn scan_list_notes(
+    vault: &Path,
+    folder: &Path,
+    link_template: &str,
+) -> Result<(MailIndex, BTreeMap<String, usize>, Option<String>), GmailError> {
+    super::note::path::validate_folder(folder).map_err(|_| {
+        GmailError::setup(
+            "config",
+            "gmail.folder must be a relative path without parent segments"
+                .to_string(),
+        )
+    })?;
+    let dead = super::link::dead_digests(vault);
+    let mut builder = MailIndexBuilder::new(link_template);
+    let mut backlink_sources = Vec::new();
+    let mut footer_counts = (0usize, 0usize);
+    scan_list_directory(
+        vault,
+        vault,
+        folder,
+        &dead,
+        &mut builder,
+        &mut backlink_sources,
+        &mut footer_counts,
+    )?;
+    let index = builder.finish();
+    let backlinks = count_backlinks_from_targets(&index, backlink_sources);
+    let footer = super::link::waiting_gone_footer_from_counts(footer_counts);
+    Ok((index, backlinks, footer))
+}
+
+fn scan_list_directory(
+    vault: &Path,
+    directory: &Path,
+    folder: &Path,
+    dead: &BTreeSet<String>,
+    builder: &mut MailIndexBuilder,
+    backlink_sources: &mut Vec<(String, Vec<String>)>,
+    footer_counts: &mut (usize, usize),
+) -> Result<(), GmailError> {
+    let relative_dir = directory.strip_prefix(vault).unwrap_or(directory);
+    let inside_folder = super::vault_walk::path_in_folder(relative_dir, folder);
+    let folder_below =
+        relative_dir.as_os_str().is_empty() || folder.starts_with(relative_dir);
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries.collect::<Result<Vec<_>, _>>(),
+        Err(_) if inside_folder || folder_below => {
+            return Err(mail_index_io_error());
+        }
+        Err(_) => return Ok(()),
+    };
+    let entries = match entries {
+        Ok(entries) => entries,
+        Err(_) if inside_folder || folder_below => {
+            return Err(mail_index_io_error());
+        }
+        Err(_) => return Ok(()),
+    };
+    let mut entries = entries;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let relative = path.strip_prefix(vault).unwrap_or(&path);
+        let inside_folder = super::vault_walk::path_in_folder(relative, folder);
+        let folder_below = folder.starts_with(relative);
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(_) if inside_folder || folder_below => {
+                return Err(mail_index_io_error());
+            }
+            Err(_) => continue,
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_file() && (folder_below || relative == folder) {
+            return Err(mail_index_io_error());
+        }
+        if file_type.is_dir() {
+            let general_dir = relative.components().all(|component| {
+                let name = component.as_os_str();
+                !name.to_string_lossy().starts_with('.')
+                    && !is_always_excluded_note_directory_name(name)
+            });
+            if inside_folder || folder_below || general_dir {
+                scan_list_directory(
+                    vault,
+                    &path,
+                    folder,
+                    dead,
+                    builder,
+                    backlink_sources,
+                    footer_counts,
+                )?;
+            }
+            continue;
+        }
+        if !file_type.is_file() {
+            continue;
+        }
+        let extension = path.extension();
+        let is_markdown = extension
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
+        let index_member = inside_folder
+            && extension.is_some_and(|extension| extension == "md");
+        let general_note = is_markdown
+            && relative.parent().is_none_or(|parent| {
+                parent.components().all(|component| {
+                    let name = component.as_os_str();
+                    !name.to_string_lossy().starts_with('.')
+                        && !is_always_excluded_note_directory_name(name)
+                })
+            });
+        if !index_member && !general_note {
+            continue;
+        }
+        if index_member && !general_note {
+            let frontmatter = super::note::index::read_frontmatter(&path)
+                .map_err(|_| mail_index_io_error())?;
+            builder
+                .push_frontmatter(vault, &path, frontmatter)
+                .map_err(|_| mail_index_io_error())?;
+            continue;
+        }
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(_) if index_member => return Err(mail_index_io_error()),
+            Err(_) => continue,
+        };
+        if index_member {
+            builder
+                .push_bytes(vault, &path, &bytes)
+                .map_err(|_| mail_index_io_error())?;
+        }
+        let Ok(contents) = std::str::from_utf8(&bytes) else {
+            continue;
+        };
+        if general_note {
+            backlink_sources
+                .push((path_to_slashes(relative), wikilink_targets(contents)));
+        }
+        if general_note
+            && !inside_folder
+            && !done_archive::is_archive_path(relative)
+            && !super::vault_walk::is_zorg_generated(contents)
+        {
+            super::link::add_waiting_gone_counts(contents, dead, footer_counts);
+        }
+    }
+    Ok(())
+}
+
+fn mail_index_io_error() -> GmailError {
+    GmailError::runtime(
+        "unresolvable",
+        "could not read the saved mail index".to_string(),
+    )
+}
+
+fn count_backlinks_from_targets(
+    index: &MailIndex,
+    sources: impl IntoIterator<Item = (String, Vec<String>)>,
+) -> BTreeMap<String, usize> {
+    let mut by_path: BTreeMap<String, String> = BTreeMap::new();
+    let mut by_stem: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for entry in index.by_identity.values() {
+        let key = strip_markdown_extension(&entry.path).to_ascii_lowercase();
+        by_path.insert(key, entry.path.clone());
+        let stem = note_stem(&entry.path).to_ascii_lowercase();
+        by_stem.entry(stem).or_default().push(entry.path.clone());
+    }
+    if by_path.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for (source_path, targets) in sources {
+        let mut linked = BTreeSet::new();
+        for target in targets {
+            if let Some(path) = by_path.get(&target) {
+                if *path != source_path {
+                    linked.insert(path.clone());
+                }
+                continue;
+            }
+            if let Some(paths) = by_stem.get(&target) {
+                for path in paths {
+                    if *path != source_path {
+                        linked.insert(path.clone());
+                    }
+                }
+            }
+        }
+        for path in linked {
+            *counts.entry(path).or_default() += 1;
+        }
+    }
+    counts
 }
 
 fn sorted_rows(
@@ -231,6 +430,7 @@ fn display_date(row: &ListRow) -> String {
 /// Count distinct source notes linking to each indexed mail path with one
 /// vault pass. Aliases and heading/block targets resolve through their
 /// link target; self-links and code spans never count.
+#[cfg(test)]
 fn count_backlinks(vault: &Path, index: &MailIndex) -> BTreeMap<String, usize> {
     let mut by_path: BTreeMap<String, String> = BTreeMap::new();
     let mut by_stem: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -848,6 +1048,79 @@ mod tests {
         .unwrap();
         let counts = count_backlinks(vault, &index);
         assert_eq!(counts.get("mail/2026/lease.md"), Some(&3));
+    }
+
+    #[test]
+    fn combined_list_scan_matches_index_backlinks_and_link_footer() {
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path();
+        note_file(
+            vault,
+            "mail/one.md",
+            &format!(
+                "{}\nSee [[mail/two]].\n",
+                frontmatter(
+                    "me@example.com",
+                    "aabbccdd",
+                    "One",
+                    "Dana",
+                    "2026-09-20T13:46:32+00:00",
+                )
+            ),
+        );
+        note_file(
+            vault,
+            "mail/two.md",
+            &format!(
+                "{}\nSee [[mail/one]].\n",
+                frontmatter(
+                    "me@example.com",
+                    "eeff0011",
+                    "Two",
+                    "Dana",
+                    "2026-09-21T13:46:32+00:00",
+                )
+            ),
+        );
+        note_file(
+            vault,
+            "mail/.hidden/three.md",
+            &format!(
+                "{}\nHidden [[mail/one]] body is not a backlink source.\n",
+                frontmatter(
+                    "me@example.com",
+                    "11223344",
+                    "Three",
+                    "Dana",
+                    "2026-09-22T13:46:32+00:00",
+                )
+            ),
+        );
+        note_file(
+            vault,
+            "notes.md",
+            "See [[mail/one|the first thread]].\nhttps://mail.google.com/mail/u/0/#all/0123456789abcdef\n",
+        );
+
+        let (index, backlinks, footer) =
+            scan_list_notes(vault, Path::new("mail"), "✉️ {subject} · {who}")
+                .unwrap();
+        let previous_index = crate::native::gmail::resolve::scan_index(
+            vault,
+            Path::new("mail"),
+            "✉️ {subject} · {who}",
+        )
+        .unwrap();
+
+        assert_eq!(index, previous_index);
+        assert!(index.by_identity.contains_key(&(
+            "me@example.com".to_string(),
+            "11223344".to_string(),
+        )));
+        assert_eq!(backlinks, count_backlinks(vault, &previous_index));
+        assert_eq!(backlinks.get("mail/one.md"), Some(&2));
+        assert_eq!(backlinks.get("mail/two.md"), Some(&1));
+        assert_eq!(footer.as_deref(), Some("1 Gmail links waiting · 0 gone"));
     }
 
     #[test]

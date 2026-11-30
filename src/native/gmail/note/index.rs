@@ -35,6 +35,134 @@ pub(crate) struct MailIndex {
     pub(crate) skipped_malformed: usize,
 }
 
+/// Builder shared by the streaming frontmatter scan and scans that already
+/// have each note's bytes in hand.
+#[derive(Debug)]
+pub(crate) struct MailIndexBuilder {
+    link_template: String,
+    index: MailIndex,
+    found: BTreeMap<(String, String), Vec<MailIndexEntry>>,
+}
+
+impl MailIndexBuilder {
+    pub(crate) fn new(link_template: &str) -> Self {
+        Self {
+            link_template: link_template.to_owned(),
+            index: MailIndex::default(),
+            found: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn push_frontmatter(
+        &mut self,
+        vault: &Path,
+        path: &Path,
+        frontmatter: Option<Value>,
+    ) -> Result<(), NoteError> {
+        let Some(frontmatter) = frontmatter else {
+            return Ok(());
+        };
+        if field(&frontmatter, "content").as_deref() != Some("untrusted-email")
+            || field(&frontmatter, "type").as_deref() != Some("[[mail]]")
+        {
+            return Ok(());
+        }
+        let (Some(account), Some(thread_id), Some(title), Some(who)) = (
+            field(&frontmatter, "gmail_account"),
+            field(&frontmatter, "gmail_thread_id"),
+            field(&frontmatter, "title"),
+            field(&frontmatter, "who"),
+        ) else {
+            self.index.skipped_malformed += 1;
+            return Ok(());
+        };
+        if account.is_empty()
+            || thread_id.is_empty()
+            || !thread_id.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            self.index.skipped_malformed += 1;
+            return Ok(());
+        }
+        let relative = path.strip_prefix(vault).map_err(|_| NoteError::Io)?;
+        let relative = path_to_slashes(relative);
+        let entry = MailIndexEntry {
+            account: account.clone(),
+            thread_id: thread_id.to_ascii_lowercase(),
+            path: relative,
+            title: title.clone(),
+            who: who.clone(),
+            label: label::render_saved(&self.link_template, &title, &who),
+            started: field(&frontmatter, "started").unwrap_or_default(),
+            updated: field(&frontmatter, "updated").unwrap_or_default(),
+            messages: field(&frontmatter, "messages")
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(0),
+            turn: field(&frontmatter, "turn")
+                .filter(|turn| matches!(turn.as_str(), "yours" | "theirs")),
+            turn_since: field(&frontmatter, "turn_since"),
+        };
+        self.found
+            .entry((account.to_ascii_lowercase(), entry.thread_id.clone()))
+            .or_default()
+            .push(entry);
+        Ok(())
+    }
+
+    pub(crate) fn push_bytes(
+        &mut self,
+        vault: &Path,
+        path: &Path,
+        bytes: &[u8],
+    ) -> Result<(), NoteError> {
+        self.push_frontmatter(vault, path, frontmatter_from_bytes(bytes)?)
+    }
+
+    pub(crate) fn finish(mut self) -> MailIndex {
+        for (identity, mut entries) in self.found {
+            entries.sort_by(|left, right| left.path.cmp(&right.path));
+            if entries.len() == 1 {
+                self.index.by_identity.insert(identity, entries.remove(0));
+            } else {
+                self.index.duplicates.push((
+                    identity.0,
+                    identity.1,
+                    entries.into_iter().map(|entry| entry.path).collect(),
+                ));
+            }
+        }
+        self.index
+    }
+}
+
+/// Parse just the leading YAML block from a note buffer. Mail list can use
+/// this while another view consumes the same file's body.
+pub(crate) fn frontmatter_from_bytes(
+    bytes: &[u8],
+) -> Result<Option<Value>, NoteError> {
+    let mut lines = bytes.split_inclusive(|byte| *byte == b'\n');
+    let Some(first) = lines.next() else {
+        return Ok(None);
+    };
+    if std::str::from_utf8(first)
+        .map_err(|_| NoteError::Io)?
+        .trim()
+        != "---"
+    {
+        return Ok(None);
+    }
+    let mut yaml = String::new();
+    for line in lines {
+        let line = std::str::from_utf8(line).map_err(|_| NoteError::Io)?;
+        if line.trim() == "---" {
+            return Ok(parse::parse_frontmatter_only(&format!(
+                "---\n{yaml}---\n"
+            )));
+        }
+        yaml.push_str(line);
+    }
+    Ok(None)
+}
+
 /// Scan Markdown files below `folder`, returning paths relative to `vault`.
 /// Only each file's frontmatter is read; note bodies can contain megabytes of
 /// mail text and never enter this index.
@@ -49,72 +177,14 @@ pub(crate) fn scan(
     collect_markdown(&folder_abs, &mut files)?;
     files.sort();
 
-    let mut index = MailIndex::default();
-    let mut found: BTreeMap<(String, String), Vec<MailIndexEntry>> =
-        BTreeMap::new();
+    let mut builder = MailIndexBuilder::new(link_template);
     for path in files {
         let Some(frontmatter) = read_frontmatter(&path)? else {
             continue;
         };
-        if field(&frontmatter, "content").as_deref() != Some("untrusted-email")
-        {
-            continue;
-        }
-        if field(&frontmatter, "type").as_deref() != Some("[[mail]]") {
-            continue;
-        }
-        let (Some(account), Some(thread_id), Some(title), Some(who)) = (
-            field(&frontmatter, "gmail_account"),
-            field(&frontmatter, "gmail_thread_id"),
-            field(&frontmatter, "title"),
-            field(&frontmatter, "who"),
-        ) else {
-            index.skipped_malformed += 1;
-            continue;
-        };
-        if account.is_empty()
-            || thread_id.is_empty()
-            || !thread_id.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
-            index.skipped_malformed += 1;
-            continue;
-        }
-        let relative = path.strip_prefix(vault).map_err(|_| NoteError::Io)?;
-        let relative = path_to_slashes(relative);
-        let entry = MailIndexEntry {
-            account: account.clone(),
-            thread_id: thread_id.to_ascii_lowercase(),
-            path: relative,
-            title: title.clone(),
-            who: who.clone(),
-            label: label::render_saved(link_template, &title, &who),
-            started: field(&frontmatter, "started").unwrap_or_default(),
-            updated: field(&frontmatter, "updated").unwrap_or_default(),
-            messages: field(&frontmatter, "messages")
-                .and_then(|value| value.parse::<u64>().ok())
-                .unwrap_or(0),
-            turn: field(&frontmatter, "turn")
-                .filter(|turn| matches!(turn.as_str(), "yours" | "theirs")),
-            turn_since: field(&frontmatter, "turn_since"),
-        };
-        found
-            .entry((account.to_ascii_lowercase(), entry.thread_id.clone()))
-            .or_default()
-            .push(entry);
+        builder.push_frontmatter(vault, &path, Some(frontmatter))?;
     }
-    for (identity, mut entries) in found {
-        entries.sort_by(|left, right| left.path.cmp(&right.path));
-        if entries.len() == 1 {
-            index.by_identity.insert(identity, entries.remove(0));
-        } else {
-            index.duplicates.push((
-                identity.0,
-                identity.1,
-                entries.into_iter().map(|entry| entry.path).collect(),
-            ));
-        }
-    }
-    Ok(index)
+    Ok(builder.finish())
 }
 
 fn collect_markdown(
@@ -146,7 +216,9 @@ fn collect_markdown(
     Ok(())
 }
 
-fn read_frontmatter(path: &Path) -> Result<Option<Value>, NoteError> {
+pub(crate) fn read_frontmatter(
+    path: &Path,
+) -> Result<Option<Value>, NoteError> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(_) => return Err(NoteError::Io),

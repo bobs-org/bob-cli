@@ -508,7 +508,7 @@ fn resolve_named_note(
 }
 
 /// Digests remembered as dead by every host's journal.
-fn dead_digests(vault: &Path) -> BTreeSet<String> {
+pub(super) fn dead_digests(vault: &Path) -> BTreeSet<String> {
     let Ok((events, _)) = pref_journal::read_raw(vault, save::GMAIL_JOURNAL)
     else {
         return BTreeSet::new();
@@ -1478,37 +1478,28 @@ fn print_json_report(outcome: &LinkOutcome) {
     ui::flush_stdout();
 }
 
-/// The `list` footer owned by this phase: waiting links still resolve
-/// offline and are not remembered as dead; gone links are remembered dead.
-/// Absent when both are zero, so it never claims zero links.
-pub(crate) fn waiting_gone_footer(
-    vault: &Path,
-    folder: &Path,
-) -> Option<String> {
-    let notes = scan_vault_notes(vault, folder).ok()?;
-    let dead = dead_digests(vault);
-    let mut waiting = 0usize;
-    let mut gone = 0usize;
-    for note in notes {
-        let Ok(text) = fs::read_to_string(&note) else {
+pub(super) fn add_waiting_gone_counts(
+    text: &str,
+    dead: &BTreeSet<String>,
+    counts: &mut (usize, usize),
+) {
+    for found_url in ids::find_gmail_urls(text) {
+        if inline_link_destination(text, &found_url) {
             continue;
-        };
-        for found_url in ids::find_gmail_urls(&text) {
-            if inline_link_destination(&text, &found_url) {
-                continue;
-            }
-            let digest = save::sha256(found_url.url.as_bytes());
-            if dead.contains(&digest) {
-                gone += 1;
-            } else if matches!(found_url.verdict, GmailVerdict::Resolvable(_)) {
-                waiting += 1;
-            }
+        }
+        let digest = save::sha256(found_url.url.as_bytes());
+        if dead.contains(&digest) {
+            counts.1 += 1;
+        } else if matches!(found_url.verdict, GmailVerdict::Resolvable(_)) {
+            counts.0 += 1;
         }
     }
-    if waiting + gone == 0 {
-        return None;
-    }
-    Some(format_footer(waiting, gone))
+}
+
+pub(super) fn waiting_gone_footer_from_counts(
+    (waiting, gone): (usize, usize),
+) -> Option<String> {
+    (waiting + gone > 0).then(|| format_footer(waiting, gone))
 }
 
 fn format_footer(waiting: usize, gone: usize) -> String {

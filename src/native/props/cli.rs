@@ -26,7 +26,7 @@ use super::{
     inspect,
     plan::plan,
     protocol::{parse_envelope, Op},
-    roles::resolve_note_context,
+    roles::{resolve_note_context, resolve_note_context_without_discovery},
     show::ShowReport,
     InspectContext, PropsError,
 };
@@ -486,11 +486,16 @@ fn load_roles(
     relative: &str,
     contents: &str,
 ) -> crate::native::props::roles::RoleContext {
-    let records = RecordContext::discover(vault);
     let configured_ref_dir =
         crate::native::ref_library::configured_ref_dir(vault);
     let ref_dir =
         fs::canonicalize(&configured_ref_dir).unwrap_or(configured_ref_dir);
+    if let Some(roles) = resolve_note_context_without_discovery(
+        vault, &ref_dir, relative, contents,
+    ) {
+        return roles;
+    }
+    let records = RecordContext::discover(vault);
     resolve_note_context(vault, &ref_dir, relative, contents, &records)
 }
 

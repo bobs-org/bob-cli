@@ -8,9 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::row::{BlockedPrerequisite, BlockedReason, RefRow};
-use crate::native::capture_dependency_tasks::{
-    has_prj_is_blocked_tag, vault_note_paths,
-};
+use crate::native::capture_dependency_tasks::has_prj_is_blocked_tag;
 use crate::native::env as bob_env;
 use crate::native::note_tasks::{self, NoteTaskSettings};
 use crate::native::ref_tasks::{is_conflict_copy_name, RefTaskIndex};
@@ -52,7 +50,12 @@ pub(super) fn apply_blocked_by(
         return;
     }
     let settings = note_tasks::read_settings(bob_dir);
-    let carriers = collect_open_id_carriers_wanted(bob_dir, &wanted, &settings);
+    let carriers = collect_open_id_carriers_from_paths(
+        bob_dir,
+        ref_tasks.note_paths(),
+        Some(&wanted),
+        &settings,
+    );
     let titles: BTreeMap<String, String> = rows
         .iter()
         .map(|row| (row.path.clone(), row.title.clone()))
@@ -265,6 +268,7 @@ fn prerequisites_for(
 }
 
 /// Extra prefiltered pass: read only notes that may carry a wanted `[id::]`.
+#[cfg(test)]
 fn collect_open_id_carriers_wanted(
     bob_dir: &Path,
     wanted: &BTreeSet<String>,
@@ -282,16 +286,27 @@ fn collect_open_id_carriers_all(
     collect_open_id_carriers(bob_dir, None, settings)
 }
 
+#[cfg(test)]
 fn collect_open_id_carriers(
     bob_dir: &Path,
     wanted: Option<&BTreeSet<String>>,
     settings: &NoteTaskSettings,
 ) -> BTreeMap<String, IdCarrier> {
-    let (paths, _) = vault_note_paths(bob_dir);
+    let (paths, _) =
+        crate::native::capture_dependency_tasks::vault_note_paths(bob_dir);
+    collect_open_id_carriers_from_paths(bob_dir, &paths, wanted, settings)
+}
+
+fn collect_open_id_carriers_from_paths(
+    bob_dir: &Path,
+    paths: &[PathBuf],
+    wanted: Option<&BTreeSet<String>>,
+    settings: &NoteTaskSettings,
+) -> BTreeMap<String, IdCarrier> {
     let pairs: Vec<(PathBuf, PathBuf)> = paths
-        .into_iter()
+        .iter()
         .filter(|rel| keep_id_note(rel))
-        .map(|rel| (bob_dir.join(&rel), rel))
+        .map(|rel| (bob_dir.join(rel), rel.clone()))
         .collect();
     let contents = read_id_notes_parallel(&pairs, wanted);
     let mut best: BTreeMap<String, IdCarrier> = BTreeMap::new();

@@ -214,6 +214,25 @@ impl PairCensus {
     where
         F: Fn(&[u8]) -> bool + Sync,
     {
+        Self::read_vault_filtered_with_paths(
+            vault,
+            None,
+            filter_paths,
+            filter,
+            cache_dir,
+        )
+    }
+
+    fn read_vault_filtered_with_paths<F>(
+        vault: &Path,
+        discovered_paths: Option<&[PathBuf]>,
+        filter_paths: &BTreeSet<PathBuf>,
+        filter: F,
+        cache_dir: Option<&Path>,
+    ) -> io::Result<(Self, Vec<(PathBuf, String)>)>
+    where
+        F: Fn(&[u8]) -> bool + Sync,
+    {
         let cache_path =
             cache_dir.map(|dir| pair_census_cache_path(vault, dir));
         let vault_key = pair_census_vault_key(vault);
@@ -247,6 +266,8 @@ impl PairCensus {
 
         let mut paths: Vec<PathBuf> = if hot_snapshot {
             previous.keys().map(PathBuf::from).collect()
+        } else if let Some(discovered) = discovered_paths {
+            discovered.to_vec()
         } else {
             let mut paths = Vec::new();
             collect_markdown_files(vault, vault, &mut paths)?;
@@ -603,23 +624,22 @@ impl ArchivePairIndex {
             .map(Self::from_census)
     }
 
-    /// Read the full pair-index path universe once and return selected notes
-    /// whose bytes satisfy `filter`. Build the index only when the selected
-    /// set contains an archived note.
-    pub(crate) fn read_vault_filtered<F>(
-        vault: &Path,
-        filter_paths: &BTreeSet<PathBuf>,
-        filter: F,
-    ) -> io::Result<(Option<Self>, Vec<(PathBuf, String)>)>
-    where
-        F: Fn(&[u8]) -> bool + Sync,
-    {
-        Self::read_vault_filtered_in(vault, filter_paths, filter, None)
+    /// Sorted Markdown inventory used by the pair census. Callers that also
+    /// need the same vault path set can pass it back to `read_vault_filtered`
+    /// and avoid a second directory walk.
+    pub(crate) fn markdown_paths(vault: &Path) -> io::Result<Vec<PathBuf>> {
+        let mut paths = Vec::new();
+        collect_markdown_files(vault, vault, &mut paths)?;
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
     }
 
-    /// Cached variant for read-only RefTaskIndex residence and previews.
-    pub(crate) fn read_vault_filtered_cached<F>(
+    /// Build a filtered census from an inventory the caller has already
+    /// collected using `markdown_paths`.
+    pub(crate) fn read_vault_filtered_with_paths<F>(
         vault: &Path,
+        discovered_paths: &[PathBuf],
         filter_paths: &BTreeSet<PathBuf>,
         filter: F,
     ) -> io::Result<(Option<Self>, Vec<(PathBuf, String)>)>
@@ -628,6 +648,26 @@ impl ArchivePairIndex {
     {
         Self::read_vault_filtered_in(
             vault,
+            Some(discovered_paths),
+            filter_paths,
+            filter,
+            None,
+        )
+    }
+
+    /// Cached filtered census from an inventory the caller already owns.
+    pub(crate) fn read_vault_filtered_cached_with_paths<F>(
+        vault: &Path,
+        discovered_paths: &[PathBuf],
+        filter_paths: &BTreeSet<PathBuf>,
+        filter: F,
+    ) -> io::Result<(Option<Self>, Vec<(PathBuf, String)>)>
+    where
+        F: Fn(&[u8]) -> bool + Sync,
+    {
+        Self::read_vault_filtered_in(
+            vault,
+            Some(discovered_paths),
             filter_paths,
             filter,
             Some(pair_census_cache_dir()),
@@ -636,6 +676,7 @@ impl ArchivePairIndex {
 
     fn read_vault_filtered_in<F>(
         vault: &Path,
+        discovered_paths: Option<&[PathBuf]>,
         filter_paths: &BTreeSet<PathBuf>,
         filter: F,
         cache_dir: Option<PathBuf>,
@@ -643,8 +684,9 @@ impl ArchivePairIndex {
     where
         F: Fn(&[u8]) -> bool + Sync,
     {
-        let (census, filtered) = PairCensus::read_vault_filtered(
+        let (census, filtered) = PairCensus::read_vault_filtered_with_paths(
             vault,
+            discovered_paths,
             filter_paths,
             filter,
             cache_dir.as_deref(),

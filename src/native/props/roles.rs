@@ -273,6 +273,64 @@ impl RoleContext {
     }
 }
 
+/// Resolve note kinds and roles that are fully described by the note path or
+/// its own frontmatter, without discovering the vault-wide record registry.
+pub(crate) fn resolve_note_context_without_discovery(
+    vault: &Path,
+    ref_dir: &Path,
+    relative_path: &str,
+    markdown: &str,
+) -> Option<RoleContext> {
+    if let Some(subject) = NoteSubject::canonical(relative_path) {
+        return Some(temporal_context(NoteKind::from_subject(subject)));
+    }
+    if relative_path.replace('\\', "/") == "bank.md" {
+        return Some(temporal_context(NoteKind::Bank));
+    }
+
+    let frontmatter = parse_frontmatter(markdown)?;
+    if frontmatter_is_album(&frontmatter) {
+        return Some(temporal_context(NoteKind::Album));
+    }
+    if frontmatter_is_area(&frontmatter) {
+        return Some(temporal_context(NoteKind::Area));
+    }
+    if frontmatter_is_project(&frontmatter) {
+        return Some(temporal_context(NoteKind::Project));
+    }
+    if frontmatter_is_notebook(&frontmatter) {
+        return Some(temporal_context(NoteKind::Notebook));
+    }
+
+    let type_names = frontmatter_type_names(&frontmatter);
+    let path = Path::new(relative_path);
+    let member_path = std::fs::canonicalize(vault)
+        .unwrap_or_else(|_| vault.to_path_buf())
+        .join(path);
+    let canonical_ref_dir = std::fs::canonicalize(ref_dir)
+        .unwrap_or_else(|_| ref_dir.to_path_buf());
+    if !type_names.iter().any(|name| name == "ref")
+        || !crate::native::ref_library::is_library_member_path(
+            &canonical_ref_dir,
+            &member_path,
+        )
+    {
+        return None;
+    }
+
+    let document = super::document::PropsDocument::parse(markdown);
+    let body = &markdown[document.body_range.clone()];
+    let reference_has_task = crate::native::ref_tasks::find_managed_embed(body)
+        .is_some()
+        || !crate::native::ref_tasks::find_trackers(body).is_empty();
+    Some(RoleContext {
+        note_kind: NoteKind::Reference,
+        record_fields: None,
+        reference_has_task,
+        diagnostics: Vec::new(),
+    })
+}
+
 /// Resolve kinds from Bob's established classifiers and canonical indexes.
 /// `records` must belong to `vault`; a partial registry is carried as a
 /// diagnostic so a caller can report it and refuse dependent writes.
@@ -685,8 +743,8 @@ mod tests {
     use std::{collections::BTreeSet, fs, path::Path};
 
     use super::{
-        resolve_note_context, NoteKind, NoteSubject, RecordContext, Role,
-        RoleContext,
+        resolve_note_context, resolve_note_context_without_discovery, NoteKind,
+        NoteSubject, RecordContext, Role, RoleContext,
     };
 
     fn context(note_kind: NoteKind, fields: Option<&[&str]>) -> RoleContext {
@@ -807,6 +865,24 @@ mod tests {
             NoteKind::AllTime
         );
         assert!(NoteSubject::canonical("notes/20261122.md").is_none());
+    }
+
+    #[test]
+    fn self_describing_frontmatter_resolves_without_record_discovery() {
+        let temp = tempfile::tempdir().expect("fixture vault");
+        let vault = temp.path();
+        let frontmatter = "---\ntype: [[project]]\n---\n";
+        let resolved = resolve_note_context_without_discovery(
+            vault,
+            &vault.join("ref"),
+            "dev.md",
+            frontmatter,
+        )
+        .expect("project frontmatter is sufficient");
+
+        assert_eq!(resolved.note_kind, NoteKind::Project);
+        assert_eq!(resolved.classify("status").role, Some(Role::Derived));
+        assert!(resolved.diagnostics.is_empty());
     }
 
     #[test]

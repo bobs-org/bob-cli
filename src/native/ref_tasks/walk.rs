@@ -39,6 +39,7 @@ pub(crate) struct RefTaskIndex {
     orphans: Vec<OrphanRefTask>,
     archive_pairs:
         Option<Result<crate::native::collect_done::ArchivePairIndex, String>>,
+    note_paths: Vec<PathBuf>,
 }
 
 /// True when a file name is a conflict copy.
@@ -73,6 +74,7 @@ impl RefTaskIndex {
                     follow_ups: BTreeMap::new(),
                     orphans: Vec::new(),
                     archive_pairs: None,
+                    note_paths: Vec::new(),
                 }
             }
         };
@@ -82,8 +84,32 @@ impl RefTaskIndex {
             format!("{}/", ref_rel.trim_end_matches('/'))
         };
 
-        let (mut paths, _) =
-            crate::native::capture_dependency_tasks::vault_note_paths(bob_dir);
+        let (all_paths, path_scan_error) =
+            match crate::native::collect_done::ArchivePairIndex::markdown_paths(
+                bob_dir,
+            ) {
+                Ok(paths) => (paths, None),
+                Err(error) => {
+                    let (paths, _) =
+                        crate::native::capture_dependency_tasks::vault_note_paths(
+                            bob_dir,
+                        );
+                    (paths, Some(error))
+                }
+            };
+        let mut paths: Vec<PathBuf> = all_paths
+            .iter()
+            .filter(|path| {
+                path.parent().is_none_or(|parent| {
+                    parent.components().all(|component| {
+                        !crate::native::is_always_excluded_note_directory_name(
+                            component.as_os_str(),
+                        )
+                    })
+                })
+            })
+            .cloned()
+            .collect();
         // Drop lib/xlib first components and conflict copies.
         paths.retain(|p| {
             let forward = p.to_string_lossy().replace('\\', "/");
@@ -153,15 +179,19 @@ impl RefTaskIndex {
             .iter()
             .map(|rel| (bob_dir.join(rel), rel.clone()))
             .collect();
-        let census_result = if use_cache {
-            crate::native::collect_done::ArchivePairIndex::read_vault_filtered_cached(
+        let census_result = if let Some(error) = path_scan_error {
+            Err(error)
+        } else if use_cache {
+            crate::native::collect_done::ArchivePairIndex::read_vault_filtered_cached_with_paths(
                 bob_dir,
+                &all_paths,
                 &filter_paths,
                 contains_ref_marker,
             )
         } else {
-            crate::native::collect_done::ArchivePairIndex::read_vault_filtered(
+            crate::native::collect_done::ArchivePairIndex::read_vault_filtered_with_paths(
                 bob_dir,
+                &all_paths,
                 &filter_paths,
                 contains_ref_marker,
             )
@@ -525,6 +555,7 @@ impl RefTaskIndex {
             follow_ups,
             orphans,
             archive_pairs,
+            note_paths: paths,
         }
     }
 
@@ -599,6 +630,12 @@ impl RefTaskIndex {
     /// (used by `migrate_zorg` and unreadable notes).
     pub(crate) fn build_empty_selection() -> RefTaskSelection {
         crate::native::ref_tasks::RefTaskSelection::empty()
+    }
+
+    /// Vault paths already enumerated while building this read-only index.
+    /// Consumers can filter them for another view without walking the vault.
+    pub(crate) fn note_paths(&self) -> &[PathBuf] {
+        &self.note_paths
     }
 }
 

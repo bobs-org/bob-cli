@@ -12,6 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 use crate::native::{
@@ -88,15 +89,63 @@ impl VaultSnapshot {
 
         // Record kinds and their schemas now live only in album notes. A
         // legacy `records:` config key is unknown configuration and ignored.
+        let worker_count = crate::native::worker_threads::available(4)
+            .min(relative_paths.len())
+            .max(1);
+        let mut reads = if worker_count == 1 {
+            relative_paths
+                .iter()
+                .enumerate()
+                .map(|(index, relative)| {
+                    (
+                        index,
+                        relative.clone(),
+                        fs::read_to_string(bob_dir.join(relative)),
+                    )
+                })
+                .collect::<Vec<_>>()
+        } else {
+            let next = AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..worker_count)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            let mut local = Vec::new();
+                            loop {
+                                let index =
+                                    next.fetch_add(1, Ordering::Relaxed);
+                                let Some(relative) = relative_paths.get(index)
+                                else {
+                                    break;
+                                };
+                                local.push((
+                                    index,
+                                    relative.clone(),
+                                    fs::read_to_string(bob_dir.join(relative)),
+                                ));
+                            }
+                            local
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .flat_map(|handle| {
+                        handle.join().expect("snapshot worker panicked")
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        reads.sort_by_key(|(index, _, _)| *index);
         let mut contents_by_path = BTreeMap::new();
-        for relative in &relative_paths {
-            match fs::read_to_string(bob_dir.join(relative)) {
+        for (_, relative, result) in reads {
+            match result {
                 Ok(contents) => {
-                    contents_by_path.insert(relative.clone(), contents);
+                    contents_by_path.insert(relative, contents);
                 }
                 Err(error) => io_errors.push(format!(
                     "{}: failed to read file: {error}",
-                    display_slash(relative)
+                    display_slash(&relative)
                 )),
             }
         }
