@@ -253,15 +253,15 @@ fn run_cycle(options: RunOptions) -> i32 {
     let child_env = ob::child_env();
     let vault = bob_env::bob_dir();
     let precheck_started = Instant::now();
-    if !options.dry_run {
-        if let Ok(Some(sha)) = no_work_precheck(&vault, &child_env) {
-            if let Err(error) = write_no_work_status(&sha, precheck_started) {
-                eprintln!("{COMMAND_NAME}: failed to write status: {error}");
-                return 1;
-            }
-            print_log(&options, "vault is current; skipped bob_sync.lock");
-            return 0;
+    if !options.dry_run
+        && let Ok(Some(sha)) = no_work_precheck(&vault, &child_env)
+    {
+        if let Err(error) = write_no_work_status(&sha, precheck_started) {
+            eprintln!("{COMMAND_NAME}: failed to write status: {error}");
+            return 1;
         }
+        print_log(&options, "vault is current; skipped bob_sync.lock");
+        return 0;
     }
 
     let _lock = match ob::acquire_lock_quiet_if_held() {
