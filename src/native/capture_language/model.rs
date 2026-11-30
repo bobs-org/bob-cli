@@ -799,7 +799,7 @@ pub(crate) struct ParsedCaptureText {
     /// `None` for every input without the gesture, preserving existing
     /// behavior in its absence.
     pub(crate) fresh: Option<FreshIntent>,
-    /// Optional raw `z:<when>` snooze specification plus its source range,
+    /// Optional raw `%z<when>` snooze specification plus its source range,
     /// or a narrow `@route:id!` drop. `None` for every older input, so
     /// lexing stays independent of filesystem state. The capture adapter
     /// resolves the time and stages the operation atomically.

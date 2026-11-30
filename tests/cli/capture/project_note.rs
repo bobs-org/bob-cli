@@ -1906,6 +1906,11 @@ fn capture_project_note_future_schedule_refuses_ready_and_accepts_blocked_move()
     let json: serde_json::Value =
         serde_json::from_str(stdout(&refused).trim()).expect("error JSON");
     assert_eq!(json["code"], "move_task_blocked_birth", "{json}");
+    let error = json["error"].as_str().unwrap();
+    assert!(error.contains("`%s3` starts"), "{error}");
+    assert!(error.contains("Ready task `^a`"), "{error}");
+    assert!(error.contains("drop `%s3`"), "{error}");
+    assert!(!error.contains("`s:"), "{error}");
     assert_eq!(fs::read_to_string(&ready_source).unwrap(), ready_before);
     assert!(!ready_vault.join("cash_x.md").exists());
 

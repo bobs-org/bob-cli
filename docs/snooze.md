@@ -307,7 +307,7 @@ In Obsidian, `Alt+Z` (`bob-navigation-hotkeys:snooze-task`) opens the
 Snooze Card for one task, dedicated Task Link, or Snoozed row; `z` on the
 Task Card opens the same card. The card takes one task only and refuses
 counted or multi-target use, Event and effectively Blocked targets, and
-past or next-day times (`same-day only — Schedule (s:) defers to another
+past or next-day times (`same-day only — Schedule (%s) defers to another
 day`). Wake now delegates to `bob snooze wake`; add, retime, and unsnooze
 commit through the guarded editor transactions. The daily note's whole
 snooze undoes with one `Ctrl+Z`; a same-note task and daily edit composes

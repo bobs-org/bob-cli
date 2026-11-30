@@ -8,7 +8,7 @@
 //! clock: a strictly future time on the same day, DST gaps refused,
 //! midnight overflow refused, and the first occurrence of a folded wall
 //! time. Past or next-day times are teaching refusals directing multi-day
-//! deferral to Schedule (`s:`).
+//! deferral to Schedule (`%s`).
 
 use chrono::{NaiveDate, NaiveTime, TimeZone};
 use chrono_tz::Tz;
@@ -53,7 +53,7 @@ pub(crate) struct ResolvedTime {
 pub(crate) enum WhenRefusal {
     /// Valid shape, but not strictly in the future today.
     Past,
-    /// Resolves past midnight: same-day only, use `s:` for another day.
+    /// Resolves past midnight: same-day only, use `%s` for another day.
     NextDay,
     /// Wall time does not exist (DST gap).
     DstGap,
@@ -75,7 +75,7 @@ impl WhenRefusal {
     pub(crate) fn message(self) -> &'static str {
         match self {
             Self::Past | Self::NextDay => {
-                "same-day only — Schedule (s:) defers to another day"
+                "same-day only — Schedule (%s) defers to another day"
             }
             Self::DstGap => {
                 "that wall time does not exist today — pick a nearby time"

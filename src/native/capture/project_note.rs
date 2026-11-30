@@ -2340,7 +2340,7 @@ fn resolve_project_note_moves(
                 task_complete::status_name_for(bob_dir, root.status);
             return Err(CaptureError::usage_code(
                 format!(
-                    "`s:{}` starts {} on {date}, so it cannot take {status_name} task `^{block_id}` yet; drop `s:{}` or move the task after it starts",
+                    "`%s{}` starts {} on {date}, so it cannot take {status_name} task `^{block_id}` yet; drop `%s{}` or move the task after it starts",
                     scheduled_offset_from_date(today, date),
                     destination_label,
                     scheduled_offset_from_date(today, date),

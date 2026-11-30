@@ -311,7 +311,9 @@ fn stage_one_candidates(
 
     if query.is_empty()
         && request.template.directive.is_none()
-        && request.item.is_some_and(is_task_directive_target)
+        && candidate_item(request, "")
+            .as_ref()
+            .is_some_and(is_task_directive_target)
     {
         rows.extend([
             task_stage_one_row(
@@ -428,13 +430,23 @@ fn physical_line<'a>(
 
 fn is_task_directive_target(item: &EditorItemParse) -> bool {
     matches!(item.mode, EditorMode::Task | EditorMode::PomodoroTask)
-        || (item.block_id.is_some()
-            && matches!(
-                item.mode,
-                EditorMode::TaskToggle
-                    | EditorMode::PomodoroLink
-                    | EditorMode::TaskDependency
-            ))
+        || selects_existing_task(item)
+}
+
+fn creates_new_task(item: &EditorItemParse) -> bool {
+    matches!(item.mode, EditorMode::Task)
+        || (item.mode == EditorMode::PomodoroTask
+            && !item.body.trim().is_empty())
+}
+
+fn selects_existing_task(item: &EditorItemParse) -> bool {
+    (item.block_id.is_some()
+        && matches!(
+            item.mode,
+            EditorMode::TaskToggle
+                | EditorMode::PomodoroLink
+                | EditorMode::TaskDependency
+        ))
         || item.local_destination_markers.iter().any(|marker| {
             marker.block_id.is_some()
                 && matches!(
@@ -966,6 +978,10 @@ fn snooze_target_refusal(
         plan::{self, TaskFact},
         state::{TaskIdentity, TaskState},
     };
+
+    if creates_new_task(item) {
+        return None;
+    }
 
     let (Some(route), Some(block_id)) =
         (item.route.as_deref(), item.block_id.as_deref())

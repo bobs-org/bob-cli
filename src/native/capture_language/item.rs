@@ -3208,7 +3208,7 @@ fn parse_capture_item_masked<'a>(
             .route
             .as_ref()
             .map(|route| route.marker_text.clone());
-        // An existing-task snooze (`@route:id z:<when>` or its `^route:id`
+        // An existing-task snooze (`@route:id %z<when>` or its `^route:id`
         // alias) carries only the snooze intent: it links no Pomodoro and
         // creates no task. These shape checks run before the relationship
         // gate below so both `bob capture` and `capture-parse` report the

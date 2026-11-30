@@ -88,3 +88,117 @@ fn task_directive_menu_keeps_the_v1_json_contract_and_human_rows() {
     assert!(human.contains("Defer this task"), "{human}");
     assert!(human.contains("Wake later today"), "{human}");
 }
+
+fn write_priority_config(path: &std::path::Path) {
+    write_file(
+        path,
+        concat!(
+            "properties:\n",
+            "  - name: Priority\n",
+            "    values: priority\n",
+            "    schedules: scheduled\n",
+            "    levels:\n",
+            "      - label: Urgent\n",
+            "        value: high\n",
+            "        min_days: 1\n",
+            "        max_days: 2\n",
+            "      - label: Later\n",
+            "        value: low\n",
+            "        min_days: 4\n",
+            "        max_days: 8\n",
+        ),
+    );
+}
+
+fn complete_json(
+    vault: &std::path::Path,
+    config: &std::path::Path,
+    raw: &str,
+    cursor: usize,
+) -> serde_json::Value {
+    let output = bob_command()
+        .arg("capture-complete")
+        .arg("-b")
+        .arg(vault)
+        .arg("-c")
+        .arg(cursor.to_string())
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg(raw)
+        .env("BOB_CONFIG_FILE", config)
+        .env("BOB_NOW", "2026-11-30 12:00:00")
+        .output()
+        .expect("run new-task directive JSON completion");
+    assert_success(&output);
+    serde_json::from_str(stdout(&output).trim()).expect("completion JSON")
+}
+
+fn assert_new_task_task_rows(json: &serde_json::Value) {
+    let rows = json["candidates"].as_array().expect("candidate rows");
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["token"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["%c", "%n", "%t", "%f", "%s", "%z", "%p"]
+    );
+    for token in ["%f", "%s", "%z", "%p"] {
+        let row = rows.iter().find(|row| row["token"] == token).unwrap();
+        assert!(row.get("disabled_reason").is_none(), "{token}: {row}");
+        assert_eq!(row["group"], "task");
+        assert_eq!(row["kind"], "directive");
+        assert_eq!(
+            row["continuation"]["cursor"], row["cursor_after"],
+            "{token}"
+        );
+        assert_eq!(row["continuation"]["next_missing_field"], false);
+    }
+}
+
+#[test]
+fn new_task_bare_percent_enables_task_directive_rows() {
+    let temp = TempDir::new("bob-cli-capture-complete-new-task-percent");
+    let vault = temp.path().join("vault");
+    write_task_target(&vault);
+    let config = vault.join("completion-config.yml");
+    write_priority_config(&config);
+
+    let trailing = "Fix sink %";
+    let trailing_json =
+        complete_json(&vault, &config, trailing, trailing.len());
+    assert_new_task_task_rows(&trailing_json);
+
+    let leading = "% Fix sink";
+    let leading_json = complete_json(&vault, &config, leading, 1);
+    assert_new_task_task_rows(&leading_json);
+
+    let shell = bob_completion_command()
+        .arg("__complete")
+        .arg("zsh")
+        .arg("--protocol")
+        .arg("1")
+        .arg("--")
+        .arg("bob")
+        .arg("capture")
+        .arg("Fix")
+        .arg("sink")
+        .arg("%")
+        .env("BOB_DIR", &vault)
+        .env("BOB_CONFIG_FILE", &config)
+        .env("BOB_NOW", "2026-11-30 12:00:00")
+        .output()
+        .expect("run new-task directive shell completion");
+    assert_success(&shell);
+    let out = stdout(&shell);
+    for token in ["%f", "%s", "%z", "%p"] {
+        let line = out
+            .lines()
+            .find(|line| line.split('\t').next() == Some(token))
+            .unwrap_or_else(|| panic!("missing {token} in {out}"));
+        assert!(
+            line.ends_with("\tnospace")
+                || line.split('\t').nth(3) == Some("nospace"),
+            "{token} should be nospace: {line}"
+        );
+    }
+}

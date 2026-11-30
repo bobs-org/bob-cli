@@ -592,9 +592,25 @@ fn teaching_refusals_name_the_marker() {
     assert_code("Keep @dev #fix", "notebook_marker_unsupported");
     assert_code("Keep @dev %s3", "notebook_marker_unsupported");
     assert_code("Keep @dev %p2", "notebook_marker_unsupported");
-    assert_code("Keep @dev %s3", "notebook_marker_unsupported");
-    assert_code("Keep @dev %p2", "notebook_marker_unsupported");
+    assert_code("Keep @dev s:3", "notebook_marker_unsupported");
+    assert_code("Keep @dev $2", "notebook_marker_unsupported");
     assert_code("Keep @dev %z1530", "notebook_marker_unsupported");
+    let retired_schedule = editor_parse("Keep @dev s:3");
+    assert!(
+        retired_schedule.diagnostics[0]
+            .message
+            .contains("notebook notes do not take `%s3`"),
+        "{}",
+        retired_schedule.diagnostics[0].message
+    );
+    let retired_priority = editor_parse("Keep @dev $2");
+    assert!(
+        retired_priority.diagnostics[0]
+            .message
+            .contains("notebook notes do not take `%p2`"),
+        "{}",
+        retired_priority.diagnostics[0].message
+    );
     assert_code("Keep @dev %l", "notebook_marker_unsupported");
     assert_code("Keep @dev %n", "pomodoro_note_conflict");
     assert_code("Keep @dev !", "notebook_marker_unsupported");
@@ -608,6 +624,36 @@ fn teaching_refusals_name_the_marker() {
     assert_code("@work+abc > @dev", "notebook_holds_no_tasks");
     assert_code("@dev+abc > @work", "notebook_holds_no_tasks");
     assert_code("New task < @dev+abc", "notebook_holds_no_tasks");
+}
+
+#[test]
+fn above_range_dollar_amounts_stay_prose_on_notebook_notes() {
+    let policy = policy();
+    let options = CaptureParseOptions {
+        priority_level_count: Some(4),
+        ..strict_options(Some(&policy))
+    };
+    let parsed =
+        parse_capture_text_with_options("Keep $50 @dev", None, None, &options)
+            .unwrap_or_else(|error| panic!("{error}"));
+    assert!(
+        matches!(parsed.kind, CaptureKind::NotebookNote { .. }),
+        "{:?}",
+        parsed.kind
+    );
+    assert_eq!(parsed.body, "Keep $50");
+    let editor = parse_for_editor_with(
+        "Keep $50 @dev",
+        &EditorParseOptions {
+            priority_level_count: Some(4),
+            ..editor_options(Some(&policy))
+        },
+    )
+    .items
+    .remove(0);
+    assert_eq!(editor.mode, EditorMode::NotebookNote);
+    assert_eq!(editor.body, "Keep $50");
+    assert!(editor.diagnostics.is_empty(), "{:?}", editor.diagnostics);
 }
 
 #[test]
@@ -816,6 +862,24 @@ fn create_refusals_name_the_unsupported_marker() {
     assert_code("Keep @dev^nvim@ %n %l", "notebook_create_unsupported");
     assert_code("Keep @dev^nvim@ %n %s3", "notebook_create_unsupported");
     assert_code("Keep @dev^nvim@ %n %p2", "notebook_create_unsupported");
+    assert_code("Keep @dev^nvim@ %n s:3", "notebook_create_unsupported");
+    assert_code("Keep @dev^nvim@ %n $2", "notebook_create_unsupported");
+    let create_schedule = editor_parse("Keep @dev^nvim@ %n s:3");
+    assert!(
+        create_schedule.diagnostics[0]
+            .message
+            .contains("notebook creation does not take `%s3`"),
+        "{}",
+        create_schedule.diagnostics[0].message
+    );
+    let create_priority = editor_parse("Keep @dev^nvim@ %n $2");
+    assert!(
+        create_priority.diagnostics[0]
+            .message
+            .contains("notebook creation does not take `%p2`"),
+        "{}",
+        create_priority.diagnostics[0].message
+    );
     assert_code("Keep @dev^nvim@ %n #fix", "notebook_create_unsupported");
     assert_code("Keep @dev^nvim@ %n !", "notebook_create_unsupported");
     assert_code("Keep @dev^nvim@ %n =x", "notebook_create_unsupported");

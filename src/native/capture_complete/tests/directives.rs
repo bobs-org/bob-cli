@@ -80,11 +80,29 @@ fn bare_percent_opens_ordered_directive_menu_with_no_initial_selection() {
         rows.iter()
             .map(|row| row.token.as_str())
             .collect::<Vec<_>>(),
-        ["%c", "%n", "%t"]
+        ["%c", "%n", "%t", "%f", "%s", "%z", "%p"]
     );
+    assert!(rows[..3].iter().all(|row| row.group == Some("item")));
+    assert!(rows[3..].iter().all(|row| row.group == Some("task")));
     assert!(rows[0].disabled_reason.is_none());
     assert!(rows[1].disabled_reason.is_some());
     assert_eq!(rows[0].replacement, "%c");
+}
+
+#[test]
+fn non_task_items_omit_the_task_group_from_the_bare_percent_menu() {
+    let temp = TempDir::new("bob-cli-capture-complete-non-task-percent");
+    let rows = directive_rows(temp.path(), "https://example.com/article %");
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.token.as_str())
+            .collect::<Vec<_>>(),
+        ["%c", "%n", "%t", "%l"]
+    );
+    assert!(rows.iter().all(|row| row.group == Some("item")));
+    assert!(rows.iter().all(|row| {
+        !["%f", "%s", "%z", "%p"].contains(&row.token.as_str())
+    }));
 }
 
 #[test]
@@ -299,10 +317,13 @@ fn schedule_presets_and_explicit_freshness_rows_remain_visible() {
 #[test]
 fn shell_completion_exposes_safe_directive_rows_under_directives_group() {
     let temp = TempDir::new("bob-cli-capture-complete-directive-shell");
-    let _guard = TestEnvGuard::set(&[(
-        "BOB_CONFIG_FILE",
-        Some(OsStr::new("/nonexistent/bob-cli-test-config.yml")),
-    )]);
+    let _guard = TestEnvGuard::set(&[
+        (
+            "BOB_CONFIG_FILE",
+            Some(OsStr::new("/nonexistent/bob-cli-test-config.yml")),
+        ),
+        ("BOB_NOW", Some(OsStr::new("2026-11-30 12:00:00"))),
+    ]);
     let raw = "Remember %";
     let shell =
         super::super::shell::shell_completion(temp.path(), raw, raw.len())
@@ -315,9 +336,13 @@ fn shell_completion_exposes_safe_directive_rows_under_directives_group() {
             .iter()
             .map(|row| row.full.as_str())
             .collect::<Vec<_>>(),
-        ["%c", "%t"]
+        ["%c", "%t", "%f", "%s", "%z"]
     );
     assert!(shell.rows.iter().all(|row| row.group == "directives"));
+    for row in &shell.rows {
+        let task_token = ["%f", "%s", "%z"].contains(&row.full.as_str());
+        assert_eq!(row.nospace, task_token, "{row:?}");
+    }
     assert!(shell.rows[0].description.contains("clipboard"));
 }
 

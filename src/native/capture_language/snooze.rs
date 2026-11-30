@@ -1,11 +1,11 @@
-//! Shared terminal `z:<when>` snooze intent and the narrow `@route:id!`
-//! snooze-drop spelling.
+//! Shared terminal `%z<when>` snooze intent, retired `z:<when>` recognition,
+//! and the narrow `@route:id!` snooze-drop spelling.
 //!
 //! Lex these shapes and carry raw intent to the capture transaction adapter.
 //! Clock-dependent validation (past, next-day, DST gap, malformed times)
 //! belongs to the shared time-resolution boundary the mutation phase
-//! calls, never to a second lexer here: a claimed `z:<non-empty>` token
-//! is lexically complete however its value reads.
+//! calls, never to a second lexer here: a claimed `%z<non-empty>` or retired
+//! `z:<non-empty>` token is lexically complete however its value reads.
 
 use super::markers::is_route_token;
 use super::tokens::is_block_id;
@@ -24,9 +24,10 @@ pub(crate) const INVALID_SNOOZE_CODE: &str = "invalid_snooze";
 /// Label used by the duplicate-marker machinery for a second `z:`.
 pub(crate) const SNOOZE_MARKER_LABEL: &str = "directive (%z)";
 
-/// A lexed snooze intent: an add (`z:<when>`) or a narrow drop
-/// (`@route:id!`). `raw` is the text after `z:`, empty for a bare `z:`
-/// and for a drop. `span` covers the full claimed marker in UTF-8 bytes.
+/// A lexed snooze intent: an add (`%z<when>` or retired `z:<when>`) or a
+/// narrow drop (`@route:id!`). `raw` is the time value, empty for a bare
+/// `%z`/`z:` and for a drop. `span` covers the full claimed marker in UTF-8
+/// bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SnoozeIntent {
     pub(crate) raw: String,

@@ -4953,7 +4953,7 @@ and reversal notices report the blocked and recovered counts
 
 Capture `&` aimed at `^prj` writes the Depends-On line. Capture of a
 new task into a blocked project lands `[?]`, `#prj_is_blocked`, and
-unlinked. `@route:id s:N` with N ≥ 1 creates the task unlinked.
+unlinked. `@route:id %s<N>` with N ≥ 1 creates the task unlinked.
 
 Writers other than the Task Card never cascade: capture `&` on
 `^prj`, close recovery, Alt+`]`/Alt+`[` on a `[?]` `^prj`,
@@ -5031,7 +5031,7 @@ Only today's open Pomodoros. `promoted[]` is the consumption seed.
 | PDG1 | plugin link gesture (Ctrl+Shift+Enter or `^^`) on a dependency-blocked target, or capture when §13.5.1 refuses a drop | not linked; open prerequisites (own plus inherited) promoted; reported |
 | PDG2 | same link intent through `!`, Pomodoro-link insertion, Ensure Next, or link-then-close; only the target's own future `scheduled` blocks it | pulled forward as today and linked |
 | PDG3 | same toggle; only a project schedule blocks a resident | refused; project date reported; not linked |
-| PDG4 | `@route:id s:N` with N ≥ 1 | created unlinked |
+| PDG4 | `@route:id %s<N>` with N ≥ 1 | created unlinked |
 | PDG5 | new task captured into a blocked project | `[?]`, `#prj_is_blocked`, unlinked, `not_linked` with the project reasons |
 | PDG6 | link toggle on a `^prj` whose only reason is its own future `scheduled` | refused; "move the project date from the `^prj` Schedule action"; never a pull-forward |
 | PDG7 | capture `&` on `^prj` adding an open target | residents `[?]` + `#prj_is_blocked`; their live links consumed; commitment transferred onto the open prerequisite (never onto a `^prj` target) |

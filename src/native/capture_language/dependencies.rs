@@ -1683,8 +1683,8 @@ pub(crate) fn invalid_relation_target_error(
     )
 }
 
-/// Shared parse/execute refusal when a bare existing owner carries `$<N>`,
-/// `s:`, `%…`, or child bullets. Those extras need task text.
+/// Shared parse/execute refusal when a bare existing owner carries `%p<N>`,
+/// `%s`, `%…`, or child bullets. Those extras need task text.
 pub(crate) fn relationship_needs_text_error(
     offending: &str,
     owner: &str,
@@ -1738,9 +1738,9 @@ pub(crate) fn incomplete_relation_label_error() -> String {
         .to_string()
 }
 
-/// First `$<N>`, retired `p:<N>`, `s:<N>`, or clipboard token on the parent
-/// line. `%c` is masked before this pass, so `has_clip` names that extra
-/// when no leftover token remains.
+/// First `%p<N>` / `$<N>`, retired `p:<N>`, `%s<N>` / `s:<N>`, or clipboard
+/// token on the parent line. `%c` is masked before this pass, so `has_clip`
+/// names that extra when no leftover token remains.
 pub(crate) fn first_relationship_text_token<'a>(
     tokens: &[Token<'a>],
     has_clip: bool,

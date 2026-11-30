@@ -1716,6 +1716,7 @@ fn refuse_notebook_item_markers(
     route: &str,
     owner: Option<&str>,
     marker_range: (usize, usize),
+    priority_level_count: Option<u32>,
 ) -> Result<Option<super::model::ClipRequest>, CaptureItemParseError> {
     let occurrences = super::directive::collect_item(item);
     refuse_notebook_task_directives(item, &occurrences, route, owner)?;
@@ -1777,19 +1778,28 @@ fn refuse_notebook_item_markers(
         for token in super::editor_parse::tokenize_line_with_spans(&parent.raw)
         {
             if super::markers::parse_schedule_token(token.text).is_some() {
+                let marker =
+                    super::markers::retired_schedule_replacement(token.text);
                 return Err(CaptureItemParseError::coded_at(
                     "notebook_marker_unsupported",
                     super::line::notebook_marker_unsupported_error(
-                        "s:N", route, owner,
+                        &marker, route, owner,
                     ),
                     Some((token.start, token.end)),
                 ));
             }
-            if super::markers::parse_priority_token(token.text).is_some() {
+            if super::markers::retired_dollar_level(
+                token.text,
+                priority_level_count,
+            )
+            .is_some()
+            {
+                let marker =
+                    super::markers::retired_priority_replacement(token.text);
                 return Err(CaptureItemParseError::coded_at(
                     "notebook_marker_unsupported",
                     super::line::notebook_marker_unsupported_error(
-                        "$N", route, owner,
+                        &marker, route, owner,
                     ),
                     Some((token.start, token.end)),
                 ));
@@ -1957,7 +1967,13 @@ fn claim_forced_notebook<'a>(
         .first()
         .map(|line| (line.raw.start, line.raw.end))
         .unwrap_or((item.start, item.end));
-    let clip = refuse_notebook_item_markers(item, &route, owner, range)?;
+    let clip = refuse_notebook_item_markers(
+        item,
+        &route,
+        owner,
+        range,
+        options.priority_level_count,
+    )?;
     let body = item
         .lines
         .first()
@@ -2148,13 +2164,25 @@ fn claim_list_notebook<'a>(
                     }
                 }
                 fanout_list_section_notes(
-                    item, &route, owner, &info, &plan, list,
+                    item,
+                    &route,
+                    owner,
+                    &info,
+                    &plan,
+                    list,
+                    options.priority_level_count,
                 )
                 .map(Some)
             }
         };
     }
-    let clip = refuse_notebook_item_markers(item, &route, owner, header_range)?;
+    let clip = refuse_notebook_item_markers(
+        item,
+        &route,
+        owner,
+        header_range,
+        options.priority_level_count,
+    )?;
     let body = item
         .lines
         .first()
@@ -2207,6 +2235,7 @@ fn fanout_list_section_notes<'a>(
     info: &NotebookRouteInfo,
     plan: &super::section_bullet::NotebookBodyPlan,
     list: &super::model::ListContext,
+    priority_level_count: Option<u32>,
 ) -> Result<Vec<ParsedCaptureItemOutcome<'a>>, CaptureItemParseError> {
     let Some(section) = plan.sections.first().cloned() else {
         return Ok(Vec::new());
@@ -2239,6 +2268,7 @@ fn fanout_list_section_notes<'a>(
             route,
             owner,
             (note.source_range.start, note.source_range.end),
+            priority_level_count,
         )?;
         let claim = NotebookClaim {
             body: note.text.clone(),
@@ -2342,6 +2372,7 @@ pub(super) fn claim_strict_notebook<'a>(
         &claim.marker.route,
         owner,
         claim.marker.token_range,
+        options.priority_level_count,
     )?;
     finish_notebook_claim(item, claim, clip, None).map(Some)
 }
@@ -2441,6 +2472,7 @@ fn provisional_create_sections(item: &CaptureItem<'_>) -> Vec<NotebookSection> {
 fn refuse_notebook_create_markers(
     item: &CaptureItem<'_>,
     token_range: (usize, usize),
+    priority_level_count: Option<u32>,
 ) -> Result<(), CaptureItemParseError> {
     if item_is_claimed_operator(item) {
         return Err(CaptureItemParseError::coded_at(
@@ -2527,18 +2559,29 @@ fn refuse_notebook_create_markers(
         for token in super::editor_parse::tokenize_line_with_spans(&parent.raw)
         {
             if super::markers::parse_schedule_token(token.text).is_some() {
+                let marker =
+                    super::markers::retired_schedule_replacement(token.text);
                 return Err(CaptureItemParseError::coded_at(
                     "notebook_create_unsupported",
                     super::line::notebook_create_marker_unsupported_error(
-                        "s:N",
+                        &marker,
                     ),
                     Some((token.start, token.end)),
                 ));
             }
-            if super::markers::parse_priority_token(token.text).is_some() {
+            if super::markers::retired_dollar_level(
+                token.text,
+                priority_level_count,
+            )
+            .is_some()
+            {
+                let marker =
+                    super::markers::retired_priority_replacement(token.text);
                 return Err(CaptureItemParseError::coded_at(
                     "notebook_create_unsupported",
-                    super::line::notebook_create_marker_unsupported_error("$N"),
+                    super::line::notebook_create_marker_unsupported_error(
+                        &marker,
+                    ),
                     Some((token.start, token.end)),
                 ));
             }
@@ -2732,11 +2775,16 @@ fn refuse_notebook_create_plan(
 
 fn claim_notebook_create<'a>(
     item: &CaptureItem<'a>,
+    priority_level_count: Option<u32>,
 ) -> Result<Option<ParsedCaptureItemOutcome<'a>>, CaptureItemParseError> {
     let Some(claim) = complete_notebook_create_shape(item) else {
         return Ok(None);
     };
-    refuse_notebook_create_markers(item, claim.token_range)?;
+    refuse_notebook_create_markers(
+        item,
+        claim.token_range,
+        priority_level_count,
+    )?;
     refuse_notebook_create_plan(item)?;
     let sub_bullets = notebook_sub_bullets(item)?;
     let local_marker = item
@@ -2775,8 +2823,11 @@ fn notebook_create_editor_view(
     options: &EditorParseOptions<'_>,
 ) -> Option<NotebookEditorView> {
     let claim = complete_notebook_create_shape(item)?;
-    if let Err(error) = refuse_notebook_create_markers(item, claim.token_range)
-    {
+    if let Err(error) = refuse_notebook_create_markers(
+        item,
+        claim.token_range,
+        options.priority_level_count,
+    ) {
         return Some(NotebookEditorView {
             mode: EditorMode::NotebookCreate,
             body: claim.body,
@@ -3019,7 +3070,8 @@ pub(super) fn claim_notebook_members<'a>(
         && forced_section.is_none()
         && !options.explicit_destination
         && item.list.is_none()
-        && let Some(outcome) = claim_notebook_create(item)?
+        && let Some(outcome) =
+            claim_notebook_create(item, options.priority_level_count)?
     {
         return Ok(Some(vec![outcome]));
     }
@@ -3179,6 +3231,7 @@ fn fanout_notebook_plus<'a>(
             &claim.marker.route,
             owner,
             claim.marker.token_range,
+            options.priority_level_count,
         )?;
         outcomes.push(finish_notebook_claim(
             &child,
@@ -3545,6 +3598,7 @@ pub(crate) fn editor_view_for_item(
             &list.route,
             owner,
             header_range,
+            options.priority_level_count,
         ) {
             Ok(clip) => clip,
             Err(error) => {
@@ -3809,6 +3863,7 @@ pub(crate) fn editor_view_for_item(
         &claim.marker.route,
         owner_of(&claim.info),
         claim.marker.token_range,
+        options.priority_level_count,
     ) {
         Ok(clip) => clip,
         Err(error) => {

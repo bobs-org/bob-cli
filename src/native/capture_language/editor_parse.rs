@@ -5268,7 +5268,7 @@ fn snooze_link_conflict(
     }
 }
 
-/// Human detail for a `z:` on an editor mode with no snoozable task target.
+/// Human detail for a `%z` on an editor mode with no snoozable task target.
 fn snooze_editor_unsupported_detail(mode: EditorMode) -> &'static str {
     match mode {
         EditorMode::SubBullet => {

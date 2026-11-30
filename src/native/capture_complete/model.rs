@@ -1010,8 +1010,8 @@ pub(super) struct DirectiveCandidate {
     pub(super) continuation: Option<CandidateContinuation>,
 }
 
-/// A valid same-day snooze time. `replacement` is the literal four-digit
-/// value to insert after the draft's `z:`; `label` explains its source.
+/// A valid same-day snooze time. `replacement` is the full `%zHHMM` token
+/// to insert; `label` explains its source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct SnoozeCandidate {
     pub(super) replacement: String,

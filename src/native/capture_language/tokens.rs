@@ -2537,7 +2537,7 @@ pub(super) const POMODORO_LINK_PRIORITY_CONFLICT_ERROR: &str =
     "Pomodoro link capture cannot be combined with %p";
 
 /// Remaining parent tokens after relationship modifiers (and, when those
-/// were present, trailing `$`/`s:`/`%c` markers) leave. Used so a bare
+/// were present, trailing `%p`/`%s`/`%c` markers) leave. Used so a bare
 /// `^route:id` owner alias works in both leading and trailing position.
 fn relation_stripped_parent_tokens<'a>(
     parent_line: RawLine<'a>,
@@ -2660,7 +2660,7 @@ pub(super) fn classify_caret_item<'a>(
         return None;
     }
     let solo_parent = parent_tokens.len() == 1;
-    // Relationship extras (`$<N>`/`s:`/`%c`/children) are not caret-link
+    // Relationship extras (`%p<N>`/`%s`/`%c`/children) are not caret-link
     // conflicts: ownership emits `relationship_needs_text` instead.
     let single_line = if has_relations {
         true
@@ -2842,8 +2842,8 @@ fn caret_item_conflict(
     if solo_parent && single_line {
         None
     } else if !solo_parent {
-        // A `z:` among the extras hands the diagnostic to the snooze
-        // gate (authored children included): no link conflict. Bare `z:`
+        // A `%z` among the extras hands the diagnostic to the snooze
+        // gate (authored children included): no link conflict. Bare `%z`
         // stays conflict-free here too; it is already incomplete at the
         // line level.
         if parent_tokens[1..]

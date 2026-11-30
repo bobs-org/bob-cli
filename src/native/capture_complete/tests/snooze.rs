@@ -308,7 +308,7 @@ fn typed_clock_values_are_normalized_and_invalid_values_share_capture_copy() {
     assert_eq!(
         invalid_rows[0].disabled_reason.as_deref(),
         Some(
-            "snooze: same-day only — Schedule (s:) defers to another day; link it now, or use `%s1` for tomorrow"
+            "snooze: same-day only — Schedule (%s) defers to another day; link it now, or use `%s1` for tomorrow"
         )
     );
 }
@@ -334,5 +334,68 @@ fn snooze_candidates_are_disabled_for_a_completed_target() {
                 })
         }),
         "{rows:#?}"
+    );
+}
+
+fn new_task_completion(
+    root: &std::path::Path,
+    raw: &str,
+) -> super::super::model::CaptureCompleteResult {
+    super::write_settings(root);
+    result(root, raw, raw.len())
+}
+
+#[test]
+fn new_task_snooze_menu_offers_enabled_full_token_replacements() {
+    let temp = TempDir::new("bob-cli-capture-complete-snooze-new-task");
+    let day = temp.path().join("2026/20261130.md");
+    write_file(&day, "## Events\n\n## Snoozed\n");
+    let value = with_clock(&day, "2026-11-30 12:00:00", || {
+        new_task_completion(temp.path(), "Fix sink %z")
+    });
+    assert_eq!(value.context, Some(CompletionContext::Snooze));
+    let rows = snooze_rows(&value);
+    assert!(!rows.is_empty(), "{rows:#?}");
+    assert!(
+        rows.iter().all(|row| {
+            row.disabled_reason.is_none()
+                && row.replacement.starts_with("%z")
+                && row.replacement.len() == 6
+                && !row.replacement.ends_with(' ')
+        }),
+        "{rows:#?}"
+    );
+
+    let typed = with_clock(&day, "2026-11-30 12:00:00", || {
+        new_task_completion(temp.path(), "Fix sink %z15")
+    });
+    let typed_rows = snooze_rows(&typed);
+    assert!(!typed_rows.is_empty(), "{typed_rows:#?}");
+    assert!(
+        typed_rows.iter().all(|row| {
+            row.disabled_reason.is_none()
+                && row.replacement.starts_with("%z15")
+                && row.replacement.len() == 6
+        }),
+        "{typed_rows:#?}"
+    );
+}
+
+#[test]
+fn new_task_past_snooze_time_teaches_schedule() {
+    let temp = TempDir::new("bob-cli-capture-complete-snooze-new-task-past");
+    let day = temp.path().join("2026/20261130.md");
+    write_file(&day, "## Events\n\n## Snoozed\n");
+    let value = with_clock(&day, "2026-11-30 12:00:00", || {
+        new_task_completion(temp.path(), "Fix sink %z1130")
+    });
+    let rows = snooze_rows(&value);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].replacement.is_empty());
+    assert_eq!(
+        rows[0].disabled_reason.as_deref(),
+        Some(
+            "snooze: same-day only — Schedule (%s) defers to another day; link it now, or use `%s1` for tomorrow"
+        )
     );
 }

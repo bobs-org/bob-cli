@@ -1457,7 +1457,7 @@ uses the normal successor-offer shape with `trigger: "note_pull"`, an empty
 `pull_in.groups[]` row carries `note` and Bob-authored copy. Capture remains
 unversioned; `capture-parse` reports `mode: "note_pull"`, `needs: []`, no
 diagnostics, the route spans, and the ordinary list summary with
-`kind: "tasks"`, `count: 0`, and its header ranges under `grammar: 34`.
+`kind: "tasks"`, `count: 0`, and its header ranges under `grammar: 36`.
 See [task-dependencies.md §12.20](task-dependencies.md#1220-note-pull-offers)
 for the JSON, copy, gate, and protocol contracts, and
 [§12.21](task-dependencies.md#1221-np-note-pull-vectors) for the NP vectors.
@@ -4987,7 +4987,7 @@ trimmed text matching
 `^(\+\+|--)[0-9]*$` with a positive magnitude. Leading/trailing whitespace
 is fine. `++0`/`--0` fail ("move nothing"), oversized magnitudes fail
 checked parsing/arithmetic before any write, and a counted token with extra
-text, a marker, or a child line (`++3 more`, `++3@work`, `--2 s:1`) fails as
+text, a marker, or a child line (`++3 more`, `++3@work`, `--2 %s1`) fails as
 an invalid shift instead of creating a task. A bare sign run followed by
 more text (`-- aside`, `++ plan`), a run longer than two or mixed (`+++`,
 `---`, `+-`), and mid-body tokens (`Plan ++3`, `C++`) stay ordinary prose.
@@ -6514,8 +6514,9 @@ followed by at least one character, where the first character after the sigil
 is an ASCII letter or digit — so `:)`, `:-)`, and `:(` stay prose. It counts
 only as the last word of a first-level bullet's text, after that line's
 item-wide markers (`%s<N>`, `%p<N>`, `%…`, trailing `@route…`) are set aside:
-`- Draft memo :draft-memo s:2` works, while `- Draft memo s:2 :draft-memo`
-leaves `%s2` as literal text. The token is stripped from the rendered body
+`- Draft memo :draft-memo %s2` and `- Draft memo %s2 :draft-memo` both
+schedule the task and write `^draft-memo`, because `%s2` is a line-owned
+edge directive. The token is stripped from the rendered body
 and appended as the last token of the rendered task, after `[created::…]`.
 A `:` task renders as `[*]`, or `[?]` when the project resolved a scheduled
 date, and gets its `[[<stem>#^<id>]]` Task Link — unless that date is in the
@@ -6865,7 +6866,7 @@ names come from the item's seal):
 | `move_task_closed` | `` `^pay-cc` in cash.md is done; only open tasks move into a new project `` |
 | `move_task_nested` | `` `^sub` is nested under `^parent` in cash.md; move `^parent` to bring the whole block `` |
 | `move_task_ambiguous` | ``cash.md has 2 tasks ending `^call-ms`; give one a new ID before moving it`` |
-| `move_task_blocked_birth` | `` `s:3` starts cash_goog_exit on 2026-11-06, so it cannot take Ready task `^draft-memo` yet; drop `s:3` or move the task after it starts `` |
+| `move_task_blocked_birth` | `` `%s3` starts cash_goog_exit on 2026-11-06, so it cannot take Ready task `^draft-memo` yet; drop `%s3` or move the task after it starts `` |
 | `move_task_already_moved` | `` `^call-ms` already moved to cash_goog_exit.md in item 1 `` |
 | `move_task_id_collision` | `` `^notes` under moved `^call-ms` collides with task ID `notes` on line 5; rename the new task `` |
 
@@ -6937,7 +6938,7 @@ as their contract:
 | MV5 | `@cash:x@` + `- ^a` + `- New` | Both are offered; `^a` has `moved_from`; `-p all` equals `- :a` + `- New :new` |
 | MV6 | `^a` is closed, nested, missing, or duplicated in `cash.md` | `move_task_*` refusal; vault remains byte-identical |
 | MV7 | Duplicate move, move plus authored `:a`, or imported descendant ID collision | `move_bullet_duplicate`, `move_bullet_id_collision` at parse/capture, or `move_task_id_collision` |
-| MV8 | `- ^a tweak`, `- ^a s:2`, `- [x] ^a`, `- ^a` plus nested bullet, `- ^r:a`, or `- ^prj` | Matching `move_bullet_*` diagnostic |
+| MV8 | `- ^a tweak`, `- ^a %s2`, `- [x] ^a`, `- ^a` plus nested bullet, `- ^r:a`, or `- ^prj` | Matching `move_bullet_*` diagnostic |
 | MV9 | `%s3` with Ready `- ^a`, Blocked `- ^b`, and Blocked `- :b` | `^a` refuses; `^b` moves; `:b` moves and remains unlinked with `project_schedule` |
 | MV10 | Item 1 moves `^a`; item 2 moves `^a` from `cash` too | `move_task_already_moved`; whole batch rolls back |
 | MV11 | Item 2 creates `cash_x_y` under `cash_x` and moves `^a` from it | Works using staged parent reads |
@@ -7776,7 +7777,7 @@ are claimed only when the glued `<` touches a source-like token, so `<=`,
 | `New outcome < @foo` | Incomplete: a note is never a source; type `+` to pick a task from it |
 | `New outcome < @foo:f`, `< @foo^f`, `< @foo+f#d`, `< @foo+f!` | Invalid: reused transfer source marker/suffix codes |
 | `New outcome < @foo+f @foo+f` | Invalid: `duplicate_capture_target` on the second occurrence |
-| `New outcome < @foo+f s:3`, a second `<` | Invalid `merge_in_extra_text`; rewrite moves the extra tokens before `<` (a stray `<` is dropped) |
+| `New outcome < @foo+f %s3`, a second `<` | Invalid `merge_in_extra_text`; rewrite moves the extra tokens before `<` (a stray `<` is dropped) |
 | `text<@a+x`, `text <@a+x`, `text< @a+x` | Invalid `merge_in_arrow_spacing`; rewrite adds the spaces |
 | `@foo+t < @bar+b` | Invalid `merge_in_needs_new_task`; rewrite to `@bar+b > @foo+t` |
 | `< @a+x` (nothing before the arrow) | Invalid `merge_in_needs_new_task`: “name the new task before <” |
@@ -9189,7 +9190,7 @@ bob capture-parse [-f|--format human|json] [-R|--no-ref] [--] [TEXT]...
 
 Reports the authoritative capture grammar's reading of `TEXT` so an editor can
 highlight capture syntax and Obsidian wikilinks while the user is still typing.
-Success JSON includes top-level `grammar: 34` while keeping `schema_version: 1`.
+Success JSON includes top-level `grammar: 36` while keeping `schema_version: 1`.
 It shares the tokenizer, terminal-marker extraction, and `@token`
 classification with `bob capture`. Parse consults local metadata but never
 executes the draft; a successful parse does not guarantee a successful
@@ -10821,8 +10822,8 @@ space), label `🍽️ New restaurant · 92`, and the same next-field
 continuation. See [Guided fields](#guided-fields).
 
 Every successful `capture-parse` and `capture-complete` response includes
-top-level `grammar: 34`; `schema_version` remains 1. An empty query opened by a
-bare `#`, `%`, or `z:` adds `initial_selection: "none"`, so clients leave every
+top-level `grammar: 36`; `schema_version` remains 1. An empty query opened by a
+bare `#`, `%`, or `%z` adds `initial_selection: "none"`, so clients leave every
 row unselected. The field is omitted for typed queries and other contexts.
 
 A marker-position `#` token also opens `task_type` completion, whether the item

@@ -5927,7 +5927,7 @@ pub(crate) fn scheduled_date_string(
     Ok(date_string(scheduled))
 }
 
-/// A resolved `$<N>` level: its field name/value/label plus the level's
+/// A resolved `%p<N>` level: its field name/value/label plus the level's
 /// roll window and, when the date was actually rolled, the chosen offset.
 pub(super) struct ResolvedPriority {
     pub(super) name: String,
@@ -5938,8 +5938,8 @@ pub(super) struct ResolvedPriority {
     pub(super) rolled_offset: Option<u64>,
 }
 
-/// Resolve a `$<N>` level. The rolled offset is only computed when no
-/// explicit `s:<N>` offset is present, since an explicit offset always wins
+/// Resolve a `%p<N>` level. The rolled offset is only computed when no
+/// explicit `%s<N>` offset is present, since an explicit offset always wins
 /// the scheduled date.
 pub(super) fn resolve_priority(
     number: u64,
