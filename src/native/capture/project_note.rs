@@ -3194,6 +3194,7 @@ mod tests {
             scheduled_offset: None,
             priority_level: None,
             fresh: None,
+            off_clock: None,
             snooze: None,
             sub_bullets,
             dependencies: Vec::new(),

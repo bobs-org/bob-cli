@@ -56,6 +56,7 @@ mod note_goto;
 mod note_pull;
 mod notebook_create;
 mod notebook_notes;
+mod offclock;
 mod open_notes;
 mod parse;
 mod parse_blocked_task;

@@ -291,6 +291,45 @@ pub(super) fn parse_editor_line_with<'a>(
         .collect::<Vec<_>>()
         .join(" ");
 
+    // `%o` clock-tag refusals use the owning line's writable body, matching
+    // the vault read (code spans and Markdown links ignored, child lines
+    // never count). Child-line and same-line duplicates already reported via
+    // `apply_line_task_directives`; only report clock tags here.
+    if !child_line {
+        for occurrence in occurrences.iter() {
+            let span = occurrence.span();
+            if span.start < line_base || span.end > line_end {
+                continue;
+            }
+            if !matches!(
+                occurrence,
+                super::directive::DirectiveOccurrence::Complete {
+                    kind: super::directive::DirectiveKind::OffClock,
+                    ..
+                }
+            ) {
+                continue;
+            }
+            if let Some(error) =
+                super::directive::off_clock_line_error(&body, occurrence, false)
+            {
+                // `off_clock_line_error` also covers the child-line case,
+                // already reported above; skip it here to avoid doubles.
+                if error.code == "unknown_directive" {
+                    continue;
+                }
+                let rewrite = error.rewrite();
+                diagnostics.push(Diagnostic {
+                    severity: Severity::Error,
+                    code: error.code,
+                    message: error.message,
+                    range: Some((error.span.start, error.span.end)),
+                    rewrite,
+                });
+            }
+        }
+    }
+
     let marker = match selected {
         Some((_, TokenParse::Marker(mut marker))) => {
             if let Some(diagnostic) = marker.diagnostic.take() {
@@ -331,6 +370,7 @@ pub(super) struct SeenMarkers {
     pub(super) type_marker: bool,
     pub(super) snooze: bool,
     pub(super) fresh: bool,
+    pub(super) off_clock: bool,
     directives: Vec<bool>,
 }
 
@@ -376,6 +416,7 @@ impl SeenMarkers {
                 SpanKind::Priority => &mut self.priority,
                 SpanKind::Snooze => &mut self.snooze,
                 SpanKind::Fresh => &mut self.fresh,
+                SpanKind::OffClock => &mut self.off_clock,
                 _ => continue,
             };
             if *seen {
@@ -426,6 +467,7 @@ pub(super) fn terminal_marker_label(kind: SpanKind) -> &'static str {
         SpanKind::Schedule => "directive (%s)",
         SpanKind::Priority => "directive (%p)",
         SpanKind::Fresh => "directive (%f)",
+        SpanKind::OffClock => "directive (%o)",
         SpanKind::Snooze => super::snooze::SNOOZE_MARKER_LABEL,
         SpanKind::Directive => "directive (%c)",
         _ => "capture marker",
@@ -4198,6 +4240,8 @@ fn task_span_kind_for_raw(raw: &str) -> Option<SpanKind> {
         Some(SpanKind::Snooze)
     } else if raw.starts_with("%f") {
         Some(SpanKind::Fresh)
+    } else if raw.starts_with("%o") {
+        Some(SpanKind::OffClock)
     } else {
         None
     }

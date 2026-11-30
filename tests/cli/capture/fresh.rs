@@ -1,5 +1,5 @@
 //! Fresh-task capture (`%f` / `%f0`): canonical birth stamps, shared
-//! eligibility, additive output, and grammar 36.
+//! eligibility, additive output, and grammar 37.
 
 use crate::support::*;
 use std::fs;
@@ -284,7 +284,7 @@ fn fresh_human_suffix_covers_next_ready_and_blocked() {
 }
 
 #[test]
-fn fresh_grammar_is_36_and_spans_are_semantic() {
+fn fresh_grammar_is_37_and_spans_are_semantic() {
     let mut cmd = bob_command();
     let output = cmd
         .arg("capture-parse")
@@ -299,7 +299,7 @@ fn fresh_grammar_is_36_and_spans_are_semantic() {
     let json: serde_json::Value =
         serde_json::from_str(stdout(&output).trim()).expect("parse json");
     assert_eq!(json["schema_version"], 1);
-    assert_eq!(json["grammar"], 36);
+    assert_eq!(json["grammar"], 37);
     let text = stdout(&output).to_string();
     assert!(text.contains("fresh"), "{text}");
 }

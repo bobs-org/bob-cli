@@ -50,7 +50,7 @@ fn task_directive_menu_keeps_the_v1_json_contract_and_human_rows() {
         serde_json::from_str(stdout(&json_output).trim())
             .expect("completion JSON");
     assert_eq!(json["schema_version"], 1);
-    assert_eq!(json["grammar"], 36);
+    assert_eq!(json["grammar"], 37);
     assert_eq!(json["context"], "directive");
     assert_eq!(json["initial_selection"], "none");
     let rows = json["candidates"].as_array().expect("candidate rows");
@@ -58,7 +58,7 @@ fn task_directive_menu_keeps_the_v1_json_contract_and_human_rows() {
         rows.iter()
             .map(|row| row["token"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["%c", "%n", "%t", "%f", "%s", "%z", "%p"]
+        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o"]
     );
     let snooze = rows.iter().find(|row| row["token"] == "%z").unwrap();
     assert_eq!(snooze["group"], "task");
@@ -140,7 +140,7 @@ fn assert_new_task_task_rows(json: &serde_json::Value) {
         rows.iter()
             .map(|row| row["token"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["%c", "%n", "%t", "%f", "%s", "%z", "%p"]
+        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o"]
     );
     for token in ["%f", "%s", "%z", "%p"] {
         let row = rows.iter().find(|row| row["token"] == token).unwrap();
@@ -153,6 +153,14 @@ fn assert_new_task_task_rows(json: &serde_json::Value) {
         );
         assert_eq!(row["continuation"]["next_missing_field"], false);
     }
+    let off = rows.iter().find(|row| row["token"] == "%o").unwrap();
+    assert!(off.get("disabled_reason").is_none(), "off: {off}");
+    assert_eq!(off["group"], "task");
+    assert_eq!(off["kind"], "off_clock");
+    assert!(
+        off.get("continuation").is_none() || off["continuation"].is_null(),
+        "off: {off}"
+    );
 }
 
 #[test]
@@ -201,4 +209,90 @@ fn new_task_bare_percent_enables_task_directive_rows() {
             "{token} should be nospace: {line}"
         );
     }
+    // %o lists without nospace (no continuation).
+    let off_line = out
+        .lines()
+        .find(|line| line.split('\t').next() == Some("%o"))
+        .unwrap_or_else(|| panic!("missing %o in {out}"));
+    assert!(
+        !off_line.ends_with("\tnospace")
+            && off_line.split('\t').nth(3) != Some("nospace"),
+        "%o should not be nospace: {off_line}"
+    );
+}
+
+#[test]
+fn offclock_query_and_disabled_rows_cover_refusals_and_accept() {
+    let temp = TempDir::new("bob-cli-capture-complete-offclock");
+    let vault = temp.path().join("vault");
+    write_task_target(&vault);
+    let config = vault.join("completion-config.yml");
+    write_priority_config(&config);
+
+    // Query `o` on a new task offers one enabled %o row, no continuation.
+    let raw = "Walk the dog %o";
+    let json = complete_json(&vault, &config, raw, raw.len());
+    assert_eq!(json["schema_version"], 1);
+    let rows = json["candidates"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row["token"], "%o");
+    assert_eq!(row["group"], "task");
+    assert_eq!(row["kind"], "off_clock");
+    assert!(row.get("disabled_reason").is_none(), "{row}");
+    assert_eq!(row["replacement"], "%o");
+    assert!(
+        row.get("continuation").is_none() || row["continuation"].is_null(),
+        "{row}"
+    );
+
+    // Existing-task item disables %o with the registry copy.
+    let eraw = "@jobs:later %o";
+    let existing = complete_json(&vault, &config, eraw, eraw.len());
+    let erows = existing["candidates"].as_array().expect("rows");
+    let erow = erows.iter().find(|r| r["token"] == "%o").expect("%o row");
+    let reason = erow["disabled_reason"].as_str().unwrap_or("");
+    assert!(
+        reason.contains("existing task") && reason.contains("%o"),
+        "{erow}"
+    );
+
+    // Line already carries %o, #off, or #on disables with duplicate/conflict.
+    for (raw, needle) in [
+        ("Walk %o %o", "directive (%o)"),
+        ("Walk #off %o", "#off"),
+        ("Walk #on %o", "#on"),
+    ] {
+        let cursor = raw.len();
+        let value = complete_json(&vault, &config, raw, cursor);
+        let found = value["candidates"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .find(|r| r["token"] == "%o")
+            .unwrap_or_else(|| panic!("%o row missing for {raw}: {value}"))
+            .clone();
+        let msg = found["disabled_reason"].as_str().unwrap_or("");
+        assert!(msg.contains(needle), "{raw}: {found}");
+    }
+
+    // Leading-edge %o on a multibyte draft inserts "%o " with UTF-8-safe cursor.
+    let multi = "é Fix sink %o";
+    let value = complete_json(&vault, &config, multi, multi.len());
+    let mrow = value["candidates"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|r| r["token"] == "%o")
+        .expect("%o row")
+        .clone();
+    assert!(mrow.get("disabled_reason").is_none(), "{mrow}");
+    assert!(
+        mrow["replacement"].as_str().unwrap().starts_with("%o"),
+        "{mrow}"
+    );
+    assert!(
+        mrow["cursor_after"].as_u64().unwrap() as usize <= multi.len() + 1,
+        "{mrow}"
+    );
 }

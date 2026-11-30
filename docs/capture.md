@@ -93,7 +93,7 @@ note (see [Lists](#lists-several-tasks-or-notes-at-once) and
 `@route#section` remains an empty section list. Each item is planned before
 anything is written, and any failure rolls the whole batch back.
 
-**`@` says where. `#` names a place or a task type. `%` says how: item directives shape the whole item, task directives (`%f`, `%s`, `%z`, `%p`) configure the task their own physical line writes.**
+**`@` says where. `#` names a place or a task type. `%` says how: item directives shape the whole item, task directives (`%f`, `%s`, `%z`, `%p`, `%o`) configure the task their own physical line writes.**
 
 | Marker | Meaning |
 | --- | --- |
@@ -804,9 +804,10 @@ working at every line's trailing edge and on the parent line.
 The clock tags `#off`, `#on`, `#offclock`, `#off-clock`, and `#untracked`
 stay as typed at either item edge and are written onto a newly captured task.
 They are not task types, even if a matching type exists in configuration or
-history. Capture cannot add a clock tag to an existing task: use Obsidian to
-edit that task line. The same spellings are reserved in `types:` and rejected
-by `bob types rename` and `bob types split`.
+history. `%o` writes the same `#off` without typing it; new tasks only — an
+existing task still needs a line edit. Capture cannot add a clock tag to an
+existing task: use Obsidian to edit that task line. The same spellings are
+reserved in `types:` and rejected by `bob types rename` and `bob types split`.
 
 The marker types a new task with an explicit block ID
 (`Fix it @sase^fix-x #fix`). A separate `#type` token on `@route+block-id`
@@ -1488,14 +1489,16 @@ token and the edge.
 | `%s` / `%s<N>` | task | Schedule N days out (`%s` is `%s1`); `%s0` stays valid |
 | `%z<when>` | task | Snooze until later today; bare `%z` is incomplete |
 | `%p` / `%p<N>` | task | Priority level N with a rolled date (`%p` is `%p1`); no `%p0` |
+| `%o` | task | Tag the new task `#off`, byte-identical to a trailing `#off` |
 | `%` | — | Incomplete (add an item or task directive, or write `\%`) |
 | anything else (`%3`, `%C`, `%clip`, `%build_log`, `%S3`) | — | `unknown_directive` |
 | `s:<N>`, `z:<when>`, `$<N>`, `p:<N>` | retired | Teaching refusals with rewrites to `%s<N>`, `%z<when>`, `%p<N>` |
 
 `%c0`, a leading zero (`%c01`), and a count that overflows `usize` are
 invalid (`unknown_directive`). The malformed task forms `%f1`–`%f9`, `%s01`,
-`%p01`, `%s:3`, `%p:2`, `%z:1530`, `%sx`, `%px`, and `%p0` refuse with
-teaching copy; `\%` keeps literal text and a mid-line `%` stays prose. Each directive appears at most once per item
+`%p01`, `%s:3`, `%p:2`, `%z:1530`, `%sx`, `%px`, `%p0`, `%off`, `%offclock`,
+`%o1`, `%ox`, and `%on` refuse with teaching copy; `\%` keeps literal text
+and a mid-line `%` stays prose. Each directive appears at most once per item
 (`duplicate_capture_marker`, label `directive (%c)`, `directive (%t)`, and so
 on). Letters are lowercase only. `%t` is valid only on the draft's first item;
 a `%t` anywhere else is `template_directive_misplaced`.
@@ -7720,7 +7723,7 @@ merge hand-off offer rows, omitted when empty) and `repaired_files[]`;
 ordinary items omit the empty fields. Merge-only offers get their own Pull-In
 copy (`Link “T” in place of “S”` / `Link “T” in place of N merged tasks`), and
 the CLI's dependent rows print titles from `consequences`.
-`capture-parse` and `capture-complete` report grammar revision 36. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
+`capture-parse` and `capture-complete` report grammar revision 37. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
 refuses an operator-only first-line body after an existing-task link start,
 teaching a glued later-start `+` for a single `++[N]` operator. Grammar 18
 treats trailing `+` after a bare start name as later-start timing (`=fix2+`,
@@ -9190,14 +9193,14 @@ bob capture-parse [-f|--format human|json] [-R|--no-ref] [--] [TEXT]...
 
 Reports the authoritative capture grammar's reading of `TEXT` so an editor can
 highlight capture syntax and Obsidian wikilinks while the user is still typing.
-Success JSON includes top-level `grammar: 36` while keeping `schema_version: 1`.
+Success JSON includes top-level `grammar: 37` while keeping `schema_version: 1`.
 It shares the tokenizer, terminal-marker extraction, and `@token`
 classification with `bob capture`. Parse consults local metadata but never
 executes the draft; a successful parse does not guarantee a successful
 capture. Wikilink highlighting is syntax-only and additive; it does
 not change capture routing or diagnostics.
 
-Grammar 36 adds the fresh `%f` / `%f0` task directives. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives. Grammar 34 admits authored child bullets under a note-less existing-task link
+Grammar 37 adds the `%o` off-clock task directive. Grammar 36 adds the fresh `%f` / `%f0` task directives. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives. Grammar 34 admits authored child bullets under a note-less existing-task link
 (`@route:id` or `^route:id`) as task notes, drawers, and requirements; link
 closes continue to refuse children. Grammar 33 adds the terminal `%z<when>` task snooze marker. A recognized
 marker adds one full-token `spans[]` entry with `kind: "snooze"`; its

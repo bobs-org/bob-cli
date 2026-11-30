@@ -1,7 +1,9 @@
 ---
 summary: "Free clock tags at capture item edges are task tags, not types."
 metadata:
-  status: accepted
+  status: superseded-in-part
+  superseded_by:
+    - decisions:capture-percent-o-writes-off
 ---
 
 *Accepted · project*
@@ -23,3 +25,5 @@ Rejected alternatives: requiring `\\#off` to create the tag, or introducing a `%
 **Reopens when.** Bryan changes the clock-tag vocabulary or asks capture to edit tags on existing tasks.
 
 Supersedes in part [[decisions:capture-sigils-say-where-what-how]]: this is the narrow exception for free edge clock tags.
+
+Superseded in part by [[decisions:capture-percent-o-writes-off]]: the rejection of a `%` clock directive is retired — `%o` now writes `#off` onto new tasks. The free edge clock tags and the existing-task refusal stand.

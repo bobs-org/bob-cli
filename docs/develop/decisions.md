@@ -495,9 +495,33 @@ output and vault git. Capture and plugins diverge. Project-blocked and
 `^prj` drop through the subtree pass; or dropped edges need a record
 on the task.
 
-## Capture Reserves Clock Tags {#capture-reserves-clock-tags}
+## Capture Percent O Writes Off {#capture-percent-o-writes-off}
 
 **Status:** Accepted
+
+%o writes canonical #off onto the new task its line creates.
+
+*Accepted · project*
+
+aka capture percent o, off-clock directive
+
+**Applies to.** bob-cli capture and Bob Mac Capture.
+
+**Claim.** `%o` is a line-owned task directive that writes canonical `#off` after the new task's text, byte-identical to a typed trailing `#off`. It is new-task only. It refuses with an existing clock tag on its line. It adds no clock rule.
+
+**Why.** One `%` menu teaches every "how" answer, while the free edge clock tags keep working.
+
+Rejected alternatives: a field instead of the tag; writing a deprecated alias; adding the tag to existing tasks.
+
+**Cost.** Grammar 37 and the `%o` refusal matrix.
+
+**Reopens when.** Capture should edit clock tags on existing tasks, or `%o` should set note defaults.
+
+**Evidence.** `plan:202611/capture_offclock_directive.md`; bob-cli `%o` off-clock implementation.
+
+## Capture Reserves Clock Tags {#capture-reserves-clock-tags}
+
+**Status:** Superseded in part by [Capture Percent O Writes Off](#capture-percent-o-writes-off)
 
 Free clock tags at capture item edges are task tags, not types.
 
@@ -520,6 +544,8 @@ Rejected alternatives: requiring `\\#off` to create the tag, or introducing a `%
 **Reopens when.** Bryan changes the clock-tag vocabulary or asks capture to edit tags on existing tasks.
 
 Supersedes in part [Capture Sigils Say Where, What, and How](#capture-sigils-say-where-what-how): this is the narrow exception for free edge clock tags.
+
+Superseded in part by [Capture Percent O Writes Off](#capture-percent-o-writes-off): the rejection of a `%` clock directive is retired — `%o` now writes `#off` onto new tasks. The free edge clock tags and the existing-task refusal stand.
 
 ## Capture Sigils Say Where, What, and How {#capture-sigils-say-where-what-how}
 

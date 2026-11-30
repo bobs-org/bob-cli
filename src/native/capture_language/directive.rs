@@ -93,6 +93,13 @@ const DIRECTIVE_SPECS: &[DirectiveSpec] = &[
         duplicate_label: "directive (%f)",
         scope: DirectiveScope::Task,
     },
+    DirectiveSpec {
+        token: "%o",
+        name: "Off-clock",
+        summary: "Tag this task #off",
+        duplicate_label: "directive (%o)",
+        scope: DirectiveScope::Task,
+    },
 ];
 
 pub(crate) fn registry() -> &'static [DirectiveSpec] {
@@ -108,7 +115,7 @@ fn token_matches(spec: &DirectiveSpec, token: &str) -> bool {
                         && suffix.bytes().all(|byte| byte.is_ascii_digit())
                 })
         }
-        "%s" | "%p" | "%z" | "%f" => {
+        "%s" | "%p" | "%z" | "%f" | "%o" => {
             token == spec.token || token.starts_with(spec.token)
         }
         _ => token == spec.token,
@@ -157,6 +164,7 @@ pub(crate) enum DirectiveKind {
     Priority { level: u64 },
     Snooze { raw: String },
     Fresh { ready: bool },
+    OffClock,
 }
 
 impl DirectiveOccurrence {
@@ -402,6 +410,11 @@ fn classify_token(token: &str, span: Range<usize>) -> DirectiveOccurrence {
                 token.strip_prefix("%f").unwrap_or(""),
                 span,
             ),
+            "%o" => classify_offclock(
+                token,
+                token.strip_prefix("%o").unwrap_or(""),
+                span,
+            ),
             _ => unreachable!("registry token has a classifier"),
         };
     }
@@ -428,19 +441,23 @@ pub(crate) fn occurrence_family(
             DirectiveKind::Schedule { .. } => Some("schedule"),
             DirectiveKind::Snooze { .. } => Some("snooze"),
             DirectiveKind::Priority { .. } => Some("priority"),
+            DirectiveKind::OffClock => Some("off_clock"),
             _ => None,
         },
         DirectiveOccurrence::Invalid { raw, .. }
         | DirectiveOccurrence::Unknown { raw, .. } => {
-            ["%f", "%s", "%z", "%p"].into_iter().find_map(|prefix| {
-                raw.starts_with(prefix).then_some(match prefix {
-                    "%f" => "fresh",
-                    "%s" => "schedule",
-                    "%z" => "snooze",
-                    "%p" => "priority",
-                    _ => unreachable!(),
+            ["%f", "%s", "%z", "%p", "%o"]
+                .into_iter()
+                .find_map(|prefix| {
+                    raw.starts_with(prefix).then_some(match prefix {
+                        "%f" => "fresh",
+                        "%s" => "schedule",
+                        "%z" => "snooze",
+                        "%p" => "priority",
+                        "%o" => "off_clock",
+                        _ => unreachable!(),
+                    })
                 })
-            })
         }
         DirectiveOccurrence::Incomplete { .. }
         | DirectiveOccurrence::Escaped { .. } => None,
@@ -469,6 +486,7 @@ pub(crate) fn duplicate_task_family_message(family: &str) -> Option<String> {
         "schedule" => "%s",
         "snooze" => "%z",
         "priority" => "%p",
+        "off_clock" => "%o",
         _ => return None,
     };
     Some(super::line::duplicate_marker_error(
@@ -694,6 +712,117 @@ fn classify_fresh(
     )
 }
 
+fn classify_offclock(
+    token: &str,
+    rest: &str,
+    span: Range<usize>,
+) -> DirectiveOccurrence {
+    if rest.is_empty() {
+        return DirectiveOccurrence::Complete {
+            kind: DirectiveKind::OffClock,
+            span,
+        };
+    }
+    if token == "%on" {
+        return invalid_directive(
+            token,
+            span,
+            "`%on` is not a capture directive: `%o` tags a new task `#off`; write `#on` to keep a task on the clock".to_string(),
+            None,
+        );
+    }
+    invalid_directive(
+        token,
+        span,
+        format!(
+            "`{token}` is invalid: `%o` takes no argument and writes `#off`"
+        ),
+        Some("%o".to_string()),
+    )
+}
+
+/// Existing-task refusal copy owned by the registry for `%o`.
+pub(crate) fn off_clock_existing_task_error() -> String {
+    "`%o` tags a new task off-clock; this item edits an existing task — edit the task line to add #off".to_string()
+}
+
+/// Child-line refusal copy owned by the registry for `%o`.
+pub(crate) fn off_clock_child_line_error() -> String {
+    "`%o` tags the task its own line writes — put it on the task's line"
+        .to_string()
+}
+
+/// Duplicate clock-tag conflict copy owned by the registry for `%o`.
+pub(crate) fn off_clock_duplicate_error(tag: &str) -> String {
+    format!("`%o` writes `#off`, but this line already has `{tag}` — keep one")
+}
+
+/// `#on` conflict copy owned by the registry for `%o`.
+pub(crate) fn off_clock_conflict_error() -> String {
+    "`%o` makes this task off-clock, but `#on` keeps it on the clock — keep one"
+        .to_string()
+}
+
+/// Project-capture refusal copy owned by the registry for `%o`.
+pub(crate) fn off_clock_project_error() -> String {
+    "`%o` tags a new task off-clock; this item creates a project — set `offclock: true` in the new project note to default its tasks off-clock".to_string()
+}
+
+/// Line-level `%o` error: child-line refusal plus clock-tag duplicate and
+/// conflict checks against the owning line's writable text. Returns the
+/// first error, if any. Uses `clock_tags::line_clock_tag` so the check
+/// matches how the vault reads that line (code spans and Markdown links
+/// stay ignored; child lines never count).
+pub(crate) fn off_clock_line_error(
+    body: &str,
+    occurrence: &DirectiveOccurrence,
+    child_line: bool,
+) -> Option<LineTaskError> {
+    let span = occurrence.span().clone();
+    if child_line {
+        return Some(LineTaskError {
+            message: off_clock_child_line_error(),
+            code: "unknown_directive",
+            span,
+            rewrite: None,
+        });
+    }
+    match crate::native::clock_tags::line_clock_tag(body) {
+        crate::native::clock_tags::ClockTag::Off { deprecated } => {
+            let tag = if deprecated.is_empty() {
+                "#off".to_string()
+            } else {
+                deprecated
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| "#off".to_string())
+            };
+            Some(LineTaskError {
+                message: off_clock_duplicate_error(&tag),
+                code: "duplicate_capture_marker",
+                span,
+                rewrite: None,
+            })
+        }
+        crate::native::clock_tags::ClockTag::On => Some(LineTaskError {
+            message: off_clock_conflict_error(),
+            code: "off_clock_conflict",
+            span,
+            rewrite: None,
+        }),
+        crate::native::clock_tags::ClockTag::Conflict { .. } => {
+            // `#on` wins the vault read; report the `#on` conflict copy.
+            Some(LineTaskError {
+                message: off_clock_conflict_error(),
+                code: "off_clock_conflict",
+                span,
+                rewrite: None,
+            })
+        }
+        crate::native::clock_tags::ClockTag::None => None,
+    }
+}
+
 /// Clock-free conflict copy owned by the registry: two task directives
 /// that both decide when the task returns.
 pub(crate) fn fresh_conflict_error(
@@ -772,6 +901,7 @@ pub(crate) fn task_span_kind(kind: &DirectiveKind) -> Option<SpanKind> {
         DirectiveKind::Priority { .. } => Some(SpanKind::Priority),
         DirectiveKind::Snooze { .. } => Some(SpanKind::Snooze),
         DirectiveKind::Fresh { .. } => Some(SpanKind::Fresh),
+        DirectiveKind::OffClock => Some(SpanKind::OffClock),
         _ => None,
     }
 }
@@ -833,6 +963,7 @@ pub(crate) fn display_token(occurrence: &DirectiveOccurrence) -> String {
                     "%f".to_string()
                 }
             }
+            DirectiveKind::OffClock => "%o".to_string(),
             DirectiveKind::Clip { count } if count.get() == 1 => {
                 "%c".to_string()
             }
@@ -870,11 +1001,12 @@ impl LineTaskError {
     }
 }
 
-/// Project complete `%s` / `%p` / `%z` / `%f` occurrences on one
-/// physical line onto [`TerminalMarkers`]. Invalid tokens and same-family
-/// duplicates become [`LineTaskError`]s; child-line `%z` always refuses.
-/// `%f` conflicts with `%s` / `%p` / `%z` are validated after gathering
-/// the whole line so token order cannot change the result.
+/// Project complete `%s` / `%p` / `%z` / `%f` / `%o` occurrences on
+/// one physical line onto [`TerminalMarkers`]. Invalid tokens and
+/// same-family duplicates become [`LineTaskError`]s; child-line `%z` and
+/// child-line `%o` always refuse. `%f` conflicts with `%s` / `%p` / `%z`
+/// are validated after gathering the whole line so token order cannot
+/// change the result.
 pub(crate) fn apply_line_task_directives(
     markers: &mut TerminalMarkers,
     occurrences: &[DirectiveOccurrence],
@@ -888,6 +1020,7 @@ pub(crate) fn apply_line_task_directives(
     let mut seen_priority = markers.priority_level.is_some();
     let mut seen_snooze = markers.snooze.is_some();
     let mut seen_fresh = markers.fresh.is_some();
+    let mut seen_off_clock = markers.off_clock.is_some();
     // Line-local presence for order-independent `%f` conflict detection.
     let mut line_has_fresh = false;
     let mut line_has_schedule = false;
@@ -959,6 +1092,27 @@ pub(crate) fn apply_line_task_directives(
                     markers.fresh = Some(intent);
                     spans.push((SpanKind::Fresh, span.start, span.end));
                 }
+                DirectiveKind::OffClock => {
+                    if child_line {
+                        errors.push(LineTaskError {
+                            message: off_clock_child_line_error(),
+                            code: "unknown_directive",
+                            span: span.clone(),
+                            rewrite: None,
+                        });
+                        continue;
+                    }
+                    if seen_off_clock {
+                        errors.push(duplicate_task_error("%o", span.clone()));
+                        continue;
+                    }
+                    seen_off_clock = true;
+                    markers.off_clock =
+                        Some(super::model::OffClockIntent::new(Some((
+                            span.start, span.end,
+                        ))));
+                    spans.push((SpanKind::OffClock, span.start, span.end));
+                }
                 _ => {}
             },
             DirectiveOccurrence::Invalid {
@@ -974,6 +1128,15 @@ pub(crate) fn apply_line_task_directives(
                     errors.push(LineTaskError {
                         message: child_snooze_error(),
                         code: super::snooze::INVALID_SNOOZE_CODE,
+                        span: span.clone(),
+                        rewrite: None,
+                    });
+                    continue;
+                }
+                if child_line && raw.starts_with("%o") {
+                    errors.push(LineTaskError {
+                        message: off_clock_child_line_error(),
+                        code: "unknown_directive",
                         span: span.clone(),
                         rewrite: None,
                     });
@@ -1202,7 +1365,8 @@ fn directive_discriminant(occurrence: &DirectiveOccurrence) -> Option<u8> {
             DirectiveKind::Schedule { .. }
             | DirectiveKind::Priority { .. }
             | DirectiveKind::Snooze { .. }
-            | DirectiveKind::Fresh { .. } => None,
+            | DirectiveKind::Fresh { .. }
+            | DirectiveKind::OffClock => None,
         },
         _ => None,
     }
@@ -1296,7 +1460,8 @@ pub(crate) fn resolve(
                 DirectiveKind::Schedule { .. }
                 | DirectiveKind::Priority { .. }
                 | DirectiveKind::Snooze { .. }
-                | DirectiveKind::Fresh { .. } => {}
+                | DirectiveKind::Fresh { .. }
+                | DirectiveKind::OffClock => {}
             },
             DirectiveOccurrence::Incomplete { span } => {
                 return Err((
@@ -1404,7 +1569,7 @@ mod registry_tests {
     fn directive_registry_drives_classification_and_error_copy() {
         assert_eq!(
             registry().iter().map(|spec| spec.token).collect::<Vec<_>>(),
-            vec!["%c", "%n", "%t", "%l", "%s", "%z", "%p", "%f"],
+            vec!["%c", "%n", "%t", "%l", "%s", "%z", "%p", "%f", "%o"],
         );
         assert!(matches!(
             classify_token("%n", 0..2),
@@ -1434,8 +1599,8 @@ mod registry_tests {
                 ..
             }
         ));
-        assert_eq!(incomplete_directive_error(), "`%` is incomplete: add a directive (`%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`), or write `\\%` to keep a literal `%`");
-        assert_eq!(unknown_directive_error("%x"), "`%x` is not a capture directive; write `%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`, or `\\%x` to keep the text");
+        assert_eq!(incomplete_directive_error(), "`%` is incomplete: add a directive (`%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`, `%o`), or write `\\%` to keep a literal `%`");
+        assert_eq!(unknown_directive_error("%x"), "`%x` is not a capture directive; write `%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`, `%o`, or `\\%x` to keep the text");
     }
 
     #[test]

@@ -421,6 +421,7 @@ pub(crate) fn masked_source_for_member_with_terminals(
                 | SpanKind::Priority
                 | SpanKind::Snooze
                 | SpanKind::Fresh
+                | SpanKind::OffClock
         ) || start >= end
             || *end > bytes.len()
         {

@@ -4,8 +4,9 @@
 //! later `complete` phase share one decision and wording. The lexer stays
 //! in `capture_language::directive`.
 
-use crate::native::capture_language::{
-    CaptureKind, EditorItemParse, EditorMode, ParsedCaptureText,
+use crate::native::capture_language::{EditorItemParse, ParsedCaptureText};
+use crate::native::capture_shape::{
+    shape_of_editor, shape_of_kind, CaptureShape,
 };
 
 /// Which lane a fresh gesture requests.
@@ -40,38 +41,7 @@ pub(crate) fn reject_shape(
     parsed: &ParsedCaptureText,
     fresh_token: &str,
 ) -> Option<String> {
-    let shape = match &parsed.kind {
-        CaptureKind::Task | CaptureKind::TaskWithBlockId { .. } => {
-            FreshShape::NewTask
-        }
-        CaptureKind::Pomodoro { .. } if !parsed.body.trim().is_empty() => {
-            FreshShape::NewTask
-        }
-        CaptureKind::Pomodoro { .. }
-        | CaptureKind::TaskToggle { .. }
-        | CaptureKind::TaskComplete { .. }
-        | CaptureKind::PomodoroLink { .. }
-        | CaptureKind::PomodoroAdjust { .. }
-        | CaptureKind::PomodoroShift { .. }
-        | CaptureKind::PomodoroClose { .. }
-        | CaptureKind::PomodoroStart { .. }
-        | CaptureKind::PomodoroPast { .. }
-        | CaptureKind::PomodoroSplit { .. }
-        | CaptureKind::PomodoroMerge { .. } => FreshShape::ExistingTask,
-        CaptureKind::Bullet { .. } => FreshShape::Bullet,
-        CaptureKind::SubBullet { .. } => FreshShape::SubBullet,
-        CaptureKind::Transfer { .. } => FreshShape::Transfer,
-        CaptureKind::Ref(_) => FreshShape::Reference,
-        CaptureKind::RecordNote { .. } | CaptureKind::RecordUpdate { .. } => {
-            FreshShape::Record
-        }
-        CaptureKind::NotebookNote { .. }
-        | CaptureKind::NotebookSubNote { .. }
-        | CaptureKind::NotebookCreate { .. }
-        | CaptureKind::PomodoroNote { .. } => FreshShape::Note,
-        CaptureKind::ProjectNote { .. } => FreshShape::Project,
-        CaptureKind::NotePull { .. } => FreshShape::NotePull,
-    };
+    let shape = shape_of_kind(&parsed.kind, parsed.body.trim().is_empty());
     refuse_shape(shape, fresh_token)
 }
 
@@ -82,91 +52,45 @@ pub(crate) fn reject_editor_shape(
     item: &EditorItemParse,
     fresh_token: &str,
 ) -> Option<String> {
-    let shape = match item.mode {
-        EditorMode::Task => FreshShape::NewTask,
-        EditorMode::PomodoroTask if !item.body.trim().is_empty() => {
-            FreshShape::NewTask
-        }
-        EditorMode::PomodoroTask
-        | EditorMode::TaskToggle
-        | EditorMode::TaskComplete
-        | EditorMode::PomodoroLink
-        | EditorMode::PomodoroAdjust
-        | EditorMode::PomodoroShift
-        | EditorMode::PomodoroClose
-        | EditorMode::PomodoroPast
-        | EditorMode::PomodoroSplit
-        | EditorMode::PomodoroMerge
-        | EditorMode::PomodoroStart
-        | EditorMode::TaskDependency
-        | EditorMode::TaskGoto => FreshShape::ExistingTask,
-        EditorMode::Bullet => FreshShape::Bullet,
-        EditorMode::SubBullet => FreshShape::SubBullet,
-        EditorMode::TaskMove | EditorMode::TaskMerge => FreshShape::Transfer,
-        EditorMode::Ref => FreshShape::Reference,
-        EditorMode::RecordNote | EditorMode::RecordUpdate => FreshShape::Record,
-        EditorMode::NotebookNote
-        | EditorMode::NotebookSubNote
-        | EditorMode::NotebookCreate
-        | EditorMode::PomodoroNote => FreshShape::Note,
-        EditorMode::ProjectNote | EditorMode::PomodoroProjectNote => {
-            FreshShape::Project
-        }
-        EditorMode::NotePull => FreshShape::NotePull,
-        EditorMode::Incomplete => {
-            return Some(
-                "complete the task marker before choosing a Fresh directive"
-                    .into(),
-            )
-        }
+    let Some(shape) = shape_of_editor(item.mode, item.body.trim().is_empty())
+    else {
+        return Some(
+            "complete the task marker before choosing a Fresh directive".into(),
+        );
     };
     refuse_shape(shape, fresh_token)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FreshShape {
-    NewTask,
-    ExistingTask,
-    Bullet,
-    SubBullet,
-    Transfer,
-    Reference,
-    Record,
-    Note,
-    Project,
-    NotePull,
-}
-
-fn refuse_shape(shape: FreshShape, fresh_token: &str) -> Option<String> {
+fn refuse_shape(shape: CaptureShape, fresh_token: &str) -> Option<String> {
     match shape {
-        FreshShape::NewTask => None,
-        FreshShape::ExistingTask => Some(
+        CaptureShape::NewTask => None,
+        CaptureShape::ExistingTask => Some(
             crate::native::capture_language::fresh_existing_task_error(
                 fresh_token,
             ),
         ),
-        FreshShape::Bullet => Some(format!(
+        CaptureShape::Bullet => Some(format!(
             "`{fresh_token}` marks a new task fresh; this item files a note bullet, not a task"
         )),
-        FreshShape::SubBullet => Some(format!(
+        CaptureShape::SubBullet => Some(format!(
             "`{fresh_token}` marks a new task fresh; this item files under an existing task — press Alt+F on it in Obsidian"
         )),
-        FreshShape::Transfer => Some(format!(
+        CaptureShape::Transfer => Some(format!(
             "`{fresh_token}` marks a new task fresh; this item moves tasks, it does not create one"
         )),
-        FreshShape::Reference => Some(format!(
+        CaptureShape::Reference => Some(format!(
             "`{fresh_token}` marks a new task fresh; this item files a reference, not a task"
         )),
-        FreshShape::Record => Some(format!(
+        CaptureShape::Record => Some(format!(
             "`{fresh_token}` marks a new task fresh; this item writes a record, not a task"
         )),
-        FreshShape::Note => Some(format!(
+        CaptureShape::Note => Some(format!(
             "`{fresh_token}` marks a new task fresh; this item writes a note, not a task"
         )),
-        FreshShape::Project => Some(format!(
+        CaptureShape::Project => Some(format!(
             "`{fresh_token}` marks a new task fresh; this item creates a project, not a task"
         )),
-        FreshShape::NotePull => Some(format!(
+        CaptureShape::NotePull => Some(format!(
             "`{fresh_token}` marks a new task fresh; this item pulls tasks, it does not create one"
         )),
     }

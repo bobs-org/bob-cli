@@ -188,6 +188,8 @@
   location: /reference/capture-syntax/#percent-priority
 - query: "%p<N>"
   location: /reference/capture-syntax/#percent-priority
+- query: "%o"
+  location: /reference/capture-syntax/#percent-offclock
 - query: "%c"
   location: /reference/capture-syntax/#percent-clipboard
 - query: "%c<N>"

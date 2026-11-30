@@ -88,6 +88,7 @@ pub(super) fn candidates(
         Some(b'f') => fresh_candidates(&request),
         Some(b's') => schedule_candidates(&request),
         Some(b'p') => priority_candidates(&request),
+        Some(b'o') => offclock_candidates(&request),
         _ => Ok(stage_one_candidates(&request)),
     }
 }
@@ -345,9 +346,131 @@ fn stage_one_candidates(
                 "Set priority and schedule",
                 priority_stage_one_detail(request),
             ),
+            offclock_stage_one_row(request),
         ]);
     }
     rows
+}
+
+fn offclock_stage_one_row(
+    request: &DirectiveRequest<'_>,
+) -> DirectiveCandidate {
+    let disabled = task_directive_refusal(request, "%o");
+    let mut replacement = if disabled.is_some() {
+        String::new()
+    } else {
+        "%o".to_string()
+    };
+    if !replacement.is_empty()
+        && leading_marker(request.raw_text, request.field)
+        && !request
+            .raw_text
+            .get(request.field.replacement.1..)
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(char::is_whitespace)
+    {
+        replacement.push(' ');
+    }
+    // Stage-one `%o` has no continuation: there is no Stage 2.
+    let cursor_after = if replacement.is_empty() {
+        request.field.replacement.0
+    } else {
+        request.field.replacement.0 + replacement.len()
+    };
+    candidate(
+        "%o",
+        "Off-clock".to_string(),
+        "Tag this task #off".to_string(),
+        Some("task"),
+        Some("off_clock"),
+        Some(
+            "Writes `#off` after the task text — Pomodoros linked only to off-clock tasks stay off the work clock"
+                .to_string(),
+        ),
+        disabled,
+        replacement,
+        None,
+        cursor_after,
+    )
+}
+
+fn offclock_candidates(
+    request: &DirectiveRequest<'_>,
+) -> Result<Vec<DirectiveCandidate>, CompleteError> {
+    let typed = current_token(request);
+    let parsed = capture_language::classify_completion_token(&typed);
+    if !matches!(
+        parsed,
+        capture_language::DirectiveOccurrence::Complete {
+            kind: capture_language::DirectiveKind::OffClock,
+            ..
+        }
+    ) {
+        let reason = occurrence_error(&parsed).unwrap_or_else(|| {
+            format!("`{typed}` is not an Off-clock directive")
+        });
+        return Ok(vec![disabled_directive(
+            request,
+            &typed,
+            "Off-clock",
+            "Tag this task #off",
+            "off_clock",
+            reason,
+        )]);
+    }
+    let mut row = stage_two_offclock_candidate(request, "%o");
+    // Surface the exact refusal copy when the probed item would refuse.
+    if row.disabled_reason.is_none()
+        && let Some(reason) = task_directive_refusal(request, "%o")
+    {
+        row.disabled_reason = Some(reason.clone());
+        row.detail = Some(reason);
+        row.replacement = String::new();
+        row.cursor_after = request.field.replacement.0;
+    }
+    Ok(vec![row])
+}
+
+fn stage_two_offclock_candidate(
+    request: &DirectiveRequest<'_>,
+    token: &str,
+) -> DirectiveCandidate {
+    let disabled = task_directive_refusal(request, token);
+    let mut replacement = if disabled.is_some() {
+        String::new()
+    } else {
+        token.to_string()
+    };
+    if !replacement.is_empty()
+        && leading_marker(request.raw_text, request.field)
+        && !request
+            .raw_text
+            .get(request.field.replacement.1..)
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(char::is_whitespace)
+    {
+        replacement.push(' ');
+    }
+    let cursor_after = if replacement.is_empty() {
+        request.field.replacement.0
+    } else {
+        request.field.replacement.0 + replacement.len()
+    };
+    candidate(
+        token,
+        "Off-clock".to_string(),
+        "Tag this task #off".to_string(),
+        Some("task"),
+        Some("off_clock"),
+        Some(
+            "Writes `#off` after the task text — Pomodoros linked only to off-clock tasks stay off the work clock"
+                .to_string(),
+        ),
+        disabled,
+        replacement,
+        None,
+        cursor_after,
+    )
 }
 
 fn task_stage_one_row(
@@ -891,6 +1014,7 @@ fn task_directive_refusal(
         Some("%s") => "schedule",
         Some("%z") => "snooze",
         Some("%p") => "priority",
+        Some("%o") => "off_clock",
         _ => return Some("Choose a task directive.".to_string()),
     };
     if let Some(line) = request.line
@@ -966,6 +1090,37 @@ fn task_directive_refusal(
         && let Some(reason) = snooze_target_refusal(request, &item)
     {
         return Some(reason);
+    }
+    if token.starts_with("%o") {
+        if let Some(reason) =
+            crate::native::offclock_policy::reject_editor_shape(&item)
+        {
+            return Some(reason);
+        }
+        // Disabled when the line already carries `%o`, `#off`, an alias,
+        // or `#on`, using the duplicate or conflict copy.
+        let line_text =
+            request.line.map(|line| line.text).unwrap_or(&item.body);
+        match crate::native::clock_tags::line_clock_tag(line_text) {
+            crate::native::clock_tags::ClockTag::Off { deprecated } => {
+                let tag = if deprecated.is_empty() {
+                    "#off".to_string()
+                } else {
+                    deprecated
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| "#off".to_string())
+                };
+                return Some(capture_language::off_clock_duplicate_error(&tag));
+            }
+            crate::native::clock_tags::ClockTag::On => {
+                return Some(capture_language::off_clock_conflict_error());
+            }
+            crate::native::clock_tags::ClockTag::Conflict { .. } => {
+                return Some(capture_language::off_clock_conflict_error());
+            }
+            crate::native::clock_tags::ClockTag::None => {}
+        }
     }
     None
 }

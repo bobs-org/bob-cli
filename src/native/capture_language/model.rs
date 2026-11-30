@@ -799,6 +799,9 @@ pub(crate) struct ParsedCaptureText {
     /// `None` for every input without the gesture, preserving existing
     /// behavior in its absence.
     pub(crate) fresh: Option<FreshIntent>,
+    /// Typed off-clock intent (`%o`) with its source span.
+    /// `None` for every input without the gesture.
+    pub(crate) off_clock: Option<OffClockIntent>,
     /// Optional raw `%z<when>` snooze specification plus its source range,
     /// or a narrow `@route:id!` drop. `None` for every older input, so
     /// lexing stays independent of filesystem state. The capture adapter
@@ -1080,6 +1083,19 @@ impl FreshIntent {
     }
 }
 
+/// A typed off-clock intent: `%o` tags the new task `#off`.
+/// `span` covers the full token in UTF-8 bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OffClockIntent {
+    pub(crate) span: Option<(usize, usize)>,
+}
+
+impl OffClockIntent {
+    pub(crate) fn new(span: Option<(usize, usize)>) -> Self {
+        Self { span }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct TerminalMarkers {
     pub(crate) clip: Option<ClipRequest>,
@@ -1092,6 +1108,9 @@ pub(crate) struct TerminalMarkers {
     /// Optional fresh intent (`%f` Next or `%f0` Ready) plus its source
     /// span. `None` for every older input.
     pub(crate) fresh: Option<FreshIntent>,
+    /// Optional off-clock intent (`%o`) plus its source span.
+    /// `None` for every older input.
+    pub(crate) off_clock: Option<OffClockIntent>,
     /// Retired trailing `s:<N>`, `$<N>`/`p:<N>`, or `z:<when>` tokens.
     pub(crate) retired: Vec<RetiredMarker>,
     /// Consumed `\` bytes of `\$`/`\$<N>` escapes in the terminal region.

@@ -87,6 +87,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | `%s` / `%s<N>` | Schedule N days ahead; checkbox tasks start Blocked | [`%s`](#percent-schedule) |
 | `%z<when>` | Snooze until later today | [`%z`](#percent-snooze) |
 | `%p` / `%p<N>` | Set priority and roll scheduled date | [`%p`](#percent-priority) |
+| `%o` | Tag new task `#off` | [`%o`](#percent-offclock) |
 | `%c` / `%c<N>` | Capture clipboard as child bullets | [`%c`](#percent-clipboard) |
 | `#<type>` | Type a task or retype its target | [`#<type>`](#hash-type) |
 
@@ -111,7 +112,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | `~` | `~/path`, `~5m`, mid-line `~x:y` | Not relation syntax |
 | `~~` | `~~note:id`; `~~old~~` | Reverse relation; strikethrough |
 | `!` | `!note:id`, `x!`, `x=E!` | Complete task/links or permit closed-edge repair |
-| `%` | Bare `%`, `%c` / `%c<N>`, `%n`, `%f`, `%s`, `%z`, `%p` | Directive picker: item and task directives |
+| `%` | Bare `%`, `%c` / `%c<N>`, `%n`, `%f`, `%s`, `%z`, `%p`, `%o` | Directive picker: item and task directives |
 
 Contract: [Grammar at a glance](../capture.md#grammar-at-a-glance).
 
@@ -1513,13 +1514,18 @@ bob capture-parse -f json -- 'File taxes @work %p1'
 
 Contract: [Scheduling and priority](../capture.md#scheduling-and-priority).
 
+### `%o` {#percent-offclock}
+
+`%o` writes `#off` onto its new task.
+
+```bash
+bob capture 'Walk the dog %o'
+bob capture '%o Lunch @love^lunch %s2'
+```
+
 ### Bare `%` {#percent-picker}
 
-A bare `%` is an incomplete directive picker. In an editor, it opens item rows (`%c`, `%n`, `%t`, `%l`) then task rows (`%f`, `%s`, `%z`, `%p`) with live dates and windows. The rows show the Pomodoro target and configuration status;
-unavailable choices explain why and are omitted by shell completion without
-reading clipboard content. In Mac Capture, `\` where `%` would
-open the directive menu becomes `%` (not at a line start); type `\` `\` `%`
-for `\%`.
+Bare `%` opens the directive picker. It opens item rows (`%c`, `%n`, `%t`, `%l`), task rows (`%f`, `%s`, `%z`, `%p`, `%o`). Unavailable rows explain why; shell completion omits them. In Mac Capture, `\` where `%` would open the menu becomes `%` (not at line start); type `\` `\` `%` for `\%`.
 
 Contract: [Directives (`%`)](../capture.md#directives).
 

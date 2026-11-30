@@ -2808,7 +2808,7 @@ pub(super) fn plan_capture_item(
 
 fn plan_capture_item_inner(
     request: &CaptureRequest,
-    parsed_item: ParsedCaptureItem,
+    mut parsed_item: ParsedCaptureItem,
     now: chrono::NaiveDateTime,
     today: NaiveDate,
     roll_seed: u64,
@@ -2875,6 +2875,50 @@ fn plan_capture_item_inner(
                 return Err(CaptureError::usage(message));
             }
         }
+    }
+    // Off-clock splice: `%o` writes canonical `#off` after the new task's
+    // text, byte-identical to a typed trailing `#off`. Refuse ineligible
+    // shapes, refuse clock-tag duplicates/conflicts on the owning line,
+    // then rewrite the body once so every downstream writer sees the
+    // typed-`#off` text. Parity holds by construction.
+    if parsed_item.parsed.off_clock.is_some() {
+        if let Some(message) =
+            crate::native::offclock_policy::reject_shape(&parsed_item.parsed)
+        {
+            return Err(CaptureError::usage(message));
+        }
+        let writable = parsed_item.parsed.body.clone();
+        match crate::native::clock_tags::line_clock_tag(&writable) {
+            crate::native::clock_tags::ClockTag::Off { deprecated } => {
+                let tag = if deprecated.is_empty() {
+                    "#off".to_string()
+                } else {
+                    deprecated
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| "#off".to_string())
+                };
+                return Err(CaptureError::usage(
+                    crate::native::capture_language::off_clock_duplicate_error(
+                        &tag,
+                    ),
+                ));
+            }
+            crate::native::clock_tags::ClockTag::On => {
+                return Err(CaptureError::usage(
+                    crate::native::capture_language::off_clock_conflict_error(),
+                ));
+            }
+            crate::native::clock_tags::ClockTag::Conflict { .. } => {
+                return Err(CaptureError::usage(
+                    crate::native::capture_language::off_clock_conflict_error(),
+                ));
+            }
+            crate::native::clock_tags::ClockTag::None => {}
+        }
+        let trimmed = writable.trim_end().to_string();
+        parsed_item.parsed.body =
+            format!("{trimmed} {}", crate::native::clock_tags::OFF_TAG);
     }
     if is_album_guarded_task_kind(&parsed_item.parsed.kind)
         && let Some(route) = parsed_item.parsed.route.as_deref()

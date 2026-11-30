@@ -34,7 +34,8 @@ walk at X instead of the linked note ([R11](#r11-task-root-fields)).
 Task type defaults and effective clock defaults share this root start and
 residence chain. Clock defaults use `offclock: true|false` (or an
 `offclock_types:` type filter, which wins on a dual-key note) on area or
-project notes, with `#off` and `#on` as task-line overrides; see the
+project notes, with `#off` and `#on` as task-line overrides; capture `%o`
+writes `#off` without typing it; see the
 [vault clock contract](reference/vault-format.md#task-clock-tags-and-note-defaults).
 
 An empty target resolves to the current daily note. A daily note walks

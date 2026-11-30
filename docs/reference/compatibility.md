@@ -68,9 +68,11 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 36` revision. Clients can use it to distinguish
+additive top-level `grammar: 37` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 36 adds the fresh `%f` / `%f0` task directives, which
+envelope. Grammar 37 adds the `%o` off-clock task directive, which writes
+`#off` onto the new task its line creates; previously `%o` was an unknown
+directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which
 previously were unknown directives. Grammar 35 replaces the trailing `s:<N>`,
 `z:<when>`, and `$<N>` markers with line-owned `%s<N>`, `%z<when>`, and `%p<N>`
 task directives at either line edge; the old spellings refuse with

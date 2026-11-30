@@ -84,7 +84,10 @@ mod type_marker;
 /// previously these links refused them.
 /// Revision 36 adds the fresh task directives, which previously were
 /// unknown.
-pub(crate) const GRAMMAR_REVISION: u32 = 36;
+/// Revision 37 adds the `%o` off-clock task directive, which writes `#off`
+/// onto the new task its line creates; previously `%o` was an unknown
+/// directive.
+pub(crate) const GRAMMAR_REVISION: u32 = 37;
 
 #[cfg(test)]
 mod tests;
@@ -125,6 +128,10 @@ pub(crate) use self::directive::fresh_existing_task_error;
 pub(crate) use self::directive::has_other_task_family_on_line;
 #[cfg(test)]
 pub(crate) use self::directive::incomplete_directive_error;
+pub(crate) use self::directive::off_clock_conflict_error;
+pub(crate) use self::directive::off_clock_duplicate_error;
+pub(crate) use self::directive::off_clock_existing_task_error;
+pub(crate) use self::directive::off_clock_project_error;
 pub(crate) use self::directive::registry as directive_registry;
 pub(crate) use self::directive::{DirectiveKind, DirectiveOccurrence};
 pub(crate) use self::draft::detect_list_header;
