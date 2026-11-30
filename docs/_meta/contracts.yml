@@ -101,11 +101,11 @@ groups:
         summary: "Gap Time: the day-span engine, `day_span` JSON, and the read-only untracked-time contract"
         order: 30
       - stem: task-dependencies
-        summary: "Task dependency links: Depends-On line, BLOCKS mirror, successor offers, project-dependency contract, plus conformance vectors"
+        summary: "Task dependency links: Depends-On line, BLOCKS mirror, frozen MOVED record, successor offers, project-dependency contract, plus conformance vectors"
         order: 31
         reader: guides/add-prerequisites.md
       - stem: task-relations
-        summary: "Task relations: directed LINKS edges, the generated LINKED FROM mirror, inert text mentions, and `~` / `~~` capture"
+        summary: "Task relations: directed LINKS edges, the generated LINKED FROM mirror, inert text mentions, `~` / `~~` capture, and closing labels that move dependents"
         order: 32
       - stem: log-recall
         summary: "Vault-derived phrase history from Schedule, Work, Rotten, and Cancel Logs, including `bob logs list` and shared client behavior"

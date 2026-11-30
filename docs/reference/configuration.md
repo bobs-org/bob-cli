@@ -46,9 +46,8 @@ types:
   BUILD: yellow
 ```
 
-Missing configuration files use defaults for optional sections. Priority
-windows are required by `%p<N>` priority rolls and `bob task reroll`; commands
-that need them report a setup error when the `priority` property is absent.
+Missing files use optional-section defaults. `%p<N>` and `bob task reroll`
+report a setup error when the `priority` property is absent.
 
 ## Supported keys
 
@@ -142,7 +141,7 @@ plugins:
     - bob-navigation-hotkeys
 ```
 
-Blank, non-string, or duplicate entries are `plugins.sync` errors; `plugins` must be a mapping. Unset sync exits 2. See [Bob Plugins](../plugins.md).
+Blank, non-string, or duplicate entries are `plugins.sync` errors; `plugins` must be a mapping. See [Bob Plugins](../plugins.md).
 
 ### `plan`
 
@@ -150,7 +149,7 @@ Caps are positive integers (`max_ready_per_note` 1–999). Lists hold nonempty s
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `plan.max_links` | Positive integer | `10` | Maximum distinct on-clock Task Links in today's open Pomodoros before the plan reports over budget; off-clock links are uncapped. |
+| `plan.max_links` | Positive integer | `10` | Maximum distinct on-clock Task Links in today's open Pomodoros; off-clock links are uncapped. |
 | `plan.max_next` | Positive integer | `15` | NEXT lane count cap. It is reported; it does not refuse work. |
 | `plan.max_pending` | Positive integer | `10` | PENDING lane count cap. It is reported; it does not refuse work. |
 | `plan.max_ready` | Positive integer | `100` | Dashboard READY backlog cap. |
@@ -222,6 +221,10 @@ Missing, `null`, and `[]` label lists are empty. Non-lists warn and disable
 that list; invalid entries are skipped; duplicate keys collapse. Shared keys
 warn and drop from conflicting lists. Hiding a label (capture's `||`) affects
 suggestions only; its configured effect still applies.
+
+Cancel and complete lists also accept `{label, dependents: free|move}`
+([§23](../task-relations.md#23-moving-dependents)). A bad mapping is skipped
+whole (link only). Merge always moves dependents; no `dependents` key.
 
 ### `freshness`
 

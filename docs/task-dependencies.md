@@ -6,6 +6,10 @@ of truth; the `[dependsOn::]` / `[id::]` fields are derived from it.
 Each open prerequisite that other open tasks depend on carries a
 generated `🧱 **BLOCKS:**` child listing those dependents (§14). Bob
 maintains that line from Depends-On edges and never reads it back.
+A closing label whose policy is `dependents: move` records the
+hand-off on the closed source as a frozen `🧱 **MOVED:**` child
+([§14.17](#1417-moved-lines); [task-relations.md §23](task-relations.md#23-moving-dependents)).
+Nothing reads a MOVED line as input.
 A Project Task (`^prj`) uses the same Depends-On line. While `^prj`
 has its own reason to be Blocked, every open task in its note is
 Blocked; that inheritance, `#prj_is_blocked`, and blocked-link
@@ -105,23 +109,24 @@ Every engine's Task Link, Pomodoro, section-title, tree-close,
 strike/restore, and managed-line parsers must reject every other row.
 The MC vectors in §11.8 pin that isolation.
 
-Neither managed dependency line is ever a Task Link. That covers
-Pomodoro promotion, consumption, successor anchors, the plan budget
-(Rust and JS), completable sightings, Pomodoro close / cleanup, and
-Task Link opening. Neither line is a tree-close or strike/restore
-target.
+No managed dependency line (Depends-On, BLOCKS, or MOVED) is ever a
+Task Link. That covers Pomodoro promotion, consumption, successor
+anchors, the plan budget (Rust and JS), completable sightings,
+Pomodoro close / cleanup, and Task Link opening. None of those lines
+is a tree-close or strike/restore target.
 
 | Line | Owner | Writer | Slot | Recognisers that reject it |
 | --- | --- | --- | --- | --- |
-| `❌ **CANCEL LOG**` | any `#task` with a cancel history | nav cancel / decay cancel / `bob gcal sync` lifecycle cancel | first direct child | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, legacy Sub-projects, Schedule Log, Work Log, and Rotten Log parsers |
-| `⛓️ **DEPENDS ON:**` | any `#task` with prerequisites | nav Depends on stage and Blocks stage (§15), capture `&` / `*` and §13.5.1 drops, reconcile R1–R10 | first direct child, or second after a first-child Cancel Log | Task Link and Pomodoro scanners; section titles; BLOCKS, legacy Sub-projects, Schedule Log, Work Log, Rotten Log, and Cancel Log parsers; tree-close and strike/restore |
+| `❌ **CANCEL LOG**` | any `#task` with a cancel history | nav cancel / decay cancel / `bob gcal sync` lifecycle cancel | first direct child | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, MOVED, legacy Sub-projects, Schedule Log, Work Log, and Rotten Log parsers |
+| `⛓️ **DEPENDS ON:**` | any `#task` with prerequisites | nav Depends on stage and Blocks stage (§15), capture `&` / `*` and §13.5.1 drops, reconcile R1–R10 | first direct child, or second after a first-child Cancel Log | Task Link and Pomodoro scanners; section titles; BLOCKS, MOVED, legacy Sub-projects, Schedule Log, Work Log, Rotten Log, and Cancel Log parsers; tree-close and strike/restore |
 | `🧱 **BLOCKS:**` | any open `#task` that other open tasks depend on (§14) | reconcile (authority); nav Depends-On writers; capture `&` / `*` and §13.5.1 drops | after the Depends-On subtree, else the Depends-On slot | same as Depends-On, plus the Depends-On parser (BK20) |
-| `🧩 **Sub-projects:**` | an active project's `^prj` | none (legacy; sync retires it into the host's `## Projects` catalog) | legacy-only; never repositioned | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, Schedule Log, Work Log, Rotten Log, and Cancel Log parsers |
-| `🪢 **LINKS:**` | any `#task` with outgoing relations | nav Links stage, capture `~` / `~~` ([task-relations.md](task-relations.md) §8) | after the last direct-child subtree of Cancel Log, Depends-On, BLOCKS, or a legacy Sub-projects row, else first | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, legacy Sub-projects, Schedule Log, Work Log, Rotten Log, and Cancel Log parsers; tree-close and strike/restore |
+| `🧱 **MOVED:**` | a closed `#task` whose closing label moved dependents ([§14.17](#1417-moved-lines)) | moving closing-label commits (capture, `bob task relate`, nav delegation); written once | after the last BLOCKS subtree, else after Depends-On, else the Depends-On slot; a later line goes after the last existing MOVED line | same as BLOCKS, plus the BLOCKS parser; mentions M2; drawer detection (managed line, not a reserved title) |
+| `🧩 **Sub-projects:**` | an active project's `^prj` | none (legacy; sync retires it into the host's `## Projects` catalog) | legacy-only; never repositioned | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, MOVED, Schedule Log, Work Log, Rotten Log, and Cancel Log parsers |
+| `🪢 **LINKS:**` | any `#task` with outgoing relations | nav Links stage, capture `~` / `~~` ([task-relations.md](task-relations.md) §8) | after the last direct-child subtree of Cancel Log, Depends-On, BLOCKS, MOVED, or a legacy Sub-projects row, else first | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, MOVED, legacy Sub-projects, Schedule Log, Work Log, Rotten Log, and Cancel Log parsers; tree-close and strike/restore |
 | `🪢 **LINKED FROM:**` | any writable `#task` that other tasks relate to | reconcile (authority); nav and capture courtesy writes ([task-relations.md](task-relations.md) §6–§8) | after the LINKS subtree, else in the LINKS slot | same as LINKS, plus the LINKS parser |
-| `🗓️ **SCHEDULE LOG**` | any `#task` with a schedule history | nav Task Card / Schedule, capture `%p<N>` / `%s`, `bob task reroll` | after managed-dependency lines and any legacy Sub-projects child | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, legacy Sub-projects, Cancel Log, Work Log, and Rotten Log parsers |
-| `🛠️ **WORK LOG**` and its dated entries | any `#task` with work history | capture `x`, Alt+N, Ctrl+Shift+Enter unlink | after managed-dependency lines and any legacy Sub-projects child | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, legacy Sub-projects, Cancel Log, Schedule Log, and Rotten Log parsers |
-| `🥀 **ROTTEN LOG**` and its dated entries | any `#task` with a keep history | nav counted keep, Next keep reason, and decay-card Keep | appended as the last direct child on creation, then reused | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, legacy Sub-projects, LINKS/LINKED FROM, Schedule Log, Work Log, and Cancel Log parsers |
+| `🗓️ **SCHEDULE LOG**` | any `#task` with a schedule history | nav Task Card / Schedule, capture `%p<N>` / `%s`, `bob task reroll` | after managed-dependency lines and any legacy Sub-projects child | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, MOVED, legacy Sub-projects, Cancel Log, Work Log, and Rotten Log parsers |
+| `🛠️ **WORK LOG**` and its dated entries | any `#task` with work history | capture `x`, Alt+N, Ctrl+Shift+Enter unlink | after managed-dependency lines and any legacy Sub-projects child | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, MOVED, legacy Sub-projects, Cancel Log, Schedule Log, and Rotten Log parsers |
+| `🥀 **ROTTEN LOG**` and its dated entries | any `#task` with a keep history | nav counted keep, Next keep reason, and decay-card Keep | appended as the last direct child on creation, then reused | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, MOVED, legacy Sub-projects, LINKS/LINKED FROM, Schedule Log, Work Log, and Cancel Log parsers |
 
 ## 3. Identity and link form
 
@@ -1012,6 +1017,14 @@ tests.
 | MC19 | section-title, Schedule / Cancel / Work Log, legacy Sub-projects, Depends-On, BLOCKS, and LINKS/LINKED FROM recognisers on a Rotten Log | never claim it; the Rotten Log parser never claims their lines |
 | MC20 | `bob randomize` / `bob task reroll` on a task with only a Work Log or only a Rotten Log | never files a schedule entry under it: creates a Schedule Log as the last direct child |
 | MC21 | nav project conversion carrying a `^prj` task with a Rotten Log | carries the log with the task as a log, not a task |
+| MC22 | a task nested under an open Pomodoro entry has a MOVED line | no Task Link: no promotion, consumption, successor anchor, plan-budget link, completable sighting, or close / cleanup target (Rust and JS) |
+| MC23 | `🧱 **MOVED:** [[#^d]] → [[#^t]]` under S; S closes by capture `x` or Ctrl+Enter | D is never closed (tree close skips it) |
+| MC24 | S closes or reopens elsewhere | cycler strike/restore never touches a MOVED line |
+| MC25 | `!`, Ctrl+Shift+Enter on a MOVED line | refused with `🧱 MOVED is a record of a closing label · it changes no dependencies` |
+| MC26 | section titles, Schedule / Cancel / Work / Rotten Log, legacy Sub-projects, Depends-On, BLOCKS, and LINKS/LINKED FROM recognisers | never claim a MOVED line; the MOVED parser never claims theirs |
+| MC27 | `bob task archive` of a closed S with a frozen `🧱 **MOVED:** [[#^d]] → [[#^t]]` | both links qualified like any managed line |
+| MC28 | Ctrl+Enter / Alt+] on a link in a MOVED line | acts on the linked task root-only, without reformatting the bullet |
+| MC29 | `bob task archive`, `bob task move`, Ctrl+Shift+M | MOVED-line links rebased; the line moves with its task; never two MOVED lines from the move itself |
 
 ## 12. Successor offers
 
@@ -5309,6 +5322,7 @@ closed T   → its line is never touched: frozen history
     - ❌ **CANCEL LOG**        (if present; stays first)
     - ⛓️ **DEPENDS ON:** …     upstream: what T waits on
     - 🧱 **BLOCKS:** …         downstream: what waits on T
+    - 🧱 **MOVED:** …          closing-label hand-off record (§14.17)
     - user children, 🗓️ SCHEDULE LOG, Work Log …
   ```
 
@@ -5386,6 +5400,7 @@ reconcile.
 | capture dependency drop (§13.5.1) | Stage the dependent's removal from each dropped prerequisite's line. Prerequisite task lines are still never edited. |
 | Ctrl+Shift+M, `bob task move`, `bob task archive`, project conversion | The moved owner's line moves with it; generic link rebasing applies. `bob task move` repairs the moved owner's dependency identity and inbound references, then leaves BLOCKS/status reconciliation explicit. Conversion never copies a BLOCKS line as a user child. Links into a moved or converted dependent are left to reconcile. |
 | Closes, cancels, reopens (capture `x` / `!`, Ctrl+Enter, Alt+], Mac Capture, hand edits) | **None.** The owner's line freezes; a closed dependent drops off at the next reconcile. Chips hide the lag. |
+| Moving closing labels (capture `~` / `~~`, `bob task relate`, nav delegation) | Write one frozen `🧱 **MOVED:**` line per target on S once ([§14.17](#1417-moved-lines)). Nothing else writes MOVED. Reconcile, merge, rename, archive, and every other writer leave it alone except to rebase its links. |
 
 All writers share one planner, implemented as a Rust function with a
 JS twin and pinned by the same vectors.
@@ -5631,6 +5646,105 @@ surrounds it. `verdict` is one of `accept(n)` (a line with n entries),
 | BC13 | 60-character description | cut at about 40; full text in the tooltip |
 | BC14 | `toggle-dependency-chips` | toggles Depends-On and BLOCKS rows together |
 | BC15 | malformed or not-a-line BLOCKS row | no chips |
+
+### 14.17 Moved lines
+
+A frozen `🧱 **MOVED:**` child records that a closing label handed
+the source's open dependents to a target before the source closed.
+The binding semantics live in
+[task-relations.md §23](task-relations.md#23-moving-dependents). This
+subsection pins grammar, slot, freeze, and chip so every recogniser
+treats MOVED like BLOCKS for exclusion and like frozen BLOCKS for
+display.
+
+```markdown
+- [-] #task Ship v1 via REST [cancelled:: 2026-11-30] ^rest
+  - ⛓️ **DEPENDS ON:** [[#^api-design]]
+  - 🧱 **BLOCKS:** [[#^rest-load-test]]
+  - 🧱 **MOVED:** [[#^mobile-app]] • [[docs#^api-guide]] → [[#^graphql]]
+  - 🪢 **LINKS:** superseded by [[#^graphql]]
+```
+
+**Grammar**
+
+```text
+<indent>- 🧱 **MOVED:** <dep> • <dep> → <target>
+```
+
+- **Writer form.** `🧱` (U+1F9F1, one code point, no VS16), one space,
+  `**MOVED:**`, one space, then dependents joined by `•` (U+2022 with
+  one space on each side), then ` → ` (U+2192 with one space on each
+  side), then exactly one target. No aliases, embeds, strikes, or
+  duplicate dependents. There is exactly one target per line. A
+  fan-out writes one line per target, in authored order, each listing
+  exactly the dependents that now wait on that target.
+- **Link form.** Same as §3: `canonical_link` from the owner's note.
+  Dependents are sorted in BK21 order.
+- **Reader tolerance.** All of these canonicalise:
+  - the separator is `·` or `,`;
+  - the arrow is `->`;
+  - a link is aliased, struck, or embedded.
+- **Not a line:**
+  - a lowercase label (`**moved:**`);
+  - a fenced, nested, blockquoted, or marker-less row.
+- **Malformed** means a missing arrow, an empty side, or prose after
+  the links. A malformed line is still a managed line for exclusion
+  purposes; every verdict except not-a-line counts. A malformed line
+  renders as plain text, like a malformed BLOCKS line.
+- **Parse algorithm.** Use the §2.3 algorithm, keyed on its own
+  label: link scanner first, never split on separators, and only a
+  direct child of a `#task` counts. The Depends-On, BLOCKS, LINKS,
+  and LINKED FROM parsers each return not-a-line for a MOVED line.
+
+**Slot**
+
+- After the last BLOCKS subtree; else after the Depends-On subtree;
+  else the Depends-On slot (first child, or second after a
+  first-child Cancel Log).
+- A later line, from a fan-out or a reopen-and-re-close, goes after
+  the last existing MOVED line.
+- Reuse the task's existing child indent; otherwise use the parent
+  indent plus one tab. Preserve CRLF and the final-newline state.
+- **Never move an existing MOVED line.**
+
+**Frozen**
+
+Written once by the closing commit. Reconcile and every writer leave
+it alone. `bob task archive`, `bob task move`, and Ctrl+Shift+M rebase
+its links like any managed line. `bob relations rename` never touches
+it, because it carries no label. The membership is a snapshot of the
+event: if T later hands off to U, S still says T.
+
+Drawer detection rejects the managed MOVED row by its emoji and label
+shape. It does not reserve a plain user drawer titled "Moved".
+
+**Key invariant (MC22–MC29, invariant 5):** deleting every MOVED line
+changes nothing about blocking, promotion, scheduling, successor
+offers, fields, or authored edges. The next reconcile is a no-op for
+those engines. Nothing reads a MOVED line as input.
+
+**Chip** (bob-ledger-tools, frozen BLOCKS family, muted, no edit
+controls):
+
+```text
+🧱 moved  ( ? Mobile app )  ( ? API guide )  →  ( / GraphQL API )
+```
+
+- The status boxes are live, as on frozen BLOCKS chips.
+- Each dependent chip's tooltip reads
+  `Waited on “{S}” until {date} · now waits on “{T}”`. `{date}` is S's
+  `[cancelled::]` or `[completion::]` value, omitted when absent.
+- A malformed line renders as plain text, like a malformed BLOCKS
+  line.
+
+**Gestures**
+
+| Gesture | Behaviour |
+| --- | --- |
+| `!` / `N!`, Ctrl+Shift+Enter | Refused with `🧱 MOVED is a record of a closing label · it changes no dependencies`. |
+| Ctrl+Enter on a link | Closes or reopens the linked task: root-only, with no strike, no re-embed, and no tree close. |
+| Alt+] / Alt+[ on the line | Cycles the linked task under the cursor; never reformats the bullet. |
+| Hand edit | Never an edge change. Reconcile leaves the line alone. |
 
 ## 15. The Blocks stage (navigation-hotkeys)
 

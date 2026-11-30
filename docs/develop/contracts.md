@@ -41,8 +41,8 @@ These pages specify behavior that Bob components and their tests must agree on.
 - [Period Notes](../periods.md) — Period notes: ISO weeks, quarters, years, all time, scaffolds, `bob periods ensure/list/migrate`, problems, nightly, and JSON
 - [Daily Stats](../stats.md) — Daily Stats metrics, `bob stats`, JSON, the v1 review journal, and the Obsidian Stats page
 - [Gap Time](../gap-time.md) — Gap Time: the day-span engine, `day_span` JSON, and the read-only untracked-time contract
-- [Task dependency links](../task-dependencies.md) — Task dependency links: Depends-On line, BLOCKS mirror, successor offers, project-dependency contract, plus conformance vectors
-- [Task relations](../task-relations.md) — Task relations: directed LINKS edges, the generated LINKED FROM mirror, inert text mentions, and `~` / `~~` capture
+- [Task dependency links](../task-dependencies.md) — Task dependency links: Depends-On line, BLOCKS mirror, frozen MOVED record, successor offers, project-dependency contract, plus conformance vectors
+- [Task relations](../task-relations.md) — Task relations: directed LINKS edges, the generated LINKED FROM mirror, inert text mentions, `~` / `~~` capture, and closing labels that move dependents
 - [Move open tasks between notes](../task-move.md) — `bob task move` selection, preservation, link repair, guarded writes, and sync behavior
 - [Archive done tasks from area and project notes](../task-archive.md) — `bob task archive` eligibility, holds, pairing, link repair, guarded writes, preview, JSON, and Git behavior
 - [Merge tasks into a task, drawer, or section](../task-merge.md) — `bob task merge` folding tasks into a task, drawer, or section, merge labels, and guarded writes

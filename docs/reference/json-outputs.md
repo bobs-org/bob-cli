@@ -10,8 +10,8 @@ Examples use a synthetic vault with isolated `HOME`/`XDG_*`,
 
 ## Framing
 
-JSON goes to stdout and chatter to stderr; usage errors exit 2.
-Tables name versions; some capture-helper errors return unversioned
+JSON on stdout, chatter on stderr; usage errors exit 2.
+Tables name versions. Some helper errors are unversioned
 `{"ok":false,"error":"…"}`.
 
 `…` marks omitted fields.
@@ -38,17 +38,20 @@ bob plan -f json -b /path/to/synthetic-vault
 
 ## Capture and protocol helpers
 
-`bob capture` writes; `capture-*` helpers are mostly read-only.
+`bob capture` writes; helpers are read-only.
+Moving labels add `dependents`, `moves_dependents`, `dependents_estimate`,
+`moving_labels`, `moved_dependent` ([MD7](../task-relations.md#md7-contracts)).
+
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
-| `bob clipboard` | `-f json` | Read-only selection and provider diagnostics; reports `would_succeed`, selected provider and entry ages, or refusal `code` and message. Clipboard text is omitted | `schema_version: 1` | [Capture](../capture.md#clipboard) |
+| `bob clipboard` | `-f json` | Read-only selection and provider diagnostics; `would_succeed`, ages, or refusal `code` and message. Clipboard text is omitted | `schema_version: 1` | [Capture](../capture.md#clipboard) |
 | `bob capture` | `-f json` | Capture effects and previews, plus optional `snooze: {action, time?, wake_at?, route, block_id, daily_file, row?}`, requirements, drawer, Gmail, and record results | Unversioned (`ok`, no `schema_version`) | [Capture JSON](../capture.md#input-stdin-and-json-output), [capture snooze](#capture-snooze), [task requirements](../task-requirements.md#5-authoring), [Mail-close results](#mail-close-results) |
 | `bob capture-parse` | `-f json` | Modes, spans, diagnostics, and needs (`grammar: 36`); additive `snooze` full-token span, requirement markers, notebook flag, and `goto` | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
 | `bob capture-complete` | `-f json` | Contexts, candidates, ranges, pickers, effects, creation choices; snooze replacements use `HHMM`. Relation candidates add `dependency_tie` (`"prerequisite"`/`"dependent"`); deprecated `also_prerequisite: true` marks prerequisites only. Editor `task_type` rows may add `lead` title text | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
 | `bob capture-pomodoro-name` | `-f json` | Name write (or `-d` plan) for one open Pomodoro, plus optional `warnings` | `schema_version: 1` | [Capture](../capture.md) |
 | `bob capture-pomodoros` | `-f json` | Ledger entries, warnings, `max_task_link_count`, optional `start_token`. `--tasks` adds intentions, headline, task agendas, `snoozed: {rows[], next_wake_at}`, optional events, clock data, totals, and buffers. Matched agenda items add `woke_at`/`snoozed_target`; `items[].lines[]` add optional `req: {depth, state}` | `schema_version: 1` | [Capture](../capture.md#discovery-commands), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
-| `bob capture-related` | `-f json` | Similar tasks or same-folder records, UTF-8 draft anchors, actions, and already-linked tasks; `--query` ranks titles with scores | `schema_version: 1` | [Capture](../capture.md#bob-capture-related) |
+| `bob capture-related` | `-f json` | Similar tasks or same-folder records, UTF-8 draft anchors, actions, and already-linked tasks; `--query` ranks titles | `schema_version: 1` | [Capture](../capture.md#bob-capture-related) |
 | `bob capture-rewrite` | `-f json` | `input`, `text`, `changed`, `cursor`, `rule` (including `expand_drawer_marker` and `expand_req_marker`), `edits`, optional `alias`; unchanged cursor requests add `sigil_alias_tip` | `schema_version: 1` | [Capture-rewrite contract](../capture.md#bob-capture-rewrite) |
 | `bob capture-sections` | `-f json` | `route`, `count`, and non-`Tasks` `sections` | Unversioned (`ok`, no `schema_version`) | [Capture](../capture.md) |
 | `bob capture-targets` | `-f json` | `bob_dir`, `count`, `targets`; notebook `kind: "notebook"`. Record rows: `kind: "record"`, `type` (album noun), optional `emoji`, `count`. Albums add `title`, `summary`/`owner`, and `breadcrumb` | Unversioned (`ok`, no `schema_version`) | [Capture](../capture.md#record-notes) |
@@ -470,7 +473,7 @@ otherwise rewrite matching vault content in a verified transaction.
 | `bob types migrate` | `-f json` | `fields`, `defaults`, `files` (`{path, fields, defaults}`), `needs_repair`, `conflicts`; writes add `mode`, `commit`, and `sync` | `schema_version: 1` | [Migrating theme spellings](../task-types.md#migrating-theme-spellings) |
 | `bob types rename` | `-f json` | `mode`, `changed`, `from`, `to`, `merge`, affected `files` and `entries`, `state`, `color`, `commit`, `sync`, and `warnings` | `schema_version: 1` | [Global rename](../task-types.md#pt10-global-rename) |
 | `bob types split` | `-f json` | template: `mode: "template"`, `theme`, `entries`; preview/write: `mode`, `theme`, `targets` (`new`, `exempt`), `kept`, `unmapped`, `remaining`, `files` with `{line, ref, before, after}`, `commit`, `sync`, and `warnings` | `schema_version: 1` | [Split by entry](../task-types.md#pt11-split-by-entry) |
-| `bob relations list` | `-f json` | `ok`, `counts`, `labels` with spelling variants and replacement strings, `renamed_reappeared`, and `warnings`. Rows carry `cancels_source`, `completes_source`, and `configured`; `-a` includes zero-use configured labels. Top-level `cancel_labels` / `complete_labels` count configured effects | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts), [cancel labels](../task-relations.md#17-cancel-labels), [complete labels](../task-relations.md#18-complete-labels) |
+| `bob relations list` | `-f json` | `ok`, `counts`, `labels` with spelling variants and replacement strings, `renamed_reappeared`, and `warnings`. Rows carry `cancels_source`, `completes_source`, `moves_dependents`, and `configured`; `-a` includes zero-use configured labels. Top-level `cancel_labels` / `complete_labels` / `moving_labels` count configured effects | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts), [cancel labels](../task-relations.md#17-cancel-labels), [complete labels](../task-relations.md#18-complete-labels) |
 | `bob relations hide`, `bob relations unhide` | `-f json` | `ok`, `hidden` or `unhidden` names, and `via` | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts) |
 | `bob attachments import` | `-f json` | `attachments` (`{source, display, saved, kind (image\|video\|file), reused, embed, size_bytes, sha256}`), `warnings` (`string[]`); errors: `missing`, `not_a_file`, `not_absolute`, `too_many`, `too_large`, `not_synced`, `lock_busy`, `io` | `schema_version: 1` | [Attachment origins](../attachments.md#bob-attachments) |
 | `bob attachments origin` | `-f json` | `path`, `origin` (`{source, display, host, ts, via, state}`) or `null`, and `warnings` | `schema_version: 1` | [Attachment origins](../attachments.md#resolution) |

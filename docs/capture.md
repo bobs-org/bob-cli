@@ -3474,7 +3474,9 @@ add or relabel into one cancels the relation's source in the same
 batch. A label listed in `relations.complete_labels` is a
 [complete label](task-relations.md#18-complete-labels): committing an
 add or relabel into one marks the relation's source Done in the same
-batch.
+batch. When that label's policy is `dependents: move`, the same
+commit hands the source's open dependents to the target before the
+source closes ([moving dependents](task-relations.md#23-moving-dependents)).
 A label after `||` is a one-off: the stored Markdown is identical to
 the `|` form, but the label hides from suggestions once the capture
 succeeds. Hiding a visible existing label warns with its link count;
@@ -7632,9 +7634,11 @@ target and `&`, `*`, `~` keep it as owner.
 The modifiers do exactly what they do beside a single note. A configured
 complete label (`~other:id|"implemented by"`) completes the owner, and a
 configured cancel label cancels it; with `~~` the picked source is the one
-completed or cancelled. Today's ledger link, successors, and keep-moving
-offers follow, and the same conflict and recurring-task refusals roll the
-whole draft back. The item's `parent_line`, `parent_text`,
+completed or cancelled. When the label moves dependents, those open tasks
+wait on the target before the close
+([moving dependents](task-relations.md#23-moving-dependents)). Today's
+ledger link, successors, and keep-moving offers follow, and the same
+conflict and recurring-task refusals roll the whole draft back. The item's `parent_line`, `parent_text`,
 `parent_status_symbol`, and `parent_status_name` describe the parent after
 every staged effect (a `&` block, a `*` lane change, a relation close, or a
 same-note mirror that moved its line), and agree with its `task_blocks`

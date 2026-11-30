@@ -1,0 +1,1827 @@
+{
+  "version": 1,
+  "config": [
+    {
+      "id": "MD-C1",
+      "name": "bare string is dependents free",
+      "yaml": "relations:\n  cancel_labels:\n    - duplicate of\n    - superseded by\n",
+      "expected": {
+        "cancel": [
+          {
+            "label": "duplicate of",
+            "dependents": "free"
+          },
+          {
+            "label": "superseded by",
+            "dependents": "free"
+          }
+        ],
+        "complete": [],
+        "successor": [],
+        "merge": [],
+        "warning_count": 0
+      }
+    },
+    {
+      "id": "MD-C2",
+      "name": "block mapping dependents move",
+      "yaml": "relations:\n  cancel_labels:\n    - label: superseded by\n      dependents: move\n",
+      "expected": {
+        "cancel": [
+          {
+            "label": "superseded by",
+            "dependents": "move"
+          }
+        ],
+        "complete": [],
+        "successor": [],
+        "merge": [],
+        "warning_count": 0
+      }
+    },
+    {
+      "id": "MD-C3",
+      "name": "flow mapping dependents move",
+      "yaml": "relations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n",
+      "expected": {
+        "cancel": [
+          {
+            "label": "superseded by",
+            "dependents": "move"
+          }
+        ],
+        "complete": [],
+        "successor": [],
+        "merge": [],
+        "warning_count": 0
+      }
+    },
+    {
+      "id": "MD-C4",
+      "name": "dependents free explicit",
+      "yaml": "relations:\n  complete_labels:\n    - label: implemented by\n      dependents: free\n",
+      "expected": {
+        "cancel": [],
+        "complete": [
+          {
+            "label": "implemented by",
+            "dependents": "free"
+          }
+        ],
+        "successor": [],
+        "merge": [],
+        "warning_count": 0
+      }
+    },
+    {
+      "id": "MD-C5",
+      "name": "dependents Move is skipped whole",
+      "yaml": "relations:\n  cancel_labels:\n    - label: superseded by\n      dependents: Move\n",
+      "expected": {
+        "cancel": [],
+        "complete": [],
+        "successor": [],
+        "merge": [],
+        "warning_count": 1
+      }
+    },
+    {
+      "id": "MD-C6",
+      "name": "dependents true is skipped whole",
+      "yaml": "relations:\n  cancel_labels:\n    - label: superseded by\n      dependents: true\n",
+      "expected": {
+        "cancel": [],
+        "complete": [],
+        "successor": [],
+        "merge": [],
+        "warning_count": 1
+      }
+    },
+    {
+      "id": "MD-C7",
+      "name": "unknown key skipped whole",
+      "yaml": "relations:\n  cancel_labels:\n    - label: superseded by\n      transfer_deps: true\n",
+      "expected": {
+        "cancel": [],
+        "complete": [],
+        "successor": [],
+        "merge": [],
+        "warning_count": 1
+      }
+    },
+    {
+      "id": "MD-C8",
+      "name": "missing label skipped whole",
+      "yaml": "relations:\n  cancel_labels:\n    - dependents: move\n",
+      "expected": {
+        "cancel": [],
+        "complete": [],
+        "successor": [],
+        "merge": [],
+        "warning_count": 1
+      }
+    },
+    {
+      "id": "MD-C9",
+      "name": "dependents on merge_labels skipped whole",
+      "yaml": "relations:\n  merge_labels:\n    - label: merged into\n      dependents: move\n",
+      "expected": {
+        "cancel": [],
+        "complete": [],
+        "successor": [],
+        "merge": [],
+        "warning_count": 1
+      }
+    },
+    {
+      "id": "MD-C10",
+      "name": "dependents on successor_labels skipped whole",
+      "yaml": "relations:\n  successor_labels:\n    - label: starts after\n      dependents: move\n",
+      "expected": {
+        "cancel": [],
+        "complete": [],
+        "successor": [],
+        "merge": [],
+        "warning_count": 1
+      }
+    },
+    {
+      "id": "MD-C11",
+      "name": "duplicate keys first wins conflicting policies",
+      "yaml": "relations:\n  cancel_labels:\n    - superseded by\n    - {label: superseded by, dependents: move}\n",
+      "expected": {
+        "cancel": [
+          {
+            "label": "superseded by",
+            "dependents": "free"
+          }
+        ],
+        "complete": [],
+        "successor": [],
+        "merge": [],
+        "warning_count": 1
+      }
+    },
+    {
+      "id": "MD-C12",
+      "name": "mapping in two lists overlap drop",
+      "yaml": "relations:\n  cancel_labels:\n    - {label: implemented by, dependents: move}\n    - duplicate of\n  complete_labels:\n    - implemented by\n    - verified by\n",
+      "expected": {
+        "cancel": [
+          {
+            "label": "duplicate of",
+            "dependents": "free"
+          }
+        ],
+        "complete": [
+          {
+            "label": "verified by",
+            "dependents": "free"
+          }
+        ],
+        "successor": [],
+        "merge": [],
+        "warning_count": 1
+      }
+    },
+    {
+      "id": "MD-C13",
+      "name": "sequence entry skipped",
+      "yaml": "relations:\n  cancel_labels:\n    - [duplicate of]\n",
+      "expected": {
+        "cancel": [],
+        "complete": [],
+        "successor": [],
+        "merge": [],
+        "warning_count": 1
+      }
+    },
+    {
+      "id": "MD-C14",
+      "name": "canonical moving enablement",
+      "yaml": "relations:\n  cancel_labels:\n    - {label: duplicate of, dependents: move}\n    - {label: superseded by, dependents: move}\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - {label: verified by, dependents: move}\n  successor_labels: [starts after]\n  merge_labels: [merged into]\n",
+      "expected": {
+        "cancel": [
+          {
+            "label": "duplicate of",
+            "dependents": "move"
+          },
+          {
+            "label": "superseded by",
+            "dependents": "move"
+          }
+        ],
+        "complete": [
+          {
+            "label": "implemented by",
+            "dependents": "move"
+          },
+          {
+            "label": "verified by",
+            "dependents": "move"
+          }
+        ],
+        "successor": [
+          {
+            "label": "starts after"
+          }
+        ],
+        "merge": [
+          {
+            "label": "merged into"
+          }
+        ],
+        "warning_count": 0
+      }
+    },
+    {
+      "id": "MD-C15",
+      "name": "merge mapping without dependents accepted",
+      "yaml": "relations:\n  merge_labels:\n    - {label: merged into}\n",
+      "expected": {
+        "cancel": [],
+        "complete": [],
+        "successor": [],
+        "merge": [
+          {
+            "label": "merged into"
+          }
+        ],
+        "warning_count": 0
+      }
+    },
+    {
+      "id": "MD-C16",
+      "name": "bare strings remain byte-identical free",
+      "yaml": "relations:\n  cancel_labels: [duplicate of, superseded by]\n  complete_labels: [implemented by, verified by]\n",
+      "expected": {
+        "cancel": [
+          {
+            "label": "duplicate of",
+            "dependents": "free"
+          },
+          {
+            "label": "superseded by",
+            "dependents": "free"
+          }
+        ],
+        "complete": [
+          {
+            "label": "implemented by",
+            "dependents": "free"
+          },
+          {
+            "label": "verified by",
+            "dependents": "free"
+          }
+        ],
+        "successor": [],
+        "merge": [],
+        "warning_count": 0
+      }
+    },
+    {
+      "id": "MD-C17",
+      "name": "illegal label in mapping skipped whole",
+      "yaml": "relations:\n  cancel_labels:\n    - {label: 'bad | label', dependents: move}\n    - superseded by\n",
+      "expected": {
+        "cancel": [
+          {
+            "label": "superseded by",
+            "dependents": "free"
+          }
+        ],
+        "complete": [],
+        "successor": [],
+        "merge": [],
+        "warning_count": 1
+      }
+    }
+  ],
+  "rule": [
+    {
+      "id": "MD-R1",
+      "name": "open writable dependent moves",
+      "notes": {
+        "work.md": "- [ ] #task GraphQL API [id:: graphql] ^graphql\n- [?] #task Ship v1 via REST [id:: rest] ^rest\n  - ⛓️ **DEPENDS ON:** [[#^api-design]]\n  - 🧱 **BLOCKS:** [[#^load-test]]\n- [?] #task Load test REST [id:: load-test] ^load-test\n  - ⛓️ **DEPENDS ON:** [[#^rest]]\n- [x] #task Design the API [id:: api-design]  [completion:: 2026-11-01] ^api-design\n"
+      },
+      "gesture": {
+        "source": "work.md#^rest",
+        "target": "work.md#^graphql",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [
+          {
+            "path": "work.md",
+            "block_id": "load-test",
+            "text": "Load test REST",
+            "target": {
+              "path": "work.md",
+              "block_id": "graphql",
+              "text": "GraphQL API"
+            }
+          }
+        ],
+        "stayed": [],
+        "moved_lines": [
+          "  - 🧱 **MOVED:** [[#^load-test]] → [[#^graphql]]"
+        ],
+        "depends_on": {
+          "work.md#^load-test": "  - ⛓️ **DEPENDS ON:** [[#^graphql]]"
+        },
+        "blocks": {
+          "work.md#^graphql": "  - 🧱 **BLOCKS:** [[#^load-test]]",
+          "work.md#^rest": null
+        }
+      }
+    },
+    {
+      "id": "MD-R2",
+      "name": "already waits on S and T deduplicates and still lists moved",
+      "notes": {
+        "work.md": "- [ ] #task GraphQL API [id:: graphql] ^graphql\n  - 🧱 **BLOCKS:** [[#^load-test]]\n- [?] #task Ship v1 via REST [id:: rest] ^rest\n  - 🧱 **BLOCKS:** [[#^load-test]]\n- [?] #task Load test REST [id:: load-test] ^load-test\n  - ⛓️ **DEPENDS ON:** [[#^rest]] • [[#^graphql]]\n"
+      },
+      "gesture": {
+        "source": "work.md#^rest",
+        "target": "work.md#^graphql",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [
+          {
+            "path": "work.md",
+            "block_id": "load-test",
+            "text": "Load test REST",
+            "target": {
+              "path": "work.md",
+              "block_id": "graphql",
+              "text": "GraphQL API"
+            }
+          }
+        ],
+        "stayed": [],
+        "moved_lines": [
+          "  - 🧱 **MOVED:** [[#^load-test]] → [[#^graphql]]"
+        ],
+        "depends_on": {
+          "work.md#^load-test": "  - ⛓️ **DEPENDS ON:** [[#^graphql]]"
+        },
+        "blocks": {
+          "work.md#^graphql": "  - 🧱 **BLOCKS:** [[#^load-test]]",
+          "work.md#^rest": null
+        }
+      }
+    },
+    {
+      "id": "MD-R3",
+      "name": "D is T stays is_target",
+      "notes": {
+        "work.md": "- [ ] #task Verify REST [id:: verify] ^verify\n  - ⛓️ **DEPENDS ON:** [[#^rest]]\n- [?] #task Ship v1 via REST [id:: rest] ^rest\n  - 🧱 **BLOCKS:** [[#^verify]]\n"
+      },
+      "gesture": {
+        "source": "work.md#^rest",
+        "target": "work.md#^verify",
+        "label": "verified by",
+        "effect": "complete"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [],
+        "stayed": [
+          {
+            "path": "work.md",
+            "block_id": "verify",
+            "text": "Verify REST",
+            "reason": "is_target"
+          }
+        ],
+        "moved_lines": [],
+        "depends_on": {
+          "work.md#^verify": "  - ⛓️ **DEPENDS ON:** [[#^rest]]"
+        },
+        "blocks": {
+          "work.md#^rest": "  - 🧱 **BLOCKS:** [[#^verify]]"
+        }
+      }
+    },
+    {
+      "id": "MD-R4",
+      "name": "cycle stays and frees",
+      "notes": {
+        "work.md": "- [ ] #task GraphQL API [id:: graphql] ^graphql\n  - ⛓️ **DEPENDS ON:** [[#^load-test]]\n- [?] #task Ship v1 via REST [id:: rest] ^rest\n  - 🧱 **BLOCKS:** [[#^load-test]]\n- [?] #task Load test REST [id:: load-test] ^load-test\n  - ⛓️ **DEPENDS ON:** [[#^rest]]\n"
+      },
+      "gesture": {
+        "source": "work.md#^rest",
+        "target": "work.md#^graphql",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [],
+        "stayed": [
+          {
+            "path": "work.md",
+            "block_id": "load-test",
+            "text": "Load test REST",
+            "reason": "cycle"
+          }
+        ],
+        "moved_lines": [],
+        "depends_on": {
+          "work.md#^load-test": "  - ⛓️ **DEPENDS ON:** [[#^rest]]",
+          "work.md#^graphql": "  - ⛓️ **DEPENDS ON:** [[#^load-test]]"
+        },
+        "blocks": {
+          "work.md#^rest": "  - 🧱 **BLOCKS:** [[#^load-test]]"
+        }
+      },
+      "note": "T already waits on D, so D→T is a cycle (MD3). D stays and is freed by the close. Fan-out against a graph that already includes earlier proposals is MD-R13."
+    },
+    {
+      "id": "MD-R5",
+      "name": "project_internal stays",
+      "notes": {
+        "proj.md": "- [ ] #task Parent project [id:: parent] ^prj\n- [?] #task Child feature [id:: child] ^child\n  - ⛓️ **DEPENDS ON:** [[#^old]]\n- [?] #task Old approach [id:: old] ^old\n  - 🧱 **BLOCKS:** [[#^child]]\n- [ ] #task New approach [id:: new] ^new\n"
+      },
+      "gesture": {
+        "source": "proj.md#^old",
+        "target": "proj.md#^prj",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [],
+        "stayed": [
+          {
+            "path": "proj.md",
+            "block_id": "child",
+            "text": "Child feature",
+            "reason": "project_internal"
+          }
+        ],
+        "moved_lines": [],
+        "depends_on": {
+          "proj.md#^child": "  - ⛓️ **DEPENDS ON:** [[#^old]]"
+        },
+        "blocks": {
+          "proj.md#^old": "  - 🧱 **BLOCKS:** [[#^child]]"
+        }
+      }
+    },
+    {
+      "id": "MD-R6",
+      "name": "closed T target_unavailable",
+      "notes": {
+        "work.md": "- [x] #task GraphQL API [id:: graphql]  [completion:: 2026-11-20] ^graphql\n- [?] #task Ship v1 via REST [id:: rest] ^rest\n  - 🧱 **BLOCKS:** [[#^load-test]]\n- [?] #task Load test REST [id:: load-test] ^load-test\n  - ⛓️ **DEPENDS ON:** [[#^rest]]\n"
+      },
+      "gesture": {
+        "source": "work.md#^rest",
+        "target": "work.md#^graphql",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "closed",
+        "moved": [],
+        "stayed": [
+          {
+            "path": "work.md",
+            "block_id": "load-test",
+            "text": "Load test REST",
+            "reason": "target_unavailable"
+          }
+        ],
+        "moved_lines": [],
+        "depends_on": {
+          "work.md#^load-test": "  - ⛓️ **DEPENDS ON:** [[#^rest]]"
+        },
+        "blocks": {
+          "work.md#^rest": "  - 🧱 **BLOCKS:** [[#^load-test]]"
+        }
+      }
+    },
+    {
+      "id": "MD-R7",
+      "name": "archived T target_unavailable",
+      "notes": {
+        "done/api_done.md": "- [x] #task GraphQL API [id:: graphql]  [completion:: 2026-11-20] ^graphql\n",
+        "work.md": "- [?] #task Ship v1 via REST [id:: rest] ^rest\n  - 🧱 **BLOCKS:** [[#^load-test]]\n- [?] #task Load test REST [id:: load-test] ^load-test\n  - ⛓️ **DEPENDS ON:** [[#^rest]]\n"
+      },
+      "gesture": {
+        "source": "work.md#^rest",
+        "target": "done/api_done.md#^graphql",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "archived",
+        "moved": [],
+        "stayed": [
+          {
+            "path": "work.md",
+            "block_id": "load-test",
+            "text": "Load test REST",
+            "reason": "target_unavailable"
+          }
+        ],
+        "moved_lines": [],
+        "depends_on": {
+          "work.md#^load-test": "  - ⛓️ **DEPENDS ON:** [[#^rest]]"
+        },
+        "blocks": {
+          "work.md#^rest": "  - 🧱 **BLOCKS:** [[#^load-test]]"
+        }
+      }
+    },
+    {
+      "id": "MD-R8",
+      "name": "Event Task T target_unavailable",
+      "notes": {
+        "2026/20261130.md": "- [ ] #task Standup [id:: standup] [start:: 2026-11-30T09:00] [end:: 2026-11-30T09:30] ^standup\n",
+        "work.md": "- [?] #task Prep standup notes [id:: prep] ^prep\n  - 🧱 **BLOCKS:** [[#^follow]]\n- [?] #task Follow up [id:: follow] ^follow\n  - ⛓️ **DEPENDS ON:** [[#^prep]]\n"
+      },
+      "gesture": {
+        "source": "work.md#^prep",
+        "target": "2026/20261130.md#^standup",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "event_task",
+        "moved": [],
+        "stayed": [
+          {
+            "path": "work.md",
+            "block_id": "follow",
+            "text": "Follow up",
+            "reason": "target_unavailable"
+          }
+        ],
+        "moved_lines": [],
+        "depends_on": {
+          "work.md#^follow": "  - ⛓️ **DEPENDS ON:** [[#^prep]]"
+        },
+        "blocks": {
+          "work.md#^prep": "  - 🧱 **BLOCKS:** [[#^follow]]"
+        }
+      },
+      "note": "Event Task detection reuses the existing gcal / Event Task predicate. This fixture uses start/end fields as a stand-in; the planner phase should swap in the project's real Event Task shape if that predicate needs more than those fields."
+    },
+    {
+      "id": "MD-R9",
+      "name": "malformed Depends-On untouched",
+      "notes": {
+        "work.md": "- [ ] #task GraphQL API [id:: graphql] ^graphql\n- [?] #task Ship v1 via REST [id:: rest] ^rest\n  - 🧱 **BLOCKS:** [[#^load-test]]\n- [?] #task Load test REST [id:: load-test] ^load-test\n  - ⛓️ **DEPENDS ON:** [[#^rest]] until Friday\n"
+      },
+      "gesture": {
+        "source": "work.md#^rest",
+        "target": "work.md#^graphql",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [],
+        "stayed": [
+          {
+            "path": "work.md",
+            "block_id": "load-test",
+            "text": "Load test REST",
+            "reason": "malformed_line"
+          }
+        ],
+        "moved_lines": [],
+        "depends_on": {
+          "work.md#^load-test": "  - ⛓️ **DEPENDS ON:** [[#^rest]] until Friday"
+        },
+        "blocks": {
+          "work.md#^rest": "  - 🧱 **BLOCKS:** [[#^load-test]]"
+        },
+        "warnings": [
+          {
+            "code": "relation_dependent_not_moved",
+            "reason": "malformed_line"
+          }
+        ]
+      }
+    },
+    {
+      "id": "MD-R10",
+      "name": "previous-daily dependent untouched",
+      "notes": {
+        "2026/20261129.md": "- [?] #task Yesterday leftover [id:: leftover] ^leftover\n  - ⛓️ **DEPENDS ON:** [[work#^rest]]\n",
+        "work.md": "- [ ] #task GraphQL API [id:: graphql] ^graphql\n- [?] #task Ship v1 via REST [id:: rest] ^rest\n  - 🧱 **BLOCKS:** [[2026/20261129#^leftover]]\n"
+      },
+      "gesture": {
+        "source": "work.md#^rest",
+        "target": "work.md#^graphql",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [],
+        "stayed": [
+          {
+            "path": "2026/20261129.md",
+            "block_id": "leftover",
+            "text": "Yesterday leftover",
+            "reason": "read_only"
+          }
+        ],
+        "moved_lines": [],
+        "depends_on": {
+          "2026/20261129.md#^leftover": "  - ⛓️ **DEPENDS ON:** [[work#^rest]]"
+        },
+        "blocks": {
+          "work.md#^rest": "  - 🧱 **BLOCKS:** [[2026/20261129#^leftover]]"
+        },
+        "warnings": [
+          {
+            "code": "relation_dependent_not_moved",
+            "reason": "read_only"
+          }
+        ]
+      },
+      "note": "The previous daily note is the vault's previous-daily predicate, not merely a path named yesterday. The planner phase should run this fixture with today = 2026-11-30 so 2026/20261129.md is the previous daily note."
+    },
+    {
+      "id": "MD-R11",
+      "name": "id-less D minted and moves",
+      "notes": {
+        "work.md": "- [ ] #task GraphQL API [id:: graphql] ^graphql\n- [?] #task Ship v1 via REST [id:: rest] ^rest\n  - 🧱 **BLOCKS:**\n- [?] #task Load test REST [id:: load-test]\n  - ⛓️ **DEPENDS ON:** [[#^rest]]\n"
+      },
+      "gesture": {
+        "source": "work.md#^rest",
+        "target": "work.md#^graphql",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [
+          {
+            "path": "work.md",
+            "text": "Load test REST",
+            "minted_block_id": true,
+            "target": {
+              "path": "work.md",
+              "block_id": "graphql",
+              "text": "GraphQL API"
+            }
+          }
+        ],
+        "stayed": []
+      },
+      "blocker": "Exact minted ^id is mint_block_id(description, used) from task-dependencies.md §11.7. The planner phase pins the minted id, the Depends-On / BLOCKS / MOVED bytes, and the empty-BLOCKS preimage on S (this fixture's BLOCKS line is a label-only stub)."
+    },
+    {
+      "id": "MD-R12",
+      "name": "closed D never listed",
+      "notes": {
+        "work.md": "- [ ] #task GraphQL API [id:: graphql] ^graphql\n- [?] #task Ship v1 via REST [id:: rest] ^rest\n  - 🧱 **BLOCKS:** [[#^load-test]]\n- [x] #task Old load test [id:: old-load]  [completion:: 2026-11-01] ^old-load\n  - ⛓️ **DEPENDS ON:** [[#^rest]]\n- [?] #task Load test REST [id:: load-test] ^load-test\n  - ⛓️ **DEPENDS ON:** [[#^rest]]\n"
+      },
+      "gesture": {
+        "source": "work.md#^rest",
+        "target": "work.md#^graphql",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [
+          {
+            "path": "work.md",
+            "block_id": "load-test",
+            "text": "Load test REST",
+            "target": {
+              "path": "work.md",
+              "block_id": "graphql",
+              "text": "GraphQL API"
+            }
+          }
+        ],
+        "stayed": [],
+        "moved_lines": [
+          "  - 🧱 **MOVED:** [[#^load-test]] → [[#^graphql]]"
+        ],
+        "depends_on": {
+          "work.md#^load-test": "  - ⛓️ **DEPENDS ON:** [[#^graphql]]",
+          "work.md#^old-load": "  - ⛓️ **DEPENDS ON:** [[#^rest]]"
+        },
+        "blocks": {
+          "work.md#^graphql": "  - 🧱 **BLOCKS:** [[#^load-test]]",
+          "work.md#^rest": null
+        }
+      }
+    },
+    {
+      "id": "MD-R13",
+      "name": "fan-out one S two targets",
+      "notes": {
+        "work.md": "- [ ] #task GraphQL API [id:: graphql] ^graphql\n- [ ] #task gRPC API [id:: grpc] ^grpc\n- [?] #task Ship v1 via REST [id:: rest] ^rest\n  - 🧱 **BLOCKS:** [[#^load-test]]\n- [?] #task Load test REST [id:: load-test] ^load-test\n  - ⛓️ **DEPENDS ON:** [[#^rest]]\n"
+      },
+      "gesture": {
+        "source": "work.md#^rest",
+        "targets": [
+          "work.md#^graphql",
+          "work.md#^grpc"
+        ],
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [
+          {
+            "path": "work.md",
+            "block_id": "load-test",
+            "text": "Load test REST",
+            "target": {
+              "path": "work.md",
+              "block_id": "graphql",
+              "text": "GraphQL API"
+            }
+          },
+          {
+            "path": "work.md",
+            "block_id": "load-test",
+            "text": "Load test REST",
+            "target": {
+              "path": "work.md",
+              "block_id": "grpc",
+              "text": "gRPC API"
+            }
+          }
+        ],
+        "stayed": [],
+        "moved_lines": [
+          "  - 🧱 **MOVED:** [[#^load-test]] → [[#^graphql]]",
+          "  - 🧱 **MOVED:** [[#^load-test]] → [[#^grpc]]"
+        ],
+        "depends_on": {
+          "work.md#^load-test": "  - ⛓️ **DEPENDS ON:** [[#^graphql]] • [[#^grpc]]"
+        },
+        "blocks": {
+          "work.md#^graphql": "  - 🧱 **BLOCKS:** [[#^load-test]]",
+          "work.md#^grpc": "  - 🧱 **BLOCKS:** [[#^load-test]]",
+          "work.md#^rest": null
+        }
+      }
+    },
+    {
+      "id": "MD-R14",
+      "name": "several sources to one T deduplicate D",
+      "notes": {
+        "work.md": "- [ ] #task GraphQL API [id:: graphql] ^graphql\n- [?] #task Ship v1 via REST [id:: rest] ^rest\n  - 🧱 **BLOCKS:** [[#^load-test]]\n- [?] #task Ship v1 via SOAP [id:: soap] ^soap\n  - 🧱 **BLOCKS:** [[#^load-test]]\n- [?] #task Load test APIs [id:: load-test] ^load-test\n  - ⛓️ **DEPENDS ON:** [[#^rest]] • [[#^soap]]\n"
+      },
+      "gesture": {
+        "sources": [
+          "work.md#^rest",
+          "work.md#^soap"
+        ],
+        "target": "work.md#^graphql",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [
+          {
+            "path": "work.md",
+            "block_id": "load-test",
+            "text": "Load test APIs",
+            "target": {
+              "path": "work.md",
+              "block_id": "graphql",
+              "text": "GraphQL API"
+            }
+          }
+        ],
+        "stayed": [],
+        "depends_on": {
+          "work.md#^load-test": "  - ⛓️ **DEPENDS ON:** [[#^graphql]]"
+        },
+        "blocks": {
+          "work.md#^graphql": "  - 🧱 **BLOCKS:** [[#^load-test]]",
+          "work.md#^rest": null,
+          "work.md#^soap": null
+        }
+      },
+      "note": "D is listed as moved once. Each source that actually handed D on still writes its own MOVED line; the planner phase pins those two lines if both sources had an accepted edge."
+    },
+    {
+      "id": "MD-R15",
+      "name": "^prj dependent moves once residents untouched",
+      "notes": {
+        "roost.md": "- [?] #task Roost skill [id:: roost-skill] ^prj\n  - ⛓️ **DEPENDS ON:** [[#^old-impl]]\n- [ ] #task Roost resident [id:: resident] ^resident\n- [?] #task Old impl [id:: old-impl] ^old-impl\n  - 🧱 **BLOCKS:** [[#^prj]]\n- [ ] #task New impl [id:: new-impl] ^new-impl\n"
+      },
+      "gesture": {
+        "source": "roost.md#^old-impl",
+        "target": "roost.md#^new-impl",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [
+          {
+            "path": "roost.md",
+            "block_id": "prj",
+            "text": "Roost skill",
+            "target": {
+              "path": "roost.md",
+              "block_id": "new-impl",
+              "text": "New impl"
+            }
+          }
+        ],
+        "stayed": [],
+        "moved_lines": [
+          "  - 🧱 **MOVED:** [[#^prj]] → [[#^new-impl]]"
+        ],
+        "depends_on": {
+          "roost.md#^prj": "  - ⛓️ **DEPENDS ON:** [[#^new-impl]]"
+        },
+        "blocks": {
+          "roost.md#^new-impl": "  - 🧱 **BLOCKS:** [[#^prj]]",
+          "roost.md#^old-impl": null
+        }
+      }
+    },
+    {
+      "id": "MD-R16",
+      "name": "S is ^prj only authored incoming edges move",
+      "notes": {
+        "roost.md": "- [?] #task Roost skill [id:: roost-skill] ^prj\n  - 🧱 **BLOCKS:** [[#^authored]]\n- [?] #task Authored waiter [id:: authored] ^authored\n  - ⛓️ **DEPENDS ON:** [[#^prj]]\n- [?] #task Resident waiter [id:: resident] ^resident\n- [ ] #task Replacement project [id:: replacement] ^replacement\n"
+      },
+      "gesture": {
+        "source": "roost.md#^prj",
+        "target": "roost.md#^replacement",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [
+          {
+            "path": "roost.md",
+            "block_id": "authored",
+            "text": "Authored waiter",
+            "target": {
+              "path": "roost.md",
+              "block_id": "replacement",
+              "text": "Replacement project"
+            }
+          }
+        ],
+        "stayed": [],
+        "moved_lines": [
+          "  - 🧱 **MOVED:** [[#^authored]] → [[#^replacement]]"
+        ],
+        "depends_on": {
+          "roost.md#^authored": "  - ⛓️ **DEPENDS ON:** [[#^replacement]]"
+        },
+        "blocks": {
+          "roost.md#^replacement": "  - 🧱 **BLOCKS:** [[#^authored]]",
+          "roost.md#^prj": null
+        }
+      },
+      "note": "Resident waiter has no authored Depends-On edge, so it is never listed."
+    },
+    {
+      "id": "MD-R17",
+      "name": "already-closed S moves nothing",
+      "notes": {
+        "work.md": "- [ ] #task GraphQL API [id:: graphql] ^graphql\n- [-] #task Ship v1 via REST [id:: rest] [cancelled:: 2026-11-25] ^rest\n  - 🧱 **BLOCKS:** [[#^load-test]]\n  - 🪢 **LINKS:** superseded by [[#^graphql]]\n- [?] #task Load test REST [id:: load-test] ^load-test\n  - ⛓️ **DEPENDS ON:** [[#^rest]]\n"
+      },
+      "gesture": {
+        "source": "work.md#^rest",
+        "target": "work.md#^graphql",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [],
+        "stayed": [],
+        "moved_lines": [],
+        "depends_on": {
+          "work.md#^load-test": "  - ⛓️ **DEPENDS ON:** [[#^rest]]"
+        },
+        "blocks": {
+          "work.md#^rest": "  - 🧱 **BLOCKS:** [[#^load-test]]"
+        }
+      }
+    },
+    {
+      "id": "MD-R18",
+      "name": "Unchanged re-add moves nothing",
+      "notes": {
+        "work.md": "- [ ] #task GraphQL API [id:: graphql] ^graphql\n- [-] #task Ship v1 via REST [id:: rest] [cancelled:: 2026-11-25] ^rest\n  - 🧱 **BLOCKS:** [[#^load-test]]\n  - 🪢 **LINKS:** superseded by [[#^graphql]]\n- [?] #task Load test REST [id:: load-test] ^load-test\n  - ⛓️ **DEPENDS ON:** [[#^rest]]\n"
+      },
+      "gesture": {
+        "source": "work.md#^rest",
+        "target": "work.md#^graphql",
+        "label": "superseded by",
+        "effect": "cancel",
+        "action": "unchanged"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [],
+        "stayed": [],
+        "moved_lines": [],
+        "depends_on": {
+          "work.md#^load-test": "  - ⛓️ **DEPENDS ON:** [[#^rest]]"
+        },
+        "blocks": {
+          "work.md#^rest": "  - 🧱 **BLOCKS:** [[#^load-test]]"
+        }
+      }
+    },
+    {
+      "id": "MD-R-A",
+      "name": "vault case A Roost verified by",
+      "notes": {
+        "bob.md": "- [?] #task Land Roost in bob-cli [id:: roost-land] ^roost-land\n  - 🧱 **BLOCKS:** [[sase#^roost-skill]]\n- [ ] #task Verify Roost end to end [id:: roost-verify] ^roost-verify\n",
+        "sase.md": "- [?] #task Roost skill [id:: roost-skill] ^roost-skill\n  - ⛓️ **DEPENDS ON:** [[bob#^roost-land]]\n"
+      },
+      "gesture": {
+        "source": "bob.md#^roost-land",
+        "target": "bob.md#^roost-verify",
+        "label": "verified by",
+        "effect": "complete"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [
+          {
+            "path": "sase.md",
+            "block_id": "roost-skill",
+            "text": "Roost skill",
+            "target": {
+              "path": "bob.md",
+              "block_id": "roost-verify",
+              "text": "Verify Roost end to end"
+            }
+          }
+        ],
+        "stayed": [],
+        "moved_lines": [
+          "  - 🧱 **MOVED:** [[sase#^roost-skill]] → [[#^roost-verify]]"
+        ],
+        "depends_on": {
+          "sase.md#^roost-skill": "  - ⛓️ **DEPENDS ON:** [[bob#^roost-verify]]"
+        },
+        "blocks": {
+          "bob.md#^roost-verify": "  - 🧱 **BLOCKS:** [[sase#^roost-skill]]",
+          "bob.md#^roost-land": null
+        }
+      }
+    },
+    {
+      "id": "MD-R-B",
+      "name": "vault case B WhisperFlow superseded by",
+      "notes": {
+        "job.md": "- [?] #task WhisperFlow dictation [id:: whisper] ^whisper\n  - 🧱 **BLOCKS:** [[#^follow]]\n- [ ] #task Wispr Flow dictation [id:: wispr] ^wispr\n- [?] #task Follow the dictation path [id:: follow] ^follow\n  - ⛓️ **DEPENDS ON:** [[#^whisper]]\n"
+      },
+      "gesture": {
+        "source": "job.md#^whisper",
+        "target": "job.md#^wispr",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [
+          {
+            "path": "job.md",
+            "block_id": "follow",
+            "text": "Follow the dictation path",
+            "target": {
+              "path": "job.md",
+              "block_id": "wispr",
+              "text": "Wispr Flow dictation"
+            }
+          }
+        ],
+        "stayed": [],
+        "moved_lines": [
+          "  - 🧱 **MOVED:** [[#^follow]] → [[#^wispr]]"
+        ],
+        "depends_on": {
+          "job.md#^follow": "  - ⛓️ **DEPENDS ON:** [[#^wispr]]"
+        },
+        "blocks": {
+          "job.md#^wispr": "  - 🧱 **BLOCKS:** [[#^follow]]",
+          "job.md#^whisper": null
+        }
+      }
+    },
+    {
+      "id": "MD-R-C",
+      "name": "vault case C write introduction D is T",
+      "notes": {
+        "sase_blog.md": "- [?] #task Write introduction [id:: intro-draft] ^intro-draft\n  - 🧱 **BLOCKS:** [[#^intro-v1]]\n- [ ] #task Write introduction v1 [id:: intro-v1] ^intro-v1\n  - ⛓️ **DEPENDS ON:** [[#^intro-draft]]\n"
+      },
+      "gesture": {
+        "source": "sase_blog.md#^intro-draft",
+        "target": "sase_blog.md#^intro-v1",
+        "label": "superseded by",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [],
+        "stayed": [
+          {
+            "path": "sase_blog.md",
+            "block_id": "intro-v1",
+            "text": "Write introduction v1",
+            "reason": "is_target"
+          }
+        ],
+        "moved_lines": [],
+        "depends_on": {
+          "sase_blog.md#^intro-v1": "  - ⛓️ **DEPENDS ON:** [[#^intro-draft]]"
+        },
+        "blocks": {
+          "sase_blog.md#^intro-draft": "  - 🧱 **BLOCKS:** [[#^intro-v1]]"
+        }
+      },
+      "note": "Research named this a cycle because T already waits on S. MD3 classifies it as is_target: the only dependent of S is T itself. The true T-waits-on-D cycle is MD-R4."
+    },
+    {
+      "id": "MD-R-D",
+      "name": "vault case D Real ID duplicate of",
+      "notes": {
+        "cash.md": "- [?] #task Real ID appointment [id:: real-id-dup] ^real-id-dup\n  - 🧱 **BLOCKS:** [[#^bring-docs]]\n- [ ] #task Real ID appointment [id:: real-id] ^real-id\n- [?] #task Bring documents [id:: bring-docs] ^bring-docs\n  - ⛓️ **DEPENDS ON:** [[#^real-id-dup]]\n"
+      },
+      "gesture": {
+        "source": "cash.md#^real-id-dup",
+        "target": "cash.md#^real-id",
+        "label": "duplicate of",
+        "effect": "cancel"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [
+          {
+            "path": "cash.md",
+            "block_id": "bring-docs",
+            "text": "Bring documents",
+            "target": {
+              "path": "cash.md",
+              "block_id": "real-id",
+              "text": "Real ID appointment"
+            }
+          }
+        ],
+        "stayed": [],
+        "moved_lines": [
+          "  - 🧱 **MOVED:** [[#^bring-docs]] → [[#^real-id]]"
+        ],
+        "depends_on": {
+          "cash.md#^bring-docs": "  - ⛓️ **DEPENDS ON:** [[#^real-id]]"
+        },
+        "blocks": {
+          "cash.md#^real-id": "  - 🧱 **BLOCKS:** [[#^bring-docs]]",
+          "cash.md#^real-id-dup": null
+        }
+      }
+    },
+    {
+      "id": "MD-R-E",
+      "name": "vault case E video verified by two dependents",
+      "notes": {
+        "sase.md": "- [?] #task Record the demo video [id:: video] ^video\n  - 🧱 **BLOCKS:** [[#^cut]] • [[#^publish]]\n- [ ] #task Verify the demo video [id:: verify] ^verify\n- [?] #task Cut the demo [id:: cut] ^cut\n  - ⛓️ **DEPENDS ON:** [[#^video]]\n- [?] #task Publish the demo [id:: publish] ^publish\n  - ⛓️ **DEPENDS ON:** [[#^video]]\n"
+      },
+      "gesture": {
+        "source": "sase.md#^video",
+        "target": "sase.md#^verify",
+        "label": "verified by",
+        "effect": "complete"
+      },
+      "expected": {
+        "target_verdict": "accepts",
+        "moved": [
+          {
+            "path": "sase.md",
+            "block_id": "cut",
+            "text": "Cut the demo",
+            "target": {
+              "path": "sase.md",
+              "block_id": "verify",
+              "text": "Verify the demo video"
+            }
+          },
+          {
+            "path": "sase.md",
+            "block_id": "publish",
+            "text": "Publish the demo",
+            "target": {
+              "path": "sase.md",
+              "block_id": "verify",
+              "text": "Verify the demo video"
+            }
+          }
+        ],
+        "stayed": [],
+        "moved_lines": [
+          "  - 🧱 **MOVED:** [[#^cut]] • [[#^publish]] → [[#^verify]]"
+        ],
+        "depends_on": {
+          "sase.md#^cut": "  - ⛓️ **DEPENDS ON:** [[#^verify]]",
+          "sase.md#^publish": "  - ⛓️ **DEPENDS ON:** [[#^verify]]"
+        },
+        "blocks": {
+          "sase.md#^verify": "  - 🧱 **BLOCKS:** [[#^cut]] • [[#^publish]]",
+          "sase.md#^video": null
+        }
+      },
+      "note": "BK21 order on the MOVED line is cut then publish (same-note, authored ids)."
+    }
+  ],
+  "moved_line": [
+    {
+      "id": "MD-L1",
+      "name": "writer form accepted",
+      "kind": "parse",
+      "line": "- 🧱 **MOVED:** [[#^d]] → [[#^t]]",
+      "context": "direct child of a #task",
+      "verdict": "accepted",
+      "canonical": "- 🧱 **MOVED:** [[#^d]] → [[#^t]]"
+    },
+    {
+      "id": "MD-L2",
+      "name": "two dependents BK21 order",
+      "kind": "parse",
+      "line": "- 🧱 **MOVED:** [[#^mobile-app]] • [[docs#^api-guide]] → [[#^graphql]]",
+      "context": "direct child of a #task",
+      "verdict": "accepted",
+      "canonical": "- 🧱 **MOVED:** [[#^mobile-app]] • [[docs#^api-guide]] → [[#^graphql]]"
+    },
+    {
+      "id": "MD-L3",
+      "name": "middle-dot separator canonicalises",
+      "kind": "parse",
+      "line": "- 🧱 **MOVED:** [[#^a]] · [[#^b]] → [[#^t]]",
+      "context": "direct child of a #task",
+      "verdict": "accepted",
+      "canonical": "- 🧱 **MOVED:** [[#^a]] • [[#^b]] → [[#^t]]"
+    },
+    {
+      "id": "MD-L4",
+      "name": "comma separator canonicalises",
+      "kind": "parse",
+      "line": "- 🧱 **MOVED:** [[#^a]], [[#^b]] → [[#^t]]",
+      "context": "direct child of a #task",
+      "verdict": "accepted",
+      "canonical": "- 🧱 **MOVED:** [[#^a]] • [[#^b]] → [[#^t]]"
+    },
+    {
+      "id": "MD-L5",
+      "name": "ascii arrow canonicalises",
+      "kind": "parse",
+      "line": "- 🧱 **MOVED:** [[#^d]] -> [[#^t]]",
+      "context": "direct child of a #task",
+      "verdict": "accepted",
+      "canonical": "- 🧱 **MOVED:** [[#^d]] → [[#^t]]"
+    },
+    {
+      "id": "MD-L6",
+      "name": "aliased struck embedded links accepted",
+      "kind": "parse",
+      "line": "- 🧱 **MOVED:** [[#^d|Load]] • ~~[[#^e]]~~ • ![[#^f]] → [[#^t]]",
+      "context": "direct child of a #task",
+      "verdict": "accepted",
+      "canonical": "- 🧱 **MOVED:** [[#^d]] • [[#^e]] • [[#^f]] → [[#^t]]"
+    },
+    {
+      "id": "MD-L7",
+      "name": "lowercase not-a-line",
+      "kind": "parse",
+      "line": "- 🧱 **moved:** [[#^d]] → [[#^t]]",
+      "context": "direct child of a #task",
+      "verdict": "not-a-line"
+    },
+    {
+      "id": "MD-L8",
+      "name": "fenced not-a-line",
+      "kind": "parse",
+      "line": "- 🧱 **MOVED:** [[#^d]] → [[#^t]]",
+      "context": "fenced code",
+      "verdict": "not-a-line"
+    },
+    {
+      "id": "MD-L9",
+      "name": "nested grandchild not-a-line",
+      "kind": "parse",
+      "line": "- 🧱 **MOVED:** [[#^d]] → [[#^t]]",
+      "context": "grandchild of a #task",
+      "verdict": "not-a-line"
+    },
+    {
+      "id": "MD-L10",
+      "name": "blockquote not-a-line",
+      "kind": "parse",
+      "line": "> - 🧱 **MOVED:** [[#^d]] → [[#^t]]",
+      "context": "blockquoted",
+      "verdict": "not-a-line"
+    },
+    {
+      "id": "MD-L11",
+      "name": "marker-less not-a-line",
+      "kind": "parse",
+      "line": "🧱 **MOVED:** [[#^d]] → [[#^t]]",
+      "context": "direct child of a #task",
+      "verdict": "not-a-line"
+    },
+    {
+      "id": "MD-L12",
+      "name": "missing arrow malformed",
+      "kind": "parse",
+      "line": "- 🧱 **MOVED:** [[#^d]] [[#^t]]",
+      "context": "direct child of a #task",
+      "verdict": "malformed"
+    },
+    {
+      "id": "MD-L13",
+      "name": "empty left malformed",
+      "kind": "parse",
+      "line": "- 🧱 **MOVED:** → [[#^t]]",
+      "context": "direct child of a #task",
+      "verdict": "malformed"
+    },
+    {
+      "id": "MD-L14",
+      "name": "empty right malformed",
+      "kind": "parse",
+      "line": "- 🧱 **MOVED:** [[#^d]] →",
+      "context": "direct child of a #task",
+      "verdict": "malformed"
+    },
+    {
+      "id": "MD-L15",
+      "name": "trailing prose malformed",
+      "kind": "parse",
+      "line": "- 🧱 **MOVED:** [[#^d]] → [[#^t]] until Friday",
+      "context": "direct child of a #task",
+      "verdict": "malformed"
+    },
+    {
+      "id": "MD-L16",
+      "name": "formatter two-space indent",
+      "kind": "format",
+      "indent": "  ",
+      "deps": [
+        "[[#^d]]"
+      ],
+      "target": "[[#^t]]",
+      "expected": "  - 🧱 **MOVED:** [[#^d]] → [[#^t]]"
+    },
+    {
+      "id": "MD-L17",
+      "name": "formatter tab indent",
+      "kind": "format",
+      "indent": "\t",
+      "deps": [
+        "[[#^d]]",
+        "[[docs#^e]]"
+      ],
+      "target": "[[#^t]]",
+      "expected": "\t- 🧱 **MOVED:** [[#^d]] • [[docs#^e]] → [[#^t]]"
+    },
+    {
+      "id": "MD-L18",
+      "name": "formatter CRLF terminator",
+      "kind": "format",
+      "indent": "  ",
+      "eol": "crlf",
+      "deps": [
+        "[[#^d]]"
+      ],
+      "target": "[[#^t]]",
+      "expected": "  - 🧱 **MOVED:** [[#^d]] → [[#^t]]\r\n"
+    },
+    {
+      "id": "MD-L19",
+      "name": "slot after BLOCKS",
+      "kind": "slot",
+      "task": "- [x] #task S ^s\n  - ⛓️ **DEPENDS ON:** [[#^a]]\n  - 🧱 **BLOCKS:** [[#^stay]]\n  - 🪢 **LINKS:** superseded by [[#^t]]\n",
+      "insert": {
+        "deps": [
+          "[[#^d]]"
+        ],
+        "target": "[[#^t]]"
+      },
+      "expected_after": "BLOCKS",
+      "expected_line": "  - 🧱 **MOVED:** [[#^d]] → [[#^t]]"
+    },
+    {
+      "id": "MD-L20",
+      "name": "slot after Depends-On when no BLOCKS",
+      "kind": "slot",
+      "task": "- [x] #task S ^s\n  - ⛓️ **DEPENDS ON:** [[#^a]]\n  - 🪢 **LINKS:** superseded by [[#^t]]\n",
+      "insert": {
+        "deps": [
+          "[[#^d]]"
+        ],
+        "target": "[[#^t]]"
+      },
+      "expected_after": "DEPENDS ON",
+      "expected_line": "  - 🧱 **MOVED:** [[#^d]] → [[#^t]]"
+    },
+    {
+      "id": "MD-L21",
+      "name": "slot after Cancel Log when no Depends-On or BLOCKS",
+      "kind": "slot",
+      "task": "- [-] #task S [cancelled:: 2026-11-30] ^s\n  - ❌ **CANCEL LOG**\n    - *2026-11-30 09:00* — 🪢 superseded by [[#^t]]\n  - 🪢 **LINKS:** superseded by [[#^t]]\n",
+      "insert": {
+        "deps": [
+          "[[#^d]]"
+        ],
+        "target": "[[#^t]]"
+      },
+      "expected_after": "CANCEL LOG",
+      "expected_line": "  - 🧱 **MOVED:** [[#^d]] → [[#^t]]"
+    },
+    {
+      "id": "MD-L22",
+      "name": "slot first child when empty",
+      "kind": "slot",
+      "task": "- [-] #task S [cancelled:: 2026-11-30] ^s\n",
+      "insert": {
+        "deps": [
+          "[[#^d]]"
+        ],
+        "target": "[[#^t]]"
+      },
+      "expected_after": null,
+      "expected_line": "  - 🧱 **MOVED:** [[#^d]] → [[#^t]]",
+      "note": "Writer reuses existing child indent or parent indent plus one tab. Two-space expected here matches the contract examples; a tab-indent twin is MD-L17."
+    },
+    {
+      "id": "MD-L23",
+      "name": "later line after existing MOVED",
+      "kind": "slot",
+      "task": "- [-] #task S [cancelled:: 2026-11-30] ^s\n  - 🧱 **MOVED:** [[#^d1]] → [[#^t1]]\n  - 🪢 **LINKS:** superseded by [[#^t1]] • superseded by [[#^t2]]\n",
+      "insert": {
+        "deps": [
+          "[[#^d2]]"
+        ],
+        "target": "[[#^t2]]"
+      },
+      "expected_after": "MOVED",
+      "expected_line": "  - 🧱 **MOVED:** [[#^d2]] → [[#^t2]]"
+    },
+    {
+      "id": "MD-L24",
+      "name": "existing MOVED never relocated when LINKS is later",
+      "kind": "slot",
+      "task": "- [-] #task S [cancelled:: 2026-11-30] ^s\n  - ⛓️ **DEPENDS ON:** [[#^a]]\n  - 🧱 **MOVED:** [[#^d]] → [[#^t]]\n  - 🪢 **LINKS:** superseded by [[#^t]]\n",
+      "insert": null,
+      "expected_unchanged": true
+    },
+    {
+      "id": "MD-L25",
+      "name": "cross-parse BLOCKS and Depends-On return not-a-line",
+      "kind": "parse",
+      "line": "- 🧱 **MOVED:** [[#^d]] → [[#^t]]",
+      "context": "direct child of a #task",
+      "verdict": "accepted",
+      "cross_parse": {
+        "depends_on": "not-a-line",
+        "blocks": "not-a-line",
+        "links": "not-a-line"
+      }
+    }
+  ],
+  "copy": [
+    {
+      "id": "MD-P1",
+      "situation": "row_meta_cancel",
+      "expected": {
+        "text": "⊘ cancels · ⛓ moves dependents"
+      }
+    },
+    {
+      "id": "MD-P2",
+      "situation": "row_meta_complete",
+      "expected": {
+        "text": "✓ completes · ⛓ moves dependents"
+      }
+    },
+    {
+      "id": "MD-P3",
+      "situation": "relations_list_row_cancel",
+      "expected": {
+        "text": "⊘ cancels source · ⛓ moves dependents"
+      }
+    },
+    {
+      "id": "MD-P4",
+      "situation": "relations_list_header",
+      "input": {
+        "moving_labels": 3
+      },
+      "expected": {
+        "suffix": "· 3 move"
+      }
+    },
+    {
+      "id": "MD-P5",
+      "situation": "zsh_completion_cancel",
+      "input": {
+        "count": 4
+      },
+      "expected": {
+        "text": "4 links · cancels source · moves dependents"
+      }
+    },
+    {
+      "id": "MD-P6",
+      "situation": "zsh_completion_complete",
+      "input": {
+        "count": 2
+      },
+      "expected": {
+        "text": "2 links · completes source · moves dependents"
+      }
+    },
+    {
+      "id": "MD-P7",
+      "situation": "mac_capsule",
+      "expected": {
+        "text": "moves dependents"
+      }
+    },
+    {
+      "id": "MD-P8",
+      "situation": "capture_complete_verdict_suffix",
+      "input": {
+        "k": 1,
+        "T": "GraphQL API"
+      },
+      "expected": {
+        "text": "· ⛓ moves 1 dependent to “GraphQL API”"
+      }
+    },
+    {
+      "id": "MD-P9",
+      "situation": "capture_complete_verdict_suffix",
+      "input": {
+        "k": 2,
+        "T": "GraphQL API"
+      },
+      "expected": {
+        "text": "· ⛓ moves 2 dependents to “GraphQL API”"
+      }
+    },
+    {
+      "id": "MD-P10",
+      "situation": "consequence_strip_cancel",
+      "input": {
+        "S": "Ship v1 via REST",
+        "k": 1,
+        "T": "GraphQL API"
+      },
+      "expected": {
+        "text": "⊘ Cancels “Ship v1 via REST” · ⛓ 1 dependent now waits on “GraphQL API” · removes its links from today's open Pomodoros"
+      },
+      "note": "MD6 writes '{k} dependent(s)' and 'Plurals follow the count.' Vectors expand 1 dependent / 2 dependents and wait/waits."
+    },
+    {
+      "id": "MD-P11",
+      "situation": "consequence_strip_cancel",
+      "input": {
+        "S": "Ship v1 via REST",
+        "k": 2,
+        "T": "GraphQL API"
+      },
+      "expected": {
+        "text": "⊘ Cancels “Ship v1 via REST” · ⛓ 2 dependents now wait on “GraphQL API” · removes its links from today's open Pomodoros"
+      }
+    },
+    {
+      "id": "MD-P12",
+      "situation": "consequence_strip_complete",
+      "input": {
+        "S": "Ship v1 via REST",
+        "k": 2,
+        "T": "Verify REST"
+      },
+      "expected": {
+        "text": "✓ Completes “Ship v1 via REST” · ⛓ 2 dependents now wait on “Verify REST” · offers successors"
+      }
+    },
+    {
+      "id": "MD-P13",
+      "situation": "stay_is_target",
+      "input": {
+        "T": "Verify REST"
+      },
+      "expected": {
+        "text": "· 1 freed (it is “Verify REST”)"
+      }
+    },
+    {
+      "id": "MD-P14",
+      "situation": "stay_cycle",
+      "input": {
+        "n": 1,
+        "T": "Write introduction v1"
+      },
+      "expected": {
+        "text": "· 1 freed (“Write introduction v1” waits on it)"
+      }
+    },
+    {
+      "id": "MD-P15",
+      "situation": "stay_project_internal",
+      "input": {
+        "n": 2,
+        "T": "Parent project"
+      },
+      "expected": {
+        "text": "· 2 freed (shares a project with “Parent project”)"
+      }
+    },
+    {
+      "id": "MD-P16",
+      "situation": "target_unavailable",
+      "input": {
+        "T": "GraphQL API",
+        "Status": "Done",
+        "n": 1
+      },
+      "expected": {
+        "text": "“GraphQL API” is Done · nothing to wait on · 1 dependent is freed"
+      },
+      "note": "MD6 writes '{n} dependent(s) are freed'. Pin 1 dependent is / N dependents are."
+    },
+    {
+      "id": "MD-P17",
+      "situation": "target_unavailable",
+      "input": {
+        "T": "GraphQL API",
+        "Status": "Done",
+        "n": 2
+      },
+      "expected": {
+        "text": "“GraphQL API” is Done · nothing to wait on · 2 dependents are freed"
+      }
+    },
+    {
+      "id": "MD-P18",
+      "situation": "target_unavailable_event",
+      "input": {
+        "T": "Standup",
+        "n": 1
+      },
+      "expected": {
+        "text": "“Standup” is a calendar event · nothing to wait on · 1 dependent is freed"
+      }
+    },
+    {
+      "id": "MD-P19",
+      "situation": "capture_row_moved",
+      "input": {
+        "D": "Load test REST",
+        "T": "GraphQL API"
+      },
+      "expected": {
+        "text": "⛓ “Load test REST” now waits on “GraphQL API”"
+      }
+    },
+    {
+      "id": "MD-P20",
+      "situation": "capture_row_moved_dry",
+      "input": {
+        "D": "Load test REST",
+        "T": "GraphQL API"
+      },
+      "expected": {
+        "text": "⛓ “Load test REST” would wait on “GraphQL API”"
+      }
+    },
+    {
+      "id": "MD-P21",
+      "situation": "capture_row_stayed_is_target",
+      "input": {
+        "D": "Verify REST",
+        "T": "Verify REST"
+      },
+      "expected": {
+        "text": "🔓 “Verify REST” freed · it is “Verify REST”"
+      }
+    },
+    {
+      "id": "MD-P22",
+      "situation": "capture_row_stayed_cycle",
+      "input": {
+        "D": "Write introduction v1",
+        "T": "Write introduction v1"
+      },
+      "expected": {
+        "text": "🔓 “Write introduction v1” freed · “Write introduction v1” waits on it"
+      }
+    },
+    {
+      "id": "MD-P23",
+      "situation": "capture_row_stayed_project_internal",
+      "input": {
+        "D": "Child feature",
+        "T": "Parent project"
+      },
+      "expected": {
+        "text": "🔓 “Child feature” freed · it shares a project with “Parent project”"
+      }
+    },
+    {
+      "id": "MD-P24",
+      "situation": "capture_row_untouched_malformed",
+      "input": {
+        "D": "Load test REST"
+      },
+      "expected": {
+        "text": "⚠ “Load test REST” not moved · its DEPENDS ON line is malformed"
+      }
+    },
+    {
+      "id": "MD-P25",
+      "situation": "capture_row_untouched_read_only",
+      "input": {
+        "D": "Yesterday leftover"
+      },
+      "expected": {
+        "text": "⚠ “Yesterday leftover” not moved · it is in the read-only previous daily note"
+      }
+    },
+    {
+      "id": "MD-P26",
+      "situation": "summary_clause",
+      "input": {
+        "k": 1,
+        "T": "GraphQL API"
+      },
+      "expected": {
+        "text": "· moved 1 dependent to “GraphQL API”"
+      }
+    },
+    {
+      "id": "MD-P27",
+      "situation": "summary_clause",
+      "input": {
+        "k": 2,
+        "T": "GraphQL API"
+      },
+      "expected": {
+        "text": "· moved 2 dependents to “GraphQL API”"
+      }
+    },
+    {
+      "id": "MD-P28",
+      "situation": "summary_clause_dry",
+      "input": {
+        "k": 1,
+        "T": "GraphQL API"
+      },
+      "expected": {
+        "text": "· would move 1 dependent to “GraphQL API”"
+      }
+    },
+    {
+      "id": "MD-P29",
+      "situation": "return_hint_cancel",
+      "expected": {
+        "text": "↵ link, move deps & cancel"
+      }
+    },
+    {
+      "id": "MD-P30",
+      "situation": "return_hint_complete",
+      "expected": {
+        "text": "↵ link, move deps & complete"
+      }
+    },
+    {
+      "id": "MD-P31",
+      "situation": "batch_banner_cancel",
+      "input": {
+        "N": 3,
+        "k": 4
+      },
+      "expected": {
+        "text": "⊘ Cancels 3 tasks · ⛓ moves 4 dependents — ↵ again to confirm"
+      }
+    },
+    {
+      "id": "MD-P32",
+      "situation": "notice_nav_cancel",
+      "input": {
+        "S": "Ship v1 via REST",
+        "label": "superseded by",
+        "T": "GraphQL API",
+        "k": 1
+      },
+      "expected": {
+        "text": "🪢 Ship v1 via REST — superseded by → GraphQL API · ⊘ cancelled · ⛓ moved 1 to “GraphQL API”"
+      }
+    },
+    {
+      "id": "MD-P33",
+      "situation": "reopen_notice",
+      "input": {
+        "n": 2,
+        "T": "GraphQL API"
+      },
+      "expected": {
+        "text": "· its 2 moved dependents keep waiting on “GraphQL API”"
+      }
+    },
+    {
+      "id": "MD-P34",
+      "situation": "mobile_refusal",
+      "expected": {
+        "text": "⛓ moving dependents needs the desktop app"
+      }
+    },
+    {
+      "id": "MD-P35",
+      "situation": "rename_warning_cancel",
+      "input": {
+        "label": "superseded by"
+      },
+      "expected": {
+        "text": "“superseded by” is a cancel label that moves dependents in config.yml — update relations.cancel_labels"
+      }
+    },
+    {
+      "id": "MD-P36",
+      "situation": "rename_warning_complete",
+      "input": {
+        "label": "verified by"
+      },
+      "expected": {
+        "text": "“verified by” is a complete label that moves dependents in config.yml — update relations.complete_labels"
+      }
+    },
+    {
+      "id": "MD-P37",
+      "situation": "mac_submit_hint",
+      "input": {
+        "k": 1
+      },
+      "expected": {
+        "text": "· move 1 dependent"
+      }
+    },
+    {
+      "id": "MD-P38",
+      "situation": "mac_submit_hint",
+      "input": {
+        "k": 2
+      },
+      "expected": {
+        "text": "· move 2 dependents"
+      }
+    },
+    {
+      "id": "MD-P39",
+      "situation": "moved_line_refused",
+      "expected": {
+        "text": "🧱 MOVED is a record of a closing label · it changes no dependencies"
+      }
+    },
+    {
+      "id": "MD-P40",
+      "situation": "links_to_multi_target_refusal",
+      "expected": {
+        "text": "⛓ moving dependents needs one target · relate them one at a time"
+      }
+    },
+    {
+      "id": "MD-P41",
+      "situation": "capability_missing_ledger",
+      "expected": {
+        "text": "Update Bob Ledger Tools to move dependents"
+      }
+    },
+    {
+      "id": "MD-P42",
+      "situation": "capability_missing_bob",
+      "expected": {
+        "text": "Update bob to move dependents"
+      }
+    }
+  ]
+}

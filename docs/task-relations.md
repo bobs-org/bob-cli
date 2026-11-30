@@ -13,9 +13,10 @@ lists inert text mentions ([§19](#19-text-mentions)). Live chips
 render both ends correctly. Relations never block or change schedule,
 priority, or freshness. The exceptions are the commit-time cancel of
 [§17](#17-cancel-labels), the commit-time complete of
-[§18](#18-complete-labels), and the successor offers from configured
-labels in [§20](#20-successor-labels); successor labels never act at
-commit time.
+[§18](#18-complete-labels), a moving closing label's dependent
+rewrites in [§23](#23-moving-dependents), and the successor offers
+from configured labels in [§20](#20-successor-labels); successor
+labels never act at commit time.
 
 This file is the contract every implementation cites. The Rust side is
 `src/native/task_relations/` (LINKS and LINKED FROM parsers, label
@@ -225,6 +226,7 @@ not-a-line for the others' lines (LK19, MC15).
   - ❌ **CANCEL LOG**        (first, if present)
   - ⛓️ **DEPENDS ON:** …     upstream
   - 🧱 **BLOCKS:** …         downstream
+  - 🧱 **MOVED:** …          closing-label hand-off record (§23)
   - 🧩 **Sub-projects:** …   legacy row; sync retires it into the host catalog
   - 🪢 **LINKS:** …          what T relates to (authored)
   - 🪢 **LINKED FROM:** …    what relates to T (generated)
@@ -232,14 +234,14 @@ not-a-line for the others' lines (LK19, MC15).
 ```
 
 - **Slots.** LINKS goes after the last direct-child subtree of Cancel
-  Log, Depends-On, BLOCKS, or a legacy Sub-projects row. Otherwise it is the first
+  Log, Depends-On, BLOCKS, MOVED, or a legacy Sub-projects row. Otherwise it is the first
   direct child (the second after a first-child Cancel Log). LINKED
   FROM goes after the LINKS subtree when one exists, otherwise in the
   LINKS slot.
   - Reuse the task's existing child indent, otherwise use the parent
     indent plus one tab.
   - Preserve CRLF and the final-newline state.
-- **Existing lines are never moved.** A Depends-On, BLOCKS, or
+- **Existing lines are never moved.** A Depends-On, BLOCKS, MOVED, or
   Legacy Sub-projects rows stay in place and can anchor LINKS. Sync
   retires them into the separate host catalog; it never writes a new row.
 - **LINKS order is authored.** New entries are appended. Re-linking an
@@ -626,8 +628,9 @@ subsumed `relation_updates[]` rows, and capture-complete `dependency_tie`
    `^id`. A tie change that adds or removes a dependency is carved out:
    it is a dependency write, so it follows dependency freshness and lane
    rules (see [§22](#22-plain-links-and-dependencies)). The other carve-outs are the commit-time cancel of
-   [§17](#17-cancel-labels) and the commit-time complete of
-   [§18](#18-complete-labels).
+   [§17](#17-cancel-labels), the commit-time complete of
+   [§18](#18-complete-labels), and a moving closing label's dependent
+   rewrites of [§23](#23-moving-dependents).
 3. **Engine agreement (LW14, LK\*, MN22, and PT).** Rust and JS agree on
    every LK, LW, LM, MN, and PT vector, malformed cases included. The PT
    vectors live in [§22](#22-plain-links-and-dependencies) and
@@ -1036,15 +1039,24 @@ Every `schema_version` stays 1; JSON grows additively.
   With `relations.complete_labels` configured the header gains
   `· N complete`, complete rows read `✓ completes source`, and `-a`
   lists zero-use configured labels with `configured: true`.
+  A cancel or complete label whose policy is `dependents: move` adds
+  `⛓ moves dependents` on the row (`⊘ cancels source · ⛓ moves dependents`
+  / `✓ completes source · ⛓ moves dependents`) and the header gains
+  `· N move` when at least one such label is configured.
 
 - **JSON list:**
   `{schema_version, ok, counts:{labels, links, hidden},
   labels:[{key, name, count, hidden, inverse, spellings,
-  replacement, hide_replacement, cancels_source?, completes_source?, configured?}],
-  renamed_reappeared, warnings, cancel_labels?, complete_labels?}`.
+  replacement, hide_replacement, cancels_source?, completes_source?,
+  moves_dependents?, configured?}],
+  renamed_reappeared, warnings, cancel_labels?, complete_labels?,
+  moving_labels?}`.
   `cancels_source` / `completes_source` are true on configured effect
-  rows; `configured` marks zero-use overlay rows; false fields are omitted.
-  The configured counts are omitted when zero.
+  rows; `moves_dependents` is true only on a cancel or complete label
+  with `dependents: move`; `configured` marks zero-use overlay rows;
+  false fields are omitted.
+  The configured counts are omitted when zero. `moving_labels` counts
+  those moving cancel and complete labels.
   `renamed_reappeared` reports an OLD label used again after its rename;
   it reports the row and never rewrites the new use.
 - **Writers** emit `{schema_version, ok, …}`. Human hide output reads:
@@ -1064,7 +1076,9 @@ Every `schema_version` stays 1; JSON grows additively.
   in this context. A row whose key is a configured cancel label carries
   `cancels_source: true`; zero-use configured labels appear as a trailing
   `configured: true` overlay that respects hiding. zsh describes a cancel
-  row as `N links · cancels source`. The response gains `relation_cancel`
+  row as `N links · cancels source`, and a moving cancel or complete row
+  as `N links · cancels source · moves dependents` /
+  `N links · completes source · moves dependents`. The response gains `relation_cancel`
   (`source`, `verdict`, `message`, `hint?`) when a cancel label is
   configured. A cancel-label row for a recurring or new-task source is
   disabled with the CL6 reason.
@@ -1088,6 +1102,12 @@ Every `schema_version` stays 1; JSON grows additively.
   `relation_completes[]`, `complete_effect`, and the
   `relation_completed_source` warning. Fields are omitted when they
   do not apply. See CP7.
+- **Moving dependents** ([§23](#23-moving-dependents)): additive
+  `moves_dependents` on relation-label rows and spans, top-level
+  `moving_labels`, `dependents_estimate` on `relation_cancel` /
+  `relation_complete`, and `dependents` on `relation_cancels[]` /
+  `relation_completes[]`. See MD7. Fields are omitted when they do
+  not apply.
 
 ### RV8 The rename transaction
 
@@ -1250,8 +1270,8 @@ Task Card Cancel would. Nothing else cancels because of a label, and
 nothing ever reopens because of one.
 
 **Explicit gestures** are capture `~` / `~~` (CLI and Mac), the nav
-Links-to and Linked-from stages (`l` / `⇧L` → `⌃↵`), and counted or
-marked batches in those stages.
+Links-to and Linked-from stages (`l` / `⇧L` → `⌃↵`), counted or
+marked batches in those stages, and `bob task relate` ([§23 MD9](#md9-bob-task-relate)).
 
 It **never** fires on: reconcile, `bob relations rename`, hand edits
 of LINKS, agent edits, unlink, relabel *away* from a cancel label,
@@ -1289,17 +1309,40 @@ relations:
 - **Matching** uses `relation_label_key`. `Duplicate  Of:` matches;
   `duplicated by`, `supersedes`, and `dup of` do not. There is no
   substring or fuzzy matching.
-- **Parsing fails toward fewer cancels.**
+- **Entries.** Each item is a label string or a mapping with a
+  required `label`. A bare string means `dependents: free`. The flow
+  style `- {label: superseded by, dependents: move}` is the same YAML.
+  In `cancel_labels` and `complete_labels` only, the mapping may also
+  have optional `dependents: free | move` (exact, lowercase). Long-form
+  mapping entries are contract-only until the `config` phase lands
+  them; today's parser skips any mapping with `expected a string`, so
+  an outdated bob makes a long-form label link-only.
+- **Parsing fails toward fewer effects, never toward a silent
+  close-and-free.**
   - A missing key, `null`, or `[]` is a valid empty policy.
   - A non-sequence value warns
     `invalid relations.cancel_labels in <path>: expected a list of relation labels; cancelling nothing`
     and yields an empty set.
-  - An entry that is not a string, or not a legal relation label
-    (the writer's length and character rules in §3.2), warns and is
-    skipped.
-  - Entries that share a key collapse.
+  - A bad mapping is skipped whole, with one warning that names the
+    list, the 1-based index, and the reason:
+    `invalid relations.{list}[{i}] in <path>: {reason}; skipping (link only)`.
+    Bad means a missing or illegal `label` (`missing label`,
+    `illegal label`); an unknown key (`unknown key "{key}"`); a
+    `dependents` value other than exact `free` or `move`
+    (`dependents must be free or move`); `dependents` on
+    `merge_labels` or `successor_labels`
+    (`dependents is not accepted on {list}`); or an entry that is
+    neither a string nor a mapping (`expected a label string or mapping`).
+    A skipped label only links: it must never close and free.
+  - A string that is not a legal relation label (the writer's length
+    and character rules in §3.2) warns and is skipped.
+  - Duplicate keys in one list collapse and the first entry wins.
+    Conflicting `dependents` values warn once:
+    `relations.{list}: “{label}” lists dependents more than once in <path>; using the first ({policy})`.
   - A `cancel_labels` problem never becomes a `ConfigError`, and
     never changes `linked_from_lines`.
+  See [§23 MD2](#md2-config) for the moving-label sample and the
+  shared vectors.
 - **Hide is not disable.** A hidden or `||` one-off cancel label
   still cancels when typed
   (`relation-label-hide-is-suggestions-only`). To turn the effect
@@ -1370,7 +1413,9 @@ composing them.
    engines, stamping `[unblocked:: today]`
    (`unblocked-tasks-resurface-as-ticklers`). For a `^prj`, this
    includes residents blocked only by the project. There are **no
-   successor offers** and no dependency transfer.
+   successor offers** and no dependency transfer, unless the label
+   moves dependents ([§23](#23-moving-dependents)). Moved dependents
+   never see this recovery: they wait on T before S closes.
 5. **Feedback.** One composed result names the cancel, the prune
    count, and how many tasks were unblocked.
 
@@ -1483,7 +1528,8 @@ byte-identical. Names below are final.
     `relation_cancels_recurring_task`,
     `relation_cancel_conflicts_with_item_action`.
 - **`bob relations list`:** JSON rows gain `cancels_source` and
-  `configured`. The human header gains `· N cancel`.
+  `configured`. The human header gains `· N cancel`. Moving-label
+  fields (`moves_dependents`, `moving_labels`) are [MD7](#md7-contracts).
 
 ### CL8 Architecture
 
@@ -1554,8 +1600,8 @@ as that surface's managed Done gesture would. Nothing else completes
 because of a label, and nothing ever reopens because of one.
 
 **Explicit gestures** are capture `~` / `~~` (CLI and Mac), the nav
-Links-to and Linked-from stages (`l` / `⇧L` → `⌃↵`), and counted or
-marked batches in those stages.
+Links-to and Linked-from stages (`l` / `⇧L` → `⌃↵`), counted or
+marked batches in those stages, and `bob task relate` ([§23 MD9](#md9-bob-task-relate)).
 
 It **never** fires on: reconcile, `bob relations rename` (including
 `--reverse`), hand edits of LINKS, agent edits, unlink, relabel *away*
@@ -1597,6 +1643,9 @@ relations:
 - **Matching** uses `relation_label_key`. `Implemented  By:` matches;
   `implements`, `verifies`, and `implement` do not. There is no
   substring or fuzzy matching.
+- **Entries.** The same string-or-mapping grammar as [CL2](#cl2-config),
+  including optional `dependents: free | move` on complete-label
+  mappings. See [§23 MD2](#md2-config).
 - **Parsing fails toward fewer completes**, and is CL2's verbatim:
   - A missing key, `null`, or `[]` is a valid empty policy.
   - A non-sequence value warns
@@ -1654,10 +1703,12 @@ the same staged batch as the LINKS edit:
 1. tree close: `[x]` plus `  [completion:: today]` on S, and embedded
    `![[…]]` subtasks per `!`'s rules;
 2. scoped Task Link retirement in today's daily note;
-3. dependent recovery with `[unblocked::]`;
+3. dependent recovery with `[unblocked::]`, unless the label moves
+   dependents ([§23](#23-moving-dependents)): moved dependents wait
+   on T before this recovery runs, so they never get `[unblocked::]`;
 4. successor offers. They join the batch's single offer set: numbered,
    picked with `-p/--pull-in`, and gated by
-   `--require-pull-in-choice`.
+   `--require-pull-in-choice`. Moved dependents are never offered.
 
 The LINKS edit, T's mirror, and all of the above are one
 all-or-nothing batch. `!`'s other rules hold verbatim: Blocked roots
@@ -1676,6 +1727,12 @@ with reconcile.
 Ctrl+Enter on a task line strikes no plain Pomodoro Task Link
 immediately, so this path strikes none either; reconcile retires it as
 it does after Ctrl+Enter today.
+
+When the complete label would move at least one dependent other than
+T, nav delegates the whole gesture to `bob task relate`
+([§23 MD8](#md8-architecture-and-atomicity)). Delegated completes use
+`!` semantics: they strike scoped Task Links at once. Zero-move
+completes keep this Ctrl+Enter path.
 
 **No Work Log, no Cancel Log, no freshness stamp.** Done never writes
 them, so neither does this.
@@ -1800,6 +1857,8 @@ new field is omitted when it does not apply, so output with no
     `complete_labels?` (a count);
   - the human header gains `· N complete`;
   - rows read `✓ completes source`.
+  Moving-label fields (`moves_dependents`, `moving_labels`,
+  `dependents_estimate`, `dependents`) are [MD7](#md7-contracts).
 
 ### CP8 Architecture
 
@@ -1892,7 +1951,7 @@ same vectors.
   note prose, headings, and Pomodoro ledger rows, because Pomodoros
   are not `#task` lines.
 - **M2 Edge lines.** A link on, or anywhere under, a Depends-On,
-  BLOCKS, legacy Sub-projects, LINKS, or LINKED FROM child is not a mention.
+  BLOCKS, MOVED, legacy Sub-projects, LINKS, or LINKED FROM child is not a mention.
   This applies to every parse verdict except not-a-line, so malformed
   rows are excluded too. This rule also prevents feedback loops.
   Cancel, Schedule, Work, and Rotten Log headers and their entries
@@ -2463,6 +2522,12 @@ relations:
   wins.
 - **Written label.** `>` and `bob task merge` always write the first
   configured merge label, falling back to `merged into`.
+- **Dependents.** Merges always move dependents through the shared
+  planner ([§23](#23-moving-dependents)); `dependents` is not accepted
+  in `merge_labels`. A mapping that carries `dependents` is skipped
+  whole (link only). Merge labels never carry `moves_dependents` and
+  write no MOVED line in v1; their bytes, JSON, and copy stay
+  identical.
 - **Host-wide YAML**, like `linked_from_lines`. It never goes in the
   per-host label journal, and bob never edits `config.yml`.
 
@@ -2781,3 +2846,436 @@ eligibility refusals).
 | PT37 | daily-note Event Task prerequisite | refuse event-task |
 | PT38 | done prerequisite | change, status unchanged |
 | PT39 | closed owner | refuse owner-closed |
+
+## 23. Moving dependents
+
+A **moving label** is a cancel or complete relation label whose
+configured policy is `dependents: move`. Committing one through an
+explicit relation gesture hands the source task's open dependents to
+the target **before** the source closes, and records every move on the
+closed source as a frozen `🧱 **MOVED:**` line.
+
+> [!NOTE] Contract only: the `config`, `moved-line`, `planner`,
+> `capture`, `relate`, `mac`, `plugins-lines`, and `plugins-nav`
+> phases land the behavior. Until then this section pins the contract
+> they must pass. Chezmoi flips the live labels last.
+
+### MD1 The rule
+
+*Status: contract only.*
+
+When an explicit relation gesture closes S through a label whose
+policy is `dependents: move`, every open task waiting on S waits on T
+instead, **before** S closes. A dependent that cannot wait on T stays
+on S and is freed by the close exactly as today. Nothing ever moves
+back.
+
+- **What moves.** Only S's open *dependents*: open tasks whose
+  accepted Depends-On line names S. S keeps its own prerequisites,
+  notes, dates, logs, and closed history.
+- **When it fires.** Once, at the commit of an explicit gesture,
+  exactly like [CL1](#cl1-the-rule) / [CP1](#cp1-the-rule):
+  capture `~` / `~~` (CLI and Mac); the nav Links-to and Linked-from
+  stages, including counted and marked batches; and `bob task relate`
+  ([MD9](#md9-bob-task-relate)).
+- **It never fires on** reconcile, `bob relations rename`, hand or
+  agent edits of LINKS, unlink, relabel *away*, mirrors, vault sync,
+  config changes, or an `Unchanged` re-add. It fires on relabel
+  *into* a moving label. An already-closed S gets the link only and
+  moves nothing. Reopening S never pulls dependents back.
+- **Order.** Moves land in the same staged batch as the close, before
+  the close is planned, following merge's MG9. Recovery therefore
+  never sees a moved dependent: there is no transient unblock, no
+  `[unblocked::]`, and no TICKLER. Write order is T, then dependents,
+  then S last, so a partial failure leaves S open: visible
+  duplication, never a lost obligation.
+- **S's own outcome is unchanged.** A moving label changes S's task
+  line exactly as the plain label would. A dependent can never make a
+  close fail.
+
+### MD2 Config
+
+*Status: contract only; the `config` phase lands the parser. Chezmoi
+enables `dependents: move` for `duplicate of`, `superseded by`,
+`implemented by`, and `verified by` in the `enable` phase.*
+
+The long-form grammar lives on the existing lists. [CL2](#cl2-config)
+and [CP2](#cp2-config) own matching, overlap, hide-is-not-disable,
+catalog overlay, and host-wide YAML. This subsection pins the
+moving-label sample and the `dependents` policy.
+
+```yaml
+relations:
+  cancel_labels:
+    - label: duplicate of
+      dependents: move
+    - label: superseded by
+      dependents: move
+  complete_labels:
+    - label: implemented by
+      dependents: move
+    - label: verified by
+      dependents: move
+  successor_labels: [starts after]
+  merge_labels: [merged into]   # merges always move dependents
+```
+
+- **Policy.** `dependents: free` is today's close: dependents recover
+  as CL4 / CP4. `dependents: move` is this section. A bare string
+  means `free`, so every existing config parses byte-for-byte as
+  today.
+- **Where `dependents` is legal.** Only `cancel_labels` and
+  `complete_labels`. [ML2](#ml2-config) rejects it on `merge_labels`;
+  successor lists reject it the same way. Merges always move
+  dependents through the same planner, with merge's refusing
+  policies; they write no MOVED line in v1 and never carry
+  `moves_dependents`.
+- **Hide is not disable.** A hidden moving label still moves
+  (`relation-label-hide-is-suggestions-only`).
+- **Rename never fires effects.** `bob relations rename` warns that a
+  moving label's config needs updating ([MD6](#md6-indication)).
+- **Rollout.** Today's Rust and JS parsers skip any mapping with
+  `expected a string`. An outdated bob or plugin therefore makes a
+  long-form label link-only. Chezmoi flips last so that cannot close
+  and free.
+
+### MD3 Target eligibility and fates
+
+*Status: contract only.*
+
+T can hold dependents only when it is open, writable (not the
+previous daily note), not in `done/`, and not an Event Task.
+Otherwise `target_verdict` is not `accepts`, every dependent stays
+and is freed, and an amber caveat names why.
+
+`stayed[].reason` codes are final:
+
+| Dependent D | Fate | `reason` |
+| --- | --- | --- |
+| Open, writable, accepted Depends-On, no cycle | **moves**: S's link becomes T's canonical link and `[dependsOn::]` is rebuilt; D leaves S's BLOCKS line and joins T's; T gains `[id::]` if missing | — |
+| D already waits on both S and T | moves, deduplicated to one T edge, and still listed as moved | — |
+| D **is** T (verification waits on implementation) | stays, freed | `is_target` |
+| T already waits on D, directly or through a chain, against the whole proposed batch graph | stays, freed | `cycle` |
+| The edge D → T would be project-internal (T is D's own `^prj` or one of its project descendants, or D is a `^prj` and T is inside its project) | stays, freed | `project_internal` |
+| T cannot hold dependents | stays, freed | `target_unavailable` |
+| Malformed or uncertain Depends-On line, or links that do not match their spans | untouched byte-for-byte; warned | `malformed_line` |
+| D in the read-only previous daily note | untouched; warned | `read_only` |
+| D has no `^block-id` | moves; an id is **minted** in the batch, as BLOCKS writers and capture `&` do | — |
+| Closed D | never touched or listed | — |
+
+**Further rules.**
+
+- **Fan-out.** When one S is closed by moving edges to two targets,
+  edges are processed in authored order and each proposal is
+  cycle-checked against the graph that already includes earlier
+  proposals. D waits on every target that can accept it.
+- **Several sources** that move to one T deduplicate D to one T edge.
+- **Plain links.** A moved (D, T) pair absorbs any plain LINKS entry
+  between them, as MG21 does. Labelled relations stay.
+- **Projects.** A `^prj` dependent's own S link moves once. Residents
+  are never given manufactured T links.
+- **S is a `^prj`.** Only authored incoming edges move, and residents
+  keep today's close behavior.
+- **Tree close.** For `!`-style tree completes, only S's own
+  dependents move. Embedded subtasks free their dependents as today;
+  this is a documented v1 limit.
+- **`~~` with a new target.** Dependents move onto the task the
+  capture creates. Multi-item drafts plan over earlier items' staged
+  results, so a chain S1 → S2 → S3 lands on S3.
+- **What a move writes.** D's Depends-On line, D's `[dependsOn::]`,
+  D's minted `^id`, T's BLOCKS line and `[id::]`, S's BLOCKS line,
+  and S's MOVED line. That is all. A move never changes a status,
+  lane, tag, freshness, schedule, priority, or Task Link.
+
+### MD4 What one commit writes
+
+*Status: contract only.*
+
+One staged, preimage-checked batch, in this order:
+
+1. **T.** Stamp `[id::]` if missing. Add each moved D to T's BLOCKS
+   line. Absorb plain LINKS entries between each moved (D, T) pair.
+2. **Dependents.** For each moved D: replace S's canonical link with
+   T's on the accepted Depends-On line, rebuild `[dependsOn::]`, and
+   mint `^id` when D has none. Stayed dependents are left for the
+   close's ordinary recovery. Malformed and previous-daily
+   dependents are untouched.
+3. **S last.** The LINKS add or relabel, the cancel or complete of
+   [CL4](#cl4-what-one-commit-writes) / [CP4](#cp4-what-one-commit-writes),
+   S's BLOCKS line with moved D removed (deleted when empty), and one
+   frozen MOVED line per target that received at least one moved
+   dependent.
+
+S's task-line bytes under a moving label equal those under the plain
+label (invariant 6). A dependent can never make this close fail.
+
+### MD5 The MOVED record
+
+*Status: contract only; the `moved-line` phase lands the parser. The
+grammar, slot, freeze, and chip also live in
+[task-dependencies.md §14.17](task-dependencies.md#1417-moved-lines).*
+
+```markdown
+- [-] #task Ship v1 via REST [cancelled:: 2026-11-30] ^rest
+  - ⛓️ **DEPENDS ON:** [[#^api-design]]
+  - 🧱 **BLOCKS:** [[#^rest-load-test]]
+  - 🧱 **MOVED:** [[#^mobile-app]] • [[docs#^api-guide]] → [[#^graphql]]
+  - 🪢 **LINKS:** superseded by [[#^graphql]]
+```
+
+The block reads top to bottom: what S waited on, what its close
+freed, what it handed on, and why. The frozen BLOCKS line already
+means "was blocking, then freed" (its chip says `✓ freed N`), so
+reusing it for moved tasks would lie. When every dependent moves,
+S's BLOCKS line is removed by the move itself and only MOVED remains.
+
+- **Writer form:** `<indent>- 🧱 **MOVED:** <dep> • <dep> → <target>`.
+  `🧱` is U+1F9F1 with no VS16. `•` is U+2022 and `→` is U+2192, each
+  with one space on both sides. There is exactly one target per line.
+  A fan-out writes one line per target, in authored order, each
+  listing exactly the dependents that now wait on that target, so
+  every line is always true.
+- **Links:** canonical from S's note (`canonical_link`). Dependents
+  are sorted in BK21 order.
+- **Reader tolerance:** `·` or `,` separators, `->` for `→`, and
+  aliased, struck, or embedded links.
+- **Not a line:** a lowercase label, or a fenced, nested,
+  blockquoted, or marker-less row.
+- **Malformed:** a missing arrow, an empty side, or prose after the
+  links. A malformed line is still a managed line for exclusion
+  purposes; every verdict except not-a-line counts.
+- **Slot:** after the last BLOCKS subtree; else after the Depends-On
+  subtree; else the Depends-On slot (first child, or second after a
+  first-child Cancel Log). A later line, from a fan-out or a
+  reopen-and-re-close, goes after the last existing MOVED line. The
+  LINKS slot rule ([§4](#4-slot-and-order)) extends to "after the
+  last subtree of Cancel Log, Depends-On, BLOCKS, MOVED, or legacy
+  Sub-projects". Existing lines are never moved.
+- **Frozen:** written once by the closing commit. Reconcile and every
+  writer leave it alone. `bob task archive`, `bob task move`, and
+  Ctrl+Shift+M rebase its links like any managed line. `bob relations
+  rename` never touches it, because it carries no label. The
+  membership is a snapshot of the event: if T later hands off to U,
+  S still says T.
+- **Closed registry.** Rejected by Task Link and Pomodoro scanners,
+  section titles, drawer detection, the plan budget, completable
+  sightings, and the Depends-On, BLOCKS, LINKS, LINKED FROM,
+  Sub-projects, Schedule, Work, Rotten, and Cancel Log parsers.
+  Their parsers never claim it. Tree close and strike/restore never
+  touch it. Mentions rule [M2](#192-what-counts-m1m8) exempts its
+  links. `!` or Ctrl+Shift+Enter on it is refused with
+  `🧱 MOVED is a record of a closing label · it changes no dependencies`.
+  Ctrl+Enter or Alt+] on one of its links acts root-only.
+- **Invariant 5:** deleting every MOVED line changes no blocking,
+  promotion, offer, field, or edge. Nothing reads it as input.
+
+### MD6 Indication
+
+*Status: contract only. These strings are final; the `copy` vectors
+pin them.*
+
+Name the tasks, add one ⛓ clause to the existing ⊘/✓ sentence, and
+stay calm. ⛓ is already merge's dependency glyph, and colour never
+carries meaning alone. Never say "unblocked" or "freed" about a
+moved task. `{S}`, `{T}`, and `{D}` are task texts. Plurals follow
+the count.
+
+| Where | Copy |
+| --- | --- |
+| Row meta (nav) | `⊘ cancels · ⛓ moves dependents` / `✓ completes · ⛓ moves dependents` |
+| `bob relations list` row / header | `⊘ cancels source · ⛓ moves dependents`; header adds `· N move` |
+| zsh label completion | `N links · cancels source · moves dependents` |
+| Mac capsule | the existing effect capsule plus a second `moves dependents` capsule |
+| capture-complete verdict suffix (estimate from S's BLOCKS line minus T; only when k ≥ 1) | `· ⛓ moves {k} dependent(s) to “{T}”` |
+| Consequence strip (nav, cancel) | `⊘ Cancels “{S}” · ⛓ {k} dependent(s) now wait on “{T}” · removes its links from today's open Pomodoros` |
+| Consequence strip (nav, complete) | `✓ Completes “{S}” · ⛓ {k} dependent(s) now wait on “{T}” · offers successors` |
+| Stay suffixes | `· 1 freed (it is “{T}”)` / `· {n} freed (“{T}” waits on it)` / `· {n} freed (shares a project with “{T}”)` |
+| Target unavailable (amber) | `“{T}” is {Status} · nothing to wait on · {n} dependent(s) are freed` (Event Task: `“{T}” is a calendar event · …`) |
+| Capture row, moved (bob-authored) | `⛓ “{D}” now waits on “{T}”`; dry run `⛓ “{D}” would wait on “{T}”` |
+| Capture row, stayed | `🔓 “{D}” freed · it is “{T}”` / `🔓 “{D}” freed · “{T}” waits on it` / `🔓 “{D}” freed · it shares a project with “{T}”` |
+| Capture row, untouched (warning) | `⚠ “{D}” not moved · its DEPENDS ON line is malformed` / `· it is in the read-only previous daily note` |
+| Summary clause on the ⊘/✓ row | `· moved {k} dependent(s) to “{T}”`; dry run `would move` |
+| Return hint (nav) | `↵ link, move deps & cancel` / `↵ link, move deps & complete` |
+| Batch banner (nav) | `⊘ Cancels {N} tasks · ⛓ moves {k} dependents — ↵ again to confirm` (the ✓ and mixed forms follow CP6) |
+| Notice (nav) | `🪢 {S} — {label} → {T} · ⊘ cancelled · ⛓ moved {k} to “{T}”` |
+| Reopen notice (cycler, task with MOVED lines) | appends `· its {n} moved dependents keep waiting on “{T}”` |
+| Mobile refusal | `⛓ moving dependents needs the desktop app` |
+| Rename warning | `“{label}” is a cancel label that moves dependents in config.yml — update relations.cancel_labels` (complete variant analogous) |
+| Mac submit-hint suffix | `· move {k} dependent(s)` |
+| `!` / Ctrl+Shift+Enter on a MOVED line | `🧱 MOVED is a record of a closing label · it changes no dependencies` |
+| Links-to with more than one target and a moving label | `⛓ moving dependents needs one target · relate them one at a time` |
+| Missing ledger `api.taskRelate` | `Update Bob Ledger Tools to move dependents` |
+| bob without `task relate` | `Update bob to move dependents` |
+
+The capture-complete estimate never scans the vault: it reads S's
+BLOCKS line only, minus T when T is listed there.
+
+### MD7 Contracts
+
+*Status: contract only.*
+
+All additions are additive, every `schema_version` stays 1, and every
+new field is omitted when it does not apply, so output with no moving
+label stays byte-identical. Names below are final.
+
+- **`capture-complete`, `relation_label` rows** gain
+  `moves_dependents: true`.
+  - `relation_cancel` and `relation_complete` gain
+    `dependents_estimate: k` (only for a moving label), and their
+    `message` gains the estimate suffix.
+  - It still never scans the vault.
+- **`capture-parse`:** relation-label spans gain
+  `moves_dependents: true`.
+- **`capture` (dry run and commit):** `relation_cancels[]` and
+  `relation_completes[]` rows gain `dependents` when the label moves:
+
+  ```json
+  {"target_verdict": "accepts|closed|archived|event_task|read_only",
+   "moved": [{"path": "", "line": 1, "block_id": "", "text": "",
+              "target": {"path": "", "block_id": "", "text": ""},
+              "minted_block_id": true,
+              "message": ""}],
+   "stayed": [{"path": "", "line": 1, "block_id": "", "text": "",
+               "reason": "is_target", "message": ""}],
+   "moved_lines": ["<exact MOVED line text written on S>"],
+   "message": "<summary clause>"}
+  ```
+
+  - `minted_block_id` is present and true only when this commit
+    minted D's `^id`.
+  - `warnings[]` gains `{code: "relation_dependent_not_moved", message}`
+    for `malformed_line` and `read_only`.
+  - Task blocks for moved dependents use the new role
+    `moved_dependent`. Never use `moved`, which the Mac treats as a
+    transfer.
+- **`bob relations list`:** rows gain `moves_dependents`, and the top
+  level gains `moving_labels?` (a count).
+- **`bob task relate`:** [MD9](#md9-bob-task-relate). Its relation
+  rows reuse capture's row shapes exactly.
+
+### MD8 Architecture and atomicity
+
+*Status: contract only.*
+
+1. **One Rust planner** extracted from
+   `src/native/task_merge/retirement.rs` into
+   `src/native/dependent_moves/`, with policy knobs
+   `on_cycle: Refuse | Stay`, `missing_id: Refuse | Mint`, and
+   `record: bool` (write MOVED lines). Merge uses
+   `Refuse/Refuse/false` and stays byte-identical. Labels use
+   `Stay/Mint/true`. Preview, counts, MOVED lines, and JSON all
+   derive from this one plan.
+2. **Capture** composes it in `src/native/capture/relations_close.rs`
+   before `plan_relation_cancels` / `plan_relation_completes`, over
+   the guarded staged snapshot (`load_staged_snapshot`, as
+   `relations_merge.rs` does).
+3. **`bob task relate`** is a scriptable, explicit relation gesture.
+   It uses merge's command shell and reuses capture's relation and
+   close composition. It is never a third implementation.
+4. **Obsidian** keeps its JS cancel and complete paths for closes
+   where nothing would move. When a moving label would move at least
+   one dependent other than T, it delegates the whole gesture to
+   `bob task relate`, mirroring the shipped merge-label delegation.
+   Mobile refuses only that case. On Return, nav previews through
+   bob. If bob's authoritative moved count differs from the strip's
+   reverse-index estimate, nav writes nothing and re-renders the
+   strip with bob's named list for a fresh Return (CL5). Links-to
+   batches with a moving label and more than one target are refused
+   with the MD6 line. Missing `api.taskRelate` or a bob without
+   `task relate` disables the row; nothing closes; there is never a
+   fallback to a plain close-and-free. Delegated completes use `!`
+   semantics, which strike scoped Task Links at once, where
+   Ctrl+Enter leaves them for reconcile.
+5. **Mac** renders bob's flags and strings
+   (`mac-capture-is-a-thin-client`).
+6. **Shared vectors:**
+   `tests/fixtures/dependent_moves/vectors.json` (sections `config`,
+   `rule`, `moved_line`, `copy`). bob-cli is authoritative and
+   bob-plugins copies it byte-for-byte.
+
+**Atomicity, stated honestly:**
+
+- Capture is one staged, preimage-checked batch. Write order is T,
+  then dependents, then S last.
+- Nav, when nothing would move: today's JS cancel or complete path,
+  byte-for-byte.
+- Nav, when something would move: one `bob task relate` preview then
+  commit, with one guarded Undo ("Undo relate") and
+  `settleReviewOrigin` advancing the walk exactly once.
+- Mac decides nothing.
+
+**Invariants** (each is a test, in the phase named):
+
+1. A moving close followed by `bob task reconcile --dry-run` reports
+   zero changes (capture).
+2. No moved dependent is ever transiently unblocked: no
+   `[unblocked::]`, and its status stays Blocked (capture).
+3. `--dry-run` equals the commit except for dry-run and commit
+   fields, and an `Unchanged` re-run writes nothing (capture,
+   relate).
+4. On a closed S, the frozen BLOCKS line plus the MOVED lines list
+   exactly S's open dependents at close (planner).
+5. Deleting every MOVED line changes no blocking, promotion, offer,
+   field, or edge, and reconcile stays a no-op (moved-line).
+6. S's task-line bytes under a moving label equal those under the
+   plain label (capture).
+
+### MD9 `bob task relate`
+
+*Status: contract only; the `relate` phase lands the command.*
+
+`bob task relate` joins the [CL1](#cl1-the-rule) / [CP1](#cp1-the-rule)
+explicit-gesture list. It is registered in the `bob task` group
+alphabetically, between `reconcile` and `rename-drawer`. Membership
+rule: commands that rewrite task lines across the whole vault.
+
+```text
+bob task relate [-d] [-f human|json] [-h] [-l LABEL] [-o] [-p PICKS] [-r SECONDS] -t TASK SOURCE...
+  -d, --dry-run         Plan and print only; never lock, sync, or write
+  -f, --format          human (default) or json
+  -l, --label           Relation label; omit for a plain link
+  -o, --offline         Skip both sync cycles; commit locally without pushing
+  -p, --pull-in         all, none, or a comma list of offer numbers and keys
+  -r, --retry-timeout   Lock wait and re-plan budget (default 60)
+  -t, --to              The target task (note:block-id or [[note#^block-id]])
+  SOURCE...             Source task locators in typed order
+```
+
+Semantics: each SOURCE gains (or is relabelled to) `LABEL → TARGET`
+on its LINKS line, and every configured label effect fires exactly as
+capture `@SOURCE ~TARGET|"LABEL"` would: cancel, complete, merge,
+moves, successor indications, mirrors, prune, recovery, and offers.
+
+**Hard constraint:** for any vault and edge set, relate's written
+bytes and relation JSON rows equal capture's for the equivalent
+draft.
+
+- **Shell:** the `TaskCommandShell` pattern from
+  `src/native/task_merge/command.rs`: maintenance lock, pre-sync,
+  the plan-retry loop, guarded staged writes, one commit
+  (`bob task relate: “{S}” {label} “{T}”`, with `+N` for batches),
+  post-sync, and the `--offline` / `not_a_worktree` modes.
+- **JSON:** `schema_version: 1`, `dry_run`, `relation_updates[]`,
+  `relation_cancels[]`, `relation_completes[]`, `merges[]`,
+  `pull_in` (offers, numbered as capture numbers them),
+  `warnings[]`, `commit`, `pre_sync`, `post_sync`, and
+  `error {stage, code, message}`.
+- **Refusals:** id-less source or target (`relate_missing_block_id`,
+  because nav prompts for ids first), and every capture refusal code
+  unchanged.
+- **Capability probe:** `bob task relate --help` exits 0 once the
+  command ships. Plugins may also consult
+  `bob __catalog --protocol 1` when that is the established pattern.
+
+### MD vector index
+
+`tests/fixtures/dependent_moves/vectors.json` is the single source.
+bob-plugins copies it byte-for-byte. A behavior change edits bob-cli
+first.
+
+| Section | Pins | Representative cases |
+| --- | --- | --- |
+| `config` | YAML → effective keys, `dependents` policies, and warning count | bare string; block and flow mappings; `free`, `move`, `Move`, `true`; unknown key; missing label; `dependents` in merge and successor; duplicate keys with conflicting policies; a mapping in two lists (overlap drop); a sequence entry |
+| `rule` | small vault graphs plus a gesture → moved, stayed (with reasons), `target_verdict`, MOVED lines, and post-image Depends-On and BLOCKS lines | every MD3 fates-table row; fan-out; several sources; a `^prj` dependent; S as a `^prj`; an id-less D (minted); a closed, archived, or Event Task T; an already-closed S; `Unchanged` re-add; vault cases A–E |
+| `moved_line` | parse verdicts (`accepted`, `malformed`, `not-a-line`) and formatter bytes | CRLF; tab versus space indent; slot placement next to Cancel Log, Depends-On, BLOCKS, LINKS, and an existing MOVED line |
+| `copy` | every MD6 string, keyed by situation | row meta, list, zsh, capsule, strips, stay suffixes, capture rows, summary, hints, banners, notices, refusals |
