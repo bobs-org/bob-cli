@@ -31,6 +31,7 @@ fn agenda_json_with_config(
         .arg("-t")
         .arg("-f")
         .arg("json");
+    command.env("TZ", "UTC");
     for arg in extra {
         command.arg(arg);
     }
@@ -179,6 +180,58 @@ fn agenda_empty_golden() {
     write_tasks_vault(&vault);
     write_file(&day_file, "# Day\n## Pomodoros\n");
     check_golden("agenda-empty", &vault, &day_file, &[]);
+}
+
+#[test]
+fn agenda_day_span_state_goldens() {
+    let cases = [
+        (
+            "running",
+            concat!(
+                "# Day\n## Pomodoros\n",
+                "- [x] (**0730-0800**) — EARLY\n",
+                "- [ ] (**0810-0840**) — CURRENT\n",
+            ),
+        ),
+        (
+            "open-gap",
+            concat!(
+                "# Day\n## Pomodoros\n",
+                "- [x] (**0700-0730**) — EARLY\n",
+                "- [x] (**0800-0830**) — LATE\n",
+            ),
+        ),
+        ("not-started", "# Day\n## Pomodoros\n- [ ] () — LATER\n"),
+        (
+            "needs-closing",
+            concat!(
+                "# Day\n## Pomodoros\n",
+                "- [ ] (**0800-0830**) — FIRST\n",
+                "- [ ] (**0845-0915**) — SECOND\n",
+            ),
+        ),
+    ];
+
+    for (name, note) in cases {
+        let temp =
+            TempDir::new(&format!("bob-cli-pomodoros-agenda-day-span-{name}"));
+        let vault = temp.path().join("vault");
+        let day_file = vault.join("2026/20260828.md");
+        write_tasks_vault(&vault);
+        write_file(&day_file, note);
+        check_golden(
+            &format!("agenda-day-span-{name}"),
+            &vault,
+            &day_file,
+            &[],
+        );
+    }
+
+    let temp = TempDir::new("bob-cli-pomodoros-agenda-day-span-no-note");
+    let vault = temp.path().join("vault");
+    let day_file = vault.join("2026/20260828.md");
+    write_tasks_vault(&vault);
+    check_golden("agenda-day-span-no-note", &vault, &day_file, &[]);
 }
 
 #[test]

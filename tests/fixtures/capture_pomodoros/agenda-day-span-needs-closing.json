@@ -1,0 +1,189 @@
+{
+  "completed_summary": {
+    "count": 0,
+    "minutes": 0
+  },
+  "count": 2,
+  "date": "2026-08-28",
+  "day_file": "/Users/test/bob/vault/2026/20260828.md",
+  "day_span": {
+    "as_of": "2026-08-28T09:10:00+00:00",
+    "coverage_bp": 10000,
+    "date": "2026-08-28",
+    "display": {
+      "coverage": "100%",
+      "gaps": "0m",
+      "open": "25m",
+      "span": "1h 10m",
+      "summary": "Day span 08:00 to 09:10, 1 hour 10 minutes: 1 hour 10 minutes tracked, 100 percent; 0 minutes in 0 gaps; running since 08:45, 25 minutes so far Some rows need attention..",
+      "tracked": "1h 10m"
+    },
+    "gaps": {
+      "count": 0,
+      "minutes": 0,
+      "numbered": 0
+    },
+    "live": {
+      "kind": "running",
+      "line": 4,
+      "minutes": 25,
+      "since": "08:45"
+    },
+    "quality": "partial",
+    "segments": [
+      {
+        "clock": "off_clock",
+        "end": "09:10",
+        "hue": null,
+        "kind": "session",
+        "line": 3,
+        "minutes": 70,
+        "name": "FIRST",
+        "running": true,
+        "start": "08:00"
+      },
+      {
+        "clock": "off_clock",
+        "end": "09:10",
+        "hue": null,
+        "kind": "session",
+        "line": 4,
+        "minutes": 25,
+        "name": "SECOND",
+        "running": true,
+        "start": "08:45"
+      }
+    ],
+    "span": {
+      "end": "09:10",
+      "minutes": 70,
+      "start": "08:00"
+    },
+    "state": "running",
+    "tracked": {
+      "minutes": 70,
+      "off_clock": 70,
+      "overlap": 25,
+      "worked": 0
+    },
+    "version": 1,
+    "warnings": [
+      {
+        "code": "multiple_open_pomodoros",
+        "line": 4,
+        "message": "multiple open timed Pomodoros (2 rows)"
+      },
+      {
+        "code": "overdue_pomodoro",
+        "line": 3,
+        "message": "line 3 is overdue (planned end 0830, now 0910)"
+      }
+    ]
+  },
+  "headline": null,
+  "intentions": [],
+  "max_task_link_count": 0,
+  "ok": true,
+  "plan_budget": {
+    "links": {
+      "cap": 10,
+      "count": 0,
+      "off_clock": 0,
+      "over": false
+    },
+    "status": "ok"
+  },
+  "pomodoros": [
+    {
+      "child_count": 0,
+      "ends_at": "2026-08-28T08:30",
+      "homes": {
+        "chip": null,
+        "hue": null,
+        "kind": "unlinked",
+        "label": "",
+        "off_clock": true,
+        "parts": [],
+        "state": "forecast",
+        "untracked": true
+      },
+      "is_current": false,
+      "items": [],
+      "line": 3,
+      "name": "FIRST",
+      "notes": [],
+      "off_clock": true,
+      "placeholder": false,
+      "ref": "3:90be4a03",
+      "retired_link_count": 0,
+      "role": "open",
+      "selectable": true,
+      "slug": "first",
+      "start_token": "=first",
+      "starts_at": "2026-08-28T08:00",
+      "state": "open",
+      "status_symbol": " ",
+      "task_link_count": null,
+      "themes": [
+        {
+          "hue": "orange",
+          "hue_source": "hash",
+          "key": "first",
+          "name": "FIRST"
+        }
+      ],
+      "time_range": "0800-0830",
+      "tracked": false
+    },
+    {
+      "child_count": 0,
+      "ends_at": "2026-08-28T09:15",
+      "homes": {
+        "chip": null,
+        "hue": null,
+        "kind": "unlinked",
+        "label": "",
+        "off_clock": true,
+        "parts": [],
+        "state": "forecast",
+        "untracked": true
+      },
+      "is_current": false,
+      "items": [],
+      "line": 4,
+      "name": "SECOND",
+      "notes": [],
+      "off_clock": true,
+      "placeholder": false,
+      "ref": "4:0051d9b1",
+      "retired_link_count": 0,
+      "role": "open",
+      "selectable": true,
+      "slug": "second",
+      "start_token": "=second",
+      "starts_at": "2026-08-28T08:45",
+      "state": "open",
+      "status_symbol": " ",
+      "task_link_count": null,
+      "themes": [
+        {
+          "hue": "green",
+          "hue_source": "hash",
+          "key": "second",
+          "name": "SECOND"
+        }
+      ],
+      "time_range": "0845-0915",
+      "tracked": false
+    }
+  ],
+  "relative_day_file": "2026/20260828.md",
+  "schema_version": 1,
+  "snoozed": {
+    "next_wake_at": null,
+    "rows": []
+  },
+  "warnings": [
+    "Bob daily note has multiple open timed Pomodoros"
+  ]
+}

@@ -11,6 +11,77 @@
   "count": 3,
   "date": "2026-08-28",
   "day_file": "/Users/test/bob/vault/2026/20260828.md",
+  "day_span": {
+    "as_of": "2026-08-28T09:10:00+00:00",
+    "coverage_bp": 4000,
+    "date": "2026-08-28",
+    "display": {
+      "coverage": "40%",
+      "gaps": "1h 00m",
+      "open": "10m",
+      "span": "1h 40m",
+      "summary": "Day span 07:30 to 09:10, 1 hour 40 minutes: 40 minutes tracked, 40 percent; 1 hour in 1 gaps; largest 08:00 to 09:00, 1 hour; running since 09:00, 10 minutes so far.",
+      "tracked": "40m"
+    },
+    "gaps": {
+      "count": 1,
+      "minutes": 60,
+      "numbered": 1
+    },
+    "live": {
+      "kind": "running",
+      "line": 12,
+      "minutes": 10,
+      "since": "09:00"
+    },
+    "quality": "ok",
+    "segments": [
+      {
+        "clock": "off_clock",
+        "end": "08:00",
+        "hue": null,
+        "kind": "session",
+        "line": 11,
+        "minutes": 30,
+        "name": "UNTRACKED BREAK",
+        "start": "07:30"
+      },
+      {
+        "end": "09:00",
+        "fill": "x=~0800",
+        "kind": "gap",
+        "labelled": true,
+        "minutes": 60,
+        "rank": 1,
+        "start": "08:00"
+      },
+      {
+        "clock": "worked",
+        "end": "09:10",
+        "hue": null,
+        "kind": "session",
+        "line": 12,
+        "minutes": 10,
+        "name": "BOB",
+        "running": true,
+        "start": "09:00"
+      }
+    ],
+    "span": {
+      "end": "09:10",
+      "minutes": 100,
+      "start": "07:30"
+    },
+    "state": "running",
+    "tracked": {
+      "minutes": 40,
+      "off_clock": 30,
+      "overlap": 0,
+      "worked": 10
+    },
+    "version": 1,
+    "warnings": []
+  },
   "events": {
     "all_day": [
       {

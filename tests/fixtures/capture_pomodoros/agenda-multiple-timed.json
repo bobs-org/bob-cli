@@ -6,6 +6,80 @@
   "count": 3,
   "date": "2026-08-28",
   "day_file": "/Users/test/bob/vault/2026/20260828.md",
+  "day_span": {
+    "as_of": "2026-08-28T09:10:00+00:00",
+    "coverage_bp": 10000,
+    "date": "2026-08-28",
+    "display": {
+      "coverage": "100%",
+      "gaps": "0m",
+      "open": "35m",
+      "span": "1h 10m",
+      "summary": "Day span 08:00 to 09:10, 1 hour 10 minutes: 1 hour 10 minutes tracked, 100 percent; 0 minutes in 0 gaps; running since 08:35, 35 minutes so far Some rows need attention..",
+      "tracked": "1h 10m"
+    },
+    "gaps": {
+      "count": 0,
+      "minutes": 0,
+      "numbered": 0
+    },
+    "live": {
+      "kind": "running",
+      "line": 5,
+      "minutes": 35,
+      "since": "08:35"
+    },
+    "quality": "partial",
+    "segments": [
+      {
+        "clock": "worked",
+        "end": "09:10",
+        "hue": null,
+        "kind": "session",
+        "line": 3,
+        "minutes": 70,
+        "name": "ONE",
+        "running": true,
+        "start": "08:00"
+      },
+      {
+        "clock": "worked",
+        "end": "09:10",
+        "hue": null,
+        "kind": "session",
+        "line": 5,
+        "minutes": 35,
+        "name": "TWO",
+        "running": true,
+        "start": "08:35"
+      }
+    ],
+    "span": {
+      "end": "09:10",
+      "minutes": 70,
+      "start": "08:00"
+    },
+    "state": "running",
+    "tracked": {
+      "minutes": 70,
+      "off_clock": 0,
+      "overlap": 35,
+      "worked": 70
+    },
+    "version": 1,
+    "warnings": [
+      {
+        "code": "multiple_open_pomodoros",
+        "line": 5,
+        "message": "multiple open timed Pomodoros (2 rows)"
+      },
+      {
+        "code": "overdue_pomodoro",
+        "line": 3,
+        "message": "line 3 is overdue (planned end 0830, now 0910)"
+      }
+    ]
+  },
   "headline": null,
   "intentions": [],
   "max_task_link_count": 1,

@@ -375,6 +375,62 @@ fn pomodoro_worked_reports_closed_ledger_total_only_when_status_is_empty() {
 }
 
 #[test]
+fn pomodoro_gaps_reports_settled_gap_time_only_on_the_idle_line() {
+    for args in [&["--gaps"][..], &["-g"][..]] {
+        let output = run_pomodoro_fixture(
+            args,
+            "pomodoro/day_with_last_closed_pomodoros.md",
+            "2026-06-02 17:00:00",
+            false,
+        );
+        assert_success(&output);
+        assert_eq!(stdout(&output), "[GAPS 250m 36%]\n");
+        assert!(stderr(&output).is_empty());
+    }
+
+    let output = run_pomodoro_fixture(
+        &["--worked", "--gaps", "--last"],
+        "pomodoro/day_with_last_closed_pomodoros.md",
+        "2026-06-02 17:00:00",
+        false,
+    );
+    assert_success(&output);
+    assert_eq!(
+        stdout(&output),
+        "[WORKED 80m] [GAPS 250m 36%] [LAST 1430-1530] — GYM\n"
+    );
+
+    let output = run_pomodoro_fixture(
+        &["--gaps"],
+        "pomodoro/day_with_open_pomodoro.md",
+        "2026-06-01 09:10:01",
+        false,
+    );
+    assert_success(&output);
+    assert_eq!(stdout(&output), "[<65m] 0945-1015 Review crate skeleton\n");
+
+    let temp = TempDir::new("bob-cli-pomodoro-gaps-missing");
+    let output = bob_command()
+        .args(["pomodoro", "--gaps"])
+        .env("BOB_DAY_FILE", temp.path().join("missing-day.md"))
+        .env("XDG_CACHE_HOME", temp.path().join("cache"))
+        .output()
+        .expect("run bob pomodoro --gaps with missing day file");
+    assert_success(&output);
+    assert!(stdout(&output).is_empty());
+    assert!(stderr(&output).is_empty());
+
+    let output = run_pomodoro_fixture(
+        &["--gaps"],
+        "pomodoro/day_with_last_closed_pomodoros.md",
+        "2026-06-02 17:00:00",
+        true,
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("Unexpected argument: --gaps"));
+}
+
+#[test]
 fn pomodoro_last_reports_latest_closed_end() {
     for args in [&["--worked", "--last"][..], &["-w", "-l"][..]] {
         let output = run_pomodoro_fixture(

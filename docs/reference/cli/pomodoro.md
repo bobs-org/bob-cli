@@ -64,8 +64,8 @@ Optional Arguments
 Show the current Pomodoro status (default)
 
 ```text title="bob pomodoro status --help"
-usage: bob pomodoro [status] [-d|--debug] [-l|--last] [-s|--show-stale]
-       [-v|--verbose] [-w|--worked]
+usage: bob pomodoro [status] [-d|--debug] [-g|--gaps] [-l|--last]
+       [-s|--show-stale] [-v|--verbose] [-w|--worked]
        bob pomodoro status -h
 
 Show the current Pomodoro status from today's Bob daily note.
@@ -80,15 +80,24 @@ Pass --worked when a consumer wants today's worked time instead of empty output:
 whenever no status line would print, the command prints `[WORKED <minutes>m]`,
 the minutes in today's closed worked Pomodoros (each row's recorded `[t:: ]`
 or stopwatch duration). Off-clock rows (`[off:: Nm]`) are omitted; older bare
-timed rows keep their off-clock meaning. A missing daily note reports `[WORKED 0m]`. --worked is
-native-only; the `BOB_CLI_USE_SCRIPT` script fallback rejects it.
+timed rows keep their off-clock meaning. A missing daily note reports
+`[WORKED 0m]`. `--worked` is native-only; the `BOB_CLI_USE_SCRIPT` script
+fallback rejects it.
+
+Pass --gaps when a consumer wants today's settled Gap Time instead of empty
+output. When a timed session gives the day a span, the command prints
+`[GAPS <minutes>m <coverage>%]`; it omits the token when there is no span.
+Coverage counts both worked and off-clock timed rows, while the open gap is
+reported separately and is not included in Gap Time. `--gaps` is native-only;
+the `BOB_CLI_USE_SCRIPT` script fallback rejects it.
 
 Pass --last when a consumer wants today's last closed Pomodoro instead of empty
 output: whenever no status line would print, the command appends
 `[LAST HHMM-HHMM] TASK`, where TASK is the status line's task text for that row
 (the cleaned `— NAME`, the derived home chip for an unnamed linked session, or
-nothing). With --worked, both print on one line, worked first:
-`[WORKED 80m] [LAST 1430-1530] — GYM`. Last means the latest end time in today's
+nothing). With --worked and --last, both print on one line, worked first:
+`[WORKED 80m] [LAST 1430-1530] — GYM`. `--gaps` appears between WORKED and
+LAST when those flags are combined. Last means the latest end time in today's
 note (a midnight-wrapped range ends the next day, so it sorts last; equal ends go
 to the later line); canceled rows and placeholders never count. Any closed timed
 row counts, including off-clock sessions. A missing daily note behaves the same
@@ -101,6 +110,7 @@ environment:
 
 options:
   -d, --debug       enable debug tracing
+  -g, --gaps        print today's settled Gap Time when no Pomodoro status prints
   -h, --help        show this help message and exit
   -l, --last        print today's last closed Pomodoro when no status line prints
   -s, --show-stale  show open Pomodoros after the stale cutoff

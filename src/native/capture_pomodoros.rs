@@ -1,19 +1,19 @@
 //! Named-Pomodoro ledger scanner and read-only `bob capture-pomodoros` CLI.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fmt, fs, io, iter,
     path::{Path, PathBuf},
 };
 
-use chrono::Timelike;
+use chrono::{NaiveDate, NaiveDateTime, TimeZone, Timelike};
 use clap::{
     builder::OsStringValueParser, Arg, ArgAction, ArgMatches,
     Command as ClapCommand,
 };
 use serde::{Serialize, Serializer};
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{
     capture::{
@@ -220,6 +220,8 @@ struct CapturePomodorosResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     date: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    day_span: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     headline: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     intentions: Option<Vec<String>>,
@@ -291,6 +293,7 @@ fn list_capture_pomodoros(
     let relative_day_file = relative_day_file(&day_file, &request.bob_dir);
     let mut warnings = Vec::new();
     let agenda_date = capture_pomodoros_agenda::agenda_date(&day_file);
+    let now = bob_env::current_datetime();
     let empty_summary = || {
         request.include_tasks.then_some(
             capture_pomodoros_agenda::CompletedSummary {
@@ -308,6 +311,7 @@ fn list_capture_pomodoros(
                 "Bob daily note does not exist: {}",
                 day_file.display()
             )));
+            let empty_scan = scan("");
             return Ok(CapturePomodorosResult {
                 ok: true,
                 schema_version: SCHEMA_VERSION,
@@ -318,6 +322,15 @@ fn list_capture_pomodoros(
                 pomodoros: Vec::new(),
                 warnings,
                 date: request.include_tasks.then(|| agenda_date.to_string()),
+                day_span: request.include_tasks.then(|| {
+                    day_span_value(
+                        "",
+                        &empty_scan,
+                        agenda_date,
+                        now,
+                        &BTreeMap::new(),
+                    )
+                }),
                 headline: request.include_tasks.then_some(None),
                 intentions: request.include_tasks.then_some(Vec::new()),
                 completed_summary: empty_summary(),
@@ -540,6 +553,17 @@ fn list_capture_pomodoros(
         });
     }
 
+    let day_span = request.include_tasks.then(|| {
+        let hues_by_line = pomodoros
+            .iter()
+            .filter_map(|output| {
+                let hue = output.homes.as_ref()?.homes.hue?;
+                Some((output.entry.line, hue.name().to_string()))
+            })
+            .collect::<BTreeMap<_, _>>();
+        day_span_value(&contents, &scan, agenda_date, now, &hues_by_line)
+    });
+
     let subject = crate::native::intentions::NoteSubject::resolve(
         &agenda_date.format("%Y-%m-%d").to_string(),
         agenda_date,
@@ -565,6 +589,7 @@ fn list_capture_pomodoros(
         pomodoros,
         warnings,
         date: request.include_tasks.then(|| agenda_date.to_string()),
+        day_span,
         headline: request.include_tasks.then(|| intentions.first().cloned()),
         intentions: request.include_tasks.then_some(intentions),
         completed_summary,
@@ -572,6 +597,72 @@ fn list_capture_pomodoros(
         events,
         snoozed,
     })
+}
+
+/// Build the shared Gap Time block from the daily note and its existing
+/// Pomodoro scan. `hues_by_line` is sourced from the agenda's already-resolved
+/// home chips; closed rows intentionally keep a null hue on this lightweight
+/// path.
+pub(crate) fn day_span_value(
+    contents: &str,
+    scan: &PomodoroScan,
+    date: NaiveDate,
+    now: NaiveDateTime,
+    hues_by_line: &BTreeMap<usize, String>,
+) -> Value {
+    let is_today = date == now.date();
+    let as_of = is_today.then(|| wall_rfc3339_now(now));
+    let mut rows = crate::native::day_span::adapter::adapt_scan(contents, scan);
+    for row in &mut rows {
+        if let Some(hue) = hues_by_line.get(&row.line) {
+            row.hue = Some(hue.clone());
+        }
+    }
+    let policy = if is_today {
+        crate::native::day_span::compute::DaySpanPolicy::today(
+            date,
+            i64::from(now.hour() * 60 + now.minute()),
+            as_of.clone(),
+        )
+    } else {
+        crate::native::day_span::compute::DaySpanPolicy::past(date)
+    };
+    let day = crate::native::day_span::compute::compute(&rows, &policy);
+    crate::native::day_span::schema::to_json_value(
+        &day,
+        as_of.as_deref(),
+        is_today,
+    )
+}
+
+fn wall_rfc3339<Tz>(zone: Tz, wall: NaiveDateTime) -> Option<String>
+where
+    Tz: TimeZone,
+    Tz::Offset: fmt::Display,
+{
+    match zone.from_local_datetime(&wall) {
+        chrono::LocalResult::Single(value) => Some(value.to_rfc3339()),
+        chrono::LocalResult::Ambiguous(first, second) => Some(
+            if first.timestamp() <= second.timestamp() {
+                first
+            } else {
+                second
+            }
+            .to_rfc3339(),
+        ),
+        chrono::LocalResult::None => None,
+    }
+}
+
+fn wall_rfc3339_now(wall: NaiveDateTime) -> String {
+    if let Some(zone) =
+        bob_env::configured_timezone().or_else(snooze::host_timezone)
+    {
+        return wall_rfc3339(zone, wall)
+            .unwrap_or_else(|| wall.and_utc().to_rfc3339());
+    }
+    wall_rfc3339(chrono::Local, wall)
+        .unwrap_or_else(|| wall.and_utc().to_rfc3339())
 }
 
 fn snooze_clock() -> SnoozeClock {
@@ -1288,6 +1379,9 @@ fn human_success(result: &CapturePomodorosResult, styler: &Styler) -> String {
     if let Some(Some(headline)) = &result.headline {
         output.push_str(&format!("{}\n", styler.bold(headline)));
     }
+    if let Some(day_span) = &result.day_span {
+        output.push_str(&human_day_span_line(day_span, styler));
+    }
     output.push('\n');
 
     for warning in &result.warnings {
@@ -1370,6 +1464,209 @@ fn agenda_minutes_label(minutes: u64) -> String {
         format!("{}h {}m", minutes / 60, minutes % 60)
     } else {
         format!("{minutes}m")
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RibbonCell {
+    Gap,
+    Worked,
+    OffClock,
+    Open,
+}
+
+const DAY_RIBBON_CELLS: usize = 28;
+
+fn human_day_span_line(day_span: &Value, styler: &Styler) -> String {
+    let display = day_span.get("display").unwrap_or(&Value::Null);
+    let Some(span) = day_span.get("span").filter(|span| !span.is_null()) else {
+        let summary = display
+            .get("summary")
+            .and_then(Value::as_str)
+            .unwrap_or("No timed Pomodoros for this day.");
+        return format!("  {}\n", styler.dim(summary));
+    };
+    let Some(start) = span.get("start").and_then(Value::as_str) else {
+        return String::new();
+    };
+    let Some(end) = span.get("end").and_then(Value::as_str) else {
+        return String::new();
+    };
+    let Some(start_minutes) = clock_minutes(start) else {
+        return String::new();
+    };
+    let Some(end_minutes) = clock_minutes(end) else {
+        return String::new();
+    };
+
+    let live = day_span.get("live").filter(|live| live.is_object());
+    let live_kind = live
+        .and_then(|live| live.get("kind"))
+        .and_then(Value::as_str);
+    let now_label = day_span
+        .get("as_of")
+        .and_then(Value::as_str)
+        .and_then(|as_of| as_of.split_once('T').map(|(_, time)| time))
+        .and_then(|time| time.get(..5));
+    let visual_end = if live_kind == Some("open_gap") {
+        now_label
+            .and_then(clock_minutes)
+            .unwrap_or(end_minutes)
+            .max(end_minutes)
+    } else {
+        end_minutes
+    };
+    let total = visual_end - start_minutes;
+    if total <= 0 {
+        return String::new();
+    }
+
+    let mut cells = [RibbonCell::Gap; DAY_RIBBON_CELLS];
+    if let Some(segments) = day_span.get("segments").and_then(Value::as_array) {
+        for segment in segments {
+            let Some(kind) = segment.get("kind").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(segment_start) = segment
+                .get("start")
+                .and_then(Value::as_str)
+                .and_then(clock_minutes)
+            else {
+                continue;
+            };
+            let Some(segment_end) = segment
+                .get("end")
+                .and_then(Value::as_str)
+                .and_then(clock_minutes)
+            else {
+                continue;
+            };
+            let glyph = match kind {
+                "gap" => RibbonCell::Gap,
+                "session" => match segment.get("clock").and_then(Value::as_str)
+                {
+                    Some("off_clock") => RibbonCell::OffClock,
+                    _ => RibbonCell::Worked,
+                },
+                _ => continue,
+            };
+            fill_ribbon_cells(
+                &mut cells,
+                glyph,
+                segment_start,
+                segment_end,
+                start_minutes,
+                total,
+            );
+        }
+    }
+    if live_kind == Some("open_gap") {
+        fill_ribbon_cells(
+            &mut cells,
+            RibbonCell::Open,
+            end_minutes,
+            visual_end,
+            start_minutes,
+            total,
+        );
+    }
+
+    let mut ribbon = String::new();
+    let mut index = 0;
+    while index < cells.len() {
+        let cell = cells[index];
+        let mut end_index = index + 1;
+        while end_index < cells.len() && cells[end_index] == cell {
+            end_index += 1;
+        }
+        let text: String = std::iter::repeat_n(
+            match cell {
+                RibbonCell::Gap => '·',
+                RibbonCell::Worked => '█',
+                RibbonCell::OffClock => '▒',
+                RibbonCell::Open => '┄',
+            },
+            end_index - index,
+        )
+        .collect();
+        ribbon.push_str(&match cell {
+            RibbonCell::Worked => styler.green(&text),
+            RibbonCell::OffClock => styler.blue(&text),
+            RibbonCell::Gap | RibbonCell::Open => styler.dim(&text),
+        });
+        index = end_index;
+    }
+    if live.is_some() {
+        ribbon.push_str(&styler.cyan("│"));
+    }
+
+    let span_display =
+        display.get("span").and_then(Value::as_str).unwrap_or("–");
+    let coverage = display
+        .get("coverage")
+        .and_then(Value::as_str)
+        .unwrap_or("–");
+    let gaps = display.get("gaps").and_then(Value::as_str).unwrap_or("–");
+    let mut line = format!(
+        "  {start} {ribbon} {end} · span {span_display} · {coverage} tracked · {gaps} gaps"
+    );
+    match live_kind {
+        Some("open_gap") => {
+            let open =
+                display.get("open").and_then(Value::as_str).unwrap_or("–");
+            if let Some(now) = now_label {
+                line.push_str(&format!(" · ┄ {open} open · so far {now}"));
+            } else {
+                line.push_str(&format!(" · ┄ {open} open"));
+            }
+        }
+        Some("running") => {
+            let running =
+                display.get("open").and_then(Value::as_str).unwrap_or("–");
+            if let Some(now) = now_label {
+                line.push_str(&format!(" · running {running} · so far {now}"));
+            } else {
+                line.push_str(&format!(" · running {running}"));
+            }
+        }
+        _ => {}
+    }
+    if day_span.get("quality").and_then(Value::as_str) == Some("partial") {
+        line.push_str(" · ◆");
+    }
+    line.push('\n');
+    line
+}
+
+fn clock_minutes(value: &str) -> Option<i64> {
+    let (hour, minute) = value.split_once(':')?;
+    let hour = hour.parse::<i64>().ok()?;
+    let minute = minute.parse::<i64>().ok()?;
+    (hour <= 24 && minute < 60).then_some(hour * 60 + minute)
+}
+
+fn fill_ribbon_cells(
+    cells: &mut [RibbonCell],
+    glyph: RibbonCell,
+    start: i64,
+    end: i64,
+    span_start: i64,
+    total: i64,
+) {
+    if total <= 0 || end <= start {
+        return;
+    }
+    let width = cells.len() as i64;
+    let start = (start - span_start).clamp(0, total);
+    let end = (end - span_start).clamp(0, total);
+    let first = (start * width / total).clamp(0, width - 1) as usize;
+    let mut after =
+        ((end * width + total - 1) / total).clamp(0, width) as usize;
+    if after <= first {
+        after = (first + 1).min(cells.len());
+    }
+    for cell in &mut cells[first..after] {
+        *cell = glyph;
     }
 }
 
@@ -2070,6 +2367,7 @@ mod tests {
             }],
             warnings: Vec::new(),
             date: None,
+            day_span: None,
             headline: None,
             intentions: None,
             completed_summary: None,
@@ -2186,10 +2484,12 @@ mod tests {
             with_tasks.intentions,
             Some(vec!["Ship the alias".to_string()])
         );
+        assert!(with_tasks.day_span.is_some());
         let value: serde_json::Value =
             serde_json::from_str(&success_json(&with_tasks)).expect("json");
         assert_eq!(value["headline"], "Ship the alias");
         assert_eq!(value["intentions"], serde_json::json!(["Ship the alias"]));
+        assert!(value.get("day_span").is_some());
 
         let without_tasks =
             crate::native::env::with_var("BOB_DAY_FILE", &day_path, || {
@@ -2206,6 +2506,7 @@ mod tests {
             serde_json::from_str(&success_json(&without_tasks)).expect("json");
         assert!(omitted.get("headline").is_none());
         assert!(omitted.get("intentions").is_none());
+        assert!(omitted.get("day_span").is_none());
 
         write_file(&day_path, "# Day\n\n**Headline:**\n\n## Pomodoros\n");
         let empty =
@@ -2312,6 +2613,7 @@ mod tests {
             ],
             warnings: vec!["watch out".to_string()],
             date: None,
+            day_span: None,
             headline: None,
             intentions: None,
             completed_summary: None,
@@ -2705,6 +3007,10 @@ mod tests {
         assert!(human.contains("! [[missing#^nope]]"), "{human}");
         assert!(!human.contains("[[missing#^nope]] [[missing#^nope]]"));
         assert!(human.contains("✓ 1 done"), "{human}");
+        assert!(
+            human.contains("span ") && human.contains("tracked"),
+            "{human}"
+        );
         assert!(!human.contains('\u{1b}'));
     }
 

@@ -6,6 +6,58 @@
   "count": 2,
   "date": "2026-08-28",
   "day_file": "/Users/test/bob/vault/2026/20260828.md",
+  "day_span": {
+    "as_of": "2026-08-28T09:10:00+00:00",
+    "coverage_bp": 10000,
+    "date": "2026-08-28",
+    "display": {
+      "coverage": "100%",
+      "gaps": "0m",
+      "open": "5m",
+      "span": "5m",
+      "summary": "Day span 09:05 to 09:10, 5 minutes: 5 minutes tracked, 100 percent; 0 minutes in 0 gaps; running since 09:05, 5 minutes so far.",
+      "tracked": "5m"
+    },
+    "gaps": {
+      "count": 0,
+      "minutes": 0,
+      "numbered": 0
+    },
+    "live": {
+      "kind": "running",
+      "line": 7,
+      "minutes": 5,
+      "since": "09:05"
+    },
+    "quality": "ok",
+    "segments": [
+      {
+        "clock": "worked",
+        "end": "09:10",
+        "hue": null,
+        "kind": "session",
+        "line": 7,
+        "minutes": 5,
+        "name": "BOB",
+        "running": true,
+        "start": "09:05"
+      }
+    ],
+    "span": {
+      "end": "09:10",
+      "minutes": 5,
+      "start": "09:05"
+    },
+    "state": "running",
+    "tracked": {
+      "minutes": 5,
+      "off_clock": 0,
+      "overlap": 0,
+      "worked": 5
+    },
+    "version": 1,
+    "warnings": []
+  },
   "events": {
     "all_day": [],
     "conflict": {

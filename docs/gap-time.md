@@ -249,9 +249,19 @@ health counters land in `stats-gap-time`. No Stats output changes here.
 
 ### Agenda
 
-The idle agenda `day_span` block, the coloured text ribbon, and
-`bob pomodoro -g/--gaps` land in `agenda-gap-time`. No agenda output changes
-here.
+`bob capture-pomodoros --tasks` adds the live `day_span` block from the same
+daily-note read and Pomodoro scan it already uses for the agenda. Today's block
+includes the pinned RFC 3339 `as_of`; older clients can ignore the additive
+schema-1 field. Human output paints that block as a colored text ribbon on a
+TTY and plain text when piped. A missing day span prints the engine's no-span
+summary.
+
+`bob pomodoro -g/--gaps` prints `[GAPS <minutes>m <coverage>%]` only when the
+idle line is active and the day has a span. Gap Time stays settled: a live open
+gap is reported separately and does not enter the token's minute count. When
+combined with `--worked` and `--last`, the idle line orders tokens as
+`[WORKED …] [GAPS …] [LAST …]`. The option is native-only and the
+`BOB_CLI_USE_SCRIPT` fallback rejects it.
 
 ### Periods
 
@@ -272,5 +282,5 @@ The idle agenda day ribbon row, its tick, folding, and accessibility land in
 
 ### Menu bar
 
-The `[GAPS]` token, Gap time tooltip lines, and the phi anchor land in
-`menu-bar-gaps`. No Hammerspoon changes here.
+The menu bar consumes `[GAPS]` and adds Gap Time tooltip lines and the phi
+anchor in `menu-bar-gaps`.

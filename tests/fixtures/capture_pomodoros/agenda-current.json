@@ -6,6 +6,83 @@
   "count": 4,
   "date": "2026-08-28",
   "day_file": "/Users/test/bob/vault/2026/20260828.md",
+  "day_span": {
+    "as_of": "2026-08-28T09:10:00+00:00",
+    "coverage_bp": 7692,
+    "date": "2026-08-28",
+    "display": {
+      "coverage": "77%",
+      "gaps": "30m",
+      "open": "1h 10m",
+      "span": "2h 10m",
+      "summary": "Day span 07:00 to 09:10, 2 hours 10 minutes: 1 hour 40 minutes tracked, 77 percent; 30 minutes in 1 gaps; largest 07:30 to 08:00, 30 minutes; running since 08:00, 1 hour 10 minutes so far Some rows need attention..",
+      "tracked": "1h 40m"
+    },
+    "gaps": {
+      "count": 1,
+      "minutes": 30,
+      "numbered": 1
+    },
+    "live": {
+      "kind": "running",
+      "line": 5,
+      "minutes": 70,
+      "since": "08:00"
+    },
+    "quality": "partial",
+    "segments": [
+      {
+        "clock": "worked",
+        "end": "07:30",
+        "hue": null,
+        "kind": "session",
+        "line": 3,
+        "minutes": 30,
+        "name": "EARLY",
+        "start": "07:00"
+      },
+      {
+        "end": "08:00",
+        "fill": "x=~0730",
+        "kind": "gap",
+        "labelled": true,
+        "minutes": 30,
+        "rank": 1,
+        "start": "07:30"
+      },
+      {
+        "clock": "worked",
+        "end": "09:10",
+        "hue": null,
+        "kind": "session",
+        "line": 5,
+        "minutes": 70,
+        "name": "FIX",
+        "running": true,
+        "start": "08:00"
+      }
+    ],
+    "span": {
+      "end": "09:10",
+      "minutes": 130,
+      "start": "07:00"
+    },
+    "state": "running",
+    "tracked": {
+      "minutes": 100,
+      "off_clock": 0,
+      "overlap": 0,
+      "worked": 100
+    },
+    "version": 1,
+    "warnings": [
+      {
+        "code": "overdue_pomodoro",
+        "line": 5,
+        "message": "line 5 is overdue (planned end 0830, now 0910)"
+      }
+    ]
+  },
   "headline": null,
   "intentions": [],
   "max_task_link_count": 3,

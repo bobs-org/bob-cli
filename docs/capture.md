@@ -11602,7 +11602,8 @@ into agenda views. The top level adds `date` (`YYYY-MM-DD`, from the day file's
 name or today), `intentions` (an array of display strings, empty when the note
 is missing or has no intentions), `headline` (the first intention's display
 text, or `null` when the list is empty; omitted along with `intentions` without
-`--tasks`), and `completed_summary` (`count` of completed ledger entries and
+`--tasks`), `day_span` (the shared live Gap Time block, with `as_of` in RFC 3339
+when the note is today), and `completed_summary` (`count` of completed ledger entries and
 their summed `minutes`: each worked entry's recorded `[t:: Nm]` or stopwatch
 duration; off-clock sessions contribute to neither Worked count nor minutes).
 Its deprecated `untracked_count` remains, and new `off_clock: {count, minutes}`
@@ -11615,7 +11616,10 @@ Each entry adds a derived `homes` object (the shared R9 shape from
 forecast; completed entries are an attribution with `minutes` on each part.
 Human output prints the compatible headline as one bold line under the header
 when present, and appends a dim chip with its forecast `○` or attributed `●`
-dot after the entry name when `chip` is set. The schema stays version `1`.
+dot after the entry name when `chip` is set. It also paints one day ribbon from
+`day_span`: worked sessions, off-clock sessions, gaps, and today's live edge;
+when the day has no span, the line gives the engine's no-span summary. It uses
+color on a TTY and plain text when piped. The schema stays version `1`.
 Calls without `--tasks` omit `homes`. When the day note has an `## Events` section,
 `--tasks` also adds a top-level `events` object; without that section the key is
 omitted. Human output places a compact Calendar block before the Pomodoro rows.

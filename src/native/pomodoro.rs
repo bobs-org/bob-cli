@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     ffi::{OsStr, OsString},
     fs, io,
     ops::Range,
@@ -34,6 +35,7 @@ impl Error {
 struct Options {
     show_stale: bool,
     verbose: bool,
+    gaps: bool,
     worked: bool,
     last: bool,
 }
@@ -65,12 +67,13 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
             println!("{output}");
             0
         }
-        Ok(None) if options.worked || options.last => {
+        Ok(None) if options.worked || options.gaps || options.last => {
             let day_file = day_file();
             match idle_line(
                 &day_file,
                 options.verbose,
                 options.worked,
+                options.gaps,
                 options.last,
             ) {
                 Ok(Some(line)) => {
@@ -103,6 +106,7 @@ fn idle_line(
     day_file: &Path,
     verbose: bool,
     worked: bool,
+    gaps: bool,
     last: bool,
 ) -> io::Result<Option<String>> {
     let contents = match fs::read_to_string(day_file) {
@@ -117,6 +121,36 @@ fn idle_line(
     if worked {
         debug(verbose, format_args!("Worked Pomodoro total: {minutes}m"));
     }
+    let gaps_text = if gaps {
+        let date = day_date(day_file);
+        let day_span = capture_pomodoros::day_span_value(
+            &contents,
+            &scan,
+            date,
+            bob_env::current_datetime(),
+            &BTreeMap::new(),
+        );
+        match (
+            day_span.get("span").filter(|span| !span.is_null()),
+            day_span.get("gaps").and_then(|gaps| gaps.get("minutes")),
+            day_span
+                .get("display")
+                .and_then(|display| display.get("coverage"))
+                .and_then(serde_json::Value::as_str),
+        ) {
+            (Some(_), Some(minutes), Some(coverage)) => {
+                let minutes = minutes.as_i64().unwrap_or_default();
+                debug(
+                    verbose,
+                    format_args!("Gap Time: {minutes}m at {coverage} coverage"),
+                );
+                Some(format!("[GAPS {minutes}m {coverage}]"))
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
     let last_ledger = if last {
         last_closed_pomodoro(&scan, &contents)
     } else {
@@ -139,11 +173,20 @@ fn idle_line(
             .to_string();
         format!("[LAST {}]{task_suffix}", ledger.range)
     });
-    match (worked, last_text) {
-        (true, Some(last)) => Ok(Some(format!("[WORKED {minutes}m] {last}"))),
-        (true, None) => Ok(Some(format!("[WORKED {minutes}m]"))),
-        (false, Some(last)) => Ok(Some(last)),
-        (false, None) => Ok(None),
+    let mut parts = Vec::new();
+    if worked {
+        parts.push(format!("[WORKED {minutes}m]"));
+    }
+    if let Some(gaps) = gaps_text {
+        parts.push(gaps);
+    }
+    if let Some(last) = last_text {
+        parts.push(last);
+    }
+    if parts.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(parts.join(" ")))
     }
 }
 
@@ -424,6 +467,9 @@ fn parse_args(args: Vec<OsString>) -> ParseResult {
             }
             "-s" | "--show-stale" => {
                 options.show_stale = true;
+            }
+            "-g" | "--gaps" => {
+                options.gaps = true;
             }
             "-w" | "--worked" => {
                 options.worked = true;
@@ -826,11 +872,18 @@ pub(crate) fn completion_descriptor() -> ClapCommand {
                 .help("Enable debug tracing"),
         )
         .arg(
-            Arg::new("verbose")
-                .long("verbose")
-                .short('v')
+            Arg::new("gaps")
+                .long("gaps")
+                .short('g')
                 .action(ArgAction::SetTrue)
-                .help("Enable verbose debug output"),
+                .help("Print today's settled Gap Time when no Pomodoro status prints"),
+        )
+        .arg(
+            Arg::new("help")
+                .long("help")
+                .short('h')
+                .action(ArgAction::Help)
+                .help("Show this help message and exit"),
         )
         .arg(
             Arg::new("last")
@@ -849,18 +902,18 @@ pub(crate) fn completion_descriptor() -> ClapCommand {
                 .help("Show open Pomodoros after the stale cutoff"),
         )
         .arg(
+            Arg::new("verbose")
+                .long("verbose")
+                .short('v')
+                .action(ArgAction::SetTrue)
+                .help("Enable verbose debug output"),
+        )
+        .arg(
             Arg::new("worked")
                 .long("worked")
                 .short('w')
                 .action(ArgAction::SetTrue)
                 .help("Print today's worked minutes when no Pomodoro status prints"),
-        )
-        .arg(
-            Arg::new("help")
-                .long("help")
-                .short('h')
-                .action(ArgAction::Help)
-                .help("Show this help message and exit"),
         )
 }
 
@@ -879,8 +932,8 @@ pub(crate) fn tmux_completion_descriptor() -> ClapCommand {
 
 pub(crate) fn help_text() -> String {
     "\
-usage: bob pomodoro [status] [-d|--debug] [-l|--last] [-s|--show-stale]
-       [-v|--verbose] [-w|--worked]
+usage: bob pomodoro [status] [-d|--debug] [-g|--gaps] [-l|--last]
+       [-s|--show-stale] [-v|--verbose] [-w|--worked]
        bob pomodoro status -h
 
 Show the current Pomodoro status from today's Bob daily note.
@@ -895,15 +948,24 @@ Pass --worked when a consumer wants today's worked time instead of empty output:
 whenever no status line would print, the command prints `[WORKED <minutes>m]`,
 the minutes in today's closed worked Pomodoros (each row's recorded `[t:: ]`
 or stopwatch duration). Off-clock rows (`[off:: Nm]`) are omitted; older bare
-timed rows keep their off-clock meaning. A missing daily note reports `[WORKED 0m]`. --worked is
-native-only; the `BOB_CLI_USE_SCRIPT` script fallback rejects it.
+timed rows keep their off-clock meaning. A missing daily note reports
+`[WORKED 0m]`. `--worked` is native-only; the `BOB_CLI_USE_SCRIPT` script
+fallback rejects it.
+
+Pass --gaps when a consumer wants today's settled Gap Time instead of empty
+output. When a timed session gives the day a span, the command prints
+`[GAPS <minutes>m <coverage>%]`; it omits the token when there is no span.
+Coverage counts both worked and off-clock timed rows, while the open gap is
+reported separately and is not included in Gap Time. `--gaps` is native-only;
+the `BOB_CLI_USE_SCRIPT` script fallback rejects it.
 
 Pass --last when a consumer wants today's last closed Pomodoro instead of empty
 output: whenever no status line would print, the command appends
 `[LAST HHMM-HHMM] TASK`, where TASK is the status line's task text for that row
 (the cleaned `— NAME`, the derived home chip for an unnamed linked session, or
-nothing). With --worked, both print on one line, worked first:
-`[WORKED 80m] [LAST 1430-1530] — GYM`. Last means the latest end time in today's
+nothing). With --worked and --last, both print on one line, worked first:
+`[WORKED 80m] [LAST 1430-1530] — GYM`. `--gaps` appears between WORKED and
+LAST when those flags are combined. Last means the latest end time in today's
 note (a midnight-wrapped range ends the next day, so it sorts last; equal ends go
 to the later line); canceled rows and placeholders never count. Any closed timed
 row counts, including off-clock sessions. A missing daily note behaves the same
@@ -916,6 +978,7 @@ environment:
 
 options:
   -d, --debug       enable debug tracing
+  -g, --gaps        print today's settled Gap Time when no Pomodoro status prints
   -h, --help        show this help message and exit
   -l, --last        print today's last closed Pomodoro when no status line prints
   -s, --show-stale  show open Pomodoros after the stale cutoff

@@ -315,6 +315,8 @@ fn pomodoro_status_forms_match_with_and_without_show_stale() {
         &[][..],
         &["--show-stale"][..],
         &["-s"][..],
+        &["--gaps"][..],
+        &["-g"][..],
         &["--worked"][..],
         &["-w"][..],
         &["--last"][..],

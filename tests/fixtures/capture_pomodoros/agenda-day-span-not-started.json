@@ -1,0 +1,98 @@
+{
+  "completed_summary": {
+    "count": 0,
+    "minutes": 0
+  },
+  "count": 1,
+  "date": "2026-08-28",
+  "day_file": "/Users/test/bob/vault/2026/20260828.md",
+  "day_span": {
+    "as_of": "2026-08-28T09:10:00+00:00",
+    "coverage_bp": null,
+    "date": "2026-08-28",
+    "display": {
+      "coverage": "–",
+      "gaps": "–",
+      "open": "–",
+      "span": "–",
+      "summary": "No timed Pomodoros yet on 2026-08-28.",
+      "tracked": "–"
+    },
+    "gaps": {
+      "count": 0,
+      "minutes": 0,
+      "numbered": 0
+    },
+    "quality": "ok",
+    "segments": [],
+    "span": null,
+    "state": "not_started",
+    "tracked": {
+      "minutes": 0,
+      "off_clock": 0,
+      "overlap": 0,
+      "worked": 0
+    },
+    "version": 1,
+    "warnings": []
+  },
+  "headline": null,
+  "intentions": [],
+  "max_task_link_count": 0,
+  "ok": true,
+  "plan_budget": {
+    "links": {
+      "cap": 10,
+      "count": 0,
+      "off_clock": 0,
+      "over": false
+    },
+    "status": "ok"
+  },
+  "pomodoros": [
+    {
+      "child_count": 0,
+      "ends_at": null,
+      "homes": {
+        "chip": null,
+        "hue": null,
+        "kind": "unlinked",
+        "label": "",
+        "parts": [],
+        "state": "forecast"
+      },
+      "is_current": false,
+      "items": [],
+      "line": 3,
+      "name": "LATER",
+      "notes": [],
+      "placeholder": true,
+      "ref": "3:34e1da67",
+      "retired_link_count": 0,
+      "role": "next",
+      "selectable": true,
+      "slug": "later",
+      "start_token": "=later",
+      "starts_at": null,
+      "state": "open",
+      "status_symbol": " ",
+      "task_link_count": null,
+      "themes": [
+        {
+          "hue": "orange",
+          "hue_source": "hash",
+          "key": "later",
+          "name": "LATER"
+        }
+      ],
+      "time_range": null
+    }
+  ],
+  "relative_day_file": "2026/20260828.md",
+  "schema_version": 1,
+  "snoozed": {
+    "next_wake_at": null,
+    "rows": []
+  },
+  "warnings": []
+}

@@ -856,6 +856,10 @@ fn pomodoro_help_documents_show_stale_option() {
         );
         if label != "script fallback bob pomodoro status --help" {
             assert!(
+                help.contains("[-g|--gaps]") && help.contains("-g, --gaps"),
+                "expected gaps help in {label}:\n{help}"
+            );
+            assert!(
                 help.contains("[-w|--worked]") && help.contains("-w, --worked"),
                 "expected worked help in {label}:\n{help}"
             );
@@ -868,16 +872,22 @@ fn pomodoro_help_documents_show_stale_option() {
                 &help,
                 &[
                     "-d, --debug",
+                    "-g, --gaps",
                     "-h, --help",
                     "-l, --last",
                     "-s, --show-stale",
                     "-v, --verbose",
+                    "-w, --worked",
                 ],
             );
         } else {
             assert!(
                 !help.contains("[-l|--last]") && !help.contains("-l, --last"),
                 "script fallback must stay without --last in {label}:\n{help}"
+            );
+            assert!(
+                !help.contains("[-g|--gaps]") && !help.contains("-g, --gaps"),
+                "script fallback must stay without --gaps in {label}:\n{help}"
             );
             assert_text_order(
                 &help,

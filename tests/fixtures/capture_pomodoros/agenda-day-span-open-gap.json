@@ -1,0 +1,107 @@
+{
+  "completed_summary": {
+    "count": 0,
+    "minutes": 0,
+    "off_clock": {
+      "count": 2,
+      "minutes": 60
+    },
+    "untracked_count": 2
+  },
+  "count": 0,
+  "date": "2026-08-28",
+  "day_file": "/Users/test/bob/vault/2026/20260828.md",
+  "day_span": {
+    "as_of": "2026-08-28T09:10:00+00:00",
+    "coverage_bp": 6667,
+    "date": "2026-08-28",
+    "display": {
+      "coverage": "67%",
+      "gaps": "30m",
+      "open": "40m",
+      "open_hint": "x=~0830 fills it",
+      "span": "1h 30m",
+      "summary": "Day span 07:00 to 08:30, 1 hour 30 minutes: 1 hour tracked, 67 percent; 30 minutes in 1 gaps; largest 07:30 to 08:00, 30 minutes; open gap 40 minutes since 08:30.",
+      "tracked": "1h 00m"
+    },
+    "gaps": {
+      "count": 1,
+      "minutes": 30,
+      "numbered": 1
+    },
+    "live": {
+      "fill": "x=~0830",
+      "kind": "open_gap",
+      "minutes": 40,
+      "since": "08:30"
+    },
+    "quality": "ok",
+    "segments": [
+      {
+        "clock": "off_clock",
+        "end": "07:30",
+        "hue": null,
+        "kind": "session",
+        "line": 3,
+        "minutes": 30,
+        "name": "EARLY",
+        "start": "07:00"
+      },
+      {
+        "end": "08:00",
+        "fill": "x=~0730",
+        "kind": "gap",
+        "labelled": true,
+        "minutes": 30,
+        "rank": 1,
+        "segment": "~2",
+        "start": "07:30"
+      },
+      {
+        "clock": "off_clock",
+        "end": "08:30",
+        "hue": null,
+        "kind": "session",
+        "line": 4,
+        "minutes": 30,
+        "name": "LATE",
+        "start": "08:00"
+      }
+    ],
+    "span": {
+      "end": "08:30",
+      "minutes": 90,
+      "start": "07:00"
+    },
+    "state": "open_gap",
+    "tracked": {
+      "minutes": 60,
+      "off_clock": 60,
+      "overlap": 0,
+      "worked": 0
+    },
+    "version": 1,
+    "warnings": []
+  },
+  "headline": null,
+  "intentions": [],
+  "max_task_link_count": 0,
+  "ok": true,
+  "plan_budget": {
+    "links": {
+      "cap": 10,
+      "count": 0,
+      "off_clock": 0,
+      "over": false
+    },
+    "status": "ok"
+  },
+  "pomodoros": [],
+  "relative_day_file": "2026/20260828.md",
+  "schema_version": 1,
+  "snoozed": {
+    "next_wake_at": null,
+    "rows": []
+  },
+  "warnings": []
+}

@@ -6,6 +6,36 @@
   "count": 0,
   "date": "2026-08-28",
   "day_file": "/Users/test/bob/vault/2026/20260828.md",
+  "day_span": {
+    "as_of": "2026-08-28T09:10:00-04:00",
+    "coverage_bp": null,
+    "date": "2026-08-28",
+    "display": {
+      "coverage": "–",
+      "gaps": "–",
+      "open": "–",
+      "span": "–",
+      "summary": "No timed Pomodoros yet on 2026-08-28.",
+      "tracked": "–"
+    },
+    "gaps": {
+      "count": 0,
+      "minutes": 0,
+      "numbered": 0
+    },
+    "quality": "ok",
+    "segments": [],
+    "span": null,
+    "state": "not_started",
+    "tracked": {
+      "minutes": 0,
+      "off_clock": 0,
+      "overlap": 0,
+      "worked": 0
+    },
+    "version": 1,
+    "warnings": []
+  },
   "headline": null,
   "intentions": [],
   "max_task_link_count": 0,
