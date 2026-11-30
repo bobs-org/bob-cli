@@ -21,6 +21,7 @@ use super::{
     range::RangeSpec,
     registry::{
         build_registry, Direction, MetricDef, MetricRegistry, MetricSpec,
+        SpanMeasure,
     },
     report::{
         ClockOption, ClockReport, HealthReport, JournalHealthReport,
@@ -32,6 +33,7 @@ use super::{
         build_metric_series, format_minutes, lead_in_start, resolve_range,
         ResolvedRange,
     },
+    span::{self, SpanCache},
 };
 use crate::native::config::{load_stats_config, load_theme_sources_from};
 use crate::native::{
@@ -65,6 +67,7 @@ pub(crate) fn compute(
     let index = StatsIndex::read(&request.vault, request.now)?;
     let homes = HomesEngine::new(&index);
     let theme_sources = load_theme_sources_from(&request.config);
+    let span_cache = SpanCache::new(&index, request);
 
     // Probe pass over an empty date span: tracking starts are index-derived,
     // so this yields every metric's inferred since without any daily values.
@@ -82,6 +85,7 @@ pub(crate) fn compute(
             &homes,
             def.canonical_clock(),
             &theme_sources,
+            &span_cache,
         ) {
             probe.insert(def.id.clone(), evaluation);
         }
@@ -101,6 +105,7 @@ pub(crate) fn compute(
                 &homes,
                 effective,
                 &theme_sources,
+                &span_cache,
             )
         {
             display_probe.insert(def.id.clone(), evaluation);
@@ -143,6 +148,7 @@ pub(crate) fn compute(
             &homes,
             def.canonical_clock(),
             &theme_sources,
+            &span_cache,
         ) {
             evaluations.insert(def.id.clone(), evaluation);
         }
@@ -162,6 +168,7 @@ pub(crate) fn compute(
                 &homes,
                 effective,
                 &theme_sources,
+                &span_cache,
             )
         {
             display.insert(def.id.clone(), evaluation);
@@ -176,10 +183,16 @@ pub(crate) fn compute(
     let collect_sessions = selected
         .iter()
         .any(|def| matches!(def.spec, MetricSpec::Pomodoro { .. }));
+    let (span_dates, day_spans_truncated) =
+        span_cache.eligible_dates(&resolved);
+    span_cache.enrich(&span_dates, &homes, &theme_sources);
+    let day_spans = span_cache.serialize(&span_dates);
+    let gap_time = span_cache.gap_time(&resolved);
     let (mut catalog, homes_health, homes_warnings, sessions) = homes.finish(
         &index,
         resolved.report.start,
         health_end,
+        today,
         collect_sessions,
         request.clock,
         &request.vault,
@@ -190,13 +203,21 @@ pub(crate) fn compute(
         let evaluation = display
             .get(def.id.as_str())
             .expect("the dispatcher evaluates every selected metric kind");
-        let series = build_metric_series(
+        let mut series = build_metric_series(
             &evaluation.values,
             &def.id,
             def.unit,
             &resolved,
             def.kind_name() == "checklist",
         );
+        if matches!(
+            def.spec,
+            MetricSpec::Span {
+                measure: SpanMeasure::Coverage
+            }
+        ) {
+            span::clamp_metric_series(&mut series);
+        }
         let mut parts_summary = series.parts_summary;
         label_parts(&mut parts_summary, &catalog);
         let effective = def.effective_clock(request.clock);
@@ -241,8 +262,9 @@ pub(crate) fn compute(
         });
     }
 
-    prune_home_catalog(&mut catalog, &metrics, &sessions);
-    let theme_hues = report_theme_hues(&request.vault, today, &metrics);
+    prune_home_catalog(&mut catalog, &metrics, &sessions, &day_spans);
+    let theme_hues =
+        report_theme_hues(&request.vault, today, &metrics, &day_spans);
 
     let mut health = index_health(&index);
     health.homes = homes_health;
@@ -278,6 +300,9 @@ pub(crate) fn compute(
         homes: catalog,
         theme_hues,
         sessions,
+        gap_time,
+        day_spans,
+        day_spans_truncated,
     })
 }
 
@@ -285,8 +310,12 @@ fn report_theme_hues(
     vault: &std::path::Path,
     today: NaiveDate,
     metrics: &[MetricReport],
+    day_spans: &[serde_json::Value],
 ) -> BTreeMap<String, ThemeRef> {
     let mut keys = BTreeSet::new();
+    for key in span::day_span_type_keys(day_spans) {
+        keys.insert(normalize_component(&key));
+    }
     for metric in metrics {
         for dimension in ["theme", "task_type"] {
             if let Some(parts) = metric.parts_summary.get(dimension) {
@@ -333,8 +362,10 @@ fn prune_home_catalog(
     catalog: &mut BTreeMap<String, super::report::HomeCatalogEntry>,
     metrics: &[MetricReport],
     sessions: &[super::report::SessionFact],
+    day_spans: &[serde_json::Value],
 ) {
     let mut used = BTreeSet::new();
+    used.extend(span::day_span_home_keys(day_spans));
     for metric in metrics {
         for (dimension, parts) in &metric.parts_summary {
             if dimension == "area"
@@ -409,6 +440,7 @@ fn evaluate_one(
     homes: &HomesEngine<'_>,
     clock: StatsClock,
     theme_sources: &ThemeSources,
+    span_cache: &SpanCache<'_>,
 ) -> Option<MetricEvaluation> {
     match &def.spec {
         MetricSpec::Pomodoro { .. }
@@ -440,6 +472,15 @@ fn evaluate_one(
             global_since,
             range_start,
         ),
+        MetricSpec::Span { measure } => Some(span::evaluate_span(
+            def,
+            index,
+            dates,
+            today,
+            global_since,
+            span_cache,
+            *measure,
+        )),
     }
 }
 
@@ -585,7 +626,7 @@ mod tests {
     }
 
     /// Stats config exercising every metric kind through the same compute
-    /// path: the eleven built-ins plus one custom metric per kind.
+    /// path: the thirteen built-ins plus one custom metric per kind.
     fn golden_config() -> String {
         [
             "stats:",
@@ -632,9 +673,11 @@ mod tests {
         path
     }
 
-    /// The golden request: all eleven built-ins plus the six customs over
+    /// The golden request: all thirteen built-ins plus the six customs over
     /// the explicit 2026-10-08..2026-10-11 window (complete 10-08..10-10,
     /// prior 10-05..10-07, provisional today 10-11) with day grouping.
+    /// Explicit selection keeps M1–M17 on the original eleven; span
+    /// metrics are asserted on `tests/fixtures/stats/span_vault/`.
     fn golden_request(vault: PathBuf, config: PathBuf) -> StatsRequest {
         let mut request = StatsRequest::at(vault, config, fixed_now());
         request.selection = MetricSelection::Explicit(
@@ -726,11 +769,14 @@ mod tests {
             crate::native::pomodoro_themes::HueSource::Exempt
         );
         assert!(report.theme_hues["sase"].known);
-        assert_eq!(report.warnings.len(), 4);
+        assert_eq!(report.warnings.len(), 5);
         assert!(report
             .warnings
             .iter()
-            .filter(|warning| warning.code != "clock_unstamped")
+            .filter(|warning| {
+                warning.code != "clock_unstamped"
+                    && warning.code != "open_past_pomodoro"
+            })
             .all(|warning| warning.code == "journal_gap"));
         assert_eq!(
             report
@@ -739,6 +785,20 @@ mod tests {
                 .filter(|warning| warning.code == "clock_unstamped")
                 .count(),
             1
+        );
+        assert_eq!(
+            report
+                .warnings
+                .iter()
+                .filter(|warning| warning.code == "open_past_pomodoro")
+                .count(),
+            1
+        );
+        assert_eq!(report.health.homes.open_past_pomodoros, 1);
+        assert_eq!(report.health.homes.open_past_pomodoro_rows.len(), 1);
+        assert_eq!(
+            report.health.homes.open_past_pomodoro_rows[0].date,
+            day(10)
         );
 
         // Explicit ranges carry no preset; the end stays yesterday while
@@ -3126,5 +3186,380 @@ stats:
                 "{id} unchanged by archive move"
             );
         }
+    }
+
+    fn span_vault() -> PathBuf {
+        PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/stats/span_vault"
+        ))
+    }
+
+    fn span_now() -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, 11, 30)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap()
+    }
+
+    fn span_day(day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 11, day).unwrap()
+    }
+
+    fn span_config() -> String {
+        [
+            "stats:",
+            "  metrics:",
+            "    idle:",
+            "      label: Idle",
+            "      kind: formula",
+            "      expr: gaps",
+            "      unit: minutes",
+            "",
+        ]
+        .join("\n")
+    }
+
+    fn span_request(vault: PathBuf, config: PathBuf) -> StatsRequest {
+        let mut request = StatsRequest::at(vault, config, span_now());
+        request.selection = MetricSelection::Explicit(
+            ["gaps", "coverage", "idle", "worked"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+        );
+        request.range = Some("2026-11-27..2026-11-30".to_string());
+        request.grouping = Grouping::Day;
+        request
+    }
+
+    fn span_report() -> crate::native::stats::report::StatsReport {
+        let dir = TempDir::new().unwrap();
+        let config = write_config(&dir, &span_config());
+        let _config_guard =
+            TestEnvGuard::set(&[("BOB_CONFIG_FILE", Some(config.as_os_str()))]);
+        compute(&span_request(span_vault(), config)).expect("span fixture")
+    }
+
+    #[test]
+    fn span_vault_pools_coverage_and_reports_open_past() {
+        let report = span_report();
+        assert!(report.ok);
+        assert_eq!(report.today, span_day(30));
+        assert!(!report.day_spans_truncated);
+        assert_eq!(report.day_spans.len(), 3);
+
+        let gaps = metric(&report, "gaps");
+        assert_eq!(gaps.kind, "span");
+        assert_eq!(gaps.unit, "minutes");
+        assert_eq!(gaps.direction, "down");
+        assert_eq!(gaps.color, "gray");
+        assert_eq!(gaps.origin, "builtin");
+        assert_eq!(gaps.source, "derived");
+        assert_eq!(gaps.since, Some(span_day(27)));
+        expect_point(
+            &gaps.points[0],
+            span_day(27),
+            None,
+            DataQuality::Missing,
+            false,
+        );
+        assert_eq!(
+            gaps.points[0].reason.as_deref(),
+            Some("no timed Pomodoros")
+        );
+        expect_point(
+            &gaps.points[1],
+            span_day(28),
+            Some(60),
+            DataQuality::Ok,
+            false,
+        );
+        expect_point(
+            &gaps.points[2],
+            span_day(29),
+            Some(0),
+            DataQuality::Partial,
+            false,
+        );
+        expect_point(
+            &gaps.points[3],
+            span_day(30),
+            Some(0),
+            DataQuality::Ok,
+            true,
+        );
+        assert_eq!(gaps.points[1].parts["gap_size"]["1h_to_3h"], 60);
+        assert_eq!(gaps.points[1].parts["hour"]["09"], 60);
+        let size_label = gaps.parts_summary["gap_size"]
+            .iter()
+            .find(|part| part.key == "1h_to_3h")
+            .unwrap();
+        assert_eq!(size_label.label.as_deref(), Some("1–3h"));
+        let hour_label = gaps.parts_summary["hour"]
+            .iter()
+            .find(|part| part.key == "09")
+            .unwrap();
+        assert_eq!(hour_label.label.as_deref(), Some("09:00"));
+        assert_eq!(gaps.summary.total.as_ref().unwrap().value, Some(60));
+
+        let coverage = metric(&report, "coverage");
+        assert_eq!(coverage.kind, "span");
+        assert_eq!(coverage.unit, "ratio");
+        assert_eq!(coverage.direction, "up");
+        assert_eq!(coverage.color, "green");
+        expect_point(
+            &coverage.points[1],
+            span_day(28),
+            Some(6667),
+            DataQuality::Ok,
+            false,
+        );
+        assert_eq!(coverage.points[1].num, Some(120));
+        assert_eq!(coverage.points[1].den, Some(180));
+        assert_eq!(coverage.points[1].display, "67%");
+        expect_point(
+            &coverage.points[2],
+            span_day(29),
+            Some(10_000),
+            DataQuality::Partial,
+            false,
+        );
+        assert_eq!(coverage.points[2].num, Some(30));
+        assert_eq!(coverage.points[2].den, Some(30));
+        assert_eq!(
+            coverage.summary.headline.value,
+            Some(7143),
+            "pooled 150/210, not the mean of 67% and 100%"
+        );
+        assert_eq!(coverage.summary.headline.display, "71%");
+        assert!(coverage.points.iter().all(|point| point.typical.is_none()));
+
+        let idle = metric(&report, "idle");
+        assert_eq!(idle.kind, "formula");
+        assert_eq!(idle.points[1].value, Some(60));
+        assert_eq!(idle.points[2].value, Some(0));
+
+        let worked = metric(&report, "worked");
+        assert_eq!(worked.points[1].value, Some(60));
+        assert_eq!(worked.points[2].value, Some(30));
+        assert_eq!(worked.points[3].value, Some(60));
+
+        assert_eq!(report.health.homes.open_past_pomodoros, 1);
+        assert_eq!(report.health.homes.open_past_pomodoro_rows.len(), 1);
+        assert_eq!(
+            report.health.homes.open_past_pomodoro_rows[0].date,
+            span_day(29)
+        );
+        assert_eq!(
+            report
+                .warnings
+                .iter()
+                .filter(|warning| warning.code == "open_past_pomodoro")
+                .count(),
+            1
+        );
+        let open_past = report
+            .warnings
+            .iter()
+            .find(|warning| warning.code == "open_past_pomodoro")
+            .unwrap();
+        assert!(open_past.metric.is_none());
+        assert!(open_past.message.contains("1 open timed Pomodoro"));
+
+        assert_eq!(report.gap_time.by_hour.len(), 24);
+        assert_eq!(report.gap_time.by_hour[8].tracked, 90);
+        assert_eq!(report.gap_time.by_hour[8].gaps, 0);
+        assert_eq!(report.gap_time.by_hour[8].coverage_bp, Some(10_000));
+        assert_eq!(report.gap_time.by_hour[9].tracked, 0);
+        assert_eq!(report.gap_time.by_hour[9].gaps, 60);
+        assert_eq!(report.gap_time.by_hour[9].coverage_bp, Some(0));
+        assert_eq!(report.gap_time.by_hour[9].display.coverage, "0%");
+        assert_eq!(report.gap_time.by_hour[10].tracked, 60);
+        assert_eq!(report.gap_time.by_hour[0].coverage_bp, None);
+        assert_eq!(report.gap_time.by_hour[0].display.coverage, "–");
+        let hour_to_3h = report
+            .gap_time
+            .by_size
+            .iter()
+            .find(|bucket| bucket.key == "1h_to_3h")
+            .unwrap();
+        assert_eq!(hour_to_3h.minutes, 60);
+        assert_eq!(hour_to_3h.count, 1);
+        assert_eq!(hour_to_3h.label, "1–3h");
+        assert_eq!(report.gap_time.top_gaps.len(), 1);
+        assert_eq!(report.gap_time.top_gaps[0].date, span_day(28));
+        assert_eq!(report.gap_time.top_gaps[0].start, "09:00");
+        assert_eq!(report.gap_time.top_gaps[0].end, "10:00");
+        assert_eq!(report.gap_time.top_gaps[0].minutes, 60);
+
+        let dates: Vec<&str> = report
+            .day_spans
+            .iter()
+            .map(|block| block["date"].as_str().unwrap())
+            .collect();
+        assert_eq!(dates, ["2026-11-28", "2026-11-29", "2026-11-30"]);
+        let day_a = &report.day_spans[0];
+        assert_eq!(day_a["span"]["minutes"], 180);
+        assert_eq!(day_a["tracked"]["minutes"], 120);
+        assert_eq!(day_a["gaps"]["minutes"], 60);
+        assert_eq!(day_a["coverage_bp"], 6667);
+        let session = day_a["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|segment| {
+                segment["kind"] == "session" && segment["name"] == "SASE"
+            })
+            .expect("SASE session");
+        assert_eq!(session["clock"], "worked");
+        assert_eq!(session["root"], "sase.md");
+        assert!(report.homes.contains_key("sase.md"));
+        assert_eq!(report.day_spans[2]["live"]["kind"], "open_gap");
+    }
+
+    #[test]
+    fn span_metrics_agree_across_clock_lenses() {
+        let dir = TempDir::new().unwrap();
+        let config = write_config(&dir, "stats:\n");
+        let _config_guard =
+            TestEnvGuard::set(&[("BOB_CONFIG_FILE", Some(config.as_os_str()))]);
+        let mut values = Vec::new();
+        for clock in
+            [StatsClock::Worked, StatsClock::OffClock, StatsClock::Total]
+        {
+            let mut request = span_request(span_vault(), config.clone());
+            request.clock = clock;
+            request.selection =
+                MetricSelection::Explicit(vec!["gaps".to_string()]);
+            let report = compute(&request).expect("clock lens");
+            let gaps = metric(&report, "gaps");
+            values.push(
+                gaps.points
+                    .iter()
+                    .map(|point| (point.date, point.value, point.quality))
+                    .collect::<Vec<_>>(),
+            );
+            assert!(gaps.parameters.as_ref().unwrap().clock.is_none());
+        }
+        assert_eq!(values[0], values[1]);
+        assert_eq!(values[1], values[2]);
+    }
+
+    #[test]
+    fn span_only_selection_keeps_segment_homes_and_window_summary() {
+        let dir = TempDir::new().unwrap();
+        let config = write_config(&dir, "stats:\n");
+        let _config_guard =
+            TestEnvGuard::set(&[("BOB_CONFIG_FILE", Some(config.as_os_str()))]);
+        let mut request = span_request(span_vault(), config);
+        request.selection = MetricSelection::Explicit(vec!["gaps".to_string()]);
+        let report = compute(&request).expect("gaps only");
+        assert!(report.sessions.is_empty());
+        assert!(report.homes.contains_key("sase.md"));
+        assert_eq!(report.gap_time.top_gaps[0].minutes, 60);
+        assert_eq!(report.metrics.len(), 1);
+        assert_eq!(report.metrics[0].id, "gaps");
+    }
+
+    #[test]
+    fn week_grouping_serializes_only_today_day_span() {
+        let dir = TempDir::new().unwrap();
+        let config = write_config(&dir, "stats:\n");
+        let _config_guard =
+            TestEnvGuard::set(&[("BOB_CONFIG_FILE", Some(config.as_os_str()))]);
+        let mut request = span_request(span_vault(), config);
+        request.grouping = Grouping::Week;
+        request.selection = MetricSelection::Explicit(vec!["gaps".to_string()]);
+        let report = compute(&request).expect("week grouping");
+        assert_eq!(report.day_spans.len(), 1);
+        assert_eq!(report.day_spans[0]["date"], "2026-11-30");
+        assert_eq!(
+            metric(&report, "gaps")
+                .summary
+                .total
+                .as_ref()
+                .unwrap()
+                .value,
+            Some(60)
+        );
+    }
+
+    #[test]
+    fn default_overview_omits_span_builtins() {
+        let dir = TempDir::new().unwrap();
+        let config = write_config(&dir, "stats:\n");
+        let request = StatsRequest::at(span_vault(), config, span_now());
+        let report = compute(&request).expect("overview");
+        let ids: Vec<&str> = report
+            .metrics
+            .iter()
+            .map(|metric| metric.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "worked",
+                "reviewed",
+                "done",
+                "created",
+                "net",
+                "review_closed"
+            ]
+        );
+        assert!(report.gap_time.by_hour.len() == 24);
+    }
+
+    #[test]
+    fn open_past_detail_caps_at_fifty_and_keeps_the_exact_count() {
+        let workspace = TempDir::new().unwrap();
+        let vault = workspace.path().join("vault");
+        std::fs::create_dir_all(vault.join("2026")).unwrap();
+        let settings =
+            vault.join(".obsidian/plugins/obsidian-tasks-plugin/data.json");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        std::fs::write(
+            &settings,
+            std::fs::read_to_string(
+                fixture_vault()
+                    .join(".obsidian/plugins/obsidian-tasks-plugin/data.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let start = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
+        for offset in 0..51 {
+            let date = start + chrono::Duration::days(offset);
+            let path = vault.join(format!("2026/{}.md", date.format("%Y%m%d")));
+            std::fs::write(
+                path,
+                "## Pomodoros\n- [ ] (1000-1030) — leftover\n",
+            )
+            .unwrap();
+        }
+        let dir = TempDir::new().unwrap();
+        let config = write_config(&dir, "stats:\n");
+        let today = NaiveDate::from_ymd_opt(2026, 11, 21)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+        let mut request = StatsRequest::at(vault, config, today);
+        request.selection = MetricSelection::Explicit(vec!["gaps".to_string()]);
+        request.range = Some("2026-10-01..2026-11-21".to_string());
+        request.grouping = Grouping::Day;
+        let report = compute(&request).expect("51 open past rows");
+        assert_eq!(report.health.homes.open_past_pomodoros, 51);
+        assert_eq!(report.health.homes.open_past_pomodoro_rows.len(), 50);
+        assert_eq!(report.health.homes.open_past_pomodoro_rows[0].date, start);
+        assert_eq!(
+            report.health.homes.open_past_pomodoro_rows[49].date,
+            NaiveDate::from_ymd_opt(2026, 11, 19).unwrap()
+        );
+        let warning = report
+            .warnings
+            .iter()
+            .find(|warning| warning.code == "open_past_pomodoro")
+            .unwrap();
+        assert!(warning.message.starts_with("51 open timed Pomodoros"));
     }
 }

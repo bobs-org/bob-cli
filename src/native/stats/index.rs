@@ -13,7 +13,9 @@ use super::clock::StatsClock;
 use super::error::StatsError;
 use crate::native::{
     capture_pomodoros, capture_pomodoros_agenda, collect_done, dataview,
-    pomodoro_homes, projects, task_dependencies::is_archive_path,
+    day_span::{self, adapter::SpanRow},
+    pomodoro_homes, projects,
+    task_dependencies::is_archive_path,
     vault_links::NoteIndex,
 };
 
@@ -78,6 +80,13 @@ pub(crate) struct DailyNoteInputs {
     pub(crate) path: String,
     pub(crate) has_pomodoros_heading: bool,
     pub(crate) closed_pomodoros: Vec<PomodoroSession>,
+    /// Geometry inputs for the shared day-span engine, including open and
+    /// malformed rows. Placeholders, canceled rows, and zero-length rows
+    /// are already excluded by the adapter.
+    pub(crate) span_rows: Vec<SpanRow>,
+    /// Open timed rows retained for presentation and forgotten-open health.
+    /// These never join [`closed_pomodoros`] or credit calculations.
+    pub(crate) open_timed: Vec<PomodoroSession>,
     pub(crate) frontmatter_fields: BTreeMap<String, String>,
     pub(crate) inline_fields: BTreeMap<String, String>,
 }
@@ -676,59 +685,82 @@ fn parse_daily_note(relative: &str, contents: &str) -> DailyNoteInputs {
     let scan = capture_pomodoros::scan(contents);
     let lines = contents.lines().collect::<Vec<_>>();
     let prepared = pomodoro_homes::prepare_session_scan(contents);
+    let span_rows = day_span::adapter::adapt_scan(contents, &scan);
     let closed_pomodoros = scan
         .entries
         .iter()
         .filter(|entry| {
             entry.state == capture_pomodoros::PomodoroState::Completed
         })
-        .map(|entry| {
-            let raw_line = entry
-                .line
-                .checked_sub(1)
-                .and_then(|line| lines.get(line).copied())
-                .unwrap_or("");
-            let clock = crate::native::pomodoro::session_clock(raw_line);
-            let stamp = crate::native::capture::clock_stamp(raw_line);
-            let untracked = matches!(
-                clock,
-                crate::native::capture::SessionClock::OffClock { .. }
-            );
-            let recorded = match clock {
-                crate::native::capture::SessionClock::Worked { minutes }
-                | crate::native::capture::SessionClock::OffClock {
-                    minutes,
-                    ..
-                } => u32::try_from(minutes).ok(),
-                crate::native::capture::SessionClock::Placeholder => None,
-            };
-            let range = entry
+        .map(|entry| session_from_scan_entry(entry, &lines, &prepared))
+        .collect();
+    let mut open_timed = scan
+        .entries
+        .iter()
+        .filter(|entry| {
+            entry.state == capture_pomodoros::PomodoroState::Open
+                && !entry.placeholder
+        })
+        .filter(|entry| {
+            entry
                 .time_range
                 .as_deref()
-                .and_then(capture_pomodoros_agenda::range_minutes)
-                .and_then(|minutes| u32::try_from(minutes).ok());
-            PomodoroSession {
-                name: entry.name.clone(),
-                recorded_minutes: recorded,
-                range_minutes: range,
-                time_range: entry.time_range.clone(),
-                line: u32::try_from(entry.line).unwrap_or(u32::MAX),
-                links: pomodoro_homes::counted_session_links_from_scan(
-                    &prepared,
-                    entry.line.saturating_sub(1),
-                ),
-                clock,
-                stamp,
-                untracked,
-            }
+                .and_then(day_span::interval::parse_interval)
+                .is_some_and(|(start, end)| start != end)
         })
-        .collect();
+        .map(|entry| session_from_scan_entry(entry, &lines, &prepared))
+        .collect::<Vec<_>>();
+    open_timed.sort_by_key(|session| session.line);
     DailyNoteInputs {
         path: relative.to_string(),
         has_pomodoros_heading: scan.has_section,
         closed_pomodoros,
+        span_rows,
+        open_timed,
         frontmatter_fields,
         inline_fields,
+    }
+}
+
+fn session_from_scan_entry(
+    entry: &capture_pomodoros::PomodoroEntry,
+    lines: &[&str],
+    prepared: &crate::native::capture_pomodoro_start::PreparedSessionScan<'_>,
+) -> PomodoroSession {
+    let raw_line = entry
+        .line
+        .checked_sub(1)
+        .and_then(|line| lines.get(line).copied())
+        .unwrap_or("");
+    let clock = crate::native::pomodoro::session_clock(raw_line);
+    let stamp = crate::native::capture::clock_stamp(raw_line);
+    let untracked =
+        matches!(clock, crate::native::capture::SessionClock::OffClock { .. });
+    let recorded = match clock {
+        crate::native::capture::SessionClock::Worked { minutes }
+        | crate::native::capture::SessionClock::OffClock { minutes, .. } => {
+            u32::try_from(minutes).ok()
+        }
+        crate::native::capture::SessionClock::Placeholder => None,
+    };
+    let range = entry
+        .time_range
+        .as_deref()
+        .and_then(capture_pomodoros_agenda::range_minutes)
+        .and_then(|minutes| u32::try_from(minutes).ok());
+    PomodoroSession {
+        name: entry.name.clone(),
+        recorded_minutes: recorded,
+        range_minutes: range,
+        time_range: entry.time_range.clone(),
+        line: u32::try_from(entry.line).unwrap_or(u32::MAX),
+        links: pomodoro_homes::counted_session_links_from_scan(
+            prepared,
+            entry.line.saturating_sub(1),
+        ),
+        clock,
+        stamp,
+        untracked,
     }
 }
 
@@ -1219,6 +1251,8 @@ mod tests {
         let daily = DailyNoteInputs {
             path: "2026/20261011.md".to_string(),
             has_pomodoros_heading: true,
+            span_rows: Vec::new(),
+            open_timed: Vec::new(),
             closed_pomodoros: vec![PomodoroSession {
                 name: Some("GTD".to_string()),
                 recorded_minutes: Some(25),
@@ -1425,6 +1459,9 @@ mod tests {
         assert_eq!(note.path, "2026/20261011.md");
         assert!(note.has_pomodoros_heading);
         assert_eq!(note.closed_pomodoros.len(), 2);
+        assert_eq!(note.open_timed.len(), 1);
+        assert_eq!(note.open_timed[0].name.as_deref(), Some("OPEN"));
+        assert_eq!(note.span_rows.len(), 3);
         assert_eq!(note.closed_pomodoros[0].recorded_minutes, Some(25));
         assert_eq!(note.closed_pomodoros[0].range_minutes, Some(30));
         assert!(!note.closed_pomodoros[0].untracked);

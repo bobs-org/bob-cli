@@ -131,7 +131,9 @@ pub(crate) fn evaluate_with_homes(
             };
             (inferred, values, Vec::new())
         }
-        MetricSpec::Formula { .. } | MetricSpec::Journal { .. } => {
+        MetricSpec::Formula { .. }
+        | MetricSpec::Journal { .. }
+        | MetricSpec::Span { .. } => {
             return None;
         }
     };

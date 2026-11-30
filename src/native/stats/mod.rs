@@ -18,6 +18,7 @@ pub(crate) mod report;
 pub(crate) mod request;
 pub(crate) mod series;
 mod session_facts;
+pub(crate) mod span;
 pub(crate) mod typical;
 pub(crate) mod value;
 
@@ -95,6 +96,9 @@ mod tests {
             homes: Default::default(),
             theme_hues: Default::default(),
             sessions: Vec::new(),
+            gap_time: report::GapTimeReport::empty(),
+            day_spans: Vec::new(),
+            day_spans_truncated: false,
         };
         let _value = DailyValue {
             date: today,

@@ -40,7 +40,7 @@ pub(crate) struct ResolvedRange {
 }
 
 impl ResolvedRange {
-    fn display_span(&self) -> Option<DateSpan> {
+    pub(crate) fn display_span(&self) -> Option<DateSpan> {
         match (self.complete, self.includes_today) {
             (Some(span), true) => Some(DateSpan {
                 start: span.start,

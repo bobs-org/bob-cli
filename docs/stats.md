@@ -121,7 +121,7 @@ pass feeds all metrics, and repeated calls return byte-identical JSON.
 
 ## Metric kinds
 
-Six configurable kinds share the common `label`, `unit`, `direction`, `color`,
+Seven configurable kinds share the common `label`, `unit`, `direction`, `color`,
 `since`, and `description` fields. Palette values are color names
 (`orange`, `violet`, `green`, `blue`, `gray`), never hex.
 
@@ -181,6 +181,17 @@ Six configurable kinds share the common `label`, `unit`, `direction`, `color`,
   parentheses, and `+ - * /` with checked math (half-away-from-zero
   division; division by zero and overflow are `null` with a reason, never a
   panic). Null inputs propagate null with the worst input quality.
+- `span`: settled Gap Time inside the day's timed-Pomodoro envelope.
+  `measure` is required: `gaps` (minutes, default color gray, direction
+  down) or `coverage` (ratio, green, up). Geometry unions both clocks and
+  ignores `-k` / `clock:`. There is no task, type, or `in:` filter. An
+  eligible day without a span is `null`/`missing` with reason `no timed
+  Pomodoros`. Coverage sets `num` to tracked minutes and `den` to span
+  minutes, value in basis points; aggregation pools those, never averages
+  daily percentages. Display never shows 100% with a remaining gap or 0%
+  with tracked minutes. Trailing open gaps on today are excluded from
+  settled gaps and coverage. Adoption follows the first `## Pomodoros`
+  heading, the same boundary as Worked.
 
 ## Built-in catalog
 
@@ -201,6 +212,8 @@ count in `done`, `created`, and `dropped` and appear as the `ref` kind part.
 | `keep_rate` | journal, keep_rate, pending+next | ratio / violet / neutral | Keep share of PENDING/NEXT answers on D. |
 | `review_time` | pomodoro, minutes, `in: [gtd]` | minutes / orange / neutral | Minutes attributed to tasks in, or rooted at, `gtd`, the GTD area that roots each daily `^gtd` row; redefine `stats.metrics.review_time` if your review lives elsewhere. |
 | `sessions` | pomodoro, count | count / orange / neutral | Closed Pomodoro rows on D; a credit-neutral coalesced row counts as one session and preserves each task's minutes. |
+| `gaps` | span, gaps | minutes / gray / down | Settled uncovered minutes inside the day's span of timed Pomodoros. Open trailing gaps on today are excluded. |
+| `coverage` | span, coverage | ratio / green / up | Pooled tracked minutes over span minutes. Pools `num`/`den`; never an average of daily percentages. |
 
 ## Clocks
 
@@ -340,7 +353,14 @@ stats:
       kind: formula
       expr: done + dropped
       unit: signed
+    idle:             # span; omit from overview unless opted in
+      label: Idle
+      kind: span
+      measure: gaps
 ```
+
+Opt into Gap Time on the glance with `overview: [worked, gaps, coverage, done]`.
+The default overview stays the original six.
 
 **Defaults.** Missing config file, absent `stats:` block, and unknown keys
 (including plugin-only `bob_path` and `day_strip`) all fall back to
@@ -376,17 +396,19 @@ definitions (plus downstream dependents) with local warnings.
   (`signed` is accepted for formulas, e.g. `net`; `unit: ratio` is rejected
   for formulas because they have no num/den). There is no unit fallback.
 - `clock` accepts only `worked`, `off-clock`, or `total`, and only on
-  `pomodoro`; anything else drops that entry with an `invalid_metric`
-  warning.
+  `pomodoro`; anything else (including `clock` on `span`) drops that entry
+  with an `invalid_metric` warning.
 - Missing required fields (`label`, `kind`, task `event`, field `field`,
-  formula `expr`, journal `select`) invalidate that metric entry only.
+  formula `expr`, journal `select`, span `measure`) invalidate that metric
+  entry only. Span `measure` must be `gaps` or `coverage`.
 
 ## Data model and quality
 
 Every metric yields one value per date: an integer `value` (or `null`), an
 optional ratio `num`/`den` in basis points, a quality, an optional non-ok
 reason, and dimension parts (`area`, `root_parent`, `project`, `theme`,
-`task_type`, `kind`, `note`, `tier`, `outcome`, `met`/`missed`). Pomodoro and task
+`task_type`, `kind`, `note`, `tier`, `outcome`, `met`/`missed`, plus span
+`gap_size` and `hour`). Pomodoro and task
 metrics add `area`, `root_parent`, and `project` homes from the shared
 resolver in [pomodoro-homes.md](pomodoro-homes.md), including a set
 `[root:: X]` field (R11): task-metric `area` / `root_parent` / `project`
@@ -469,7 +491,10 @@ that is neither area nor project; `key` names `offclock` or `offclock_types`),
 plus an additive `note_offclock_shadowed` list for dual-key notes whose
 `offclock:` is ignored because `offclock_types:` decides, and additive
 `root_field_invalid` / `root_field_not_root` lists keyed by
-`(path, line)`). The clock diagnostics add `off_clock_sessions` (deprecated
+`(path, line)`), plus additive `open_past_pomodoros` (exact count of timed
+open Pomodoros in the displayed window strictly before today) and
+`open_past_pomodoro_rows` (`{date, path, line, time_range}`, at most 50,
+ordered by date then line). The clock diagnostics add `off_clock_sessions` (deprecated
 `untracked_sessions` stays equal to it during the compatibility window),
 `unstamped_sessions`, `clock_conflicts`, `clock_drift`, `overlap_minutes`, and
 an `overlaps` list of `{date, lines, minutes}` pairs (at most 50 entries
@@ -482,7 +507,7 @@ lists are omitted. Matching
 `note_offclock_invalid`, `note_offclock_ignored`, `note_offclock_shadowed`,
 `area_hue_collision`, `root_field_invalid`,
 `root_field_not_root`, `clock_conflict`, `clock_drift`, `clock_unstamped`, and
-`clock_overlap`, once each. `invalid_dates` counts a task
+`clock_overlap`, and `open_past_pomodoro`, once each. `invalid_dates` counts a task
 when created, done, or cancelled is malformed or future, or when scheduled
 is malformed. A future `scheduled` date is ordinary planning data and does
 not count. Daily-note field extraction skips task lines and ordered-list
@@ -601,7 +626,9 @@ every home used in the report (`label`, `kind` project|area|bucket, `area`,
 entries; additive `hue_source`, and every referenced root
 present even when only a leaf carries minutes),
 and a top-level `sessions` array when the
-report includes at least one pomodoro metric. `homes.<key>.hue_source`
+report includes at least one pomodoro metric. Every report also carries
+`gap_time` (complete-window hour, size, and top-gap breakdowns) and may
+carry bounded `day_spans` plus `day_spans_truncated`. `homes.<key>.hue_source`
 says where the entry's `hue` came from ([pomodoro-homes.md R8](pomodoro-homes.md#r8-area-hues)):
 `color` (the nearest area or project `color:` slot), `muted` (that slot is
 grey, so `hue` is `null` on purpose), or `hash` (no slot; the top-level area
@@ -632,9 +659,39 @@ bare catalog label. Points add an optional `apportioned` map,
 when present: `since`, `reason`, `prior`, `delta`, `suffix`, `stat`,
 `journal.since`, `missing_created`, `checklist_state`, `daily_points`,
 `chores`, `parts_display`, `apportioned`, `label`, `project_label`,
-`health.homes` lint lists, `typical`, `sessions`, and the
+`health.homes` lint lists, `typical`, `sessions`, `gap_time`,
+`day_spans`, `day_spans_truncated`, `open_past_pomodoros`,
+`open_past_pomodoro_rows`, and the
 [clock breakdowns](#clock-breakdowns) (`clock_breakdown`,
 `parts_clock_breakdown`, and `total_clock_breakdown`).
+
+**Gap Time.** `gap_time` is clock-independent and present even when the
+overview does not select `gaps`. It covers complete displayed days only
+(today, prior, lead-in, and future days excluded):
+
+- `by_hour`: exactly 24 ascending `{hour, tracked, gaps, coverage_bp,
+  display}` entries. `hour` is 0–23. `tracked` is the union of timed
+  sessions intersected with that hour across eligible days. Coverage's
+  denominator is tracked + gaps inside each day's envelope, not 60 times
+  the number of days; absent observations leave `coverage_bp` null and
+  `display.coverage` `"–"`. `display` supplies `{tracked, gaps, coverage}`
+  strings.
+- `by_size`: four entries in order `under_15m` / `Under 15m`, `15m_to_1h`
+  / `15m–1h`, `1h_to_3h` / `1–3h`, `3h_plus` / `3h+`, each
+  `{key, label, minutes, count, display}`. Zero buckets are explicit.
+  Sub-five-minute gaps count in totals and buckets.
+- `top_gaps`: at most five `{date, start, end, minutes, display}`,
+  largest first, ties by earlier date then start. ISO dates and `HH:MM`
+  edges. Settled interior gaps only.
+
+`day_spans` uses the shared day-span writer. Day grouping includes days
+with a span and includes today even in `not_started` when it lies in the
+range. Coarser grouping emits today's block only. At most the newest 35
+eligible blocks, chronological; `day_spans_truncated: true` when more
+were eligible. Prior and lead-in days do not consume the allowance. The
+cap never truncates metric or window computations. Session segments may
+carry lead `root`, `type`, and root `hue`. CSV renders only metric
+points: the existing header, empty clock on span rows, and no ribbons.
 
 The top-level `clock` object describes the request lens and the displayed
 window:
@@ -816,7 +873,8 @@ lines. `·` marks null days; booleans use `●` met / `○` missed. Detail
 column, and a weekday × week grid for booleans. The boolean overview
 sparkline uses `◌` for an unmet provisional today point. It prints every parts
 dimension in a stable order: pomodoro `area`, `root parent`, `project`,
-`theme`; tasks `kind`, `area`, `root parent`, `project`, `note`. Area,
+`theme`; tasks `kind`, `area`, `root parent`, `project`, `note`; span
+`gap_size`, `hour`. Area,
 root-parent, and project cells use catalog labels; under color they prefix a
 `●` in the home's xterm hue (a dim `●` for a `muted` home), and buckets
 render dim. The project line shows
@@ -854,7 +912,8 @@ glyphs.
 Tidy rows `date,end,metric,value,display,quality,provisional,num,den,clock`
 (empty `num`/`den` when not a ratio). `clock` is the last column: Pomodoro
 rows carry their effective canonical clock (`worked`, `off-clock`, or
-`total`) and every other metric leaves it empty. Adding the column changed the
+`total`) and every other metric — including `gaps` and `coverage` —
+leaves it empty. Adding the column changed the
 header, so consumers that pinned the old nine columns must tolerate a tenth.
 
 ### JSON
@@ -988,6 +1047,34 @@ The fixture's `^gtd` rows carry `[root:: gtd_daily]` except the Oct 18 row,
 which stays unrooted for the `@unfiled` path; `gtd_daily.md` is an area under
 `gtd`. The `plan.md` review anchor is gone with the retired buckets.
 
+## Span fixture and S-vector table
+
+`tests/fixtures/stats/span_vault/` is a separate hand-computed vault for
+Gap Time. It leaves M1–M17 and `tests/fixtures/stats/vault/` untouched.
+The clock is Monday 2026-11-30 noon and the window is
+`2026-11-27..2026-11-30` (complete Nov 27–29, provisional today Nov 30).
+Expected values are derived by hand from the file contents and asserted in
+`src/native/stats/compute.rs` and `tests/cli/stats.rs`.
+
+| # | Subject | What it proves |
+| --- | --- | --- |
+| S1 | Day A (Nov 28) | 08:00–09:00 worked plus 10:00–11:00 off-clock: span 180, tracked 120, gaps 60, coverage 6667 bp |
+| S2 | Day B (Nov 29) | One 08:00–08:30 session: span/tracked 30, gaps 0. Pooled coverage is 150/210 = 7143 bp, not the mean of percentages |
+| S3 | Empty heading (Nov 27) | First `## Pomodoros` heading with no timed rows is `missing` / `no timed Pomodoros` |
+| S4 | Today | 08:00–09:00 closed at noon is an open gap; trailing minutes are excluded, the point is provisional, settled gaps stay 0 |
+| S5 | Open past | Nov 29's leftover open row is counted exactly, sampled in `open_past_pomodoro_rows`, and warned once as `open_past_pomodoro`; Day B's span is unchanged |
+| S6 | Clocks | `-k worked`, `-k off-clock`, and `-k total` produce identical span values and omit `parameters.clock` |
+| S7 | Catalog | Built-ins append `gaps` then `coverage` after `sessions`; default overview stays the original six |
+| S8 | `gap_time` | Hour 8 tracked 90, hour 9 gaps 60, `1h_to_3h` 60 / count 1, one top gap 09:00–10:00 on Nov 28 |
+| S9 | `day_spans` | Three blocks (Nov 28–30); the SASE session carries `root: sase.md`; week grouping emits only today |
+| S10 | CSV | Span rows leave the clock column empty; CSV has no ribbons |
+
+Nov 27 is an empty Pomodoros section. Nov 28 links the SASE session to
+`sase.md`. Nov 29 adds an open timed leftover at 14:00–15:00 that Gap Time
+leaves out. Today is a one-hour closed session with a live open gap at noon.
+Repeated `compute` calls on the golden vault stay byte-identical aside from
+the additive Gap Time fields.
+
 ## Limitations
 
 - Reopened tasks leave Done (only the current status type counts).
@@ -1016,17 +1103,25 @@ which stays unrooted for the `@unfiled` path; `gtd_daily.md` is an area under
 - Off-clock history before the first off-clock session is `not_tracked`, so
   Off-clock and Total start later than Worked on a vault that adopted the
   clock mid-history.
+- Gap Time is absence of recorded sessions, not evidence of idleness.
+  Geometry unions both clocks and is independent of the stats clock lens;
+  overlapping intervals count once. `[t::]` / `[off::]` credit totals can
+  disagree with occupied minutes. A trailing open gap on today is excluded
+  from settled gaps and coverage. Time a previous day's row carries past
+  midnight is not part of today. Ledger wall-clock times follow the written
+  HH:MM; daylight-saving transitions are a two-days-a-year limitation
+  (ambiguous local times take the earlier offset; a spring-forward hole
+  labels the naive wall clock as UTC).
 - Release-mode `bob stats` on this vault is about 340–370 ms, above the
   original ≤300 ms target. See [Performance](#performance).
 
 ## Later and rejected
 
 Later (documented, not built): end-of-day lane sizes and walk-due-at-start
-(needs a nightly `snapshot` kind recorded by `bob nightly`); day start
-(first closed session's start); plan follow-through; manual metrics (energy,
-sleep, exercise — already supported by the `field` kind, none ship enabled);
-an approximate review backfill from vault git history (the journal starts
-clean and shows "Tracking since …").
+(needs a nightly `snapshot` kind recorded by `bob nightly`); plan
+follow-through; manual metrics (energy, sleep, exercise — already supported
+by the `field` kind, none ship enabled); an approximate review backfill from
+vault git history (the journal starts clean and shows "Tracking since …").
 
 Rejected: stamp counts, productivity scores, tasks per hour, automated
 "insights", streak counters, commits/words/lines, time in Obsidian.

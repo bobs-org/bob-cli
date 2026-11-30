@@ -413,9 +413,9 @@ defines actions, eligibility, and errors.
 | `bob freshness` and `bob freshness list` | `-f json` | Review queue (`config` stages/limits; per-row `keeps`/`decide`/`stage`/`stage_rank`/`stage_total`) | `schema_version: 16` | [Freshness](../freshness.md) |
 | `bob freshness seed` | `-f json` | Seed dry-run: stamped counts, buckets, skipped | `schema_version: 16` | [Freshness](../freshness.md) |
 | `bob walks` | `-f json` | `s`/`w`/`b` attention (`available`, `attention`, `tier`, `label`; family extras) | `schema_version: 1` | [Walk attention](../walks.md) |
-| `bob stats overview` | `-f json` | Weekly glance report | `schema_version: 1` | [Stats](../stats.md) |
-| `bob stats show` | `-f json` | One or more metric details | `schema_version: 1` | [Stats](../stats.md) |
-| `bob stats metrics` | `-f json` | Metric id, kind, and definition catalog | `schema_version: 1` | [Stats](../stats.md) |
+| `bob stats overview` | `-f json` | Glance plus `gap_time` | `schema_version: 1` | [Stats](../stats.md) |
+| `bob stats show` | `-f json` | Metric details plus `day_spans` | `schema_version: 1` | [Stats](../stats.md) |
+| `bob stats metrics` | `-f json` | Catalog with `gaps`/`coverage` | `schema_version: 1` | [Stats](../stats.md) |
 
 Do not copy the freshness `16` onto stored files: it is the command
 envelope version. See

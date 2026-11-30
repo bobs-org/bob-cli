@@ -1317,6 +1317,9 @@ mod tests {
             homes: BTreeMap::new(),
             theme_hues: BTreeMap::new(),
             sessions: Vec::new(),
+            gap_time: crate::native::stats::report::GapTimeReport::empty(),
+            day_spans: Vec::new(),
+            day_spans_truncated: false,
         }
     }
 

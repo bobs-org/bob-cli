@@ -243,9 +243,27 @@ picked clock and a reported `fill` agree.
 
 ### Stats
 
-The `span` metric kind (`gaps`, `coverage`), `day_spans` JSON, the open
-past-row lint, gap-size and hour parts, the `gap_time` window block, and
-health counters land in `stats-gap-time`. No Stats output changes here.
+Gap Time is absence of recorded sessions, not evidence of idleness. Stats
+derives it at read time from the same ledger as Worked: both clocks bracket
+the day, overlapping intervals count once, and credit fields never rebuild
+geometry.
+
+The `span` kind appends two built-ins after `sessions`: `gaps` (settled
+uncovered minutes, gray, down) and `coverage` (pooled tracked/span, green,
+up). Default overview is unchanged; add them in `stats.overview` to opt in.
+`-k worked`, `-k off-clock`, and `-k total` produce identical span values.
+Coverage pools `num`/`den` and never averages daily percentages. Display
+never shows 100% with a remaining gap or 0% with tracked minutes. Trailing
+open gaps on today are excluded from settled totals.
+
+Each report carries clock-independent `gap_time` over complete displayed
+days (`by_hour` 0–23, `by_size` four buckets, `top_gaps` at most five),
+bounded `day_spans` (newest 35 eligible blocks, `day_spans_truncated` when
+more exist), and `health.homes.open_past_pomodoros` with a detail sample of
+at most 50 `{date, path, line, time_range}` rows. One global
+`open_past_pomodoro` warning names forgotten open timed rows on past days.
+CSV keeps the existing header; span rows leave the clock column empty and
+carry no ribbons. See [Daily Stats](stats.md).
 
 ### Agenda
 

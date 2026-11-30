@@ -368,3 +368,211 @@ fn real_vault_parity_is_opt_in() {
         .expect("real vault catalog JSON");
     assert_eq!(catalog_value["ok"], true);
 }
+
+const SPAN_NOW: &str = "2026-11-30 12:00:00";
+const SPAN_RANGE: &str = "2026-11-27..2026-11-30";
+
+fn span_vault() -> PathBuf {
+    fixture("stats/span_vault")
+}
+
+fn span_stats_command() -> std::process::Command {
+    let mut command = bob_command();
+    command
+        .env("BOB_DIR", span_vault())
+        .env("BOB_NOW", SPAN_NOW)
+        .env("NO_COLOR", "1");
+    command
+}
+
+#[test]
+fn metrics_catalog_appends_gaps_and_coverage_after_sessions() {
+    let output = stats_command()
+        .args(["stats", "metrics", "-f", "json"])
+        .output()
+        .expect("run bob stats metrics -f json");
+    assert_success(&output);
+    let value: Value =
+        serde_json::from_str(stdout(&output).trim()).expect("catalog JSON");
+    let ids: Vec<&str> = value["metrics"]
+        .as_array()
+        .expect("metrics")
+        .iter()
+        .map(|metric| metric["id"].as_str().unwrap())
+        .collect();
+    let sessions = ids
+        .iter()
+        .position(|id| *id == "sessions")
+        .expect("sessions");
+    assert_eq!(ids[sessions + 1], "gaps");
+    assert_eq!(ids[sessions + 2], "coverage");
+    let gaps = value["metrics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|metric| metric["id"] == "gaps")
+        .unwrap();
+    assert_eq!(gaps["kind"], "span");
+    assert_eq!(gaps["parameters"]["measure"], "gaps");
+    assert!(gaps.get("points").is_none());
+}
+
+#[test]
+fn overview_does_not_select_span_builtins() {
+    let output = stats_command()
+        .args(["stats", "-r", RANGE, "-f", "json"])
+        .output()
+        .expect("run bob stats overview json");
+    assert_success(&output);
+    let value: Value =
+        serde_json::from_str(stdout(&output).trim()).expect("overview JSON");
+    let ids: Vec<&str> = value["metrics"]
+        .as_array()
+        .expect("metrics")
+        .iter()
+        .map(|metric| metric["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "worked",
+            "reviewed",
+            "done",
+            "created",
+            "net",
+            "review_closed"
+        ]
+    );
+    assert!(value.get("gap_time").is_some());
+    assert_eq!(value["gap_time"]["by_hour"].as_array().unwrap().len(), 24);
+    assert_eq!(value["health"]["homes"]["open_past_pomodoros"], 1);
+}
+
+#[test]
+fn span_show_json_reports_pooled_coverage_and_open_past() {
+    let output = span_stats_command()
+        .args([
+            "stats", "show", "gaps", "coverage", "-r", SPAN_RANGE, "-f", "json",
+        ])
+        .output()
+        .expect("run bob stats show gaps coverage");
+    assert_success(&output);
+    let value: Value =
+        serde_json::from_str(stdout(&output).trim()).expect("span JSON");
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["schema_version"], 1);
+    let metrics = value["metrics"].as_array().expect("metrics");
+    let gaps = metrics
+        .iter()
+        .find(|metric| metric["id"] == "gaps")
+        .expect("gaps");
+    assert_eq!(gaps["kind"], "span");
+    assert_eq!(gaps["points"][1]["value"], 60);
+    assert_eq!(gaps["points"][1]["display"], "1h 00m");
+    let coverage = metrics
+        .iter()
+        .find(|metric| metric["id"] == "coverage")
+        .expect("coverage");
+    assert_eq!(coverage["points"][1]["value"], 6667);
+    assert_eq!(coverage["points"][1]["num"], 120);
+    assert_eq!(coverage["points"][1]["den"], 180);
+    assert_eq!(coverage["summary"]["headline"]["value"], 7143);
+    assert_eq!(coverage["summary"]["headline"]["display"], "71%");
+    assert_eq!(value["health"]["homes"]["open_past_pomodoros"], 1);
+    assert_eq!(
+        value["health"]["homes"]["open_past_pomodoro_rows"][0]["date"],
+        "2026-11-29"
+    );
+    let warnings = value["warnings"].as_array().expect("warnings");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|warning| warning["code"] == "open_past_pomodoro")
+            .count(),
+        1
+    );
+    assert_eq!(value["gap_time"]["by_hour"][9]["gaps"], 60);
+    assert_eq!(value["gap_time"]["top_gaps"][0]["minutes"], 60);
+    assert_eq!(value["day_spans"].as_array().unwrap().len(), 3);
+    assert!(value.get("day_spans_truncated").is_none());
+}
+
+#[test]
+fn span_clocks_agree_and_csv_leaves_clock_empty() {
+    let mut values = Vec::new();
+    for clock in ["worked", "off-clock", "total"] {
+        let output = span_stats_command()
+            .args([
+                "stats", "show", "gaps", "-k", clock, "-r", SPAN_RANGE, "-f",
+                "json",
+            ])
+            .output()
+            .expect("run bob stats show gaps -k");
+        assert_success(&output);
+        let value: Value =
+            serde_json::from_str(stdout(&output).trim()).expect("clock JSON");
+        values.push(value["metrics"][0]["points"].clone());
+        assert!(value["metrics"][0]["parameters"].get("clock").is_none());
+    }
+    assert_eq!(values[0], values[1]);
+    assert_eq!(values[1], values[2]);
+
+    let csv = span_stats_command()
+        .args([
+            "stats", "show", "gaps", "coverage", "-r", SPAN_RANGE, "-f", "csv",
+        ])
+        .output()
+        .expect("run bob stats show csv");
+    assert_success(&csv);
+    let text = stdout(&csv);
+    assert!(text.starts_with(
+        "date,end,metric,value,display,quality,provisional,num,den,clock\n"
+    ));
+    assert!(text.contains(",gaps,60,1h 00m,ok,false,,,\n"), "{text}");
+    assert!(
+        text.contains(",coverage,6667,67%,ok,false,120,180,\n"),
+        "{text}"
+    );
+    assert!(!text.contains("day_spans"));
+}
+
+#[test]
+fn span_human_warns_about_open_past_rows() {
+    let output = span_stats_command()
+        .args(["stats", "show", "gaps", "-r", SPAN_RANGE])
+        .output()
+        .expect("run bob stats show gaps human");
+    assert_success(&output);
+    let text = stdout(&output);
+    assert!(text.contains("Gaps"), "{text}");
+    assert!(text.contains("open_past_pomodoro"), "{text}");
+    assert!(text.contains("left out of Gap Time"), "{text}");
+}
+
+#[test]
+fn completion_includes_gaps_and_coverage() {
+    let output = bob_command()
+        .args([
+            "__complete",
+            "zsh",
+            "--protocol",
+            "1",
+            "--",
+            "bob",
+            "stats",
+            "show",
+            "",
+        ])
+        .output()
+        .expect("complete bob stats show");
+    assert_success(&output);
+    let text = stdout(&output);
+    assert!(
+        text.lines().any(|line| line.starts_with("gaps\t")),
+        "missing gaps completion:\n{text}"
+    );
+    assert!(
+        text.lines().any(|line| line.starts_with("coverage\t")),
+        "missing coverage completion:\n{text}"
+    );
+}

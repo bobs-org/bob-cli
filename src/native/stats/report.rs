@@ -33,6 +33,14 @@ pub(crate) struct StatsReport {
     /// when the report includes at least one pomodoro metric.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) sessions: Vec<SessionFact>,
+    /// Complete-window Gap Time breakdowns. Always present; clock-independent.
+    pub(crate) gap_time: GapTimeReport,
+    /// Bounded shared day-span blocks, newest 35 eligible days, chronological.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) day_spans: Vec<serde_json::Value>,
+    /// True when eligible day-span blocks were dropped by the 35-block cap.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) day_spans_truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -439,6 +447,138 @@ pub(crate) struct HomesHealthReport {
     pub(crate) root_field_invalid: Vec<RootFieldInvalidReport>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) root_field_not_root: Vec<RootFieldNotRootReport>,
+    /// Timed open Pomodoros in the displayed window strictly before today.
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub(crate) open_past_pomodoros: u32,
+    /// Detail sample of forgotten open rows (at most 50). The count stays exact.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) open_past_pomodoro_rows: Vec<OpenPastPomodoroRow>,
+}
+
+/// One forgotten open timed Pomodoro on a past day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct OpenPastPomodoroRow {
+    #[serde(serialize_with = "iso_date")]
+    pub(crate) date: NaiveDate,
+    pub(crate) path: String,
+    pub(crate) line: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) time_range: Option<String>,
+}
+
+/// Complete-window Gap Time summaries over complete displayed days.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct GapTimeReport {
+    pub(crate) by_hour: Vec<GapHourBucket>,
+    pub(crate) by_size: Vec<GapSizeBucket>,
+    pub(crate) top_gaps: Vec<TopGap>,
+}
+
+/// Gap-size part keys and labels, longest-first bucket order.
+pub(crate) const GAP_SIZE_SPECS: &[GapSizeSpec] = &[
+    GapSizeSpec {
+        key: "under_15m",
+        label: "Under 15m",
+        max_exclusive: 15,
+    },
+    GapSizeSpec {
+        key: "15m_to_1h",
+        label: "15m–1h",
+        max_exclusive: 60,
+    },
+    GapSizeSpec {
+        key: "1h_to_3h",
+        label: "1–3h",
+        max_exclusive: 180,
+    },
+    GapSizeSpec {
+        key: "3h_plus",
+        label: "3h+",
+        max_exclusive: i64::MAX,
+    },
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct GapSizeSpec {
+    pub(crate) key: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) max_exclusive: i64,
+}
+
+impl GapTimeReport {
+    pub(crate) fn empty() -> Self {
+        Self {
+            by_hour: (0..24).map(GapHourBucket::empty).collect(),
+            by_size: GapSizeBucket::all_empty(),
+            top_gaps: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct GapHourBucket {
+    pub(crate) hour: u8,
+    pub(crate) tracked: i64,
+    pub(crate) gaps: i64,
+    pub(crate) coverage_bp: Option<u32>,
+    pub(crate) display: GapHourDisplay,
+}
+
+impl GapHourBucket {
+    fn empty(hour: u8) -> Self {
+        Self {
+            hour,
+            tracked: 0,
+            gaps: 0,
+            coverage_bp: None,
+            display: GapHourDisplay {
+                tracked: super::series::format_minutes(0),
+                gaps: super::series::format_minutes(0),
+                coverage: "–".to_string(),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct GapHourDisplay {
+    pub(crate) tracked: String,
+    pub(crate) gaps: String,
+    pub(crate) coverage: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct GapSizeBucket {
+    pub(crate) key: String,
+    pub(crate) label: String,
+    pub(crate) minutes: i64,
+    pub(crate) count: u32,
+    pub(crate) display: String,
+}
+
+impl GapSizeBucket {
+    fn all_empty() -> Vec<Self> {
+        GAP_SIZE_SPECS
+            .iter()
+            .map(|spec| Self {
+                key: spec.key.to_string(),
+                label: spec.label.to_string(),
+                minutes: 0,
+                count: 0,
+                display: super::series::format_minutes(0),
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct TopGap {
+    #[serde(serialize_with = "iso_date")]
+    pub(crate) date: NaiveDate,
+    pub(crate) start: String,
+    pub(crate) end: String,
+    pub(crate) minutes: i64,
+    pub(crate) display: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -763,6 +903,9 @@ mod tests {
             homes: BTreeMap::new(),
             theme_hues: BTreeMap::new(),
             sessions: Vec::new(),
+            gap_time: GapTimeReport::empty(),
+            day_spans: Vec::new(),
+            day_spans_truncated: false,
         };
 
         let json = serde_json::to_value(&report).unwrap();

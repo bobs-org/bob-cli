@@ -14,8 +14,9 @@ use super::{
     index::{PomodoroSession, StatsIndex},
     report::{
         HomeCatalogEntry, HomeLintReport, HomesHealthReport,
-        HueCollisionReport, OverlapReport, RootFieldInvalidReport,
-        RootFieldNotRootReport, SessionFact, StatsWarning,
+        HueCollisionReport, OpenPastPomodoroRow, OverlapReport,
+        RootFieldInvalidReport, RootFieldNotRootReport, SessionFact,
+        StatsWarning,
     },
     series::format_minutes,
     session_facts::session_fact,
@@ -112,6 +113,7 @@ impl<'a> HomesEngine<'a> {
         index: &StatsIndex,
         start: NaiveDate,
         end: NaiveDate,
+        today: NaiveDate,
         collect_sessions: bool,
         clock: StatsClock,
         bob_dir: &Path,
@@ -285,6 +287,30 @@ impl<'a> HomesEngine<'a> {
         let (overlap_minutes, overlaps) = detect_overlaps(intervals);
         health.overlap_minutes = overlap_minutes;
         health.overlaps = overlaps;
+
+        let mut open_past = Vec::new();
+        for (date, note) in &index.daily_notes {
+            if *date < start || *date > end || *date >= today {
+                continue;
+            }
+            for session in &note.open_timed {
+                open_past.push(OpenPastPomodoroRow {
+                    date: *date,
+                    path: note.path.clone(),
+                    line: session.line,
+                    time_range: session.time_range.clone(),
+                });
+            }
+        }
+        open_past.sort_by(|left, right| {
+            left.date
+                .cmp(&right.date)
+                .then_with(|| left.line.cmp(&right.line))
+        });
+        health.open_past_pomodoros =
+            u32::try_from(open_past.len()).unwrap_or(u32::MAX);
+        health.open_past_pomodoro_rows =
+            open_past.into_iter().take(50).collect();
 
         let needed_areas: Vec<String> = self
             .seen
@@ -1271,6 +1297,23 @@ fn homes_warnings(health: &HomesHealthReport) -> Vec<StatsWarning> {
             ),
         });
     }
+    if health.open_past_pomodoros > 0 {
+        let count = health.open_past_pomodoros;
+        let message = if count == 1 {
+            "1 open timed Pomodoro on a past day; it is left out of Gap Time until closed"
+                .to_string()
+        } else {
+            format!(
+                "{count} open timed Pomodoros on past days; they are left out of Gap Time until closed"
+            )
+        };
+        warnings.push(StatsWarning {
+            code: "open_past_pomodoro".to_string(),
+            metric: None,
+            date: None,
+            message,
+        });
+    }
     warnings
 }
 
@@ -1299,6 +1342,22 @@ pub(crate) fn label_parts(
     catalog: &BTreeMap<String, HomeCatalogEntry>,
 ) {
     for (dimension, parts) in parts_summary {
+        if dimension == "gap_size" {
+            for part in parts {
+                if let Some(label) = super::span::gap_size_label(&part.key) {
+                    part.label = Some(label.to_string());
+                }
+            }
+            continue;
+        }
+        if dimension == "hour" {
+            for part in parts {
+                if let Ok(hour) = part.key.parse::<u8>() {
+                    part.label = Some(super::span::hour_label_for(hour));
+                }
+            }
+            continue;
+        }
         if dimension != "area"
             && dimension != "project"
             && dimension != "root_parent"

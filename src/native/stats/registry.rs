@@ -70,6 +70,15 @@ pub(crate) enum MetricSpec {
         select: JournalSelect,
         tiers: JournalTiers,
     },
+    Span {
+        measure: SpanMeasure,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SpanMeasure {
+    Gaps,
+    Coverage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +182,7 @@ impl MetricSpec {
             Self::Field { .. } => "field",
             Self::Formula { .. } => "formula",
             Self::Journal { .. } => "journal",
+            Self::Span { .. } => "span",
         }
     }
 
@@ -396,6 +406,12 @@ impl MetricDef {
                     JournalTiers::List(list) => {
                         JournalTiersJson::List(list.clone())
                     }
+                });
+            }
+            MetricSpec::Span { measure } => {
+                parameters.measure = Some(match measure {
+                    SpanMeasure::Gaps => "gaps".to_string(),
+                    SpanMeasure::Coverage => "coverage".to_string(),
                 });
             }
         }
@@ -667,6 +683,37 @@ limits:
   - Grouped by today's note tree.
   - Sessions with several homes are split evenly by task.
   - Links show what a session was for, not a stopwatch.
+"##,
+    ),
+    (
+        "gaps",
+        r##"
+label: Gaps
+kind: span
+measure: gaps
+unit: minutes
+direction: down
+color: gray
+description: "Settled uncovered minutes inside the day's span of timed Pomodoros."
+limits:
+  - Geometry unions both clocks and ignores the stats clock lens.
+  - Open trailing gaps on today are excluded until the next session starts.
+  - Sub-five-minute gaps count in totals even when unnumbered.
+"##,
+    ),
+    (
+        "coverage",
+        r##"
+label: Coverage
+kind: span
+measure: coverage
+unit: ratio
+direction: up
+color: green
+description: "Pooled tracked minutes over span minutes of timed Pomodoros."
+limits:
+  - Coverage pools numerators and denominators; it never averages daily percentages.
+  - Geometry unions both clocks and ignores the stats clock lens.
 "##,
     ),
 ];
@@ -1037,10 +1084,11 @@ fn parse_spec(
         "field" => parse_field(mapping, id, path, errors),
         "formula" => parse_formula_spec(mapping, id, path, errors),
         "journal" => parse_journal(mapping, id, path, errors),
+        "span" => parse_span(mapping, id, path, errors),
         other => {
             errors.push(format!(
                 "stats.metrics.{id}.kind in {} must be pomodoro, tasks, \
-                 checklist, field, formula, or journal; got {other:?}",
+                 checklist, field, formula, journal, or span; got {other:?}",
                 path.display()
             ));
             None
@@ -1271,6 +1319,38 @@ fn parse_journal(
     Some(MetricSpec::Journal { select, tiers })
 }
 
+fn parse_span(
+    mapping: &serde_yaml::Mapping,
+    id: &str,
+    path: &Path,
+    errors: &mut Vec<String>,
+) -> Option<MetricSpec> {
+    let measure = optional_enum(
+        mapping,
+        "measure",
+        id,
+        path,
+        errors,
+        |text| match text {
+            "gaps" => Some(SpanMeasure::Gaps),
+            "coverage" => Some(SpanMeasure::Coverage),
+            _ => None,
+        },
+        "gaps or coverage",
+    );
+    let Some(measure) = measure else {
+        if mapping_get(mapping, "measure").is_none() {
+            errors.push(format!(
+                "stats.metrics.{id}.measure in {} is required for span \
+                 metrics; use gaps or coverage",
+                path.display()
+            ));
+        }
+        return None;
+    };
+    Some(MetricSpec::Span { measure })
+}
+
 fn parse_tiers(
     mapping: &serde_yaml::Mapping,
     id: &str,
@@ -1350,6 +1430,12 @@ fn default_unit(spec: &MetricSpec) -> MetricUnit {
             select: JournalSelect::KeepRate,
             ..
         } => MetricUnit::Ratio,
+        MetricSpec::Span {
+            measure: SpanMeasure::Gaps,
+        } => MetricUnit::Minutes,
+        MetricSpec::Span {
+            measure: SpanMeasure::Coverage,
+        } => MetricUnit::Ratio,
     }
 }
 
@@ -1357,7 +1443,10 @@ fn default_color(spec: &MetricSpec) -> PaletteSlot {
     match spec {
         MetricSpec::Pomodoro { .. } => PaletteSlot::Orange,
         MetricSpec::Journal { .. } => PaletteSlot::Violet,
-        MetricSpec::Checklist { .. } => PaletteSlot::Green,
+        MetricSpec::Checklist { .. }
+        | MetricSpec::Span {
+            measure: SpanMeasure::Coverage,
+        } => PaletteSlot::Green,
         MetricSpec::Tasks {
             event: TaskEvent::Done,
             ..
@@ -1371,7 +1460,10 @@ fn default_color(spec: &MetricSpec) -> PaletteSlot {
             ..
         }
         | MetricSpec::Formula { .. }
-        | MetricSpec::Field { .. } => PaletteSlot::Gray,
+        | MetricSpec::Field { .. }
+        | MetricSpec::Span {
+            measure: SpanMeasure::Gaps,
+        } => PaletteSlot::Gray,
     }
 }
 
@@ -1381,6 +1473,9 @@ fn default_direction(spec: &MetricSpec) -> Direction {
             event: TaskEvent::Created | TaskEvent::Dropped,
             ..
         } => Direction::Neutral,
+        MetricSpec::Span {
+            measure: SpanMeasure::Gaps,
+        } => Direction::Down,
         _ => Direction::Up,
     }
 }
@@ -1429,6 +1524,12 @@ fn unit_compatible(spec: &MetricSpec, unit: MetricUnit) -> bool {
         MetricSpec::Journal {
             select: JournalSelect::KeepRate,
             ..
+        } => unit == MetricUnit::Ratio,
+        MetricSpec::Span {
+            measure: SpanMeasure::Gaps,
+        } => unit == MetricUnit::Minutes,
+        MetricSpec::Span {
+            measure: SpanMeasure::Coverage,
         } => unit == MetricUnit::Ratio,
     }
 }
@@ -1694,7 +1795,7 @@ mod tests {
     }
 
     #[test]
-    fn eleven_builtins_share_the_user_parser() {
+    fn thirteen_builtins_share_the_user_parser() {
         let registry = default_registry();
         let ids: Vec<_> =
             registry.defs.iter().map(|def| def.id.as_str()).collect();
@@ -1712,10 +1813,12 @@ mod tests {
                 "keep_rate",
                 "review_time",
                 "sessions",
+                "gaps",
+                "coverage",
             ]
         );
         assert!(registry.warnings.is_empty());
-        assert_eq!(builtin_ids().count(), 11);
+        assert_eq!(builtin_ids().count(), 13);
         for def in &registry.defs {
             assert_eq!(def.origin, MetricOrigin::Builtin);
             assert!(!def.unit.as_str().is_empty());
@@ -1786,6 +1889,18 @@ mod tests {
                 MetricUnit::Count,
                 Direction::Neutral,
                 PaletteSlot::Orange,
+            ),
+            (
+                "gaps",
+                MetricUnit::Minutes,
+                Direction::Down,
+                PaletteSlot::Gray,
+            ),
+            (
+                "coverage",
+                MetricUnit::Ratio,
+                Direction::Up,
+                PaletteSlot::Green,
             ),
         ];
         for (id, unit, direction, color) in table {
@@ -2071,6 +2186,66 @@ stats:
                 && warning.code == "invalid_metric"
                 && warning.message.contains("only valid on pomodoro")
         }));
+    }
+
+    #[test]
+    fn span_measure_is_required_and_rejects_clock_and_bad_units() {
+        let registry = registry(
+            "
+stats:
+  metrics:
+    custom_gaps:
+      label: Custom gaps
+      kind: span
+      measure: gaps
+    custom_coverage:
+      label: Custom coverage
+      kind: span
+      measure: coverage
+    missing_measure:
+      label: Missing
+      kind: span
+    bad_measure:
+      label: Bad
+      kind: span
+      measure: minutes
+    clocked:
+      label: Clocked
+      kind: span
+      measure: gaps
+      clock: total
+    bad_unit:
+      label: Bad unit
+      kind: span
+      measure: gaps
+      unit: count
+",
+        );
+        match &registry.get("custom_gaps").unwrap().spec {
+            MetricSpec::Span {
+                measure: SpanMeasure::Gaps,
+            } => {}
+            other => panic!("{other:?}"),
+        }
+        let coverage = registry.get("custom_coverage").unwrap();
+        assert_eq!(coverage.unit, MetricUnit::Ratio);
+        assert_eq!(coverage.color, PaletteSlot::Green);
+        assert!(registry.get("missing_measure").is_none());
+        assert!(registry.get("bad_measure").is_none());
+        assert!(registry.get("clocked").is_none());
+        assert!(registry.get("bad_unit").is_none());
+        assert!(registry.warnings.iter().any(|warning| {
+            warning.metric.as_deref() == Some("missing_measure")
+                && warning.message.contains("measure")
+        }));
+        assert!(registry.warnings.iter().any(|warning| {
+            warning.metric.as_deref() == Some("clocked")
+                && warning.message.contains("only valid on pomodoro")
+        }));
+        let gaps = registry.get("gaps").unwrap();
+        assert_eq!(gaps.kind_name(), "span");
+        assert_eq!(gaps.source, MetricSource::Derived);
+        assert_eq!(gaps.parameters().measure.as_deref(), Some("gaps"));
     }
 
     #[test]

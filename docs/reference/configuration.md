@@ -391,13 +391,14 @@ keys, steps, and values. See [scheduler gates and results](../tick.md).
 | `stats.bank_chip` | Boolean | Unset | Alias when badge unset. |
 | `stats.bank_period` | Boolean | `true` | Period Charts gate. |
 
-Each `stats.metrics.<id>` entry uses `label` plus `kind`. The supported kinds
-are `pomodoro`, `tasks`, `checklist`, `field`, `journal`, and `formula`.
-`pomodoro` entries accept `measure` and `in`; task entries accept `event` and
-`task_kind`; checklist entries accept `tags` and `measure`; field entries
-accept `field`, `source`, and `unit`; journal entries accept `select` and
-`tiers`; formulas accept `expr` and `unit`. Kind-specific requirements and
-allowed values are defined in the [stats configuration contract](../stats.md#stats-config).
+Each `stats.metrics.<id>` entry uses `label` plus `kind`: `pomodoro`,
+`tasks`, `checklist`, `field`, `journal`, `formula`, or `span`.
+`pomodoro` accepts `measure` and `in`; tasks accept `event` and
+`task_kind`; checklist accepts `tags` and `measure`; field accepts
+`field`, `source`, and `unit`; journal accepts `select` and `tiers`;
+formulas accept `expr` and `unit`; span requires `measure: gaps` or
+`coverage`. See [stats configuration](../stats.md#stats-config).
+Opt in with `overview: [worked, gaps, coverage]`.
 
 Malformed metric definitions warn without blocking other metrics.
 

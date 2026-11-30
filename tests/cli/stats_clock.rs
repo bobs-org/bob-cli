@@ -819,6 +819,7 @@ Review closed  ·●●◌         met  2 of 2 days  –
 today so far - Worked 10m - Reviewed 1 - Done 1 - Created 1 - Net flow 0 - Review closed not yet
 journal - apollo 09:00 ✓ - hermes 1d ago
 warning Review closed on Fri, Oct 9 but no answers were recorded: the review plugin may be outdated or a write failed  journal_gap
+warning 1 open timed Pomodoro on a past day; it is left out of Gap Time until closed  open_past_pomodoro
 warning Review closed on Fri, Oct 9 but no answers were recorded: the review plugin may be outdated or a write failed  journal_gap
 ";
     assert_eq!(text, expected);
