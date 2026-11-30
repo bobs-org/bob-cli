@@ -20,6 +20,7 @@ mod complete_links_only;
 mod complete_links_only_tasks;
 mod complete_notebook_sections;
 mod complete_parent_task;
+mod complete_past_fills;
 mod complete_project_task_move;
 mod complete_query;
 mod complete_records;

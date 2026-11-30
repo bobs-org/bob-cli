@@ -3605,3 +3605,19 @@ fn drawer_star_preflight_gates_the_policy_read() {
         );
     }
 }
+
+#[test]
+fn rewrite_draft_keeps_the_whole_item_task_link_alias_out_of_past_link_tails() {
+    // `task_link_item` teaches `;` at an item start; a `:` query inside an
+    // `x=` link tail is not one, so `;` stays literal there.
+    for raw in ["x=lunch~1130 ;", "x=lunch~1130 @love:lunch ;"] {
+        let rewrite = rewrite_draft(raw, Some(raw.len()));
+        assert_eq!(rewrite.rule, None, "{raw:?}");
+        assert_eq!(rewrite.text, raw, "{raw:?}");
+    }
+    // A `;` right after a tail route still opens its Block ID picker.
+    let raw = "x=lunch~1130 @love;";
+    let rewrite = rewrite_draft(raw, Some(raw.len()));
+    assert_eq!(assert_alias_applied(raw, &rewrite), AliasId::LinkAfterRoute);
+    assert_eq!(rewrite.text, "x=lunch~1130 @love:");
+}

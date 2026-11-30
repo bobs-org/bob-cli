@@ -1110,10 +1110,12 @@ fn pomodoro_start_name_field(
 }
 
 /// Completion field for the segment suffix at the end of `E` (`~`, `~n`,
-/// `~n+`, `~~`). The cursor must lie inside the suffix bytes (from its `~`
-/// through digits, `+`, or a second `~`, before `!` or the second `=`). The
-/// replacement covers the suffix range only; the query is the text after
-/// the first `~` up to the cursor.
+/// `~n+`, `~~`, `~HHMM`, `~HHMM+`). The cursor must lie inside the suffix
+/// bytes (from its `~` through digits, `+`, or a second `~`, before `!` or
+/// the second `=`). The replacement covers the suffix range only; the query
+/// is the text after the first `~` up to the cursor. An unfinished clock
+/// (`~0`, `~08`, `~113`) is an editing state here even though execution
+/// refuses it.
 fn pomodoro_past_segment_field_at(
     item: &CaptureItem<'_>,
     cursor: usize,
@@ -1127,7 +1129,7 @@ fn pomodoro_past_segment_field_at(
     let (seg_start_rel, seg_end_rel) =
         match super::past::validate_past_e(token, &split) {
             super::past::PastEOutcome::Valid(valid) => valid.segment_range?,
-            _ => return None,
+            _ => super::past::partial_clock_suffix_range(token, &split)?,
         };
     let seg_start = token_start + seg_start_rel;
     let seg_end = token_start + seg_end_rel;
@@ -1149,6 +1151,88 @@ fn pomodoro_past_segment_field_at(
         replacement: (seg_start, seg_end),
         bare_name: false,
     })
+}
+
+/// Completion inside an all-link `x=` parent tail (`x=lunch~1130 @love:lunch
+/// :err`). Only the token under the cursor is replaced, so earlier and later
+/// links, the `x=` token, and child logs keep their bytes:
+///
+/// - `:query` reuses `task_link` with the whole token, sigil included, as
+///   the replacement, exactly like a whole-item `:` picker;
+/// - `@…` reuses route and Pomodoro Block ID completion for the route or
+///   block-ID part (never a name or start suffix, which a tail refuses);
+/// - `^…` reuses `active_task` for the `route:block-id` part.
+///
+/// A tail with any other token is a Work Log entry and completes nothing.
+fn pomodoro_past_link_tail_field(
+    item: &CaptureItem<'_>,
+    cursor: usize,
+) -> Option<CompletionField> {
+    let parent = item.lines.first()?;
+    let text = parent.raw.text.trim_start();
+    let token_len = super::item::past_token_len(text)?;
+    let token_start = parent.raw.start + parent.raw.text.len() - text.len();
+    let tail_start = token_start + token_len;
+    let tail_text = text.get(token_len..)?;
+    let tail_raw = RawLine {
+        text: tail_text,
+        start: tail_start,
+        end: tail_start + tail_text.len(),
+    };
+    let tokens = tokenize_line_with_spans(&tail_raw);
+    if tokens.is_empty()
+        || !tokens.iter().all(|token| {
+            super::close_log::is_past_task_link_tail_token(token.text)
+        })
+    {
+        return None;
+    }
+    let token = tokens
+        .iter()
+        .find(|token| cursor >= token.start && cursor <= token.end)?;
+    match token.text.as_bytes().first()? {
+        b':' => {
+            let relative = cursor - token.start;
+            let query = if relative == 0 {
+                String::new()
+            } else {
+                token.text.get(1..relative)?.to_string()
+            };
+            Some(CompletionField {
+                context: CompletionContext::TaskLink,
+                route: None,
+                block_id: None,
+                query,
+                replacement: (token.start, token.end),
+                bare_name: false,
+            })
+        }
+        b'@' => marker_field_at_cursor(token, cursor).filter(|field| {
+            matches!(
+                field.context,
+                CompletionContext::Route | CompletionContext::PomodoroBlockId
+            )
+        }),
+        b'^' => {
+            let link_end = token
+                .text
+                .get(1..)?
+                .find(['#', '='])
+                .map_or(token.text.len(), |offset| offset + 1);
+            if cursor <= token.start || cursor > token.start + link_end {
+                return None;
+            }
+            Some(CompletionField {
+                context: CompletionContext::ActiveTask,
+                route: None,
+                block_id: None,
+                query: token.text.get(1..cursor - token.start)?.to_string(),
+                replacement: (token.start + 1, token.start + link_end),
+                bare_name: false,
+            })
+        }
+        _ => None,
+    }
 }
 
 /// The name in `x=<E>` owns only its own bytes, including a quoted
@@ -2279,8 +2363,12 @@ pub(crate) fn completion_field_at_with(
     // Claim the whole past token before generic `#`/`@` completion can
     // mistake a name or duration for a task marker. Child logs stay literal.
     // The segment suffix owns its bytes; the name field keeps ending at `~`.
+    // An all-link tail after the token completes its links and queries.
     if line_index == 0 && line.text.trim_start().starts_with("x=") {
         if let Some(field) = pomodoro_past_segment_field_at(item, cursor) {
+            return Some(field);
+        }
+        if let Some(field) = pomodoro_past_link_tail_field(item, cursor) {
             return Some(field);
         }
         return pomodoro_past_name_field(item, cursor);

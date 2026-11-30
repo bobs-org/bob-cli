@@ -694,7 +694,8 @@ fn run_capture_raw(
 #[test]
 fn assists_segment_picker_lists_tail_index_and_head() {
     let (_t, vault, day) = segment_vault("bob-cli-seg-picker");
-    // Empty query lists every row: tail, ~1..~3, head.
+    // Empty query lists every row: tail, ~1..~3, head, with whole-stretch
+    // clock rows right after the tail and gap they fill.
     let value = run_complete_json(&vault, &day, 3, "x=~");
     assert_eq!(value["context"], "pomodoro_past_segment");
     let replacements: Vec<&str> = value["candidates"]
@@ -703,13 +704,20 @@ fn assists_segment_picker_lists_tail_index_and_head() {
         .iter()
         .map(|row| row["replacement"].as_str().expect("replacement"))
         .collect();
-    assert_eq!(replacements, vec!["~", "~1", "~2", "~3", "~~"]);
+    assert_eq!(
+        replacements,
+        vec!["~", "~0900", "~1", "~2", "~0800", "~3", "~~"]
+    );
     let first = &value["candidates"][0];
     assert_eq!(first["label"], "~ since BUILD 0900-0915");
     assert_eq!(first["kind"], "tail");
     assert_eq!(first["edge"], "start");
     assert_eq!(first["needs_repair"], false);
-    let pomodoro = &value["candidates"][1];
+    let clock = &value["candidates"][1];
+    assert_eq!(clock["label"], "~0900 since BUILD 0900-0913 · whole 13m");
+    assert_eq!(clock["minutes"], 13);
+    assert_eq!(clock["needs_repair"], false);
+    let pomodoro = &value["candidates"][2];
     assert_eq!(pomodoro["replacement"], "~1");
     assert_eq!(pomodoro["label"], "~1 BUILD 0830-0900");
     assert_eq!(pomodoro["needs_repair"], true);

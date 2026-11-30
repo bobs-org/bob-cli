@@ -53,23 +53,69 @@ pub(crate) struct PastTaskLinkSpan {
     pub(crate) active: bool,
 }
 
+/// One lexed all-link `x=` parent tail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PastTaskLinkTail {
+    /// Complete task links, in typed order.
+    pub(crate) links: Vec<PomodoroPastTaskLink>,
+    /// Source ranges of `links`, index for index.
+    pub(crate) spans: Vec<PastTaskLinkSpan>,
+    /// `:query` task-picker tokens still being typed, with absolute ranges.
+    /// The editor reports them as incomplete; execution refuses them.
+    pub(crate) queries: Vec<PastTaskLinkQuery>,
+}
+
+/// One unresolved `:query` token inside an `x=` task-link tail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PastTaskLinkQuery {
+    pub(crate) text: String,
+    pub(crate) range: (usize, usize),
+}
+
+impl PastTaskLinkQuery {
+    /// The commit refusal for a picker query that never became a link.
+    pub(crate) fn error(&self) -> String {
+        let query = self.text.strip_prefix(':').unwrap_or_default();
+        if parse_caret_link_token(&format!("^{query}")).is_ok() {
+            task_link_picker_at_error(&self.text, query)
+        } else {
+            task_link_picker_error(&self.text)
+        }
+    }
+}
+
+/// True for a token that may appear in an all-link `x=` tail: an
+/// `@route:block-id` or `^route:block-id` link, or a `:query` picker token.
+pub(crate) fn is_past_task_link_tail_token(text: &str) -> bool {
+    text.starts_with('@') || text.starts_with('^') || text.starts_with(':')
+}
+
 /// Parse the additive all-link parent tail shared by execution and editor
 /// parsing. Mixed prose is left to the established inline Work Log lexer.
+/// A `:query` token is the task picker for the next link: it keeps the tail
+/// a link tail, so completion can offer tasks and execution can refuse it.
 pub(crate) fn lex_past_task_link_tail(
     tokens: &[Token<'_>],
-) -> Result<Option<(Vec<PomodoroPastTaskLink>, Vec<PastTaskLinkSpan>)>, String>
-{
+) -> Result<Option<PastTaskLinkTail>, String> {
     if tokens.is_empty()
-        || tokens.iter().any(|token| {
-            !token.text.starts_with('@') && !token.text.starts_with('^')
-        })
+        || !tokens
+            .iter()
+            .all(|token| is_past_task_link_tail_token(token.text))
     {
         return Ok(None);
     }
 
     let mut links = Vec::with_capacity(tokens.len());
     let mut spans = Vec::with_capacity(tokens.len());
+    let mut queries = Vec::new();
     for token in tokens {
+        if token.text.starts_with(':') {
+            queries.push(PastTaskLinkQuery {
+                text: token.text.to_string(),
+                range: (token.start, token.end),
+            });
+            continue;
+        }
         let (route, block_id, active, has_extra) = if token
             .text
             .starts_with('^')
@@ -125,7 +171,11 @@ pub(crate) fn lex_past_task_link_tail(
             active,
         });
     }
-    Ok(Some((links, spans)))
+    Ok(Some(PastTaskLinkTail {
+        links,
+        spans,
+        queries,
+    }))
 }
 
 fn past_task_link_tail_error(token: &str) -> String {

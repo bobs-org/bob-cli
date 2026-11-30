@@ -1222,8 +1222,10 @@ pub(super) struct WorkLogCandidate {
 }
 
 /// One timeline segment row for the `pomodoro_past_segment` context.
-/// Rows come in timeline order: tail (when nonempty), `~1…~N`, then head.
-/// Accepting a row inserts the suffix only, never `!`.
+/// Rows come in timeline order: tail (when nonempty), `~1…~N`, then head,
+/// with a whole-stretch `~HHMM` clock row (kind `tail` or `gap`, no
+/// `index`) right after the tail or gap it fills. Accepting a row inserts
+/// the suffix only, never `!`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct PastSegmentCandidate {
     pub(super) replacement: String,

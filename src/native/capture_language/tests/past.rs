@@ -680,3 +680,41 @@ fn past_run_pins_and_diagnostics() {
     let err = execute_draft("x=a~2 x=b~1").expect_err("double pin");
     assert!(err.contains("adds a second place"), "{err}");
 }
+
+#[test]
+fn past_link_tail_query_is_incomplete_in_the_editor_and_refused_on_commit() {
+    let raw = "x=lunch~1130 @love:lunch :err";
+    let error = execute(raw).expect_err("an unpicked query never executes");
+    assert!(error.contains("`:err` opens the task picker"), "{error}");
+    let caret =
+        execute("x=lunch~1130 :love:errands").expect_err("query refuses");
+    assert!(caret.contains("write `@love:errands`"), "{caret}");
+
+    let edit = editor(raw);
+    assert_eq!(edit.mode, EditorMode::Incomplete);
+    assert_eq!(edit.needs, vec![Need::TaskLink]);
+    assert!(edit.diagnostics.is_empty());
+    assert_eq!(
+        editor_past(&edit).links,
+        vec![PomodoroPastTaskLink {
+            route: "love".to_string(),
+            block_id: "lunch".to_string(),
+            active: false,
+        }]
+    );
+    assert!(ranges(&edit).contains(&(
+        25,
+        29,
+        SpanKind::InteractivePlaceholder
+    )));
+
+    let lone = editor("x=lunch :");
+    assert_eq!(lone.mode, EditorMode::Incomplete);
+    assert_eq!(lone.needs, vec![Need::TaskLink]);
+    assert!(editor_past(&lone).links.is_empty());
+
+    // Prose that merely mentions a colon stays the established Work Log.
+    let log = execute("x=lunch Ate :) early").expect("inline log");
+    assert!(past_spec(&log).links.is_empty());
+    assert_eq!(past_spec(&log).close.log[0].text, "Ate :) early");
+}

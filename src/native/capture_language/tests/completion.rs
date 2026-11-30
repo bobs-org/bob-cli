@@ -1620,3 +1620,100 @@ fn caret_browse_route_claims_only_the_bare_address() {
     assert_eq!(caret_browse_route_at("@bob^bad.id", 9), None);
     assert_eq!(caret_browse_route_at("@@work\n@bob^x", 11), None);
 }
+
+#[test]
+fn past_partial_clock_prefixes_are_completion_editing_states() {
+    // (draft, cursor, expected query, expected replacement)
+    for (raw, cursor, query, replacement) in [
+        ("x=~0", 4, "0", (2, 4)),
+        ("x=~08", 5, "08", (2, 5)),
+        ("x=~113", 6, "113", (2, 6)),
+        ("x=~113+", 7, "113+", (2, 7)),
+        ("x=lunch~113", 11, "113", (7, 11)),
+        ("x=lunch~113", 8, "", (7, 11)),
+        ("x=lunch~113", 9, "1", (7, 11)),
+        ("x=2lunch~08!=*", 11, "08", (8, 11)),
+        ("x=lunch~1130", 12, "1130", (7, 12)),
+        ("x=lunch~1255+=* @love:lunch", 13, "1255+", (7, 13)),
+    ] {
+        let completion = field(raw, cursor).expect("segment field");
+        assert_eq!(
+            completion.context,
+            CompletionContext::PomodoroPastSegment,
+            "{raw:?} at {cursor}"
+        );
+        assert_eq!(completion.query, query, "{raw:?} at {cursor}");
+        assert_eq!(completion.replacement, replacement, "{raw:?} at {cursor}");
+    }
+    // Editing states never execute.
+    for raw in ["x=~0", "x=~08", "x=~113", "x=lunch~113+"] {
+        assert!(execute(raw).is_err(), "{raw:?} must stay a refusal");
+    }
+    // Five digits, doubled tildes, and junk after the digits are not clocks.
+    for (raw, cursor) in [("x=~11300", 8), ("x=~~1", 5), ("x=~113x", 7)] {
+        assert!(
+            field(raw, cursor).is_none_or(|completion| {
+                completion.context != CompletionContext::PomodoroPastSegment
+            }),
+            "{raw:?}"
+        );
+    }
+}
+
+#[test]
+fn past_link_tail_completes_only_the_link_under_the_caret() {
+    // `:query` reuses task_link with the whole sigil-inclusive token.
+    let lone = field("x=lunch~1130 :lun", 17).expect("task link field");
+    assert_eq!(lone.context, CompletionContext::TaskLink);
+    assert_eq!(lone.query, "lun");
+    assert_eq!(lone.replacement, (13, 17));
+    let refetch = field("x=lunch~1130 :lun", 13).expect("task link field");
+    assert_eq!(refetch.query, "");
+    assert_eq!(refetch.replacement, (13, 17));
+    // A later query keeps the earlier link; an earlier one keeps the later.
+    let later =
+        field("x=lunch~1130 @love:lunch :err", 29).expect("task link field");
+    assert_eq!(later.context, CompletionContext::TaskLink);
+    assert_eq!((later.query.as_str(), later.replacement), ("err", (25, 29)));
+    let earlier =
+        field("x=lunch~1130 :err @love:lunch", 16).expect("task link field");
+    assert_eq!(
+        (earlier.query.as_str(), earlier.replacement),
+        ("er", (13, 17))
+    );
+
+    // `@` reuses route and Pomodoro Block ID completion.
+    let route = field("x=lunch~1130 @lo", 16).expect("route field");
+    assert_eq!(route.context, CompletionContext::Route);
+    assert_eq!((route.query.as_str(), route.replacement), ("lo", (14, 16)));
+    let block = field("x=lunch~1130 @love:lu", 21).expect("block field");
+    assert_eq!(block.context, CompletionContext::PomodoroBlockId);
+    assert_eq!(block.route.as_deref(), Some("love"));
+    assert_eq!((block.query.as_str(), block.replacement), ("lu", (19, 21)));
+
+    // `^` reuses active_task over the `route:block-id` part only.
+    let partial = field("x=lunch~1130 ^lov", 17).expect("active field");
+    assert_eq!(partial.context, CompletionContext::ActiveTask);
+    assert_eq!(
+        (partial.query.as_str(), partial.replacement),
+        ("lov", (14, 17))
+    );
+    let caret =
+        field("x=lunch~1130 @love:lunch ^love:er", 33).expect("active field");
+    assert_eq!(caret.context, CompletionContext::ActiveTask);
+    assert_eq!(
+        (caret.query.as_str(), caret.replacement),
+        ("love:er", (26, 33))
+    );
+
+    // Link-local names and session suffixes are refused, so never offered.
+    assert_eq!(field("x=lunch~1130 @love:lunch#me", 27), None);
+    assert_eq!(field("x=lunch~1130 ^love:lunch#me", 27), None);
+    // A prose tail stays a literal Work Log entry, and so do child logs.
+    assert_eq!(field("x=lunch Ate @lo", 15), None);
+    assert_eq!(field("x=lunch Ate :lo", 15), None);
+    let with_log = "x=lunch~1130=* @love:lunch\n- 1 Ate @lo";
+    assert!(field(with_log, with_log.len()).is_none_or(|completion| {
+        completion.context == CompletionContext::WorkLog
+    }));
+}

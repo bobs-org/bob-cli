@@ -258,7 +258,10 @@ with normalized route, block ID, active-task sigil, and source spans) plus \
 `pomodoro_past`, \
 `pomodoro_past_repair`, and `pomodoro_past_segment` spans. A run of `x=` \
 items hangs from one place: a start suffix (`~`, `~n`, `~HHMM`) goes on its first \
-item and an end suffix (`~n+`, `~HHMM+`, `~~`) on its last. \
+item and an end suffix (`~n+`, `~HHMM+`, `~~`) on its last. A `:query` token \
+in an all-link `x=` tail is the task picker for the next link: the item \
+reports mode `incomplete` needing `task_link` with an \
+`interactive_placeholder` span over the token, and `bob capture` refuses it. \
 Wikilink highlighting is syntax-only and never touches the vault. Byte \
 offsets index the original TEXT before whitespace normalization, are \
 half-open [start, end), never overlap, and always land on a character \

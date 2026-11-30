@@ -501,6 +501,17 @@ fn detect_colon_intent(
                         == vec![
                             super::capture_language::Need::PomodoroCloseTask,
                         ])
+                // A link in an `x=` past item's all-link tail names an
+                // existing task, even while a later `:` query is unpicked.
+                || (matches!(
+                    item.mode,
+                    super::capture_language::EditorMode::PomodoroPast
+                        | super::capture_language::EditorMode::Incomplete
+                ) && item
+                    .pomodoro_past
+                    .as_ref()
+                    .is_some_and(|past| !past.links.is_empty())
+                    && item.diagnostics.is_empty())
         });
     if matches {
         BlockIdIntent::Link

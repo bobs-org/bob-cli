@@ -165,6 +165,101 @@ pub(crate) fn resolve_clock_pin(
     }
 }
 
+/// Where an uncovered stretch sits on today's timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StretchRole {
+    /// Before the first timed row. Never offered as an automatic fill.
+    Head,
+    /// Between occupied intervals, including just before a running row.
+    Internal,
+    /// The open gap that ends at the exact current minute.
+    OpenTail,
+}
+
+/// Internal stretches shorter than this are slivers, not fills. Matches the
+/// day-span engine's gap rank threshold.
+pub(crate) const MIN_FILL_GAP_MINUTES: i64 = 5;
+
+/// One executable whole-stretch fill. Its start pin (`x=~HHMM` at `start`)
+/// resolves through [`resolve_clock_pin`] to exactly this stretch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FillStretch {
+    pub(crate) start: i64,
+    pub(crate) end: i64,
+    pub(crate) role: StretchRole,
+    /// The latest session ending exactly where this stretch starts.
+    pub(crate) after: Option<OccupiedSession>,
+    /// True when the far-edge end pin (`x=~HHMM+` at `end`) also resolves to
+    /// this stretch. The open tail ends at now, so its end pin never does.
+    pub(crate) end_pin: bool,
+}
+
+impl FillStretch {
+    pub(crate) fn minutes(&self) -> i64 {
+        self.end - self.start
+    }
+}
+
+/// Classify one stretch from `map`. A stretch starting at midnight has no
+/// session before it; one ending at the exact current minute is open.
+pub(crate) fn stretch_role(
+    map: &StretchMap,
+    stretch: &UncoveredStretch,
+) -> StretchRole {
+    if stretch.start <= 0 {
+        StretchRole::Head
+    } else if stretch.end >= map.now {
+        StretchRole::OpenTail
+    } else {
+        StretchRole::Internal
+    }
+}
+
+/// Every executable whole-stretch fill, in chronological order.
+///
+/// Completion and fill tokens share this one list so a suggested clock is
+/// always a clock `x=` can fill. Head stretches are never suggested,
+/// internal stretches need [`MIN_FILL_GAP_MINUTES`], and the open tail needs
+/// only a positive length. Every entry is proven through
+/// [`resolve_clock_pin`] rather than assumed.
+pub(crate) fn fill_stretches(map: &StretchMap) -> Vec<FillStretch> {
+    map.stretches
+        .iter()
+        .filter_map(|stretch| {
+            let role = stretch_role(map, stretch);
+            let minutes = stretch.end - stretch.start;
+            let eligible = match role {
+                StretchRole::Head => false,
+                StretchRole::Internal => minutes >= MIN_FILL_GAP_MINUTES,
+                StretchRole::OpenTail => minutes > 0,
+            };
+            if !eligible {
+                return None;
+            }
+            let resolves_here = |pin: i64, edge: ClockEdge| {
+                resolve_clock_pin(map, pin, edge)
+                    .is_ok_and(|clock| clock.stretch == *stretch)
+            };
+            if !resolves_here(stretch.start, ClockEdge::Start) {
+                return None;
+            }
+            let after = map
+                .occupied
+                .iter()
+                .filter(|session| session.end == stretch.start)
+                .max_by_key(|session| (session.start, session.line))
+                .cloned();
+            Some(FillStretch {
+                start: stretch.start,
+                end: stretch.end,
+                role,
+                after,
+                end_pin: resolves_here(stretch.end, ClockEdge::End),
+            })
+        })
+        .collect()
+}
+
 fn occupying_session(
     occupied: &[OccupiedSession],
     pin: i64,
@@ -369,6 +464,67 @@ mod tests {
             !morning.has_timed,
             "an evening overnight row does not occupy the morning"
         );
+    }
+
+    #[test]
+    fn fill_stretches_skip_the_head_and_prove_both_edges() {
+        let map = uncovered_stretches(&example_rows(), NOW_0913);
+        let fills = fill_stretches(&map);
+        let shape: Vec<(i64, i64, StretchRole, bool)> = fills
+            .iter()
+            .map(|fill| (fill.start, fill.end, fill.role, fill.end_pin))
+            .collect();
+        assert_eq!(
+            shape,
+            vec![
+                (8 * 60, 8 * 60 + 30, StretchRole::Internal, true),
+                (9 * 60, NOW_0913, StretchRole::OpenTail, false),
+            ],
+            "head 0000-0730 is never suggested; the open tail ends at now"
+        );
+        assert_eq!(
+            fills[0].after.as_ref().unwrap().name.as_deref(),
+            Some("PLAN")
+        );
+        assert_eq!(
+            fills[1].after.as_ref().unwrap().name.as_deref(),
+            Some("BUILD")
+        );
+        assert_eq!(fills[1].minutes(), 13);
+        for fill in &fills {
+            let pin =
+                resolve_clock_pin(&map, fill.start, ClockEdge::Start).unwrap();
+            assert_eq!(
+                (pin.stretch.start, pin.stretch.end),
+                (fill.start, fill.end)
+            );
+        }
+    }
+
+    #[test]
+    fn fill_stretches_keep_the_gap_before_a_running_row() {
+        let mut rows = example_rows();
+        rows.push(timed(4, 9 * 60 + 5, 9 * 60 + 30, true, "WORK"));
+        let map = uncovered_stretches(&rows, NOW_0913);
+        let fills = fill_stretches(&map);
+        let last = fills.last().unwrap();
+        assert_eq!((last.start, last.end), (9 * 60, 9 * 60 + 5));
+        assert_eq!(last.role, StretchRole::Internal);
+        assert!(last.end_pin, "x=~0905+ ends at the running wall");
+    }
+
+    #[test]
+    fn fill_stretches_drop_internal_slivers_but_keep_a_short_open_tail() {
+        let rows = vec![
+            timed(2, 8 * 60, 8 * 60 + 30, false, "A"),
+            timed(3, 8 * 60 + 33, 9 * 60 + 10, false, "B"),
+        ];
+        let map = uncovered_stretches(&rows, NOW_0913);
+        let fills = fill_stretches(&map);
+        assert_eq!(fills.len(), 1, "{fills:?}");
+        assert_eq!((fills[0].start, fills[0].end), (9 * 60 + 10, NOW_0913));
+        assert_eq!(fills[0].role, StretchRole::OpenTail);
+        assert!(fill_stretches(&uncovered_stretches(&[], NOW_0913)).is_empty());
     }
 
     #[test]

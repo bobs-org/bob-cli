@@ -18,6 +18,7 @@ use super::{
 use crate::native::capture::pomodoro_timeline::{
     Segment, SegmentKind, Timeline,
 };
+use crate::native::day_span::{self, stretch};
 use crate::native::{
     capture, capture_language,
     capture_pomodoros::{self, PomodoroEntry, PomodoroState},
@@ -55,13 +56,22 @@ pub(super) fn pomodoro_past_candidates(
 
 /// Segment picker rows for the `pomodoro_past_segment` context. Reads today's
 /// day file with the same `BOB_DAY_FILE`/date resolution as
-/// [`pomodoro_candidates_inner`], builds the timeline at the current time,
-/// and maps [`Timeline::picker_rows`] to wire rows in timeline order: tail
-/// (when nonempty), `~1…~N`, then head.
+/// [`pomodoro_candidates_inner`], builds the legacy timeline at the current
+/// time, and maps [`Timeline::picker_rows`] to wire rows in timeline order:
+/// tail (when nonempty), `~1…~N`, then head.
+///
+/// Whole-stretch clock rows (`~HHMM`) come from the shared day-span fill
+/// list at the exact current minute, so every offered clock resolves to the
+/// stretch its row reports. A clock row sits right after the legacy tail or
+/// gap row it fills; a fill with no legacy row is placed newest-first by
+/// time. Head stretches get no clock row.
 ///
 /// Filtering: an empty query lists every row; `~` lists only the head;
-/// digits prefix-match `index`; digits followed by `+` keep the exact index
-/// as an `edge: end` row with a `~n+` replacement, dropping tail/head rows.
+/// digits prefix-match legacy `index` and four-digit start clocks (leading
+/// zeros included); digits followed by `+` keep the exact legacy index as an
+/// `edge: end` row with a `~n+` replacement and prefix-match the far-edge
+/// clock of every stretch whose end pin is executable (`~HHMM+`), dropping
+/// tail/head rows.
 pub(super) fn pomodoro_past_segment_candidates(
     bob_dir: &Path,
     query: &str,
@@ -76,78 +86,164 @@ pub(super) fn pomodoro_past_segment_candidates(
         .filter(|value| !value.is_empty())
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| canonical.clone());
-    let (_scan, contents, warnings) = read_daily(&day_file)?;
+    let (scan, contents, warnings) = read_daily(&day_file)?;
     let now = crate::native::env::current_datetime();
     let now_min = now.hour() as i64 * 60 + now.minute() as i64;
     let t = (now_min + 4) / 5 * 5;
     let timeline = Timeline::build(&contents, now_min, t);
-    let rows = timeline.picker_rows();
-    let filtered = filter_segment_rows(&rows, query);
-    let candidates = filtered
+    let map = stretch::uncovered_stretches(
+        &day_span::adapter::adapt_scan(&contents, &scan),
+        now_min,
+    );
+    let rows =
+        picker_rows(&timeline.picker_rows(), stretch::fill_stretches(&map));
+    let candidates = filter_picker_rows(&rows, query)
         .into_iter()
-        .map(|(segment, replacement, edge)| {
-            segment_candidate(&segment, replacement, edge)
+        .map(|(row, end_edge)| match row {
+            PickerRow::Legacy(segment) => {
+                let (replacement, edge) =
+                    segment_replacement(segment, end_edge);
+                segment_candidate(segment, replacement, edge)
+            }
+            PickerRow::Clock(clock) => clock_candidate(clock, end_edge),
         })
         .collect::<Vec<_>>();
     Ok((Candidates::PastSegment(candidates), warnings))
 }
 
-fn filter_segment_rows(
-    rows: &[Segment],
-    query: &str,
-) -> Vec<(Segment, String, PastSegmentEdge)> {
-    // Rows arrive in timeline order: tail (when nonempty), `~1…~N`, head.
-    if query.is_empty() {
-        return rows
-            .iter()
-            .cloned()
-            .map(|segment| {
-                let (replacement, edge) = segment_replacement(&segment, false);
-                (segment, replacement, edge)
+/// One picker row: a legacy timeline segment or a whole-stretch clock fill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PickerRow {
+    Legacy(Segment),
+    Clock(ClockRow),
+}
+
+/// A whole-stretch clock fill and the legacy row it sits beside, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ClockRow {
+    fill: stretch::FillStretch,
+    /// Shown as a tail ("since NAME") rather than a gap.
+    tail: bool,
+    name: Option<String>,
+    line: Option<usize>,
+}
+
+/// Merge legacy rows with clock fills. Legacy rows keep their relative
+/// order; each matching clock row follows its tail or gap row, and the
+/// remaining fills are placed before the first row that ended at or before
+/// their start, so the list stays newest first.
+fn picker_rows(
+    legacy: &[Segment],
+    fills: Vec<stretch::FillStretch>,
+) -> Vec<PickerRow> {
+    let mut pending: Vec<Option<stretch::FillStretch>> =
+        fills.into_iter().map(Some).collect();
+    let mut rows = Vec::with_capacity(legacy.len() + pending.len());
+    for segment in legacy {
+        rows.push(PickerRow::Legacy(segment.clone()));
+        if !matches!(segment.kind, SegmentKind::Tail | SegmentKind::Gap) {
+            continue;
+        }
+        let Some(fill) = pending
+            .iter_mut()
+            .find(|fill| {
+                fill.as_ref()
+                    .is_some_and(|fill| fill.start == segment.start)
             })
-            .collect();
+            .and_then(Option::take)
+        else {
+            continue;
+        };
+        let tail = segment.kind == SegmentKind::Tail;
+        rows.push(PickerRow::Clock(ClockRow {
+            tail,
+            name: if tail { segment.name.clone() } else { None },
+            line: if tail { segment.line } else { None },
+            fill,
+        }));
+    }
+    // Fills arrive chronologically, so each later fill lands before the
+    // earlier ones it is newer than.
+    for fill in pending.into_iter().flatten() {
+        let at = rows
+            .iter()
+            .position(|row| {
+                let end = match row {
+                    PickerRow::Legacy(segment) => segment.end,
+                    PickerRow::Clock(clock) => clock.fill.end,
+                };
+                end <= fill.start
+            })
+            .unwrap_or(rows.len());
+        let tail = fill.role == stretch::StretchRole::OpenTail;
+        let (name, line) = match (&fill.after, tail) {
+            (Some(after), true) => (after.name.clone(), Some(after.line)),
+            _ => (None, None),
+        };
+        rows.insert(
+            at,
+            PickerRow::Clock(ClockRow {
+                fill,
+                tail,
+                name,
+                line,
+            }),
+        );
+    }
+    rows
+}
+
+/// Rows matching `query`, each with whether it offers its end edge.
+fn filter_picker_rows<'r>(
+    rows: &'r [PickerRow],
+    query: &str,
+) -> Vec<(&'r PickerRow, bool)> {
+    if query.is_empty() {
+        return rows.iter().map(|row| (row, false)).collect();
     }
     if query == "~" {
         return rows
             .iter()
-            .filter(|segment| segment.kind == SegmentKind::Head)
-            .cloned()
-            .map(|segment| {
-                let (replacement, edge) = segment_replacement(&segment, false);
-                (segment, replacement, edge)
+            .filter(|row| {
+                matches!(row, PickerRow::Legacy(segment) if segment.kind == SegmentKind::Head)
             })
+            .map(|row| (row, false))
             .collect();
     }
+    let is_digits = |text: &str| {
+        !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+    };
     if let Some(digits) = query.strip_suffix('+')
-        && !digits.is_empty()
-        && digits.bytes().all(|b| b.is_ascii_digit())
+        && is_digits(digits)
     {
-        let Ok(want) = digits.parse::<u32>() else {
-            return Vec::new();
-        };
+        let want = digits.parse::<u32>().ok();
         return rows
             .iter()
-            .filter(|segment| segment.index == Some(want))
-            .cloned()
-            .map(|segment| {
-                let (replacement, edge) = segment_replacement(&segment, true);
-                (segment, replacement, edge)
+            .filter(|row| match row {
+                PickerRow::Legacy(segment) => {
+                    want.is_some() && segment.index == want
+                }
+                PickerRow::Clock(clock) => {
+                    clock.fill.end_pin
+                        && format_segment_hhmm(clock.fill.end)
+                            .starts_with(digits)
+                }
             })
+            .map(|row| (row, true))
             .collect();
     }
-    if !query.is_empty() && query.bytes().all(|b| b.is_ascii_digit()) {
+    if is_digits(query) {
         return rows
             .iter()
-            .filter(|segment| {
-                segment
+            .filter(|row| match row {
+                PickerRow::Legacy(segment) => segment
                     .index
-                    .is_some_and(|index| index.to_string().starts_with(query))
+                    .is_some_and(|index| index.to_string().starts_with(query)),
+                PickerRow::Clock(clock) => {
+                    format_segment_hhmm(clock.fill.start).starts_with(query)
+                }
             })
-            .cloned()
-            .map(|segment| {
-                let (replacement, edge) = segment_replacement(&segment, false);
-                (segment, replacement, edge)
-            })
+            .map(|row| (row, false))
             .collect();
     }
     Vec::new()
@@ -204,6 +300,71 @@ fn segment_candidate(
         index: segment.index,
         name: segment.name.clone(),
         line: segment.line,
+    }
+}
+
+/// Wire row for a whole-stretch clock fill. The start edge inserts the
+/// stretch start (`~1130`); the end edge inserts the far-edge clock
+/// (`~1255+`), never a zero-room `~1130+`. Clock rows never need `!`.
+fn clock_candidate(clock: &ClockRow, end_edge: bool) -> PastSegmentCandidate {
+    let fill = &clock.fill;
+    let span = format!(
+        "{}-{}",
+        format_segment_hhmm(fill.start),
+        format_segment_hhmm(fill.end)
+    );
+    let (replacement, edge) = if end_edge {
+        (
+            format!("~{}+", format_segment_hhmm(fill.end)),
+            PastSegmentEdge::End,
+        )
+    } else {
+        (
+            format!("~{}", format_segment_hhmm(fill.start)),
+            PastSegmentEdge::Start,
+        )
+    };
+    let place = if clock.tail {
+        format!(
+            "since {}",
+            clock
+                .name
+                .as_deref()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or("session")
+        )
+    } else {
+        "gap".to_string()
+    };
+    PastSegmentCandidate {
+        label: format!(
+            "{replacement} {place} {span} · whole {}",
+            whole_minutes_label(fill.minutes())
+        ),
+        replacement,
+        kind: if clock.tail {
+            PastSegmentKind::Tail
+        } else {
+            PastSegmentKind::Gap
+        },
+        edge,
+        start: format_segment_hhmm(fill.start),
+        end: format_segment_hhmm(fill.end),
+        minutes: fill.minutes(),
+        needs_repair: false,
+        index: None,
+        name: clock.name.clone(),
+        line: clock.line,
+    }
+}
+
+/// `13m`, `1h`, `1h 25m`.
+fn whole_minutes_label(minutes: i64) -> String {
+    let minutes = minutes.max(0);
+    match (minutes / 60, minutes % 60) {
+        (0, rest) => format!("{rest}m"),
+        (hours, 0) => format!("{hours}h"),
+        (hours, rest) => format!("{hours}h {rest}m"),
     }
 }
 
@@ -1850,4 +2011,131 @@ pub(super) fn pomodoro_merge_dest_candidates(
         });
     }
     Ok((Candidates::PomodoroName(items), warnings))
+}
+
+#[cfg(test)]
+mod past_segment_picker_tests {
+    use super::*;
+
+    const NOW_0913: i64 = 9 * 60 + 13;
+    const EXAMPLE: &str = concat!(
+        "## Pomodoros\n",
+        "- [x] (**0730-0800** [t:: 30m]) — PLAN\n",
+        "- [x] (**0830-0900** [t:: 30m]) — BUILD\n",
+        "- [ ] () — CHORE\n",
+    );
+
+    fn rows_at(contents: &str, now: i64) -> Vec<PickerRow> {
+        let timeline = Timeline::build(contents, now, (now + 4) / 5 * 5);
+        let map = stretch::uncovered_stretches(
+            &day_span::adapter::adapt_contents(contents),
+            now,
+        );
+        picker_rows(&timeline.picker_rows(), stretch::fill_stretches(&map))
+    }
+
+    fn replacements(rows: &[PickerRow], query: &str) -> Vec<String> {
+        filter_picker_rows(rows, query)
+            .into_iter()
+            .map(|(row, end_edge)| match row {
+                PickerRow::Legacy(segment) => {
+                    segment_replacement(segment, end_edge).0
+                }
+                PickerRow::Clock(clock) => {
+                    clock_candidate(clock, end_edge).replacement
+                }
+            })
+            .collect()
+    }
+
+    fn fill(start: i64, end: i64) -> stretch::FillStretch {
+        stretch::FillStretch {
+            start,
+            end,
+            role: stretch::StretchRole::Internal,
+            after: None,
+            end_pin: true,
+        }
+    }
+
+    #[test]
+    fn clock_rows_follow_their_tail_and_gap_rows() {
+        let rows = rows_at(EXAMPLE, NOW_0913);
+        assert_eq!(
+            replacements(&rows, ""),
+            vec!["~", "~0900", "~1", "~2", "~0800", "~3", "~~"],
+            "legacy rows keep their order; head gets no clock row"
+        );
+        let labels: Vec<String> = rows
+            .iter()
+            .filter_map(|row| match row {
+                PickerRow::Clock(clock) => {
+                    Some(clock_candidate(clock, false).label)
+                }
+                PickerRow::Legacy(_) => None,
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                "~0900 since BUILD 0900-0913 · whole 13m",
+                "~0800 gap 0800-0830 · whole 30m",
+            ]
+        );
+    }
+
+    #[test]
+    fn digits_prefix_match_indices_and_clocks_and_plus_offers_far_edges() {
+        let rows = rows_at(EXAMPLE, NOW_0913);
+        assert_eq!(replacements(&rows, "0"), vec!["~0900", "~0800"]);
+        assert_eq!(replacements(&rows, "08"), vec!["~0800"]);
+        assert_eq!(replacements(&rows, "09"), vec!["~0900"]);
+        assert_eq!(replacements(&rows, "2"), vec!["~2"]);
+        assert_eq!(replacements(&rows, "~"), vec!["~~"]);
+        // An end choice is the far-edge clock, never a zero-room start+.
+        assert_eq!(replacements(&rows, "2+"), vec!["~2+"]);
+        assert_eq!(replacements(&rows, "083+"), vec!["~0830+"]);
+        assert!(replacements(&rows, "080+").is_empty());
+        // The open tail ends at now, so it has no executable end pin.
+        assert!(replacements(&rows, "091+").is_empty());
+        assert!(replacements(&rows, "lunch").is_empty());
+    }
+
+    #[test]
+    fn unmatched_fills_sit_newest_first_before_older_rows() {
+        let legacy =
+            Timeline::build(EXAMPLE, NOW_0913, 9 * 60 + 15).picker_rows();
+        // Neither stretch starts at a legacy tail or gap.
+        let rows = picker_rows(
+            &legacy,
+            vec![
+                fill(8 * 60 + 5, 8 * 60 + 15),
+                fill(8 * 60 + 20, 8 * 60 + 28),
+            ],
+        );
+        assert_eq!(
+            replacements(&rows, ""),
+            vec!["~", "~1", "~2", "~0820", "~0805", "~3", "~~"]
+        );
+        let alone = picker_rows(
+            &[],
+            vec![fill(8 * 60, 8 * 60 + 10), fill(9 * 60, 9 * 60 + 10)],
+        );
+        assert_eq!(replacements(&alone, ""), vec!["~0900", "~0800"]);
+        assert_eq!(whole_minutes_label(85), "1h 25m");
+        assert_eq!(whole_minutes_label(120), "2h");
+        assert_eq!(whole_minutes_label(4), "4m");
+    }
+
+    #[test]
+    fn running_rows_keep_the_gap_before_them_with_an_end_choice() {
+        let contents = concat!(
+            "## Pomodoros\n",
+            "- [x] (**0830-0900** [t:: 30m]) — BUILD\n",
+            "- [ ] (**0905-0930**) — WORK\n",
+        );
+        let rows = rows_at(contents, NOW_0913);
+        assert_eq!(replacements(&rows, ""), vec!["~", "~0900", "~1", "~~"]);
+        assert_eq!(replacements(&rows, "0905+"), vec!["~0905+"]);
+    }
 }

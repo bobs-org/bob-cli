@@ -406,6 +406,38 @@ pub(crate) fn validate_past_e(
     })
 }
 
+/// Relative range of an unfinished clock suffix that ends `E`: `~` plus one
+/// to four digits and an optional `+` (`~0`, `~08`, `~113`, `~113+`), where
+/// the rest of `E` is valid on its own. Completion treats these as editing
+/// states while the user types a clock; [`validate_past_e`] still refuses
+/// them, so they never execute. `None` for any other shape.
+pub(crate) fn partial_clock_suffix_range(
+    raw_token: &str,
+    split: &PastSplit,
+) -> Option<(usize, usize)> {
+    let e = split.e_raw.as_str();
+    let body = e.strip_suffix('+').unwrap_or(e);
+    let digits = body.bytes().rev().take_while(u8::is_ascii_digit).count();
+    if !(1..=4).contains(&digits) {
+        return None;
+    }
+    let prefix = body[..body.len() - digits].strip_suffix('~')?;
+    if prefix.ends_with('~') {
+        return None;
+    }
+    let stripped = PastSplit {
+        e_raw: prefix.to_string(),
+        e_end: 2 + prefix.len(),
+        ..split.clone()
+    };
+    match validate_past_e(raw_token, &stripped) {
+        PastEOutcome::Valid(valid) if valid.segment.is_none() => {
+            Some((2 + prefix.len(), split.e_end))
+        }
+        _ => None,
+    }
+}
+
 /// A lexed past name. `start..end` is relative to `E`: the name only for a
 /// bare or `#` name, the quoted literal (both quotes) for a literal.
 struct PastName {

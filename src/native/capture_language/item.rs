@@ -6239,7 +6239,13 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
             let tail_tokens = tokenize_line_with_spans(&tail_raw);
             match lex_past_task_link_tail(&tail_tokens) {
                 Err(message) => return Err(message),
-                Ok(Some((links, _))) => {
+                Ok(Some(tail)) => {
+                    // An unresolved `:query` never executes: it refuses the
+                    // whole batch before anything is staged.
+                    if let Some(query) = tail.queries.first() {
+                        return Err(query.error());
+                    }
+                    let links = tail.links;
                     let mut close = close_spec_from_lex(
                         split.close_text.clone(),
                         &lexed_selection,

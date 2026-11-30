@@ -6120,7 +6120,11 @@ An optional parent-line tail can instead contain one or more bare existing-task
 links (`@route:block-id` or `^route:block-id`) and no other words. The two
 forms cannot be mixed on the parent line. Existing inline Work Log text stays
 valid; when a lineup also needs a Work Log, put it in child bullets below the
-parent. Child bullets keep the normal close-log grammar.
+parent. Child bullets keep the normal close-log grammar. While you type, a
+`:query` token in that tail is the task picker for the next link
+(`x=lunch~1130 :lun`): the editor reports the item incomplete, completion
+offers `task_link` rows, and `bob capture` refuses the unpicked query instead
+of logging it.
 
 | Typed | Meaning |
 | --- | --- |
@@ -6258,10 +6262,32 @@ single-quote.
 Typing `~` opens the segment picker (`capture-complete` context
 `pomodoro_past_segment`). Rows come from today's timeline in tail,
 `~1…~N`, head order, each with its suffix replacement, label, kind, edge,
-span, minutes, and `needs !` for Pomodoro rows. An empty query lists every
-row; `~` lists only the head; digits prefix-match the index; digits with
-`+` keep the exact index as an end-edge `~n+` row. Accepting a row inserts
-the suffix only, never `!`.
+span, minutes, and `needs !` for Pomodoro rows. Whole-gap clock rows join
+them: the open tail and every gap of at least five minutes also get a
+`~HHMM` row right after their legacy row, labelled with the whole stretch
+(`~1130 gap 1130-1255 · whole 1h 25m`) and measured at the exact current
+minute, including the gap just before a running row. A fillable gap with no
+legacy row sits where its time falls, newest first. The time before your
+first Pomodoro keeps only its `~~` row. Clock rows reuse the `tail` and `gap`
+kinds, carry no `index`, and never need `!`.
+
+An empty query lists every row; `~` lists only the head; digits
+prefix-match both the index and the four-digit clock, including leading
+zeros, so `~0`, `~08`, and `~113` are editing states that list matching
+clocks even though `bob capture` still refuses them. Digits with `+` keep
+the exact index as an end-edge `~n+` row and offer a gap's far-edge clock
+(`~1255+`), never a zero-room `~1130+`; the open tail has no end row because
+it ends now. Accepting a row replaces the suffix only, never adds `!`, and
+keeps the count, name, repair, close selection, task links, and child logs.
+Every offered clock resolves through the same uncovered-stretch helper as
+execution, so `x=lunch~1130` dry-runs exactly the reported window.
+
+Inside an all-link tail, completion changes only the token under the
+caret: a `:query` offers `task_link` rows and accepting one rewrites the
+whole token to `@route:block-id`; an `@` token completes its route or block
+ID; a `^` token offers `active_task` rows for its `route:block-id` part.
+Add the next link after a space. Child Work Log bullets and inline log text
+keep their own completion.
 
 An unnamed token uses the first open untimed placeholder. It does not use a
 MEET placeholder. If none is available, name the session. A named token

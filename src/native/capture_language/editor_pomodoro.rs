@@ -3227,6 +3227,14 @@ pub(crate) fn cursor_in_close_log_text(raw_text: &str, cursor: usize) -> bool {
             if tail.is_empty() {
                 continue;
             }
+            // An all-link tail holds task links and `:` picker queries,
+            // never Work Log text, so its tokens keep their completion.
+            if tail
+                .iter()
+                .all(|token| is_past_task_link_tail_token(token.text))
+            {
+                return false;
+            }
             match lex_close_inline_entry_with_all(
                 &tail,
                 raw_token,
@@ -3852,10 +3860,11 @@ fn parse_editor_past_item<'a>(
                 }],
             ));
         }
-        Ok(Some((links, link_spans))) => {
+        Ok(Some(tail)) => {
+            let links = tail.links;
             let mut spans = base_past_spans.clone();
             spans.extend(close_sub_spans.clone());
-            for link in &link_spans {
+            for link in &tail.spans {
                 let (route_kind, id_kind) = if link.active {
                     (SpanKind::ActiveTaskRoute, SpanKind::ActiveTaskBlockId)
                 } else {
@@ -3864,9 +3873,21 @@ fn parse_editor_past_item<'a>(
                 spans.push(mk_span(link.route.0, link.route.1, route_kind));
                 spans.push(mk_span(link.block_id.0, link.block_id.1, id_kind));
             }
+            // A `:query` is the task picker for the next link: the item
+            // stays incomplete until the user picks a task.
+            for query in &tail.queries {
+                spans.push(mk_span(
+                    query.range.0,
+                    query.range.1,
+                    SpanKind::InteractivePlaceholder,
+                ));
+            }
             let mut close =
                 close_spec_from_lex(split.close_text.clone(), &lexed_selection);
             let mut needs = Vec::new();
+            if !tail.queries.is_empty() {
+                needs.push(Need::TaskLink);
+            }
             let mut diagnostics = Vec::new();
             if has_bullet_child {
                 match lex_close_log_bullets_with_all(

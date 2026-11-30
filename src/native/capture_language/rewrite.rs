@@ -822,8 +822,12 @@ fn expand_semicolon_colon_alias(
         let allowed = if field.context == allowed_context {
             field.replacement.0 == cursor
         } else {
+            // `task_link_item` is the whole-item picker alias. A `:` query
+            // inside an `x=` link tail is not an item start, so `;` stays
+            // literal there.
             (field.context == super::completion::CompletionContext::TaskLink
-                && field.replacement == (start, cursor))
+                && field.replacement == (start, cursor)
+                && !on_past_item_parent_line(raw_text, start))
                 || (field.context
                     == super::completion::CompletionContext::ProjectTaskMove
                     && field.replacement == (cursor, cursor))
@@ -860,6 +864,17 @@ fn expand_semicolon_colon_alias(
     // closed. `;` never aliases here: `- ::` is the `move_choice_colon`
     // teaching error.
     None
+}
+
+/// True when `position` sits on the parent line of an `x=` past item.
+fn on_past_item_parent_line(raw_text: &str, position: usize) -> bool {
+    split_capture_draft(raw_text).items.iter().any(|item| {
+        item.lines.first().is_some_and(|line| {
+            line.raw.start <= position
+                && position <= line.raw.end
+                && line.raw.text.trim_start().starts_with("x=")
+        })
+    })
 }
 
 /// Typing `.` where `^` would open a Block ID picker aliases it to `^`.
