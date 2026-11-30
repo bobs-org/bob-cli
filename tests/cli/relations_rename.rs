@@ -441,6 +441,46 @@ fn relations_rename_into_and_out_of_cancel_labels_warns_and_never_cancels() {
 }
 
 #[test]
+fn relations_rename_warns_when_a_close_label_moves_dependents() {
+    let temp = TempDir::new("bob-cli-relations-rename-moving-label");
+    let (vault, cache) = seed_vault(temp.path());
+    let config = cache.join("config.yml");
+    write_file(
+        &config,
+        "relations:\n  cancel_labels:\n    - {label: old, dependents: move}\n  complete_labels:\n    - {label: implemented by, dependents: move}\n",
+    );
+
+    for (new_name, expected) in [
+        (
+            "prompted by",
+            "“old” is a cancel label that moves dependents in config.yml — update relations.cancel_labels",
+        ),
+        (
+            "implemented by",
+            "“implemented by” is a complete label that moves dependents in config.yml — update relations.complete_labels",
+        ),
+    ] {
+        let output = relation_command(&vault, &cache)
+            .env("BOB_CONFIG_FILE", &config)
+            .args(["relations", "rename", "old", new_name, "-d", "-f", "json"])
+            .output()
+            .expect("rename moving close label");
+        assert_success(&output);
+        let value: Value =
+            serde_json::from_str(stdout(&output).trim()).expect("rename JSON");
+        assert!(
+            value["warnings"]
+                .as_array()
+                .expect("warnings")
+                .iter()
+                .any(|warning| warning.as_str() == Some(expected)),
+            "expected {expected:?} in {}",
+            value["warnings"]
+        );
+    }
+}
+
+#[test]
 fn relations_rename_into_and_out_of_complete_labels_warns_without_completing() {
     let temp = TempDir::new("bob-cli-relations-rename-complete");
     let (vault, cache) = seed_vault(temp.path());

@@ -398,7 +398,7 @@ fn relation_label_spans_flag_configured_cancel_labels() {
     let config = temp.path().join("config.yml");
     write_file(
         &config,
-        "relations:\n  cancel_labels:\n    - duplicate of\n",
+        "relations:\n  cancel_labels:\n    - {label: duplicate of, dependents: move}\n",
     );
     let parsed = bob_command()
         .arg("capture-parse")
@@ -429,6 +429,7 @@ fn relation_label_spans_flag_configured_cancel_labels() {
         })
         .expect("cancel label span");
     assert_eq!(cancel["cancels_source"], true);
+    assert_eq!(cancel["moves_dependents"], true);
     let plain = spans
         .iter()
         .find(|span| {
@@ -444,11 +445,10 @@ fn relation_label_spans_flag_configured_cancel_labels() {
     // Without config every span stays byte-identical (no flag key).
     let bare = parse_json("Fix trip ~work:foo|\"duplicate of\"");
     assert!(
-        bare["spans"]
-            .as_array()
-            .expect("spans")
-            .iter()
-            .all(|span| span.get("cancels_source").is_none()),
+        bare["spans"].as_array().expect("spans").iter().all(|span| {
+            span.get("cancels_source").is_none()
+                && span.get("moves_dependents").is_none()
+        }),
         "{}",
         bare["spans"]
     );
@@ -460,7 +460,7 @@ fn relation_label_spans_flag_configured_complete_labels() {
     let config = temp.path().join("config.yml");
     write_file(
         &config,
-        "relations:\n  complete_labels:\n    - implemented by\n",
+        "relations:\n  complete_labels:\n    - label: implemented by\n      dependents: move\n",
     );
     let parsed = bob_command()
         .arg("capture-parse")
@@ -487,6 +487,7 @@ fn relation_label_spans_flag_configured_complete_labels() {
         })
         .expect("complete label span");
     assert_eq!(complete["completes_source"], true);
+    assert_eq!(complete["moves_dependents"], true);
     let plain = spans
         .iter()
         .find(|span| {
@@ -500,11 +501,10 @@ fn relation_label_spans_flag_configured_complete_labels() {
     assert!(plain.get("completes_source").is_none());
 
     let bare = parse_json("Fix trip ~work:foo|\"implemented by\"");
-    assert!(bare["spans"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|span| { span.get("completes_source").is_none() }));
+    assert!(bare["spans"].as_array().unwrap().iter().all(|span| {
+        span.get("completes_source").is_none()
+            && span.get("moves_dependents").is_none()
+    }));
 }
 
 #[test]

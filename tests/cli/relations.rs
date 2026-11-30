@@ -355,7 +355,7 @@ fn relations_list_marks_effect_labels_and_zero_use_configured_successors() {
     let config = cache.join("config.yml");
     write_file(
         &config,
-        "relations:\n  cancel_labels:\n    - duplicate of\n    - superseded by\n  complete_labels:\n    - implemented by\n    - verified by\n  successor_labels:\n    - starts after\n",
+        "relations:\n  cancel_labels:\n    - {label: duplicate of, dependents: move}\n    - superseded by\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - {label: verified by, dependents: move}\n  successor_labels:\n    - starts after\n",
     );
     let mut json_command = relations_command(&vault, &cache);
     json_command.env("BOB_CONFIG_FILE", &config).args([
@@ -370,6 +370,7 @@ fn relations_list_marks_effect_labels_and_zero_use_configured_successors() {
     assert_eq!(value["cancel_labels"], 2);
     assert_eq!(value["complete_labels"], 2);
     assert_eq!(value["successor_labels"], 1);
+    assert_eq!(value["moving_labels"], 3);
     let labels = value["labels"].as_array().expect("labels");
     // The used cancel label carries the flag without `configured`.
     let used = labels
@@ -377,12 +378,14 @@ fn relations_list_marks_effect_labels_and_zero_use_configured_successors() {
         .find(|row| row["key"] == "duplicate of")
         .expect("used cancel row");
     assert_eq!(used["cancels_source"], true);
+    assert_eq!(used["moves_dependents"], true);
     assert!(used.get("configured").is_none());
     let used_complete = labels
         .iter()
         .find(|row| row["key"] == "implemented by")
         .expect("used complete row");
     assert_eq!(used_complete["completes_source"], true);
+    assert_eq!(used_complete["moves_dependents"], true);
     assert!(used_complete.get("configured").is_none());
     // The default list excludes the zero-use configured label.
     assert!(!labels.iter().any(|row| row["key"] == "superseded by"));
@@ -404,6 +407,7 @@ fn relations_list_marks_effect_labels_and_zero_use_configured_successors() {
         .find(|row| row["key"] == "superseded by")
         .expect("overlay row");
     assert_eq!(overlay["cancels_source"], true);
+    assert!(overlay.get("moves_dependents").is_none());
     assert_eq!(overlay["configured"], true);
     assert_eq!(overlay["count"], 0);
     let complete_overlay = value["labels"]
@@ -413,6 +417,7 @@ fn relations_list_marks_effect_labels_and_zero_use_configured_successors() {
         .find(|row| row["key"] == "verified by")
         .expect("complete overlay row");
     assert_eq!(complete_overlay["completes_source"], true);
+    assert_eq!(complete_overlay["moves_dependents"], true);
     assert_eq!(complete_overlay["configured"], true);
     assert_eq!(complete_overlay["count"], 0);
     let successor_overlay = value["labels"]
@@ -436,8 +441,10 @@ fn relations_list_marks_effect_labels_and_zero_use_configured_successors() {
     assert!(text.contains("2 cancel"), "header:\n{text}");
     assert!(text.contains("2 complete"), "header:\n{text}");
     assert!(text.contains("1 offer"), "header:\n{text}");
+    assert!(text.contains("3 move"), "header:\n{text}");
     assert!(text.contains("⊘ cancels source"), "row cue:\n{text}");
     assert!(text.contains("✓ completes source"), "row cue:\n{text}");
+    assert!(text.contains("⛓ moves dependents"), "row cue:\n{text}");
     assert!(text.contains("🪢 offers source"), "row cue:\n{text}");
 }
 

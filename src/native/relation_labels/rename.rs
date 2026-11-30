@@ -536,24 +536,48 @@ fn plan_rename(
     // preview warns that the config needs updating (CL6). The write
     // path reuses this planned preview, so apply warns too.
     if close_policy.is_cancel_label(&old_key) {
-        warnings.push(format!(
-            "“{old_display}” is a cancel label in config.yml — update relations.cancel_labels"
-        ));
+        if close_policy.moves_dependents(&old_key) {
+            warnings.push(format!(
+                "“{old_display}” is a cancel label that moves dependents in config.yml — update relations.cancel_labels"
+            ));
+        } else {
+            warnings.push(format!(
+                "“{old_display}” is a cancel label in config.yml — update relations.cancel_labels"
+            ));
+        }
     }
     if new_key != old_key && close_policy.is_cancel_label(&new_key) {
-        warnings.push(format!(
-            "“{new_name}” is a cancel label in config.yml — update relations.cancel_labels"
-        ));
+        if close_policy.moves_dependents(&new_key) {
+            warnings.push(format!(
+                "“{new_name}” is a cancel label that moves dependents in config.yml — update relations.cancel_labels"
+            ));
+        } else {
+            warnings.push(format!(
+                "“{new_name}” is a cancel label in config.yml — update relations.cancel_labels"
+            ));
+        }
     }
     if close_policy.is_complete_label(&old_key) {
-        warnings.push(format!(
-            "“{old_display}” is a complete label in config.yml · a rename never completes anything — check relations.complete_labels"
-        ));
+        if close_policy.moves_dependents(&old_key) {
+            warnings.push(format!(
+                "“{old_display}” is a complete label that moves dependents in config.yml — update relations.complete_labels"
+            ));
+        } else {
+            warnings.push(format!(
+                "“{old_display}” is a complete label in config.yml · a rename never completes anything — check relations.complete_labels"
+            ));
+        }
     }
     if new_key != old_key && close_policy.is_complete_label(&new_key) {
-        warnings.push(format!(
-            "“{new_name}” is a complete label in config.yml · a rename never completes anything — check relations.complete_labels"
-        ));
+        if close_policy.moves_dependents(&new_key) {
+            warnings.push(format!(
+                "“{new_name}” is a complete label that moves dependents in config.yml — update relations.complete_labels"
+            ));
+        } else {
+            warnings.push(format!(
+                "“{new_name}” is a complete label in config.yml · a rename never completes anything — check relations.complete_labels"
+            ));
+        }
     }
     if close_policy.is_merge_label(&old_key) {
         warnings.push(format!(

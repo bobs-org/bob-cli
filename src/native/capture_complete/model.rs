@@ -589,6 +589,9 @@ pub(super) struct RelationLabelSuggestion {
     /// (`relations.complete_labels`). Omitted otherwise.
     #[serde(skip_serializing_if = "is_false")]
     pub(super) completes_source: bool,
+    /// True when this configured cancel/complete label moves dependents.
+    #[serde(skip_serializing_if = "is_false")]
+    pub(super) moves_dependents: bool,
     /// True when this key is configured in `relations.merge_labels`.
     #[serde(skip_serializing_if = "is_false")]
     pub(super) merges_source: bool,

@@ -12,9 +12,26 @@ use crate::native::{
 pub(crate) struct CancelLabel {
     pub(crate) key: String,
     pub(crate) name: String,
+    pub(crate) dependents: DependentsPolicy,
 }
 
 pub(crate) type CompleteLabel = CancelLabel;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DependentsPolicy {
+    Free,
+    Move,
+}
+
+impl DependentsPolicy {
+    #[cfg(test)]
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Free => "free",
+            Self::Move => "move",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CloseEffect {
@@ -100,6 +117,27 @@ impl RelationsConfig {
             Some(LabelEffect::Merge) => Some(CloseEffect::Merge),
             Some(LabelEffect::Successor) | None => None,
         }
+    }
+
+    pub(crate) fn dependents_policy(
+        &self,
+        key: &str,
+    ) -> Option<DependentsPolicy> {
+        self.cancel_labels
+            .iter()
+            .chain(self.complete_labels.iter())
+            .find(|label| label.key == key)
+            .map(|label| label.dependents)
+            .or_else(|| {
+                self.is_merge_label(key).then_some(DependentsPolicy::Move)
+            })
+    }
+
+    pub(crate) fn moves_dependents(&self, key: &str) -> bool {
+        matches!(
+            self.close_effect(key),
+            Some(CloseEffect::Cancel | CloseEffect::Complete)
+        ) && self.dependents_policy(key) == Some(DependentsPolicy::Move)
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -226,6 +264,7 @@ pub(crate) fn parse_relations_config(
         &path_display.to_string(),
         "cancel_labels",
         "cancelling",
+        true,
         &mut warnings,
     );
     let mut complete_labels = parse_effect_labels(
@@ -233,6 +272,7 @@ pub(crate) fn parse_relations_config(
         &path_display.to_string(),
         "complete_labels",
         "completing",
+        true,
         &mut warnings,
     );
     let mut merge_labels = parse_effect_labels(
@@ -240,6 +280,7 @@ pub(crate) fn parse_relations_config(
         &path_display.to_string(),
         "merge_labels",
         "merging nothing",
+        false,
         &mut warnings,
     );
     let mut successor_labels = parse_effect_labels(
@@ -247,6 +288,7 @@ pub(crate) fn parse_relations_config(
         &path_display.to_string(),
         "successor_labels",
         "offering successors",
+        false,
         &mut warnings,
     );
     // One effect per normalized key across all four configured lists.
@@ -309,6 +351,7 @@ fn parse_effect_labels(
     path: &str,
     field: &str,
     verb: &str,
+    allow_dependents: bool,
     warnings: &mut Vec<String>,
 ) -> Vec<CancelLabel> {
     let Some(value) = value else {
@@ -325,14 +368,20 @@ fn parse_effect_labels(
     };
 
     let mut labels = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = std::collections::BTreeMap::new();
     for (index, entry) in entries.iter().enumerate() {
-        let Some(raw) = entry.as_str() else {
-            warnings.push(format!(
-                "invalid relations.{field} entry {} in {path}: expected a string; skipping",
-                index + 1
-            ));
-            continue;
+        let (raw, dependents) = match parse_effect_label_entry(
+            entry,
+            allow_dependents,
+        ) {
+            Ok(parsed) => parsed,
+            Err(reason) => {
+                warnings.push(format!(
+                    "invalid relations.{field} entry {} in {path}: {reason}; skipping",
+                    index + 1
+                ));
+                continue;
+            }
         };
         let name = match normalize_relation_label(raw) {
             Ok(name) => name,
@@ -352,11 +401,85 @@ fn parse_effect_labels(
             }
         };
         let key = relation_label_key(&name);
-        if seen.insert(key.clone()) {
-            labels.push(CancelLabel { key, name });
+        if let Some(previous) = seen.get(&key) {
+            if *previous != dependents {
+                warnings.push(format!(
+                    "duplicate relations.{field} entry {} in {path}: conflicting dependents policy for {name:?}; keeping the first",
+                    index + 1
+                ));
+            }
+            continue;
         }
+        seen.insert(key.clone(), dependents);
+        labels.push(CancelLabel {
+            key,
+            name,
+            dependents,
+        });
     }
     labels
+}
+
+fn parse_effect_label_entry(
+    entry: &Value,
+    allow_dependents: bool,
+) -> Result<(&str, DependentsPolicy), String> {
+    match entry {
+        Value::String(label) => Ok((label, DependentsPolicy::Free)),
+        Value::Mapping(mapping) => {
+            let label_key = Value::String("label".to_string());
+            let dependents_key = Value::String("dependents".to_string());
+            for key in mapping.keys() {
+                let Some(name) = key.as_str() else {
+                    return Err(format!(
+                        "mapping keys must be strings (got {})",
+                        yaml_type(key)
+                    ));
+                };
+                if name == "label" {
+                    continue;
+                }
+                if name == "dependents" && allow_dependents {
+                    continue;
+                }
+                if name == "dependents" {
+                    return Err(
+                        "`dependents` is not allowed in this list".into()
+                    );
+                }
+                return Err(format!("unknown mapping key {name:?}"));
+            }
+            let Some(label) = mapping.get(&label_key) else {
+                return Err("missing required `label`".into());
+            };
+            let Some(label) = label.as_str() else {
+                return Err(format!(
+                    "`label` must be a string (got {})",
+                    yaml_type(label)
+                ));
+            };
+            let dependents = match mapping.get(&dependents_key) {
+                None => DependentsPolicy::Free,
+                Some(Value::String(value)) if value == "free" => {
+                    DependentsPolicy::Free
+                }
+                Some(Value::String(value)) if value == "move" => {
+                    DependentsPolicy::Move
+                }
+                Some(value) => {
+                    return Err(format!(
+                        "`dependents` must be exactly `free` or `move` (got {})",
+                        yaml_type(value)
+                    ));
+                }
+            };
+            Ok((label, dependents))
+        }
+        other => Err(format!(
+            "expected a string or mapping with `label` (got {})",
+            yaml_type(other)
+        )),
+    }
 }
 
 fn yaml_type(value: &Value) -> String {
@@ -374,6 +497,82 @@ fn yaml_type(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DEPENDENT_MOVE_VECTORS: &str =
+        include_str!("../../../tests/fixtures/dependent_moves/vectors.json");
+
+    fn labels_with_dependents(
+        labels: &[CancelLabel],
+    ) -> Vec<serde_json::Value> {
+        labels
+            .iter()
+            .map(|label| {
+                serde_json::json!({
+                    "label": label.name,
+                    "dependents": label.dependents.as_str(),
+                })
+            })
+            .collect()
+    }
+
+    fn labels_without_dependents(
+        labels: &[CancelLabel],
+    ) -> Vec<serde_json::Value> {
+        labels
+            .iter()
+            .map(|label| serde_json::json!({ "label": label.name }))
+            .collect()
+    }
+
+    #[test]
+    fn dependent_move_config_vectors() {
+        let vectors: serde_json::Value =
+            serde_json::from_str(DEPENDENT_MOVE_VECTORS)
+                .expect("dependent_moves vectors parse");
+        for vector in vectors["config"].as_array().expect("config vectors") {
+            let id = vector["id"].as_str().expect("vector id");
+            let yaml = vector["yaml"].as_str().expect("vector yaml");
+            let expected = &vector["expected"];
+            let parsed = parse_relations_config(yaml, Path::new("/config.yml"))
+                .unwrap_or_else(|error| panic!("{id}: {error}"));
+            let actual = serde_json::json!({
+                "cancel": labels_with_dependents(&parsed.cancel_labels),
+                "complete": labels_with_dependents(&parsed.complete_labels),
+                "successor": labels_without_dependents(&parsed.successor_labels),
+                "merge": labels_without_dependents(&parsed.merge_labels),
+                "warning_count": parsed.warnings.len(),
+            });
+            assert_eq!(actual, *expected, "{id}: {}", vector["name"]);
+
+            for label in
+                parsed.cancel_labels.iter().chain(&parsed.complete_labels)
+            {
+                assert_eq!(
+                    parsed.dependents_policy(&label.key),
+                    Some(label.dependents),
+                    "{id}: configured close policy for {}",
+                    label.name
+                );
+                assert_eq!(
+                    parsed.moves_dependents(&label.key),
+                    label.dependents == DependentsPolicy::Move,
+                    "{id}: close move flag for {}",
+                    label.name
+                );
+            }
+            for label in &parsed.merge_labels {
+                assert_eq!(
+                    parsed.dependents_policy(&label.key),
+                    Some(DependentsPolicy::Move),
+                    "{id}: merge labels always move dependents"
+                );
+                assert!(
+                    !parsed.moves_dependents(&label.key),
+                    "{id}: moves_dependents is only for cancel/complete labels"
+                );
+            }
+        }
+    }
 
     #[test]
     fn linked_from_lines_defaults_true_and_parses_false() {
@@ -495,10 +694,12 @@ mod tests {
                 CancelLabel {
                     key: "duplicate of".into(),
                     name: "Duplicate Of".into(),
+                    dependents: DependentsPolicy::Free,
                 },
                 CancelLabel {
                     key: "superseded by".into(),
                     name: "superseded by".into(),
+                    dependents: DependentsPolicy::Free,
                 },
             ]
         );
@@ -553,6 +754,7 @@ mod tests {
             [CancelLabel {
                 key: "merged into".into(),
                 name: "Merged Into".into(),
+                dependents: DependentsPolicy::Free,
             }]
         );
         assert_eq!(

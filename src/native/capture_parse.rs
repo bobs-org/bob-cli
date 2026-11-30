@@ -72,6 +72,7 @@ pub(crate) fn parse_template_protocol(text: &str) -> TemplateProtocolParse {
             themes: span.themes,
             cancels_source: span.cancels_source,
             completes_source: span.completes_source,
+            moves_dependents: span.moves_dependents,
             merges_source: span.merges_source,
             offers_source: span.offers_source,
             project_note: span.project_note,
@@ -524,7 +525,8 @@ executes recognized `~` / `~~` modifiers through the staged batch writer: it \
 appends or relabels the source task's managed 🪢 LINKS line, mints any block \
 IDs the edge needs, and stages the target's generated 🪢 LINKED FROM mirror; \
 configured cancel and complete relation labels mark their `relation_label` \
-spans with `cancels_source` and `completes_source`; configured merge labels \
+spans with `cancels_source` and `completes_source`; labels configured with \
+`dependents: move` also mark `moves_dependents`; configured merge labels \
 mark them with `merges_source`, and configured successor labels mark them \
 with `offers_source`. Relations never block, \
 consume, promote, or schedule anything. The retired \
@@ -1146,6 +1148,9 @@ pub(crate) struct CaptureParseSpan {
     /// its source task (`relations.complete_labels`). Omitted otherwise.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) completes_source: bool,
+    /// True when a relation label is configured to move dependents.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) moves_dependents: bool,
     /// True when a `relation_label` span's label is configured to merge
     /// its source into the target task.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -1471,6 +1476,7 @@ impl CaptureParseResult {
         let close_policy = load_close_policy();
         stamp_cancel_spans(&mut spans, &input, &close_policy);
         stamp_complete_spans(&mut spans, &input, &close_policy);
+        stamp_moves_dependents_spans(&mut spans, &input, &close_policy);
         stamp_merge_spans(&mut spans, &input, &close_policy);
         stamp_successor_spans(&mut spans, &input, &close_policy);
         let items = parse_items(&parse.items, &parse.transfers, &record_plans);
@@ -1949,6 +1955,7 @@ impl CaptureParseResult {
         let close_policy = load_close_policy();
         stamp_cancel_spans(&mut spans, &masked, &close_policy);
         stamp_complete_spans(&mut spans, &masked, &close_policy);
+        stamp_moves_dependents_spans(&mut spans, &masked, &close_policy);
         stamp_merge_spans(&mut spans, &masked, &close_policy);
         stamp_successor_spans(&mut spans, &masked, &close_policy);
 
@@ -2262,6 +2269,29 @@ fn stamp_complete_spans(
     }
 }
 
+/// Mark cancel/complete relation-label spans configured to move their
+/// source's dependents. Omitted (false) for every other label.
+fn stamp_moves_dependents_spans(
+    spans: &mut [CaptureParseSpan],
+    input: &str,
+    policy: &crate::native::config::RelationsConfig,
+) {
+    for span in spans.iter_mut() {
+        if span.kind != crate::native::capture_language::SpanKind::RelationLabel
+        {
+            continue;
+        }
+        let Some(text) = input.get(span.start..span.end) else {
+            continue;
+        };
+        if policy.moves_dependents(
+            &crate::native::relation_labels::relation_label_key(text),
+        ) {
+            span.moves_dependents = true;
+        }
+    }
+}
+
 /// Mark `relation_label` spans whose label is configured to merge the
 /// source into its target task. Omitted (false) everywhere else.
 fn stamp_merge_spans(
@@ -2404,6 +2434,7 @@ fn wire_spans(spans: Vec<Span>) -> Vec<CaptureParseSpan> {
             themes: Vec::new(),
             cancels_source: false,
             completes_source: false,
+            moves_dependents: false,
             merges_source: false,
             offers_source: false,
             project_note: span.project_note,
@@ -2448,6 +2479,7 @@ fn fill_span_gaps(spans: &mut Vec<CaptureParseSpan>, candidates: Vec<Span>) {
                     themes: Vec::new(),
                     cancels_source: false,
                     completes_source: false,
+                    moves_dependents: false,
                     merges_source: false,
                     offers_source: false,
                     project_note: candidate.project_note,
@@ -2475,6 +2507,7 @@ fn fill_span_gaps(spans: &mut Vec<CaptureParseSpan>, candidates: Vec<Span>) {
                 themes: Vec::new(),
                 cancels_source: false,
                 completes_source: false,
+                moves_dependents: false,
                 merges_source: false,
                 offers_source: false,
                 project_note: candidate.project_note,
@@ -2581,6 +2614,7 @@ fn template_spans(
                     themes: Vec::new(),
                     cancels_source: false,
                     completes_source: false,
+                    moves_dependents: false,
                     merges_source: false,
                     offers_source: false,
                     project_note: span.project_note,
@@ -2605,6 +2639,7 @@ fn template_spans(
                 themes: Vec::new(),
                 cancels_source: false,
                 completes_source: false,
+                moves_dependents: false,
                 merges_source: false,
                 offers_source: false,
                 project_note: span.project_note,
@@ -2629,6 +2664,7 @@ fn template_spans(
             themes: Vec::new(),
             cancels_source: false,
             completes_source: false,
+            moves_dependents: false,
             merges_source: false,
             offers_source: false,
             project_note: None,
@@ -2651,6 +2687,7 @@ fn template_spans(
             themes: Vec::new(),
             cancels_source: false,
             completes_source: false,
+            moves_dependents: false,
             merges_source: false,
             offers_source: false,
             project_note: None,
@@ -2673,6 +2710,7 @@ fn template_spans(
             themes: Vec::new(),
             cancels_source: false,
             completes_source: false,
+            moves_dependents: false,
             merges_source: false,
             offers_source: false,
             project_note: None,

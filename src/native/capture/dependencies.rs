@@ -457,6 +457,7 @@ impl DependencyContext {
             vec![config::relations::CancelLabel {
                 key: "starts-after".to_string(),
                 name: "starts after".to_string(),
+                dependents: config::relations::DependentsPolicy::Free,
             }],
             Vec::new(),
             Some("invalid relations config".to_string()),

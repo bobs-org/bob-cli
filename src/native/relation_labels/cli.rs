@@ -66,8 +66,9 @@ labels stay out of the default list; they still label their links. \
 Use --all to include every known label and zero-use configured effect \
 labels, --hidden to show only hidden \
 labels, --query to rank exact/prefix matches before substring matches. \
-Configured cancel, complete, and successor labels are marked on their rows; the header \
-counts each configured effect.",
+Configured cancel, complete, successor, and merge labels are marked on their rows. \
+Moving cancel and complete labels also show that they move dependents; the header \
+counts each configured effect and moving label.",
         )
         .after_help(
             "Examples:\n  \
@@ -217,6 +218,8 @@ struct ListLabel {
     #[serde(skip_serializing_if = "is_false")]
     completes_source: bool,
     #[serde(skip_serializing_if = "is_false")]
+    moves_dependents: bool,
+    #[serde(skip_serializing_if = "is_false")]
     merges_source: bool,
     #[serde(skip_serializing_if = "is_false")]
     offers_source: bool,
@@ -251,6 +254,8 @@ struct ListReport {
     successor_labels: usize,
     #[serde(skip_serializing_if = "is_zero")]
     merge_labels: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    moving_labels: usize,
 }
 
 fn is_zero(value: &usize) -> bool {
@@ -325,6 +330,7 @@ fn build_report(
                 hide_replacement: record.hide_replacement(),
                 cancels_source: cancels,
                 completes_source: policy.is_complete_label(&record.key),
+                moves_dependents: policy.moves_dependents(&record.key),
                 merges_source: policy.is_merge_label(&record.key),
                 configured: false,
                 offers_source: policy.is_successor_label(&record.key),
@@ -349,6 +355,12 @@ fn build_report(
         complete_labels: policy.complete_labels.len(),
         successor_labels: policy.successor_labels.len(),
         merge_labels: policy.merge_labels.len(),
+        moving_labels: policy
+            .cancel_labels
+            .iter()
+            .chain(&policy.complete_labels)
+            .filter(|label| policy.moves_dependents(&label.key))
+            .count(),
         labels,
         renamed_reappeared: super::rename::renamed_reappeared(
             &request.bob_dir,
@@ -427,6 +439,7 @@ fn append_configured_overlay(
             hide_replacement,
             cancels_source: true,
             completes_source: false,
+            moves_dependents: policy.moves_dependents(&cancel.key),
             merges_source: false,
             configured: true,
             offers_source: false,
@@ -478,6 +491,7 @@ fn append_configured_overlay(
             hide_replacement,
             cancels_source: false,
             completes_source: true,
+            moves_dependents: policy.moves_dependents(&complete.key),
             merges_source: false,
             configured: true,
             offers_source: false,
@@ -528,6 +542,7 @@ fn append_configured_overlay(
             hide_replacement,
             cancels_source: false,
             completes_source: false,
+            moves_dependents: false,
             merges_source: true,
             configured: true,
             offers_source: false,
@@ -578,6 +593,7 @@ fn append_configured_overlay(
             hide_replacement,
             cancels_source: false,
             completes_source: false,
+            moves_dependents: false,
             merges_source: false,
             configured: true,
             offers_source: true,
@@ -641,6 +657,13 @@ fn print_human(report: &ListReport) {
             report.merge_labels,
         ));
     }
+    if report.moving_labels > 0 {
+        counts.push_str(&format!(
+            " {} {} move",
+            styler.separator(),
+            report.moving_labels,
+        ));
+    }
     println!("{heading}  {counts}");
     if report.labels.is_empty() {
         println!("  (no relation labels)");
@@ -664,6 +687,9 @@ fn print_human(report: &ListReport) {
             }
             if label.completes_source {
                 meta.push_str("     ✓ completes source");
+            }
+            if label.moves_dependents {
+                meta.push_str("     ⛓ moves dependents");
             }
             if label.merges_source {
                 meta.push_str("     ⤵ merges");

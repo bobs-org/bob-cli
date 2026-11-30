@@ -55,7 +55,7 @@ pub(crate) use plugins::{
 // publishes the policy type before those consumers land.
 #[allow(unused_imports)]
 pub(crate) use relations::{
-    load_relations_config, LabelEffect, RelationsConfig,
+    load_relations_config, DependentsPolicy, LabelEffect, RelationsConfig,
 };
 pub(crate) use snooze::{load_snooze_config, NotifyMode};
 #[allow(unused_imports)]

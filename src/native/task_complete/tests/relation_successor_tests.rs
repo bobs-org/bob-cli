@@ -407,6 +407,8 @@ fn labels_from(values: &[Value]) -> Vec<CancelLabel> {
         .map(|name| CancelLabel {
             key: crate::native::relation_labels::relation_label_key(name),
             name: name.to_string(),
+            dependents:
+                crate::native::config::relations::DependentsPolicy::Free,
         })
         .collect()
 }
@@ -2161,6 +2163,7 @@ fn integrate_sa15_relation_wins_but_project_recovery_remains() {
     let labels = vec![CancelLabel {
         key: "starts after".to_string(),
         name: "starts after".to_string(),
+        dependents: crate::native::config::relations::DependentsPolicy::Free,
     }];
     let parked = vec![RelationEvent {
         target: RelationTarget {

@@ -2033,6 +2033,7 @@ fn mg8_starts_after_successors_are_reported_untouched() {
     let labels = [crate::native::config::relations::CancelLabel {
         key: "starts after".to_string(),
         name: "starts after".to_string(),
+        dependents: crate::native::config::relations::DependentsPolicy::Free,
     }];
     let (staged, reports) = retire_with_successor_labels(
         &snapshot,
@@ -2061,6 +2062,7 @@ fn successor_orphans_use_only_the_supplied_normalized_labels() {
     let labels = [crate::native::config::relations::CancelLabel {
         key: "follows".to_string(),
         name: "follows".to_string(),
+        dependents: crate::native::config::relations::DependentsPolicy::Free,
     }];
     let (_, reports) = retire_with_successor_labels(
         &snapshot,

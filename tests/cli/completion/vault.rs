@@ -846,9 +846,9 @@ fn relation_label_completion_notes_close_consequences() {
             "        max_days: 30\n",
             "relations:\n",
             "  cancel_labels:\n",
-            "    - duplicate of\n",
+            "    - {label: duplicate of, dependents: move}\n",
             "  complete_labels:\n",
-            "    - implemented by\n",
+            "    - {label: implemented by, dependents: move}\n",
         ),
     );
 
@@ -859,12 +859,12 @@ fn relation_label_completion_notes_close_consequences() {
         .iter()
         .find(|row| row[0] == "duplicate of")
         .expect("cancel label row");
-    assert_eq!(cancel[1], "1 link · cancels source");
+    assert_eq!(cancel[1], "1 link · cancels source · moves dependents");
     let complete = all
         .iter()
         .find(|row| row[0] == "implemented by")
         .expect("complete label row");
-    assert_eq!(complete[1], "1 link · completes source");
+    assert_eq!(complete[1], "1 link · completes source · moves dependents");
     let plain = all
         .iter()
         .find(|row| row[0] == "implements")

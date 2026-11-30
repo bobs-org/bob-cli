@@ -1317,6 +1317,7 @@ mod tests {
                 .map(|name| CancelLabel {
                     key: relation_label_key(name),
                     name: (*name).to_string(),
+                    dependents: crate::native::config::relations::DependentsPolicy::Free,
                 })
                 .collect(),
             ..Default::default()

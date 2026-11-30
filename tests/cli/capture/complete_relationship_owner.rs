@@ -120,6 +120,44 @@ fn shell_values(vault: &std::path::Path, text_words: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn relation_label_completion_marks_moving_close_labels() {
+    let (temp, day_file) = fixture();
+    let vault = temp.path().join("vault");
+    let config = temp.path().join("config.yml");
+    write_file(
+        &config,
+        "relations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n",
+    );
+    let text = "Fix trip ~body:other|sup";
+    let output = bob_command()
+        .arg("capture-complete")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-c")
+        .arg(text.len().to_string())
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg(text)
+        .env("BOB_DAY_FILE", &day_file)
+        .env("BOB_NOW", BOB_NOW)
+        .env("BOB_CONFIG_FILE", &config)
+        .output()
+        .expect("run capture-complete relation-label query");
+    assert_success(&output);
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("completion JSON");
+    let candidate = json["candidates"]
+        .as_array()
+        .expect("candidate rows")
+        .iter()
+        .find(|row| row["key"] == "superseded by")
+        .expect("configured moving label");
+    assert_eq!(candidate["cancels_source"], true);
+    assert_eq!(candidate["moves_dependents"], true);
+}
+
+#[test]
 fn owner_metadata_resolves_existing_alias_and_new_task_text() {
     let (temp, day_file) = fixture();
     let vault = temp.path().join("vault");

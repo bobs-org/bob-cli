@@ -21,6 +21,9 @@ link, and only an explicit Task Card stage gesture releases a dependency into a 
 Committing a configured cancel, complete, or merge label through capture or the Links
 stage cancels the source, completes it, or merges it into the target by copying its notes
 and cancelling it, respectively, at commit time; see [[task-merge]].
+For a cancel or complete label configured with `dependents: move`, Bob re-points movable
+open dependents from the source to the target before closing the source; its frozen
+`🧱 **MOVED:**` line records each dependent that moved.
 
 A relation whose label is a configured successor label (such as `starts after`) also
 offers its source as a [[successor-offer]] when its target is parked (left Pending with
