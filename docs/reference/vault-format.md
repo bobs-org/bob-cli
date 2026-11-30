@@ -157,8 +157,8 @@ Writer form: `🪢` (U+1FAA2, no VS16), space, `**LINKS:**` or
 is an optional label plus a block link to a task
 (`[<label> ][[note#^id]]`); a LINKED FROM entry appends the label in
 parentheses (`[[note#^id]] (<label>)`). An empty list deletes the line.
-Relations never block or count as Pomodoro Task Links; configured labels can
-cancel, complete, or merge their source.
+Relations never block or count as Pomodoro Task Links. Committing configured
+labels cancels or completes their source, or merges it into the target.
 
 Other recognized managed direct children (closed registry): `❌ **CANCEL LOG**`,
 `🧱 **BLOCKS:**`, frozen `🧱 **MOVED:**`, legacy `🧩 **Sub-projects:**` on `^prj` (retired),

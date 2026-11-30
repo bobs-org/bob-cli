@@ -42,7 +42,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`&note:block-id`](#ampersand-prereq) | Add a prerequisite to the captured task |
 | [`&` / `&query`](#ampersand-picker) | **Picker:** choose a prerequisite |
 | [`^route:block-id &note:id`](#add-prereq-existing) | Add prerequisite to an existing task |
-| [`*note:block-id`](#star-blocks) | Block the captured task with a named task |
+| [`*note:block-id`](#star-blocks) | Captured task blocks the named task |
 | [`*query`](#star-picker) | **Picker:** choose a blocked task |
 | [`^route:block-id *note:id`](#star-existing) | Existing owner blocks an existing task |
 | [`~note:block-id`](#tilde-link) | This task links to that task, with an optional label |
@@ -160,28 +160,29 @@ Contract: [Retired close spellings](../capture.md#retired-close-spellings).
 
 ### `x=E[s][!][=X]` {#recording-past-pomodoros}
 
-`x=E[s][!][=X]` records a past Pomodoro. `E` is an optional count of five-minute
-blocks or a name. Counts can go before or after bare names
-(`x=3fix`, `x=fix3`); names with `-`, a trailing digit or `+`, or close
-shape use `#` (`x=#c++`). Without a suffix, records stack backward from the
-next five-minute boundary, 25 minutes each unless a count is given. `!` permits
-trimming one older closed edge, never erasing or splitting a row.
+`x=E[s][!][=X]` records past work: `E` names the Pomodoro and/or counts
+five-minute blocks; `s` places it on today's timeline; `X` selects task outcomes.
+Counts flank bare names (`x=3fix`, `x=fix3`); names with `-`, trailing digits
+or `+`, or resembling close commands need `#` (`x=#c++`). Without `s`, records stack backward
+from the next five-minute boundary, defaulting to 25 minutes. `!` permits
+trimming older closed edges, never erasing or splitting rows.
 
 | Form | Placement |
 | --- | --- |
-| `x=~` / `x=~n` | Start at the last closed end / numbered segment; default at most 25 minutes |
-| `x=~n+` / `x=~~` | End at segment `n` / the first session's start |
-| `x=~HHMM` / `x=~HHMM+` | Fill uncovered time from / to a four-digit clock pin; explicit counts set duration |
+| `x=~` / `x=~n` | Start at the last closed end / segment `n`'s start; default at most 25 minutes |
+| `x=~n+` / `x=~~` | End at segment `n`'s end / the first session's start |
+| `x=~HHMM` / `x=~HHMM+` | Fill uncovered time from / to a 24-hour clock time; explicit counts set duration |
 
-Clock pins use today's exact minute, create fresh rows, and leave planned
-placeholders untouched. They refuse occupied time, pins at/after now, and
-days without timed rows. Completion offers whole-gap clock rows.
+Numbered segments include closed sessions and gaps.
+Clock pins preserve exact minutes and planned placeholders, creating fresh rows.
+The pin must lie in or border uncovered time before now; today needs timed rows.
+Explicit durations use the `!` trimming rule. Completion offers whole-gap clock rows.
 
-A past-recording line can end with bare `@route:id` or `^route:id` task links.
-Use child bullets for Work Logs with that lineup; `:query` opens its task picker.
-For example, `x=lunch~1130=* @love:lunch` fills from 11:30 and parks the linked
-task. The recording is off-clock only when it has links and every retained task is off-clock.
-See the
+A recording can end with existing-task links (`@route:id` or `^route:id`).
+With links, Work Logs use child bullets; `:query` opens the task picker.
+`x=lunch~1130=* @love:lunch` fills uncovered time from 11:30; `=*` parks
+all linked tasks. Off-clock requires at least one retained link, all resolving
+off-clock. See the
 [past Pomodoro contract](../capture.md#placing-it-on-todays-timeline) and
 [Filling gaps](../capture.md#filling-gaps).
 
@@ -1149,14 +1150,15 @@ Contract: [Choosing each Task Link's outcome](../capture.md#choosing-each-task-l
 
 ### Work Log {#x-work-log}
 
-Use one inline entry or child bullets, never both. A leading number selects a
-worked task; unnumbered entries follow worked-task order, and one task takes all.
-`x!2 note` logs to task 2; `x~2 note` fails. Number bullets all or none.
-`x * summary` logs to every worked task; `- * summary` logs to those without
-another entry. Two-space bullets nest undated details; entries gain
-`*YYYY-MM-DD HH:MM* —` stamps. Bare `x *` needs `pomodoro_close_log_text`.
-Mac Capture rewrites `.` at an inline or bullet Work Log head to `*`; the CLI
-keeps a literal dot.
+Use one inline entry or child bullets, never both. Worked tasks are those marked
+In Progress, parked, or completed by the close. A leading number selects the
+Task Link's position; unnumbered entries follow worked-task number order, and
+one task takes all. `x!2 note` logs to task 2; `x~2 note` fails.
+Number non-star bullets all or none. `x * summary` logs to every worked task;
+`- * summary` logs to those without another entry. Two-space bullets nest
+undated details; entries gain `*YYYY-MM-DD HH:MM* —` stamps.
+Bare `x *` needs `pomodoro_close_log_text`. Mac Capture rewrites entry-start
+`.` to `*`; `bob capture` keeps it literal.
 
 ```bash
 bob capture --dry-run 'x wired the lexer'
@@ -1570,8 +1572,8 @@ Contract: [Directives (`%`)](../capture.md#directives) · [Clipboard](../capture
 
 A bare `#` at an item edge needs a type. Completion uses configured type order
 or recent catalog order, initially selecting none. `\#` keeps a literal hash.
-Mac Capture rewrites item-start `\` to `#`, or `/` where `#` opens a menu
-except at line start; doubling `/` keeps it literal.
+Mac Capture rewrites `\` at an empty item start to `#`, or `/` where `#`
+opens a menu except at line start; doubling `/` restores one literal slash.
 
 Contract: [Typing tasks with `#<type>`](../capture.md#typing-tasks-with-type).
 
