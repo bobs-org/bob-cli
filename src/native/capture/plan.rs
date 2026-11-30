@@ -5914,7 +5914,7 @@ pub(super) fn date_string(date: NaiveDate) -> String {
     format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day())
 }
 
-pub(super) fn scheduled_date_string(
+pub(crate) fn scheduled_date_string(
     today: NaiveDate,
     offset_days: u64,
 ) -> Result<String, CaptureError> {
@@ -5957,13 +5957,9 @@ pub(super) fn resolve_priority(
                 CaptureError::usage(message)
             }
         })?;
-    let level = property.level(number).ok_or_else(|| {
-        CaptureError::usage(format!(
-            "%p{number} is not a configured priority level; use %p or %p1 through %p{} ({})",
-            property.level_count(),
-            property.labels()
-        ))
-    })?;
+    let level = property
+        .level(number)
+        .ok_or_else(|| CaptureError::usage(property.level_error(number)))?;
     let rolled_offset = explicit_scheduled_offset
         .is_none()
         .then(|| level.roll_offset(roll_seed));

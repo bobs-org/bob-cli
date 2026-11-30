@@ -682,13 +682,20 @@ pub(super) fn candidate_lines(
                     .disabled_reason
                     .as_deref()
                     .or(item.detail.as_deref())
-                    .unwrap_or(item.summary);
+                    .unwrap_or(item.summary.as_str());
                 (item.token.clone(), format!("{} · {detail}", item.summary))
             })
             .collect(),
         Candidates::Snooze(items) => items
             .iter()
-            .map(|item| (item.replacement.clone(), item.label.clone()))
+            .map(|item| {
+                (
+                    item.replacement.clone(),
+                    item.disabled_reason
+                        .clone()
+                        .unwrap_or_else(|| item.label.clone()),
+                )
+            })
             .collect(),
         Candidates::PomodoroName(items) => items
             .iter()

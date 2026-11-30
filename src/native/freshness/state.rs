@@ -903,7 +903,7 @@ fn evaluate_without_checklist(
 /// Effective interval and where it came from: the task's
 /// `[refresh:: N]`, then the note's `task_refresh`, then
 /// `freshness.interval`, then 7.
-fn interval_for(
+pub(crate) fn interval_for(
     task_refresh: Option<u16>,
     note_refresh: Option<u16>,
     config: &FreshnessConfig,

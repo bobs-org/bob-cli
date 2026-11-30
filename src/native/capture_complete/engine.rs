@@ -824,7 +824,9 @@ fn build_result_inner(
         CompletionContext::Snooze => (
             Candidates::Snooze(super::snooze::candidates(
                 bob_dir,
-                &field.query,
+                raw_text,
+                &field,
+                editor_item.as_ref(),
             )?),
             Vec::new(),
         ),
@@ -1615,6 +1617,12 @@ fn initial_selection(
     raw_text: &str,
     result: &CaptureCompleteResult,
 ) -> Option<&'static str> {
+    if matches!(
+        result.context,
+        Some(CompletionContext::Directive | CompletionContext::Snooze)
+    ) {
+        return Some("none");
+    }
     if matches!(result.context, Some(CompletionContext::WorkLog)) {
         return Some("none");
     }
@@ -1631,11 +1639,6 @@ fn initial_selection(
     }
     if matches!(result.context, Some(CompletionContext::PomodoroMergeSrc))
         && result.replacement.start == result.replacement.end
-    {
-        return Some("none");
-    }
-    if matches!(result.context, Some(CompletionContext::Snooze))
-        && result.query.as_deref() == Some("")
     {
         return Some("none");
     }

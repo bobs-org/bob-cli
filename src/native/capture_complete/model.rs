@@ -994,14 +994,20 @@ pub(super) struct TaskTypeCandidate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct DirectiveCandidate {
     pub(super) token: String,
-    pub(super) name: &'static str,
-    pub(super) summary: &'static str,
+    pub(super) name: String,
+    pub(super) summary: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) group: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) kind: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) disabled_reason: Option<String>,
     pub(super) replacement: String,
     pub(super) cursor_after: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) continuation: Option<CandidateContinuation>,
 }
 
 /// A valid same-day snooze time. `replacement` is the literal four-digit
@@ -1010,6 +1016,8 @@ pub(super) struct DirectiveCandidate {
 pub(super) struct SnoozeCandidate {
     pub(super) replacement: String,
     pub(super) label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) disabled_reason: Option<String>,
     #[serde(skip)]
     pub(super) filter_aliases: Vec<String>,
 }

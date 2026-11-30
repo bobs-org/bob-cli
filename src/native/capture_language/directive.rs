@@ -411,6 +411,71 @@ fn classify_token(token: &str, span: Range<usize>) -> DirectiveOccurrence {
     }
 }
 
+/// Classify a complete token through the capture grammar for completion's
+/// dynamic value stage. The synthetic span keeps the result self-contained.
+pub(crate) fn classify_completion_token(token: &str) -> DirectiveOccurrence {
+    classify_token(token, 0..token.len())
+}
+
+/// Semantic family of one shared-lexer result. Completion uses this to keep
+/// duplicate explanations local to the physical line under the cursor.
+pub(crate) fn occurrence_family(
+    occurrence: &DirectiveOccurrence,
+) -> Option<&'static str> {
+    match occurrence {
+        DirectiveOccurrence::Complete { kind, .. } => match kind {
+            DirectiveKind::Fresh { .. } => Some("fresh"),
+            DirectiveKind::Schedule { .. } => Some("schedule"),
+            DirectiveKind::Snooze { .. } => Some("snooze"),
+            DirectiveKind::Priority { .. } => Some("priority"),
+            _ => None,
+        },
+        DirectiveOccurrence::Invalid { raw, .. }
+        | DirectiveOccurrence::Unknown { raw, .. } => {
+            ["%f", "%s", "%z", "%p"].into_iter().find_map(|prefix| {
+                raw.starts_with(prefix).then_some(match prefix {
+                    "%f" => "fresh",
+                    "%s" => "schedule",
+                    "%z" => "snooze",
+                    "%p" => "priority",
+                    _ => unreachable!(),
+                })
+            })
+        }
+        DirectiveOccurrence::Incomplete { .. }
+        | DirectiveOccurrence::Escaped { .. } => None,
+    }
+}
+
+/// Whether the physical line contains another recognized occurrence of a
+/// task-directive family. Offsets are absolute UTF-8 byte ranges.
+pub(crate) fn has_other_task_family_on_line(
+    line: &str,
+    base: usize,
+    current: Range<usize>,
+    family: &str,
+) -> bool {
+    scan_line(line, base).iter().any(|occurrence| {
+        occurrence.span() != &current
+            && occurrence_family(occurrence) == Some(family)
+    })
+}
+
+/// Capture's duplicate-marker teaching copy for a repeated task directive
+/// family, shared with the completion menu's disabled rows.
+pub(crate) fn duplicate_task_family_message(family: &str) -> Option<String> {
+    let token = match family {
+        "fresh" => "%f",
+        "schedule" => "%s",
+        "snooze" => "%z",
+        "priority" => "%p",
+        _ => return None,
+    };
+    Some(super::line::duplicate_marker_error(
+        duplicate_label_for_token(token),
+    ))
+}
+
 fn classify_clip(
     token: &str,
     rest: &str,

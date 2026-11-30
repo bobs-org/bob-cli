@@ -75,13 +75,7 @@ pub(super) fn resolve_time(
 ) -> Result<ResolvedTime, CaptureError> {
     parse_snooze_when(raw, clock).map_err(|error| {
         let code = error.clone().as_str();
-        CaptureError::usage_code(
-            format!(
-                "snooze: {}; link it now, or use `%s1` for tomorrow",
-                error.message()
-            ),
-            code,
-        )
+        CaptureError::usage_code(error.capture_message(), code)
     })
 }
 
@@ -266,15 +260,7 @@ fn task_fact(
 }
 
 fn add_error(error: AddRefusal) -> CaptureError {
-    let message = match error {
-        AddRefusal::EventTask => "Event Tasks wait on their own clock",
-        AddRefusal::Blocked => "Blocked by prerequisites or schedule — snooze waits on the clock, not prerequisites",
-        AddRefusal::Done => "completed tasks cannot be snoozed",
-        AddRefusal::Cancelled => "cancelled tasks cannot be snoozed",
-        AddRefusal::NotTask => "snooze needs one #task",
-        AddRefusal::NoPomodorosSection => "today's note has no ## Pomodoros section",
-    };
-    CaptureError::usage_code(message, error.as_str())
+    CaptureError::usage_code(error.message(), error.as_str())
 }
 
 pub(super) fn add_to_item(

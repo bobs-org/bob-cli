@@ -85,6 +85,15 @@ impl WhenRefusal {
             }
         }
     }
+
+    /// Capture's refusal copy is shared with completion so a typed value and
+    /// a committed capture explain the same same-day restriction.
+    pub(crate) fn capture_message(self) -> String {
+        format!(
+            "snooze: {}; link it now, or use `%s1` for tomorrow",
+            self.message()
+        )
+    }
 }
 
 /// Parse `input` against `clock` into a same-day future target.

@@ -104,7 +104,10 @@ fn ready_commits_next_and_dry_run_has_identical_plan() {
 
 #[test]
 fn completion_candidate_is_literal_and_both_parse_and_capture_accept_it() {
-    let f = Fixture::new("capture-snooze-completion-accept", "");
+    let f = Fixture::new(
+        "capture-snooze-completion-accept",
+        "- [ ] #task Fix sink ^work\n",
+    );
     write_file(
         &f.day,
         concat!(
@@ -118,7 +121,7 @@ fn completion_candidate_is_literal_and_both_parse_and_capture_accept_it() {
         ),
     );
 
-    let draft = "Fix sink @home %z";
+    let draft = "@jobs:work %z";
     let token_start = draft.find("%z").expect("snooze token");
     let completion = bob_command()
         .args(["capture-complete", "-b"])

@@ -2,7 +2,9 @@
 
 use std::{fs, path::Path};
 
-use super::model::{CompleteError, DirectiveCandidate};
+use chrono::{Days, NaiveDate};
+
+use super::model::{CandidateContinuation, CompleteError, DirectiveCandidate};
 use crate::native::{
     capture::{
         select_default_pomodoro_line, DefaultPomodoroBranch,
@@ -12,7 +14,7 @@ use crate::native::{
         self, CompletionField, EditorItemParse, EditorMode, SpanKind,
     },
     capture_pomodoros::{self, PomodoroEntry, PomodoroState},
-    config, pomodoro,
+    config, env, pomodoro,
     url_routing::{classify_token, RoutingEntry, UrlRoutingPolicy},
 };
 
@@ -22,170 +24,1205 @@ pub(super) fn candidates(
     field: &CompletionField,
     item: Option<&EditorItemParse>,
 ) -> Result<Vec<DirectiveCandidate>, CompleteError> {
-    let template = capture_language::template::analyze(raw_text);
     let highlights =
         config::load_highlights_config(&config::config_path()).ok();
-    let listening_configured = highlights
-        .as_ref()
-        .and_then(|config| config.listen_command())
-        .is_some();
     let reference_policy =
         highlights.as_ref().map(UrlRoutingPolicy::from_highlights);
-    let is_reference = item.is_some_and(|item| {
+    let record_policy = crate::native::capture_record::record_policy_for_draft(
+        bob_dir, raw_text,
+    );
+    let notebook_policy =
+        crate::native::capture_notebooks::notebook_policy_for_draft(
+            bob_dir, raw_text,
+        );
+    let priority_result =
+        config::load_priority_property(&config::config_path());
+    let priority_error =
+        priority_result.as_ref().err().map(ToString::to_string);
+    let priority = priority_result.ok();
+    let freshness_result =
+        config::load_freshness_config(&config::config_path());
+    let freshness_error =
+        freshness_result.as_ref().err().map(ToString::to_string);
+    let freshness = freshness_result.ok();
+    let options = capture_language::EditorParseOptions {
+        url_routing: reference_policy.as_ref(),
+        has_global_destination: false,
+        record_policy: Some(&record_policy),
+        notebook_policy: Some(&notebook_policy),
+        known_drawer_keys: None,
+        global_route: None,
+        priority_level_count: priority
+            .as_ref()
+            .map(|property| property.level_count() as u32),
+    };
+    let item_index = item.map_or(0, |item| item.index);
+    let resolved_item =
+        capture_language::parse_for_editor_with(raw_text, &options)
+            .items
+            .into_iter()
+            .find(|candidate| candidate.index == item_index);
+    let line = physical_line(raw_text, field);
+    let template = capture_language::template::analyze_for_capture(
+        raw_text,
+        Some(&record_policy),
+    );
+    let request = DirectiveRequest {
+        bob_dir,
+        raw_text,
+        field,
+        options,
+        item_index,
+        item: resolved_item.as_ref(),
+        line,
+        reference_policy: reference_policy.as_ref(),
+        template: &template,
+        priority: priority.as_ref(),
+        priority_error: priority_error.as_deref(),
+        freshness: freshness.as_ref(),
+        freshness_error: freshness_error.as_deref(),
+        today: env::current_datetime().date(),
+    };
+
+    match field.query.as_bytes().first().map(u8::to_ascii_lowercase) {
+        Some(b'f') => fresh_candidates(&request),
+        Some(b's') => schedule_candidates(&request),
+        Some(b'p') => priority_candidates(&request),
+        _ => Ok(stage_one_candidates(&request)),
+    }
+}
+
+/// Reuse directive parsing and capture's target guard for typed `%z` values.
+/// The helper is read-only: it resolves the existing task and checks the same
+/// event/status restrictions used by the snooze planner.
+pub(super) fn snooze_refusal(
+    bob_dir: &Path,
+    raw_text: &str,
+    field: &CompletionField,
+    item: Option<&EditorItemParse>,
+    token: &str,
+    today: NaiveDate,
+) -> Option<String> {
+    let highlights =
+        config::load_highlights_config(&config::config_path()).ok();
+    let reference_policy =
+        highlights.as_ref().map(UrlRoutingPolicy::from_highlights);
+    let record_policy = crate::native::capture_record::record_policy_for_draft(
+        bob_dir, raw_text,
+    );
+    let notebook_policy =
+        crate::native::capture_notebooks::notebook_policy_for_draft(
+            bob_dir, raw_text,
+        );
+    let priority = config::load_priority_property(&config::config_path()).ok();
+    let options = capture_language::EditorParseOptions {
+        url_routing: reference_policy.as_ref(),
+        has_global_destination: false,
+        record_policy: Some(&record_policy),
+        notebook_policy: Some(&notebook_policy),
+        known_drawer_keys: None,
+        global_route: None,
+        priority_level_count: priority
+            .as_ref()
+            .map(|property| property.level_count() as u32),
+    };
+    let item_index = item.map_or(0, |item| item.index);
+    let resolved_item =
+        capture_language::parse_for_editor_with(raw_text, &options)
+            .items
+            .into_iter()
+            .find(|candidate| candidate.index == item_index);
+    let template = capture_language::template::analyze_for_capture(
+        raw_text,
+        Some(&record_policy),
+    );
+    let request = DirectiveRequest {
+        bob_dir,
+        raw_text,
+        field,
+        options,
+        item_index,
+        item: resolved_item.as_ref(),
+        line: physical_line(raw_text, field),
+        reference_policy: reference_policy.as_ref(),
+        template: &template,
+        priority: priority.as_ref(),
+        priority_error: None,
+        freshness: None,
+        freshness_error: None,
+        today,
+    };
+    task_directive_refusal(&request, token)
+}
+
+struct DirectiveRequest<'a> {
+    bob_dir: &'a Path,
+    raw_text: &'a str,
+    field: &'a CompletionField,
+    options: capture_language::EditorParseOptions<'a>,
+    item_index: usize,
+    item: Option<&'a EditorItemParse>,
+    line: Option<capture_language::RawLine<'a>>,
+    reference_policy: Option<&'a UrlRoutingPolicy>,
+    template: &'a capture_language::template::TemplateAnalysis,
+    priority: Option<&'a config::PriorityProperty>,
+    priority_error: Option<&'a str>,
+    freshness: Option<&'a config::FreshnessConfig>,
+    freshness_error: Option<&'a str>,
+    today: NaiveDate,
+}
+
+fn stage_one_candidates(
+    request: &DirectiveRequest<'_>,
+) -> Vec<DirectiveCandidate> {
+    let query = request.field.query.to_ascii_lowercase();
+    let listening_configured =
+        config::load_highlights_config(&config::config_path())
+            .ok()
+            .and_then(|config| config.listen_command().map(str::to_string))
+            .is_some();
+    let is_reference = request.item.is_some_and(|item| {
         item.mode == EditorMode::Ref
             || item.spans.iter().any(|span| span.kind == SpanKind::RefUrl)
-            || reference_policy.as_ref().is_some_and(|policy| {
-                bare_url_reference(raw_text, field, item, policy)
+            || request.reference_policy.is_some_and(|policy| {
+                bare_url_reference(
+                    request.raw_text,
+                    request.field,
+                    item,
+                    policy,
+                )
             })
     });
-    let note_target = pomodoro_note_target(bob_dir);
-    let query = field.query.to_ascii_lowercase();
-    // Notebook creation `%n`: a complete caret-sealed `@parent^id@` item
-    // offers a notebook row independent of Pomodoro availability. The
-    // item text becomes the required summary; an empty summary still
-    // offers the row so the creation validator can teach it.
-    let notebook_create = item.and_then(|item| {
+    let notebook_create = request.item.and_then(|item| {
         notebook_create_offer(
-            bob_dir,
-            raw_text,
-            field,
+            request.raw_text,
+            request.field,
             item.index,
-            reference_policy.as_ref(),
+            &request.options,
         )
     });
+    let note_target = pomodoro_note_target(request.bob_dir);
+    let mut rows = Vec::with_capacity(8);
 
-    let mut rows = Vec::with_capacity(if is_reference { 4 } else { 3 });
-    for spec in capture_language::directive_registry() {
-        let token = spec.token;
+    for token in ["%c", "%n", "%t", "%l"] {
         if token == "%l" && !is_reference {
             continue;
         }
-        let (name, summary, detail) = match token {
-            "%n" if notebook_create.is_some() => (
-                notebook_create.as_ref().unwrap().name,
-                notebook_create.as_ref().unwrap().summary,
-                notebook_create.as_ref().unwrap().detail.as_str(),
-            ),
-            "%n" => (spec.name, spec.summary, note_target.detail.as_str()),
-            "%c" => (spec.name, spec.summary, "Add a count, such as `%c3`, to paste the last three clips."),
-            "%t" => (spec.name, spec.summary, "Put a blank line after the first item, then add one row per capture."),
-            "%l" if listening_configured => (spec.name, spec.summary, "A listen command is configured."),
-            "%l" => (spec.name, spec.summary, "No `highlights.listen_command` is configured."),
-            _ => continue,
-        };
-        if !query.is_empty()
-            && !token[1..].to_ascii_lowercase().starts_with(&query)
-        {
+        if !query.is_empty() && !token[1..].starts_with(query.as_str()) {
             continue;
         }
-
-        let mut disabled_reason = match token {
-            "%c" if template.directive.is_some() => Some(
+        let spec = capture_language::directive_registry()
+            .iter()
+            .find(|spec| spec.token == token)
+            .expect("registered item directive");
+        let (name, summary, detail) = match token {
+            "%n" if notebook_create.is_some() => (
+                notebook_create.as_ref().unwrap().name.to_string(),
+                notebook_create.as_ref().unwrap().summary.to_string(),
+                notebook_create.as_ref().unwrap().detail.clone(),
+            ),
+            "%n" => (
+                spec.name.to_string(),
+                spec.summary.to_string(),
+                note_target.detail.clone(),
+            ),
+            "%c" => (
+                spec.name.to_string(),
+                spec.summary.to_string(),
+                "Add a count, such as `%c3`, to paste the last three clips."
+                    .to_string(),
+            ),
+            "%t" => (
+                spec.name.to_string(),
+                spec.summary.to_string(),
+                "Put a blank line after the first item, then add one row per capture."
+                    .to_string(),
+            ),
+            "%l" if listening_configured => (
+                spec.name.to_string(),
+                spec.summary.to_string(),
+                "A listen command is configured.".to_string(),
+            ),
+            "%l" => (
+                spec.name.to_string(),
+                spec.summary.to_string(),
+                "No `highlights.listen_command` is configured.".to_string(),
+            ),
+            _ => unreachable!(),
+        };
+        let mut disabled = match token {
+            "%c" if request.template.directive.is_some() => Some(
                 "A template can't capture the clipboard: `%c` would repeat once per row."
                     .to_string(),
             ),
             "%c" => None,
-            "%n" if notebook_create.is_some() => item.and_then(|item| {
-                directive_refusal(
-                    bob_dir,
-                    raw_text,
-                    field,
-                    item.index,
-                    token,
-                    reference_policy.as_ref(),
-                )
-            }),
-            "%n" => item.and_then(|item| {
-                directive_refusal(
-                    bob_dir,
-                    raw_text,
-                    field,
-                    item.index,
-                    token,
-                    reference_policy.as_ref(),
-                )
-            })
+            // The notebook-create parser intentionally carries its own
+            // missing-summary diagnostic while the author is still filling
+            // the new note. Keep this `%n` action selectable so the record
+            // editor can ask for the required summary next.
+            "%n" if notebook_create.is_some() => None,
+            "%n" => probe_refusal(request, token)
                 .or_else(|| note_target.disabled.clone()),
-            "%t" if item.is_some_and(|item| item.index > 0) => Some(
+            "%t" if request.item.is_some_and(|item| item.index > 0) => Some(
                 "`%t` marks the first item as the template.".to_string(),
             ),
-            "%t" => item.and_then(|item| {
-                directive_refusal(
-                    bob_dir,
-                    raw_text,
-                    field,
-                    item.index,
-                    token,
-                    reference_policy.as_ref(),
-                )
-            }),
+            "%t" => probe_refusal(request, token),
             "%l" if !listening_configured => Some(
                 "Configure `highlights.listen_command` to enable companion audio."
                     .to_string(),
             ),
-            "%l" => item.and_then(|item| {
-                directive_refusal(
-                    bob_dir,
-                    raw_text,
-                    field,
-                    item.index,
-                    token,
-                    reference_policy.as_ref(),
-                )
-            }),
+            "%l" => probe_refusal(request, token),
             _ => None,
         };
-
-        // Replacing a completed directive with the same row is harmless;
-        // duplicate-marker diagnostics are relevant only to a different
-        // directive already present on the item.
-        if token == "%n"
-            && item.is_some_and(|item| {
-                item.spans.iter().any(|span| {
-                    span.kind == SpanKind::Directive
-                        && raw_text
-                            .get(span.start..span.end)
-                            .is_some_and(|existing| existing == "%n")
-                        && (span.start, span.end) != field.replacement
-                })
-            })
-        {
-            disabled_reason = Some(
-                "A Pomodoro note can use only one `%n` directive per item."
+        if token == "%n" && has_other_item_directive_on_line(request, "%n") {
+            disabled = Some(
+                "A Pomodoro note can use only one `%n` directive on this line."
                     .to_string(),
             );
         }
-
-        let replacement = if disabled_reason.is_some() {
+        let mut replacement = if disabled.is_some() {
             String::new()
         } else {
-            let mut replacement = token.to_string();
-            if leading_marker(raw_text, field)
-                && !raw_text
-                    .get(field.replacement.1..)
-                    .and_then(|rest| rest.chars().next())
-                    .is_some_and(char::is_whitespace)
-            {
-                replacement.push(' ');
-            }
-            replacement
+            token.to_string()
         };
-        let cursor_after = if replacement.is_empty() {
-            field.replacement.0
-        } else {
-            field.replacement.0 + replacement.len()
-        };
-        rows.push(DirectiveCandidate {
-            token: token.to_string(),
+        if !replacement.is_empty()
+            && leading_marker(request.raw_text, request.field)
+            && !request
+                .raw_text
+                .get(request.field.replacement.1..)
+                .and_then(|rest| rest.chars().next())
+                .is_some_and(char::is_whitespace)
+        {
+            replacement.push(' ');
+        }
+        rows.push(candidate(
+            token,
             name,
             summary,
-            detail: Some(detail.to_string()),
-            disabled_reason,
+            Some("item"),
+            Some("directive"),
+            Some(detail),
+            disabled,
             replacement,
-            cursor_after,
+            None,
+            request.field.replacement.0,
+        ));
+    }
+
+    if query.is_empty()
+        && request.template.directive.is_none()
+        && request.item.is_some_and(is_task_directive_target)
+    {
+        rows.extend([
+            task_stage_one_row(
+                request,
+                "%f",
+                "Fresh",
+                "Fresh Next or Ready",
+                fresh_stage_one_detail(request),
+            ),
+            task_stage_one_row(
+                request,
+                "%s",
+                "Schedule",
+                "Defer this task",
+                schedule_stage_one_detail(request.today),
+            ),
+            task_stage_one_row(
+                request,
+                "%z",
+                "Snooze",
+                "Wake later today",
+                "Choose a later time today; relative times resolve from the current clock."
+                    .to_string(),
+            ),
+            task_stage_one_row(
+                request,
+                "%p",
+                "Priority",
+                "Set priority and schedule",
+                priority_stage_one_detail(request),
+            ),
+        ]);
+    }
+    rows
+}
+
+fn task_stage_one_row(
+    request: &DirectiveRequest<'_>,
+    token: &str,
+    name: &str,
+    summary: &str,
+    detail: String,
+) -> DirectiveCandidate {
+    let probe_token = if token == "%z" { "%z1530" } else { token };
+    let mut disabled = task_directive_refusal(request, probe_token);
+    if token == "%p" {
+        disabled =
+            disabled.or_else(|| request.priority_error.map(str::to_string));
+    }
+    let replacement = if disabled.is_some() {
+        String::new()
+    } else {
+        token.to_string()
+    };
+    let continuation = disabled.is_none().then(|| CandidateContinuation {
+        cursor: request.field.replacement.0 + replacement.len(),
+        next_missing_field: false,
+    });
+    let cursor_after = if replacement.is_empty() {
+        request.field.replacement.0
+    } else {
+        request.field.replacement.0 + replacement.len()
+    };
+    candidate(
+        token,
+        name.to_string(),
+        summary.to_string(),
+        Some("task"),
+        Some("directive"),
+        Some(detail),
+        disabled,
+        replacement,
+        continuation,
+        cursor_after,
+    )
+}
+
+fn candidate(
+    token: &str,
+    name: String,
+    summary: String,
+    group: Option<&'static str>,
+    kind: Option<&'static str>,
+    detail: Option<String>,
+    disabled_reason: Option<String>,
+    replacement: String,
+    continuation: Option<CandidateContinuation>,
+    cursor_after: usize,
+) -> DirectiveCandidate {
+    DirectiveCandidate {
+        token: token.to_string(),
+        name,
+        summary,
+        group,
+        kind,
+        detail,
+        disabled_reason,
+        replacement,
+        cursor_after,
+        continuation,
+    }
+}
+
+fn physical_line<'a>(
+    raw_text: &'a str,
+    field: &CompletionField,
+) -> Option<capture_language::RawLine<'a>> {
+    capture_language::split_physical_lines(raw_text)
+        .into_iter()
+        .find(|line| {
+            field.replacement.0 >= line.start && field.replacement.1 <= line.end
+        })
+}
+
+fn is_task_directive_target(item: &EditorItemParse) -> bool {
+    matches!(item.mode, EditorMode::Task | EditorMode::PomodoroTask)
+        || (item.block_id.is_some()
+            && matches!(
+                item.mode,
+                EditorMode::TaskToggle
+                    | EditorMode::PomodoroLink
+                    | EditorMode::TaskDependency
+            ))
+        || item.local_destination_markers.iter().any(|marker| {
+            marker.block_id.is_some()
+                && matches!(
+                    marker.mode,
+                    EditorMode::TaskToggle
+                        | EditorMode::PomodoroLink
+                        | EditorMode::TaskDependency
+                )
+        })
+}
+
+fn fresh_candidates(
+    request: &DirectiveRequest<'_>,
+) -> Result<Vec<DirectiveCandidate>, CompleteError> {
+    let typed = current_token(request);
+    let parsed = capture_language::classify_completion_token(&typed);
+    let ready_only = matches!(
+        parsed,
+        capture_language::DirectiveOccurrence::Complete {
+            kind: capture_language::DirectiveKind::Fresh { ready: true },
+            ..
+        }
+    );
+    if !matches!(
+        parsed,
+        capture_language::DirectiveOccurrence::Complete {
+            kind: capture_language::DirectiveKind::Fresh { .. },
+            ..
+        }
+    ) {
+        let reason = occurrence_error(&parsed)
+            .unwrap_or_else(|| format!("`{typed}` is not a Fresh directive"));
+        return Ok(vec![disabled_directive(
+            request,
+            &typed,
+            "Fresh",
+            "Choose Fresh Next or Fresh Ready",
+            "fresh",
+            reason,
+        )]);
+    }
+
+    let (next, ready) = fresh_details(request);
+    let tokens: &[&str] = if ready_only { &["%f0"] } else { &["%f", "%f0"] };
+    Ok(tokens
+        .iter()
+        .map(|token| {
+            let (name, summary, detail) = if *token == "%f0" {
+                (
+                    "Fresh Ready",
+                    "Confirm the new task as Ready",
+                    ready.clone(),
+                )
+            } else {
+                ("Fresh Next", "Confirm the new task as Next", next.clone())
+            };
+            let mut row = stage_two_task_candidate(
+                request, token, name, summary, "fresh", detail,
+            );
+            if request.freshness_error.is_some()
+                && row.disabled_reason.is_none()
+            {
+                row.detail = request.freshness_error.map(|error| {
+                    format!("Freshness cadence unavailable: {error}")
+                });
+            }
+            row
+        })
+        .collect())
+}
+
+fn schedule_candidates(
+    request: &DirectiveRequest<'_>,
+) -> Result<Vec<DirectiveCandidate>, CompleteError> {
+    let typed = current_token(request);
+    let parsed = capture_language::classify_completion_token(&typed);
+    let typed_offset = match parsed {
+        capture_language::DirectiveOccurrence::Complete {
+            kind: capture_language::DirectiveKind::Schedule { offset },
+            ..
+        } => Some(offset),
+        _ => None,
+    };
+    if typed_offset.is_none() {
+        let reason = occurrence_error(&parsed).unwrap_or_else(|| {
+            format!("`{typed}` is not a Schedule directive")
         });
+        return Ok(vec![disabled_directive(
+            request,
+            &typed,
+            "Schedule",
+            "Choose a day count",
+            "schedule",
+            reason,
+        )]);
+    }
+
+    let query = request
+        .field
+        .query
+        .strip_prefix('s')
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let mut rows = Vec::new();
+    if typed != "%s" {
+        let offset = typed_offset.expect("valid schedule token");
+        if let Some(row) = schedule_row(request, &typed, offset, true) {
+            rows.push(row);
+        }
+    }
+    let mut presets = vec![("%s".to_string(), 1_u64)];
+    presets.extend(
+        [2_u64, 3, 4, 5, 6, 7, 14, 30]
+            .into_iter()
+            .map(|day| (format!("%s{day}"), day)),
+    );
+    for (token, offset) in presets {
+        if typed_offset == Some(offset) && token != typed {
+            continue;
+        }
+        let value = token.strip_prefix("%s").unwrap_or_default();
+        if !query.is_empty() && !value.starts_with(&query) {
+            continue;
+        }
+        if typed == token {
+            // The typed default `%s` is already represented by its preset.
+            // Other valid typed spellings get a separate echo row above.
+            if let Some(row) = schedule_row(request, &token, offset, false) {
+                rows.push(row);
+            }
+            continue;
+        }
+        if let Some(row) = schedule_row(request, &token, offset, false) {
+            rows.push(row);
+        }
     }
     Ok(rows)
+}
+
+fn schedule_row(
+    request: &DirectiveRequest<'_>,
+    token: &str,
+    offset: u64,
+    echo: bool,
+) -> Option<DirectiveCandidate> {
+    let date =
+        crate::native::capture::scheduled_date_string(request.today, offset);
+    let (detail, date_label) = match date {
+        Ok(date) if offset == 0 => (
+            "`%s0` schedules the task for today; it does not defer it."
+                .to_string(),
+            format!("today · {date}"),
+        ),
+        Ok(date) => {
+            let label = format_weekday_date(&date);
+            (
+                if echo {
+                    format!("Keep this exact token spelling; scheduled for {label}.")
+                } else {
+                    format!("Scheduled for {label}.")
+                },
+                label,
+            )
+        }
+        Err(error) => {
+            let message = error.message;
+            return Some(disabled_directive(
+                request,
+                token,
+                "Schedule",
+                "Schedule date is out of range",
+                "schedule",
+                message,
+            ));
+        }
+    };
+    let mut detail = detail;
+    if let Some(priority) = same_line_token(request, SpanKind::Priority) {
+        detail.push_str(&format!(
+            " Priority {priority} is set; this explicit date wins with no roll."
+        ));
+    }
+    let summary = if offset == 0 {
+        format!("Schedule today · {date_label}")
+    } else {
+        format!("Schedule {date_label}")
+    };
+    Some(stage_two_task_candidate(
+        request, token, "Schedule", &summary, "schedule", detail,
+    ))
+}
+
+fn priority_candidates(
+    request: &DirectiveRequest<'_>,
+) -> Result<Vec<DirectiveCandidate>, CompleteError> {
+    let typed = current_token(request);
+    let Some(property) = request.priority else {
+        return Ok(vec![disabled_directive(
+            request,
+            &typed,
+            "Priority",
+            "Priority configuration unavailable",
+            "priority",
+            request
+                .priority_error
+                .unwrap_or("Priority levels are not configured.")
+                .to_string(),
+        )]);
+    };
+    let parsed = capture_language::classify_completion_token(&typed);
+    let typed_level = match parsed {
+        capture_language::DirectiveOccurrence::Complete {
+            kind: capture_language::DirectiveKind::Priority { level },
+            ..
+        } => Some(level),
+        _ => None,
+    };
+    if typed_level.is_none() {
+        let reason = occurrence_error(&parsed).unwrap_or_else(|| {
+            format!("`{typed}` is not a Priority directive")
+        });
+        return Ok(vec![disabled_directive(
+            request,
+            &typed,
+            "Priority",
+            "Choose a configured level",
+            "priority",
+            reason,
+        )]);
+    }
+    let typed_level = typed_level.expect("validated level");
+    if typed != "%p" && property.level(typed_level).is_none() {
+        return Ok(vec![disabled_directive(
+            request,
+            &typed,
+            "Priority",
+            "Choose a configured level",
+            "priority",
+            property.level_error(typed_level),
+        )]);
+    }
+
+    let query = request
+        .field
+        .query
+        .strip_prefix('p')
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let mut levels = Vec::new();
+    if typed != "%p" {
+        levels.push((typed_level, true));
+    }
+    for number in 1..=property.level_count() as u64 {
+        if typed != "%p" && number == typed_level {
+            continue;
+        }
+        if !query.is_empty() && !number.to_string().starts_with(&query) {
+            continue;
+        }
+        levels.push((number, false));
+    }
+
+    Ok(levels
+        .into_iter()
+        .filter_map(|(number, echo)| {
+            let level = property.level(number)?;
+            let token = if echo { typed.clone() } else { format!("%p{number}") };
+            let start = crate::native::capture::scheduled_date_string(
+                request.today,
+                level.min_days(),
+            );
+            let end = crate::native::capture::scheduled_date_string(
+                request.today,
+                level.max_days(),
+            );
+            let mut detail = match (start, end) {
+                (Ok(start), Ok(end)) => format!(
+                    "Sets {} priority ({}) and schedules within {}–{}; the roll is recorded in Schedule Log.",
+                    level.label(),
+                    level.value(),
+                    format_weekday_date(&start),
+                    format_weekday_date(&end),
+                ),
+                (Err(error), _) | (_, Err(error)) => error.message,
+            };
+            if let Some(schedule) = same_line_token(request, SpanKind::Schedule) {
+                detail = format!(
+                    "Sets {} priority ({}); explicit schedule {schedule} keeps its date, with no roll or Schedule Log.",
+                    level.label(),
+                    level.value()
+                );
+            }
+            let mut row = stage_two_task_candidate(
+                request,
+                &token,
+                level.label(),
+                &format!("{} · {}", level.label(), level.value()),
+                "priority",
+                detail,
+            );
+            if !echo {
+                row.token = token;
+            }
+            Some(row)
+        })
+        .collect())
+}
+
+fn stage_two_task_candidate(
+    request: &DirectiveRequest<'_>,
+    token: &str,
+    name: &str,
+    summary: &str,
+    kind: &'static str,
+    detail: String,
+) -> DirectiveCandidate {
+    let disabled = task_directive_refusal(request, token);
+    let replacement = if disabled.is_some() {
+        String::new()
+    } else {
+        token.to_string()
+    };
+    let cursor_after = if replacement.is_empty() {
+        request.field.replacement.0
+    } else {
+        request.field.replacement.0 + replacement.len()
+    };
+    candidate(
+        token,
+        name.to_string(),
+        summary.to_string(),
+        Some("task"),
+        Some(kind),
+        Some(detail),
+        disabled,
+        replacement,
+        None,
+        cursor_after,
+    )
+}
+
+fn disabled_directive(
+    request: &DirectiveRequest<'_>,
+    token: &str,
+    name: &str,
+    summary: &str,
+    kind: &'static str,
+    reason: String,
+) -> DirectiveCandidate {
+    candidate(
+        token,
+        name.to_string(),
+        summary.to_string(),
+        Some("task"),
+        Some(kind),
+        Some(reason.clone()),
+        Some(reason),
+        String::new(),
+        None,
+        request.field.replacement.0,
+    )
+}
+
+fn current_token(request: &DirectiveRequest<'_>) -> String {
+    request
+        .raw_text
+        .get(request.field.replacement.0..request.field.replacement.1)
+        .unwrap_or("%")
+        .to_string()
+}
+
+fn occurrence_error(
+    occurrence: &capture_language::DirectiveOccurrence,
+) -> Option<String> {
+    match occurrence {
+        capture_language::DirectiveOccurrence::Invalid { message, .. } => {
+            Some(message.clone())
+        }
+        _ => None,
+    }
+}
+
+fn candidate_item(
+    request: &DirectiveRequest<'_>,
+    token: &str,
+) -> Option<EditorItemParse> {
+    let mut probe = request.raw_text.to_string();
+    probe.replace_range(
+        request.field.replacement.0..request.field.replacement.1,
+        token,
+    );
+    capture_language::parse_for_editor_with(&probe, &request.options)
+        .items
+        .into_iter()
+        .find(|item| item.index == request.item_index)
+}
+
+fn probe_refusal(
+    request: &DirectiveRequest<'_>,
+    token: &str,
+) -> Option<String> {
+    let item = candidate_item(request, token)?;
+    let line = request.line?;
+    let delta = token.len() as isize
+        - (request.field.replacement.1 - request.field.replacement.0) as isize;
+    let line_end = line.end.checked_add_signed(delta)?;
+    let target = (
+        request.field.replacement.0,
+        request.field.replacement.0 + token.len(),
+    );
+    item.diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == capture_language::Severity::Error
+        })
+        .find(|diagnostic| {
+            diagnostic
+                .range
+                .is_some_and(|(start, end)| start < target.1 && target.0 < end)
+        })
+        .or_else(|| {
+            item.diagnostics
+                .iter()
+                .filter(|diagnostic| {
+                    diagnostic.severity == capture_language::Severity::Error
+                })
+                .find(|diagnostic| {
+                    diagnostic.range.is_some_and(|(start, end)| {
+                        start < line_end && line.start < end
+                    })
+                })
+        })
+        .map(|diagnostic| diagnostic.message.clone())
+}
+
+fn task_directive_refusal(
+    request: &DirectiveRequest<'_>,
+    token: &str,
+) -> Option<String> {
+    let family = match token.get(..2) {
+        Some("%f") => "fresh",
+        Some("%s") => "schedule",
+        Some("%z") => "snooze",
+        Some("%p") => "priority",
+        _ => return Some("Choose a task directive.".to_string()),
+    };
+    if let Some(line) = request.line
+        && capture_language::has_other_task_family_on_line(
+            line.text,
+            line.start,
+            request.field.replacement.0..request.field.replacement.1,
+            family,
+        )
+    {
+        return capture_language::duplicate_task_family_message(family);
+    }
+    let item = candidate_item(request, token);
+    if let Some(reason) = probe_refusal(request, token) {
+        return Some(reason);
+    }
+    let Some(item) = item else {
+        return Some(
+            "Complete the capture item before choosing a task directive."
+                .to_string(),
+        );
+    };
+    if token.starts_with("%f") {
+        if let Some(reason) =
+            crate::native::freshness::fresh_policy::reject_editor_shape(
+                &item, token,
+            )
+        {
+            return Some(reason);
+        }
+        let body = request.line.map(|line| line.text).unwrap_or(&item.body);
+        if let Some(reason) =
+            crate::native::freshness::fresh_policy::reject_scope(
+                item.route.as_deref(),
+                body,
+                token,
+            )
+        {
+            return Some(reason);
+        }
+        if token == "%f0" {
+            let has_new_task_link = item.mode == EditorMode::PomodoroTask
+                && !item.body.trim().is_empty();
+            let has_star = item
+                .blocked_tasks
+                .iter()
+                .any(|entry| entry.start < item.end && item.start < entry.end);
+            if let Some(reason) =
+                crate::native::freshness::fresh_policy::reject_ready_promotion(
+                    has_new_task_link,
+                    has_star,
+                )
+            {
+                return Some(reason);
+            }
+        }
+    }
+    if token.starts_with("%p") {
+        if let Some(property) = request.priority {
+            if let capture_language::DirectiveOccurrence::Complete {
+                kind: capture_language::DirectiveKind::Priority { level },
+                ..
+            } = capture_language::classify_completion_token(token)
+                && property.level(level).is_none()
+            {
+                return Some(property.level_error(level));
+            }
+        } else if let Some(error) = request.priority_error {
+            return Some(error.to_string());
+        }
+    }
+    if token.starts_with("%z")
+        && let Some(reason) = snooze_target_refusal(request, &item)
+    {
+        return Some(reason);
+    }
+    None
+}
+
+fn snooze_target_refusal(
+    request: &DirectiveRequest<'_>,
+    item: &EditorItemParse,
+) -> Option<String> {
+    use crate::native::snooze::{
+        plan::{self, TaskFact},
+        state::{TaskIdentity, TaskState},
+    };
+
+    let (Some(route), Some(block_id)) =
+        (item.route.as_deref(), item.block_id.as_deref())
+    else {
+        return Some(
+            crate::native::snooze::plan::AddRefusal::NotTask
+                .message()
+                .to_string(),
+        );
+    };
+    let resolver = crate::native::vault_links::VaultLinkResolver::new(
+        request.bob_dir.to_path_buf(),
+    );
+    let relative = match resolver.resolve(Path::new(""), route) {
+        crate::native::vault_links::LinkResolution::Found(path) => path,
+        _ => {
+            return Some(format!(
+                "snooze target @{route} must resolve to one note"
+            ));
+        }
+    };
+    let contents = match fs::read_to_string(request.bob_dir.join(&relative)) {
+        Ok(contents) => contents,
+        Err(error) => {
+            return Some(format!(
+                "could not read snooze target @{route}: {error}"
+            ));
+        }
+    };
+    let settings = crate::native::note_tasks::read_settings(request.bob_dir);
+    let scan = crate::native::note_tasks::scan(&contents, &settings);
+    let task = match scan.lookup_capture_task(route, block_id) {
+        Ok(task) => task,
+        Err(error) => return Some(error),
+    };
+    let line = contents.lines().nth(task.line_index).unwrap_or_default();
+    if let Some(event) = crate::native::event_task::event_task_at(
+        &relative,
+        &contents,
+        task.line_index,
+    ) {
+        return Some(format!(
+            "Event Tasks wait on their own clock ({})",
+            event.span.text()
+        ));
+    }
+    let status = match task.status_type {
+        crate::native::note_tasks::TaskStatusType::Done => 'x',
+        crate::native::note_tasks::TaskStatusType::Cancelled => '-',
+        _ => task.status_symbol,
+    };
+    let scheduled_later =
+        crate::native::task_status_hooks::task_metadata(line, Some(block_id))
+            .scheduled
+            .is_some_and(|date| date > request.today);
+    let fact = TaskFact {
+        identity: TaskIdentity {
+            route: relative.clone(),
+            block_id: block_id.to_string(),
+        },
+        path: relative,
+        contents,
+        line_index: task.line_index,
+        state: TaskState {
+            status,
+            is_task: task.status_type
+                != crate::native::note_tasks::TaskStatusType::NonTask,
+            is_event: false,
+        },
+        blocked: status == '?' || scheduled_later,
+        type_key: None,
+        type_name: None,
+        link_text: format!("[[{route}#^{block_id}]]"),
+    };
+    plan::refuse_add_target(&fact)
+        .err()
+        .map(|error| error.message().to_string())
+}
+
+fn has_other_item_directive_on_line(
+    request: &DirectiveRequest<'_>,
+    token: &str,
+) -> bool {
+    let Some(item) = candidate_item(request, token) else {
+        return false;
+    };
+    item.spans.iter().any(|span| {
+        span.kind == SpanKind::Directive
+            && request.line.is_some_and(|line| {
+                span.start >= line.start && span.end <= line.end
+            })
+            && request
+                .raw_text
+                .get(span.start..span.end)
+                .is_some_and(|existing| existing == token)
+            && (span.start, span.end) != request.field.replacement
+    })
+}
+
+fn same_line_token(
+    request: &DirectiveRequest<'_>,
+    kind: SpanKind,
+) -> Option<String> {
+    let item = request.item?;
+    let line = request.line?;
+    item.spans
+        .iter()
+        .find(|span| {
+            span.kind == kind
+                && span.start >= line.start
+                && span.end <= line.end
+                && (span.start, span.end) != request.field.replacement
+        })
+        .and_then(|span| request.raw_text.get(span.start..span.end))
+        .map(str::to_string)
+}
+
+fn schedule_stage_one_detail(today: NaiveDate) -> String {
+    crate::native::capture::scheduled_date_string(today, 1)
+        .map(|date| {
+            format!("Default: tomorrow, {}.", format_weekday_date(&date))
+        })
+        .unwrap_or_else(|error| error.message)
+}
+
+fn priority_stage_one_detail(request: &DirectiveRequest<'_>) -> String {
+    if let Some(error) = request.priority_error {
+        return error.to_string();
+    }
+    if let Some(priority) = same_line_token(request, SpanKind::Schedule) {
+        return format!(
+            "The explicit schedule {priority} wins; priority will not roll a date or write Schedule Log."
+        );
+    }
+    let Some(level) = request.priority.and_then(|property| property.level(1))
+    else {
+        return "Priority configuration unavailable.".to_string();
+    };
+    priority_level_detail(
+        request.today,
+        level.label(),
+        level.value(),
+        level.min_days(),
+        level.max_days(),
+    )
+}
+
+fn fresh_stage_one_detail(request: &DirectiveRequest<'_>) -> String {
+    if let Some(error) = request.freshness_error {
+        return format!("Freshness cadence unavailable: {error}");
+    }
+    let (next, ready) = fresh_details(request);
+    format!("{next} {ready}")
+}
+
+fn fresh_details(request: &DirectiveRequest<'_>) -> (String, String) {
+    let Some(config) = request.freshness else {
+        let error = request
+            .freshness_error
+            .unwrap_or("configuration unavailable");
+        return (
+            format!("Next cadence unavailable: {error}"),
+            format!("Ready cadence unavailable: {error}"),
+        );
+    };
+    let next = match config.next_interval {
+        None => "Next isn't walked.".to_string(),
+        Some(days) => {
+            match request.today.checked_add_days(Days::new(u64::from(days))) {
+                Some(date) => format!(
+                    "Reviewed now; Next returns to NEXT in {days} {} ({}).",
+                    if days == 1 { "day" } else { "days" },
+                    date.format("%a %Y-%m-%d")
+                ),
+                None => "Next return date is out of range.".to_string(),
+            }
+        }
+    };
+    let raw_refresh = destination_task_refresh(request);
+    let note_refresh = crate::native::freshness::state::parse_note_refresh(
+        raw_refresh.as_deref(),
+    )
+    .0;
+    let task_refresh = request
+        .line
+        .map(|line| {
+            crate::native::freshness::placement::read_freshness(
+                line.text,
+                request.today,
+            )
+            .refresh
+        })
+        .flatten();
+    let (interval, _) = crate::native::freshness::state::interval_for(
+        task_refresh,
+        note_refresh,
+        config,
+    );
+    let ready = match request
+        .today
+        .checked_add_days(Days::new(u64::from(interval)))
+    {
+        Some(date) => format!(
+            "Ready writes P0 and becomes due for ROTTEN review in {interval} {} ({}).",
+            if interval == 1 { "day" } else { "days" },
+            date.format("%a %Y-%m-%d")
+        ),
+        None => "Ready's ROTTEN date is out of range.".to_string(),
+    };
+    (next, ready)
+}
+
+fn destination_task_refresh(request: &DirectiveRequest<'_>) -> Option<String> {
+    let route = request
+        .item
+        .and_then(|item| item.route.as_deref())
+        .map(str::to_string)
+        .unwrap_or_else(|| crate::native::capture::inbox_route().to_string());
+    let relative = match crate::native::vault_links::VaultLinkResolver::new(
+        request.bob_dir.to_path_buf(),
+    )
+    .resolve(Path::new(""), &route)
+    {
+        crate::native::vault_links::LinkResolution::Found(path) => path,
+        _ => return None,
+    };
+    let path = request.bob_dir.join(relative);
+    let contents = fs::read_to_string(path).ok()?;
+    let frontmatter = crate::native::projects::parse_frontmatter(&contents)?;
+    crate::native::projects::frontmatter_value(&frontmatter, "task_refresh")
+        .map(str::to_string)
+}
+
+fn format_weekday_date(date: &str) -> String {
+    NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .map(|date| date.format("%A %Y-%m-%d").to_string())
+        .unwrap_or_else(|_| date.to_string())
+}
+
+fn priority_level_detail(
+    today: NaiveDate,
+    label: &str,
+    value: &str,
+    min_days: u64,
+    max_days: u64,
+) -> String {
+    let start = crate::native::capture::scheduled_date_string(today, min_days);
+    let end = crate::native::capture::scheduled_date_string(today, max_days);
+    match (start, end) {
+        (Ok(start), Ok(end)) => format!(
+            "{} priority ({value}) schedules between {} and {}; the roll is recorded in Schedule Log.",
+            label,
+            format_weekday_date(&start),
+            format_weekday_date(&end)
+        ),
+        (Err(error), _) | (_, Err(error)) => error.message,
+    }
 }
 
 fn bare_url_reference(
@@ -247,52 +1284,6 @@ fn bare_url_reference(
         .is_some_and(|intent| policy.admits(&intent, RoutingEntry::Capture))
 }
 
-fn directive_refusal(
-    bob_dir: &Path,
-    raw_text: &str,
-    field: &CompletionField,
-    item_index: usize,
-    token: &str,
-    url_routing: Option<&UrlRoutingPolicy>,
-) -> Option<String> {
-    let mut probe = raw_text.to_string();
-    probe.replace_range(field.replacement.0..field.replacement.1, token);
-    let notebook_policy =
-        crate::native::capture_notebooks::notebook_policy_for_draft(
-            bob_dir, &probe,
-        );
-    let parsed = capture_language::parse_for_editor_with(
-        &probe,
-        &capture_language::EditorParseOptions {
-            url_routing,
-            has_global_destination: false,
-            // Record-aware completion rows belong to a later phase;
-            // completion probes keep the literal fallback here.
-            record_policy: None,
-            notebook_policy: Some(&notebook_policy),
-            known_drawer_keys: None,
-            global_route: None,
-            priority_level_count: None,
-        },
-    );
-    parsed
-        .items
-        .into_iter()
-        .find(|item| item.index == item_index)?
-        .diagnostics
-        .into_iter()
-        .find(|diagnostic| {
-            matches!(
-                diagnostic.code,
-                "pomodoro_note_conflict"
-                    | "template_directive_misplaced"
-                    | "directive_not_applicable"
-                    | "notebook_marker_unsupported"
-            )
-        })
-        .map(|diagnostic| diagnostic.message)
-}
-
 struct NotebookCreateOffer {
     name: &'static str,
     summary: &'static str,
@@ -306,30 +1297,14 @@ struct NotebookCreateOffer {
 /// `#name` after the seal, duplicates) fall back to the ordinary
 /// Pomodoro row via `None`.
 fn notebook_create_offer(
-    bob_dir: &Path,
     raw_text: &str,
     field: &CompletionField,
     item_index: usize,
-    url_routing: Option<&UrlRoutingPolicy>,
+    options: &capture_language::EditorParseOptions<'_>,
 ) -> Option<NotebookCreateOffer> {
     let mut probe = raw_text.to_string();
     probe.replace_range(field.replacement.0..field.replacement.1, "%n");
-    let notebook_policy =
-        crate::native::capture_notebooks::notebook_policy_for_draft(
-            bob_dir, &probe,
-        );
-    let parsed = capture_language::parse_for_editor_with(
-        &probe,
-        &capture_language::EditorParseOptions {
-            url_routing,
-            has_global_destination: false,
-            record_policy: None,
-            notebook_policy: Some(&notebook_policy),
-            known_drawer_keys: None,
-            global_route: None,
-            priority_level_count: None,
-        },
-    );
+    let parsed = capture_language::parse_for_editor_with(&probe, options);
     let item = parsed
         .items
         .into_iter()

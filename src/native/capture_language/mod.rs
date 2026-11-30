@@ -118,11 +118,15 @@ pub(crate) use self::completion::MergeInCompletionRole;
 pub(crate) use self::completion::ProjectTaskMoveDetail;
 pub(crate) use self::completion::TransferCompletionRole;
 pub(crate) use self::dependencies::close_blocked_task_error;
+pub(crate) use self::directive::classify_completion_token;
 pub(crate) use self::directive::clip_not_read_error;
+pub(crate) use self::directive::duplicate_task_family_message;
 pub(crate) use self::directive::fresh_existing_task_error;
+pub(crate) use self::directive::has_other_task_family_on_line;
 #[cfg(test)]
 pub(crate) use self::directive::incomplete_directive_error;
 pub(crate) use self::directive::registry as directive_registry;
+pub(crate) use self::directive::{DirectiveKind, DirectiveOccurrence};
 pub(crate) use self::draft::detect_list_header;
 #[cfg(test)]
 pub(crate) use self::draft::parse_capture_draft_with_options;

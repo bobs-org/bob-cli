@@ -96,6 +96,17 @@ impl AddRefusal {
             Self::NoPomodorosSection => "no_pomodoros",
         }
     }
+
+    pub(crate) fn message(&self) -> &'static str {
+        match self {
+            Self::EventTask => "Event Tasks wait on their own clock",
+            Self::Blocked => "Blocked by prerequisites or schedule — snooze waits on the clock, not prerequisites",
+            Self::Done => "completed tasks cannot be snoozed",
+            Self::Cancelled => "cancelled tasks cannot be snoozed",
+            Self::NotTask => "snooze needs one #task",
+            Self::NoPomodorosSection => "today's note has no ## Pomodoros section",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -595,7 +606,7 @@ fn dest_key(dest: &Dest) -> String {
     dest.name.clone().unwrap_or_default()
 }
 
-fn refuse_add_target(task: &TaskFact) -> Result<(), AddRefusal> {
+pub(crate) fn refuse_add_target(task: &TaskFact) -> Result<(), AddRefusal> {
     if !task.state.is_task {
         return Err(AddRefusal::NotTask);
     }

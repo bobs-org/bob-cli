@@ -35,6 +35,18 @@ fn completion(
     root: &std::path::Path,
     raw: &str,
 ) -> super::super::model::CaptureCompleteResult {
+    super::write_settings(root);
+    write_file(&root.join("jobs.md"), "- [*] #task Later ^later\n");
+    result(root, raw, raw.len())
+}
+
+fn completion_with_task(
+    root: &std::path::Path,
+    raw: &str,
+    task_line: &str,
+) -> super::super::model::CaptureCompleteResult {
+    super::write_settings(root);
+    write_file(&root.join("jobs.md"), task_line);
     result(root, raw, raw.len())
 }
 
@@ -57,7 +69,7 @@ fn event_ends_then_relative_then_used_times_are_deduplicated_in_order() {
             "- **1230** [[jobs#^duplicate]]\n",
         ),
     );
-    let raw = "Remember %z";
+    let raw = "@jobs:later %z";
     let value = with_clock(&day, "2026-10-20 12:00:00", || {
         completion(temp.path(), raw)
     });
@@ -101,7 +113,7 @@ fn typed_prefix_filters_candidates_without_changing_their_group_order() {
             "- **1500** [[jobs#^later]]\n",
         ),
     );
-    let relative = "Remember %z+1";
+    let relative = "@jobs:later %z+1";
     let relative_result = with_clock(&day, "2026-10-20 12:00:00", || {
         completion(temp.path(), relative)
     });
@@ -111,7 +123,7 @@ fn typed_prefix_filters_candidates_without_changing_their_group_order() {
     assert_eq!(relative_rows[0].replacement, "%z1300");
     assert_eq!(relative_rows[0].label, "+1h · 13:00");
 
-    let numeric = "Remember %z13";
+    let numeric = "@jobs:later %z13";
     let numeric_result = with_clock(&day, "2026-10-20 12:00:00", || {
         completion(temp.path(), numeric)
     });
@@ -121,10 +133,10 @@ fn typed_prefix_filters_candidates_without_changing_their_group_order() {
             .iter()
             .map(|row| row.replacement.as_str())
             .collect::<Vec<_>>(),
-        ["%z1320", "%z1300"]
+        ["%z1300", "%z1320"]
     );
-    assert_eq!(numeric_rows[0].label, "13:20 · after Yogi interview");
-    assert_eq!(numeric_result.initial_selection, None);
+    assert_eq!(numeric_rows[0].label, "13:00 · typed");
+    assert_eq!(numeric_result.initial_selection, Some("none"));
 }
 
 #[test]
@@ -144,7 +156,7 @@ fn relative_suggestions_near_midnight_drop_overflow_and_nonfuture_rows() {
         ),
     );
     let value = with_clock(&day, "2026-10-20 23:20:00", || {
-        completion(temp.path(), "Remember %z")
+        completion(temp.path(), "@jobs:later %z")
     });
     let rows = snooze_rows(&value);
     assert_eq!(
@@ -175,7 +187,7 @@ fn deduplicated_event_row_keeps_relative_aliases() {
         ),
     );
     let value = with_clock(&day, "2026-10-20 12:00:00", || {
-        completion(temp.path(), "Remember %z")
+        completion(temp.path(), "@jobs:later %z")
     });
     let rows = snooze_rows(&value);
     assert_eq!(
@@ -194,7 +206,7 @@ fn deduplicated_event_row_keeps_relative_aliases() {
     );
 
     for query in ["", "13", "+1", "+1h"] {
-        let raw = format!("Remember %z{query}");
+        let raw = format!("@jobs:later %z{query}");
         let filtered = with_clock(&day, "2026-10-20 12:00:00", || {
             completion(temp.path(), &raw)
         });
@@ -209,13 +221,18 @@ fn deduplicated_event_row_keeps_relative_aliases() {
             "{query:?} keeps exactly one 1300 candidate"
         );
         assert_eq!(
-            thirteens[0].label, "13:00 · after Lunch",
+            thirteens[0].label,
+            if query == "13" || query == "+1h" {
+                "13:00 · typed"
+            } else {
+                "13:00 · after Lunch"
+            },
             "{query:?} keeps the earliest event label"
         );
     }
 
     let plus_one = with_clock(&day, "2026-10-20 12:00:00", || {
-        completion(temp.path(), "Remember %z+1")
+        completion(temp.path(), "@jobs:later %z+1")
     });
     let plus_rows = snooze_rows(&plus_one);
     assert_eq!(plus_rows.len(), 1);
@@ -223,19 +240,19 @@ fn deduplicated_event_row_keeps_relative_aliases() {
     assert_eq!(plus_rows[0].label, "13:00 · after Lunch");
 
     let plus_hour = with_clock(&day, "2026-10-20 12:00:00", || {
-        completion(temp.path(), "Remember %z+1h")
+        completion(temp.path(), "@jobs:later %z+1h")
     });
     let hour_rows = snooze_rows(&plus_hour);
     assert_eq!(hour_rows.len(), 1);
     assert_eq!(hour_rows[0].replacement, "%z1300");
 
     let numeric = with_clock(&day, "2026-10-20 12:00:00", || {
-        completion(temp.path(), "Remember %z13")
+        completion(temp.path(), "@jobs:later %z13")
     });
     let numeric_rows = snooze_rows(&numeric);
     assert_eq!(numeric_rows.len(), 1);
     assert_eq!(numeric_rows[0].replacement, "%z1300");
-    assert_eq!(numeric_rows[0].label, "13:00 · after Lunch");
+    assert_eq!(numeric_rows[0].label, "13:00 · typed");
 
     let json = serde_json::to_value(&value).expect("completion JSON");
     for candidate in json["candidates"].as_array().expect("candidates") {
@@ -259,7 +276,7 @@ fn missing_daily_note_still_offers_valid_relative_times() {
     let temp = TempDir::new("bob-cli-capture-complete-snooze-missing-day");
     let missing = temp.path().join("missing.md");
     let value = with_clock(&missing, "2026-10-20 12:00:00", || {
-        completion(temp.path(), "Remember %z")
+        completion(temp.path(), "@jobs:later %z")
     });
     assert_eq!(
         snooze_rows(&value)
@@ -267,5 +284,55 @@ fn missing_daily_note_still_offers_valid_relative_times() {
             .map(|row| row.replacement.as_str())
             .collect::<Vec<_>>(),
         ["%z1230", "%z1300", "%z1400"]
+    );
+}
+
+#[test]
+fn typed_clock_values_are_normalized_and_invalid_values_share_capture_copy() {
+    let temp = TempDir::new("bob-cli-capture-complete-snooze-typed");
+    let day = temp.path().join("2026/20261020.md");
+
+    let clock_value = with_clock(&day, "2026-10-20 12:00:00", || {
+        completion(temp.path(), "@jobs:later %z15:30")
+    });
+    let clock_rows = snooze_rows(&clock_value);
+    assert_eq!(clock_rows[0].replacement, "%z1530");
+    assert_eq!(clock_rows[0].label, "15:30 · typed");
+
+    let invalid = with_clock(&day, "2026-10-20 12:00:00", || {
+        completion(temp.path(), "@jobs:later %z1130")
+    });
+    let invalid_rows = snooze_rows(&invalid);
+    assert_eq!(invalid_rows.len(), 1);
+    assert!(invalid_rows[0].replacement.is_empty());
+    assert_eq!(
+        invalid_rows[0].disabled_reason.as_deref(),
+        Some(
+            "snooze: same-day only — Schedule (s:) defers to another day; link it now, or use `%s1` for tomorrow"
+        )
+    );
+}
+
+#[test]
+fn snooze_candidates_are_disabled_for_a_completed_target() {
+    let temp = TempDir::new("bob-cli-capture-complete-snooze-completed");
+    let day = temp.path().join("2026/20261020.md");
+    let value = with_clock(&day, "2026-10-20 12:00:00", || {
+        completion_with_task(
+            temp.path(),
+            "@jobs:later %z",
+            "- [x] #task Later ^later\n",
+        )
+    });
+    let rows = snooze_rows(&value);
+    assert!(!rows.is_empty());
+    assert!(
+        rows.iter().all(|row| {
+            row.replacement.is_empty()
+                && row.disabled_reason.as_deref().is_some_and(|reason| {
+                    reason == "completed tasks cannot be snoozed"
+                })
+        }),
+        "{rows:#?}"
     );
 }

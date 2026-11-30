@@ -4,7 +4,9 @@
 //! later `complete` phase share one decision and wording. The lexer stays
 //! in `capture_language::directive`.
 
-use crate::native::capture_language::{CaptureKind, ParsedCaptureText};
+use crate::native::capture_language::{
+    CaptureKind, EditorItemParse, EditorMode, ParsedCaptureText,
+};
 
 /// Which lane a fresh gesture requests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,31 +40,15 @@ pub(crate) fn reject_shape(
     parsed: &ParsedCaptureText,
     fresh_token: &str,
 ) -> Option<String> {
-    // Existing-task selectors and session operations.
-    match &parsed.kind {
-        CaptureKind::Task | CaptureKind::TaskWithBlockId { .. } => {}
-        CaptureKind::Pomodoro { .. } => {
-            // Body-bearing Pomodoro tasks are new-task links and compose;
-            // solo links are refused by the caller (they have empty bodies).
-            if parsed.body.trim().is_empty() {
-                return Some(
-                    crate::native::capture_language::fresh_existing_task_error(
-                        fresh_token,
-                    ),
-                );
-            }
+    let shape = match &parsed.kind {
+        CaptureKind::Task | CaptureKind::TaskWithBlockId { .. } => {
+            FreshShape::NewTask
         }
-        CaptureKind::Bullet { .. } => {
-            return Some(format!(
-                "`{fresh_token}` marks a new task fresh; this item files a note bullet, not a task"
-            ));
+        CaptureKind::Pomodoro { .. } if !parsed.body.trim().is_empty() => {
+            FreshShape::NewTask
         }
-        CaptureKind::SubBullet { .. } => {
-            return Some(format!(
-                "`{fresh_token}` marks a new task fresh; this item files under an existing task — press Alt+F on it in Obsidian"
-            ));
-        }
-        CaptureKind::TaskToggle { .. }
+        CaptureKind::Pomodoro { .. }
+        | CaptureKind::TaskToggle { .. }
         | CaptureKind::TaskComplete { .. }
         | CaptureKind::PomodoroLink { .. }
         | CaptureKind::PomodoroAdjust { .. }
@@ -71,52 +57,119 @@ pub(crate) fn reject_shape(
         | CaptureKind::PomodoroStart { .. }
         | CaptureKind::PomodoroPast { .. }
         | CaptureKind::PomodoroSplit { .. }
-        | CaptureKind::PomodoroMerge { .. } => {
-            return Some(
-                crate::native::capture_language::fresh_existing_task_error(
-                    fresh_token,
-                ),
-            );
-        }
-        CaptureKind::Transfer { .. } => {
-            return Some(format!(
-                "`{fresh_token}` marks a new task fresh; this item moves tasks, it does not create one"
-            ));
-        }
-        CaptureKind::Ref(_) => {
-            return Some(format!(
-                "`{fresh_token}` marks a new task fresh; this item files a reference, not a task"
-            ));
-        }
+        | CaptureKind::PomodoroMerge { .. } => FreshShape::ExistingTask,
+        CaptureKind::Bullet { .. } => FreshShape::Bullet,
+        CaptureKind::SubBullet { .. } => FreshShape::SubBullet,
+        CaptureKind::Transfer { .. } => FreshShape::Transfer,
+        CaptureKind::Ref(_) => FreshShape::Reference,
         CaptureKind::RecordNote { .. } | CaptureKind::RecordUpdate { .. } => {
-            return Some(format!(
-                "`{fresh_token}` marks a new task fresh; this item writes a record, not a task"
-            ));
+            FreshShape::Record
         }
         CaptureKind::NotebookNote { .. }
         | CaptureKind::NotebookSubNote { .. }
         | CaptureKind::NotebookCreate { .. }
-        | CaptureKind::PomodoroNote { .. } => {
-            return Some(format!(
-                "`{fresh_token}` marks a new task fresh; this item writes a note, not a task"
-            ));
+        | CaptureKind::PomodoroNote { .. } => FreshShape::Note,
+        CaptureKind::ProjectNote { .. } => FreshShape::Project,
+        CaptureKind::NotePull { .. } => FreshShape::NotePull,
+    };
+    refuse_shape(shape, fresh_token)
+}
+
+/// The completion probe has editor semantics rather than a strict capture
+/// value. Keep its shape copy in this shared policy so it cannot drift from
+/// the writer's refusal wording.
+pub(crate) fn reject_editor_shape(
+    item: &EditorItemParse,
+    fresh_token: &str,
+) -> Option<String> {
+    let shape = match item.mode {
+        EditorMode::Task => FreshShape::NewTask,
+        EditorMode::PomodoroTask if !item.body.trim().is_empty() => {
+            FreshShape::NewTask
         }
-        CaptureKind::ProjectNote { .. } => {
-            return Some(format!(
-                "`{fresh_token}` marks a new task fresh; this item creates a project, not a task"
-            ));
+        EditorMode::PomodoroTask
+        | EditorMode::TaskToggle
+        | EditorMode::TaskComplete
+        | EditorMode::PomodoroLink
+        | EditorMode::PomodoroAdjust
+        | EditorMode::PomodoroShift
+        | EditorMode::PomodoroClose
+        | EditorMode::PomodoroPast
+        | EditorMode::PomodoroSplit
+        | EditorMode::PomodoroMerge
+        | EditorMode::PomodoroStart
+        | EditorMode::TaskDependency
+        | EditorMode::TaskGoto => FreshShape::ExistingTask,
+        EditorMode::Bullet => FreshShape::Bullet,
+        EditorMode::SubBullet => FreshShape::SubBullet,
+        EditorMode::TaskMove | EditorMode::TaskMerge => FreshShape::Transfer,
+        EditorMode::Ref => FreshShape::Reference,
+        EditorMode::RecordNote | EditorMode::RecordUpdate => FreshShape::Record,
+        EditorMode::NotebookNote
+        | EditorMode::NotebookSubNote
+        | EditorMode::NotebookCreate
+        | EditorMode::PomodoroNote => FreshShape::Note,
+        EditorMode::ProjectNote | EditorMode::PomodoroProjectNote => {
+            FreshShape::Project
         }
-        CaptureKind::NotePull { .. } => {
-            return Some(format!(
-                "`{fresh_token}` marks a new task fresh; this item pulls tasks, it does not create one"
-            ));
+        EditorMode::NotePull => FreshShape::NotePull,
+        EditorMode::Incomplete => {
+            return Some(
+                "complete the task marker before choosing a Fresh directive"
+                    .into(),
+            )
         }
+    };
+    refuse_shape(shape, fresh_token)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FreshShape {
+    NewTask,
+    ExistingTask,
+    Bullet,
+    SubBullet,
+    Transfer,
+    Reference,
+    Record,
+    Note,
+    Project,
+    NotePull,
+}
+
+fn refuse_shape(shape: FreshShape, fresh_token: &str) -> Option<String> {
+    match shape {
+        FreshShape::NewTask => None,
+        FreshShape::ExistingTask => Some(
+            crate::native::capture_language::fresh_existing_task_error(
+                fresh_token,
+            ),
+        ),
+        FreshShape::Bullet => Some(format!(
+            "`{fresh_token}` marks a new task fresh; this item files a note bullet, not a task"
+        )),
+        FreshShape::SubBullet => Some(format!(
+            "`{fresh_token}` marks a new task fresh; this item files under an existing task — press Alt+F on it in Obsidian"
+        )),
+        FreshShape::Transfer => Some(format!(
+            "`{fresh_token}` marks a new task fresh; this item moves tasks, it does not create one"
+        )),
+        FreshShape::Reference => Some(format!(
+            "`{fresh_token}` marks a new task fresh; this item files a reference, not a task"
+        )),
+        FreshShape::Record => Some(format!(
+            "`{fresh_token}` marks a new task fresh; this item writes a record, not a task"
+        )),
+        FreshShape::Note => Some(format!(
+            "`{fresh_token}` marks a new task fresh; this item writes a note, not a task"
+        )),
+        FreshShape::Project => Some(format!(
+            "`{fresh_token}` marks a new task fresh; this item creates a project, not a task"
+        )),
+        FreshShape::NotePull => Some(format!(
+            "`{fresh_token}` marks a new task fresh; this item pulls tasks, it does not create one"
+        )),
     }
-    // Child notes, drawers, and requirements ride the new task; they compose
-    // rather than refuse. Records, notebooks, and references above already
-    // refused. `%l` / `%n` compose at the item level but refuse as task
-    // writers when they claim the item: those kinds already returned.
-    None
 }
 
 /// Intrinsic scope refusal: recurring, PRE/POST checklist, hidden, and

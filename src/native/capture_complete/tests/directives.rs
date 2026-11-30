@@ -20,6 +20,48 @@ fn directive_rows(
     rows
 }
 
+fn task_priority_config(root: &Path) -> std::path::PathBuf {
+    let path = root.join("config.yml");
+    write_file(
+        &path,
+        concat!(
+            "properties:\n",
+            "  - name: Priority\n",
+            "    values: priority\n",
+            "    schedules: scheduled\n",
+            "    levels:\n",
+            "      - label: Urgent\n",
+            "        value: high\n",
+            "        min_days: 1\n",
+            "        max_days: 2\n",
+            "      - label: Later\n",
+            "        value: low\n",
+            "        min_days: 4\n",
+            "        max_days: 8\n",
+        ),
+    );
+    path
+}
+
+fn write_existing_task(root: &Path, line: &str) {
+    super::write_settings(root);
+    write_file(&root.join("jobs.md"), line);
+}
+
+fn configured_result(
+    root: &Path,
+    raw: &str,
+) -> super::super::model::CaptureCompleteResult {
+    crate::native::capture_complete::engine::build_result(
+        root,
+        raw,
+        raw.len(),
+        false,
+        false,
+    )
+    .expect("configured completion result")
+}
+
 #[test]
 fn bare_percent_opens_ordered_directive_menu_with_no_initial_selection() {
     let temp = TempDir::new("bob-cli-capture-complete-directive-menu");
@@ -43,6 +85,215 @@ fn bare_percent_opens_ordered_directive_menu_with_no_initial_selection() {
     assert!(rows[0].disabled_reason.is_none());
     assert!(rows[1].disabled_reason.is_some());
     assert_eq!(rows[0].replacement, "%c");
+}
+
+#[test]
+fn task_directive_menu_groups_rows_and_carries_continuation_metadata() {
+    let temp = TempDir::new("bob-cli-capture-complete-task-directive-menu");
+    write_existing_task(temp.path(), "- [*] #task Later ^later\n");
+    let config = task_priority_config(temp.path());
+    let _guard = TestEnvGuard::set(&[
+        ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+        ("BOB_NOW", Some(OsStr::new("2026-11-30 12:00:00"))),
+    ]);
+    let raw = "@jobs:later %";
+    let value = crate::native::capture_complete::engine::build_result(
+        temp.path(),
+        raw,
+        raw.len(),
+        false,
+        false,
+    )
+    .expect("task directive menu");
+    assert_eq!(value.initial_selection, Some("none"));
+    let Candidates::Directive(rows) = &value.candidates else {
+        panic!("expected directive rows");
+    };
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.token.as_str())
+            .collect::<Vec<_>>(),
+        ["%c", "%n", "%t", "%f", "%s", "%z", "%p"]
+    );
+    assert!(rows[..3].iter().all(|row| row.group == Some("item")));
+    assert!(rows[3..].iter().all(|row| row.group == Some("task")));
+    for row in &rows[3..] {
+        assert_eq!(row.kind, Some("directive"));
+        if row.disabled_reason.is_none() {
+            assert_eq!(row.replacement, row.token);
+            assert_eq!(
+                row.continuation
+                    .as_ref()
+                    .map(|continuation| continuation.cursor),
+                Some(row.cursor_after)
+            );
+            assert_eq!(
+                row.continuation
+                    .as_ref()
+                    .map(|continuation| continuation.next_missing_field),
+                Some(false)
+            );
+        }
+    }
+    let json = serde_json::to_value(&value).expect("completion JSON");
+    let snooze_row = json["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["token"] == "%z")
+        .unwrap();
+    assert_eq!(snooze_row["group"], "task");
+    assert_eq!(snooze_row["kind"], "directive");
+    assert_eq!(snooze_row["continuation"]["next_missing_field"], false);
+
+    let shell =
+        super::super::shell::shell_completion(temp.path(), raw, raw.len())
+            .expect("shell result")
+            .expect("task directive completion");
+    assert!(shell
+        .rows
+        .iter()
+        .filter(|row| ["%f", "%s", "%z", "%p"]
+            .iter()
+            .any(|token| row.full.ends_with(token)))
+        .all(|row| row.nospace));
+    assert!(shell.rows.iter().any(|row| row.full == "%z"));
+    let expected = rows
+        .iter()
+        .filter(|row| {
+            row.disabled_reason.is_none() && !row.replacement.is_empty()
+        })
+        .map(|row| row.replacement.trim_end().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        shell
+            .rows
+            .iter()
+            .map(|row| row.full.as_str())
+            .collect::<Vec<_>>(),
+        expected.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn directive_detail_stages_echo_schedule_and_priority_choices() {
+    let temp = TempDir::new("bob-cli-capture-complete-directive-details");
+    let config = task_priority_config(temp.path());
+    let _guard = TestEnvGuard::set(&[
+        ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+        ("BOB_NOW", Some(OsStr::new("2026-11-30 12:00:00"))),
+    ]);
+
+    let fresh = configured_result(temp.path(), "- [ ] #task Draft a plan %f");
+    let Candidates::Directive(fresh_rows) = fresh.candidates else {
+        panic!("expected Fresh rows");
+    };
+    assert_eq!(
+        fresh_rows
+            .iter()
+            .map(|row| row.token.as_str())
+            .collect::<Vec<_>>(),
+        ["%f", "%f0"]
+    );
+    assert_eq!(fresh.initial_selection, Some("none"));
+    assert!(fresh_rows.iter().all(|row| row.group == Some("task")));
+    assert!(fresh_rows.iter().all(|row| row.kind == Some("fresh")));
+
+    let schedule =
+        configured_result(temp.path(), "- [ ] #task Draft a plan %s4");
+    let Candidates::Directive(schedule_rows) = schedule.candidates else {
+        panic!("expected Schedule rows");
+    };
+    assert_eq!(schedule_rows[0].token, "%s4");
+    assert!(schedule_rows[0]
+        .detail
+        .as_deref()
+        .unwrap()
+        .contains("2026-12-04"));
+    assert_eq!(schedule_rows[0].replacement, "%s4");
+
+    let today = configured_result(temp.path(), "- [ ] #task Draft a plan %s0");
+    let Candidates::Directive(today_rows) = today.candidates else {
+        panic!("expected today Schedule row");
+    };
+    assert_eq!(today_rows.len(), 1);
+    assert!(today_rows[0].summary.contains("Schedule today"));
+    assert!(today_rows[0]
+        .detail
+        .as_deref()
+        .unwrap()
+        .contains("does not defer"));
+
+    let priority =
+        configured_result(temp.path(), "- [ ] #task Draft a plan %p2");
+    let Candidates::Directive(priority_rows) = priority.candidates else {
+        panic!("expected Priority rows");
+    };
+    assert_eq!(priority_rows[0].token, "%p2");
+    assert_eq!(priority_rows[0].name, "Later");
+    assert!(priority_rows[0]
+        .detail
+        .as_deref()
+        .unwrap()
+        .contains("2026-12-04"));
+    assert!(priority_rows[0]
+        .detail
+        .as_deref()
+        .unwrap()
+        .contains("2026-12-08"));
+}
+
+#[test]
+fn snooze_stage_one_checks_the_selected_tasks_status() {
+    let temp = TempDir::new("bob-cli-capture-complete-directive-snooze-status");
+    write_existing_task(temp.path(), "- [x] #task Later ^later\n");
+    let config = task_priority_config(temp.path());
+    let _guard = TestEnvGuard::set(&[
+        ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+        ("BOB_NOW", Some(OsStr::new("2026-11-30 12:00:00"))),
+    ]);
+    let value = configured_result(temp.path(), "@jobs:later %");
+    let Candidates::Directive(rows) = value.candidates else {
+        panic!("expected task directives");
+    };
+    let snooze = rows.iter().find(|row| row.token == "%z").unwrap();
+    assert!(snooze.disabled_reason.as_deref().is_some_and(
+        |reason| reason.contains("completed tasks cannot be snoozed")
+    ));
+    assert!(snooze.replacement.is_empty());
+    assert!(snooze.continuation.is_none());
+}
+
+#[test]
+fn schedule_presets_and_explicit_freshness_rows_remain_visible() {
+    let temp = TempDir::new("bob-cli-capture-complete-disabled-task-rows");
+    let schedule =
+        configured_result(temp.path(), "- [ ] #task Draft a plan %s");
+    let Candidates::Directive(rows) = schedule.candidates else {
+        panic!("expected Schedule choices");
+    };
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.token.as_str())
+            .collect::<Vec<_>>(),
+        ["%s", "%s2", "%s3", "%s4", "%s5", "%s6", "%s7", "%s14", "%s30"]
+    );
+    assert!(rows.iter().all(|row| row.kind == Some("schedule")));
+
+    write_existing_task(temp.path(), "- [*] #task Later ^later\n");
+    let fresh = configured_result(temp.path(), "@jobs:later %f");
+    let Candidates::Directive(fresh_rows) = fresh.candidates else {
+        panic!("expected Fresh explanations");
+    };
+    assert_eq!(
+        fresh_rows
+            .iter()
+            .map(|row| row.token.as_str())
+            .collect::<Vec<_>>(),
+        ["%f", "%f0"]
+    );
+    assert!(fresh_rows.iter().all(|row| row.disabled_reason.is_some()));
+    assert!(fresh_rows.iter().all(|row| row.replacement.is_empty()));
 }
 
 #[test]
@@ -82,7 +333,7 @@ fn directive_query_filters_by_letter_and_never_reads_clipboard() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].token, "%t");
     assert_eq!(rows[0].replacement, "%t");
-    assert_eq!(value.initial_selection, None);
+    assert_eq!(value.initial_selection, Some("none"));
 }
 
 #[test]
@@ -128,7 +379,7 @@ fn pomodoro_note_row_describes_the_selected_session() {
         note.detail.as_deref(),
         Some("→ 08:30–08:55 PLAN · last completed")
     );
-    assert!(note.disabled_reason.is_none());
+    assert!(note.disabled_reason.is_none(), "{:?}", note.disabled_reason);
     assert_eq!(note.replacement, "%n");
 }
 
@@ -245,7 +496,7 @@ fn notebook_creation_directive_enables_without_pomodoro() {
     // the required summary later.
     let rows = directive_rows(temp.path(), "@dev^nvim@ %");
     let note = rows.iter().find(|row| row.token == "%n").expect("%n row");
-    assert!(note.disabled_reason.is_none());
+    assert!(note.disabled_reason.is_none(), "{:?}", note.disabled_reason);
     // Ordinary `%n` keeps Pomodoro availability: no Pomodoro means disabled.
     let rows = directive_rows(temp.path(), "Remember this %");
     let note = rows.iter().find(|row| row.token == "%n").expect("%n row");

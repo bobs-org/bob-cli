@@ -920,7 +920,7 @@ pub(crate) fn shell_completion(
                     continue;
                 }
                 rows.push(ShellRow {
-                    nospace: false,
+                    nospace: item.continuation.is_some(),
                     full: item.replacement.trim_end().to_string(),
                     description: item
                         .detail
@@ -932,9 +932,18 @@ pub(crate) fn shell_completion(
             return Ok(Some(ShellCompletion { marker_start, rows }));
         }
         CompletionContext::Snooze => {
-            for item in super::snooze::candidates(bob_dir, "")
-                .map_err(|error| error.message)?
+            for item in super::snooze::candidates(
+                bob_dir,
+                raw_text,
+                &field,
+                capture_language::editor_item_at(raw_text, cursor).as_ref(),
+            )
+            .map_err(|error| error.message)?
             {
+                if item.disabled_reason.is_some() || item.replacement.is_empty()
+                {
+                    continue;
+                }
                 let full = format!("{marker_prefix}{}", item.replacement);
                 rows.push(ShellRow {
                     nospace: true,

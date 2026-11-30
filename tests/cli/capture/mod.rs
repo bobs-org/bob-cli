@@ -13,6 +13,7 @@ mod clip_notes;
 mod complete_block_id;
 mod complete_blocked_task;
 mod complete_dependency;
+mod complete_directives;
 mod complete_drawers;
 mod complete_editor;
 mod complete_links_only;

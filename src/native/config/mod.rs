@@ -270,6 +270,15 @@ impl PriorityProperty {
         self.levels.len()
     }
 
+    /// Capture's shared out-of-range teaching copy for a `%p<N>` token.
+    pub(crate) fn level_error(&self, number: u64) -> String {
+        format!(
+            "%p{number} is not a configured priority level; use %p or %p1 through %p{} ({})",
+            self.level_count(),
+            self.labels()
+        )
+    }
+
     pub(crate) fn labels(&self) -> String {
         self.levels
             .iter()
