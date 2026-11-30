@@ -135,17 +135,12 @@ fn setup_missing_modify() -> GmailError {
 /// Acquire the vault maintenance lock for one thread's write boundary with a
 /// bounded wait, following the discipline `file::apply` and the sync guard
 /// already use. Never hold the lock across more than one thread's write.
-fn acquire_thread_lock() -> Option<std::fs::File> {
-    for _ in 0..50 {
-        match crate::native::ob::try_acquire_lock() {
-            Ok(file) => return Some(file),
-            Err(crate::native::ob::LockAcquireError::Contended) => {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            Err(_) => return None,
-        }
-    }
-    None
+fn acquire_thread_lock() -> Option<crate::native::ob::MaintenanceLock> {
+    crate::native::ob::acquire_lock_waiting(
+        std::time::Duration::from_secs(5),
+        || {},
+    )
+    .ok()
 }
 
 /// Whether fresh vault evidence still matches the frozen close: note path,

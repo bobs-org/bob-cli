@@ -154,7 +154,7 @@ fn apply_reports_actual_paths_and_holds_the_lock_throughout() {
     hooks.plan = Box::new(move |vault, threshold| {
         observed.set(matches!(
             ob::try_acquire_lock(),
-            Err(ob::LockAcquireError::Contended)
+            Err(ob::LockAcquireError::Contended { .. })
         ));
         plan_archive(vault, threshold)
     });
@@ -547,7 +547,10 @@ fn nightly_entry_runs_under_a_held_lock_without_reacquiring_it() {
 
     assert_eq!(code, 0);
     assert!(
-        matches!(ob::try_acquire_lock(), Err(ob::LockAcquireError::Contended)),
+        matches!(
+            ob::try_acquire_lock(),
+            Err(ob::LockAcquireError::Contended { .. })
+        ),
         "the caller's lock is still held"
     );
     assert!(vault.path().join("done/work_done.md").exists());

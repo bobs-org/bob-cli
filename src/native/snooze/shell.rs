@@ -85,7 +85,9 @@ pub(crate) enum LockOutcome {
     Failed(String),
 }
 
-pub(crate) fn acquire(timeout: Duration) -> Result<std::fs::File, LockOutcome> {
+pub(crate) fn acquire(
+    timeout: Duration,
+) -> Result<ob::MaintenanceLock, LockOutcome> {
     match ob::acquire_lock_waiting(timeout, || {}) {
         Ok(file) => Ok(file),
         Err(LockWaitError::Timeout { .. }) => Err(LockOutcome::Deferred),

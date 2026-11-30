@@ -4870,40 +4870,48 @@ fn acquire_vault_lock<S: Sleeper, C: Clock>(
     budget: &SharedBudget,
     sleeper: &S,
     clock: &C,
-) -> Result<Option<std::fs::File>, GmailError> {
-    loop {
-        match ob::try_acquire_lock() {
-            Ok(file) => return Ok(Some(file)),
-            Err(ob::LockAcquireError::Contended) => {
-                if super::retry::sleep_within_budget(
-                    sleeper,
-                    budget,
-                    clock,
-                    Duration::from_millis(100),
-                )
-                .is_none()
-                {
-                    return Ok(None);
-                }
+) -> Result<Option<ob::MaintenanceLock>, GmailError> {
+    let mut waited = Duration::ZERO;
+    let result = ob::acquire_lock_waiting_with_clock(
+        budget.remaining(),
+        || clock.now(),
+        |duration| sleeper.sleep(duration),
+        |event| match event {
+            ob::LockWaitEvent::Acquired {
+                waited: elapsed, ..
             }
-            Err(ob::LockAcquireError::Open { path, error }) => {
-                return Err(GmailError::runtime(
-                    "lock",
-                    format!(
-                        "could not open the vault lock {}: {error}",
-                        path.display()
-                    ),
-                ));
+            | ob::LockWaitEvent::TimedOut {
+                waited: elapsed, ..
             }
-            Err(ob::LockAcquireError::Acquire { path, error }) => {
-                return Err(GmailError::runtime(
-                    "lock",
-                    format!(
-                        "could not acquire the vault lock {}: {error}",
-                        path.display()
-                    ),
-                ));
+            | ob::LockWaitEvent::Failed {
+                waited: elapsed, ..
+            } => {
+                waited = elapsed;
             }
+            ob::LockWaitEvent::Contended(_) => {}
+        },
+    );
+    budget.consume_wait(waited);
+    match result {
+        Ok(guard) => Ok(Some(guard)),
+        Err(ob::LockWaitError::Timeout { .. }) => Ok(None),
+        Err(ob::LockWaitError::Open { path, error }) => {
+            Err(GmailError::runtime(
+                "lock",
+                format!(
+                    "could not open the vault lock {}: {error}",
+                    path.display()
+                ),
+            ))
+        }
+        Err(ob::LockWaitError::Acquire { path, error }) => {
+            Err(GmailError::runtime(
+                "lock",
+                format!(
+                    "could not acquire the vault lock {}: {error}",
+                    path.display()
+                ),
+            ))
         }
     }
 }
@@ -5980,7 +5988,7 @@ mod tests {
         );
         assert!(
             budget.is_exhausted(),
-            "250ms budget is consumed by 100ms lock-wait polls"
+            "250ms budget is consumed by deadline-clamped 150ms lock polls"
         );
         assert!(
             !clock.sleeps.borrow().is_empty(),

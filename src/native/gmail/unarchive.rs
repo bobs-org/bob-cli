@@ -815,27 +815,24 @@ fn safe_note_path(note: &str) -> Result<PathBuf, GmailError> {
     Ok(path.to_path_buf())
 }
 
-fn acquire_vault_lock() -> Result<fs::File, GmailError> {
-    for _ in 0..50 {
-        match crate::native::ob::try_acquire_lock() {
-            Ok(file) => return Ok(file),
-            Err(crate::native::ob::LockAcquireError::Contended) => {
-                std::thread::sleep(Duration::from_millis(100))
-            }
-            Err(error) => {
-                return Err(GmailError::runtime(
+fn acquire_vault_lock() -> Result<crate::native::ob::MaintenanceLock, GmailError>
+{
+    crate::native::ob::acquire_lock_waiting(Duration::from_secs(5), || {})
+        .map_err(|error| match error {
+            crate::native::ob::LockWaitError::Timeout { .. } => {
+                GmailError::runtime(
                     "lock",
-                    format!(
-                    "could not acquire the vault maintenance lock: {error:?}"
-                ),
-                ))
+                    "the vault maintenance lock stayed busy; retry the restore"
+                        .to_string(),
+                )
             }
-        }
-    }
-    Err(GmailError::runtime(
-        "lock",
-        "the vault maintenance lock stayed busy; retry the restore".to_string(),
-    ))
+            error => GmailError::runtime(
+                "lock",
+                format!(
+                    "could not acquire the vault maintenance lock: {error}"
+                ),
+            ),
+        })
 }
 
 fn current_enrollment_label(

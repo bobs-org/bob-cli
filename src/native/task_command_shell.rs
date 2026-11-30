@@ -4,7 +4,6 @@
 //! sync, scoped-commit, and guarded-write lifecycle used by task move and split.
 
 use std::{
-    fs::File,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -15,7 +14,7 @@ use super::{
 };
 
 pub(crate) struct TaskCommandShell {
-    _lock: File,
+    _lock: ob::MaintenanceLock,
     pub(crate) child_env: ChildEnv,
     pub(crate) worktree: bool,
     pub(crate) warning: Option<String>,

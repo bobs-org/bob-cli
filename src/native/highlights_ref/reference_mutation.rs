@@ -23,7 +23,7 @@ const LEGACY_REF_DIRS: &[&str] = &["ai", "zorg"];
 
 /// Exclusive maintenance then scan locks, held for one mutation.
 pub(crate) struct MutationLocks {
-    _maintenance: fs::File,
+    _maintenance: ob::MaintenanceLock,
     _scan: fs::File,
 }
 

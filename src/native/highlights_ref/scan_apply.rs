@@ -55,11 +55,14 @@ impl ApplyError {
 /// `bob_sync.lock`, reversing the acquire order.
 struct MutationLocks {
     _scan: Option<fs::File>,
-    _maintenance: Option<fs::File>,
+    _maintenance: Option<ob::MaintenanceLock>,
 }
 
 impl MutationLocks {
-    fn held(scan: Option<fs::File>, maintenance: Option<fs::File>) -> Self {
+    fn held(
+        scan: Option<fs::File>,
+        maintenance: Option<ob::MaintenanceLock>,
+    ) -> Self {
         scan_test::enter_mutation_window();
         Self {
             _scan: scan,

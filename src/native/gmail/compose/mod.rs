@@ -669,7 +669,7 @@ fn ensure_parent_dirs(vault: &Path, relative: &Path) -> Result<(), GmailError> {
     Ok(())
 }
 
-fn maintenance_lock() -> Result<std::fs::File, GmailError> {
+fn maintenance_lock() -> Result<ob::MaintenanceLock, GmailError> {
     ob::acquire_lock_waiting(Duration::from_secs(30), || {
         eprintln!("waiting for another vault maintenance run…");
     })

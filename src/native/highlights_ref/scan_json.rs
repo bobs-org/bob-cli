@@ -214,7 +214,7 @@ fn scan_vault_relative(config: &Config, path: &Path) -> String {
 /// returned file for the mutation window only.
 pub(super) fn acquire_scan_maintenance_lock(
     dry_run: bool,
-) -> Result<Option<fs::File>> {
+) -> Result<Option<ob::MaintenanceLock>> {
     if dry_run {
         return Ok(None);
     }

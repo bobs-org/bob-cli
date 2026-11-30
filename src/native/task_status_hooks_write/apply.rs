@@ -1,7 +1,4 @@
-use std::{
-    fs::{self, File},
-    io,
-};
+use std::{fs, io};
 
 use super::{
     model::{
@@ -14,10 +11,11 @@ use super::{
 };
 use crate::native::ob;
 
-pub(crate) fn acquire_maintenance_lock() -> Result<File, ApplyError> {
+pub(crate) fn acquire_maintenance_lock(
+) -> Result<ob::MaintenanceLock, ApplyError> {
     match ob::try_acquire_lock() {
         Ok(file) => Ok(file),
-        Err(ob::LockAcquireError::Contended) => {
+        Err(ob::LockAcquireError::Contended { .. }) => {
             Err(ApplyError::lock_contention())
         }
         Err(ob::LockAcquireError::Open { path, error })

@@ -214,7 +214,7 @@ pub(super) enum IntakeOutcome {
 struct IntakeSession {
     // Field order is the release order: scan.lock, then bob_sync.lock.
     _scan_lock: fs::File,
-    _maintenance_lock: fs::File,
+    _maintenance_lock: ob::MaintenanceLock,
     child_env: ob::ChildEnv,
 }
 

@@ -6,18 +6,278 @@
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
-    io::{self, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
+use chrono::{DateTime, SecondsFormat, Utc};
 use fs2::FileExt;
+use serde::{Deserialize, Serialize};
 
 use super::env as bob_env;
 
 /// Environment variables injected into every `git` child process.
 pub(crate) type ChildEnv = Vec<(OsString, OsString)>;
+
+const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(150);
+const LOCK_OWNER_RECORD_LIMIT: usize = 2048;
+const LOCK_OWNER_HOST_LIMIT: usize = 128;
+const LOCK_OWNER_COMMAND_LIMIT: usize = 200;
+
+/// An owning guard for the shared vault-maintenance lock.
+///
+/// The guard keeps the lock-file inode open for the whole critical section.
+/// Acquisition timing and probe count travel with the ownership so callers can
+/// report contention without maintaining a separate timer.
+pub(crate) struct MaintenanceLock {
+    file: File,
+    pub(crate) acquired_at: Instant,
+    pub(crate) waited: Duration,
+    pub(crate) probes: u64,
+}
+
+impl std::fmt::Debug for MaintenanceLock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MaintenanceLock")
+            .field("acquired_at", &self.acquired_at)
+            .field("waited", &self.waited)
+            .field("probes", &self.probes)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for MaintenanceLock {
+    fn drop(&mut self) {
+        // Owner data is diagnostic only. A failed clear must never turn a
+        // successful acquisition into a reported contention or release the
+        // operating-system lock early.
+        clear_owner_record(&mut self.file);
+        let _ = FileExt::unlock(&self.file);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct LockOwnerRecord {
+    pub(crate) version: u8,
+    pub(crate) pid: u32,
+    pub(crate) host: String,
+    pub(crate) command: String,
+    pub(crate) acquired_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LockOwnerDiagnostic {
+    pub(crate) owner: Option<LockOwnerRecord>,
+    pub(crate) held_for: Option<Duration>,
+    pub(crate) liveness: OwnerLiveness,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnerLiveness {
+    Alive,
+    Stale,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LockWaitEvent {
+    Contended(LockOwnerDiagnostic),
+    Acquired { waited: Duration, probes: u64 },
+    TimedOut { waited: Duration, probes: u64 },
+    Failed { waited: Duration, probes: u64 },
+}
+
+impl LockOwnerDiagnostic {
+    fn summary(&self) -> Option<String> {
+        let owner = self.owner.as_ref()?;
+        let held = self
+            .held_for
+            .map(|duration| format!(" held for {} ms", duration.as_millis()))
+            .unwrap_or_default();
+        Some(format!(
+            "owner pid={} host={} command={}{} ({:?})",
+            owner.pid, owner.host, owner.command, held, self.liveness
+        ))
+    }
+}
+
+fn parse_owner_record(bytes: &[u8]) -> Option<LockOwnerRecord> {
+    if bytes.is_empty() || bytes.len() > LOCK_OWNER_RECORD_LIMIT {
+        return None;
+    }
+    let record: LockOwnerRecord = serde_json::from_slice(bytes).ok()?;
+    if record.version != 1
+        || record.pid == 0
+        || record.host.is_empty()
+        || record.host.len() > LOCK_OWNER_HOST_LIMIT
+        || !record
+            .host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+        || record.command.len() > LOCK_OWNER_COMMAND_LIMIT
+        || !record
+            .command
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.- ".contains(&byte))
+        || DateTime::parse_from_rfc3339(&record.acquired_at)
+            .map_or(true, |timestamp| timestamp.offset().local_minus_utc() != 0)
+    {
+        return None;
+    }
+    Some(record)
+}
+
+fn bounded_owner_record(file: &mut File) -> Option<LockOwnerRecord> {
+    let length = file.metadata().ok()?.len();
+    if length == 0 || length > LOCK_OWNER_RECORD_LIMIT as u64 {
+        return None;
+    }
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let mut bytes = vec![0; length as usize];
+    file.read_exact(&mut bytes).ok()?;
+    parse_owner_record(&bytes)
+}
+
+fn diagnose_owner_record(
+    owner: Option<LockOwnerRecord>,
+    local_host: &str,
+    now: DateTime<Utc>,
+    mut check_liveness: impl FnMut(u32) -> OwnerLiveness,
+) -> LockOwnerDiagnostic {
+    let Some(record) = owner.as_ref() else {
+        return LockOwnerDiagnostic {
+            owner: None,
+            held_for: None,
+            liveness: OwnerLiveness::Unknown,
+        };
+    };
+    let acquired = DateTime::parse_from_rfc3339(&record.acquired_at)
+        .ok()
+        .map(|timestamp| timestamp.with_timezone(&Utc));
+    let held_for = acquired.and_then(|at| {
+        let elapsed = now.signed_duration_since(at);
+        (elapsed >= chrono::Duration::zero())
+            .then(|| elapsed.to_std().ok())
+            .flatten()
+    });
+    let liveness = if record.host != local_host {
+        OwnerLiveness::Unknown
+    } else {
+        check_liveness(record.pid)
+    };
+    LockOwnerDiagnostic {
+        owner: owner.clone(),
+        held_for,
+        liveness,
+    }
+}
+
+fn lock_owner_diagnostic(file: &mut File) -> LockOwnerDiagnostic {
+    lock_owner_diagnostic_for_host(file, &super::vault_sync::hostname_slug())
+}
+
+fn lock_owner_diagnostic_for_host(
+    file: &mut File,
+    local_host: &str,
+) -> LockOwnerDiagnostic {
+    diagnose_owner_record(
+        bounded_owner_record(file),
+        local_host,
+        Utc::now(),
+        process_liveness,
+    )
+}
+
+fn process_liveness(pid: u32) -> OwnerLiveness {
+    #[cfg(unix)]
+    {
+        let Ok(pid) = libc::pid_t::try_from(pid) else {
+            return OwnerLiveness::Unknown;
+        };
+        if pid <= 0 {
+            return OwnerLiveness::Unknown;
+        }
+        // SAFETY: kill(pid, 0) performs no signal delivery and only probes
+        // whether this process can address the specified PID.
+        let result = unsafe { libc::kill(pid, 0) };
+        if result == 0 {
+            OwnerLiveness::Alive
+        } else if io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        {
+            OwnerLiveness::Stale
+        } else {
+            OwnerLiveness::Unknown
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        OwnerLiveness::Unknown
+    }
+}
+
+fn current_command_prefix() -> String {
+    let executable = std::env::current_exe()
+        .ok()
+        .and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .map(|name| {
+            name.chars()
+                .filter(|ch| ch.is_ascii_alphanumeric() || "_.-".contains(*ch))
+                .take(64)
+                .collect::<String>()
+        })
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "bob".to_string());
+    let routing_word = std::env::args_os().nth(1).and_then(|word| {
+        let word = word.to_string_lossy();
+        (!word.is_empty()
+            && word.len() <= LOCK_OWNER_COMMAND_LIMIT
+            && word.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || b"_-".contains(&byte)
+            }))
+        .then(|| word.into_owned())
+    });
+    match routing_word {
+        Some(word) => format!("{executable} {word}"),
+        None => executable,
+    }
+}
+
+fn write_owner_record(file: &mut File) {
+    let host = super::vault_sync::hostname_slug();
+    let host = host.chars().take(LOCK_OWNER_HOST_LIMIT).collect::<String>();
+    let record = LockOwnerRecord {
+        version: 1,
+        pid: std::process::id(),
+        host,
+        command: current_command_prefix(),
+        acquired_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+    };
+    let Ok(bytes) = serde_json::to_vec(&record) else {
+        return;
+    };
+    if bytes.len() > LOCK_OWNER_RECORD_LIMIT {
+        return;
+    }
+    // We hold the OS lock while replacing the whole bounded record.
+    if file.set_len(0).is_ok()
+        && file.seek(SeekFrom::Start(0)).is_ok()
+        && file.write_all(&bytes).is_ok()
+    {
+        let _ = file.flush();
+    }
+}
+
+fn clear_owner_record(file: &mut File) {
+    let _ = file.set_len(0);
+    let _ = file.seek(SeekFrom::Start(0));
+    let _ = file.flush();
+}
 
 /// Build a `git -C <vault>` command carrying the shared child environment so
 /// pushes are non-interactive under cron.
@@ -172,7 +432,7 @@ pub(crate) fn verify_bob_worktree(
 /// Outcome of acquiring the shared vault-maintenance lock without printing.
 #[derive(Debug)]
 pub(crate) enum LockAcquireError {
-    Contended,
+    Contended { diagnostic: LockOwnerDiagnostic },
     Open { path: PathBuf, error: io::Error },
     Acquire { path: PathBuf, error: io::Error },
 }
@@ -182,17 +442,18 @@ pub(crate) enum LockAcquireError {
 /// Returns `Ok(Some(file))` on success (hold the guard for the duration of the
 /// run), `Err(0)` when another run already holds the lock, and `Err(1)` on an
 /// unexpected I/O error.
-pub(crate) fn acquire_lock() -> Result<Option<File>, i32> {
+pub(crate) fn acquire_lock() -> Result<Option<MaintenanceLock>, i32> {
     report_lock(try_acquire_lock(), false)
 }
 
-pub(crate) fn acquire_lock_quiet_if_held() -> Result<Option<File>, i32> {
+pub(crate) fn acquire_lock_quiet_if_held(
+) -> Result<Option<MaintenanceLock>, i32> {
     report_lock(try_acquire_lock(), true)
 }
 
 /// Acquire the shared lock without printing so callers can format contention
 /// in their own output. `BOB_VAULT_SYNC_LOCK_FILE` is still honored.
-pub(crate) fn try_acquire_lock() -> Result<File, LockAcquireError> {
+pub(crate) fn try_acquire_lock() -> Result<MaintenanceLock, LockAcquireError> {
     let lock_file = lock_file_from_env().unwrap_or_else(default_lock_file);
 
     let file = OpenOptions::new()
@@ -207,9 +468,22 @@ pub(crate) fn try_acquire_lock() -> Result<File, LockAcquireError> {
         })?;
 
     match file.try_lock_exclusive() {
-        Ok(()) => Ok(file),
+        Ok(()) => {
+            let acquired_at = Instant::now();
+            let mut file = file;
+            write_owner_record(&mut file);
+            Ok(MaintenanceLock {
+                file,
+                acquired_at,
+                waited: Duration::ZERO,
+                probes: 1,
+            })
+        }
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-            Err(LockAcquireError::Contended)
+            let mut file = file;
+            Err(LockAcquireError::Contended {
+                diagnostic: lock_owner_diagnostic(&mut file),
+            })
         }
         Err(error) => Err(LockAcquireError::Acquire {
             path: lock_file,
@@ -219,17 +493,18 @@ pub(crate) fn try_acquire_lock() -> Result<File, LockAcquireError> {
 }
 
 fn report_lock(
-    result: Result<File, LockAcquireError>,
+    result: Result<MaintenanceLock, LockAcquireError>,
     quiet_if_held: bool,
-) -> Result<Option<File>, i32> {
+) -> Result<Option<MaintenanceLock>, i32> {
     match result {
         Ok(file) => Ok(Some(file)),
-        Err(LockAcquireError::Contended) => {
+        Err(LockAcquireError::Contended { diagnostic }) => {
             if !quiet_if_held {
-                eprintln!(
-                    "bob: another Bob vault maintenance run is already active; \
-                     exiting."
-                );
+                let owner = diagnostic
+                    .summary()
+                    .map(|summary| format!("; {summary}"))
+                    .unwrap_or_default();
+                eprintln!("bob: another Bob vault maintenance run is already active{owner}; exiting.");
             }
             Err(0)
         }
@@ -284,16 +559,49 @@ impl std::fmt::Display for LockWaitError {
 /// another run holds it.
 ///
 /// Opens the lock file once and retries [`FileExt::try_lock_exclusive`] on
-/// that fd with short sleeps (about 250 ms), so `/proc/<pid>/fd` shows the
-/// waiter for the whole wait. `on_first_wait` runs exactly once, when the
+/// that fd with sleeps capped at 150 ms, so the same open handle is retained
+/// for the whole wait. `on_first_wait` runs exactly once, when the
 /// first poll finds the lock contended, so callers can print a single
 /// "waiting…" line. A zero `timeout` fails fast without waiting.
 pub(crate) fn acquire_lock_waiting(
     timeout: Duration,
     on_first_wait: impl FnOnce(),
-) -> Result<File, LockWaitError> {
+) -> Result<MaintenanceLock, LockWaitError> {
+    let mut callback = Some(on_first_wait);
+    acquire_lock_waiting_with_diagnostics(timeout, move |event| {
+        if matches!(event, LockWaitEvent::Contended(_)) {
+            if let Some(callback) = callback.take() {
+                callback();
+            }
+        }
+    })
+}
+
+/// Wait for the shared lock and report bounded ownership transitions.
+///
+/// The callback sees the first contention, an owner/liveness change, and one
+/// terminal outcome. It is never called for every polling interval.
+pub(crate) fn acquire_lock_waiting_with_diagnostics(
+    timeout: Duration,
+    on_event: impl FnMut(LockWaitEvent),
+) -> Result<MaintenanceLock, LockWaitError> {
+    acquire_lock_waiting_with_clock(
+        timeout,
+        Instant::now,
+        std::thread::sleep,
+        on_event,
+    )
+}
+
+/// Injectable polling variant for callers that share a larger retry budget.
+pub(crate) fn acquire_lock_waiting_with_clock(
+    timeout: Duration,
+    now: impl FnMut() -> Instant,
+    sleep: impl FnMut(Duration),
+    mut on_event: impl FnMut(LockWaitEvent),
+) -> Result<MaintenanceLock, LockWaitError> {
     let path = lock_file_from_env().unwrap_or_else(default_lock_file);
-    let file = OpenOptions::new()
+    let mut file = OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
@@ -303,23 +611,116 @@ pub(crate) fn acquire_lock_waiting(
             path: path.clone(),
             error,
         })?;
-    let started = Instant::now();
-    let mut on_first_wait = Some(on_first_wait);
-    loop {
-        match file.try_lock_exclusive() {
-            Ok(()) => return Ok(file),
+    let local_host = super::vault_sync::hostname_slug();
+    let mut last_owner: Option<(Option<LockOwnerRecord>, OwnerLiveness)> = None;
+    let outcome = poll_lock(
+        timeout,
+        || match file.try_lock_exclusive() {
+            Ok(()) => Ok(Some(())),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                if let Some(callback) = on_first_wait.take() {
-                    callback();
+                let diagnostic =
+                    lock_owner_diagnostic_for_host(&mut file, &local_host);
+                let key = (diagnostic.owner.clone(), diagnostic.liveness);
+                if last_owner.as_ref() != Some(&key) {
+                    last_owner = Some(key);
+                    on_event(LockWaitEvent::Contended(diagnostic));
                 }
-                if started.elapsed() >= timeout {
-                    return Err(LockWaitError::Timeout { path });
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        },
+        now,
+        sleep,
+    );
+    match outcome {
+        Ok(((), waited, probes, acquired_at)) => {
+            write_owner_record(&mut file);
+            let guard = MaintenanceLock {
+                file,
+                acquired_at,
+                waited,
+                probes,
+            };
+            on_event(LockWaitEvent::Acquired { waited, probes });
+            Ok(guard)
+        }
+        Err(PollLockError::Timeout { waited, probes }) => {
+            on_event(LockWaitEvent::TimedOut { waited, probes });
+            Err(LockWaitError::Timeout { path })
+        }
+        Err(PollLockError::Io {
+            error,
+            waited,
+            probes,
+        }) => {
+            on_event(LockWaitEvent::Failed { waited, probes });
+            Err(LockWaitError::Acquire { path, error })
+        }
+    }
+}
+
+enum PollLockError {
+    Timeout {
+        waited: Duration,
+        probes: u64,
+    },
+    Io {
+        error: io::Error,
+        waited: Duration,
+        probes: u64,
+    },
+}
+
+fn poll_lock<T>(
+    timeout: Duration,
+    mut probe: impl FnMut() -> io::Result<Option<T>>,
+    mut now: impl FnMut() -> Instant,
+    mut sleep: impl FnMut(Duration),
+) -> Result<(T, Duration, u64, Instant), PollLockError> {
+    let started = now();
+    let mut probes = 0_u64;
+    let mut accounted_sleep = Duration::ZERO;
+    loop {
+        probes = probes.saturating_add(1);
+        match probe() {
+            Ok(Some(value)) => {
+                let acquired_at = now();
+                return Ok((
+                    value,
+                    acquired_at
+                        .saturating_duration_since(started)
+                        .saturating_add(accounted_sleep),
+                    probes,
+                    acquired_at,
+                ));
+            }
+            Ok(None) => {
+                let elapsed = now()
+                    .saturating_duration_since(started)
+                    .saturating_add(accounted_sleep);
+                if elapsed >= timeout {
+                    return Err(PollLockError::Timeout {
+                        waited: elapsed,
+                        probes,
+                    });
                 }
-                let remaining = timeout.saturating_sub(started.elapsed());
-                std::thread::sleep(remaining.min(Duration::from_millis(250)));
+                let sleep_for = (timeout - elapsed).min(LOCK_POLL_INTERVAL);
+                let before_sleep = now();
+                sleep(sleep_for);
+                let actual_sleep =
+                    now().saturating_duration_since(before_sleep);
+                if actual_sleep.is_zero() {
+                    accounted_sleep = accounted_sleep.saturating_add(sleep_for);
+                }
             }
             Err(error) => {
-                return Err(LockWaitError::Acquire { path, error });
+                return Err(PollLockError::Io {
+                    error,
+                    waited: now()
+                        .saturating_duration_since(started)
+                        .saturating_add(accounted_sleep),
+                    probes,
+                });
             }
         }
     }
@@ -616,12 +1017,12 @@ mod tests {
     // inherits our open lock fd across fork (CLOEXEC clears it at exec),
     // so the file can look transiently contended under load. The hold is
     // always short-lived; a lock held past the deadline still fails.
-    fn acquire_test_lock() -> File {
+    fn acquire_test_lock() -> MaintenanceLock {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             match try_acquire_lock() {
                 Ok(file) => return file,
-                Err(LockAcquireError::Contended)
+                Err(LockAcquireError::Contended { .. })
                     if Instant::now() < deadline =>
                 {
                     std::thread::sleep(Duration::from_millis(25));
@@ -631,9 +1032,176 @@ mod tests {
         }
     }
 
+    fn owner_record(
+        host: &str,
+        pid: u32,
+        acquired_at: DateTime<Utc>,
+    ) -> LockOwnerRecord {
+        LockOwnerRecord {
+            version: 1,
+            pid,
+            host: host.to_string(),
+            command: "bob test".to_string(),
+            acquired_at: acquired_at.to_rfc3339_opts(SecondsFormat::Secs, true),
+        }
+    }
+
+    #[test]
+    fn owner_record_is_visible_while_locked_and_cleared_on_drop() {
+        with_test_lock_file("owner", |path| {
+            let lock = acquire_test_lock();
+            assert_eq!(lock.probes, 1);
+            assert_eq!(lock.waited, Duration::ZERO);
+            let bytes = fs::read(path).expect("read owner record");
+            let record =
+                parse_owner_record(&bytes).expect("valid owner record");
+            assert_eq!(record.version, 1);
+            assert_eq!(record.pid, std::process::id());
+            assert!(!record.host.is_empty());
+            assert!(
+                DateTime::parse_from_rfc3339(&record.acquired_at).is_ok(),
+                "acquisition timestamp must be UTC RFC3339"
+            );
+
+            match try_acquire_lock() {
+                Err(LockAcquireError::Contended { diagnostic }) => {
+                    assert_eq!(diagnostic.owner, Some(record));
+                    assert_eq!(diagnostic.liveness, OwnerLiveness::Alive);
+                    assert!(diagnostic.held_for.is_some());
+                }
+                other => {
+                    panic!("second open must observe contention: {other:?}")
+                }
+            }
+
+            drop(lock);
+            assert!(fs::read(path).expect("read cleared record").is_empty());
+            let next = try_acquire_lock().expect("lock released on drop");
+            drop(next);
+
+            let unwind =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let _guard =
+                        try_acquire_lock().expect("lock for unwind test");
+                    panic!("exercise guard drop while unwinding");
+                }));
+            assert!(unwind.is_err());
+            assert!(
+                fs::read(path).expect("read record after unwind").is_empty(),
+                "Drop clears owner metadata during unwinding"
+            );
+        });
+    }
+
+    #[test]
+    fn malformed_owner_records_are_ignored_and_liveness_is_injectable() {
+        assert!(parse_owner_record(b"").is_none());
+        assert!(parse_owner_record(b"not json").is_none());
+        assert!(parse_owner_record(&vec![b'x'; LOCK_OWNER_RECORD_LIMIT + 1])
+            .is_none());
+
+        let now = Utc::now();
+        let stale =
+            owner_record("test-host", 42, now - chrono::Duration::seconds(9));
+        let diagnostic = diagnose_owner_record(
+            Some(stale.clone()),
+            "test-host",
+            now,
+            |pid| {
+                assert_eq!(pid, 42);
+                OwnerLiveness::Stale
+            },
+        );
+        assert_eq!(diagnostic.owner, Some(stale));
+        assert_eq!(diagnostic.liveness, OwnerLiveness::Stale);
+        assert!(diagnostic.held_for.unwrap() >= Duration::from_secs(9));
+
+        let remote = owner_record("other-host", 99, now);
+        let diagnostic =
+            diagnose_owner_record(Some(remote), "test-host", now, |_| {
+                panic!("remote host PID must not be probed")
+            });
+        assert_eq!(diagnostic.liveness, OwnerLiveness::Unknown);
+
+        let future =
+            owner_record("test-host", 99, now + chrono::Duration::seconds(1));
+        let diagnostic =
+            diagnose_owner_record(Some(future), "test-host", now, |_| {
+                OwnerLiveness::Alive
+            });
+        assert_eq!(diagnostic.liveness, OwnerLiveness::Alive);
+        assert_eq!(diagnostic.held_for, None);
+    }
+
+    #[test]
+    fn polling_clamps_to_the_deadline_and_counts_the_final_probe() {
+        let base = Instant::now();
+        let elapsed = std::cell::Cell::new(Duration::ZERO);
+        let probes = std::cell::Cell::new(0_u64);
+        let mut sleeps = Vec::new();
+        let result = poll_lock(
+            Duration::from_millis(325),
+            || {
+                probes.set(probes.get() + 1);
+                Ok::<Option<()>, io::Error>(None)
+            },
+            || base + elapsed.get(),
+            |duration| {
+                sleeps.push(duration);
+                elapsed.set(elapsed.get() + duration);
+            },
+        );
+        match result {
+            Err(PollLockError::Timeout {
+                waited,
+                probes: count,
+            }) => {
+                assert_eq!(waited, Duration::from_millis(325));
+                assert_eq!(count, 4);
+            }
+            _ => panic!("poll should time out exactly at its deadline"),
+        }
+        assert_eq!(probes.get(), 4);
+        assert_eq!(
+            sleeps,
+            [
+                Duration::from_millis(150),
+                Duration::from_millis(150),
+                Duration::from_millis(25)
+            ]
+        );
+    }
+
+    #[test]
+    fn diagnostics_notify_on_contention_and_once_at_the_terminal_outcome() {
+        with_test_lock_file("events", |_| {
+            let held = acquire_test_lock();
+            let mut events = Vec::new();
+            let result = acquire_lock_waiting_with_diagnostics(
+                Duration::from_millis(325),
+                |event| events.push(event),
+            );
+            assert!(matches!(result, Err(LockWaitError::Timeout { .. })));
+            assert_eq!(events.len(), 2, "polls must not emit repeated notices");
+            assert!(matches!(
+                events.first(),
+                Some(LockWaitEvent::Contended(LockOwnerDiagnostic {
+                    owner: Some(_),
+                    ..
+                }))
+            ));
+            assert!(matches!(
+                events.get(1),
+                Some(LockWaitEvent::TimedOut { waited, probes: 4 })
+                    if *waited >= Duration::from_millis(325)
+            ));
+            drop(held);
+        });
+    }
+
     #[test]
     fn lock_wait_behavior() {
-        with_test_lock_file("wait", |_| {
+        with_test_lock_file("wait", |path| {
             let waits = Arc::new(AtomicUsize::new(0));
 
             // While held, a short budget times out and the callback fires once.
@@ -650,6 +1218,13 @@ mod tests {
                 "expected timeout, got {result:?}"
             );
             assert_eq!(waits_before.load(Ordering::SeqCst), 1);
+            assert!(
+                parse_owner_record(
+                    &fs::read(path).expect("owner remains held")
+                )
+                .is_some(),
+                "a failed waiter must not clear the active owner's record"
+            );
             drop(held);
 
             // A waiter blocked while held acquires after release, firing the
@@ -703,6 +1278,8 @@ mod tests {
                 };
                 match acquire_lock_waiting(Duration::ZERO, on_wait) {
                     Ok(guard) => {
+                        assert_eq!(guard.probes, 1);
+                        assert!(guard.waited < Duration::from_millis(1));
                         assert_eq!(
                             fired.load(Ordering::SeqCst),
                             0,
