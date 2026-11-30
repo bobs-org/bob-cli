@@ -32,6 +32,7 @@ mod complete_task_types;
 mod complete_themes;
 mod complete_transfer;
 mod complete_wikilink_task;
+mod day_span_fills;
 mod drawer_bullets;
 mod ensure_next;
 mod event_start_warnings;

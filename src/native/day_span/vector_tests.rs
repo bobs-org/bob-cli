@@ -3,15 +3,24 @@
 //! Vectors are hand-calculated in `tests/fixtures/day_span/vectors.json`
 //! and loaded here with `include_str!`. Metamorphic checks prove the
 //! union identities; the parity test proves the legacy catalog matches
-//! `Timeline` gap segments through the last closed end.
+//! `Timeline` gap segments through the last closed end. Fill tests compare
+//! the serialized `fill`/`open_hint` fields to the vectors, prove every
+//! token through the clock-pin resolver, and commit each fill to prove the
+//! geometry moves by exactly the recorded minutes. The CLI suite
+//! (`tests/cli/capture/day_span_fills.rs`) dry-runs the same tokens.
 
 use chrono::NaiveDate;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
 
 use super::adapter::{RowClock, SpanRow};
-use super::compute::{compute, DaySpanPolicy, LiveView, Segment};
+use super::compute::{compute, DaySpan, DaySpanPolicy, LiveView, Segment};
 use super::interval::parse_interval;
+use super::schema::to_json_value;
+use super::stretch::{
+    resolve_clock_pin, start_token, uncovered_stretches, ClockEdge,
+    ClockPinError,
+};
 
 const VECTORS: &str =
     include_str!("../../../tests/fixtures/day_span/vectors.json");
@@ -56,6 +65,30 @@ struct VectorExpected {
     live: Option<VectorLive>,
     #[serde(default)]
     gap_details: Vec<VectorGapDetail>,
+    #[serde(default, deserialize_with = "explicit")]
+    open_hint: Option<Option<String>>,
+}
+
+/// Fill expectations must be spelled out (`null` for required absence), so
+/// a new vector cannot silently skip the fill contract.
+fn explicit<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
+fn explicit_value<'a>(
+    field: &'a Option<Option<String>>,
+    what: &str,
+    case: &str,
+) -> Option<&'a str> {
+    field
+        .as_ref()
+        .unwrap_or_else(|| {
+            panic!("{case}: `{what}` must be explicit (null when absent)")
+        })
+        .as_deref()
 }
 
 #[derive(Debug, Deserialize)]
@@ -92,6 +125,8 @@ struct VectorLive {
     since: String,
     minutes: i64,
     line: Option<usize>,
+    #[serde(default, deserialize_with = "explicit")]
+    fill: Option<Option<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,6 +137,8 @@ struct VectorGapDetail {
     rank: Option<u32>,
     labelled: bool,
     segment: Option<String>,
+    #[serde(default, deserialize_with = "explicit")]
+    fill: Option<Option<String>>,
 }
 
 fn hhmm_to_minutes(text: &str) -> i64 {
@@ -162,6 +199,59 @@ fn load_vectors() -> VectorFile {
         serde_json::from_str(VECTORS).expect("vectors.json parses");
     assert_eq!(file.version, 1, "vector schema version");
     file
+}
+
+fn case_rows(case: &VectorCase) -> Vec<SpanRow> {
+    case.rows.iter().map(vector_row_to_span).collect()
+}
+
+fn case_policy(case: &VectorCase) -> DaySpanPolicy {
+    let date = NaiveDate::parse_from_str(&case.date, "%Y-%m-%d")
+        .expect("vector date parses");
+    DaySpanPolicy {
+        date,
+        is_today: case.is_today,
+        now_minutes: case.now,
+        as_of: None,
+    }
+}
+
+/// One executable fill the engine attached to a vector's day.
+struct EngineFill {
+    token: String,
+    start: i64,
+    end: i64,
+    open_tail: bool,
+}
+
+fn engine_fills(span: &DaySpan, now: i64) -> Vec<EngineFill> {
+    let mut fills = Vec::new();
+    for segment in &span.segments {
+        if let Segment::Gap(gap) = segment
+            && let Some(token) = &gap.fill
+        {
+            fills.push(EngineFill {
+                token: token.clone(),
+                start: gap.start,
+                end: gap.end,
+                open_tail: false,
+            });
+        }
+    }
+    if let Some(LiveView::OpenGap {
+        since,
+        fill: Some(token),
+        ..
+    }) = &span.live
+    {
+        fills.push(EngineFill {
+            token: token.clone(),
+            start: *since,
+            end: now,
+            open_tail: true,
+        });
+    }
+    fills
 }
 
 #[test]
@@ -305,7 +395,7 @@ fn vectors_match_hand_calculated_expectations() {
                             case.name
                         );
                     }
-                    (LiveView::OpenGap { since, minutes }, "open_gap") => {
+                    (LiveView::OpenGap { since, minutes, .. }, "open_gap") => {
                         assert_eq!(
                             *since,
                             hhmm_to_minutes(&expected.since),
@@ -389,6 +479,218 @@ fn vectors_match_hand_calculated_expectations() {
             );
         }
     }
+}
+
+#[test]
+fn vectors_pin_serialized_fill_fields() {
+    let file = load_vectors();
+    let mut tokens = 0;
+    for case in &file.cases {
+        let span = compute(&case_rows(case), &case_policy(case));
+        let value = to_json_value(&span, None, case.is_today);
+        let name = case.name.as_str();
+
+        let mut actual: Vec<(i64, i64, Option<String>)> = value["segments"]
+            .as_array()
+            .expect("segments array")
+            .iter()
+            .filter(|segment| segment["kind"] == "gap")
+            .map(|gap| {
+                (
+                    hhmm_to_minutes(gap["start"].as_str().expect("gap start")),
+                    hhmm_to_minutes(gap["end"].as_str().expect("gap end")),
+                    gap.get("fill")
+                        .map(|fill| fill.as_str().expect("fill").to_string()),
+                )
+            })
+            .collect();
+        actual.sort();
+        let mut expected: Vec<(i64, i64, Option<String>)> = case
+            .expected
+            .gap_details
+            .iter()
+            .map(|gap| {
+                (
+                    hhmm_to_minutes(&gap.start),
+                    hhmm_to_minutes(&gap.end),
+                    explicit_value(&gap.fill, "gap_details[].fill", name)
+                        .map(str::to_string),
+                )
+            })
+            .collect();
+        expected.sort();
+        assert_eq!(actual, expected, "segments[].fill for {name}");
+
+        match &case.expected.live {
+            Some(live) => {
+                let expected_fill =
+                    explicit_value(&live.fill, "live.fill", name);
+                let actual_fill = value["live"]
+                    .get("fill")
+                    .map(|fill| fill.as_str().expect("live fill"));
+                assert_eq!(actual_fill, expected_fill, "live.fill for {name}");
+            }
+            None => assert!(value.get("live").is_none(), "no live for {name}"),
+        }
+
+        let expected_hint =
+            explicit_value(&case.expected.open_hint, "open_hint", name);
+        let actual_hint = value["display"]
+            .get("open_hint")
+            .map(|hint| hint.as_str().expect("open_hint"));
+        assert_eq!(actual_hint, expected_hint, "display.open_hint for {name}");
+
+        if !case.is_today {
+            assert!(
+                !serde_json::to_string(&value)
+                    .expect("serialize")
+                    .contains("x=~"),
+                "past day {name} carries no fill"
+            );
+        }
+        tokens += actual.iter().filter(|gap| gap.2.is_some()).count()
+            + usize::from(actual_hint.is_some())
+            + usize::from(value["live"].get("fill").is_some());
+    }
+    assert!(tokens >= 8, "vectors exercise fills ({tokens})");
+}
+
+#[test]
+fn every_vector_fill_resolves_to_exactly_its_reported_interval() {
+    let file = load_vectors();
+    let mut proven = 0;
+    for case in &file.cases {
+        let rows = case_rows(case);
+        let span = compute(&rows, &case_policy(case));
+        let name = case.name.as_str();
+        if !case.is_today {
+            assert!(engine_fills(&span, case.now).is_empty(), "{name}");
+            continue;
+        }
+        let map = uncovered_stretches(&rows, case.now);
+        let fills_exactly = |start: i64, end: i64| {
+            resolve_clock_pin(&map, start, ClockEdge::Start).is_ok_and(|pin| {
+                (pin.stretch.start, pin.stretch.end) == (start, end)
+            })
+        };
+        for segment in &span.segments {
+            let Segment::Gap(gap) = segment else {
+                continue;
+            };
+            let executable =
+                gap.rank.is_some() && fills_exactly(gap.start, gap.end);
+            assert_eq!(
+                gap.fill.clone(),
+                executable.then(|| start_token(gap.start)),
+                "{name}: gap {}-{} carries a fill iff its start pin fills it",
+                gap.start,
+                gap.end
+            );
+            proven += usize::from(executable);
+        }
+        if let Some(LiveView::OpenGap {
+            since,
+            minutes,
+            fill,
+        }) = &span.live
+        {
+            let executable = *minutes > 0 && fills_exactly(*since, case.now);
+            assert_eq!(
+                fill.clone(),
+                executable.then(|| start_token(*since)),
+                "{name}: open gap carries a fill iff its start pin fills it"
+            );
+            proven += usize::from(executable);
+        }
+    }
+    assert!(proven >= 6, "vectors prove fills ({proven})");
+}
+
+#[test]
+fn committed_vector_fills_move_geometry_by_exactly_the_recorded_minutes() {
+    let file = load_vectors();
+    let mut committed = 0;
+    for case in file.cases.iter().filter(|case| case.is_today) {
+        let rows = case_rows(case);
+        let policy = case_policy(case);
+        let before = compute(&rows, &policy);
+        let fills = engine_fills(&before, case.now);
+        let Some(before_span) = before.span else {
+            assert!(fills.is_empty(), "{}: no span, no fill", case.name);
+            continue;
+        };
+        for fill in fills {
+            let name = format!("{} {}", case.name, fill.token);
+            let recorded = fill.end - fill.start;
+            let mut after_rows = rows.clone();
+            let line = rows.iter().map(|row| row.line).max().unwrap_or(1) + 1;
+            after_rows.push(SpanRow::timed(
+                line,
+                fill.start,
+                fill.end,
+                false,
+                RowClock::Worked,
+                Some("FILL".to_string()),
+            ));
+            let after = compute(&after_rows, &policy);
+            let after_span = after.span.expect("span after fill");
+            assert_eq!(
+                after.tracked.minutes,
+                before.tracked.minutes + recorded,
+                "{name}: tracked grows by the recorded minutes"
+            );
+            if fill.open_tail {
+                assert_eq!(after_span.start, before_span.start, "{name}");
+                assert_eq!(
+                    after_span.minutes,
+                    before_span.minutes + recorded,
+                    "{name}: an open-tail fill extends the span"
+                );
+                assert_eq!(
+                    after.gaps_minutes, before.gaps_minutes,
+                    "{name}: an open-tail fill invents no internal Gap Time"
+                );
+                assert_eq!(after.gaps_count, before.gaps_count, "{name}");
+                assert!(
+                    matches!(
+                        after.live,
+                        Some(LiveView::OpenGap {
+                            minutes: 0,
+                            fill: None,
+                            ..
+                        })
+                    ),
+                    "{name}: the filled tail leaves a zero open gap"
+                );
+            } else {
+                assert_eq!(after_span, before_span, "{name}: span unchanged");
+                assert_eq!(
+                    after.gaps_minutes,
+                    before.gaps_minutes - recorded,
+                    "{name}: internal gap minutes shrink by the recording"
+                );
+                assert_eq!(after.gaps_count + 1, before.gaps_count, "{name}");
+            }
+            // The copied token stays anchored: once filled it refuses
+            // instead of retargeting another interval.
+            let pin = fill
+                .token
+                .strip_prefix("x=~")
+                .map(hhmm_to_minutes)
+                .expect("start token");
+            assert_eq!(pin, fill.start, "{name}");
+            let map = uncovered_stretches(&after_rows, case.now);
+            assert!(
+                matches!(
+                    resolve_clock_pin(&map, pin, ClockEdge::Start),
+                    Err(ClockPinError::Occupied { .. })
+                ),
+                "{name}: a filled token refuses"
+            );
+            committed += 1;
+        }
+    }
+    assert!(committed >= 6, "vectors commit fills ({committed})");
 }
 
 #[test]

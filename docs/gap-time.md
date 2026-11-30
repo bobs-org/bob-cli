@@ -87,8 +87,7 @@ For canonical daily note D, at instant _now_ (today) or day end (past days):
 
 One serializer in `src/native/day_span/` produces this block for every
 surface. Clients may rely only on these fields. Public commands do not emit
-the block in the span-engine phase; all current command goldens are
-unchanged.
+the block yet; all current command goldens are unchanged.
 
 ```json
 "day_span": {
@@ -101,16 +100,16 @@ unchanged.
   "tracked": {"minutes": 215, "worked": 190, "off_clock": 25, "overlap": 0},
   "gaps": {"minutes": 360, "count": 12, "numbered": 9},
   "coverage_bp": 3739,
-  "live": {"kind": "open_gap", "since": "17:10", "minutes": 35},
+  "live": {"kind": "open_gap", "since": "17:10", "minutes": 35, "fill": "x=~1710"},
   "segments": [
     {"kind": "session", "start": "07:35", "end": "08:00", "minutes": 25,
      "clock": "worked", "name": "PLAN", "line": 31, "hue": null},
     {"kind": "gap", "start": "11:30", "end": "12:55", "minutes": 85,
-     "rank": 1, "labelled": true, "segment": "~11"}
+     "rank": 1, "labelled": true, "segment": "~11", "fill": "x=~1130"}
   ],
   "display": {
     "span": "9h 35m", "tracked": "3h 35m", "gaps": "6h 00m", "coverage": "37%",
-    "open": "35m",
+    "open": "35m", "open_hint": "x=~1710 fills it",
     "summary": "Day span 07:35 to 17:10, 9 hours 35 minutes: 3 hours 35 minutes tracked, 37 percent; 6 hours in 12 gaps; largest 11:30 to 12:55, 1 hour 25 minutes; open gap 35 minutes since 17:10."
   },
   "warnings": [{"code": "open_past_pomodoro", "line": 61, "message": "…"}]
@@ -124,9 +123,9 @@ unchanged.
   never overlap anything. The running session is a `session` segment with
   `"running": true` whose `end` is `as_of`'s minute.
 - `segment` (the current `~n`) is informational only; fills never use it.
-  `fill` appears only on today's numbered gaps and on `live` for an open
-  gap, and is added by `clock-pin-fills`. Earlier phases ship the block
-  without it.
+  `fill` appears only today: on each gap with a `rank` and on an open-gap
+  `live`. `display.open_hint` appears only with an open-gap fill of 15
+  minutes or more. See [Fills](#fills).
 - `hue` is Bob's root hue slot when the producer already has it, else
   `null`. Stats producers also add `root` and `type`. Clients render the hue
   Bob reports.
@@ -147,8 +146,9 @@ five-minute rule, while `segment` is optional when there is no existing `~n`.
 The engine never invents a selector and never renumbers capture to decorate
 the envelope. Gap rank (longest first) and capture index (newest first) are
 different orderings; both are carried so each surface can sort its own way.
-The later clock-pin phase adds stable fills for these gaps. See Surfaces →
-Fills.
+Fills do not depend on the catalog: a ranked gap with no `segment`, such as
+the gap just before a running row, still carries its clock-pin `fill`. See
+[Fills](#fills).
 
 ## Visual language and copy deck
 
@@ -196,16 +196,50 @@ Rules for every surface:
 
 ## Surfaces
 
-Later phases paint this contract. Nothing below has shipped in the
-span-engine phase; public commands, flags, and goldens are unchanged.
+Later phases paint this contract. Fills have shipped; the other surfaces
+below have not, and their public commands, flags, and goldens are
+unchanged.
 
 ### Fills
 
-Clock pins (`x=~HHMM`), whole-gap picker rows, fill tokens, and off-clock
-fills land in `clock-pin-fills`. The engine already carries the `segment`
-association that phase needs; it emits no `fill` and no executable hint yet.
-The `open_hint` teaching text (open gaps of 15 minutes or more) is a later
-extension point in `display`.
+A fill is a clock pin, `x=~HHMM`, at a gap's start. It records the whole
+uncovered stretch containing that minute on a fresh row (see
+[Placing it on today's timeline](capture.md#placing-it-on-todays-timeline)
+and [Filling gaps](capture.md#filling-gaps)). The `day_span` serializer
+reports these schema-1 fields:
+
+| Field | Present when | Value |
+| --- | --- | --- |
+| `segments[].fill` | Today, on a gap of 5 minutes or more (one with a `rank`), whether or not it has a legacy `segment` | `x=~HHMM` at the gap's start |
+| `live.fill` | Today, while an open gap has at least one elapsed minute, even below 5 minutes | `x=~HHMM` at `live.since` |
+| `display.open_hint` | `live.fill` is present and the open gap is at least 15 minutes | `x=~HHMM fills it` |
+
+Each field is absent otherwise: on past days, on sub-5-minute slivers,
+while a session runs, at a zero-minute tail, and on a day without a span.
+
+- **Executable or absent.** A token is emitted only when its start pin,
+  resolved through the same uncovered-stretch helper `bob capture`
+  executes, fills exactly the reported interval on the same snapshot and
+  minute. A gap the resolver would place differently, such as one bounded
+  by a row recorded past now, gets no token.
+- **Exact minutes.** Fills use the exact current minute, so a 09:00–09:13
+  open gap reports and records 13 minutes. Legacy `x=` and `~n` still round
+  up to the next five-minute boundary.
+- **Placeholders stay put.** A fill writes its own closed row; planned
+  placeholders and their children stay byte-identical.
+- **Anchored to the clock.** A copied token never retargets by index. After
+  intervening edits it fills what remains of its stretch or refuses with
+  the nearest executable fills.
+- **Geometry.** Filling an internal gap shrinks Gap Time by exactly the
+  recorded minutes. Filling the open gap extends span and tracked together
+  and adds no Gap Time.
+- **Clock.** The recording's clock comes from the tasks it links: all kept
+  links off-clock gives Off-clock; no link or a mixed lineup gives Worked.
+  An off-clock fill covers the gap without adding Worked minutes.
+
+The whole-gap picker rows in `capture-complete`
+(`~1130 gap 1130-1255 · whole 1h 25m`) come from the same helper, so a
+picked clock and a reported `fill` agree.
 
 ### Stats
 

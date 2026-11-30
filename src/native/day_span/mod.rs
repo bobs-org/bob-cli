@@ -6,8 +6,9 @@
 //! (`catalog`), so the gap a surface shows is always a gap `x=` can fill.
 
 // The span-engine phase (bob-cli-s8.1) ships the pure engine, vectors,
-// and contract. Later bob-cli-s8 phases consume it: clock-pin-fills
-// (s8.3), stats-gap-time, and agenda-gap-time.
+// and contract; clock-pin-fills (s8.3) adds clock pins and executable fill
+// tokens. Later bob-cli-s8 phases consume it: stats-gap-time and
+// agenda-gap-time.
 pub(crate) mod adapter;
 pub(crate) mod catalog;
 pub(crate) mod compute;

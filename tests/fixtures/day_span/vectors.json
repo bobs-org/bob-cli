@@ -25,7 +25,8 @@
         "coverage_bp": null,
         "warnings": [],
         "live": null,
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -52,7 +53,8 @@
         "coverage_bp": null,
         "warnings": [],
         "live": null,
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -93,7 +95,8 @@
         "coverage_bp": 10000,
         "warnings": [],
         "live": null,
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -143,7 +146,8 @@
         "coverage_bp": 10000,
         "warnings": [],
         "live": null,
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -200,9 +204,11 @@
             "minutes": 30,
             "rank": 1,
             "labelled": true,
-            "segment": null
+            "segment": null,
+            "fill": null
           }
-        ]
+        ],
+        "open_hint": null
       }
     },
     {
@@ -252,7 +258,8 @@
         "coverage_bp": 10000,
         "warnings": [],
         "live": null,
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -293,7 +300,8 @@
         "coverage_bp": 10000,
         "warnings": [],
         "live": null,
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -343,7 +351,8 @@
         "coverage_bp": 10000,
         "warnings": [],
         "live": null,
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -402,7 +411,8 @@
         "coverage_bp": 10000,
         "warnings": [],
         "live": null,
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -452,7 +462,8 @@
         "coverage_bp": 10000,
         "warnings": [],
         "live": null,
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -502,7 +513,8 @@
         "coverage_bp": 10000,
         "warnings": [],
         "live": null,
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -552,7 +564,8 @@
         "coverage_bp": 10000,
         "warnings": [],
         "live": null,
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -602,7 +615,8 @@
           }
         ],
         "live": null,
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -659,9 +673,11 @@
             "minutes": 30,
             "rank": 1,
             "labelled": true,
-            "segment": null
+            "segment": null,
+            "fill": null
           }
-        ]
+        ],
+        "open_hint": null
       }
     },
     {
@@ -702,7 +718,8 @@
         "coverage_bp": 10000,
         "warnings": [],
         "live": null,
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -759,9 +776,11 @@
             "minutes": 2,
             "rank": null,
             "labelled": false,
-            "segment": null
+            "segment": null,
+            "fill": null
           }
-        ]
+        ],
+        "open_hint": null
       }
     },
     {
@@ -818,9 +837,11 @@
             "minutes": 5,
             "rank": 1,
             "labelled": false,
-            "segment": null
+            "segment": null,
+            "fill": null
           }
-        ]
+        ],
+        "open_hint": null
       }
     },
     {
@@ -895,7 +916,8 @@
             "minutes": 10,
             "rank": 1,
             "labelled": false,
-            "segment": null
+            "segment": null,
+            "fill": null
           },
           {
             "start": "08:30",
@@ -903,7 +925,8 @@
             "minutes": 10,
             "rank": 2,
             "labelled": false,
-            "segment": null
+            "segment": null,
+            "fill": null
           },
           {
             "start": "08:50",
@@ -911,9 +934,11 @@
             "minutes": 10,
             "rank": 3,
             "labelled": false,
-            "segment": null
+            "segment": null,
+            "fill": null
           }
-        ]
+        ],
+        "open_hint": null
       }
     },
     {
@@ -997,7 +1022,8 @@
             "minutes": 30,
             "rank": 1,
             "labelled": true,
-            "segment": null
+            "segment": null,
+            "fill": null
           },
           {
             "start": "10:00",
@@ -1005,7 +1031,8 @@
             "minutes": 30,
             "rank": 2,
             "labelled": true,
-            "segment": null
+            "segment": null,
+            "fill": null
           },
           {
             "start": "11:00",
@@ -1013,7 +1040,8 @@
             "minutes": 30,
             "rank": 3,
             "labelled": true,
-            "segment": null
+            "segment": null,
+            "fill": null
           },
           {
             "start": "12:00",
@@ -1021,9 +1049,11 @@
             "minutes": 30,
             "rank": 4,
             "labelled": false,
-            "segment": null
+            "segment": null,
+            "fill": null
           }
-        ]
+        ],
+        "open_hint": null
       }
     },
     {
@@ -1080,9 +1110,11 @@
             "minutes": 1,
             "rank": null,
             "labelled": false,
-            "segment": null
+            "segment": null,
+            "fill": null
           }
-        ]
+        ],
+        "open_hint": null
       }
     },
     {
@@ -1119,7 +1151,8 @@
         "coverage_bp": null,
         "warnings": [],
         "live": null,
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -1163,9 +1196,11 @@
           "kind": "running",
           "since": "08:00",
           "minutes": 20,
-          "line": 2
+          "line": 2,
+          "fill": null
         },
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -1209,9 +1244,11 @@
           "kind": "running",
           "since": "08:00",
           "minutes": 30,
-          "line": 2
+          "line": 2,
+          "fill": null
         },
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -1260,9 +1297,11 @@
           "kind": "running",
           "since": "08:00",
           "minutes": 41,
-          "line": 2
+          "line": 2,
+          "fill": null
         },
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -1314,9 +1353,11 @@
         "live": {
           "kind": "open_gap",
           "since": "09:00",
-          "minutes": 10
+          "minutes": 10,
+          "fill": "x=~0900"
         },
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -1374,9 +1415,11 @@
           "kind": "running",
           "since": "08:10",
           "minutes": 10,
-          "line": 3
+          "line": 3,
+          "fill": null
         },
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -1428,7 +1471,8 @@
         "live": {
           "kind": "open_gap",
           "since": "09:00",
-          "minutes": 60
+          "minutes": 60,
+          "fill": "x=~0900"
         },
         "gap_details": [
           {
@@ -1437,9 +1481,11 @@
             "minutes": 30,
             "rank": 1,
             "labelled": true,
-            "segment": "~2"
+            "segment": "~2",
+            "fill": "x=~0800"
           }
-        ]
+        ],
+        "open_hint": "x=~0900 fills it"
       }
     },
     {
@@ -1494,7 +1540,8 @@
           }
         ],
         "live": null,
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -1538,9 +1585,11 @@
           "kind": "running",
           "since": "08:00",
           "minutes": 0,
-          "line": 2
+          "line": 2,
+          "fill": null
         },
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
       }
     },
     {
@@ -1583,9 +1632,323 @@
         "live": {
           "kind": "open_gap",
           "since": "08:30",
-          "minutes": 0
+          "minutes": 0,
+          "fill": null
         },
-        "gap_details": []
+        "gap_details": [],
+        "open_hint": null
+      }
+    },
+    {
+      "name": "today_open_tail_13",
+      "date": "2026-11-29",
+      "is_today": true,
+      "now": 553,
+      "rows": [
+        {
+          "line": 2,
+          "start": "07:30",
+          "end": "08:00",
+          "open": false,
+          "canceled": false,
+          "clock": "worked",
+          "name": "PLAN"
+        },
+        {
+          "line": 3,
+          "start": "08:30",
+          "end": "09:00",
+          "open": false,
+          "canceled": false,
+          "clock": "worked",
+          "name": "BUILD"
+        }
+      ],
+      "expected": {
+        "state": "open_gap",
+        "quality": "ok",
+        "span": {
+          "start": "07:30",
+          "end": "09:00",
+          "minutes": 90
+        },
+        "tracked": {
+          "minutes": 60,
+          "worked": 60,
+          "off_clock": 0,
+          "overlap": 0
+        },
+        "gaps": {
+          "minutes": 30,
+          "count": 1,
+          "numbered": 1
+        },
+        "coverage_bp": 6667,
+        "warnings": [],
+        "live": {
+          "kind": "open_gap",
+          "since": "09:00",
+          "minutes": 13,
+          "fill": "x=~0900"
+        },
+        "gap_details": [
+          {
+            "start": "08:00",
+            "end": "08:30",
+            "minutes": 30,
+            "rank": 1,
+            "labelled": true,
+            "segment": "~2",
+            "fill": "x=~0800"
+          }
+        ],
+        "open_hint": null
+      }
+    },
+    {
+      "name": "today_gap_before_running",
+      "date": "2026-11-29",
+      "is_today": true,
+      "now": 553,
+      "rows": [
+        {
+          "line": 2,
+          "start": "08:30",
+          "end": "09:00",
+          "open": false,
+          "canceled": false,
+          "clock": "worked",
+          "name": "BUILD"
+        },
+        {
+          "line": 3,
+          "start": "09:07",
+          "end": "09:30",
+          "open": true,
+          "canceled": false,
+          "clock": "worked",
+          "name": "WORK"
+        }
+      ],
+      "expected": {
+        "state": "running",
+        "quality": "ok",
+        "span": {
+          "start": "08:30",
+          "end": "09:13",
+          "minutes": 43
+        },
+        "tracked": {
+          "minutes": 36,
+          "worked": 36,
+          "off_clock": 0,
+          "overlap": 0
+        },
+        "gaps": {
+          "minutes": 7,
+          "count": 1,
+          "numbered": 1
+        },
+        "coverage_bp": 8372,
+        "warnings": [],
+        "live": {
+          "kind": "running",
+          "since": "09:07",
+          "minutes": 6,
+          "line": 3,
+          "fill": null
+        },
+        "gap_details": [
+          {
+            "start": "09:00",
+            "end": "09:07",
+            "minutes": 7,
+            "rank": 1,
+            "labelled": false,
+            "segment": null,
+            "fill": "x=~0900"
+          }
+        ],
+        "open_hint": null
+      }
+    },
+    {
+      "name": "today_sliver_and_short_tail",
+      "date": "2026-11-29",
+      "is_today": true,
+      "now": 553,
+      "rows": [
+        {
+          "line": 2,
+          "start": "08:00",
+          "end": "08:30",
+          "open": false,
+          "canceled": false,
+          "clock": "worked",
+          "name": "A"
+        },
+        {
+          "line": 3,
+          "start": "08:33",
+          "end": "09:10",
+          "open": false,
+          "canceled": false,
+          "clock": "off_clock",
+          "name": "B"
+        }
+      ],
+      "expected": {
+        "state": "open_gap",
+        "quality": "ok",
+        "span": {
+          "start": "08:00",
+          "end": "09:10",
+          "minutes": 70
+        },
+        "tracked": {
+          "minutes": 67,
+          "worked": 30,
+          "off_clock": 37,
+          "overlap": 0
+        },
+        "gaps": {
+          "minutes": 3,
+          "count": 1,
+          "numbered": 0
+        },
+        "coverage_bp": 9571,
+        "warnings": [],
+        "live": {
+          "kind": "open_gap",
+          "since": "09:10",
+          "minutes": 3,
+          "fill": "x=~0910"
+        },
+        "gap_details": [
+          {
+            "start": "08:30",
+            "end": "08:33",
+            "minutes": 3,
+            "rank": null,
+            "labelled": false,
+            "segment": null,
+            "fill": null
+          }
+        ],
+        "open_hint": null
+      }
+    },
+    {
+      "name": "today_open_hint_threshold",
+      "date": "2026-11-29",
+      "is_today": true,
+      "now": 525,
+      "rows": [
+        {
+          "line": 2,
+          "start": "08:00",
+          "end": "08:30",
+          "open": false,
+          "canceled": false,
+          "clock": "worked",
+          "name": "BUILD"
+        }
+      ],
+      "expected": {
+        "state": "open_gap",
+        "quality": "ok",
+        "span": {
+          "start": "08:00",
+          "end": "08:30",
+          "minutes": 30
+        },
+        "tracked": {
+          "minutes": 30,
+          "worked": 30,
+          "off_clock": 0,
+          "overlap": 0
+        },
+        "gaps": {
+          "minutes": 0,
+          "count": 0,
+          "numbered": 0
+        },
+        "coverage_bp": 10000,
+        "warnings": [],
+        "live": {
+          "kind": "open_gap",
+          "since": "08:30",
+          "minutes": 15,
+          "fill": "x=~0830"
+        },
+        "gap_details": [],
+        "open_hint": "x=~0830 fills it"
+      }
+    },
+    {
+      "name": "today_future_closed_row",
+      "date": "2026-11-29",
+      "is_today": true,
+      "now": 553,
+      "rows": [
+        {
+          "line": 2,
+          "start": "08:00",
+          "end": "08:30",
+          "open": false,
+          "canceled": false,
+          "clock": "worked",
+          "name": "A"
+        },
+        {
+          "line": 3,
+          "start": "10:00",
+          "end": "10:30",
+          "open": false,
+          "canceled": false,
+          "clock": "worked",
+          "name": "LATER"
+        }
+      ],
+      "expected": {
+        "state": "open_gap",
+        "quality": "ok",
+        "span": {
+          "start": "08:00",
+          "end": "10:30",
+          "minutes": 150
+        },
+        "tracked": {
+          "minutes": 60,
+          "worked": 60,
+          "off_clock": 0,
+          "overlap": 0
+        },
+        "gaps": {
+          "minutes": 90,
+          "count": 1,
+          "numbered": 1
+        },
+        "coverage_bp": 4000,
+        "warnings": [],
+        "live": {
+          "kind": "open_gap",
+          "since": "10:30",
+          "minutes": 0,
+          "fill": null
+        },
+        "gap_details": [
+          {
+            "start": "08:30",
+            "end": "10:00",
+            "minutes": 90,
+            "rank": 1,
+            "labelled": true,
+            "segment": null,
+            "fill": null
+          }
+        ],
+        "open_hint": null
       }
     }
   ]

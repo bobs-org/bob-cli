@@ -62,7 +62,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | `~<K>` | Drop queued Task Links from the start | [`~<K>`](#tilde-drop) |
 | `x` | Close today's timed Pomodoro | [`x`](#x-close) |
 | `[N]x` | Close at N blocks | [`[N]x`](#nx-close) |
-| `x=E[s][!][=X]` | Record a past Pomodoro by end time or segment | [Recording past Pomodoros](#recording-past-pomodoros) |
+| `x=E[s][!][=X]` | Record a past Pomodoro by end time, segment, or clock (`~HHMM`) | [Recording past Pomodoros](#recording-past-pomodoros) |
 | `x!<M>` | Close and complete Task Links | [`x!<M>`](#x-complete-links) |
 | `x*<P>` | Close and park Task Links | [`x*<P>`](#x-park-links) |
 | `x~<K>` | Close and drop Task Links | [`x~<K>`](#x-drop-links) |
@@ -166,7 +166,8 @@ positive count, or a name. Counts can go before or after bare names
 shape use `#` (`x=#c++`). Records stack backward from the
 next five-minute boundary unless a segment suffix (`~…`) places them;
 `!` permits trimming an older closed edge. See the
-[past Pomodoro contract](../capture.md#placing-it-on-todays-timeline).
+[past Pomodoro contract](../capture.md#placing-it-on-todays-timeline) and
+[Filling gaps](../capture.md#filling-gaps).
 
 ## Routes and destinations
 

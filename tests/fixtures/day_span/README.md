@@ -28,3 +28,17 @@ Conventions:
 - `coverage_bp` is `tracked * 10000 / span` rounded half-up, or null when
   there is no span. Display clamps (below 100% with any gap, above 0%
   with any tracked minute) live in the serializer, not here.
+- Fill expectations are explicit on every case: each `gap_details[]`
+  entry and each non-null `live` carry `fill`, and every case carries
+  `open_hint`, with `null` meaning the serialized field must be absent.
+  `fill` is `x=~HHMM` at the gap's start, only today, only for a gap of 5
+  minutes or more (or a positive open gap), and only when that start pin
+  fills exactly the reported interval at the exact `now` minute.
+  `open_hint` is `"<live.fill> fills it"` for an open gap of 15 minutes
+  or more. Past, no-span, running, and zero-minute-tail cases pin null.
+- Unit tests compare these strings to the serializer, prove each token
+  through the clock-pin resolver, and commit each fill to prove gaps
+  shrink (or an open-tail fill extends span and tracked) by exactly the
+  recorded minutes. `tests/cli/capture/day_span_fills.rs` materializes
+  every fill-bearing case as a vault at its pinned `BOB_NOW` and runs
+  each token through `bob capture --dry-run -f json` and a real write.

@@ -1,14 +1,32 @@
 //! Shared schema-1 serializer for `day_span`.
 //!
-//! Independent of any command. Public commands do not emit this block in
-//! the span-engine phase; later phases consume it without new time math.
-//! The `open_hint` teaching text (>=15-minute open gaps) is a later
-//! extension point and is intentionally absent here.
+//! Independent of any command; surfaces consume it without new time math.
+//! Today's executable fill tokens arrive precomputed on the engine's gaps
+//! and open gap, so this writer only presents them: `segments[].fill`,
+//! `live.fill`, and the `display.open_hint` teaching text for open gaps of
+//! [`OPEN_HINT_MINUTES`] or more.
 
 use serde_json::{Map, Value};
 
 use super::compute::{DaySpan, LiveView, Segment, State};
 use crate::native::stats::series::format_minutes;
+
+/// Open gaps this long or longer carry `display.open_hint`.
+const OPEN_HINT_MINUTES: i64 = 15;
+
+/// `display.open_hint` for an executable open gap of at least
+/// [`OPEN_HINT_MINUTES`]; `None` below the threshold, while running, or
+/// without a fill.
+fn open_hint(day: &DaySpan) -> Option<String> {
+    match &day.live {
+        Some(LiveView::OpenGap {
+            minutes,
+            fill: Some(fill),
+            ..
+        }) if *minutes >= OPEN_HINT_MINUTES => Some(format!("{fill} fills it")),
+        _ => None,
+    }
+}
 
 fn format_hhmm_colon(minutes: i64) -> String {
     let minutes = minutes.clamp(0, 1440);
@@ -107,7 +125,7 @@ fn summary_for(day: &DaySpan) -> String {
                 format_long(*minutes),
             ));
         }
-        Some(LiveView::OpenGap { since, minutes }) => {
+        Some(LiveView::OpenGap { since, minutes, .. }) => {
             text.push_str(&format!(
                 "; open gap {} since {}",
                 format_long(*minutes),
@@ -287,6 +305,9 @@ pub(crate) fn to_json_value(
                     );
                 }
                 value.insert("labelled".to_string(), Value::from(gap.labelled));
+                if let Some(fill) = &gap.fill {
+                    value.insert("fill".to_string(), Value::from(fill.clone()));
+                }
                 segments.push(Value::Object(value));
             }
         }
@@ -315,7 +336,11 @@ pub(crate) fn to_json_value(
                     Value::from(i64::try_from(*line).unwrap_or(0)),
                 );
             }
-            LiveView::OpenGap { since, minutes } => {
+            LiveView::OpenGap {
+                since,
+                minutes,
+                fill,
+            } => {
                 value.insert(
                     "kind".to_string(),
                     Value::from("open_gap".to_string()),
@@ -325,6 +350,9 @@ pub(crate) fn to_json_value(
                     Value::from(format_hhmm_colon(*since)),
                 );
                 value.insert("minutes".to_string(), Value::from(*minutes));
+                if let Some(fill) = fill {
+                    value.insert("fill".to_string(), Value::from(fill.clone()));
+                }
             }
         }
         root.insert("live".to_string(), Value::Object(value));
@@ -355,8 +383,9 @@ pub(crate) fn to_json_value(
     display.insert("open".to_string(), Value::from(display_open));
     display.insert("coverage".to_string(), Value::from(display_coverage));
     display.insert("summary".to_string(), Value::from(summary_for(day)));
-    // Extension point: the later clock-pin phase adds `open_hint` for
-    // open gaps of 15 minutes or more. It stays absent here.
+    if let Some(hint) = open_hint(day) {
+        display.insert("open_hint".to_string(), Value::from(hint));
+    }
     root.insert("display".to_string(), Value::Object(display));
 
     let warnings: Vec<Value> = day
@@ -528,11 +557,64 @@ mod tests {
             rank: None,
             segment: None,
             labelled: false,
+            fill: None,
         })];
         let value = to_json_value(&day, None, false);
         let gap = &value["segments"][0];
         assert!(gap.get("rank").is_none());
         assert!(gap.get("segment").is_none());
+        assert!(gap.get("fill").is_none());
         assert_eq!(gap["labelled"], false);
+    }
+
+    fn open_gap_day(minutes: i64, fill: Option<&str>) -> DaySpan {
+        let mut day = empty_day();
+        day.state = State::OpenGap;
+        day.span = Some(SpanInfo {
+            start: 480,
+            end: 510,
+            minutes: 30,
+        });
+        day.tracked = TrackedInfo {
+            minutes: 30,
+            worked: 30,
+            off_clock: 0,
+            overlap: 0,
+        };
+        day.coverage_bp = Some(10000);
+        day.live = Some(LiveView::OpenGap {
+            since: 510,
+            minutes,
+            fill: fill.map(str::to_string),
+        });
+        day
+    }
+
+    #[test]
+    fn open_hint_starts_at_fifteen_minutes_and_needs_a_fill() {
+        let at = to_json_value(&open_gap_day(15, Some("x=~0830")), None, true);
+        assert_eq!(at["live"]["fill"], "x=~0830");
+        assert_eq!(at["display"]["open_hint"], "x=~0830 fills it");
+        let below =
+            to_json_value(&open_gap_day(14, Some("x=~0830")), None, true);
+        assert_eq!(below["live"]["fill"], "x=~0830");
+        assert!(below["display"].get("open_hint").is_none());
+        let unfillable = to_json_value(&open_gap_day(40, None), None, true);
+        assert!(unfillable["live"].get("fill").is_none());
+        assert!(unfillable["display"].get("open_hint").is_none());
+    }
+
+    #[test]
+    fn running_live_never_carries_fill_or_hint() {
+        let mut day = open_gap_day(40, Some("x=~0830"));
+        day.state = State::Running;
+        day.live = Some(LiveView::Running {
+            since: 510,
+            minutes: 40,
+            line: 3,
+        });
+        let value = to_json_value(&day, None, true);
+        assert!(value["live"].get("fill").is_none());
+        assert!(value["display"].get("open_hint").is_none());
     }
 }

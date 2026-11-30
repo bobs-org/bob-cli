@@ -10,6 +10,7 @@ use chrono::NaiveDate;
 
 use super::adapter::{RowClock, SpanRow};
 use super::catalog::legacy_catalog;
+use super::stretch::{fill_stretches, start_token, uncovered_stretches};
 
 /// Policy for one ledger date.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,6 +148,9 @@ pub(crate) struct GapInfo {
     pub(crate) rank: Option<u32>,
     pub(crate) segment: Option<String>,
     pub(crate) labelled: bool,
+    /// Today's executable whole-gap token (`x=~HHMM`) for a ranked gap
+    /// whose start pin resolves to exactly `[start, end)`.
+    pub(crate) fill: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,6 +169,9 @@ pub(crate) enum LiveView {
     OpenGap {
         since: i64,
         minutes: i64,
+        /// Executable token (`x=~HHMM`) for a positive-length open gap
+        /// whose start pin resolves to exactly `[since, now)`.
+        fill: Option<String>,
     },
 }
 
@@ -462,6 +469,23 @@ pub(crate) fn compute(rows: &[SpanRow], policy: &DaySpanPolicy) -> DaySpan {
     }
     let gaps_numbered = ranks.len();
 
+    // Today's executable fills come from the same uncovered-stretch
+    // resolver `x=~HHMM` executes against, at the same exact minute. A gap
+    // gets a token only when that token fills exactly the reported
+    // interval; nothing is manufactured for a gap the resolver would
+    // place elsewhere.
+    let fills = if policy.is_today {
+        fill_stretches(&uncovered_stretches(rows, now))
+    } else {
+        Vec::new()
+    };
+    let fill_for = |start: i64, end: i64| {
+        fills
+            .iter()
+            .find(|fill| fill.start == start && fill.end == end)
+            .map(|fill| start_token(fill.start))
+    };
+
     // Legacy catalog association for `~n` selectors.
     let catalog = legacy_catalog(rows, now);
     let mut catalog_by_span: BTreeMap<(i64, i64), String> = BTreeMap::new();
@@ -484,6 +508,11 @@ pub(crate) fn compute(rows: &[SpanRow], policy: &DaySpanPolicy) -> DaySpan {
         } else {
             None
         };
+        let fill = if rank.is_some() {
+            fill_for(*start, *end)
+        } else {
+            None
+        };
         gap_infos.push(GapInfo {
             start: *start,
             end: *end,
@@ -491,6 +520,7 @@ pub(crate) fn compute(rows: &[SpanRow], policy: &DaySpanPolicy) -> DaySpan {
             rank,
             segment,
             labelled,
+            fill,
         });
     }
 
@@ -563,11 +593,18 @@ pub(crate) fn compute(rows: &[SpanRow], policy: &DaySpanPolicy) -> DaySpan {
                 .map(|item| item.eff_end)
                 .max()
                 .unwrap_or(now);
+            let minutes = (now - latest_end).max(0);
+            let fill = if minutes > 0 {
+                fill_for(latest_end, now)
+            } else {
+                None
+            };
             (
                 State::OpenGap,
                 Some(LiveView::OpenGap {
                     since: latest_end,
-                    minutes: (now - latest_end).max(0),
+                    minutes,
+                    fill,
                 }),
             )
         }
@@ -734,12 +771,13 @@ mod tests {
         assert_eq!(span.state, State::OpenGap);
         assert_eq!(span.tracked.minutes, 30);
         assert_eq!(span.gaps_minutes, 0);
-        assert!(matches!(
+        assert_eq!(
             span.live,
             Some(LiveView::OpenGap {
                 since: 480,
-                minutes: 30
+                minutes: 30,
+                fill: Some("x=~0800".to_string()),
             })
-        ));
+        );
     }
 }

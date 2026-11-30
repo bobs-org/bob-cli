@@ -6190,6 +6190,23 @@ current minute; numbered `~n` and unpinned `x=` still hang from `T`. The
 suffix is last in `E`, before `!` and the second `=`. A plain `x=` stays
 byte-for-byte unchanged.
 
+Clock pins name minutes rather than segments. On the same day, the
+uncovered stretches end at the exact current minute (09:13), not at `T`. A
+start pin belongs to `[start, end)` of its stretch and an end pin to
+`(start, end]`, so `~0830+` fills the gap that ends where BUILD starts
+without claiming BUILD:
+
+```text
+        head stretch           PLAN           gap              BUILD       open tail
+   |........................|############|..................|############|..........|
+ 0000                     0730         0800               0830         0900       0913 = now
+ starts:  ~0000 →                        ~0800 →                         ~0900 →
+ ends:              ← ~0730+                        ← ~0830+
+```
+
+The open tail has no end pin because it ends now. A day with no timed row
+has no stretch to fill, so every clock pin refuses there.
+
 A typed count is exact and may run past its segment into a neighbour (the
 guard decides: `!` trims one edge; erase, split, or open overlap refuses).
 An untyped numbered count stops at the segment's far edge (`min(25, room)`);
@@ -6384,7 +6401,9 @@ each trim once as a warning. JSON reports
 each member as `kind: "pomodoro_past"` with `pomodoro_past` details for its
 target, window (plus `requested_minutes`/`cut`/`wall`/`fit` when cut), segment (on the
 suffix carrier), close time, line, trims, stack position (plus `pin` for pinned runs),
-and existing close summary. The batch `pomodoro_blocks` marks `recorded` and `trimmed` rows;
+and existing close summary. A clock-pinned segment reports `kind: "clock"`, `raw`
+(`~HHMM` or `~HHMM+`), `edge`, and the whole stretch's `start`/`end`/`minutes`; its
+target `source` is always `created`. The batch `pomodoro_blocks` marks `recorded` and `trimmed` rows;
 each trim also has warning code `pomodoro_past_trim`. A past record has no
 top-level `pomodoro_close`, because it is not a close of the running row.
 See [Capture JSON](reference/json-outputs.md#capture-and-protocol-helpers).
@@ -6405,6 +6424,68 @@ Useful idioms are `x=3 =` to record the past and start the next session,
 and a typed timeline such as `x=email1 x=build3 x=fix2`. Single-quote
 tokens containing `!`, `*`, or `~` in Zsh (for example,
 `bob capture 'x=3!'`).
+
+#### Filling gaps
+
+[Gap Time](gap-time.md) is the time inside today's span that no session
+recorded. To account for a gap afterwards, record it with a clock pin at
+the gap's start. The whole-gap picker rows
+(`~1130 gap 1130-1255 · whole 1h 25m`) and the `fill` tokens the
+[`day_span` block](gap-time.md#fills) reports use the same `x=~HHMM`
+spelling, and each records exactly the interval it reports.
+
+Most gaps are life rather than work, so keep standing tasks for meals,
+family, errands, commute, and rest in an off-clock area note. `#off` on
+each task works, and so does `offclock: true` (or a matching
+`offclock_types:` list) on the area:
+
+```markdown
+---
+type: [[area]]
+offclock: true
+---
+## Standing
+- [ ] #task Lunch ^lunch
+- [ ] #task Family time ^family
+- [ ] #task Errands ^errands
+- [ ] #task Commute ^commute
+- [ ] #task Rest ^rest
+```
+
+Then name the session, pin its clock, park the task, and link it:
+
+```text
+x=lunch~1130=* @love:lunch
+```
+
+This records LUNCH from 11:30 to the end of that uncovered stretch on a
+fresh row and attaches the standing task. `=*` parks it, so the task stays
+open for the next meal and no continuation is carried. Because every kept
+link is off-clock, the row is stamped `[off::]` and reported as
+`◌ off-clock`: it covers the gap without adding Worked minutes. Put a Work
+Log in child bullets (`- 1 Ate before the school run`), never on the
+link-only parent line.
+
+- **Counted links decide the clock.** A fill is off-clock only when every
+  task it keeps after close outcomes is off-clock
+  ([Which clock a session is on](#which-clock-a-session-is-on)). A mixed
+  lineup is Worked, and so is an unlinked fill such as `x=lunch~1130`.
+  `x=` has no task-free off-clock marker; link an off-clock task instead.
+  `%o` marks only a new task.
+- **Exact minutes.** Clock fills stop at the exact current minute: an open
+  gap from 09:00 fills 13 minutes at 09:13, not the 15 a plain `x=` rounds
+  up to, and nothing records past now. An untyped member takes the whole
+  remaining stretch even when it is not a multiple of five minutes.
+- **Placeholders stay put.** A clock fill always writes its own closed row.
+  Planned `()` rows, their names, and their Task Links stay byte-identical,
+  even when the fill's name matches one.
+- **Tokens stay anchored.** A copied `x=~1130` fills what remains of the
+  stretch at 11:30. Once another recording covers 11:30, it refuses and
+  offers the nearest executable fills, if any; it never moves to a
+  different gap.
+- **Gap Time moves by the recording.** Filling an internal gap shrinks Gap
+  Time by exactly the recorded minutes. Filling the open tail extends the
+  span and tracked time together and adds no Gap Time.
 
 ### Chaining session operators on one line
 
