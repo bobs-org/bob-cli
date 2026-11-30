@@ -40,8 +40,14 @@ use crate::native::{
 
 const COMMAND_NAME: &str = "bob periods show";
 const SCHEMA_VERSION: u32 = 1;
-const FACT_IDS: [&str; 5] =
-    ["worked", "reviewed", "done", "created", "review_closed"];
+const FACT_IDS: [&str; 6] = [
+    "worked",
+    "reviewed",
+    "done",
+    "created",
+    "review_closed",
+    "gaps",
+];
 
 #[derive(Debug, Clone)]
 pub(crate) struct ShowError {
@@ -107,18 +113,19 @@ impl ShowError {
 }
 
 #[derive(Debug, Clone, Default)]
-struct MetricDays {
-    points: BTreeMap<NaiveDate, SeriesPoint>,
-    unit: Option<String>,
-    label: Option<String>,
+pub(super) struct MetricDays {
+    pub(super) points: BTreeMap<NaiveDate, SeriesPoint>,
+    pub(super) unit: Option<String>,
+    pub(super) label: Option<String>,
 }
 
 #[derive(Debug, Clone)]
-struct DailyMetrics {
-    metrics: BTreeMap<String, MetricDays>,
-    homes: Value,
-    theme_hues: Value,
-    warnings: Value,
+pub(super) struct DailyMetrics {
+    pub(super) metrics: BTreeMap<String, MetricDays>,
+    pub(super) day_spans: BTreeMap<NaiveDate, Value>,
+    pub(super) homes: Value,
+    pub(super) theme_hues: Value,
+    pub(super) warnings: Value,
 }
 
 #[derive(Debug, Clone)]
@@ -294,13 +301,16 @@ pub(crate) fn build_report(
         .map(|id| (*id).to_string())
         .collect();
     let mut compute_ids = visible_fact_ids.clone();
-    if !compute_ids.iter().any(|id| id == "worked") {
-        compute_ids.push("worked".to_string());
+    for required in ["worked", "gaps", "coverage"] {
+        if !compute_ids.iter().any(|id| id == required) {
+            compute_ids.push(required.to_string());
+        }
     }
     let history_start = typical_history_start(id).unwrap_or(span.start);
     let daily = if state == PeriodState::Future {
         DailyMetrics {
             metrics: BTreeMap::new(),
+            day_spans: BTreeMap::new(),
             homes: json!({}),
             theme_hues: json!({}),
             warnings: json!([]),
@@ -382,6 +392,8 @@ pub(crate) fn build_report(
         report["facts"] = Value::Array(facts);
         report["lanes"] = lanes;
         report["charts"] = charts::charts_json(&period_charts, worked_minutes);
+        report["charts"]["when"] =
+            super::when::build(id, span, today, state, &daily, now);
         report["columns"] = Value::Array(columns);
         report["children"] = Value::Array(children);
         report["groups"] = Value::Array(groups);
@@ -393,6 +405,8 @@ pub(crate) fn build_report(
             json!({ "root_parent": [], "theme": [], "types_folded": false });
         report["charts"] =
             charts::charts_json(&charts::empty(top_roots, types_policy), 0);
+        report["charts"]["when"] =
+            super::when::build(id, span, today, state, &daily, now);
         report["columns"] =
             Value::Array(empty_future_columns(vault, id, span, today));
         report["children"] =
@@ -420,6 +434,7 @@ fn load_daily_metrics(
     if start > end {
         return Ok(DailyMetrics {
             metrics: BTreeMap::new(),
+            day_spans: BTreeMap::new(),
             homes: json!({}),
             theme_hues: json!({}),
             warnings: json!([]),
@@ -451,8 +466,19 @@ fn daily_metrics_from_report(report: StatsReport) -> DailyMetrics {
             },
         );
     }
+    let day_spans = report
+        .day_spans
+        .into_iter()
+        .filter_map(|day_span| {
+            let date = day_span.get("date").and_then(Value::as_str).and_then(
+                |date| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok(),
+            )?;
+            Some((date, day_span))
+        })
+        .collect();
     DailyMetrics {
         metrics,
+        day_spans,
         homes: serde_json::to_value(report.homes).unwrap_or_else(|_| json!({})),
         theme_hues: serde_json::to_value(report.theme_hues)
             .unwrap_or_else(|_| json!({})),
@@ -800,6 +826,9 @@ fn build_facts(
                 "quality": aggregate.quality,
                 "typical": typical.as_ref().map(typical_value).unwrap_or(Value::Null),
             });
+            if *metric_id == "gaps" {
+                fact["coverage"] = pooled_coverage_hint(daily, span, today);
+            }
             if let Some(of) = aggregate.of { fact["of"] = json!(of); }
             if *metric_id == "worked"
                 && clock != StatsClock::OffClock
@@ -810,6 +839,45 @@ fn build_facts(
             Some(fact)
         })
         .collect()
+}
+
+fn pooled_coverage_hint(
+    daily: &DailyMetrics,
+    span: Span,
+    today: NaiveDate,
+) -> Value {
+    use crate::native::stats::span::{coverage_bp, format_coverage};
+
+    let Some(coverage) = daily.metrics.get("coverage") else {
+        return json!({ "value_bp": null, "display": "–" });
+    };
+    let (tracked, span_minutes) = coverage
+        .points
+        .iter()
+        .filter(|(date, point)| {
+            **date >= span.start
+                && **date <= span.end
+                && (!point.provisional || **date == today)
+                && point.value.is_some()
+        })
+        .fold((0_i64, 0_i64), |(tracked, span), (_, point)| {
+            match (point.num, point.den) {
+                (Some(num), Some(den)) if den > 0 => {
+                    (tracked.saturating_add(num), span.saturating_add(den))
+                }
+                _ => (tracked, span),
+            }
+        });
+    let Some(bp) = coverage_bp(tracked, span_minutes) else {
+        return json!({ "value_bp": null, "display": "–" });
+    };
+    json!({
+        "value_bp": i64::from(bp),
+        "display": format!(
+            "{} tracked",
+            format_coverage(Some(i64::from(bp)), Some(tracked), Some(span_minutes))
+        ),
+    })
 }
 
 fn build_typical(
@@ -1144,7 +1212,7 @@ fn aggregate(
     }
 }
 
-fn combined_quality(points: &[&SeriesPoint]) -> &'static str {
+pub(super) fn combined_quality(points: &[&SeriesPoint]) -> &'static str {
     use crate::native::stats::value::DataQuality;
     if points.is_empty() {
         return "not_tracked";
@@ -2192,6 +2260,9 @@ fn render_human(report: &Value, styler: &Styler) -> String {
                     styler.dim(&format!("◌ +{offclock} off-clock"))
                 ));
             }
+            if let Some(coverage) = fact["coverage"]["display"].as_str() {
+                line.push_str(&format!("  {}", styler.dim(coverage)));
+            }
             lines.push(line);
         }
     } else if state == "future" {
@@ -2569,6 +2640,7 @@ mod tests {
                     "worked".to_string(),
                     metric.clone(),
                 )]),
+                day_spans: BTreeMap::new(),
                 homes: json!({}),
                 theme_hues: json!({}),
                 warnings: json!([]),
@@ -2588,6 +2660,7 @@ mod tests {
             today,
             &DailyMetrics {
                 metrics: BTreeMap::from([("worked".to_string(), metric)]),
+                day_spans: BTreeMap::new(),
                 homes: json!({}),
                 theme_hues: json!({}),
                 warnings: json!([]),

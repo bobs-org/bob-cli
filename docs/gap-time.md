@@ -49,11 +49,14 @@ For canonical daily note D, at instant _now_ (today) or day end (past days):
   number doubtful: `open_past_pomodoro`, `multiple_open_pomodoros`,
   `overdue_pomodoro` (more than 10 minutes past the planned end), or
   `malformed_row`. Overlap alone is a diagnostic, never partial.
-- **Periods (later):** period Gap Time is the sum of daily Gap Time. Period
-  coverage is pooled (`Σ tracked ÷ Σ span` over days with a span), never an
-  average of daily percentages. Today is excluded from completed-period
-  comparisons and shown as "so far". These rules are the contract for later
-  phases; this phase implements no period facts.
+- **Periods:** period Gap Time sums the daily settled values. Coverage pools
+  tracked minutes and span minutes over valid span days; it is never an average
+  of daily percentages. Today's valid provisional value joins the current
+  period's total and is marked "so far"; its open tail stays outside settled
+  totals. Completed-period comparisons exclude today. `bob periods show`
+  appends Gaps to the five existing facts and attaches the pooled
+  `{value_bp, display}` coverage hint. The hint is separate from
+  `period.coverage`, which reports logged-day/range coverage.
 
 ## Not Gap Time
 
@@ -86,8 +89,10 @@ For canonical daily note D, at instant _now_ (today) or day end (past days):
 ## The `day_span` block (schema 1, `version: 1`)
 
 One serializer in `src/native/day_span/` produces this block for every
-surface. Clients may rely only on these fields. Public commands do not emit
-the block yet; all current command goldens are unchanged.
+surface. Clients may rely only on these fields. Stats, the task agenda, the
+idle Pomodoro token, and period reports reuse this block as canonical day
+evidence. Periods expose it in weekly `charts.when.rows[].day_span`; clients
+paint its segments and display fields without recalculating geometry.
 
 ```json
 "day_span": {
@@ -283,8 +288,13 @@ combined with `--worked` and `--last`, the idle line orders tokens as
 
 ### Periods
 
-The Gaps period fact, pooled coverage, `charts.when`, briefs, and
-cross-surface parity land in `periods-gap-time`. No period facts change here.
+`bob periods show` adds the sixth Gaps fact, its pooled coverage hint, and
+`charts.when`: a seven-day weave for weeks and clipped span columns for
+quarters, ISO years, and all time. The period brief carries the same Gaps and
+Coverage facts. Day briefs add Gap Time, Coverage, and up to three ranked
+settled gap ranges. See [Period reports](periods.md#period-reports) for the
+wire contract. The producer emits shared evidence; the Obsidian renderer is a
+separate plugin phase.
 
 ### Obsidian
 

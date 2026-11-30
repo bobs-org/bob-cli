@@ -23,3 +23,4 @@ pub(crate) mod problems;
 pub(crate) mod report;
 pub(crate) mod scaffold;
 pub(crate) mod update;
+pub(crate) mod when;

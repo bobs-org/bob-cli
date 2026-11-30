@@ -575,9 +575,9 @@ The schema-1 JSON object has these top-level members:
 | `period` | Canonical id, kind, short label, title, date range, week/day counts, state, observed-through date, and coverage |
 | `note` | Period-note path, existence, instruction version, review state, intentions, summary, summary state, reflection lead, and legacy-compatible Headline |
 | `links` | Parent, previous, and next note ids, paths, and labels |
-| `facts` | Visible Day-strip facts in `worked`, `reviewed`, `done`, `created`, `review_closed` order |
+| `facts` | Visible Day-strip facts in `worked`, `reviewed`, `done`, `created`, `review_closed`, `gaps` order |
 | `lanes` | Worked root-parent and type parts, with labels, minutes, displays, shares, and a type-fold flag |
-| `charts` | Schema-1 Roots and Types series for the period strip: top-N root parents, configured types (or top 7 components), folded rest, and unattributed time |
+| `charts` | Schema-1 Roots and Types series plus Gap Time's `when` payload |
 | `columns` | Render-ready strip columns: seven days for a week, weeks for a quarter/year, and quarters for all time; rows add `intentions`, `summary`, `summary_state`, `reflection_lead`, and projected `headline` |
 | `groups` | Quarter Worked totals for a year, or year totals for all time |
 | `children` | Parts-table rows: days, weeks, quarters, or years; rows and their period `review` objects add intention/summary fields and the same projected `headline` |
@@ -587,8 +587,14 @@ The schema-1 JSON object has these top-level members:
 Every fact has `metric`, `label`, `unit`, `value`, `display`, `so_far`,
 `quality`, and `typical`. `review_closed` also has `of` and displays `N of M`.
 Worked adds `offclock: {value, display}` only when the selected lens contains
-positive off-clock minutes. A hidden metric (`stats.hide`) is omitted. Current
-period totals add the complete daily values to today's provisional value;
+positive off-clock minutes. A hidden metric (`stats.hide`) is omitted. Gaps
+adds `coverage: {value_bp, display}`, where `value_bp` is pooled tracked/span
+basis points and `display` is the clamped whole-percent hint such as
+`71% tracked`. This hint is part of Gaps: hiding `gaps` hides both, while hiding
+the standalone Stats `coverage` metric does not remove the hint or chart data.
+No valid span gives `{value_bp: null, display: "–"}`. The period header's
+`period.coverage` remains logged-day/range coverage, a separate measure.
+Current period totals add the complete daily values to today's provisional value;
 `so_far` is true and `quality` keeps missing or pre-tracking days distinct from
 zero. For the 2026-11-03 live example, week Worked is the Nov 2 complete day
 plus the Nov 3 provisional value.
@@ -629,6 +635,46 @@ unattributed. `share` is a percent of the period's total Worked, rounded like
 minutes are ≥ 600, and otherwise equals `display`. A future period, or a
 period with no Worked, has empty `series`. Charts are computed even when
 `stats.hide` hides the Worked fact; the fact stays hidden.
+
+### Gap Time's `charts.when`
+
+`charts.version` remains `1`; the existing Roots, Types, lanes, columns,
+children, and groups keep their shapes. `charts.when` is `{"kind":"weave"}`
+for a week and `{"kind":"spans"}` for a quarter, ISO year, or all time.
+
+A week weave has an `axis` in integer minutes from midnight and exactly seven
+Monday–Sunday `rows`. `axis.start` and `axis.end` are whole-hour multiples in
+`0..=1440`; `1440` means 24:00. The bounds floor the earliest session start
+and ceil the latest settled span end or today's live endpoint. A range at least
+six hours wide is used; a shorter range extends toward later hours first, then
+earlier hours if it reaches midnight. An empty week uses 08:00–14:00. Live
+painting may widen the axis, but never changes settled totals.
+
+Each row has `date`, `label`, daily-note `path`, and `state`. Available days
+carry the shared `day_span` object unchanged, plus its `segments` and `display`
+for direct painting; the row also carries `quality` and, when present, `as_of`
+and `live`. Shared states are `closed`, `running`, `open_gap`, `not_started`,
+and `none`. Today uses the shared `not_started` block even when the note is
+absent. An absent past span has `day_span: null`, `state: "none"`, no segments,
+and `display.coverage` / `display.gaps` set to `–`; its available metric
+quality and date-scoped warnings remain on the row. Future dates have
+`state: "future"`, no segments or numeric evidence, even if their notes contain
+timed rows, and use the empty display. Periods do not rebuild session metadata,
+gap fills, ranks, warning objects, or spoken summaries.
+
+For quarter, year, and all time, `charts.when.columns` follows `column_specs`
+exactly: days for weeks, ISO weeks for quarters and years, and quarters for all
+time. Each column has `id`, `label`, `path`, clipped `start` and `end`, `state`,
+`quality`, `so_far`, nullable integer `tracked`, `gaps`, `span`, and
+`coverage_bp`, plus `display: {tracked, gaps, span, coverage}`. Numerators and
+denominators pool over the clipped child window. `gaps = span - tracked` on the
+same valid evidence; each valid column satisfies `tracked + gaps = span`.
+Minute displays use the Stats formatter and coverage uses the same clamped
+whole-percent rule. Missing and future windows have null numbers and `–`
+displays; partial windows keep their observed values and quality. The period
+Gaps total equals the sum of valid When columns under the built-in metrics,
+including periods longer than the Stats `day_spans` JSON cap. These values are
+clock-blind.
 
 Observed non-future `columns[]` and `children[]` add `stacks` (series keys
 only, members folded in, series order, zeros omitted) and
@@ -806,9 +852,15 @@ order:
 4. **Facts**: for a day, Worked, off-clock count, Pomodoros, and
    done count for exactly that day from the Stats metric machinery
    (never the containing week's totals), preserving
-   unknown/coverage distinctions from Stats. For a period, the five
-   facts and typical words exactly as `show` displays them, plus
-   coverage.
+  unknown/coverage distinctions from Stats. Day facts add Gaps and
+  Coverage when `stats.hide` does not hide Gaps, plus up to three ranked
+  settled gaps with start/end, minutes, and display. Open tails and
+  unranked sub-five-minute slivers are excluded from that list; event or
+  task titles are never included. A questionable span adds a concise
+  quality caveat. For a period, the six facts and typical words match
+  `show`; the Coverage row follows Gaps and uses its pooled `coverage`
+  hint. The existing top-level `facts.coverage` remains logged-day/range
+  coverage. Hiding Gaps omits both new rows and the `top_gaps` evidence.
 5. **Time**: for a day, time by root parent with top tasks and
    correctly split linked minutes over the one-day span. For a
    week, each root parent at or above 5% of Worked with its display

@@ -37,7 +37,9 @@ use crate::native::{
             canonical_daily_date, DateDiagnostic, IndexedTask, StatsIndex,
             TaskKindPart,
         },
+        request::StatsRequest,
         series::format_minutes,
+        span::SpanCache,
     },
 };
 
@@ -189,6 +191,8 @@ struct Ctx {
     vault: PathBuf,
     report: Value,
     index: StatsIndex,
+    day_span: Option<Value>,
+    hide_gaps: bool,
     buffers: HashMap<String, String>,
     /// On-clock linked minutes per task key (`source_path || block_id`),
     /// split across a session's links so tasks never outrank their root.
@@ -245,6 +249,17 @@ fn execute(matches: &clap::ArgMatches) -> Result<Bundle, BriefError> {
             error.exit_code(),
         )
     })?;
+    let config_path = config::config_path();
+    let stats_config =
+        config::load_stats_config(&config_path).map_err(|error| {
+            BriefError::failed(
+                "config_error".to_string(),
+                error.to_string(),
+                "Check the Bob stats configuration.".to_string(),
+                2,
+            )
+        })?;
+    let hide_gaps = stats_config.hide.iter().any(|hidden| hidden == "gaps");
     let buffers: HashMap<String, String> = index
         .buffers
         .iter()
@@ -287,6 +302,17 @@ fn execute(matches: &clap::ArgMatches) -> Result<Bundle, BriefError> {
                 )
             }
         };
+    let day_span = day.and_then(|date| {
+        if date > today {
+            return None;
+        }
+        let request = StatsRequest::at(vault.clone(), config_path.clone(), now);
+        let cache = SpanCache::new(&index, &request);
+        let homes = HomesEngine::new(&index);
+        let theme_sources = config::load_theme_sources_from(&config_path);
+        cache.enrich(&[date], &homes, &theme_sources);
+        cache.serialize(&[date]).into_iter().next()
+    });
     let state = match subject_state {
         "closed" => PeriodState::Closed,
         "future" => PeriodState::Future,
@@ -366,6 +392,8 @@ fn execute(matches: &clap::ArgMatches) -> Result<Bundle, BriefError> {
         vault,
         report,
         index,
+        day_span,
+        hide_gaps,
         buffers,
         linked: HashMap::new(),
         _roots: BTreeMap::new(),
@@ -854,23 +882,31 @@ fn facts_section(ctx: &Ctx) -> Value {
         .get("facts")
         .and_then(Value::as_array)
         .unwrap_or(&empty);
-    let facts: Vec<Value> = report_facts
-        .iter()
-        .map(|fact| {
-            let typical_words = fact
-                .get("typical")
-                .and_then(|typical| typical.get("words"))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            json!({
-                "label": str_field(fact, "label"),
-                "display": str_field(fact, "display"),
+    let mut facts = Vec::new();
+    for fact in report_facts {
+        let typical_words = fact
+            .get("typical")
+            .and_then(|typical| typical.get("words"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        facts.push(json!({
+            "label": str_field(fact, "label"),
+            "display": str_field(fact, "display"),
+            "so_far": fact.get("so_far").and_then(Value::as_bool).unwrap_or(false),
+            "typical_words": typical_words,
+        }));
+        if fact.get("metric").and_then(Value::as_str) == Some("gaps")
+            && let Some(coverage) = fact.get("coverage")
+        {
+            facts.push(json!({
+                "label": "Coverage",
+                "display": str_field(coverage, "display"),
                 "so_far": fact.get("so_far").and_then(Value::as_bool).unwrap_or(false),
-                "typical_words": typical_words,
-            })
-        })
-        .collect();
+                "typical_words": "",
+            }));
+        }
+    }
     let coverage = ctx
         .report
         .get("period")
@@ -890,28 +926,24 @@ fn day_facts(ctx: &Ctx) -> Value {
     let Some(day) = ctx.day else {
         return json!({ "facts": [], "coverage": "" });
     };
-    let Some(daily) = ctx.index.daily_notes.get(&day) else {
-        return json!({
-            "facts": [],
-            "coverage": "not tracked",
-        });
-    };
     let mut worked: u32 = 0;
     let mut offclock_minutes: u32 = 0;
     let mut offclock_sessions: u32 = 0;
     let mut pomodoros: u32 = 0;
-    for session in &daily.closed_pomodoros {
-        pomodoros += 1;
-        let Some(minutes) = session.counted_minutes() else {
-            continue;
-        };
-        match session.stats_clock() {
-            Some(StatsClock::Worked) => worked += minutes,
-            Some(StatsClock::OffClock) => {
-                offclock_minutes += minutes;
-                offclock_sessions += 1;
+    if let Some(daily) = ctx.index.daily_notes.get(&day) {
+        for session in &daily.closed_pomodoros {
+            pomodoros += 1;
+            let Some(minutes) = session.counted_minutes() else {
+                continue;
+            };
+            match session.stats_clock() {
+                Some(StatsClock::Worked) => worked += minutes,
+                Some(StatsClock::OffClock) => {
+                    offclock_minutes += minutes;
+                    offclock_sessions += 1;
+                }
+                _ => {}
             }
-            _ => {}
         }
     }
     let done = ctx
@@ -925,16 +957,103 @@ fn day_facts(ctx: &Ctx) -> Value {
         })
         .count();
     let so_far = day == ctx.today;
-    json!({
-        "facts": [
-            { "label": "Worked", "display": format_minutes(i64::from(worked)), "so_far": so_far, "typical_words": "" },
-            { "label": "Off-clock", "display": format_minutes(i64::from(offclock_minutes)), "so_far": so_far, "typical_words": "" },
-            { "label": "Pomodoros", "display": pomodoros.to_string(), "so_far": so_far, "typical_words": "" },
-            { "label": "Done", "display": done.to_string(), "so_far": so_far, "typical_words": "" },
-        ],
-        "off_clock_count": offclock_sessions,
-        "coverage": "",
-    })
+    let mut facts = Vec::new();
+    if ctx.state != PeriodState::Future
+        && ctx.index.daily_notes.contains_key(&day)
+    {
+        facts.extend([
+            json!({ "label": "Worked", "display": format_minutes(i64::from(worked)), "so_far": so_far, "typical_words": "" }),
+            json!({ "label": "Off-clock", "display": format_minutes(i64::from(offclock_minutes)), "so_far": so_far, "typical_words": "" }),
+            json!({ "label": "Pomodoros", "display": pomodoros.to_string(), "so_far": so_far, "typical_words": "" }),
+            json!({ "label": "Done", "display": done.to_string(), "so_far": so_far, "typical_words": "" }),
+        ]);
+    }
+    let mut result = json!({
+        "facts": facts,
+        "coverage": if ctx.index.daily_notes.contains_key(&day) { "" } else { "not tracked" },
+    });
+    if !ctx.hide_gaps {
+        let evidence = ctx.day_span.as_ref();
+        let has_span = evidence
+            .and_then(|span| span.get("span"))
+            .is_some_and(|span| !span.is_null());
+        let gaps_display = evidence
+            .and_then(|span| span.get("display"))
+            .map(|display| str_field(display, "gaps"))
+            .filter(|display| !display.is_empty())
+            .unwrap_or_else(|| "–".to_string());
+        let coverage = evidence
+            .and_then(|span| span.get("display"))
+            .map(|display| str_field(display, "coverage"))
+            .filter(|display| !display.is_empty())
+            .unwrap_or_else(|| "–".to_string());
+        let coverage_display = if coverage == "–" {
+            coverage
+        } else {
+            format!("{coverage} tracked")
+        };
+        let quality = if has_span {
+            evidence
+                .and_then(|span| span.get("quality"))
+                .and_then(Value::as_str)
+                .unwrap_or("ok")
+        } else {
+            "missing"
+        };
+        result["facts"].as_array_mut().expect("facts array").extend([
+            json!({
+                "label": "Gaps",
+                "display": if has_span { gaps_display } else { "–".to_string() },
+                "so_far": so_far,
+                "typical_words": "",
+                "quality": quality,
+            }),
+            json!({
+                "label": "Coverage",
+                "display": if has_span { coverage_display } else { "–".to_string() },
+                "so_far": so_far,
+                "typical_words": "",
+                "quality": quality,
+            }),
+        ]);
+        result["top_gaps"] = Value::Array(top_gaps(evidence));
+    }
+    if let Some(offclock_count) =
+        ctx.index.daily_notes.get(&day).map(|_| offclock_sessions)
+    {
+        result["off_clock_count"] = json!(offclock_count);
+    }
+    result
+}
+
+fn top_gaps(day_span: Option<&Value>) -> Vec<Value> {
+    let Some(segments) = day_span
+        .and_then(|day_span| day_span.get("segments"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut gaps: Vec<(u64, Value)> = segments
+        .iter()
+        .filter(|segment| {
+            segment.get("kind").and_then(Value::as_str) == Some("gap")
+        })
+        .filter_map(|segment| {
+            let rank = segment.get("rank")?.as_u64()?;
+            let minutes = segment.get("minutes")?.as_i64()?;
+            Some((
+                rank,
+                json!({
+                    "start": segment.get("start")?,
+                    "end": segment.get("end")?,
+                    "minutes": minutes,
+                    "display": format_minutes(minutes),
+                }),
+            ))
+        })
+        .collect();
+    gaps.sort_by_key(|(rank, _)| *rank);
+    gaps.into_iter().take(3).map(|(_, gap)| gap).collect()
 }
 
 fn share_percent(share: &str) -> f64 {
@@ -2757,6 +2876,19 @@ fn caveats_section(ctx: &Ctx) -> Value {
             format_minutes(i64::from(unlinked))
         ));
     }
+    if ctx.day.is_some()
+        && ctx
+            .day_span
+            .as_ref()
+            .and_then(|day_span| day_span.get("quality"))
+            .and_then(Value::as_str)
+            == Some("partial")
+    {
+        caveats.push(
+            "Gap Time may be incomplete because timed rows need attention."
+                .to_string(),
+        );
+    }
     // Not-tracked and missing children, from the report columns.
     let empty = Vec::new();
     let columns = ctx
@@ -2972,6 +3104,19 @@ fn render_markdown(ctx: &Ctx, json: &Value) -> String {
                     out.push_str(&format!(" ({typical})"));
                 }
                 out.push('\n');
+            }
+        }
+        if let Some(gaps) = facts.get("top_gaps").and_then(Value::as_array)
+            && !gaps.is_empty()
+        {
+            out.push_str("Largest gaps:\n");
+            for gap in gaps {
+                out.push_str(&format!(
+                    "- {}–{} · {}\n",
+                    str_field(gap, "start"),
+                    str_field(gap, "end"),
+                    str_field(gap, "display"),
+                ));
             }
         }
     }

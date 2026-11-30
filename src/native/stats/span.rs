@@ -590,7 +590,7 @@ fn hour_bucket(hour: u8, tracked: i64, gaps: i64) -> GapHourBucket {
     }
 }
 
-fn coverage_bp(tracked: i64, span: i64) -> Option<u32> {
+pub(crate) fn coverage_bp(tracked: i64, span: i64) -> Option<u32> {
     if span <= 0 {
         return None;
     }
