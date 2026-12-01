@@ -325,14 +325,6 @@ write `\\#` to keep a literal `#`"
         .to_string()
 }
 
-pub(crate) fn multi_note_marker_error(
-    marker: &str,
-    example: &str,
-    verb: &str,
-) -> String {
-    multi_note_marker_error_for(None, marker, example, verb)
-}
-
 /// Personalized multi-note refusal naming the user's route. Drops the
 /// `@foo+bar Call Morgan` placeholder: the sentence names the route the
 /// user actually typed.
@@ -354,10 +346,6 @@ to {verb} it (`{example}` schedules one note)"
     }
 }
 
-pub(crate) fn multi_note_schedule_error(offset: u64) -> String {
-    multi_note_schedule_error_for(None, offset)
-}
-
 pub(crate) fn multi_note_schedule_error_for(
     route: Option<&str>,
     offset: u64,
@@ -370,10 +358,6 @@ pub(crate) fn multi_note_schedule_error_for(
     multi_note_marker_error_for(route, &marker, &marker, "schedule")
 }
 
-pub(crate) fn multi_note_priority_error(level: u64) -> String {
-    multi_note_priority_error_for(None, level)
-}
-
 pub(crate) fn multi_note_priority_error_for(
     route: Option<&str>,
     level: u64,
@@ -384,10 +368,6 @@ pub(crate) fn multi_note_priority_error_for(
         format!("%p{level}")
     };
     multi_note_marker_error_for(route, &marker, &marker, "prioritize")
-}
-
-pub(crate) fn multi_note_clip_error() -> String {
-    super::clip_placement::multi_note_clip_message(None, "")
 }
 
 pub(crate) fn code_for_message(message: &str) -> Option<&'static str> {

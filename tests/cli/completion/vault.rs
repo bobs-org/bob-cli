@@ -212,6 +212,41 @@ fn relation_rename_arguments_complete_catalog_labels_including_hidden() {
 }
 
 #[test]
+fn task_relate_label_omits_hidden_names_that_stay_typeable() {
+    let fixture = fixture();
+    write_file(
+        &fixture.vault.join("relations.md"),
+        "- [ ] Source #task ^source\n  - 🪢 **LINKS:** old label [[cash#^buy-milk]]\n  - 🪢 **LINKS:** hidden label [[dev#^ship-it]]\n",
+    );
+    write_file(
+        &fixture.vault.join(".bob/relations/apollo.jsonl"),
+        "{\"v\":1,\"ts\":\"2026-01-01T00:00:00Z\",\"host\":\"apollo\",\"kind\":\"relation_label.hide\",\"key\":\"hidden label\",\"name\":\"hidden label\",\"via\":\"test\"}\n",
+    );
+
+    let relate = complete(&fixture, &["bob", "task", "relate", "--label", ""]);
+    assert_success(&relate);
+    let relate_values = values(&relate);
+    assert!(
+        relate_values.contains(&"old label".to_string()),
+        "visible labels stay suggested:\n{}",
+        stdout(&relate)
+    );
+    assert!(
+        !relate_values.contains(&"hidden label".to_string()),
+        "hidden labels must not appear for relate --label:\n{}",
+        stdout(&relate)
+    );
+
+    let hide = complete(&fixture, &["bob", "relations", "hide", ""]);
+    assert_success(&hide);
+    assert!(
+        values(&hide).contains(&"hidden label".to_string()),
+        "hide still completes hidden names:\n{}",
+        stdout(&hide)
+    );
+}
+
+#[test]
 fn theme_mutations_and_relation_hide_use_their_catalogs() {
     let fixture = fixture();
     write_file(

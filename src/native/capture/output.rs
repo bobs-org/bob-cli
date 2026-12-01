@@ -4743,11 +4743,11 @@ pub(super) fn print_human_item_success(
             );
         }
     }
-    if let Some(schedule_log) = &result.schedule_log {
-        if !has_preview_rows {
-            for line in &schedule_log.lines {
-                println!("  {}", styler.dim(line));
-            }
+    if let Some(schedule_log) = &result.schedule_log
+        && !has_preview_rows
+    {
+        for line in &schedule_log.lines {
+            println!("  {}", styler.dim(line));
         }
     }
     print_human_requirement_writes(result, &styler);

@@ -516,6 +516,7 @@ impl<'a> Walk<'a> {
             | Kind::Level
             | Kind::Metric
             | Kind::RelationLabel
+            | Kind::VisibleRelationLabel
             | Kind::ThemeName
             | Kind::RecordType
             | Kind::RecordStem

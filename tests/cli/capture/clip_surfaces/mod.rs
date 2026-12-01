@@ -22,11 +22,8 @@ use std::fs;
 
 pub(crate) struct Surfaces {
     pub(crate) menu_disabled: Option<String>,
-    pub(crate) parse_ok: bool,
     pub(crate) parse_code: Option<String>,
-    pub(crate) dry_run_ok: bool,
     pub(crate) dry_run_code: Option<String>,
-    pub(crate) commit_ok: bool,
     pub(crate) commit_code: Option<String>,
     pub(crate) sentinel_touched: bool,
     pub(crate) preview_rows: Vec<PreviewRow>,
@@ -74,9 +71,7 @@ pub(crate) fn menu_clip_disabled(
     vault: &std::path::Path,
     draft: &str,
 ) -> Option<String> {
-    let Some(pos) = draft.find("%c") else {
-        return None;
-    };
+    let pos = draft.find("%c")?;
     let mut end = pos + 2;
     while draft
         .as_bytes()
@@ -349,11 +344,8 @@ pub(crate) fn assert_four_surfaces(
 
     Surfaces {
         menu_disabled,
-        parse_ok,
         parse_code,
-        dry_run_ok,
         dry_run_code,
-        commit_ok,
         commit_code,
         sentinel_touched,
         preview_rows,

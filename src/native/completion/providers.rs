@@ -41,7 +41,8 @@ pub(crate) fn vault_lines(
         Kind::Plugin => Some(plugins(context)),
         Kind::Level => Some(levels()),
         Kind::Metric => Some(metrics()),
-        Kind::RelationLabel => Some(relation_labels(context)),
+        Kind::RelationLabel => Some(relation_labels(context, true)),
+        Kind::VisibleRelationLabel => Some(relation_labels(context, false)),
         Kind::ThemeName => Some(theme_names(context)),
         Kind::RecordType => Some(record_types(context)),
         Kind::RecordStem => Some(record_stems(context)),
@@ -340,7 +341,7 @@ fn theme_names(context: &Context) -> Vec<String> {
 /// that is no longer suggested by the default list. Configured cancel
 /// labels note their consequence (`N links · cancels source` / `N links ·
 /// completes source` / `N links · moves dependents`).
-fn relation_labels(context: &Context) -> Vec<String> {
+fn relation_labels(context: &Context, include_hidden: bool) -> Vec<String> {
     let Ok(catalog) =
         crate::native::relation_labels::Catalog::load(&context.bob_dir)
     else {
@@ -354,6 +355,9 @@ fn relation_labels(context: &Context) -> Vec<String> {
         .records()
         .filter_map(|record| {
             let hidden = catalog.is_hidden(&record.key);
+            if hidden && !include_hidden {
+                return None;
+            }
             let mut description = format!(
                 "{} link{}",
                 record.count,

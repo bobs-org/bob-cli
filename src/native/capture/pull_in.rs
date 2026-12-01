@@ -9,14 +9,34 @@ pub(super) fn plan_with_pull_in(
     request: &mut CaptureRequest,
     routing: Option<&UrlRoutingPolicy>,
 ) -> Result<(PlannedCaptureBatch, PullInJson), CaptureError> {
+    plan_with_pull_in_using(request, |req| plan_capture_batch(req, routing))
+}
+
+/// Plan with an explicit batch planner so probes and final replans share
+/// crate-internal typed items (used by `bob task relate`).
+pub(super) fn plan_with_pull_in_using(
+    request: &mut CaptureRequest,
+    mut plan: impl FnMut(
+        &CaptureRequest,
+    ) -> Result<PlannedCaptureBatch, CaptureError>,
+) -> Result<(PlannedCaptureBatch, PullInJson), CaptureError> {
+    plan_with_pull_in_using_mut(request, &mut plan)
+}
+
+fn plan_with_pull_in_using_mut(
+    request: &mut CaptureRequest,
+    plan: &mut dyn FnMut(
+        &CaptureRequest,
+    ) -> Result<PlannedCaptureBatch, CaptureError>,
+) -> Result<(PlannedCaptureBatch, PullInJson), CaptureError> {
     if needs_card_probe(request) {
-        return plan_with_card_selection(request, routing);
+        return plan_with_card_selection(request, plan);
     }
     let choice = pull_in_choice(request.pull_in.as_ref());
     match request.pull_in.clone() {
         None | Some(PullInPicks::None) => {
             request.selection = SuccessorSelection::None;
-            let mut batch = plan_capture_batch(request, routing)?;
+            let mut batch = plan(request)?;
             number_draft_offers(&mut batch.items, None);
             let pull_in = assemble_pull_in(&batch.items, choice, &[]);
             if let Some(selector) = request.jump_offer.clone() {
@@ -31,7 +51,7 @@ pub(super) fn plan_with_pull_in(
         Some(PullInPicks::All) => {
             if let Some(selector) = request.jump_offer.clone() {
                 request.selection = SuccessorSelection::None;
-                let mut probe = plan_probe(request, routing)?;
+                let mut probe = plan_probe(request, plan)?;
                 number_draft_offers(&mut probe.items, None);
                 let probe_map = offer_n_map(&probe.items);
                 let probe_pull_in = assemble_pull_in(&probe.items, choice, &[]);
@@ -42,14 +62,14 @@ pub(super) fn plan_with_pull_in(
                 )?;
                 request.jump_offer = Some(key.clone());
                 request.selection = SuccessorSelection::All;
-                let mut batch = plan_capture_batch(request, routing)?;
+                let mut batch = plan(request)?;
                 number_draft_offers(&mut batch.items, Some(&probe_map));
                 let pull_in = assemble_pull_in(&batch.items, choice, &[]);
                 validate_jump_key(&batch.items, &key, &pull_in)?;
                 return finish_pull_in(request, batch, pull_in);
             }
             request.selection = SuccessorSelection::All;
-            let mut batch = plan_capture_batch(request, routing)?;
+            let mut batch = plan(request)?;
             number_draft_offers(&mut batch.items, None);
             let pull_in = assemble_pull_in(&batch.items, choice, &[]);
             finish_pull_in(request, batch, pull_in)
@@ -58,7 +78,7 @@ pub(super) fn plan_with_pull_in(
             let requested = keys.clone();
             if let Some(selector) = request.jump_offer.clone() {
                 request.selection = SuccessorSelection::None;
-                let mut probe = plan_probe(request, routing)?;
+                let mut probe = plan_probe(request, plan)?;
                 number_draft_offers(&mut probe.items, None);
                 let probe_map = offer_n_map(&probe.items);
                 let probe_pull_in = assemble_pull_in(&probe.items, choice, &[]);
@@ -70,7 +90,7 @@ pub(super) fn plan_with_pull_in(
                 request.jump_offer = Some(key.clone());
                 request.selection =
                     SuccessorSelection::Keys(keys.into_iter().collect());
-                let mut batch = plan_capture_batch(request, routing)?;
+                let mut batch = plan(request)?;
                 number_draft_offers(&mut batch.items, Some(&probe_map));
                 reject_unknown_keys(&batch.items, &requested)?;
                 let pull_in = assemble_pull_in(&batch.items, choice, &[]);
@@ -79,7 +99,7 @@ pub(super) fn plan_with_pull_in(
             }
             request.selection =
                 SuccessorSelection::Keys(keys.into_iter().collect());
-            let mut batch = plan_capture_batch(request, routing)?;
+            let mut batch = plan(request)?;
             number_draft_offers(&mut batch.items, None);
             reject_unknown_keys(&batch.items, &requested)?;
             let pull_in = assemble_pull_in(&batch.items, choice, &[]);
@@ -92,10 +112,7 @@ pub(super) fn plan_with_pull_in(
             // against the final selection's candidates, and the probe's
             // unselected batch could refuse answers the final plan
             // accepts.
-            let parked_routes = std::mem::take(&mut request.inbox_routes);
-            let probe_result = plan_capture_batch(request, routing);
-            request.inbox_routes = parked_routes;
-            let mut probe = probe_result?;
+            let mut probe = plan_probe(request, plan)?;
             number_draft_offers(&mut probe.items, None);
             let probe_map = offer_n_map(&probe.items);
             let mut mapped = keys.clone();
@@ -123,7 +140,7 @@ pub(super) fn plan_with_pull_in(
             let requested = mapped.clone();
             request.selection =
                 SuccessorSelection::Keys(mapped.into_iter().collect());
-            let mut batch = plan_capture_batch(request, routing)?;
+            let mut batch = plan(request)?;
             number_draft_offers(&mut batch.items, Some(&probe_map));
             reject_unknown_keys(&batch.items, &requested)?;
             let pull_in = assemble_pull_in(&batch.items, choice, &[]);
@@ -228,10 +245,12 @@ fn finish_pull_in(
 /// the numeric `--pull-in` path.
 fn plan_probe(
     request: &mut CaptureRequest,
-    routing: Option<&UrlRoutingPolicy>,
+    plan: &mut dyn FnMut(
+        &CaptureRequest,
+    ) -> Result<PlannedCaptureBatch, CaptureError>,
 ) -> Result<PlannedCaptureBatch, CaptureError> {
     let parked_routes = std::mem::take(&mut request.inbox_routes);
-    let result = plan_capture_batch(request, routing);
+    let result = plan(request);
     request.inbox_routes = parked_routes;
     result
 }
@@ -291,7 +310,9 @@ fn jump_stale_error(
 /// and offer verdicts. Probe plans never apply requirement writes.
 fn plan_with_card_selection(
     request: &mut CaptureRequest,
-    routing: Option<&UrlRoutingPolicy>,
+    plan: &mut dyn FnMut(
+        &CaptureRequest,
+    ) -> Result<PlannedCaptureBatch, CaptureError>,
 ) -> Result<(PlannedCaptureBatch, PullInJson), CaptureError> {
     use super::offer_verdicts as verdicts;
     use super::req_choice;
@@ -302,7 +323,7 @@ fn plan_with_card_selection(
     let carry_selectors = req_choice::parse_carry_args(&request.carry)?;
     request.selection = SuccessorSelection::None;
     request.req_selection = None;
-    let mut probe = plan_probe(request, routing)?;
+    let mut probe = plan_probe(request, plan)?;
     number_draft_offers(&mut probe.items, None);
     let owners = req_choice::collect_owners(&probe.items);
     let offer_keys = req_choice::offer_keys_in_order(&probe.items);
@@ -375,7 +396,7 @@ fn plan_with_card_selection(
         SuccessorSelection::None
     };
     request.offer_verdicts = resolved;
-    let mut batch = plan_capture_batch(request, routing)?;
+    let mut batch = plan(request)?;
     number_draft_offers(&mut batch.items, Some(&probe_map));
     if req_aware {
         let owners = req_choice::collect_owners(&batch.items);

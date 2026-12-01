@@ -1,9 +1,11 @@
 //! Crate-internal adapter around capture's whole-batch relation planner.
 //!
-//! Encodes locators into relation-only capture drafts, plans them through
-//! `plan_with_pull_in`, serializes the public relation rows, and converts
-//! staged files plus original read guards into a guarded `WritePlan`
-//! without changing planned bytes or writing anything.
+//! Validates locators, synthesizes crate-internal typed relation items, and
+//! plans them through `plan_with_pull_in_using` so source/target identities
+//! never masquerade as capture route tokens. Serializes the public relation
+//! rows and converts staged files plus original read guards into a guarded
+//! `WritePlan` without changing planned bytes or writing anything.
+//! `encode_relation_draft` remains for capture-compatible parity tests.
 
 #![cfg_attr(not(test), allow(dead_code))]
 
@@ -15,10 +17,14 @@ use std::{
 use serde_json::Value;
 
 use super::{
-    human_relation_line, parse_pull_in_picks, plan_with_pull_in,
-    refuse_unconfirmed, BatchReadGuards, CaptureError, CaptureFailureKind,
-    CaptureItemResult, CaptureRequest, PlannedCaptureBatch, StagedTextFile,
+    human_relation_line, parse_pull_in_picks, plan_capture_batch_from_items,
+    plan_with_pull_in_using, refuse_unconfirmed, BatchReadGuards, CaptureError,
+    CaptureFailureKind, CaptureItemResult, CaptureKind, CaptureRequest,
+    ParsedCaptureItem, ParsedCaptureText, ParsedDependencyTarget,
+    ParsedDependencyTargetKind, ParsedRelation, PlannedCaptureBatch,
+    RelationDirection, StagedTextFile, TaskToggleIntent,
 };
+use crate::native::capture_block_ids;
 use crate::native::capture_dependency_tasks::{
     escape_quoted_note, needs_quoting,
 };
@@ -31,6 +37,7 @@ use crate::native::task_status_hooks_write::{
     capture_optional, planned_write, CaptureError as WriteCaptureError,
     InputKind, InputSnapshot, WritePlan,
 };
+use crate::native::vault_links::{LinkResolution, NoteIndex};
 
 /// Inputs for one crate-internal relate plan.
 #[derive(Debug, Clone, Copy)]
@@ -61,6 +68,8 @@ pub(crate) struct PreparedRelationGesture {
 #[derive(Debug)]
 pub(crate) enum RelationGestureError {
     MissingBlockId { locator: String, message: String },
+    InvalidBlockId { locator: String, message: String },
+    InvalidNote { code: &'static str, message: String },
     InvalidLabel { message: String },
     StaleInput { message: String },
     Capture(CaptureError),
@@ -81,6 +90,8 @@ impl RelationGestureError {
     pub(crate) fn code(&self) -> Option<&str> {
         match self {
             Self::MissingBlockId { .. } => Some("relate_missing_block_id"),
+            Self::InvalidBlockId { .. } => Some("relate_invalid_block_id"),
+            Self::InvalidNote { code, .. } => Some(*code),
             Self::InvalidLabel { .. } => Some("relate_invalid_label"),
             Self::StaleInput { .. } => Some("vault_changed"),
             Self::Capture(error) => error.code(),
@@ -91,6 +102,8 @@ impl RelationGestureError {
     pub(crate) fn message(&self) -> &str {
         match self {
             Self::MissingBlockId { message, .. }
+            | Self::InvalidBlockId { message, .. }
+            | Self::InvalidNote { message, .. }
             | Self::InvalidLabel { message }
             | Self::StaleInput { message }
             | Self::Io(message) => message,
@@ -115,6 +128,23 @@ impl RelationGestureError {
                 "`{locator}` is not a task locator; use note:block-id or [[note#^block-id]]"
             ),
             locator,
+        }
+    }
+
+    fn invalid_block_id(locator: impl Into<String>, block_id: &str) -> Self {
+        let locator = locator.into();
+        Self::InvalidBlockId {
+            message: format!(
+                "`{locator}` has invalid block ID `{block_id}`; IDs may use only A-Z, a-z, 0-9, or '-'"
+            ),
+            locator,
+        }
+    }
+
+    fn invalid_note(code: &'static str, message: impl Into<String>) -> Self {
+        Self::InvalidNote {
+            code,
+            message: message.into(),
         }
     }
 
@@ -178,15 +208,21 @@ pub(crate) fn prepare_after_plan(
     request: RelationGestureRequest<'_>,
     after: impl FnOnce(),
 ) -> Result<PreparedRelationGesture, RelationGestureError> {
-    let draft =
-        encode_relation_draft(request.sources, request.target, request.label)?;
+    let items = typed_relation_items(
+        request.vault,
+        request.sources,
+        request.target,
+        request.label,
+    )?;
     let mut capture = relation_capture_request(
         request.vault,
-        draft,
+        String::new(),
         request.preview,
         request.pull_in,
     )?;
-    let (batch, pull_in) = plan_with_pull_in(&mut capture, None)?;
+    let (batch, pull_in) = plan_with_pull_in_using(&mut capture, |req| {
+        plan_capture_batch_from_items(req, items.clone())
+    })?;
     if !request.preview
         && let Some(report) = batch.mail_close.as_ref()
     {
@@ -207,8 +243,224 @@ pub(crate) fn prepare_after_plan(
 }
 
 fn parse_locator(raw: &str) -> Result<TaskLocator, RelationGestureError> {
-    TaskLocator::parse(raw)
-        .ok_or_else(|| RelationGestureError::missing_block_id(raw))
+    let locator = TaskLocator::parse(raw)
+        .ok_or_else(|| RelationGestureError::missing_block_id(raw))?;
+    if !capture_block_ids::is_valid_block_id('^', &locator.block_id) {
+        return Err(RelationGestureError::invalid_block_id(
+            raw,
+            &locator.block_id,
+        ));
+    }
+    Ok(locator)
+}
+
+fn typed_relation_items(
+    vault: &Path,
+    sources: &[String],
+    target: &str,
+    label: Option<&str>,
+) -> Result<Vec<ParsedCaptureItem>, RelationGestureError> {
+    if sources.is_empty() {
+        return Err(
+            CaptureError::usage("relate needs at least one SOURCE").into()
+        );
+    }
+    let target_locator = parse_locator(target)?;
+    reject_unsupported_note(&target_locator.note)?;
+    let canonical_label = canonical_relation_label(label)?;
+    let index = note_index(vault)?;
+    let target_note = resolve_relation_note(&index, &target_locator.note)?;
+    let mut items = Vec::with_capacity(sources.len());
+    for (index_in_batch, source) in sources.iter().enumerate() {
+        let source_locator = parse_locator(source)?;
+        reject_unsupported_note(&source_locator.note)?;
+        let source_route = resolve_relation_note(&index, &source_locator.note)?;
+        items.push(typed_relation_item(
+            index_in_batch,
+            source_route,
+            source_locator.block_id,
+            target_note.clone(),
+            target_locator.block_id.clone(),
+            canonical_label.clone(),
+        ));
+    }
+    Ok(items)
+}
+
+fn typed_relation_item(
+    index: usize,
+    source_route: String,
+    source_id: String,
+    target_note: String,
+    target_id: String,
+    label: Option<String>,
+) -> ParsedCaptureItem {
+    let quoted = needs_quoting(&target_note);
+    let encoded_note = encode_note(&target_note);
+    let mut raw = format!("~{encoded_note}:{target_id}");
+    if let Some(label) = label.as_deref() {
+        raw.push_str(&relation_label_quoted_form(label));
+    }
+    ParsedCaptureItem {
+        index,
+        start: 0,
+        end: 0,
+        line_start: 0,
+        line_end: 0,
+        parsed: ParsedCaptureText {
+            body: String::new(),
+            clip: None,
+            route: Some(source_route.clone()),
+            kind: CaptureKind::TaskToggle {
+                block_id: source_id.clone(),
+                intent: TaskToggleIntent::EnsureNext,
+            },
+            scheduled_offset: None,
+            priority_level: None,
+            fresh: None,
+            off_clock: None,
+            snooze: None,
+            sub_bullets: Vec::new(),
+            dependencies: Vec::new(),
+            blocked_tasks: Vec::new(),
+            relations: vec![ParsedRelation {
+                raw,
+                direction: RelationDirection::To,
+                note: target_note,
+                block_id: target_id,
+                quoted,
+                hidden: false,
+                label,
+                span: None,
+            }],
+            dependency_target: Some(ParsedDependencyTarget {
+                kind: ParsedDependencyTargetKind::ExistingTask,
+                route: Some(source_route),
+                block_id: Some(source_id),
+                inherited: false,
+            }),
+            type_marker: None,
+            merge_in: None,
+        },
+        list: None,
+        template_row: None,
+        ref_source: None,
+        fanout: None,
+    }
+}
+
+fn canonical_relation_label(
+    label: Option<&str>,
+) -> Result<Option<String>, RelationGestureError> {
+    let Some(raw) = label else {
+        return Ok(None);
+    };
+    match normalize_relation_label(raw) {
+        Ok(canonical) => Ok(Some(canonical)),
+        Err(LabelError::Empty) => Ok(None),
+        Err(error) => Err(RelationGestureError::InvalidLabel {
+            message: format!(
+                "invalid relation label `{raw}`: {}",
+                error.as_str()
+            ),
+        }),
+    }
+}
+
+fn note_index(vault: &Path) -> Result<NoteIndex, RelationGestureError> {
+    let files =
+        collect_done::link_repair_markdown_files(vault).map_err(|error| {
+            RelationGestureError::io(format!(
+                "scan vault {}: {error}",
+                vault.display()
+            ))
+        })?;
+    Ok(NoteIndex::from_paths(files.into_iter().filter_map(
+        |path| path.strip_prefix(vault).ok().map(Path::to_path_buf),
+    )))
+}
+
+fn resolve_relation_note(
+    index: &NoteIndex,
+    note: &str,
+) -> Result<String, RelationGestureError> {
+    match index.resolve_detailed(None, note) {
+        LinkResolution::Found(path) => Ok(markdown_stem(&path)),
+        LinkResolution::Ambiguous => Err(RelationGestureError::invalid_note(
+            "ambiguous_note",
+            format!("`{note}` matches more than one note"),
+        )),
+        LinkResolution::Missing => Ok(markdown_stem(Path::new(note))),
+    }
+}
+
+fn markdown_stem(relative: &Path) -> String {
+    let mut path = relative.to_path_buf();
+    if path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+    {
+        path.set_extension("");
+    }
+    path.to_string_lossy().replace('\\', "/")
+}
+
+fn reject_unsupported_note(note: &str) -> Result<(), RelationGestureError> {
+    if let Some(message) = unsupported_relation_note(note) {
+        return Err(RelationGestureError::invalid_note(
+            "relate_invalid_note",
+            message,
+        ));
+    }
+    Ok(())
+}
+
+fn unsupported_relation_note(note: &str) -> Option<String> {
+    if note.is_empty() {
+        return Some(
+            "relation note is empty: use note:block-id or [[note#^block-id]]"
+                .to_string(),
+        );
+    }
+    if note.starts_with('/') {
+        return Some(format!(
+            "relation note '{note}' must be vault-relative, not absolute"
+        ));
+    }
+    if note.contains('\\') {
+        return Some(format!(
+            "relation note '{note}' contains '\\', which is not allowed in the note component"
+        ));
+    }
+    if note.contains('*') {
+        return Some(format!(
+            "relation note '{note}' contains '*', which is not allowed in the note component"
+        ));
+    }
+    if note.contains('~') {
+        return Some(format!(
+            "relation note '{note}' contains '~', which is not allowed in the note component"
+        ));
+    }
+    if note.contains('|') {
+        return Some(format!(
+            "relation note '{note}' contains '|', which is not allowed in the note component"
+        ));
+    }
+    for component in note.split('/') {
+        if component.is_empty() {
+            return Some(format!(
+                "relation note '{note}' has an empty path component"
+            ));
+        }
+        if component == "." || component == ".." {
+            return Some(format!(
+                "relation note '{note}' must not contain '.' or '..'"
+            ));
+        }
+    }
+    None
 }
 
 fn encode_label(
@@ -574,6 +826,7 @@ fn map_write_error(error: WriteCaptureError) -> RelationGestureError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::capture::plan_with_pull_in;
     use crate::native::capture_language::{
         parse_capture_draft_with_options_coded, CaptureKind,
         CaptureParseOptions, ParsedDependencyTargetKind,
@@ -921,6 +1174,145 @@ mod tests {
                 assert!(capture.message.contains("at least one SOURCE"));
             }
             other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn invalid_block_ids_refuse_without_writes_or_label_effects() {
+        let vault = Vault::new(free_cancel_config());
+        vault.write("target.md", "- [ ] #task Target ^tgt\n");
+        vault.write("source.md", "- [ ] #task Source ^src1\n");
+        let before = vault.snapshot();
+        let suffixes = ["|duplicate", "||duplicate", "!x", "=x", "|other"];
+        for suffix in suffixes {
+            for locator in [
+                format!("target:tgt{suffix}"),
+                format!("[[target#^tgt{suffix}]]"),
+                format!("source:src1{suffix}"),
+                format!("[[source#^src1{suffix}]]"),
+            ] {
+                let sources = if locator.contains("source") {
+                    vec![locator.clone()]
+                } else {
+                    vec!["source:src1".to_string()]
+                };
+                let target = if locator.contains("target") {
+                    locator.as_str()
+                } else {
+                    "target:tgt"
+                };
+                let error = prepare_relation_gesture(
+                    vault.request(&sources, target, None, true, None),
+                )
+                .expect_err(&format!("invalid locator {locator}"));
+                assert_eq!(
+                    error.code(),
+                    Some("relate_invalid_block_id"),
+                    "{locator}: {}",
+                    error.message()
+                );
+                match &error {
+                    RelationGestureError::InvalidBlockId {
+                        locator: got,
+                        ..
+                    } => {
+                        assert_eq!(got, &locator, "{locator}");
+                    }
+                    other => panic!("{locator}: unexpected {other:?}"),
+                }
+                assert_no_writes(&vault, &before);
+            }
+        }
+    }
+
+    #[test]
+    fn unsupported_note_characters_refuse_without_writes() {
+        let vault = Vault::new(plain_config());
+        vault.write("a.md", "- [ ] #task Source ^source\n");
+        vault.write("z.md", "- [ ] #task Target ^target\n");
+        let before = vault.snapshot();
+        for (sources, target) in [
+            (vec!["foo\\bar:src".to_string()], "z:target"),
+            (vec!["a:source".to_string()], "star*note:target"),
+            (vec!["a:source".to_string()], "/abs:target"),
+            (vec!["a:source".to_string()], "foo/../z:target"),
+            (vec!["a:source".to_string()], "foo~bar:target"),
+            (vec!["pipe|note:source".to_string()], "z:target"),
+        ] {
+            let error = prepare_relation_gesture(
+                vault.request(&sources, target, None, true, None),
+            )
+            .expect_err("unsupported note");
+            assert_eq!(error.code(), Some("relate_invalid_note"));
+            assert_no_writes(&vault, &before);
+        }
+    }
+
+    #[test]
+    fn capture_compatible_names_match_an_independently_authored_draft() {
+        let vault = Vault::new(plain_config());
+        vault.write("a.md", "- [ ] #task Source ^source\n");
+        vault.write("z.md", "- [ ] #task Target ^target\n");
+        let sources = vec!["a:source".to_string()];
+        let prepared = prepare_relation_gesture(
+            vault.request(&sources, "z:target", None, true, None),
+        )
+        .expect("plain plans");
+        let (batch, pull_in) =
+            capture_plan(&vault.path, "@a+source ~z:target", true, None);
+        assert_parity(&prepared, &batch, &pull_in);
+        assert_eq!(prepared.relation_updates.len(), 1);
+        assert_eq!(prepared.relation_updates[0]["action"], "added");
+        assert_eq!(batch.items.len(), 1);
+    }
+
+    #[test]
+    fn general_source_names_resolve_through_the_typed_planner() {
+        let vault = Vault::new(plain_config());
+        let area = |title: &str, id: &str| {
+            format!("---\ntype: [[area]]\n---\n\n- [ ] #task {title} ^{id}\n")
+        };
+        vault.write("My Source.md", &area("Spaced", "src1"));
+        vault.write("a+b.md", &area("Plus", "src2"));
+        vault.write("café.md", &area("Unicode", "src3"));
+        vault.write("projects/nested.md", &area("Nested", "src4"));
+        vault.write("stem.md", &area("Suffixed", "src5"));
+        vault.write("z.md", &area("Target", "target"));
+
+        let cases = [
+            ("My Source:src1", "src1", "My Source.md"),
+            ("a+b:src2", "src2", "a+b.md"),
+            ("café:src3", "src3", "café.md"),
+            ("projects/nested:src4", "src4", "projects/nested.md"),
+            ("nested:src4", "src4", "projects/nested.md"),
+            ("stem.md:src5", "src5", "stem.md"),
+            ("[[My Source#^src1]]", "src1", "My Source.md"),
+        ];
+        for (locator, block_id, note) in cases {
+            let sources = vec![locator.to_string()];
+            let prepared = prepare_relation_gesture(
+                vault.request(&sources, "z:target", None, true, None),
+            )
+            .expect(locator);
+            assert_eq!(prepared.relation_updates.len(), 1, "{locator}");
+            assert_eq!(
+                prepared.relation_updates[0]["action"], "added",
+                "{locator}"
+            );
+            assert_eq!(
+                prepared.relation_updates[0]["source"]["block_id"], block_id,
+                "{locator}"
+            );
+            assert!(
+                prepared
+                    .changed_paths
+                    .iter()
+                    .any(|path| path.ends_with(note)),
+                "{locator} should write {note}: {:?}",
+                prepared.changed_paths
+            );
+            assert!(prepared.relation_cancels.is_empty(), "{locator}");
+            assert!(prepared.relation_completes.is_empty(), "{locator}");
         }
     }
 

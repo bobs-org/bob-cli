@@ -300,7 +300,7 @@ Options:
 Examples:
   bob task relate -t db:upgrade inbox:bench
                                  Link Bench task to Upgrade Postgres
-  bob task relate -l \"starts after\" -t work:launch work:research
+  bob task relate -l "starts after" -t work:launch work:research
                                  Add a configured successor relation
   bob task relate -d -f json -t db:upgrade inbox:bench
                                  Preview the relation as JSON

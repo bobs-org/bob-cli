@@ -11,7 +11,9 @@
 //! callers already build the descriptor instead of re-deriving the rule.
 
 use super::editor_model::DiagnosticRewrite;
-use super::model::{CaptureKind, SubBulletTarget};
+use super::model::CaptureKind;
+#[cfg(test)]
+use super::model::SubBulletTarget;
 
 /// One accepted clip site. Grammar 40 keeps `%c` item-wide, so an accepted
 /// item carries exactly one site on its parent line. Grammar 41 will add
@@ -65,8 +67,6 @@ pub(crate) struct ClipDescriptor<'a> {
     /// Raw parent-line text (untrimmed), used only for rewrite labels.
     pub(crate) parent_raw: &'a str,
     pub(crate) has_clip: bool,
-    /// Whether the item carries any authored child bullets.
-    pub(crate) has_sub_bullets: bool,
     /// Whether any first-level bullet exists (the multi-note shape).
     pub(crate) has_first_level_bullet: bool,
     pub(crate) scheduled_offset: Option<u64>,
@@ -368,6 +368,7 @@ fn split_completion_rewrite(parent_raw: &str) -> Option<DiagnosticRewrite> {
 
 /// Typed code lookup for `%c` refusal copy. Replaces the old
 /// `code_for_message` substring match so copy edits cannot break codes.
+#[cfg(test)]
 pub(crate) fn code_for_clip_message(message: &str) -> Option<&'static str> {
     if message == "Pomodoro link capture cannot be combined with %c" {
         Some("invalid_pomodoro_link")
@@ -402,28 +403,9 @@ pub(crate) fn code_for_clip_message(message: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether a `SubBullet` target is a plain block ID (clipboard-notes
-/// eligible) as opposed to a named/start form.
-pub(crate) fn is_plain_block_target(kind: &CaptureKind) -> bool {
-    match kind {
-        CaptureKind::SubBullet { target, .. } => {
-            matches!(target, SubBulletTarget::BlockId(_))
-        }
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn descriptor_for(
-        kind: CaptureKind,
-    ) -> (CaptureKind, ClipDescriptor<'static>) {
-        // Helper is unused directly; tests build descriptors inline to
-        // keep lifetimes explicit.
-        unreachable!()
-    }
 
     #[test]
     fn incompatible_kinds_report_typed_codes() {
@@ -456,7 +438,6 @@ mod tests {
                 route: None,
                 parent_raw: "",
                 has_clip: true,
-                has_sub_bullets: false,
                 has_first_level_bullet: false,
                 scheduled_offset: None,
                 priority_level: None,
@@ -471,7 +452,6 @@ mod tests {
             assert_eq!(refusal.code, code);
             assert_eq!(code_for_clip_message(&refusal.message), Some(code));
         }
-        let _ = descriptor_for;
     }
 
     #[test]
@@ -486,7 +466,6 @@ mod tests {
             route: Some("cash"),
             parent_raw: "@cash+id %c",
             has_clip: true,
-            has_sub_bullets: true,
             has_first_level_bullet: true,
             scheduled_offset: None,
             priority_level: None,

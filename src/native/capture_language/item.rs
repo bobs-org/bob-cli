@@ -2148,7 +2148,6 @@ fn refuse_clip_on_incompatible_kind(
         route: parsed.route.as_deref(),
         parent_raw,
         has_clip: parsed.clip.is_some(),
-        has_sub_bullets: !parsed.sub_bullets.is_empty(),
         has_first_level_bullet: parsed
             .sub_bullets
             .iter()

@@ -3,9 +3,13 @@
 use std::{
     collections::BTreeMap,
     fs,
+    fs::OpenOptions,
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+
+use fs2::FileExt;
 
 use crate::support::*;
 
@@ -61,6 +65,27 @@ fn parse_json(output: &Output) -> serde_json::Value {
     serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
         panic!("parse relate JSON: {error}\n{}", format_output(output))
     })
+}
+
+fn snapshot_all(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    fn walk(dir: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries {
+            let path = entry.expect("read entry").path();
+            if path.is_dir() {
+                walk(&path, files);
+            } else if path.is_file() {
+                files.insert(path.clone(), fs::read(&path).expect("read file"));
+            }
+        }
+    }
+    if root.exists() {
+        walk(root, &mut files);
+    }
+    files
 }
 
 fn markdown_tree(root: &Path) -> BTreeMap<String, String> {
@@ -155,6 +180,14 @@ fn help_is_a_capability_probe_and_lists_the_public_options() {
     ] {
         assert!(help.contains(option), "missing {option} in:\n{help}");
     }
+    assert!(
+        help.contains(r#"bob task relate -l "starts after""#),
+        "help should show a copyable quoted label:\n{help}"
+    );
+    assert!(
+        !help.contains(r#"\""starts after\""#),
+        "help must not print literal backslash quotes:\n{help}"
+    );
 }
 
 #[test]
@@ -529,5 +562,499 @@ fn offline_commit_scopes_paths_and_keeps_unrelated_dirty_notes() {
         )
         .trim(),
         "?? unrelated.md"
+    );
+}
+
+#[test]
+fn invalid_block_id_suffixes_refuse_without_writes() {
+    let temp = TempDir::new("bob-task-relate-invalid-id");
+    let (vault, _) = setup(&temp, "vault");
+    write_file(
+        &vault.join("config.yml"),
+        "relations:\n  cancel_labels:\n    - duplicate of\n",
+    );
+    let before = snapshot_all(&vault);
+    for locator in [
+        "target:tgt|duplicate",
+        "target:tgt||duplicate",
+        "target:tgt!",
+        "target:tgt=x",
+        "[[target#^tgt|duplicate]]",
+        "source:src1|other",
+    ] {
+        let args = if locator.contains("source") {
+            vec!["--dry-run", "-f", "json", "-t", "target:tgt", locator]
+        } else {
+            vec!["--dry-run", "-f", "json", "-t", locator, "source:src1"]
+        };
+        let output = run_relate(&temp, &vault, &args);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{locator}: {}",
+            format_output(&output)
+        );
+        let json = parse_json(&output);
+        assert_eq!(
+            json["error"]["code"], "relate_invalid_block_id",
+            "{locator}: {json}"
+        );
+        assert_eq!(json["relation_updates"], serde_json::json!([]));
+        assert_eq!(snapshot_all(&vault), before, "{locator} mutated the vault");
+    }
+}
+
+#[test]
+fn dry_run_works_while_lock_is_held_and_writes_no_state_or_notes() {
+    let temp = TempDir::new("bob-task-relate-dry-run-lock");
+    let (vault, _) = setup(&temp, "vault");
+    let before_vault = snapshot_all(&vault);
+    let before_temp = snapshot_all(temp.path());
+    let lock_path = temp.path().join("bob_sync.lock");
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .open(&lock_path)
+        .expect("open held lock file");
+    lock.lock_exclusive().expect("hold maintenance lock");
+
+    let output = run_relate(
+        &temp,
+        &vault,
+        &["--dry-run", "-f", "json", "-t", "target:tgt", "source:src1"],
+    );
+    FileExt::unlock(&lock).expect("release maintenance lock");
+    assert_success(&output);
+    let json = parse_json(&output);
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["dry_run"], true);
+    assert_eq!(json["relation_updates"].as_array().unwrap().len(), 1);
+    assert!(json["pre_sync"].is_null());
+    assert!(json["commit"].is_null());
+    assert!(json["post_sync"].is_null());
+    assert_eq!(json["applied"], serde_json::json!([]));
+    assert_eq!(snapshot_all(&vault), before_vault);
+    let mut after_temp = snapshot_all(temp.path());
+    after_temp.remove(&lock_path);
+    let mut expected_temp = before_temp;
+    expected_temp.remove(&lock_path);
+    assert_eq!(after_temp, expected_temp, "dry-run created extra files");
+    assert_eq!(fs::metadata(&lock_path).expect("lock metadata").len(), 0);
+}
+
+#[test]
+fn live_zero_budget_refuses_a_held_lock_before_writing() {
+    let temp = TempDir::new("bob-task-relate-held-lock");
+    let (vault, _) = setup(&temp, "vault");
+    let before = snapshot_all(&vault);
+    let lock_path = temp.path().join("bob_sync.lock");
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .open(&lock_path)
+        .expect("open held lock file");
+    lock.lock_exclusive().expect("hold maintenance lock");
+    let output = run_relate(
+        &temp,
+        &vault,
+        &["-r", "0", "-f", "json", "-t", "target:tgt", "source:src1"],
+    );
+    FileExt::unlock(&lock).expect("release maintenance lock");
+    assert_eq!(output.status.code(), Some(1), "{}", format_output(&output));
+    let json = parse_json(&output);
+    assert_eq!(json["error"]["stage"], "lock");
+    assert_eq!(json["error"]["code"], "maintenance_lock");
+    assert_eq!(snapshot_all(&vault), before);
+}
+
+#[test]
+fn pre_sync_failure_does_not_write_relate_data() {
+    let temp = TempDir::new("bob-task-relate-pre-sync-failure");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+    write_file(
+        &vault.join("source.md"),
+        "---\ntype: [[area]]\n---\n\n## Tasks\n\n- [ ] #task Source one ^src1\n",
+    );
+    write_file(
+        &vault.join("target.md"),
+        "---\ntype: [[area]]\n---\n\n## Tasks\n\n- [ ] #task Target ^tgt\n",
+    );
+    write_blocked_tasks_settings(&vault);
+    write_file(&vault.join("day.md"), "## Pomodoros\n");
+    git_in(&vault, ["add", "source.md", "target.md", "day.md"]);
+    git_in(&vault, ["commit", "-q", "-m", "pre-sync fixture"]);
+    let source_before = fs::read(vault.join("source.md")).expect("read source");
+    let target_before = fs::read(vault.join("target.md")).expect("read target");
+    let invalid_state_path = temp.path().join("state-is-a-directory");
+    fs::create_dir_all(&invalid_state_path)
+        .expect("create invalid state destination");
+
+    let output = relate_command(
+        &temp,
+        &vault,
+        &["-f", "json", "-t", "target:tgt", "source:src1"],
+    )
+    .env("BOB_VAULT_SYNC_STATE_FILE", &invalid_state_path)
+    .output()
+    .expect("run pre-sync failure case");
+    assert_eq!(output.status.code(), Some(1), "{}", format_output(&output));
+    let json = parse_json(&output);
+    assert_eq!(json["error"]["stage"], "pre_sync");
+    assert_eq!(json["pre_sync"]["ok"], false);
+    assert!(json["commit"].is_null());
+    assert!(json["post_sync"].is_null());
+    assert_eq!(
+        fs::read(vault.join("source.md")).expect("read source after"),
+        source_before
+    );
+    assert_eq!(
+        fs::read(vault.join("target.md")).expect("read target after"),
+        target_before
+    );
+    assert!(!fs::read_to_string(vault.join("source.md"))
+        .unwrap()
+        .contains("[[target#^tgt]]"));
+}
+
+fn moving_fixture(
+    temp: &TempDir,
+    name: &str,
+    config: &str,
+) -> (PathBuf, PathBuf) {
+    let vault = temp.path().join(name);
+    write_file(&vault.join("config.yml"), config);
+    write_file(
+        &vault.join("source.md"),
+        concat!(
+            "---\ntype: [[area]]\n---\n\n## Tasks\n\n",
+            "- [ ] #task Source one ^src1\n",
+            "  - 🧱 **BLOCKS:** [[dependent#^dep]]\n",
+        ),
+    );
+    write_file(
+        &vault.join("target.md"),
+        "---\ntype: [[area]]\n---\n\n## Tasks\n\n- [ ] #task Target ^tgt\n",
+    );
+    write_file(
+        &vault.join("dependent.md"),
+        concat!(
+            "---\ntype: [[area]]\n---\n\n## Tasks\n\n",
+            "- [?] #task Waiting [dependsOn:: source__src1] ^dep\n",
+            "  - ⛓️ **DEPENDS ON:** [[source#^src1]]\n",
+        ),
+    );
+    write_blocked_tasks_settings(&vault);
+    let day = vault.join("day.md");
+    write_file(&day, "## Pomodoros\n- [ ] Unrelated placeholder\n");
+    (vault, day)
+}
+
+#[test]
+fn moving_cancel_and_complete_match_capture_and_reconcile_is_noop() {
+    let cancel_config =
+        "relations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n";
+    let complete_config =
+        "relations:\n  complete_labels:\n    - {label: implemented by, dependents: move}\n";
+    for (label, config, draft) in [
+        (
+            "superseded by",
+            cancel_config,
+            r#"@source+src1 ~target:tgt|"superseded by""#,
+        ),
+        (
+            "implemented by",
+            complete_config,
+            r#"@source+src1 ~target:tgt|"implemented by""#,
+        ),
+    ] {
+        let temp = TempDir::new(&format!("bob-task-relate-moving-{label}"));
+        let (relate_vault, relate_day) =
+            moving_fixture(&temp, "relate-vault", config);
+        let (capture_vault, capture_day) =
+            moving_fixture(&temp, "capture-vault", config);
+
+        let output = run_relate(
+            &temp,
+            &relate_vault,
+            &[
+                "--offline",
+                "-f",
+                "json",
+                "-l",
+                label,
+                "-t",
+                "target:tgt",
+                "source:src1",
+            ],
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{label}: {}",
+            format_output(&output)
+        );
+        let relate_json = parse_json(&output);
+        let capture = capture_live_config(
+            &capture_vault,
+            &capture_day,
+            &capture_vault.join("config.yml"),
+            draft,
+        );
+        for key in [
+            "relation_updates",
+            "relation_cancels",
+            "relation_completes",
+            "merges",
+        ] {
+            assert_eq!(
+                relate_json[key].as_array().unwrap().as_slice(),
+                capture_rows(&capture, key).as_slice(),
+                "{label} / {key}: {relate_json}\n{capture}"
+            );
+        }
+        assert_eq!(relate_json["pull_in"], capture["pull_in"]);
+        assert_eq!(
+            markdown_tree(&relate_vault),
+            markdown_tree(&capture_vault),
+            "{label} markdown trees diverged"
+        );
+        let dependents = if label == "superseded by" {
+            &relate_json["relation_cancels"][0]["dependents"]
+        } else {
+            &relate_json["relation_completes"][0]["dependents"]
+        };
+        assert!(
+            dependents["moved"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["block_id"] == "dep"),
+            "{label} should move dep: {dependents}"
+        );
+        assert!(
+            dependents["stayed"].as_array().unwrap().is_empty(),
+            "{label} should move every dependent: {dependents}"
+        );
+        let offer_rows = relate_json["pull_in"]["groups"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|group| group.get("rows")?.as_array())
+            .flatten();
+        assert!(
+            offer_rows.clone().all(|row| row["block_id"] != "dep"),
+            "{label} moved dep must not be offered: {}",
+            relate_json["pull_in"]
+        );
+
+        let after = markdown_tree(&relate_vault);
+        let repeat = run_relate(
+            &temp,
+            &relate_vault,
+            &[
+                "--offline",
+                "-f",
+                "json",
+                "-l",
+                label,
+                "-t",
+                "target:tgt",
+                "source:src1",
+            ],
+        );
+        assert_eq!(
+            repeat.status.code(),
+            Some(0),
+            "{label} repeat: {}",
+            format_output(&repeat)
+        );
+        let repeat_json = parse_json(&repeat);
+        assert_eq!(repeat_json["applied"], serde_json::json!([]));
+        assert!(repeat_json["commit"].is_null());
+        assert_eq!(markdown_tree(&relate_vault), after);
+
+        let reconcile = bob_command()
+            .args(["task", "reconcile", "--dry-run", "-f", "human", "-r", "0"])
+            .arg("--bob-dir")
+            .arg(&relate_vault)
+            .env("BOB_DAY_FILE", &relate_day)
+            .env("BOB_NOW", NOW)
+            .env("BOB_CONFIG_FILE", relate_vault.join("config.yml"))
+            .env("HOME", temp.path().join("home"))
+            .env("XDG_STATE_HOME", temp.path().join("reconcile-state"))
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("reconcile dry-run");
+        assert_success(&reconcile);
+        let human = stdout(&reconcile);
+        assert!(
+            human.contains("already in sync, no changes"),
+            "{label} reconcile should be a no-op:\n{}",
+            format_output(&reconcile)
+        );
+        assert_eq!(markdown_tree(&relate_vault), after);
+        let _ = offer_rows;
+    }
+}
+
+#[test]
+fn moving_complete_pull_in_none_and_all_match_capture() {
+    let config = "relations:\n  complete_labels:\n    - implemented by\n";
+    for picks in ["none", "all"] {
+        let temp = TempDir::new(&format!("bob-task-relate-pull-{picks}"));
+        let (relate_vault, _) = setup(&temp, "relate-vault");
+        let (capture_vault, capture_day) = setup(&temp, "capture-vault");
+        write_file(&relate_vault.join("config.yml"), config);
+        write_file(&capture_vault.join("config.yml"), config);
+        write_file(
+            &relate_vault.join("source.md"),
+            concat!(
+                "---\ntype: [[area]]\n---\n\n## Tasks\n\n",
+                "- [ ] #task Source one [id:: src1] ^src1\n",
+                "- [?] #task Waiting [dependsOn:: src1] [id:: dep] ^dep\n",
+                "  - ⛓️ **DEPENDS ON:** [[source#^src1]]\n",
+            ),
+        );
+        write_file(
+            &capture_vault.join("source.md"),
+            concat!(
+                "---\ntype: [[area]]\n---\n\n## Tasks\n\n",
+                "- [ ] #task Source one [id:: src1] ^src1\n",
+                "- [?] #task Waiting [dependsOn:: src1] [id:: dep] ^dep\n",
+                "  - ⛓️ **DEPENDS ON:** [[source#^src1]]\n",
+            ),
+        );
+        let output = run_relate(
+            &temp,
+            &relate_vault,
+            &[
+                "--offline",
+                "-f",
+                "json",
+                "-l",
+                "implemented by",
+                "-p",
+                picks,
+                "-t",
+                "target:tgt",
+                "source:src1",
+            ],
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{picks}: {}",
+            format_output(&output)
+        );
+        let relate_json = parse_json(&output);
+        let capture = capture_live_config(
+            &capture_vault,
+            &capture_day,
+            &capture_vault.join("config.yml"),
+            r#"@source+src1 ~target:tgt|"implemented by""#,
+        );
+        // Capture live does not take --pull-in; compare relate against a
+        // dry-run capture that does.
+        let capture_picks = bob_command()
+            .args(["capture", "-d", "-f", "json", "-b"])
+            .arg(&capture_vault)
+            .args(["-p", picks, "--"])
+            .arg(r#"@source+src1 ~target:tgt|"implemented by""#)
+            .env("BOB_DAY_FILE", &capture_day)
+            .env("BOB_NOW", NOW)
+            .env("BOB_CONFIG_FILE", capture_vault.join("config.yml"))
+            .output()
+            .expect("capture with pull-in");
+        assert_success(&capture_picks);
+        let capture_json: serde_json::Value =
+            serde_json::from_slice(&capture_picks.stdout)
+                .expect("capture json");
+        assert_eq!(
+            relate_json["pull_in"]["choice"], capture_json["pull_in"]["choice"],
+            "{picks}: {relate_json}\n{capture_json}"
+        );
+        let _ = capture;
+    }
+}
+
+#[test]
+fn human_report_distinguishes_preview_success_unchanged_and_refusal() {
+    let temp = TempDir::new("bob-task-relate-human");
+    let (vault, _) = setup(&temp, "vault");
+
+    let dry = run_relate(
+        &temp,
+        &vault,
+        &["--dry-run", "-t", "target:tgt", "source:src1"],
+    );
+    assert_success(&dry);
+    let dry_out = stdout(&dry);
+    assert!(
+        dry_out.contains("Would relate"),
+        "dry-run should preview:\n{}",
+        format_output(&dry)
+    );
+    assert!(
+        !dry_out.contains("Related"),
+        "dry-run must not claim a live write:\n{dry_out}"
+    );
+
+    let live = run_relate(
+        &temp,
+        &vault,
+        &["--offline", "-t", "target:tgt", "source:src1"],
+    );
+    assert_success(&live);
+    assert!(
+        stdout(&live).contains("Related"),
+        "live apply should report success:\n{}",
+        format_output(&live)
+    );
+
+    let again = run_relate(
+        &temp,
+        &vault,
+        &["--offline", "-t", "target:tgt", "source:src1"],
+    );
+    assert_success(&again);
+    let again_out = stdout(&again);
+    assert!(
+        again_out.contains("Unchanged"),
+        "re-add should report unchanged:\n{}",
+        format_output(&again)
+    );
+    assert!(
+        !again_out.contains("Related"),
+        "unchanged must not reuse the success verb:\n{again_out}"
+    );
+
+    let refused = run_relate(
+        &temp,
+        &vault,
+        &["--dry-run", "-t", "target:tgt|x", "source:src1"],
+    );
+    assert_eq!(
+        refused.status.code(),
+        Some(1),
+        "{}",
+        format_output(&refused)
+    );
+    let refused_out = stdout(&refused);
+    assert!(
+        !refused_out.contains("Would relate")
+            && !refused_out.contains("Related"),
+        "a refused plan must not print a success verb:\n{}",
+        format_output(&refused)
+    );
+    assert!(
+        stderr(&refused).contains("plan:"),
+        "refusal should keep the stage on stderr:\n{}",
+        format_output(&refused)
     );
 }

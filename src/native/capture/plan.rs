@@ -324,10 +324,28 @@ pub(super) fn plan_capture_batch(
     plan_capture_batch_with_config_path(request, routing, None)
 }
 
+/// Plan a batch from crate-internal typed items, skipping capture draft parse.
+/// Relate uses this so locator identities never masquerade as route tokens.
+pub(super) fn plan_capture_batch_from_items(
+    request: &CaptureRequest,
+    items: Vec<ParsedCaptureItem>,
+) -> Result<PlannedCaptureBatch, CaptureError> {
+    plan_capture_batch_inner(request, None, None, Some(items))
+}
+
 pub(super) fn plan_capture_batch_with_config_path(
     request: &CaptureRequest,
     routing: Option<&UrlRoutingPolicy>,
     config_path: Option<&Path>,
+) -> Result<PlannedCaptureBatch, CaptureError> {
+    plan_capture_batch_inner(request, routing, config_path, None)
+}
+
+fn plan_capture_batch_inner(
+    request: &CaptureRequest,
+    routing: Option<&UrlRoutingPolicy>,
+    config_path: Option<&Path>,
+    typed_items: Option<Vec<ParsedCaptureItem>>,
 ) -> Result<PlannedCaptureBatch, CaptureError> {
     // A forced `-r` route is an allowed explicit ref parent; every other
     // forced destination or clip flag keeps the item a task.
@@ -386,12 +404,21 @@ pub(super) fn plan_capture_batch_with_config_path(
         priority_level_count:
             crate::native::config::loaded_priority_level_count(),
     };
-    let parsed_draft = parse_capture_draft_with_options(
-        &request.raw_text,
-        request.forced_route.as_deref(),
-        request.forced_section.as_deref(),
-        &options,
-    )?;
+    let parsed_draft = if let Some(items) = typed_items {
+        capture_language::ParsedCaptureDraft {
+            global: None,
+            items,
+            warnings: Vec::new(),
+            template: None,
+        }
+    } else {
+        parse_capture_draft_with_options(
+            &request.raw_text,
+            request.forced_route.as_deref(),
+            request.forced_section.as_deref(),
+            &options,
+        )?
+    };
     if (request.forced_clip.is_some()
         || parsed_draft.items.iter().any(|item| {
             matches!(
@@ -3103,7 +3130,13 @@ fn plan_capture_item_inner(
         parsed_item.parsed.body =
             format!("{trimmed} {}", crate::native::clock_tags::OFF_TAG);
     }
+    // Relationship-only existing-task items (bob task relate's typed
+    // path) carry a resolved vault-relative stem, which may include
+    // spaces, plus, Unicode, or nested directories. Album/bank home
+    // guards apply to capture `@route` task homes, not to an already
+    // located task.
     if is_album_guarded_task_kind(&parsed_item.parsed.kind)
+        && relationship_only_existing_owner(&parsed_item.parsed).is_none()
         && let Some(route) = parsed_item.parsed.route.as_deref()
     {
         if let Some(error) = album_task_home_refusal(

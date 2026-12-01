@@ -47,6 +47,8 @@ pub(crate) enum Kind {
     Metric,
     /// A relation label from the live relation catalog.
     RelationLabel,
+    /// Visible relation labels only; hidden names stay typeable.
+    VisibleRelationLabel,
     /// A remembered Pomodoro theme from the read-only theme catalog.
     ThemeName,
     /// A vault note, completed as a path relative to the vault root.
@@ -1071,7 +1073,7 @@ const TABLE: &[Entry] = &[
     Entry {
         path: &["task", "relate"],
         arg: "label",
-        kind: Kind::RelationLabel,
+        kind: Kind::VisibleRelationLabel,
     },
     Entry {
         path: &["task", "relate"],
