@@ -333,7 +333,7 @@
           "work.md#^load-test": "  - ⛓️ **DEPENDS ON:** [[#^graphql]]"
         },
         "blocks": {
-          "work.md#^graphql": "  - 🧱 **BLOCKS:** [[#^load-test]]",
+          "work.md#^graphql": "\t- 🧱 **BLOCKS:** [[#^load-test]]",
           "work.md#^rest": null
         }
       }
@@ -687,7 +687,7 @@
           "work.md#^load-test-rest-2": "  - ⛓️ **DEPENDS ON:** [[#^graphql]]"
         },
         "blocks": {
-          "work.md#^graphql": "  - 🧱 **BLOCKS:** [[#^load-test-rest-2]]",
+          "work.md#^graphql": "\t- 🧱 **BLOCKS:** [[#^load-test-rest-2]]",
           "work.md#^rest": null
         }
       },
@@ -728,7 +728,7 @@
           "work.md#^old-load": "  - ⛓️ **DEPENDS ON:** [[#^rest]]"
         },
         "blocks": {
-          "work.md#^graphql": "  - 🧱 **BLOCKS:** [[#^load-test]]",
+          "work.md#^graphql": "\t- 🧱 **BLOCKS:** [[#^load-test]]",
           "work.md#^rest": null
         }
       }
@@ -781,8 +781,8 @@
           "work.md#^load-test": "  - ⛓️ **DEPENDS ON:** [[#^graphql]] • [[#^grpc]]"
         },
         "blocks": {
-          "work.md#^graphql": "  - 🧱 **BLOCKS:** [[#^load-test]]",
-          "work.md#^grpc": "  - 🧱 **BLOCKS:** [[#^load-test]]",
+          "work.md#^graphql": "\t- 🧱 **BLOCKS:** [[#^load-test]]",
+          "work.md#^grpc": "\t- 🧱 **BLOCKS:** [[#^load-test]]",
           "work.md#^rest": null
         }
       }
@@ -825,7 +825,7 @@
           "work.md#^load-test": "  - ⛓️ **DEPENDS ON:** [[#^graphql]]"
         },
         "blocks": {
-          "work.md#^graphql": "  - 🧱 **BLOCKS:** [[#^load-test]]",
+          "work.md#^graphql": "\t- 🧱 **BLOCKS:** [[#^load-test]]",
           "work.md#^rest": null,
           "work.md#^soap": null
         }
@@ -867,7 +867,7 @@
           "roost.md#^prj": "  - ⛓️ **DEPENDS ON:** [[outside#^new-impl]]"
         },
         "blocks": {
-          "outside.md#^new-impl": "  - 🧱 **BLOCKS:** [[roost#^prj]]",
+          "outside.md#^new-impl": "\t- 🧱 **BLOCKS:** [[roost#^prj]]",
           "roost.md#^old-impl": null
         }
       }
@@ -907,7 +907,7 @@
           "roost.md#^authored": "  - ⛓️ **DEPENDS ON:** [[outside#^replacement]]"
         },
         "blocks": {
-          "outside.md#^replacement": "  - 🧱 **BLOCKS:** [[roost#^authored]]",
+          "outside.md#^replacement": "\t- 🧱 **BLOCKS:** [[roost#^authored]]",
           "roost.md#^prj": null
         }
       },
@@ -999,7 +999,7 @@
           "sase.md#^roost-skill": "  - ⛓️ **DEPENDS ON:** [[bob#^roost-verify]]"
         },
         "blocks": {
-          "bob.md#^roost-verify": "  - 🧱 **BLOCKS:** [[sase#^roost-skill]]",
+          "bob.md#^roost-verify": "\t- 🧱 **BLOCKS:** [[sase#^roost-skill]]",
           "bob.md#^roost-land": null
         }
       }
@@ -1038,7 +1038,7 @@
           "job.md#^follow": "  - ⛓️ **DEPENDS ON:** [[#^wispr]]"
         },
         "blocks": {
-          "job.md#^wispr": "  - 🧱 **BLOCKS:** [[#^follow]]",
+          "job.md#^wispr": "\t- 🧱 **BLOCKS:** [[#^follow]]",
           "job.md#^whisper": null
         }
       }
@@ -1110,7 +1110,7 @@
           "cash.md#^bring-docs": "  - ⛓️ **DEPENDS ON:** [[#^real-id]]"
         },
         "blocks": {
-          "cash.md#^real-id": "  - 🧱 **BLOCKS:** [[#^bring-docs]]",
+          "cash.md#^real-id": "\t- 🧱 **BLOCKS:** [[#^bring-docs]]",
           "cash.md#^real-id-dup": null
         }
       }
@@ -1160,7 +1160,7 @@
           "sase.md#^publish": "  - ⛓️ **DEPENDS ON:** [[#^verify]]"
         },
         "blocks": {
-          "sase.md#^verify": "  - 🧱 **BLOCKS:** [[#^cut]] • [[#^publish]]",
+          "sase.md#^verify": "\t- 🧱 **BLOCKS:** [[#^cut]] • [[#^publish]]",
           "sase.md#^video": null
         }
       },

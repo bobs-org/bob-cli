@@ -42,7 +42,11 @@ use crate::native::{
         format as dependency_format, moved as moved_mod,
         parse as dependency_parse,
     },
-    task_relations::ties::AbsorbedPlainLink,
+    task_relations::{
+        parse as relation_parse, plan::plan_linked_from_line,
+        resolve::resolve_relation_target_path, ties::AbsorbedPlainLink,
+        LinkedFromLine, RelationEntryKind,
+    },
     task_status_hooks::{self, FileScan},
     vault_links::NoteIndex,
 };
@@ -643,6 +647,7 @@ pub(crate) fn plan_label_moves(
                 occ.path == candidate.path
                     && occ.block_id == candidate.block_id
                     && occ.description == candidate.description
+                    && occ.idless_ordinal == candidate.idless_ordinal
             }) {
                 occs.push(candidate);
             }
@@ -664,6 +669,11 @@ pub(crate) fn plan_label_moves(
     let mut minted_moves: BTreeSet<(PathBuf, String)> = BTreeSet::new();
     let mut moved_texts: BTreeMap<(PathBuf, String), String> = BTreeMap::new();
     let mut stayed: Vec<StayedRow> = Vec::new();
+    // Private stable locators for each stayed row: the frozen occurrence
+    // plus its source, so final public lines relocate through the same
+    // occurrence-aware machinery used for mints instead of a first-match
+    // description fallback.
+    let mut stay_meta: Vec<((PathBuf, String), FrozenOccurrence)> = Vec::new();
     let mut stay_warnings: Vec<StayWarning> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
     let mut absorbed: Vec<AbsorbedPlainLink> = Vec::new();
@@ -683,9 +693,12 @@ pub(crate) fn plan_label_moves(
                     LocateOutcome::Duplicate(task) => {
                         push_stay(
                             &mut stayed,
+                            &mut stay_meta,
                             &mut stay_warnings,
                             &occ.path,
                             &task,
+                            source,
+                            occ,
                             StayReason::MalformedLine,
                             "duplicate block identity; left untouched",
                         );
@@ -699,9 +712,12 @@ pub(crate) fn plan_label_moves(
             if context.previous_daily == Some(occ.path.as_path()) {
                 push_stay(
                     &mut stayed,
+                    &mut stay_meta,
                     &mut stay_warnings,
                     &occ.path,
                     &located,
+                    source,
+                    occ,
                     StayReason::ReadOnly,
                     "it is in the read-only previous daily note",
                 );
@@ -716,9 +732,12 @@ pub(crate) fn plan_label_moves(
             {
                 push_stay(
                     &mut stayed,
+                    &mut stay_meta,
                     &mut stay_warnings,
                     &occ.path,
                     &located,
+                    source,
+                    occ,
                     StayReason::MalformedLine,
                     "its DEPENDS ON line is malformed",
                 );
@@ -731,9 +750,12 @@ pub(crate) fn plan_label_moves(
             }) {
                 push_stay(
                     &mut stayed,
+                    &mut stay_meta,
                     &mut stay_warnings,
                     &occ.path,
                     &located,
+                    source,
+                    occ,
                     StayReason::IsTarget,
                     "it is the close target",
                 );
@@ -778,9 +800,12 @@ pub(crate) fn plan_label_moves(
             if accepted.is_empty() {
                 push_stay(
                     &mut stayed,
+                    &mut stay_meta,
                     &mut stay_warnings,
                     &occ.path,
                     &located,
+                    source,
+                    occ,
                     first_reject.unwrap_or(StayReason::TargetUnavailable),
                     "no target could hold it",
                 );
@@ -800,9 +825,12 @@ pub(crate) fn plan_label_moves(
                     ) else {
                         push_stay(
                             &mut stayed,
+                            &mut stay_meta,
                             &mut stay_warnings,
                             &occ.path,
                             &located,
+                            source,
+                            occ,
                             StayReason::MalformedLine,
                             "its block id could not be minted",
                         );
@@ -842,9 +870,12 @@ pub(crate) fn plan_label_moves(
                 _ => {
                     push_stay(
                         &mut stayed,
+                        &mut stay_meta,
                         &mut stay_warnings,
                         &occ.path,
                         &located,
+                        source,
+                        occ,
                         StayReason::MalformedLine,
                         "its task row could not be relocated",
                     );
@@ -867,9 +898,12 @@ pub(crate) fn plan_label_moves(
                 Err(()) => {
                     push_stay(
                         &mut stayed,
+                        &mut stay_meta,
                         &mut stay_warnings,
                         &occ.path,
                         &located,
+                        source,
+                        occ,
                         StayReason::MalformedLine,
                         "its DEPENDS ON line is malformed",
                     );
@@ -904,6 +938,7 @@ pub(crate) fn plan_label_moves(
                 let target = &targets[*target_index];
                 let _ =
                     label_add_blocks_entry(staged, target, &dependent, context);
+                let before = absorbed.len();
                 absorbed.extend(absorb_plain_links_between(
                     staged,
                     &dependent,
@@ -911,6 +946,12 @@ pub(crate) fn plan_label_moves(
                     "source_waits_on_target",
                     context,
                 ));
+                if absorbed.len() > before {
+                    remove_inverse_plain_mirror(
+                        staged, context, target, &dependent,
+                    );
+                }
+                let before = absorbed.len();
                 absorbed.extend(absorb_plain_links_between(
                     staged,
                     target,
@@ -918,6 +959,11 @@ pub(crate) fn plan_label_moves(
                     "target_waits_on_source",
                     context,
                 ));
+                if absorbed.len() > before {
+                    remove_inverse_plain_mirror(
+                        staged, context, &dependent, target,
+                    );
+                }
             }
             s_mirror_removals.push((source.clone(), dependent.clone()));
             dirty = true;
@@ -983,13 +1029,11 @@ pub(crate) fn plan_label_moves(
         };
         let slot =
             moved_mod::moved_insert_slot(&line_refs, &fenced, task.line_index);
-        let indent = label_insert_indent(
-            &line_refs,
-            &fenced,
-            task.line_index,
-            &slot.indent,
-        );
-        let text = moved_mod::format_moved_line(&indent, &sorted, &target_link);
+        // Canonical insertion indent from `docs/task-dependencies.md`
+        // §14.17: existing child indent, otherwise parent indent plus one
+        // tab. No label-path override.
+        let text =
+            moved_mod::format_moved_line(&slot.indent, &sorted, &target_link);
         let ending = dependency_format::note_line_ending(&contents);
         let final_newline = dependency_format::has_final_newline(&contents);
         let mut rewritten: Vec<String> =
@@ -1011,6 +1055,27 @@ pub(crate) fn plan_label_moves(
     }
     for source_index in attributed_sources {
         remove_empty_blocks_stub(staged, &open_sources[source_index], context);
+    }
+    // Keep absorbed report endpoints coherent with the final staged text:
+    // the removed LINKS child's historical location stays, but surviving
+    // task endpoints relocate to their final lines.
+    for report in absorbed.iter_mut() {
+        let source_path = PathBuf::from(&report.source.path);
+        report.source.line = final_task_line(
+            staged,
+            context,
+            &source_path,
+            report.source.block_id.as_deref(),
+            report.source.text.clone(),
+        );
+        let target_path = PathBuf::from(&report.target.path);
+        report.target.line = final_task_line(
+            staged,
+            context,
+            &target_path,
+            report.target.block_id.as_deref(),
+            report.target.text.clone(),
+        );
     }
 
     // Aggregate rows with final staged line numbers.
@@ -1047,18 +1112,44 @@ pub(crate) fn plan_label_moves(
                     .then_with(|| left.block_id.cmp(&right.block_id))
             })
     });
-    for row in stayed.iter_mut() {
-        row.line = final_task_line(
-            staged,
-            context,
-            &row.path,
-            row.block_id.as_deref(),
-            row.text.clone(),
-        );
-    }
+    // Final stayed lines relocate through the frozen occurrence plus
+    // the final minted map, so identical idless titles stay distinct and
+    // same-note inserts before them shift the reported line. Bytes are
+    // never stamped merely to locate a row.
+    let mut stayed_combined: Vec<(
+        StayedRow,
+        (PathBuf, String),
+        FrozenOccurrence,
+    )> = stayed
+        .into_iter()
+        .zip(stay_meta)
+        .map(|(mut row, (source, occurrence))| {
+            row.line = final_occurrence_line(
+                staged,
+                context,
+                &occurrence,
+                &source,
+                &minted,
+                row.line,
+            );
+            (row, source, occurrence)
+        })
+        .collect();
+    stayed_combined.sort_by(|left, right| {
+        left.0
+            .path
+            .cmp(&right.0.path)
+            .then_with(|| left.0.line.cmp(&right.0.line))
+            .then_with(|| left.0.block_id.cmp(&right.0.block_id))
+            .then_with(|| left.0.text.cmp(&right.0.text))
+            .then_with(|| left.2.idless_ordinal.cmp(&right.2.idless_ordinal))
+    });
+    let mut stayed: Vec<StayedRow> =
+        stayed_combined.into_iter().map(|(row, _, _)| row).collect();
     stayed.sort_by(|left, right| {
         left.path
             .cmp(&right.path)
+            .then_with(|| left.line.cmp(&right.line))
             .then_with(|| left.block_id.cmp(&right.block_id))
             .then_with(|| left.text.cmp(&right.text))
     });
@@ -1089,11 +1180,174 @@ pub(crate) fn plan_label_moves(
     })
 }
 
+/// Remove the matching plain relation mirror for an absorbed pair.
+///
+/// After `absorb_plain_links_between` drops a plain LINKS entry between
+/// a moved dependent and its target, the inverse `LINKED FROM` entry on
+/// the mirror owner still names the linked task. This maintains that
+/// mirror in the same LABEL planning pass: remove only the plain
+/// relation mirror that resolves to `linked`, preserving labelled
+/// relations, mention mirrors, unrelated/unresolved entries, protected
+/// history, and malformed content. Malformed mirrors, missing or
+/// ambiguous owners, archived or previous-daily owners, and absent
+/// mirrors are left alone without failing the move. All writes remain
+/// in the provided staged map; no vault scan, config read, or whole-vault
+/// reconcile runs here. Merge never calls this: its adapter keeps the
+/// shared absorption operation byte-exact with MG21 timing.
+fn remove_inverse_plain_mirror(
+    staged: &mut BTreeMap<PathBuf, String>,
+    context: &MoveContext<'_>,
+    mirror_owner: &(PathBuf, String),
+    linked: &(PathBuf, String),
+) {
+    if mirror_owner == linked {
+        return;
+    }
+    if done_archive::is_archive_path(&mirror_owner.0) {
+        return;
+    }
+    if context.previous_daily == Some(mirror_owner.0.as_path()) {
+        return;
+    }
+    let Some(contents) = staged.get(&mirror_owner.0).cloned() else {
+        return;
+    };
+    let lines: Vec<&str> = contents.lines().collect();
+    if lines.is_empty() {
+        return;
+    }
+    let fenced = task_status_hooks::fenced_lines(&lines, 0..lines.len());
+    let scan = note_tasks::scan(&contents, context.task_settings);
+    let mut owner_tasks = scan.tasks().iter().filter(|task| {
+        task.block_id.as_deref() == Some(mirror_owner.1.as_str())
+    });
+    let Some(owner_task) = owner_tasks.next() else {
+        return;
+    };
+    if owner_tasks.next().is_some() {
+        return;
+    }
+    let children = relation_parse::linked_from_children_of(
+        &lines,
+        &fenced,
+        owner_task.line_index,
+    );
+    if children.is_empty() {
+        return;
+    }
+    if children
+        .iter()
+        .any(|child| matches!(child.parsed, LinkedFromLine::Malformed))
+    {
+        return;
+    }
+    let note_index = context.note_index.with_additional(staged.keys().cloned());
+    let mut kept: Vec<(String, Option<String>)> = Vec::new();
+    let mut removed_any = false;
+    for child in &children {
+        let LinkedFromLine::Accepted { entries, .. } = &child.parsed else {
+            continue;
+        };
+        for entry in entries {
+            if entry.kind != RelationEntryKind::Relation {
+                kept.push((entry.canonical_text(), entry.storage_label()));
+                continue;
+            }
+            if entry.label.is_some() {
+                kept.push((entry.canonical_text(), entry.storage_label()));
+                continue;
+            }
+            let resolved = resolve_relation_target_path(
+                &mirror_owner.0,
+                &entry.target,
+                &note_index,
+                |path| staged.contains_key(path),
+            );
+            let matches_linked = resolved.as_ref().is_some_and(|path| {
+                *path == linked.0 && entry.block_id == linked.1
+            });
+            if matches_linked {
+                removed_any = true;
+                continue;
+            }
+            let canonical = resolved
+                .as_ref()
+                .map(|path| {
+                    dependency_format::canonical_link(
+                        path,
+                        &entry.block_id,
+                        &mirror_owner.0,
+                        &note_index,
+                    )
+                })
+                .unwrap_or_else(|| entry.canonical_text());
+            kept.push((canonical, entry.storage_label()));
+        }
+    }
+    if !removed_any {
+        return;
+    }
+    let desired: BTreeSet<(String, Option<String>)> =
+        kept.into_iter().collect();
+    match plan_linked_from_line(
+        &lines,
+        &fenced,
+        owner_task.line_index,
+        &desired,
+    ) {
+        blocks_mod::BlocksLinePlan::Noop
+        | blocks_mod::BlocksLinePlan::Malformed => {}
+        blocks_mod::BlocksLinePlan::Edits { edits, .. } => {
+            let mut ordered = edits;
+            ordered.sort_by(|left, right| {
+                let left_index = match left {
+                    blocks_mod::BlocksEdit::Insert { line_index, .. }
+                    | blocks_mod::BlocksEdit::Replace { line_index, .. }
+                    | blocks_mod::BlocksEdit::Remove { line_index } => {
+                        *line_index
+                    }
+                };
+                let right_index = match right {
+                    blocks_mod::BlocksEdit::Insert { line_index, .. }
+                    | blocks_mod::BlocksEdit::Replace { line_index, .. }
+                    | blocks_mod::BlocksEdit::Remove { line_index } => {
+                        *line_index
+                    }
+                };
+                right_index.cmp(&left_index)
+            });
+            let mut note_lines: Vec<String> =
+                contents.lines().map(str::to_string).collect();
+            for edit in ordered {
+                match edit {
+                    blocks_mod::BlocksEdit::Replace { line_index, text } => {
+                        if line_index < note_lines.len() {
+                            note_lines[line_index] = text;
+                        }
+                    }
+                    blocks_mod::BlocksEdit::Remove { line_index } => {
+                        if line_index < note_lines.len() {
+                            note_lines.remove(line_index);
+                        }
+                    }
+                    blocks_mod::BlocksEdit::Insert { line_index, text } => {
+                        let at = line_index.min(note_lines.len());
+                        note_lines.insert(at, text);
+                    }
+                }
+            }
+            staged.insert(
+                mirror_owner.0.clone(),
+                join_note_lines(&contents, &note_lines),
+            );
+        }
+    }
+}
+
 /// Add `dependent` to `owner`'s BLOCKS line for the label path. When
 /// the owner already carries a BLOCKS child this delegates to the
-/// shared mirror helper; a fresh insert reuses the shared slot position
-/// but indents with the vault's two-space child convention instead of
-/// the shared tab fallback, matching the pinned rule-vector postimages.
+/// shared mirror helper; a fresh insert reuses the shared slot indent
+/// (`docs/task-dependencies.md` §14.17 canonical tab fallback).
 /// Merge keeps the shared helper untouched and byte-identical.
 fn label_add_blocks_entry(
     staged: &mut BTreeMap<PathBuf, String>,
@@ -1157,42 +1411,15 @@ fn label_add_blocks_entry(
         &index,
     );
     let slot = blocks_mod::blocks_insert_slot(&lines, &fenced, task.line_index);
-    let indent =
-        label_insert_indent(&lines, &fenced, task.line_index, &slot.indent);
-    let text = blocks_mod::format_blocks_line(&indent, &[link]);
+    // Canonical insertion indent only; the empty-stub handling above
+    // reuses shared slot behavior instead of a second default rule.
+    let text = blocks_mod::format_blocks_line(&slot.indent, &[link]);
     let mut note_lines: Vec<String> =
         contents.lines().map(str::to_string).collect();
     let at = slot.line_index.min(note_lines.len());
     note_lines.insert(at, text);
     staged.insert(owner.0.clone(), join_note_lines(&contents, &note_lines));
     Ok(())
-}
-
-/// Child indent for a fresh label-path insert. Tasks that already own
-/// direct children keep the shared slot indent; childless tasks use the
-/// vault's two-space child convention under the owner.
-fn label_insert_indent(
-    lines: &[&str],
-    fenced: &BTreeSet<usize>,
-    task_line: usize,
-    slot_indent: &str,
-) -> String {
-    if !blocks_mod::direct_child_lines(lines, fenced, task_line).is_empty() {
-        return slot_indent.to_string();
-    }
-    let parent_indent = lines
-        .get(task_line)
-        .map(|line| {
-            line.bytes()
-                .take_while(|byte| matches!(byte, b' ' | b'\t'))
-                .count()
-        })
-        .unwrap_or(0);
-    let parent = lines
-        .get(task_line)
-        .map(|line| &line[..parent_indent.min(line.len())])
-        .unwrap_or("");
-    format!("{parent}  ")
 }
 
 /// Drop an empty BLOCKS stub on a source that handed dependents on.
@@ -1248,6 +1475,27 @@ fn target_text_for(
         .find(|(entry, _)| entry.identity == *target)
         .map(|(_, text)| text.clone())
         .unwrap_or_default()
+}
+
+/// Final one-based task line for a stayed occurrence, relocated through
+/// the same occurrence-aware machinery used for mints: id-less rows use
+/// their frozen ordinal plus the final minted map, so identical titles
+/// stay distinct and same-note inserts shift the reported line. Never
+/// stamps an ID merely to locate a row.
+fn final_occurrence_line(
+    staged: &BTreeMap<PathBuf, String>,
+    context: &MoveContext<'_>,
+    occurrence: &FrozenOccurrence,
+    source: &(PathBuf, String),
+    minted: &BTreeMap<(PathBuf, String, usize), String>,
+    fallback: usize,
+) -> usize {
+    match locate_dependent(staged, context, occurrence, source, minted) {
+        LocateOutcome::Found(task) | LocateOutcome::Duplicate(task) => {
+            task.line_index + 1
+        }
+        LocateOutcome::Missing => fallback,
+    }
 }
 
 /// Final one-based task line in the staged text, by block id with a
@@ -1349,9 +1597,12 @@ fn dependent_child_shape(
 
 fn push_stay(
     stayed: &mut Vec<StayedRow>,
+    stay_meta: &mut Vec<((PathBuf, String), FrozenOccurrence)>,
     stay_warnings: &mut Vec<StayWarning>,
     path: &Path,
     located: &LocatedTask,
+    source: &(PathBuf, String),
+    occurrence: &FrozenOccurrence,
     reason: StayReason,
     message: &str,
 ) {
@@ -1362,6 +1613,7 @@ fn push_stay(
         text: located.description.clone(),
         reason,
     });
+    stay_meta.push((source.clone(), occurrence.clone()));
     if matches!(reason, StayReason::MalformedLine | StayReason::ReadOnly) {
         stay_warnings.push(StayWarning {
             code: NOT_MOVED_CODE,
@@ -1445,11 +1697,13 @@ fn malformed_candidates(
             .cmp(&right.path)
             .then_with(|| left.block_id.cmp(&right.block_id))
             .then_with(|| left.description.cmp(&right.description))
+            .then_with(|| left.idless_ordinal.cmp(&right.idless_ordinal))
     });
     candidates.dedup_by(|right, left| {
         right.path == left.path
             && right.block_id == left.block_id
             && right.description == left.description
+            && right.idless_ordinal == left.idless_ordinal
     });
     candidates
 }

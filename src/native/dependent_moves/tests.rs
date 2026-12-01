@@ -224,7 +224,7 @@ fn label_single_move_writes_moved_record() {
     assert!(work.contains("- [ ] #task Ship v1 via REST [id:: rest] ^rest\n"));
     assert_eq!(work.matches("**BLOCKS:**").count(), 1, "{work}");
     assert!(
-        work.contains("\n  - 🧱 **BLOCKS:** [[#^load-test]]\n"),
+        work.contains("\n\t- 🧱 **BLOCKS:** [[#^load-test]]\n"),
         "{work}"
     );
     assert!(
@@ -1611,4 +1611,327 @@ fn label_block_and_moved_membership_matches_close_recovery() {
     assert!(!recovered.contains("prj"));
     assert!(!recovered.contains("closed"));
     assert!(!recovered.contains("resident"));
+}
+
+#[test]
+fn label_identical_idless_stays_report_distinct_final_lines() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[
+        ("src.md", "- [ ] #task Source ^src\n"),
+        ("dest.md", "- [x] #task Target ^dst\n"),
+        (
+            "dep.md",
+            concat!(
+                "- [ ] #task Same title\n",
+                "  - ⛓️ **DEPENDS ON:** [[src#^src]]\n",
+                "- [ ] #task Same title\n",
+                "  - ⛓️ **DEPENDS ON:** [[src#^src]]\n",
+            ),
+        ),
+    ]);
+    let before = staged.clone();
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("src.md", "src")], &[("dest.md", "dst")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("identical idless stays");
+    assert_eq!(plan.target_verdict, TargetVerdict::Closed);
+    assert_eq!(plan.moved.len(), 0);
+    assert_eq!(plan.stayed.len(), 2, "{:?}", plan.stayed);
+    for row in &plan.stayed {
+        assert_eq!(row.reason, StayReason::TargetUnavailable);
+        assert_eq!(row.block_id, None);
+        assert_eq!(row.text, "Same title");
+    }
+    let mut lines: Vec<usize> =
+        plan.stayed.iter().map(|row| row.line).collect();
+    lines.sort();
+    assert_eq!(lines, vec![1, 3], "{:?}", plan.stayed);
+    assert_eq!(staged, before);
+}
+
+#[test]
+fn label_identical_malformed_idless_stays_keep_both_with_warnings() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[
+        ("src.md", "- [ ] #task Source ^src\n"),
+        ("dest.md", "- [ ] #task Target ^dst\n"),
+        (
+            "dep.md",
+            concat!(
+                "- [ ] #task Same title\n",
+                "  - ⛓️ **DEPENDS ON:** [[src#^src]] trailing prose\n",
+                "- [ ] #task Same title\n",
+                "  - ⛓️ **DEPENDS ON:** [[src#^src]] trailing prose\n",
+            ),
+        ),
+    ]);
+    let before = staged.clone();
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("src.md", "src")], &[("dest.md", "dst")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("identical malformed stays");
+    assert_eq!(plan.moved.len(), 0);
+    assert_eq!(plan.stayed.len(), 2, "{:?}", plan.stayed);
+    for row in &plan.stayed {
+        assert_eq!(row.reason, StayReason::MalformedLine);
+    }
+    let mut lines: Vec<usize> =
+        plan.stayed.iter().map(|row| row.line).collect();
+    lines.sort();
+    assert_eq!(lines, vec![1, 3], "{:?}", plan.stayed);
+    assert_eq!(plan.stay_warnings.len(), 2);
+    assert_eq!(staged, before);
+}
+
+#[test]
+fn label_accepted_and_malformed_same_title_keeps_malformed_with_final_line() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[(
+        "work.md",
+        concat!(
+            "- [ ] #task Target [id:: target] ^target\n",
+            "- [ ] #task Source [id:: source] ^src\n",
+            "  - 🧱 **BLOCKS:** [[#^dep]]\n",
+            "- [ ] #task Same title\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^src]]\n",
+            "- [ ] #task Same title\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^src]] trailing prose\n",
+        ),
+    )]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("work.md", "src")], &[("work.md", "target")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("accepted plus malformed same title");
+    assert_eq!(plan.moved.len(), 1, "{:?}", plan.moved);
+    assert!(plan.moved[0].minted_block_id);
+    assert_eq!(plan.stayed.len(), 1, "{:?}", plan.stayed);
+    assert_eq!(plan.stayed[0].reason, StayReason::MalformedLine);
+    assert_eq!(plan.stayed[0].text, "Same title");
+    assert_eq!(plan.stay_warnings.len(), 1);
+    let work = staged.get(&PathBuf::from("work.md")).expect("work");
+    let stayed_line = plan.stayed[0].line;
+    let lines: Vec<&str> = work.lines().collect();
+    let reported = lines.get(stayed_line - 1).expect("stayed line exists");
+    assert!(reported.contains("Same title"), "{work}");
+    assert!(
+        work.lines()
+            .filter(|line| line.contains("Same title")
+                && !line.contains("DEPENDS ON"))
+            .count()
+            >= 2,
+        "{work}"
+    );
+}
+
+#[test]
+fn label_absorption_removes_inverse_plain_mirror() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[
+        ("src.md", "- [ ] #task Source ^src\n"),
+        (
+            "dest.md",
+            concat!(
+                "- [ ] #task Target ^dst\n",
+                "  - 🪢 **LINKED FROM:** [[dep#^dep]]\n",
+            ),
+        ),
+        (
+            "dep.md",
+            concat!(
+                "- [ ] #task Dependent ^dep\n",
+                "  - ⛓️ **DEPENDS ON:** [[src#^src]]\n",
+                "  - 🪢 **LINKS:** [[dest#^dst]]\n",
+            ),
+        ),
+    ]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("src.md", "src")], &[("dest.md", "dst")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("absorption with mirror");
+    assert_eq!(plan.stayed.len(), 0, "{:?}", plan.stayed);
+    assert_eq!(plan.moved.len(), 1);
+    assert_eq!(plan.absorbed_plain_links.len(), 1);
+    let dependent = staged.get(&PathBuf::from("dep.md")).expect("dep");
+    assert!(
+        dependent.contains("⛓️ **DEPENDS ON:** [[dest#^dst]]"),
+        "{dependent}"
+    );
+    assert!(!dependent.contains("**LINKS:**"), "{dependent}");
+    let destination = staged.get(&PathBuf::from("dest.md")).expect("dest");
+    assert!(
+        destination.contains("🧱 **BLOCKS:** [[dep#^dep]]"),
+        "{destination}"
+    );
+    assert!(!destination.contains("LINKED FROM"), "{destination}");
+    let source = staged.get(&PathBuf::from("src.md")).expect("src");
+    assert!(source.contains("**MOVED:**"), "{source}");
+    for report in &plan.absorbed_plain_links {
+        let source_note = staged
+            .get(&PathBuf::from(&report.source.path))
+            .expect("absorbed source note");
+        let target_note = staged
+            .get(&PathBuf::from(&report.target.path))
+            .expect("absorbed target note");
+        assert!(
+            source_note.lines().count() >= report.source.line,
+            "{source_note}"
+        );
+        assert!(
+            target_note.lines().count() >= report.target.line,
+            "{target_note}"
+        );
+    }
+}
+
+#[test]
+fn label_absorption_preserves_labelled_mention_and_malformed_mirrors() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[
+        ("src.md", "- [ ] #task Source ^src\n"),
+        (
+            "dest.md",
+            concat!(
+                "- [ ] #task Target ^dst\n",
+                "  - 🪢 **LINKED FROM:** [[dep#^dep]] • [[other#^o]] (follow-up of) • [[m#^m]] (💬 mentions)\n",
+            ),
+        ),
+        (
+            "dep.md",
+            concat!(
+                "- [ ] #task Dependent ^dep\n",
+                "  - ⛓️ **DEPENDS ON:** [[src#^src]]\n",
+                "  - 🪢 **LINKS:** [[dest#^dst]] • related to [[src#^src]]\n",
+            ),
+        ),
+        (
+            "other.md",
+            concat!(
+                "- [ ] #task Other ^o\n",
+                "  - 🪢 **LINKS:** follow-up of [[dest#^dst]]\n",
+            ),
+        ),
+        (
+            "m.md",
+            "- [ ] #task Mention [[dest#^dst]] in prose ^m\n",
+        ),
+    ]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("src.md", "src")], &[("dest.md", "dst")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("absorption preserves mirrors");
+    assert_eq!(plan.moved.len(), 1);
+    let destination = staged.get(&PathBuf::from("dest.md")).expect("dest");
+    let linked_from = task_child_for_test(destination, "dst", "LINKED FROM")
+        .expect("LINKED FROM survives");
+    assert!(!linked_from.contains("[[dep#^dep]]"), "{destination}");
+    assert!(linked_from.contains("follow-up of"), "{destination}");
+    assert!(linked_from.contains("💬 mentions"), "{destination}");
+    assert!(
+        destination.contains("🧱 **BLOCKS:** [[dep#^dep]]"),
+        "{destination}"
+    );
+
+    // Malformed LINKED FROM mirrors are left alone without failing the move.
+    let mut staged = notes_from(&[
+        ("src.md", "- [ ] #task Source ^src\n"),
+        (
+            "dest.md",
+            concat!(
+                "- [ ] #task Target ^dst\n",
+                "  - 🪢 **LINKED FROM:** [[dep#^dep]] extra\n",
+            ),
+        ),
+        (
+            "dep.md",
+            concat!(
+                "- [ ] #task Dependent ^dep\n",
+                "  - ⛓️ **DEPENDS ON:** [[src#^src]]\n",
+                "  - 🪢 **LINKS:** [[dest#^dst]]\n",
+            ),
+        ),
+    ]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("src.md", "src")], &[("dest.md", "dst")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("malformed mirror left alone");
+    assert_eq!(plan.moved.len(), 1);
+    let destination = staged.get(&PathBuf::from("dest.md")).expect("dest");
+    assert!(destination.contains("LINKED FROM"), "{destination}");
+    assert!(destination.contains("[[dep#^dep]] extra"), "{destination}");
+}
+
+#[test]
+fn label_uses_canonical_tab_indent_for_childless_endpoints() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[
+        ("src.md", "- [ ] #task Source ^src\n"),
+        ("dest.md", "- [ ] #task Target ^dst\n"),
+        (
+            "dep.md",
+            concat!(
+                "- [ ] #task Dependent ^dep\n",
+                "  - ⛓️ **DEPENDS ON:** [[src#^src]]\n",
+            ),
+        ),
+    ]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("src.md", "src")], &[("dest.md", "dst")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("canonical indent");
+    assert_eq!(plan.moved.len(), 1);
+    assert_eq!(
+        plan.moved_lines,
+        vec!["\t- 🧱 **MOVED:** [[dep#^dep]] → [[dest#^dst]]".to_string()]
+    );
+    let source = staged.get(&PathBuf::from("src.md")).expect("src");
+    assert!(
+        source.contains("\t- 🧱 **MOVED:** [[dep#^dep]] → [[dest#^dst]]"),
+        "{source}"
+    );
+    let destination = staged.get(&PathBuf::from("dest.md")).expect("dest");
+    assert!(
+        destination.contains("\t- 🧱 **BLOCKS:** [[dep#^dep]]"),
+        "{destination}"
+    );
 }

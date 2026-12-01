@@ -54,6 +54,17 @@ unrecognized `^prj` task.
 `MD-R14` asserts the one aggregate `(D,T)` move and both source-specific
 MOVED lines. Its Depends-On and BLOCKS postimages remain deduplicated.
 
+## Insertion indent reconciliation
+
+Fresh BLOCKS and MOVED inserts use the shared slot indent from
+`docs/task-dependencies.md` §14.17: keep an existing child's indent,
+otherwise use the parent indent plus one tab. Childless endpoints
+therefore expect a tab (`\t- …`), not two spaces. Earlier vectors pinned
+a label-path two-space default for childless tasks; the planner now
+reuses `moved_insert_slot` and `blocks_insert_slot` directly, so those
+`rule` expectations were corrected to the canonical tab without changing
+fates, membership, target verdicts, or the source-open invariant.
+
 ## Copy
 
 MD6 writes `{k} dependent(s)` and says plurals follow the count.
