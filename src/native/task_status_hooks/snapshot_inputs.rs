@@ -19,7 +19,7 @@ use chrono::{NaiveDate, NaiveDateTime, Timelike};
 use crate::native::{
     config as bob_config,
     pomodoro_homes::{HomeResolver, HomeSource, TypeRules},
-    pomodoro_themes::{journal as theme_journal, Catalog},
+    pomodoro_themes::journal as theme_journal,
     pref_journal,
     vault_links::{self, LinkResolution, NoteIndex},
 };
@@ -251,89 +251,13 @@ pub(crate) fn fold_captured_journals(
     (prefs, warnings)
 }
 
-/// Build the theme catalog from captured buffers only: daily-history
-/// and root-area notes come from the already-scanned vault buffers,
-/// configuration from the captured config bytes, and prefs from the
-/// captured journal bytes. No cache, no filesystem reads.
-pub(crate) fn catalog_from_snapshots(
-    today: NaiveDate,
-    sources: &crate::native::config::themes::ThemeSources,
-    prefs: theme_journal::Prefs,
-    journal_warnings: Vec<String>,
-    files: &[crate::native::task_status_hooks::FileScan],
-    daily_contents: &str,
-) -> Catalog {
-    use crate::native::pomodoro_themes::scan;
-    // Past history: every captured daily note with a canonical date
-    // before today, scanned from its captured bytes.
-    let mut dated: Vec<(NaiveDate, Vec<scan::FileTheme>)> = Vec::new();
-    for file in files {
-        let Some(date) = super::sync::canonical_daily_date(&file.relative_path)
-        else {
-            continue;
-        };
-        if date >= today {
-            continue;
-        }
-        let themes = scan::scan_contents(&file.contents);
-        if !themes.is_empty() {
-            dated.push((date, themes));
-        }
-    }
-    dated.sort_by_key(|(date, _)| *date);
-    let mut records = BTreeMap::new();
-    let mut days: BTreeMap<NaiveDate, BTreeSet<String>> = BTreeMap::new();
-    for (date, themes) in dated {
-        merge_snapshot_file(&mut records, &mut days, date, &themes);
-    }
-    // Today: the captured daily ledger, never a re-read.
-    let today_themes = scan::scan_contents(daily_contents);
-    merge_snapshot_file(&mut records, &mut days, today, &today_themes);
-    // Mark today's presence like the live merger.
-    for theme in &today_themes {
-        if let Some(record) = records.get_mut(&theme.key) {
-            record.today = Some(if theme.open {
-                crate::native::pomodoro_themes::TodayPresence::Open
-            } else {
-                crate::native::pomodoro_themes::TodayPresence::Closed
-            });
-        }
-    }
-    // Root areas: top-level captured notes with area frontmatter.
-    let mut areas = BTreeMap::new();
-    for file in files {
-        if file.relative_path.components().count() != 1 {
-            continue;
-        }
-        let Some(name) = file
-            .relative_path
-            .file_name()
-            .and_then(|name| name.to_str())
-        else {
-            continue;
-        };
-        if !name.ends_with(".md") {
-            continue;
-        }
-        let stem = name.trim_end_matches(".md");
-        let key = crate::native::plan_budget::normalize_component(stem);
-        if let Some(hue) = scan::root_area_hue(stem, &file.contents) {
-            areas.insert(key, hue);
-        }
-    }
-    let mut warnings = journal_warnings;
-    if let Some(warning) = sources.warning.clone() {
-        warnings.push(warning);
-    }
-    Catalog::from_snapshot_parts(
-        today,
-        records,
-        days,
-        prefs,
-        areas,
-        sources.clone(),
-        warnings,
-    )
+pub(crate) fn merge_snapshot_file_for_reconcile(
+    records: &mut BTreeMap<String, crate::native::pomodoro_themes::ThemeRecord>,
+    days: &mut BTreeMap<NaiveDate, BTreeSet<String>>,
+    date: NaiveDate,
+    themes: &[crate::native::pomodoro_themes::scan::FileTheme],
+) {
+    merge_snapshot_file(records, days, date, themes);
 }
 
 fn merge_snapshot_file(
@@ -827,14 +751,20 @@ dependencies:
             themes: None,
             warning: None,
         };
-        let catalog = catalog_from_snapshots(
-            today,
-            &sources,
-            theme_journal::Prefs::default(),
-            Vec::new(),
-            &files,
-            daily_contents,
-        );
+        let empty_facts: std::collections::BTreeMap<
+            String,
+            crate::native::task_status_hooks::facts::ReconcileFileFact,
+        > = std::collections::BTreeMap::new();
+        let catalog =
+            crate::native::task_status_hooks::facts::catalog_from_cached_facts(
+                today,
+                &sources,
+                theme_journal::Prefs::default(),
+                Vec::new(),
+                &files,
+                daily_contents,
+                &empty_facts,
+            );
         // Past history comes from the captured buffer, not a re-read.
         assert!(
             catalog.records().next().is_some() || catalog.warnings().is_empty()

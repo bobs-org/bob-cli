@@ -22,7 +22,16 @@ reuse these facts.
 The Tasks namespace fingerprints the effective Tasks settings. The `snapshot-facts`
 namespace stores per-note frontmatter and retained bodies for vault snapshots. The
 `project-facts` namespace stores per-file project parsing, typed-note membership, and
-raw schedules; dash visibility and parent resolution are recomputed after load. Every
+raw schedules; dash visibility and parent resolution are recomputed after load. The
+`reconcile-facts` namespace stores per-note task lines plus the pomodoro theme and
+root-area hue inputs derived from the same bytes; the raw Tasks settings bytes (not
+just the parsed filter) fingerprint its inputs, and dependency assembly, schedule
+judgments, journal folding, edits, and reports are recomputed after load. Reconcile
+captures every note's exact bytes up front for its guarded read-set preflight and
+reuses facts only by the digest of those captured bytes, path, settings, and build
+identity through a captured-bytes entrypoint that never re-reads file contents; the
+same storage, maintenance-lock admission, and bypass rules apply. Archive notes loaded
+on demand after the initial scan keep their direct parse path. Every
 namespace also includes the Bob package version and running executable identity: its
 canonical path, size, modification time, and available Unix device, inode, and change
 time. If Bob cannot identify the vault or executable reliably, it scans normally without

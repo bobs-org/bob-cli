@@ -566,6 +566,10 @@ pub(super) fn plan_pending(
             .map_err(|error| capture_to_sync("read Tasks settings", error))?
             .as_deref(),
     );
+    // Raw settings bytes fingerprint the cached facts. Copy them before
+    // the snapshot moves into the read-set.
+    let settings_bytes_owned: Option<Vec<u8>> =
+        settings_snapshot.bytes().map(|bytes| bytes.to_vec());
     push_unique_input(&mut inputs, settings_snapshot);
     let markdown_files = markdown_files(&request.bob_dir).map_err(|error| {
         SyncError::io("scan vault", &request.bob_dir, error)
@@ -575,7 +579,13 @@ pub(super) fn plan_pending(
     let previous_daily_path =
         previous_daily_path(&request.bob_dir, &markdown_files, anchor);
     let canonical_daily_path = daily_path.canonicalize().ok();
-    let mut files = Vec::with_capacity(markdown_files.len());
+    // Snapshot-inputs: capture every note's exact bytes first for the
+    // guarded read-set, exactly as before (membership, UTF-8, and error
+    // behavior unchanged). File-local grammar then hydrates from the
+    // reconcile-facts cache keyed by those exact bytes, never by a second
+    // disk read that could race the captured snapshot.
+    let mut captured_strings: Vec<(PathBuf, PathBuf, String)> =
+        Vec::with_capacity(markdown_files.len());
     for path in markdown_files {
         let same_as_daily = path == daily_path
             || canonical_daily_path.as_ref().is_some_and(|daily| {
@@ -600,7 +610,37 @@ pub(super) fn plan_pending(
                     path.display()
                 ))
             })?;
-        let tasks = parse_tasks(&contents, &settings);
+        captured_strings.push((path, relative_path, contents));
+    }
+    let captured_bytes: Vec<(PathBuf, String, Vec<u8>)> = captured_strings
+        .iter()
+        .map(|(path, relative, contents)| {
+            (
+                path.clone(),
+                relative.to_string_lossy().replace('\\', "/"),
+                contents.as_bytes().to_vec(),
+            )
+        })
+        .collect();
+    let cached_facts = super::facts::load_reconcile_facts(
+        &request.bob_dir,
+        &captured_bytes,
+        &settings,
+        settings_bytes_owned.as_deref(),
+    )
+    .map_err(|error| {
+        SyncError::io("read note", &error.path.clone(), error.error)
+    })?;
+    let mut files = Vec::with_capacity(captured_strings.len());
+    for (path, relative_path, contents) in captured_strings {
+        let relative_slash = relative_path.to_string_lossy().replace('\\', "/");
+        // Every captured note was just validated as UTF-8 above, so its
+        // cached fact is always present; the fallback re-parses the same
+        // captured bytes and never touches disk.
+        let tasks = cached_facts.get(&relative_slash).map_or_else(
+            || parse_tasks(&contents, &settings),
+            super::facts::hydrate_tasks,
+        );
         files.push(FileScan {
             path,
             relative_path,
@@ -1338,13 +1378,17 @@ pub(super) fn plan_pending(
         // Journal warnings match the live reader's bounded phrasing.
         let _ = warning;
     }
-    let snapshot_catalog = snapshot_inputs::catalog_from_snapshots(
+    // Theme catalog from cached file-local facts. Planning projections
+    // rewrite task lines and dependency metadata in memory, never pomodoro
+    // entries or frontmatter, so cached theme/area inputs stay valid.
+    let snapshot_catalog = super::facts::catalog_from_cached_facts(
         anchor,
         &captured_config.theme_sources,
         captured_journals.prefs.clone(),
         captured_journals.warnings.clone(),
         &files,
         &daily_contents,
+        &cached_facts,
     );
     // Type-agreement pass: run the shared applier over today's open
     // entries after blocked-link consumption. Renaming never empties an

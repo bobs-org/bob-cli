@@ -263,6 +263,7 @@ impl Request {
 mod blocks;
 mod coalesce;
 mod compose;
+pub(super) mod facts;
 mod model;
 mod output;
 mod parse;

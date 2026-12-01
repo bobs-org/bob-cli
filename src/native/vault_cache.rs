@@ -107,6 +107,37 @@ where
     )
 }
 
+/// Captured-bytes variant for writers that already hold exact input bytes.
+///
+/// `captured` carries the absolute path, vault-relative slash path, and the
+/// exact bytes the caller's read-set validation will check. The cache never
+/// re-reads file contents: a hit reuses facts whose stored content digest
+/// matches these bytes, a miss parses these bytes. One stat per file gates
+/// persistence (trustworthy, size-matching, non-racy); a stat miss only
+/// skips persistence for that file, never its parse.
+pub(crate) fn load_namespace_captured<T>(
+    vault: &Path,
+    captured: &[(PathBuf, String, Vec<u8>)],
+    namespace: &str,
+    namespace_schema: u32,
+    input_fingerprint: &[u8],
+    mut parse: impl FnMut(&Path, &str, &[u8]) -> Result<Vec<T>, CacheError>,
+) -> Result<BTreeMap<String, Vec<T>>, CacheError>
+where
+    T: Serialize + DeserializeOwned + Clone,
+{
+    load_namespace_captured_at(
+        vault,
+        captured,
+        namespace,
+        namespace_schema,
+        input_fingerprint,
+        SystemTime::now,
+        ob::try_admit_cache_write,
+        &mut parse,
+    )
+}
+
 /// Lenient variant for scanners with partial-snapshot error policies.
 ///
 /// Per-file open, read, and parse failures are collected as [`CacheError`]
@@ -303,6 +334,141 @@ where
         persist(&cache_root, &cache_path, namespace, &bytes);
     }
     Ok((output, errors))
+}
+
+fn load_namespace_captured_at<T, Admission>(
+    vault: &Path,
+    captured: &[(PathBuf, String, Vec<u8>)],
+    namespace: &str,
+    namespace_schema: u32,
+    input_fingerprint: &[u8],
+    mut clock: impl FnMut() -> SystemTime,
+    mut admit_cache_write: impl FnMut() -> Option<Admission>,
+    parse: &mut impl FnMut(&Path, &str, &[u8]) -> Result<Vec<T>, CacheError>,
+) -> Result<BTreeMap<String, Vec<T>>, CacheError>
+where
+    T: Serialize + DeserializeOwned + Clone,
+{
+    if namespace.is_empty()
+        || !namespace
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+    {
+        return Err(CacheError::new(
+            vault,
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid cache namespace",
+            ),
+        ));
+    }
+
+    if bob_env::var("BOB_NO_CACHE").is_ok_and(|value| value == "1") {
+        let mut output = BTreeMap::new();
+        for (path, relative, bytes) in captured {
+            let facts = parse(path, relative, bytes)?;
+            output.insert(relative.clone(), facts);
+        }
+        return Ok(output);
+    }
+
+    let canonical_vault = fs::canonicalize(vault).ok();
+    let build = BuildIdentity::current();
+    let (Some(canonical_vault), Some(build)) = (canonical_vault, build) else {
+        let mut output = BTreeMap::new();
+        for (path, relative, bytes) in captured {
+            let facts = parse(path, relative, bytes)?;
+            output.insert(relative.clone(), facts);
+        }
+        return Ok(output);
+    };
+    let vault_identity = canonical_vault.to_string_lossy().into_owned();
+    let input_sha256 = digest(input_fingerprint);
+    let vault_key = digest(vault_identity.as_bytes());
+    let cache_root = bob_env::bob_cli_cache_dir()
+        .join("vault-cache")
+        .join(vault_key);
+    let cache_path = cache_root.join(format!("{namespace}.json"));
+
+    let old_bytes = fs::read(&cache_path).ok();
+    let old_envelope = old_bytes
+        .as_deref()
+        .and_then(|bytes| {
+            serde_json::from_slice::<Envelope<Vec<T>>>(bytes).ok()
+        })
+        .filter(|envelope| {
+            envelope.schema == ENVELOPE_SCHEMA
+                && envelope.namespace == namespace
+                && envelope.namespace_schema == namespace_schema
+                && envelope.vault_identity == vault_identity
+                && envelope.input_sha256 == input_sha256
+                && envelope.package_version == env!("CARGO_PKG_VERSION")
+                && envelope.build == build
+        });
+
+    let mut entries = BTreeMap::new();
+    let mut output = BTreeMap::new();
+    for (path, relative, bytes) in captured {
+        let content_sha256 = digest(bytes);
+        let cached = old_envelope
+            .as_ref()
+            .and_then(|envelope| envelope.files.get(relative));
+
+        let facts = if let Some(cached) = cached
+            && cached.content_sha256 == content_sha256
+        {
+            cached.facts.clone()
+        } else {
+            parse(path, relative, bytes)?
+        };
+        output.insert(relative.clone(), facts.clone());
+
+        // Persistence is gated by a current stat, never by a second read.
+        // A file that changed after capture keeps this run's parsed facts
+        // but leaves no entry: the size check rejects most post-capture
+        // mutations, and any same-size slip heals on the next run when the
+        // new captured digest misses.
+        if let Some(fingerprint) = Fingerprint::from_path(path)
+            && fingerprint.is_trustworthy()
+            && fingerprint.size == Some(bytes.len() as u64)
+            && !is_racy(fingerprint.mtime_ns, clock())
+        {
+            entries.insert(
+                relative.clone(),
+                CacheEntry {
+                    fingerprint,
+                    content_sha256,
+                    racy: false,
+                    facts,
+                },
+            );
+        }
+    }
+
+    let envelope = Envelope {
+        schema: ENVELOPE_SCHEMA,
+        namespace: namespace.to_string(),
+        namespace_schema,
+        vault_identity,
+        input_sha256,
+        package_version: env!("CARGO_PKG_VERSION").to_string(),
+        build,
+        files: entries,
+    };
+    if let (Ok(new_bytes), Some(old_bytes)) =
+        (serde_json::to_vec(&envelope), old_bytes.as_deref())
+        && new_bytes == old_bytes
+    {
+        return Ok(output);
+    }
+
+    if let Ok(bytes) = serde_json::to_vec(&envelope)
+        && let Some(admission) = admit_cache_write()
+    {
+        let _admission = admission;
+        persist(&cache_root, &cache_path, namespace, &bytes);
+    }
+    Ok(output)
 }
 
 fn load_namespace_at<T, Admission>(
@@ -923,6 +1089,100 @@ mod tests {
         assert_eq!(
             fs::metadata(&cache_path).unwrap().modified().unwrap(),
             before_metadata.modified().unwrap()
+        );
+    }
+
+    #[test]
+    fn captured_bytes_hit_without_rereading_disk() {
+        let _serial = serial_cache_test();
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let cache_home = temp.path().join("cache");
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("Note.md"), "stable input").unwrap();
+        let _env = scoped_cache_env(&cache_home);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let safe_time = SystemTime::now() + Duration::from_secs(5);
+        let captured = |bytes: &[u8]| {
+            vec![(vault.join("Note.md"), "Note.md".to_string(), bytes.to_vec())]
+        };
+        let load = |captured: &[(PathBuf, String, Vec<u8>)]| {
+            load_namespace_captured_at(
+                &vault,
+                captured,
+                "captured-test",
+                1,
+                b"settings",
+                || safe_time,
+                || Some(()),
+                &mut |path, _, bytes| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    let text = std::str::from_utf8(bytes).map_err(|error| {
+                        CacheError::new(
+                            path,
+                            io::Error::new(io::ErrorKind::InvalidData, error),
+                        )
+                    })?;
+                    Ok(vec![text.to_string()])
+                },
+            )
+            .unwrap()
+        };
+
+        let first = load(&captured(b"stable input"));
+        assert_eq!(first["Note.md"], ["stable input"]);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // Mutate the file on disk without changing the captured bytes:
+        // the digest hit must reuse facts without a second content read.
+        fs::write(vault.join("Note.md"), "changed on disk").unwrap();
+        let second = load(&captured(b"stable input"));
+        assert_eq!(second, first);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // New captured bytes miss by digest and reparse exactly those bytes.
+        let third = load(&captured(b"changed on disk"));
+        assert_eq!(third["Note.md"], ["changed on disk"]);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn captured_refused_admission_keeps_results_without_persisting() {
+        let _serial = serial_cache_test();
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let cache_home = temp.path().join("cache");
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("Note.md"), "source").unwrap();
+        let _env = scoped_cache_env(&cache_home);
+        let captured = vec![(
+            vault.join("Note.md"),
+            "Note.md".to_string(),
+            b"source".to_vec(),
+        )];
+        let output = load_namespace_captured_at(
+            &vault,
+            &captured,
+            "captured-lock-test",
+            1,
+            b"settings",
+            SystemTime::now,
+            || None::<()>,
+            &mut |path, _, bytes| {
+                let text = std::str::from_utf8(bytes).map_err(|error| {
+                    CacheError::new(
+                        path,
+                        io::Error::new(io::ErrorKind::InvalidData, error),
+                    )
+                })?;
+                Ok(vec![text.to_string()])
+            },
+        )
+        .unwrap();
+        assert_eq!(output["Note.md"], ["source"]);
+        assert!(
+            !cache_home.join("bob-cli/vault-cache").exists(),
+            "refused admission must skip persistence"
         );
     }
 
