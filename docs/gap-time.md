@@ -320,8 +320,13 @@ Day Strip setting. A live week row shares the Day Strip's minute timer even
 when that ribbon is hidden. Older Bob versions without `charts.when` keep the
 saved When choice and render the best supported Roots/Types fallback.
 
-The Stats Dash coverage/gaps tiles and Gap Time panels are tracked separately
-in `stats-dash-gap-time`.
+The Stats Dash paints `gaps` and `coverage` as span tiles (Bob's headline,
+color, and direction) and a minutes-axis span-bar chart: height is the day's
+span, tracked is solid below, gap time is bare above. The Gap time family
+shows the selected day's ranked gaps and today's `x=~HHMM` fill, plus the
+window's size buckets and hour heatmap from parent `gap_time`. Missing
+coverage hatches. Older Bob without `gap_time`/`day_spans` degrades without
+probing. See [Obsidian Stats block](stats.md#obsidian-stats-block).
 
 ### Capture panel
 

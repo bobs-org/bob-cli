@@ -1419,6 +1419,24 @@ The context panel follows the focused metric family:
 - Checklist metrics show a daily state calendar and, when supplied, the full chore
   summary/grid. Filled cells mean met, outlined cells mean missed, blank cells mean not
   due, and crossed cells mean missing or not tracked.
+- Span metrics (`gaps`, `coverage`) keep the supplied headline, color, and
+  direction on the tiles (`coverage` green/up pooled, `gaps` gray/down median).
+  The focus chart is a minutes-axis span bar: bar height is that day's span
+  (`den`), solid tracked (`num`) sits below, and gap time is the bare remainder
+  above. Short 100% days stay short. Coverage is Bob's pooled `num`/`den`, never
+  a mean of daily percentages. Missing denominators hatch; a gaps value is never
+  used as height. The chart skips ratio bands, rolling medians, prior ticks, and
+  clock splits: span geometry is clock-blind and shares the Worked fetch. Hover
+  names span, tracked, gaps, and coverage. The **Gap time** family under the
+  chart shows the selected day's ranked gaps, today's open-gap copy (when
+  `fill` is nonempty, via `copyChips.copy`), warnings, and overlap, plus the
+  parent window's size buckets, 24 hour cells, and largest gaps. Window panels
+  keep the parent `gap_time` even when a day is pinned. A selected day missing
+  from a truncated or grouped `day_spans` list fetches `D..D` on the Worked
+  clock once and caches the block on the view. Older reports without
+  `gap_time`/`day_spans` never probe. A 60-second tick advances only today's
+  open-gap copy from `as_of`; settled totals stay authoritative. Opt the tiles
+  onto the glance with `overview: [worked, gaps, coverage, done]`.
 
 The **Focus metric** selector includes every metric returned in the report, even when a
 metric is not in the overview tiles. Selecting a tile or metric keeps the chart and its
