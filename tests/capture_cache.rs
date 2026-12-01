@@ -200,8 +200,9 @@ fn capture_targets_rebuilds_notebook_and_album_results_after_source_edits() {
     );
     let record = rows
         .iter()
-        .find(|target| target["route"] == "meal/")
-        .expect("album-only record change creates meal route");
+        .find(|target| target["route"] == "eat/")
+        .expect("album-only record change refreshes the eat route");
+    assert_eq!(record["type"], "meal");
     assert_eq!(record["label"], "Meal");
     assert_eq!(record["count"], 1);
 

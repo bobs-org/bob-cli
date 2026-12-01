@@ -288,6 +288,7 @@ mod tests {
         let (policy, reads) = build_notebook_policy(
             root,
             candidate_notebook_routes("Try @git#config and @git^ideas"),
+            None,
         );
         let info = policy.get("git").unwrap();
         assert_eq!(info.title, "Git");
@@ -338,6 +339,7 @@ mod tests {
             candidate_notebook_routes(
                 "@scalar note @flow note @block note @bare note",
             ),
+            None,
         );
         for route in ["scalar", "flow", "block", "bare"] {
             assert!(policy.get(route).is_some(), "{route}");
@@ -357,11 +359,13 @@ mod tests {
         let (_, no_reads) = build_notebook_policy(
             root,
             candidate_notebook_routes("Unrouted prose"),
+            None,
         );
         assert!(no_reads.is_empty());
         let (_, reads) = build_notebook_policy(
             root,
             candidate_notebook_routes("@notes one\n@notes two\nlast @notes"),
+            None,
         );
         assert_eq!(
             reads
