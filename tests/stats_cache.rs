@@ -49,45 +49,6 @@ fn fixture(harness: &Harness) {
     harness.age_file(&harness.vault().join("2026/20260710.md"));
 }
 
-fn run(
-    harness: &Harness,
-    binary: &Path,
-    args: &[&str],
-    bypass: bool,
-) -> std::process::Output {
-    harness
-        .command(binary, args, bypass)
-        .output()
-        .expect("run stats cache consumer")
-}
-
-fn poison_fact(
-    cache_file: &Path,
-    relative_path: &str,
-    index: usize,
-    field: &str,
-    value: &str,
-) {
-    let mut envelope: Value =
-        serde_json::from_slice(&fs::read(cache_file).expect("read cache"))
-            .expect("valid cache envelope");
-    let facts = envelope["files"][relative_path]["facts"]
-        .as_array_mut()
-        .expect("cached facts");
-    assert!(index < facts.len(), "requested cache fact exists");
-    let mut target = &mut facts[index];
-    for segment in field.split('.') {
-        if let Ok(array_index) = segment.parse::<usize>() {
-            target = &mut target[array_index];
-        } else {
-            target = &mut target[segment];
-        }
-    }
-    *target = Value::String(value.to_string());
-    fs::write(cache_file, serde_json::to_vec(&envelope).unwrap())
-        .expect("write cache sentinel");
-}
-
 fn run_at(
     harness: &Harness,
     binary: &Path,
@@ -113,7 +74,7 @@ fn stats_cache_warm_bypass_and_cross_binary_parity() {
     let harness = Harness::new();
     fixture(&harness);
 
-    let cold = run(&harness, Path::new(BOB_BIN), &STATS_ARGS, false);
+    let cold = harness.run(Path::new(BOB_BIN), &STATS_ARGS, false);
     assert!(
         cold.status.success(),
         "{}",
@@ -123,7 +84,7 @@ fn stats_cache_warm_bypass_and_cross_binary_parity() {
     assert!(cache.exists(), "stats-facts namespace was written");
     let original_cache = fs::read(&cache).expect("read stats cache");
 
-    let warm = run(&harness, Path::new(BOB_BIN), &STATS_ARGS, false);
+    let warm = harness.run(Path::new(BOB_BIN), &STATS_ARGS, false);
     assert!(warm.status.success());
     assert_same_output(&cold, &warm);
     assert_eq!(fs::read(&cache).unwrap(), original_cache);
@@ -153,7 +114,7 @@ fn stats_cache_warm_bypass_and_cross_binary_parity() {
     assert_eq!(fs::read(&cache).unwrap(), original_cache);
 
     let before_bypass = fs::read(&cache).unwrap();
-    let bypass = run(&harness, Path::new(BOB_BIN), &STATS_ARGS, true);
+    let bypass = harness.run(Path::new(BOB_BIN), &STATS_ARGS, true);
     assert!(bypass.status.success());
     assert_same_output(&cold, &bypass);
     assert_eq!(fs::read(&cache).unwrap(), before_bypass);
@@ -166,14 +127,20 @@ fn stats_cache_warm_bypass_and_cross_binary_parity() {
             ["created"],
         "2026-07-01"
     );
-    poison_fact(&cache, "tasks.md", 0, "tasks.0.created", "2026-07-10");
+    harness.poison_fact(
+        &cache,
+        "tasks.md",
+        0,
+        "tasks.0.created",
+        "2026-07-10",
+    );
 
-    let poisoned = run(&harness, Path::new(BOB_BIN), &STATS_ARGS, false);
+    let poisoned = harness.run(Path::new(BOB_BIN), &STATS_ARGS, false);
     assert!(poisoned.status.success());
     assert_ne!(poisoned.stdout, cold.stdout, "warm cache fact was used");
 
     let copied = harness.copy_binary(Path::new(BOB_BIN), "bob-stats-copy");
-    let rebuilt = run(&harness, &copied, &STATS_ARGS, false);
+    let rebuilt = harness.run(&copied, &STATS_ARGS, false);
     assert!(
         rebuilt.status.success(),
         "{}",
@@ -194,7 +161,7 @@ fn periods_brief_matches_stats_cache_bypass() {
     fixture(&harness);
     let args = ["periods", "brief", "2026-07-10", "-f", "json"];
 
-    let cold = run(&harness, Path::new(BOB_BIN), &args, false);
+    let cold = harness.run(Path::new(BOB_BIN), &args, false);
     assert!(
         cold.status.success(),
         "{}",
@@ -203,12 +170,12 @@ fn periods_brief_matches_stats_cache_bypass() {
     let cache = harness.cache_file("stats-facts");
     assert!(cache.exists(), "periods brief uses stats-facts");
 
-    let warm = run(&harness, Path::new(BOB_BIN), &args, false);
+    let warm = harness.run(Path::new(BOB_BIN), &args, false);
     assert!(warm.status.success());
     assert_same_output(&cold, &warm);
 
     let before_bypass = fs::read(&cache).unwrap();
-    let bypass = run(&harness, Path::new(BOB_BIN), &args, true);
+    let bypass = harness.run(Path::new(BOB_BIN), &args, true);
     assert!(bypass.status.success());
     assert_same_output(&cold, &bypass);
     assert_eq!(fs::read(cache).unwrap(), before_bypass);

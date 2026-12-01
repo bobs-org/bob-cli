@@ -55,6 +55,13 @@ impl Harness {
             .expect("set note mtime outside the racy window");
     }
 
+    #[allow(dead_code)] // Each integration crate includes this module independently.
+    pub fn run(&self, binary: &Path, args: &[&str], bypass: bool) -> Output {
+        self.command(binary, args, bypass)
+            .output()
+            .expect("run cached consumer subprocess")
+    }
+
     pub fn command(
         &self,
         binary: &Path,
@@ -98,6 +105,35 @@ impl Harness {
         )
         .expect("preserve executable permissions");
         copied.canonicalize().unwrap()
+    }
+
+    #[allow(dead_code)] // Only cache parity suites that poison sentinels need this.
+    pub fn poison_fact(
+        &self,
+        cache_file: &Path,
+        relative_path: &str,
+        index: usize,
+        field: &str,
+        value: &str,
+    ) {
+        let mut envelope: Value =
+            serde_json::from_slice(&fs::read(cache_file).expect("read cache"))
+                .expect("valid cache envelope");
+        let facts = envelope["files"][relative_path]["facts"]
+            .as_array_mut()
+            .expect("cached facts");
+        assert!(index < facts.len(), "requested cache fact exists");
+        let mut target = &mut facts[index];
+        for segment in field.split('.') {
+            if let Ok(array_index) = segment.parse::<usize>() {
+                target = &mut target[array_index];
+            } else {
+                target = &mut target[segment];
+            }
+        }
+        *target = Value::String(value.to_string());
+        fs::write(cache_file, serde_json::to_vec(&envelope).unwrap())
+            .expect("write cache sentinel");
     }
 
     pub fn read_envelope(&self, cache_file: &Path) -> Value {
