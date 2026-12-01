@@ -257,6 +257,17 @@ pub(crate) fn scan_capture_targets(bob_dir: &Path) -> CaptureTargetsReport {
     scan_capture_targets_inner(bob_dir)
 }
 
+/// Completion reads the same route inventory without persisting a snapshot
+/// cache entry as a side effect.
+pub(crate) fn scan_capture_targets_for_completion(
+    bob_dir: &Path,
+) -> CaptureTargetsReport {
+    scan_capture_targets_inner_with_cache_policy(
+        bob_dir,
+        SnapshotCachePolicy::ReadOnly,
+    )
+}
+
 /// Opt-in route scan that also offers notebooks as capture destinations.
 /// The base [`scan_capture_targets`] stays task-only; only `bob
 /// capture-targets` and route completion use this scanner. Notebook rows
@@ -265,17 +276,32 @@ pub(crate) fn scan_capture_targets(bob_dir: &Path) -> CaptureTargetsReport {
 pub(crate) fn scan_capture_targets_with_notebooks(
     bob_dir: &Path,
 ) -> CaptureTargetsReport {
-    scan_capture_targets_with_notebooks_inner(bob_dir)
+    scan_capture_targets_with_notebooks_inner(
+        bob_dir,
+        SnapshotCachePolicy::Writable,
+    )
+}
+
+/// Completion reads the notebook-inclusive route inventory without
+/// persisting a snapshot cache entry as a side effect.
+pub(crate) fn scan_capture_targets_with_notebooks_for_completion(
+    bob_dir: &Path,
+) -> CaptureTargetsReport {
+    scan_capture_targets_with_notebooks_inner(
+        bob_dir,
+        SnapshotCachePolicy::ReadOnly,
+    )
 }
 
 fn scan_capture_targets_with_notebooks_inner(
     bob_dir: &Path,
+    cache_policy: SnapshotCachePolicy,
 ) -> CaptureTargetsReport {
     let entries = match read_sorted_root_directory(bob_dir) {
         Ok(entries) => entries,
         Err(error) => return root_directory_error(error),
     };
-    let snapshot = VaultSnapshot::load(bob_dir);
+    let snapshot = snapshot_for_cache_policy(bob_dir, cache_policy);
     let context = RecordContext::from_registry(
         super::albums::registry::AlbumRegistry::from_snapshot(
             bob_dir, &snapshot,
@@ -343,12 +369,38 @@ fn collect_notebook_targets(
     targets
 }
 
+#[derive(Clone, Copy)]
+enum SnapshotCachePolicy {
+    Writable,
+    ReadOnly,
+}
+
+fn snapshot_for_cache_policy(
+    bob_dir: &Path,
+    cache_policy: SnapshotCachePolicy,
+) -> VaultSnapshot {
+    match cache_policy {
+        SnapshotCachePolicy::Writable => VaultSnapshot::load(bob_dir),
+        SnapshotCachePolicy::ReadOnly => VaultSnapshot::load_read_only(bob_dir),
+    }
+}
+
 fn scan_capture_targets_inner(bob_dir: &Path) -> CaptureTargetsReport {
+    scan_capture_targets_inner_with_cache_policy(
+        bob_dir,
+        SnapshotCachePolicy::Writable,
+    )
+}
+
+fn scan_capture_targets_inner_with_cache_policy(
+    bob_dir: &Path,
+    cache_policy: SnapshotCachePolicy,
+) -> CaptureTargetsReport {
     let entries = match read_sorted_root_directory(bob_dir) {
         Ok(entries) => entries,
         Err(error) => return root_directory_error(error),
     };
-    let snapshot = VaultSnapshot::load(bob_dir);
+    let snapshot = snapshot_for_cache_policy(bob_dir, cache_policy);
     let context = RecordContext::from_registry(
         super::albums::registry::AlbumRegistry::from_snapshot(
             bob_dir, &snapshot,

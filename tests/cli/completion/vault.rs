@@ -650,6 +650,17 @@ fn completion_is_read_only() {
             "words {words:?}: {}",
             stderr(&output)
         );
+        let unexpected_cache_files =
+            unexpected_completion_cache_files(&xdg_cache);
+        assert!(
+            unexpected_cache_files.is_empty(),
+            "completion for {words:?} wrote unexpected cache files: {}",
+            unexpected_cache_files
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
 
     assert_eq!(
@@ -663,20 +674,6 @@ fn completion_is_read_only() {
             is_empty_dir(directory),
             "completion wrote to {}",
             directory.display()
-        );
-    }
-    // PT3 permits disposable theme indexes, while completion must still leave
-    // the vault, preferences, and unrelated cache namespaces untouched.
-    for path in tree_hashes(&xdg_cache).keys() {
-        let name = path.file_name().unwrap().to_string_lossy();
-        assert!(
-            path.parent() == Some(Path::new("bob-cli/themes"))
-                && (name == "catalog-v1.json"
-                    || name == "known-keys-v1.json"
-                    || (name.starts_with("completion-v1-")
-                        && name.ends_with(".json"))),
-            "completion wrote unexpected cache file: {}",
-            path.display()
         );
     }
 }
@@ -716,6 +713,20 @@ fn tree_hashes(root: &Path) -> HashMap<PathBuf, String> {
         }
     }
     hashes
+}
+
+fn unexpected_completion_cache_files(root: &Path) -> Vec<PathBuf> {
+    tree_hashes(root)
+        .into_keys()
+        .filter(|path| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            !(path.parent() == Some(Path::new("bob-cli/themes"))
+                && (name == "catalog-v1.json"
+                    || name == "known-keys-v1.json"
+                    || (name.starts_with("completion-v1-")
+                        && name.ends_with(".json"))))
+        })
+        .collect()
 }
 
 /// Restores owner write (`0755` directories, `0644` files) on drop.

@@ -167,6 +167,31 @@ where
     )
 }
 
+/// Load cached facts for a read-only caller. Existing entries may be used,
+/// but parsing a changed or uncached file never persists a replacement.
+pub(crate) fn load_namespace_lenient_read_only<T>(
+    vault: &Path,
+    paths: &[PathBuf],
+    namespace: &str,
+    namespace_schema: u32,
+    input_fingerprint: &[u8],
+    parse: impl FnMut(&Path, &str, &[u8]) -> Result<Vec<T>, CacheError>,
+) -> Result<(BTreeMap<String, Vec<T>>, Vec<CacheError>), CacheError>
+where
+    T: Serialize + DeserializeOwned + Clone,
+{
+    load_namespace_lenient_at::<T, ()>(
+        vault,
+        paths,
+        namespace,
+        namespace_schema,
+        input_fingerprint,
+        SystemTime::now,
+        || None,
+        parse,
+    )
+}
+
 fn load_namespace_lenient_at<T, Admission>(
     vault: &Path,
     paths: &[PathBuf],

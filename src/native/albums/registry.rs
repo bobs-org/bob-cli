@@ -251,6 +251,13 @@ impl AlbumRegistry {
         Self::from_snapshot(bob_dir, &snapshot)
     }
 
+    /// Discover through a snapshot that can reuse cache entries but never
+    /// persists newly parsed facts.
+    pub(crate) fn discover_read_only(bob_dir: &Path) -> Self {
+        let snapshot = VaultSnapshot::load_read_only(bob_dir);
+        Self::from_snapshot(bob_dir, &snapshot)
+    }
+
     pub(crate) fn is_for_target(&self, bob_dir: &Path) -> bool {
         paths_equal(&self.vault_root, bob_dir)
     }

@@ -133,6 +133,12 @@ impl RecordContext {
         }
     }
 
+    pub(crate) fn discover_read_only(bob_dir: &Path) -> Self {
+        Self {
+            registry: AlbumRegistry::discover_read_only(bob_dir),
+        }
+    }
+
     pub(crate) fn from_registry(registry: AlbumRegistry) -> Self {
         Self { registry }
     }

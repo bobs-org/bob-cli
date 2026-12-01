@@ -123,6 +123,16 @@ impl VaultSnapshot {
     /// from current inputs after loading, so an album-only edit
     /// reclassifies unchanged record notes.
     pub(crate) fn load(bob_dir: &Path) -> Self {
+        Self::load_with_cache_policy(bob_dir, false)
+    }
+
+    /// Load for a read-only surface such as shell completion. A valid cache
+    /// can still accelerate the scan, but misses never write it.
+    pub(crate) fn load_read_only(bob_dir: &Path) -> Self {
+        Self::load_with_cache_policy(bob_dir, true)
+    }
+
+    fn load_with_cache_policy(bob_dir: &Path, read_only: bool) -> Self {
         let mut relative_paths: Vec<PathBuf> = Vec::new();
         let mut io_errors = Vec::new();
         collect_markdown(bob_dir, bob_dir, &mut relative_paths, &mut io_errors);
@@ -133,28 +143,27 @@ impl VaultSnapshot {
             .iter()
             .map(|relative| bob_dir.join(relative))
             .collect();
-        let (facts_by_path, cache_errors) =
+        let load_facts = if read_only {
+            vault_cache::load_namespace_lenient_read_only(
+                bob_dir,
+                &absolute_paths,
+                SNAPSHOT_NAMESPACE,
+                SNAPSHOT_SCHEMA,
+                SNAPSHOT_INPUT,
+                parse_snapshot_fact,
+            )
+        } else {
             vault_cache::load_namespace_lenient(
                 bob_dir,
                 &absolute_paths,
                 SNAPSHOT_NAMESPACE,
                 SNAPSHOT_SCHEMA,
                 SNAPSHOT_INPUT,
-                |path, relative, bytes| {
-                    let contents =
-                        std::str::from_utf8(bytes).map_err(|error| {
-                            CacheError::new(
-                                path,
-                                io::Error::new(
-                                    io::ErrorKind::InvalidData,
-                                    error,
-                                ),
-                            )
-                        })?;
-                    Ok(vec![parse_local_fact(Path::new(relative), contents)])
-                },
+                parse_snapshot_fact,
             )
-            .unwrap_or_else(|error| {
+        };
+        let (facts_by_path, cache_errors) =
+            load_facts.unwrap_or_else(|error| {
                 // Only the hardcoded namespace validation can fail here.
                 // Fall back to an empty fact set and surface the diagnostic
                 // as an I/O error rather than aborting the snapshot.
@@ -339,6 +348,17 @@ impl VaultSnapshot {
         }
         self.files = files;
     }
+}
+
+fn parse_snapshot_fact(
+    path: &Path,
+    relative: &str,
+    bytes: &[u8],
+) -> Result<Vec<SnapshotFileFact>, CacheError> {
+    let contents = std::str::from_utf8(bytes).map_err(|error| {
+        CacheError::new(path, io::Error::new(io::ErrorKind::InvalidData, error))
+    })?;
+    Ok(vec![parse_local_fact(Path::new(relative), contents)])
 }
 
 /// Parse note-local facts from one file's bytes. No cross-note inputs are

@@ -101,15 +101,13 @@ fn warm_cache_is_used_and_bypass_preserves_cache_bytes() {
         "unchanged warm must not rewrite envelope"
     );
 
-    {
-        let mut envelope: Value =
-            serde_json::from_slice(&fs::read(&cache).expect("read cache"))
-                .expect("envelope");
-        envelope["files"]["mail/a.md"]["facts"][0]["mail"]["Entry"]["title"] =
-            Value::String("POISONED CACHE SENTINEL".to_string());
-        fs::write(&cache, serde_json::to_vec(&envelope).expect("serialize"))
-            .expect("poison cache");
-    }
+    harness.poison_fact(
+        &cache,
+        "mail/a.md",
+        0,
+        "mail.Entry.title",
+        "POISONED CACHE SENTINEL",
+    );
     let poisoned = run_list(&harness, &config, &vault, false);
     assert!(
         poisoned.status.success(),
@@ -163,15 +161,13 @@ fn copied_binary_rejects_facts_from_the_original_build() {
     let cache = harness.cache_file("gmail-list-facts");
     let first_build =
         harness.read_envelope(&cache)["build"]["executable"].clone();
-    {
-        let mut envelope: Value =
-            serde_json::from_slice(&fs::read(&cache).expect("read cache"))
-                .expect("envelope");
-        envelope["files"]["mail/a.md"]["facts"][0]["mail"]["Entry"]["title"] =
-            Value::String("POISONED CACHE SENTINEL".to_string());
-        fs::write(&cache, serde_json::to_vec(&envelope).expect("serialize"))
-            .expect("poison cache");
-    }
+    harness.poison_fact(
+        &cache,
+        "mail/a.md",
+        0,
+        "mail.Entry.title",
+        "POISONED CACHE SENTINEL",
+    );
 
     let copied = harness.copy_binary(Path::new(BOB_BIN), "bob-copy");
     let rebuilt = {

@@ -60,7 +60,9 @@ pub(crate) fn vault_lines(
 /// registry; config-only kinds are never offered.
 fn album_stems(bob_dir: &Path) -> Vec<String> {
     let registry =
-        crate::native::albums::registry::AlbumRegistry::discover(bob_dir);
+        crate::native::albums::registry::AlbumRegistry::discover_read_only(
+            bob_dir,
+        );
     let mut stems = registry
         .albums
         .iter()
@@ -86,7 +88,9 @@ fn album_stems(bob_dir: &Path) -> Vec<String> {
 /// provider.
 fn album_parents(bob_dir: &Path) -> Vec<String> {
     let snapshot =
-        crate::native::notebooks::snapshot::VaultSnapshot::load(bob_dir);
+        crate::native::notebooks::snapshot::VaultSnapshot::load_read_only(
+            bob_dir,
+        );
     let mut areas = Vec::new();
     let mut projects = Vec::new();
     for (path, file) in &snapshot.files {
@@ -261,7 +265,9 @@ fn record_sets(context: &Context) -> Vec<String> {
 fn record_context(
     context: &Context,
 ) -> crate::native::records::context::RecordContext {
-    crate::native::records::context::RecordContext::discover(&context.bob_dir)
+    crate::native::records::context::RecordContext::discover_read_only(
+        &context.bob_dir,
+    )
 }
 
 /// Record completion accepts either the schema noun or its album/folder
@@ -380,7 +386,7 @@ fn relation_labels(context: &Context) -> Vec<String> {
 /// on the task-only scan so shell `--route` completion never offers
 /// notebooks as task homes; route completion owns the notebook rows.
 fn routes(bob_dir: &Path) -> Vec<String> {
-    let report = capture_targets::scan_capture_targets(bob_dir);
+    let report = capture_targets::scan_capture_targets_for_completion(bob_dir);
     let mut lines = Vec::with_capacity(report.targets.len());
     for target in &report.targets {
         let (group, description) = match target.kind {
@@ -664,7 +670,9 @@ fn prose_notes(context: &Context) -> Vec<String> {
 /// never broadens the task-route provider.
 fn album_roots(bob_dir: &Path) -> Vec<String> {
     let registry =
-        crate::native::albums::registry::AlbumRegistry::discover(bob_dir);
+        crate::native::albums::registry::AlbumRegistry::discover_read_only(
+            bob_dir,
+        );
     let mut roots = registry
         .albums
         .iter()
@@ -693,8 +701,12 @@ fn album_roots(bob_dir: &Path) -> Vec<String> {
 /// Computed notebook roots for `bob notebooks list -r`. Read-only scan;
 /// never broadens the task-route provider.
 fn notebook_roots(bob_dir: &Path) -> Vec<String> {
-    let report = crate::native::notebooks::scan::scan_notebooks(bob_dir);
-    let mut roots = report
+    let snapshot =
+        crate::native::notebooks::snapshot::VaultSnapshot::load_read_only(
+            bob_dir,
+        );
+    let analysis = crate::native::notebooks::scan::analyze(&snapshot);
+    let mut roots = analysis
         .report
         .notebooks
         .iter()

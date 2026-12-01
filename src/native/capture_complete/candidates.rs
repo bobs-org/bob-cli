@@ -31,7 +31,10 @@ pub(super) fn route_candidates(
     bob_dir: &Path,
     query: &str,
 ) -> Result<Candidates, CompleteError> {
-    let report = capture_targets::scan_capture_targets_with_notebooks(bob_dir);
+    let report =
+        capture_targets::scan_capture_targets_with_notebooks_for_completion(
+            bob_dir,
+        );
     if !report.issues.is_empty() {
         return Err(CompleteError::io(report.issue_summary()));
     }
