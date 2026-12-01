@@ -311,9 +311,17 @@ tab stop with bob's spoken summary; Left/Right walk segments and Enter acts.
 A 60-second clock advances only the live edge from bob's `as_of`; settled
 totals stay authoritative. `Toggle Day ribbon` and `stats.day_ribbon`
 (default `true`) hide or restore the ribbon while leaving GAPS available.
-See [Day strip](stats.md#day-strip) for the contract and budgets. The period
-weave and When view, and the Stats Dash coverage/gaps tiles and Gap time
-panels, land in `period-strip-when` and `stats-dash-gap-time`.
+See [Day strip](stats.md#day-strip) for the contract and budgets. Period notes
+render the producer's `charts.when` data in the stats strip: weeks show seven
+compact day ribbons on one hour axis, while quarters, ISO years, and all time
+show clipped span columns with tracked time below and gaps above. The chart
+switch includes When, and the selected view is remembered separately from the
+Day Strip setting. A live week row shares the Day Strip's minute timer even
+when that ribbon is hidden. Older Bob versions without `charts.when` keep the
+saved When choice and render the best supported Roots/Types fallback.
+
+The Stats Dash coverage/gaps tiles and Gap Time panels are tracked separately
+in `stats-dash-gap-time`.
 
 ### Capture panel
 

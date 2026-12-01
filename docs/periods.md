@@ -566,6 +566,17 @@ the same period when it has counted money or waiting rows. A Bank Period Charts
 panel follows the badge on week, quarter, ISO-year, and all-time notes when
 `stats.bank_period` is on; see [Bank period charts](bank.md#bank-period-charts).
 
+The period strip's chart switch cycles Both → Roots → Types → When and stores
+that preference separately from `stats.day_ribbon`. When reuses the shared day
+ribbon renderer for seven aligned week rows and uses clipped producer columns
+for quarter, ISO-year, and all-time spans. Week navigation opens the exact day;
+Alt+Enter opens that day's Stats report with `gaps` focused. Span navigation
+opens the exact supplied period range. The plugin advances only a visible
+current-week live edge from `as_of`; settled totals remain producer-owned. An
+older Bob that omits `charts.when` keeps the saved When preference while the
+strip falls back to Both or its supported Roots chart. See
+[Gap Time](gap-time.md#visual-language-and-copy-deck) for the visual rules.
+
 The schema-1 JSON object has these top-level members:
 
 | Member | Contents |
