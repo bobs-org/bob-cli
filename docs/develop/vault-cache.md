@@ -19,25 +19,8 @@ JSON envelope, schema version, and input fingerprint. The envelope repeats the f
 canonical vault identity so a hash collision or copied file cannot make another vault
 reuse these facts.
 
-The Tasks namespace fingerprints the effective Tasks settings. The `snapshot-facts`
-namespace stores per-note frontmatter and retained bodies for vault snapshots. The
-`project-facts` namespace stores per-file project parsing, typed-note membership, and
-raw schedules; dash visibility and parent resolution are recomputed after load. The
-`reconcile-facts` namespace stores per-note task lines plus the pomodoro theme and
-root-area hue inputs derived from the same bytes; the raw Tasks settings bytes (not
-just the parsed filter) fingerprint its inputs, and dependency assembly, schedule
-judgments, journal folding, edits, and reports are recomputed after load. Reconcile
-captures every note's exact bytes up front for its guarded read-set preflight and
-reuses facts only by the digest of those captured bytes, path, settings, and build
-identity through a captured-bytes entrypoint that never re-reads file contents; the
-same storage, maintenance-lock admission, and bypass rules apply. Archive notes loaded
-on demand after the initial scan keep their direct parse path. The
-`ref-note-facts` namespace stores per-note frontmatter, annotation counts, v1 trackers,
-and managed-embed flags; the `ref-task-facts` namespace stores unresolved reading-task
-and follow-up candidates. Selection, lineage, archive pairing, identity uniqueness,
-blocked reasons, and optional git dates are recomputed after load. Every
-namespace also includes the Bob package version and running executable identity: its
-canonical path, size, modification time, and available Unix device, inode, and change
+Every namespace also includes the Bob package version and running executable identity:
+its canonical path, size, modification time, and available Unix device, inode, and change
 time. If Bob cannot identify the vault or executable reliably, it scans normally without
 reusing or writing cache data. A copied binary at another path therefore rebuilds its
 namespace, even when both binaries have the same package version.
@@ -49,11 +32,39 @@ file that changes during the read is parsed for the current result but is not st
 stable entry. Paths are part of the key because parsed facts can include path-derived
 values.
 
-The inventory is always fresh. The Tasks scan includes regular Markdown files with a
-case-insensitive `.md` extension, does not follow symlinks, and skips dot-directories
-and Bob's shared excluded note directories. It still includes archived task notes
-because they participate in dependency resolution. Other scanners provide their own
-membership and error policy when they use the shared cache.
+The inventory is always fresh. Each scanner provides its own membership and error policy
+when it uses the shared cache (see [Namespaces](#namespaces)).
+
+## Namespaces
+
+| Namespace | Schema | Input fingerprint | Membership | Cached | Recomputed after load |
+| --- | --- | --- | --- | --- | --- |
+| `tasks` | 1 | Serialized Tasks plugin settings | Case-insensitive `.md`; skip dot-directories and Bob's shared excluded note directories (`.bob`, `.git`, `.obsidian`, `_conflicts`, `_generated`, `_templates`). Includes archived task notes for dependency resolution. | Canonical per-file task facts: raw date strings, authored status symbols, and the per-file hierarchy. | Date validity, current status settings, urgency from the current clock, and dependency state across the full inventory. |
+| `snapshot-facts` | 2 | `snapshot-facts-v2` | Notebooks/projects membership: ordinary Markdown, skipping excluded directories. | Per-note frontmatter and retained bodies for vault snapshots. | Album claims, role classification, links, overlays, and whole-vault record-id uniqueness. |
+| `project-facts` | 1 | `project-facts-v1` | Project scan membership: typed notes, skipping archives, templates, and non-`.md` names. | Per-file project parsing, typed-note membership, and raw schedules. | Dash visibility, parent resolution, and today's schedule judgments. |
+| `ref-note-facts` | 1 | `ref-note-facts-v1` | Reference library members, applying `.assets` and conflict-copy rules. Paths outside the vault parse without the cache. | Per-note frontmatter, annotation counts, v1 trackers, and managed-embed flags. | Selection, lineage, archive pairing, identity uniqueness, blocked reasons, and optional git dates. |
+| `ref-task-facts` | 1 | `ref-task-facts-v1` | Source notes that may contain `#ref` candidates. | Unresolved reading-task and follow-up candidates. | Target resolution, archive residence, capture-route membership, and uniqueness. |
+| `gmail-list-facts` | 1 | Configured mail-folder path | Hidden mail directories are included. Index membership is lowercase `.md` inside the mail folder; backlink input is case-insensitive Markdown across the vault. | Saved-mail frontmatter, note-local wikilink targets, Gmail URL digests, and zorg-generated flags. | Live archive and dead-link journals, account scoping, and the configured link template. |
+| `stats-facts` | 1 | Serialized Tasks settings used by the stats parser | Ordinary Markdown, skipping dot-directories plus `_conflicts`, `_generated`, and `_templates`. Includes notes the Tasks inventory may omit. | Per-file task facts, daily session/field inputs, unresolved parent targets, and retained note bodies (needed by homes, archive pairing, and period briefs). | Archive residence, parent resolution, date validity, journal state (`.bob/stats/review/*.jsonl` is always reread), day spans, Gap Time, and clock attribution. |
+| `reconcile-facts` | 1 | Namespace prefix plus the raw Tasks settings bytes (not just the parsed filter) | The reconcile captured read-set. Archive notes loaded on demand after the initial scan keep their direct parse path. | Per-note task lines plus the pomodoro theme and root-area hue inputs derived from the same captured bytes. | Dependency assembly, schedule judgments, journal folding, edits, and reports. |
+
+## Loader variants
+
+Callers pick one entrypoint:
+
+- **Strict** (`load_namespace`): used by Tasks and stats. A source-file read or parse
+  error is fatal to the command. Cache-storage failures stay silent misses.
+- **Lenient** (`load_namespace_lenient`): used by projects, refs, Gmail, and notebooks.
+  Unreadable files leave no cache entry so the next load retries; the caller decides
+  which errors are fatal.
+- **Read-only lenient** (`load_namespace_lenient_read_only`): used by snapshot loads that
+  must not persist, including shell completion. A warm envelope may be reused; a miss is
+  parsed in memory and never written.
+- **Captured-bytes** (`load_namespace_captured`): used by reconcile. The caller already
+  holds the exact bytes its read-set preflight will check. The cache never re-reads file
+  contents. A hit reuses facts whose stored content digest matches those bytes; a miss
+  parses those bytes. One current stat per file gates persistence (trustworthy,
+  size-matching, non-racy).
 
 ## Revalidation and fallback
 
@@ -70,11 +81,6 @@ or a mismatched schema are ignored and rebuilt. Unavailable or unwritable cache 
 also falls back to the normal parser. Errors reading actual vault notes or settings keep
 their normal command behavior.
 
-Tasks facts retain raw date strings and authored status symbols. On every run, Bob
-reconstructs date validity, applies current status settings, recomputes urgency using
-the current clock, and resolves dependency state across the full inventory. The
-per-file hierarchy is cached because it depends only on that note's bytes.
-
 ## Writes and bypass
 
 Cache readers never wait for a writer. Updates use a unique temporary file in the target
@@ -85,13 +91,33 @@ and cleanup runs only when a write is needed.
 The cache uses the vault maintenance-lock admission state before creating directories,
 sweeping temporary files, or writing an envelope. If maintenance owns the lock, a scan
 still returns freshly parsed results in memory and skips persistence. Cache publication
-does not acquire the maintenance lock. Shell completion (`bob __complete`) also skips
-persistence: it may reuse a warm envelope but never creates directories or writes one.
+does not acquire the maintenance lock. Shell completion (`bob __complete`) is read-only
+for the cache: it may reuse a warm envelope but never creates directories or writes one.
 
 Set `BOB_NO_CACHE=1` to bypass cache reads, writes, directory setup, and cleanup. The
 inventory, parser, and post-load calculations still run. This variable controls the
 shared vault fact cache; it does not disable OAuth, script, or other application state.
 See [the configuration reference](../reference/configuration.md).
+
+## Measured limitations
+
+These are the residual costs after the note-cache landing (bob-cli-s9.10.1). Exact
+medians live in that epic's acceptance artifact.
+
+- Reconcile parsing is about 5% of `task reconcile --dry-run` runtime (warm 4.43 s
+  versus bypass 4.68 s on the author's vault); the rest is mandatory capture of the
+  read-set.
+- `gmail list` is the closest scan to a 3× warm gain (warm 89 ms versus bypass 228 ms).
+  A Markdown walk+stat of the same vault is about 34 ms, so most of the remaining warm
+  time is list assembly and JSON emit.
+- The `stats-facts` envelope retains note bodies (19.8 MB on the author's vault) so
+  homes, archive pairing, and period briefs can hydrate without reopening unchanged
+  notes. On a warm `stats show -a` run, namespace decode is about 105 ms and post-load
+  hydrate/homes/journal is about 105 ms; report construction sits on top of that.
+- Capture-related misses its 50 ms budget; that miss is routed to the outer latency
+  epic.
+- Task-link completion is uncached (`bob-cli-sl`).
+- The archive pair census sits outside the shared cache (`bob-cli-jg`).
 
 ## Related
 

@@ -244,23 +244,15 @@ where
         .join(vault_key);
     let cache_path = cache_root.join(format!("{namespace}.json"));
 
-    let old_bytes = fs::read(&cache_path).ok();
-    let old_envelope = old_bytes
-        .as_deref()
-        .and_then(|bytes| {
-            serde_json::from_slice::<Envelope<Vec<T>>>(bytes).ok()
-        })
-        .filter(|envelope| {
-            envelope.schema == ENVELOPE_SCHEMA
-                && envelope.namespace == namespace
-                && envelope.namespace_schema == namespace_schema
-                && envelope.vault_identity == vault_identity
-                && envelope.input_sha256 == input_sha256
-                && envelope.package_version == env!("CARGO_PKG_VERSION")
-                && envelope.build == build
-        });
-
-    let mut entries = BTreeMap::new();
+    let old_envelope = load_valid_envelope(
+        &cache_path,
+        namespace,
+        namespace_schema,
+        &vault_identity,
+        &input_sha256,
+        &build,
+    );
+    let mut session = EnvelopeSession::new(old_envelope);
     let mut output = BTreeMap::new();
     let mut errors = Vec::new();
     for path in paths {
@@ -275,33 +267,61 @@ where
             }
         };
         let relative = relative_path.to_string_lossy().replace('\\', "/");
-        let cached = old_envelope
-            .as_ref()
-            .and_then(|envelope| envelope.files.get(&relative));
-        if read_only && cached.is_none() {
-            // Nothing can be reused or persisted: parse exactly as bypass.
-            match fs::read(path) {
-                Ok(contents) => match parse(path, &relative, &contents) {
-                    Ok(facts) => {
-                        output.insert(relative, facts);
-                    }
-                    Err(error) => errors.push(error),
-                },
-                Err(error) => errors.push(CacheError::new(path, error)),
+        if read_only {
+            let cached = session.peek(&relative);
+            if cached.is_none() {
+                // Nothing can be reused or persisted: parse exactly as bypass.
+                match fs::read(path) {
+                    Ok(contents) => match parse(path, &relative, &contents) {
+                        Ok(facts) => {
+                            output.insert(relative, facts);
+                        }
+                        Err(error) => errors.push(error),
+                    },
+                    Err(error) => errors.push(CacheError::new(path, error)),
+                }
+                continue;
             }
+            let before = Fingerprint::from_path(path);
+            if let (Some(fingerprint), Some(cached)) = (before.as_ref(), cached)
+                && fingerprint.is_trustworthy()
+                && !cached.racy
+                && &cached.fingerprint == fingerprint
+            {
+                output.insert(relative, cached.facts.clone());
+                continue;
+            }
+
+            let contents = match fs::read(path) {
+                Ok(contents) => contents,
+                Err(error) => {
+                    errors.push(CacheError::new(path, error));
+                    continue;
+                }
+            };
+            let content_sha256 = digest(&contents);
+            let facts = if let Some(cached) = cached
+                && cached.content_sha256 == content_sha256
+            {
+                cached.facts.clone()
+            } else {
+                match parse(path, &relative, &contents) {
+                    Ok(facts) => facts,
+                    Err(error) => {
+                        errors.push(error);
+                        continue;
+                    }
+                }
+            };
+            output.insert(relative, facts);
             continue;
         }
-        let before = Fingerprint::from_path(path);
 
-        if let (Some(fingerprint), Some(cached)) = (before.as_ref(), cached)
-            && fingerprint.is_trustworthy()
-            && !cached.racy
-            && &cached.fingerprint == fingerprint
-        {
-            output.insert(relative.clone(), cached.facts.clone());
-            if !read_only {
-                entries.insert(relative, cached.clone());
-            }
+        let cached = session.take(&relative);
+        let before = Fingerprint::from_path(path);
+        if is_stat_hit(before.as_ref(), cached.as_ref()) {
+            let cached = cached.expect("stat hit");
+            output.insert(relative.clone(), session.reuse(relative, cached));
             continue;
         }
 
@@ -323,7 +343,7 @@ where
         };
         let content_sha256 = digest(&contents);
 
-        let facts = if let Some(cached) = cached
+        let facts = if let Some(cached) = cached.as_ref()
             && cached.content_sha256 == content_sha256
         {
             cached.facts.clone()
@@ -336,10 +356,6 @@ where
                 }
             }
         };
-        if read_only {
-            output.insert(relative, facts);
-            continue;
-        }
         let after = Fingerprint::from_path(path);
         output.insert(relative.clone(), facts.clone());
 
@@ -349,8 +365,9 @@ where
             && before == after
         {
             let racy = is_racy(after.mtime_ns, read_started);
-            entries.insert(
+            session.store_reread(
                 relative,
+                cached.as_ref(),
                 CacheEntry {
                     fingerprint: after,
                     content_sha256,
@@ -358,6 +375,8 @@ where
                     facts,
                 },
             );
+        } else if cached.is_some() {
+            session.dropped_cached_entry();
         }
     }
 
@@ -365,27 +384,17 @@ where
         return Ok((output, errors));
     }
 
-    let envelope = Envelope {
-        schema: ENVELOPE_SCHEMA,
-        namespace: namespace.to_string(),
+    persist_session(
+        session,
+        namespace,
         namespace_schema,
         vault_identity,
         input_sha256,
-        package_version: env!("CARGO_PKG_VERSION").to_string(),
         build,
-        files: entries,
-    };
-    // Serialize once: the same bytes decide "unchanged" and are persisted.
-    let Ok(new_bytes) = serde_json::to_vec(&envelope) else {
-        return Ok((output, errors));
-    };
-    if old_bytes.as_deref() == Some(new_bytes.as_slice()) {
-        return Ok((output, errors));
-    }
-    if let Some(admission) = admit_cache_write() {
-        let _admission = admission;
-        persist(&cache_root, &cache_path, namespace, &new_bytes);
-    }
+        &cache_root,
+        &cache_path,
+        &mut admit_cache_write,
+    );
     Ok((output, errors))
 }
 
@@ -443,84 +452,92 @@ where
         .join(vault_key);
     let cache_path = cache_root.join(format!("{namespace}.json"));
 
-    let old_bytes = fs::read(&cache_path).ok();
-    let old_envelope = old_bytes
-        .as_deref()
-        .and_then(|bytes| {
-            serde_json::from_slice::<Envelope<Vec<T>>>(bytes).ok()
-        })
-        .filter(|envelope| {
-            envelope.schema == ENVELOPE_SCHEMA
-                && envelope.namespace == namespace
-                && envelope.namespace_schema == namespace_schema
-                && envelope.vault_identity == vault_identity
-                && envelope.input_sha256 == input_sha256
-                && envelope.package_version == env!("CARGO_PKG_VERSION")
-                && envelope.build == build
-        });
-
-    let mut entries = BTreeMap::new();
+    let old_envelope = load_valid_envelope(
+        &cache_path,
+        namespace,
+        namespace_schema,
+        &vault_identity,
+        &input_sha256,
+        &build,
+    );
+    let mut session = EnvelopeSession::new(old_envelope);
     let mut output = BTreeMap::new();
     for (path, relative, bytes) in captured {
         let content_sha256 = digest(bytes);
-        let cached = old_envelope
-            .as_ref()
-            .and_then(|envelope| envelope.files.get(relative));
+        let cached = session.take(relative);
 
-        let facts = if let Some(cached) = cached
-            && cached.content_sha256 == content_sha256
-        {
-            cached.facts.clone()
-        } else {
-            parse(path, relative, bytes)?
-        };
-        output.insert(relative.clone(), facts.clone());
+        let persistable = Fingerprint::from_path(path).filter(|fingerprint| {
+            fingerprint.is_trustworthy()
+                && fingerprint.size == Some(bytes.len() as u64)
+                && !is_racy(fingerprint.mtime_ns, clock())
+        });
 
         // Persistence is gated by a current stat, never by a second read.
         // A file that changed after capture keeps this run's parsed facts
         // but leaves no entry: the size check rejects most post-capture
         // mutations, and any same-size slip heals on the next run when the
         // new captured digest misses.
-        if let Some(fingerprint) = Fingerprint::from_path(path)
-            && fingerprint.is_trustworthy()
-            && fingerprint.size == Some(bytes.len() as u64)
-            && !is_racy(fingerprint.mtime_ns, clock())
-        {
-            entries.insert(
-                relative.clone(),
-                CacheEntry {
-                    fingerprint,
-                    content_sha256,
-                    racy: false,
-                    facts,
-                },
-            );
+        match (cached, persistable) {
+            (Some(cached), Some(fingerprint))
+                if cached.content_sha256 == content_sha256 =>
+            {
+                output.insert(relative.clone(), cached.facts.clone());
+                if cached.fingerprint == fingerprint && !cached.racy {
+                    session.keep(relative.clone(), cached);
+                } else {
+                    session.changed = true;
+                    session.entries.insert(
+                        relative.clone(),
+                        CacheEntry {
+                            fingerprint,
+                            content_sha256,
+                            racy: false,
+                            facts: cached.facts,
+                        },
+                    );
+                }
+            }
+            (cached, Some(fingerprint)) => {
+                let facts = parse(path, relative, bytes)?;
+                output.insert(relative.clone(), facts.clone());
+                session.store_reread(
+                    relative.clone(),
+                    cached.as_ref(),
+                    CacheEntry {
+                        fingerprint,
+                        content_sha256,
+                        racy: false,
+                        facts,
+                    },
+                );
+            }
+            (cached, None) => {
+                let facts = if let Some(cached) = cached.as_ref()
+                    && cached.content_sha256 == content_sha256
+                {
+                    cached.facts.clone()
+                } else {
+                    parse(path, relative, bytes)?
+                };
+                output.insert(relative.clone(), facts);
+                if cached.is_some() {
+                    session.dropped_cached_entry();
+                }
+            }
         }
     }
 
-    let envelope = Envelope {
-        schema: ENVELOPE_SCHEMA,
-        namespace: namespace.to_string(),
+    persist_session(
+        session,
+        namespace,
         namespace_schema,
         vault_identity,
         input_sha256,
-        package_version: env!("CARGO_PKG_VERSION").to_string(),
         build,
-        files: entries,
-    };
-    if let (Ok(new_bytes), Some(old_bytes)) =
-        (serde_json::to_vec(&envelope), old_bytes.as_deref())
-        && new_bytes == old_bytes
-    {
-        return Ok(output);
-    }
-
-    if let Ok(bytes) = serde_json::to_vec(&envelope)
-        && let Some(admission) = admit_cache_write()
-    {
-        let _admission = admission;
-        persist(&cache_root, &cache_path, namespace, &bytes);
-    }
+        &cache_root,
+        &cache_path,
+        &mut admit_cache_write,
+    );
     Ok(output)
 }
 
@@ -569,23 +586,15 @@ where
         .join(vault_key);
     let cache_path = cache_root.join(format!("{namespace}.json"));
 
-    let old_bytes = fs::read(&cache_path).ok();
-    let old_envelope = old_bytes
-        .as_deref()
-        .and_then(|bytes| {
-            serde_json::from_slice::<Envelope<Vec<T>>>(bytes).ok()
-        })
-        .filter(|envelope| {
-            envelope.schema == ENVELOPE_SCHEMA
-                && envelope.namespace == namespace
-                && envelope.namespace_schema == namespace_schema
-                && envelope.vault_identity == vault_identity
-                && envelope.input_sha256 == input_sha256
-                && envelope.package_version == env!("CARGO_PKG_VERSION")
-                && envelope.build == build
-        });
-
-    let mut entries = BTreeMap::new();
+    let old_envelope = load_valid_envelope(
+        &cache_path,
+        namespace,
+        namespace_schema,
+        &vault_identity,
+        &input_sha256,
+        &build,
+    );
+    let mut session = EnvelopeSession::new(old_envelope);
     let mut output = BTreeMap::new();
     for path in paths {
         let relative_path = path.strip_prefix(vault).map_err(|error| {
@@ -596,17 +605,11 @@ where
         })?;
         let relative = relative_path.to_string_lossy().replace('\\', "/");
         let before = Fingerprint::from_path(path);
-        let cached = old_envelope
-            .as_ref()
-            .and_then(|envelope| envelope.files.get(&relative));
+        let cached = session.take(&relative);
 
-        if let (Some(fingerprint), Some(cached)) = (before.as_ref(), cached)
-            && fingerprint.is_trustworthy()
-            && !cached.racy
-            && &cached.fingerprint == fingerprint
-        {
-            output.insert(relative.clone(), cached.facts.clone());
-            entries.insert(relative, cached.clone());
+        if is_stat_hit(before.as_ref(), cached.as_ref()) {
+            let cached = cached.expect("stat hit");
+            output.insert(relative.clone(), session.reuse(relative, cached));
             continue;
         }
 
@@ -619,7 +622,7 @@ where
         let content_sha256 = digest(&contents);
         let after = Fingerprint::from_path(path);
 
-        let facts = if let Some(cached) = cached
+        let facts = if let Some(cached) = cached.as_ref()
             && cached.content_sha256 == content_sha256
         {
             cached.facts.clone()
@@ -634,8 +637,9 @@ where
             && before == after
         {
             let racy = is_racy(after.mtime_ns, read_started);
-            entries.insert(
+            session.store_reread(
                 relative,
+                cached.as_ref(),
                 CacheEntry {
                     fingerprint: after,
                     content_sha256,
@@ -643,32 +647,22 @@ where
                     facts,
                 },
             );
+        } else if cached.is_some() {
+            session.dropped_cached_entry();
         }
     }
 
-    let envelope = Envelope {
-        schema: ENVELOPE_SCHEMA,
-        namespace: namespace.to_string(),
+    persist_session(
+        session,
+        namespace,
         namespace_schema,
         vault_identity,
         input_sha256,
-        package_version: env!("CARGO_PKG_VERSION").to_string(),
         build,
-        files: entries,
-    };
-    if let (Ok(new_bytes), Some(old_bytes)) =
-        (serde_json::to_vec(&envelope), old_bytes.as_deref())
-        && new_bytes == old_bytes
-    {
-        return Ok(output);
-    }
-
-    if let Ok(bytes) = serde_json::to_vec(&envelope)
-        && let Some(admission) = admit_cache_write()
-    {
-        let _admission = admission;
-        persist(&cache_root, &cache_path, namespace, &bytes);
-    }
+        &cache_root,
+        &cache_path,
+        &mut admit_cache_write,
+    );
     Ok(output)
 }
 
@@ -748,6 +742,173 @@ struct CacheEntry<T> {
     content_sha256: String,
     racy: bool,
     facts: T,
+}
+
+impl<T> CacheEntry<T> {
+    fn same_identity(&self, other: &Self) -> bool {
+        self.fingerprint == other.fingerprint
+            && self.content_sha256 == other.content_sha256
+            && self.racy == other.racy
+    }
+}
+
+/// Tracks whether a rebuilt envelope differs from a valid previous one
+/// without serializing the facts. A pure stat hit moves the cached entry
+/// so facts are cloned once, into the caller's output.
+struct EnvelopeSession<T> {
+    leftover: BTreeMap<String, CacheEntry<Vec<T>>>,
+    entries: BTreeMap<String, CacheEntry<Vec<T>>>,
+    changed: bool,
+}
+
+impl<T> EnvelopeSession<T> {
+    fn new(old: Option<Envelope<Vec<T>>>) -> Self {
+        match old {
+            Some(envelope) => Self {
+                leftover: envelope.files,
+                entries: BTreeMap::new(),
+                changed: false,
+            },
+            None => Self {
+                leftover: BTreeMap::new(),
+                entries: BTreeMap::new(),
+                changed: true,
+            },
+        }
+    }
+
+    fn peek(&self, relative: &str) -> Option<&CacheEntry<Vec<T>>> {
+        self.leftover.get(relative)
+    }
+
+    fn take(&mut self, relative: &str) -> Option<CacheEntry<Vec<T>>> {
+        self.leftover.remove(relative)
+    }
+
+    fn reuse(&mut self, relative: String, cached: CacheEntry<Vec<T>>) -> Vec<T>
+    where
+        T: Clone,
+    {
+        let facts = cached.facts.clone();
+        self.entries.insert(relative, cached);
+        facts
+    }
+
+    fn keep(&mut self, relative: String, cached: CacheEntry<Vec<T>>) {
+        self.entries.insert(relative, cached);
+    }
+
+    fn store_reread(
+        &mut self,
+        relative: String,
+        previous: Option<&CacheEntry<Vec<T>>>,
+        entry: CacheEntry<Vec<T>>,
+    ) {
+        let unchanged = previous.is_some_and(|old| old.same_identity(&entry));
+        if !unchanged {
+            self.changed = true;
+        }
+        self.entries.insert(relative, entry);
+    }
+
+    fn dropped_cached_entry(&mut self) {
+        self.changed = true;
+    }
+
+    fn needs_persist(&self) -> bool {
+        self.changed || !self.leftover.is_empty()
+    }
+}
+
+fn is_stat_hit<T>(
+    fingerprint: Option<&Fingerprint>,
+    cached: Option<&CacheEntry<T>>,
+) -> bool {
+    matches!(
+        (fingerprint, cached),
+        (Some(fingerprint), Some(cached))
+            if fingerprint.is_trustworthy()
+                && !cached.racy
+                && &cached.fingerprint == fingerprint
+    )
+}
+
+fn load_valid_envelope<T: DeserializeOwned>(
+    cache_path: &Path,
+    namespace: &str,
+    namespace_schema: u32,
+    vault_identity: &str,
+    input_sha256: &str,
+    build: &BuildIdentity,
+) -> Option<Envelope<Vec<T>>> {
+    let bytes = fs::read(cache_path).ok()?;
+    let envelope = serde_json::from_slice::<Envelope<Vec<T>>>(&bytes).ok()?;
+    (envelope.schema == ENVELOPE_SCHEMA
+        && envelope.namespace == namespace
+        && envelope.namespace_schema == namespace_schema
+        && envelope.vault_identity == vault_identity
+        && envelope.input_sha256 == input_sha256
+        && envelope.package_version == env!("CARGO_PKG_VERSION")
+        && envelope.build == *build)
+        .then_some(envelope)
+}
+
+fn persist_session<T, Admission>(
+    session: EnvelopeSession<T>,
+    namespace: &str,
+    namespace_schema: u32,
+    vault_identity: String,
+    input_sha256: String,
+    build: BuildIdentity,
+    cache_root: &Path,
+    cache_path: &Path,
+    admit_cache_write: &mut impl FnMut() -> Option<Admission>,
+) where
+    T: Serialize,
+{
+    if !session.needs_persist() {
+        return;
+    }
+    let envelope = Envelope {
+        schema: ENVELOPE_SCHEMA,
+        namespace: namespace.to_string(),
+        namespace_schema,
+        vault_identity,
+        input_sha256,
+        package_version: env!("CARGO_PKG_VERSION").to_string(),
+        build,
+        files: session.entries,
+    };
+    let Ok(bytes) = serialize_envelope(&envelope) else {
+        return;
+    };
+    if let Some(admission) = admit_cache_write() {
+        let _admission = admission;
+        persist(cache_root, cache_path, namespace, &bytes);
+    }
+}
+
+fn serialize_envelope<T: Serialize>(
+    envelope: &Envelope<T>,
+) -> serde_json::Result<Vec<u8>> {
+    #[cfg(test)]
+    SERIALIZE_COUNT.with(|count| count.set(count.get() + 1));
+    serde_json::to_vec(envelope)
+}
+
+#[cfg(test)]
+thread_local! {
+    static SERIALIZE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn reset_serialize_count() {
+    SERIALIZE_COUNT.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+fn serialize_count() -> usize {
+    SERIALIZE_COUNT.with(std::cell::Cell::get)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -970,9 +1131,11 @@ mod tests {
 
     fn serial_cache_test() -> MutexGuard<'static, ()> {
         static TEST_LOCK: Mutex<()> = Mutex::new(());
-        TEST_LOCK
+        let guard = TEST_LOCK
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        reset_serialize_count();
+        guard
     }
 
     fn scoped_cache_env(cache_home: &Path) -> TestEnvGuard {
@@ -1131,6 +1294,7 @@ mod tests {
         let first = load_strings(&vault, &paths, calls.clone(), safe_time);
         assert_eq!(first["Note.md"], ["stable input"]);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(serialize_count(), 1, "cold load serializes the envelope");
         let cache_path = cache_file(&cache_home, &vault, "test");
         let before_bytes = fs::read(&cache_path).unwrap();
         let before_metadata = fs::metadata(&cache_path).unwrap();
@@ -1138,11 +1302,63 @@ mod tests {
         let second = load_strings(&vault, &paths, calls.clone(), safe_time);
         assert_eq!(second, first);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            serialize_count(),
+            1,
+            "unchanged warm load skips envelope serialization"
+        );
         assert_eq!(fs::read(&cache_path).unwrap(), before_bytes);
         assert_eq!(
             fs::metadata(&cache_path).unwrap().modified().unwrap(),
             before_metadata.modified().unwrap()
         );
+    }
+
+    #[test]
+    fn deleting_a_cached_file_rewrites_the_envelope_without_it() {
+        let _serial = serial_cache_test();
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let cache_home = temp.path().join("cache");
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("Keep.md"), "keep").unwrap();
+        fs::write(vault.join("Drop.md"), "drop").unwrap();
+        let _env = scoped_cache_env(&cache_home);
+        let safe_time = SystemTime::now() + Duration::from_secs(5);
+        let calls = Arc::new(AtomicUsize::new(0));
+
+        let first = load_strings(
+            &vault,
+            &markdown_paths(&vault),
+            calls.clone(),
+            safe_time,
+        );
+        assert_eq!(first.len(), 2);
+        assert_eq!(serialize_count(), 1);
+        let cache_path = cache_file(&cache_home, &vault, "test");
+        let envelope: serde_json::Value =
+            serde_json::from_slice(&fs::read(&cache_path).unwrap()).unwrap();
+        assert!(envelope["files"].get("Drop.md").is_some());
+
+        fs::remove_file(vault.join("Drop.md")).unwrap();
+        let second = load_strings(
+            &vault,
+            &markdown_paths(&vault),
+            calls.clone(),
+            safe_time,
+        );
+        assert_eq!(second.len(), 1);
+        assert!(second.contains_key("Keep.md"));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            serialize_count(),
+            2,
+            "a deleted file must rewrite the envelope"
+        );
+        let envelope: serde_json::Value =
+            serde_json::from_slice(&fs::read(&cache_path).unwrap()).unwrap();
+        assert!(envelope["files"].get("Drop.md").is_none());
+        assert!(envelope["files"].get("Keep.md").is_some());
     }
 
     #[test]
@@ -1257,15 +1473,22 @@ mod tests {
         let envelope: serde_json::Value =
             serde_json::from_slice(&fs::read(&cache_path).unwrap()).unwrap();
         assert_eq!(envelope["files"]["Note.md"]["racy"], true);
+        assert_eq!(serialize_count(), 1);
 
         let stable = SystemTime::now() + Duration::from_secs(5);
         load_strings(&vault, &paths, calls.clone(), stable);
         let envelope: serde_json::Value =
             serde_json::from_slice(&fs::read(&cache_path).unwrap()).unwrap();
         assert_eq!(envelope["files"]["Note.md"]["racy"], false);
+        assert_eq!(
+            serialize_count(),
+            2,
+            "a racy-to-stable flip must persist the new entry"
+        );
         let calls_after_reread = calls.load(Ordering::SeqCst);
         load_strings(&vault, &paths, calls.clone(), stable);
         assert_eq!(calls.load(Ordering::SeqCst), calls_after_reread);
+        assert_eq!(serialize_count(), 2);
     }
 
     #[test]
