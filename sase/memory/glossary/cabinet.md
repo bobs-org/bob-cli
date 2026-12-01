@@ -36,8 +36,8 @@ numbered cabinet above it (bottom-up). `--` takes one step: it closes
 Properties first when open; otherwise it opens the lowest closed cabinet when
 all are closed, closes the highest open cabinet when all are open, and follows
 the remembered up/down heading for a mixed stack. A card with no numbered
-cabinets uses its details fold as the one rung; a card with no rung consumes
-`--` without changing anything. Bare `_` is Vim's first-non-blank motion.
+cabinets uses its details fold as the one rung; a card with no rung uses `--`
+to toggle Properties. Bare `_` is Vim's first-non-blank motion.
 Esc, `q`, or Ctrl+`[` cancels; any other key disarms and passes through to Vim.
 The pick, open state, and heading are session-only view state.
 

@@ -24,7 +24,7 @@ above it, and `--` takes one step through the stack. It closes open Properties
 first; otherwise it opens the lowest closed cabinet, closes the highest open
 one, or follows the remembered up/down heading for a mixed stack. A card
 without numbered cabinets uses its details fold as the one rung; with no rung,
-`--` does nothing. Bare `_` is Vim's first-non-blank motion. `=` opens the species editor,
+`--` toggles Properties. Bare `_` is Vim's first-non-blank motion. `=` opens the species editor,
 and `+` opens the generic Property Editor in Live Preview Vim normal mode.
 Every card owns one visible title: its species tile and kicker name it; hue
 does not. The inline title and recognized H1/nav lines hide at render time,
