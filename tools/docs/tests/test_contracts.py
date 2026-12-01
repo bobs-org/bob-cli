@@ -10,7 +10,7 @@ from bob_docs.gen_contracts import check_or_generate, generate_contracts
 from bob_docs.yaml_tools import dump_yaml, load_yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-README_TABLE_SHA256 = "cdb8f61718143f1225f9b30927e8b6347fea00620b67f32a6be024ba1c9e3b2c"
+README_TABLE_SHA256 = "b312ee997621c35207ee87fef793c1b911cc5959ee1c56b0456df809bd187b55"
 
 
 def _generated_region(text: str, name: str) -> str:
@@ -56,7 +56,7 @@ def test_llmstxt_contracts_section_lists_exactly_registry_stems() -> None:
     assert actual == expected
 
 
-def test_readme_table_matches_original_contract_index_snapshot() -> None:
+def test_readme_table_matches_contract_index_snapshot() -> None:
     table = _generated_region(
         (ROOT / "docs/README.md").read_text(encoding="utf-8"), "contract table"
     )

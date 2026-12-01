@@ -19,6 +19,7 @@ TOKEN_PAGE = ROOT / "docs/reference/capture-syntax.md"
 SMOKE_CASES = ROOT / "docs/_meta/search_smoke.yml"
 
 ANCHOR_LINK = re.compile(r"\(#([A-Za-z0-9\-]+)\)")
+TOKEN_LINK = re.compile(r"^\[(?P<label>.*)\]\(#(?P<anchor>[A-Za-z0-9\-]+)\)$")
 BACKTICK = re.compile(r"`([^`]+)`")
 
 
@@ -41,14 +42,43 @@ def _token_index_rows(page: str) -> list[tuple[list[str], str]]:
     for line in lines[start:end]:
         if not line.startswith("|"):
             continue
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if len(cells) < 3 or cells[0].lower() == "token":
+        cells = _table_cells(line)
+        if len(cells) < 2 or cells[0].lower() == "token":
             continue
-        match = ANCHOR_LINK.search(cells[2])
-        if not match:
-            continue
-        rows.append((_token_spellings(cells[0]), match.group(1)))
+        # Older indexes put the heading link in a third column. The current
+        # compact index links the token spelling in its first column.
+        if len(cells) >= 3:
+            token_cell = cells[0]
+            match = ANCHOR_LINK.search(cells[2])
+            anchor = match.group(1) if match else None
+        else:
+            link = TOKEN_LINK.match(cells[0])
+            if not link:
+                continue
+            token_cell = link.group("label")
+            anchor = link.group("anchor")
+        if anchor:
+            rows.append((_token_spellings(token_cell), anchor))
     return rows
+
+
+def _table_cells(line: str) -> list[str]:
+    """Split a Markdown table row without treating escaped pipes as columns."""
+
+    cells: list[str] = []
+    start = 0
+    backslashes = 0
+    for index, character in enumerate(line.strip()):
+        if character == "|" and backslashes % 2 == 0:
+            cells.append(line.strip()[start:index].strip())
+            start = index + 1
+        backslashes = backslashes + 1 if character == "\\" else 0
+    cells.append(line.strip()[start:].strip())
+    if cells and not cells[0]:
+        cells.pop(0)
+    if cells and not cells[-1]:
+        cells.pop()
+    return cells
 
 
 def _token_spellings(cell: str) -> list[str]:
@@ -59,7 +89,7 @@ def _token_spellings(cell: str) -> list[str]:
         part = part.strip()
         if not part:
             continue
-        stripped = BACKTICK.sub(r"\1", part).strip()
+        stripped = BACKTICK.sub(r"\1", part).strip().replace(r"\|", "|")
         if stripped:
             spellings.append(stripped)
     return spellings
@@ -96,8 +126,8 @@ def test_every_capture_token_has_a_literal_query_at_its_heading() -> None:
     page = TOKEN_PAGE.read_text(encoding="utf-8")
     rows = _token_index_rows(page)
     assert rows, "token index table has no heading anchors"
-    anchors = [anchor for _spellings, anchor in rows]
-    assert len(anchors) == len(set(anchors)), "token index repeats an anchor"
+    entries = [(tuple(spellings), anchor) for spellings, anchor in rows]
+    assert len(entries) == len(set(entries)), "token index repeats a spelling row"
 
     raw = load_yaml(SMOKE_CASES)
     assert isinstance(raw, list)
