@@ -770,6 +770,37 @@ on an open task with a priority.
 `bob freshness list` keep full tier names, and dashboard ROTTEN chips fold TICKLER
 into ROTTEN where the footer splits them; see [Review Walk Is Tiered With Daily Lane Review](../develop/decisions.md#review-walk-is-tiered). While `]s` has any row to land on off-`s`, a quiet dot in the first due group's hue marks the selector's `s` letter.
 
+### Note Bullet {#note-bullet}
+
+*Aliases: task note, loose note, drawer note.*
+
+A plain list item that holds authored prose: the unit Bob calls a note. Under a `#task`
+it is the remainder of the one task-anatomy classifier: any list item that is not a
+nested `#task` subtask, a [Task Requirement](#task-requirement), a [Task Drawer](#task-drawer) header, a managed link
+line (Depends-On, BLOCKS, MOVED, [Task Relation](#task-relation) LINKS or LINKED FROM, legacy
+Sub-projects), a [Gmail Task](#gmail-task) wire (a direct link-only bullet to a saved mail note), a
+managed log header (Cancel, Schedule, Work, Rotten, Reopen) or any row beneath one, or a
+checkbox nested in note content. A [Notebook](#notebook)'s body is note bullets too.
+
+**Home.** Under a task, a note bullet sits in a drawer, under a req (it stays with that
+req), under another note bullet, or directly under the task only while the task owns no
+req; those loose notes are the task's implicit Notes. A task's first req scoops its
+loose notes into a `- **Notes**` drawer born with them, and `bob task tidy` files later
+drift; a drifted note is still a note bullet. A `^prj` task keeps its notes in the
+project note's `## Notes` section.
+
+**Content.** Any inline Markdown, links, and [Task Link](#task-link)s (a [Task Split](#task-split) stub left
+in a note's place stays a note bullet), a `[created::]` stamp, a trailing `^id`, and
+nested note bullets. A checkbox or numbered item beneath it is an ordinary checklist or
+list, never a req. [Event Task](#event-task) description bullets are note bullets. A note bullet
+never carries `#task`.
+
+**Display.** Inside a task block, Obsidian's default dot belongs to note bullets alone;
+every other row wears its own mark (checkbox, req diamond, drawer tray, link and log
+glyphs, the log-row tick). The dot means every Bob writer treats the line as a note, so
+an unrecognized row keeps it. Plugins off, a note bullet is an ordinary Markdown list
+item. See `docs/task-anatomy.md` and [A Task Block Has One Anatomy, And Only Notes Wear The Dot](../develop/decisions.md#task-block-anatomy).
+
 ### Notebook {#notebook}
 
 *Aliases: notebook note.*
@@ -1448,7 +1479,7 @@ targets, and dep links never count as Pomodoro Task Links. See
 A direct non-checkbox child bullet of a `#task` line whose whole title is bold, such as
 `- **Future Work**`, with its notes nested beneath it. The title stays exactly as
 authored; identity is case-folded. A drawer holds part of one task's work;
-its entries are plain bullets with no checkbox, `#task`, or `created` field. A drawer
+its entries are plain bullets ([Note Bullet](#note-bullet)s) with no checkbox, `#task`, or `created` field. A drawer
 is nonempty by construction: capture never creates an empty drawer, and promotion of a
 task to a project note turns each drawer into an H2 section while reversal restores
 them.
@@ -1481,7 +1512,7 @@ Obsidian and Bob Mac Capture draw a drawer header as an outline tray plus its ve
 semibold title; plugins off, it reads as a bold header.
 
 Managed lines and logs are never drawers: Depends-On, BLOCKS, [Task Relation](#task-relation) LINKS
-lines, and the Schedule, Work, Rotten, and Cancel logs, plus `TASKS`. A drawer is not a
+lines, and the Schedule, Work, Rotten, Cancel, and Reopen logs, plus `TASKS`. A drawer is not a
 Markdown `##` heading, a [Project Note](#project-note) H2 section, an [Annotation Section](#annotation-section), a
 [Pomodoro](#pomodoro) name, or a [Task Type](#task-type): `@note#Heading` routes to a note heading,
 `=name` names a Pomodoro, and a free-standing `#fix` at an item edge, other than a

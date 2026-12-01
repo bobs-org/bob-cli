@@ -7,7 +7,7 @@ aliases:
 A direct non-checkbox child bullet of a `#task` line whose whole title is bold, such as
 `- **Future Work**`, with its notes nested beneath it. The title stays exactly as
 authored; identity is case-folded. A drawer holds part of one task's work;
-its entries are plain bullets with no checkbox, `#task`, or `created` field. A drawer
+its entries are plain bullets ([[note-bullet]]s) with no checkbox, `#task`, or `created` field. A drawer
 is nonempty by construction: capture never creates an empty drawer, and promotion of a
 task to a project note turns each drawer into an H2 section while reversal restores
 them.
@@ -40,7 +40,7 @@ Obsidian and Bob Mac Capture draw a drawer header as an outline tray plus its ve
 semibold title; plugins off, it reads as a bold header.
 
 Managed lines and logs are never drawers: Depends-On, BLOCKS, [[task-relation]] LINKS
-lines, and the Schedule, Work, Rotten, and Cancel logs, plus `TASKS`. A drawer is not a
+lines, and the Schedule, Work, Rotten, Cancel, and Reopen logs, plus `TASKS`. A drawer is not a
 Markdown `##` heading, a [[project-note]] H2 section, an [[annotation-section]], a
 [[pomodoro]] name, or a [[task-type]]: `@note#Heading` routes to a note heading,
 `=name` names a Pomodoro, and a free-standing `#fix` at an item edge, other than a
