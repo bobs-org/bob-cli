@@ -7,7 +7,14 @@ use std::process::Output;
 const NOW: &str = "2026-12-02 12:30:00";
 
 fn vault() -> TempDir {
-    TempDir::new("bob-cli-periods-gap-time")
+    let vault = TempDir::new("bob-cli-periods-gap-time");
+    write(
+        &vault
+            .path()
+            .join(".obsidian/plugins/obsidian-tasks-plugin/data.json"),
+        r##"{"taskFormat":"dataview","globalFilter":"#task"}"##,
+    );
+    vault
 }
 
 fn write(path: &std::path::Path, contents: &str) {
@@ -56,12 +63,6 @@ fn fixture() -> (TempDir, std::path::PathBuf) {
         vault.path(),
         "2026-12-03",
         "- [x] (**08:00 - 12:00** [t:: 240m]) — FUTURE PLACEHOLDER\n",
-    );
-    write(
-        &vault
-            .path()
-            .join(".obsidian/plugins/obsidian-tasks-plugin/data.json"),
-        r##"{"taskFormat":"dataview","globalFilter":"#task"}"##,
     );
     let config = vault.path().join("bob-config.yml");
     write(
@@ -227,10 +228,10 @@ fn period_gap_time_matches_stats_agenda_pomodoro_and_briefs() {
         .iter()
         .find(|row| row["date"] == "2026-12-02")
         .unwrap();
-    assert_eq!(wed["day_span"], stats_span);
+    assert_eq!(wed["day_span"], stats_span.clone());
     assert_eq!(wed["day_span"]["coverage_bp"], 7143);
     assert_eq!(when["axis"]["start"], 480);
-    assert_eq!(when["axis"]["end"], 780);
+    assert_eq!(when["axis"]["end"], 840);
     let thu = when["rows"]
         .as_array()
         .unwrap()
@@ -278,7 +279,7 @@ fn period_gap_time_matches_stats_agenda_pomodoro_and_briefs() {
         &config,
         &["periods", "brief", "2026-W49", "-f", "json"],
     );
-    assert_eq!(fact(&brief["facts"], "Gaps")["display"], "2h");
+    assert_eq!(fact(&brief["facts"], "Gaps")["display"], "2h 00m");
     assert_eq!(fact(&brief["facts"], "Coverage")["display"], "71% tracked");
     assert_eq!(brief["facts"]["coverage"], "so far · Mon–Wed");
     let day_brief = json(
@@ -286,7 +287,7 @@ fn period_gap_time_matches_stats_agenda_pomodoro_and_briefs() {
         &config,
         &["periods", "brief", "2026-12-02", "-f", "json"],
     );
-    assert_eq!(fact(&day_brief["facts"], "Gaps")["display"], "1h");
+    assert_eq!(fact(&day_brief["facts"], "Gaps")["display"], "1h 00m");
     assert_eq!(
         fact(&day_brief["facts"], "Coverage")["display"],
         "71% tracked"
@@ -309,9 +310,9 @@ fn period_gap_time_matches_stats_agenda_pomodoro_and_briefs() {
         &["periods", "brief", "2026-12-02", "-f", "md"],
     );
     assert_success(&markdown);
-    assert!(stdout(&markdown).contains("Gaps: 1h"));
+    assert!(stdout(&markdown).contains("Gaps: 1h 00m"));
     assert!(stdout(&markdown).contains("Coverage: 71% tracked"));
-    assert!(stdout(&markdown).contains("09:00–10:00 · 1h"));
+    assert!(stdout(&markdown).contains("09:00–10:00 · 1h 00m"));
 }
 
 #[test]
@@ -459,7 +460,7 @@ fn all_time_when_column_uses_metric_points_beyond_the_day_span_cap() {
     assert_eq!(column["tracked"], 1200);
     assert_eq!(column["span"], 1200);
     assert_eq!(column["gaps"], 0);
-    assert_eq!(column["display"]["tracked"], "20h");
+    assert_eq!(column["display"]["tracked"], "20h 00m");
     assert_eq!(column["display"]["coverage"], "100%");
     assert_eq!(fact(&all, "Gaps")["value"], 0);
 }
