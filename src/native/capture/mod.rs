@@ -106,6 +106,7 @@ mod project_note;
 mod pull_in;
 mod pull_in_copy;
 mod record_note;
+mod relation_gesture;
 mod relation_sources;
 mod relations;
 mod relations_cancel;
@@ -200,6 +201,11 @@ pub(crate) use pomodoro_adjust::{
 pub(crate) use pomodoro_insert::{
     insertion_text_preserving_line_endings, select_default_pomodoro_line,
     DefaultPomodoroBranch, DefaultPomodoroSelection,
+};
+#[allow(unused_imports)] // consumed by the relate command phase
+pub(crate) use relation_gesture::{
+    encode_relation_draft, prepare_relation_gesture, PreparedRelationGesture,
+    RelationGestureError, RelationGestureRequest,
 };
 pub(crate) use sections::{
     document_line_ending, empty_section_insertion_text, insert_at,

@@ -26,6 +26,14 @@ pub(super) struct BatchReadGuards {
 }
 
 impl BatchReadGuards {
+    pub(super) fn files(&self) -> &BTreeMap<PathBuf, Option<String>> {
+        &self.files
+    }
+
+    pub(super) fn scan_paths(&self) -> Option<&[PathBuf]> {
+        self.scan_paths.as_deref()
+    }
+
     pub(super) fn validate(&self, bob_dir: &Path) -> Result<(), CaptureError> {
         if let Some(expected) = &self.scan_paths {
             let mut current = collect_done::link_repair_markdown_files(bob_dir)

@@ -6217,7 +6217,10 @@ fn print_human_relation_updates(
     }
 }
 
-fn human_relation_line(dry_run: bool, update: &RelationUpdateJson) -> String {
+pub(super) fn human_relation_line(
+    dry_run: bool,
+    update: &RelationUpdateJson,
+) -> String {
     if update.subsumed_by == Some("dependency") {
         let linked_task = match update.direction {
             RelationDirection::To => &update.target,
@@ -8661,6 +8664,17 @@ impl CaptureError {
             human_note_pull_groups: Vec::new(),
             typed: None,
         }
+    }
+
+    pub(crate) fn code(&self) -> Option<&str> {
+        self.code.as_deref()
+    }
+
+    #[allow(dead_code)] // consumed by the relate command phase
+    pub(crate) fn extra(
+        &self,
+    ) -> Option<&serde_json::Map<String, serde_json::Value>> {
+        self.extra.as_ref()
     }
 
     pub(crate) fn with_typed(mut self, typed: CaptureFailureKind) -> Self {
