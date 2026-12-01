@@ -4,7 +4,7 @@
 //! `plan:202610/bob_ref_reference_library.md`. Field order below is the JSON
 //! field order. Only `frontmatter_status` is conditional (`present only when
 //! `status_sync` is not `ok`); every other `Option` serializes as `null`.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// One indexed reference note.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -157,7 +157,7 @@ pub(crate) struct RefSnapshot {
 }
 
 /// A machine-stable diagnostic attached to a row.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Diagnostic {
     pub code: String,
     pub detail: String,

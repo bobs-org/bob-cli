@@ -17,6 +17,7 @@ mod blocked_by;
 pub(crate) mod cli;
 pub(crate) mod code;
 mod coverage;
+mod facts;
 mod find;
 mod frontmatter;
 mod identity;
@@ -64,8 +65,7 @@ pub(crate) use status::decide_status;
 use frontmatter::FrontValue;
 
 use crate::native::highlights_ref::{
-    humanize_stem, parse_managed_region, split_frontmatter, split_note_body,
-    RegionBlockKind,
+    humanize_stem, parse_managed_region, RegionBlockKind,
 };
 
 /// Library locations, resolved like the Highlights config.
@@ -183,6 +183,14 @@ pub(crate) fn build_index(
     let mut skipped = 0usize;
     collect_member_files(&config.ref_dir, &mut files, &mut skipped)?;
     files.sort();
+    let (facts, read_errors) = facts::load_note_facts(config, &files)?;
+    let mut unread: BTreeMap<String, String> = BTreeMap::new();
+    for (path, error) in read_errors {
+        let display = strip_forward(&path, &config.bob_dir)
+            .or_else(|| strip_forward(&path, &config.ref_dir))
+            .unwrap_or_else(|| path.to_string_lossy().replace('\\', "/"));
+        unread.insert(display, error.to_string());
+    }
     let mut rows = Vec::with_capacity(files.len());
     for path in &files {
         // Display paths are vault-relative (`ref/papers/x.md`); the
@@ -192,39 +200,39 @@ pub(crate) fn build_index(
             .expect("member under ref dir");
         let under_ref =
             strip_forward(path, &config.ref_dir).expect("member under ref dir");
-        match std::fs::read_to_string(path) {
-            Ok(contents) => {
-                let (raw_lines, body) = split_frontmatter(&contents)
-                    .unwrap_or_else(|| (Vec::new(), contents.clone()));
-                let front = ParsedFrontmatter::parse(&raw_lines);
-                let parent = front
-                    .get_all("parent")
-                    .iter()
-                    .find_map(|value| bare_parent_name(value));
-                let v1_hits = crate::native::ref_tasks::find_trackers(&body);
-                let mut selection =
-                    ref_tasks.select(&display, &v1_hits, parent.as_deref());
-                // The note is v2 when any candidate exists or the body
-                // holds the managed embed.
-                if crate::native::ref_tasks::find_managed_embed(&body).is_some()
-                {
-                    selection.v2 = true;
-                }
-                rows.push(build_row(
-                    &display, &under_ref, &contents, selection,
-                ));
-            }
-            Err(error) => {
-                let selection =
-                    crate::native::ref_tasks::RefTaskIndex::build_empty_selection();
-                let mut row = build_row(&display, &under_ref, "", selection);
-                row.diagnostics.push(Diagnostic::new(
-                    "invalid_yaml",
-                    format!("could not read note: {error}"),
-                ));
-                rows.push(row);
-            }
+        if let Some(error) = unread.get(&display) {
+            let selection =
+                crate::native::ref_tasks::RefTaskIndex::build_empty_selection();
+            let mut row = build_row(
+                &display,
+                &under_ref,
+                &facts::RefNoteFact::empty(),
+                selection,
+            );
+            row.diagnostics.push(Diagnostic::new(
+                "invalid_yaml",
+                format!("could not read note: {error}"),
+            ));
+            rows.push(row);
+            continue;
         }
+        let fact = facts
+            .get(&display)
+            .cloned()
+            .unwrap_or_else(facts::RefNoteFact::empty);
+        let parent = fact
+            .front
+            .get_all("parent")
+            .iter()
+            .find_map(|value| bare_parent_name(value));
+        let mut selection =
+            ref_tasks.select(&display, &fact.v1_hits, parent.as_deref());
+        // The note is v2 when any candidate exists or the body
+        // holds the managed embed.
+        if fact.has_managed_embed {
+            selection.v2 = true;
+        }
+        rows.push(build_row(&display, &under_ref, &fact, selection));
     }
     lineage::apply_families(&mut rows, &config.bob_dir);
     apply_supersession(&mut rows);
@@ -346,29 +354,27 @@ fn count_markdown_under(dir: &Path) -> usize {
 }
 
 /// Forward-slash `path` relative to `base`, or `None` when outside.
-fn strip_forward(path: &Path, base: &Path) -> Option<String> {
+pub(super) fn strip_forward(path: &Path, base: &Path) -> Option<String> {
     path.strip_prefix(base)
         .ok()
         .map(|rel| rel.to_string_lossy().replace('\\', "/"))
 }
 
-/// Build one row from vault-relative path, raw note contents, and the
+/// Build one row from vault-relative path, cached note facts, and the
 /// ref-task selection for this note.
-fn build_row(
+pub(super) fn build_row(
     rel: &str,
     under_ref: &str,
-    contents: &str,
+    fact: &facts::RefNoteFact,
     selection: crate::native::ref_tasks::RefTaskSelection,
 ) -> RefRow {
-    let (raw_lines, body) = split_frontmatter(contents)
-        .unwrap_or_else(|| (Vec::new(), contents.to_string()));
-    let front = ParsedFrontmatter::parse(&raw_lines);
+    let front = &fact.front;
     let mut diagnostics = Vec::new();
     if let Some(detail) = front.invalid_yaml.clone() {
         diagnostics.push(Diagnostic::new("invalid_yaml", detail));
     }
 
-    let outcome = decide_status(&selection.status_hits, &front);
+    let outcome = decide_status(&selection.status_hits, front);
     for item in &selection.diagnostics {
         diagnostics.push(Diagnostic::new(item.code, item.detail.clone()));
     }
@@ -381,7 +387,6 @@ fn build_row(
         "modern"
     };
 
-    let parts = split_note_body(&body);
     let file_name = rel.rsplit('/').next().unwrap_or(rel);
     let stem = file_name
         .strip_suffix(".md")
@@ -392,7 +397,7 @@ fn build_row(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-        .or_else(|| parts.h1.clone())
+        .or_else(|| fact.h1.clone())
         .unwrap_or_else(|| humanize_stem(stem));
 
     let ref_type = front
@@ -450,7 +455,7 @@ fn build_row(
     // Note-local lineage: read here, resolved into families once every
     // row exists. The family key defaults to the row's own path until
     // `apply_families` connects it.
-    let earlier = lineage::parse_earlier(&front);
+    let earlier = lineage::parse_earlier(front);
     let stored = stored_identity(&urls);
     for opaque in &stored.opaque {
         diagnostics.push(Diagnostic::new(
@@ -459,11 +464,9 @@ fn build_row(
         ));
     }
 
-    let (annotation_count, comment_count, region_diagnostics) =
-        annotation_counts(parts.region.as_deref());
-    diagnostics.extend(region_diagnostics);
+    diagnostics.extend(fact.region_diagnostics.iter().cloned());
 
-    let (added, added_source, added_at) = added_date(&front);
+    let (added, added_source, added_at) = added_date(front);
     let finished_state =
         matches!(outcome.reading_state, "finished" | "dropped");
     let (finished, finished_source) = if finished_state {
@@ -561,7 +564,7 @@ fn build_row(
         path: rel.to_string(),
         link,
         title,
-        marker_id: front_string(&front, "id"),
+        marker_id: front_string(front, "id"),
         origin: origin.to_string(),
         ref_type,
         era: era.to_string(),
@@ -587,9 +590,9 @@ fn build_row(
             arxiv: stored.arxiv,
             doi: stored.doi,
         },
-        author: front_string(&front, "author"),
-        published: front_string(&front, "published"),
-        captured: front_string(&front, "captured"),
+        author: front_string(front, "author"),
+        published: front_string(front, "published"),
+        captured: front_string(front, "captured"),
         added,
         added_source,
         added_at,
@@ -603,9 +606,9 @@ fn build_row(
             .get_str("audio")
             .map(strip_wikilink_brackets)
             .filter(|s| !s.is_empty()),
-        annotation_count,
-        comment_count,
-        snapshot: snapshot(&front),
+        annotation_count: fact.annotation_count,
+        comment_count: fact.comment_count,
+        snapshot: snapshot(front),
         research_ref: front
             .get_str("research")
             .map(str::trim)
@@ -620,10 +623,10 @@ fn build_row(
         diagnostics,
         family: rel.to_string(),
         has_later: false,
-        id: front_string(&front, "id"),
-        source_block: front_string(&front, "source_block"),
-        source_path: front_string(&front, "source_path"),
-        source_id: front_string(&front, "source_id"),
+        id: front_string(front, "id"),
+        source_block: front_string(front, "source_block"),
+        source_path: front_string(front, "source_path"),
+        source_id: front_string(front, "source_id"),
         source_blocks: front
             .get_all("source_blocks")
             .iter()
@@ -652,7 +655,9 @@ fn first_dir_under_ref(rel: &str) -> Option<String> {
 
 /// Live annotation counts from the managed region, excluding mirror-shaped,
 /// preamble, and tombstone blocks.
-fn annotation_counts(region: Option<&str>) -> (usize, usize, Vec<Diagnostic>) {
+pub(super) fn annotation_counts(
+    region: Option<&str>,
+) -> (usize, usize, Vec<Diagnostic>) {
     let mut diagnostics = Vec::new();
     let Some(content) = region else {
         return (0, 0, diagnostics);

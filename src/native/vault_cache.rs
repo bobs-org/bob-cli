@@ -1452,6 +1452,30 @@ mod tests {
         drop(lock);
     }
 
+    #[test]
+    fn completion_read_only_suppresses_cache_mutation_but_keeps_results() {
+        let _serial = serial_cache_test();
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let cache_home = temp.path().join("cache");
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("Note.md"), "source").unwrap();
+        let _env = scoped_cache_env(&cache_home);
+        let paths = markdown_paths(&vault);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let _read_only = ob::enter_completion_read_only();
+        let result = load_strings_with_real_admission(
+            &vault,
+            &paths,
+            calls.clone(),
+            SystemTime::now() + Duration::from_secs(5),
+        );
+        assert_eq!(result["Note.md"], ["source"]);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(!cache_home.join("bob-cli/vault-cache").exists());
+        assert!(ob::try_admit_cache_write().is_none());
+    }
+
     fn cache_file(cache_home: &Path, vault: &Path, namespace: &str) -> PathBuf {
         let vault_identity = fs::canonicalize(vault).unwrap();
         let key = digest(vault_identity.to_string_lossy().as_bytes());

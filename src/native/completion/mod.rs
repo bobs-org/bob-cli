@@ -21,7 +21,7 @@ pub(crate) mod report;
 mod tree;
 pub(crate) mod verify;
 
-use crate::native::env as bob_env;
+use crate::native::{env as bob_env, ob};
 use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -46,8 +46,11 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
 /// Exit 0 with protocol 1 response lines on stdout, including on
 /// internal failure (which yields empty output). A malformed request
 /// exits 2 with a message on stderr. Panics are silenced into empty
-/// output, and completion never writes except to `BOB_COMPLETE_DEBUG`.
+/// output, and completion never writes except to `BOB_COMPLETE_DEBUG`
+/// and disposable theme indexes. Vault-cache scans may reuse a warm
+/// envelope; they never persist one.
 pub(crate) fn run_complete(argv: &[OsString]) -> i32 {
+    let _read_only = ob::enter_completion_read_only();
     // A silent panic hook plus `catch_unwind` turns panics into empty
     // output; adapters discard stderr and treat that as no candidates.
     let previous_hook = std::panic::take_hook();

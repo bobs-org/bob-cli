@@ -31,7 +31,11 @@ captures every note's exact bytes up front for its guarded read-set preflight an
 reuses facts only by the digest of those captured bytes, path, settings, and build
 identity through a captured-bytes entrypoint that never re-reads file contents; the
 same storage, maintenance-lock admission, and bypass rules apply. Archive notes loaded
-on demand after the initial scan keep their direct parse path. Every
+on demand after the initial scan keep their direct parse path. The
+`ref-note-facts` namespace stores per-note frontmatter, annotation counts, v1 trackers,
+and managed-embed flags; the `ref-task-facts` namespace stores unresolved reading-task
+and follow-up candidates. Selection, lineage, archive pairing, identity uniqueness,
+blocked reasons, and optional git dates are recomputed after load. Every
 namespace also includes the Bob package version and running executable identity: its
 canonical path, size, modification time, and available Unix device, inode, and change
 time. If Bob cannot identify the vault or executable reliably, it scans normally without
@@ -81,7 +85,8 @@ and cleanup runs only when a write is needed.
 The cache uses the vault maintenance-lock admission state before creating directories,
 sweeping temporary files, or writing an envelope. If maintenance owns the lock, a scan
 still returns freshly parsed results in memory and skips persistence. Cache publication
-does not acquire the maintenance lock.
+does not acquire the maintenance lock. Shell completion (`bob __complete`) also skips
+persistence: it may reuse a warm envelope but never creates directories or writes one.
 
 Set `BOB_NO_CACHE=1` to bypass cache reads, writes, directory setup, and cleanup. The
 inventory, parser, and post-load calculations still run. This variable controls the

@@ -7,15 +7,17 @@
 //! parse and reports an `invalid_yaml` diagnostic instead of dropping the row.
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 /// A frontmatter scalar or a flattened list of scalars.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum FrontValue {
     Str(String),
     List(Vec<String>),
 }
 
 /// Parsed frontmatter plus any YAML failure that triggered the fallback.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ParsedFrontmatter {
     values: BTreeMap<String, FrontValue>,
     pub invalid_yaml: Option<String>,

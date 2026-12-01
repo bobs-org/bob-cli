@@ -1,11 +1,13 @@
 //! v1 tracker parser, moved verbatim from `ref_library::status` so
 //! `ref_tasks` never depends on `ref_library`.
 
+use serde::{Deserialize, Serialize};
+
 use crate::native::highlights_ref::{MANAGED_BODY_BEGIN, MANAGED_BODY_END};
 use crate::native::markdown::fenced_lines;
 
 /// One `^ref` tracker candidate found in the body.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct TrackerHit {
     pub mark: char,
     pub line: String,

@@ -16,6 +16,7 @@ pub struct Harness {
     cache_home: PathBuf,
 }
 
+#[allow(dead_code)] // each consumer crate uses a subset of these helpers
 impl Harness {
     pub fn new() -> Self {
         let temp =

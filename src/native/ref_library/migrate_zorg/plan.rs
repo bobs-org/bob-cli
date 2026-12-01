@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::Path;
 
+use super::super::facts::parse_note_fact;
 use super::super::{
     build_row, parse_zorg_records, record_is_mirrored, stored_identity,
     zorg_source_files, RefRow, ZorgRecord,
@@ -345,7 +346,7 @@ fn plan_note(
     let reading_state = build_row(
         &path,
         &under_ref,
-        &contents,
+        &parse_note_fact(&contents),
         crate::native::ref_tasks::RefTaskIndex::build_empty_selection(),
     )
     .reading_state

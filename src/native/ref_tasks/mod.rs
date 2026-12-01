@@ -8,6 +8,7 @@
 mod dates;
 mod edit;
 mod embed;
+mod facts;
 pub(crate) mod insert;
 mod line;
 mod select;

@@ -2,14 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::dates;
-use super::line::{
-    has_caret_ref, has_ref_token, is_embed_task_line, is_task_line,
-    parse_follow_up_task, strip_blockquote_prefix, task_mark, OrphanRefTask,
-    RefFollowUp,
-};
+use super::facts::{self, RefTaskFileFact};
+use super::line::{OrphanRefTask, RefFollowUp};
 use super::select::{select_for_ref, RefTaskSelection};
 use super::v1::TrackerHit;
 
@@ -175,10 +171,6 @@ impl RefTaskIndex {
         // reading-task subset from those same reads so archive notes are not
         // opened a second time.
         let filter_paths: BTreeSet<PathBuf> = paths.iter().cloned().collect();
-        let pairs: Vec<(PathBuf, PathBuf)> = paths
-            .iter()
-            .map(|rel| (bob_dir.join(rel), rel.clone()))
-            .collect();
         let census_result = if let Some(error) = path_scan_error {
             Err(error)
         } else if use_cache {
@@ -186,354 +178,40 @@ impl RefTaskIndex {
                 bob_dir,
                 &all_paths,
                 &filter_paths,
-                contains_ref_marker,
+                facts::contains_ref_marker,
             )
         } else {
             crate::native::collect_done::ArchivePairIndex::read_vault_filtered_with_paths(
                 bob_dir,
                 &all_paths,
                 &filter_paths,
-                contains_ref_marker,
+                facts::contains_ref_marker,
             )
         };
-        let (archive_pairs, contents_map) = match census_result {
-            Ok((index, contents)) => (index.map(Ok), contents),
-            Err(error) => {
-                // Keep the ref-task index useful if the pair census could
-                // not walk the vault. The census result remains refused
-                // wherever this path set could have affected it.
-                let contents = read_prefiltered_parallel(&pairs);
-                let archive_pairs = contents
-                    .iter()
-                    .any(|(path, _)| {
-                        crate::native::task_dependencies::is_archive_path(path)
-                    })
-                    .then(|| {
-                        Err(format!("could not resolve archive pairs: {error}"))
-                    });
-                (archive_pairs, contents)
-            }
+        let facts_by_path = facts::load_task_facts(bob_dir, &paths);
+        let archive_pairs = match census_result {
+            Ok((index, _)) => index.map(Ok),
+            Err(error) => facts_by_path
+                .iter()
+                .any(|(relative, _)| {
+                    crate::native::task_dependencies::is_archive_path(
+                        Path::new(relative),
+                    )
+                })
+                .then(|| {
+                    Err(format!("could not resolve archive pairs: {error}"))
+                }),
         };
 
-        // Order pairs in path order for determinism.
-        let mut ordered: Vec<(PathBuf, String)> =
-            contents_map.into_iter().collect();
-        ordered.sort_by(|a, b| a.0.cmp(&b.0));
-        // Lazy capture routes.
-        let mut routes: Option<std::collections::BTreeSet<String>> = None;
-        let mut routes_for = |need: bool,
-                              bob_dir: &Path|
-         -> std::collections::BTreeSet<String> {
-            if !need {
-                return std::collections::BTreeSet::new();
-            }
-            if routes.is_none() {
-                let report =
-                    crate::native::capture_targets::scan_capture_targets(
-                        bob_dir,
-                    );
-                routes = Some(
-                    report
-                        .targets
-                        .iter()
-                        .filter(|target| {
-                            !matches!(
-                                target.kind,
-                                crate::native::capture_targets::CaptureTargetKind::Record
-                                    | crate::native::capture_targets::CaptureTargetKind::Notebook
-                            )
-                        })
-                        .map(|t| t.route.to_ascii_lowercase())
-                        .collect(),
-                );
-            }
-            routes.clone().unwrap_or_default()
-        };
-
-        // First pass: find whether any candidate lives in a root file, to
-        // decide laziness. We compute contents first, then check root.
-        let mut candidates: BTreeMap<String, Vec<LocatedRefTask>> =
-            BTreeMap::new();
-        let mut follow_ups: BTreeMap<String, Vec<RefFollowUp>> =
-            BTreeMap::new();
-        let mut orphans: Vec<OrphanRefTask> = Vec::new();
-
-        // Pre-scan for root candidates to trigger lazy routes once.
-        let mut need_routes = false;
-        for (rel, _contents) in &ordered {
-            let forward = rel.to_string_lossy().replace('\\', "/");
-            if !forward.contains('/') {
-                // Root file could hold a candidate; check cheaply later.
-                need_routes = true;
-                break;
-            }
-        }
-        let route_set = if need_routes {
-            routes_for(true, bob_dir)
-        } else {
-            std::collections::BTreeSet::new()
-        };
-
-        for (rel, contents) in &ordered {
-            let forward = rel.to_string_lossy().replace('\\', "/");
-            let lines: Vec<&str> = contents.lines().collect();
-            let front_end =
-                crate::native::markdown::strictly_closed_frontmatter_end(
-                    &lines,
-                );
-            let fenced =
-                crate::native::markdown::fenced_lines(&lines, 0..lines.len());
-            let archived = crate::native::done_archive::is_archive_path(rel);
-            let is_root = !forward.contains('/');
-            let file_stem = Path::new(&forward)
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_string();
-            // done/ residence from frontmatter parent.
-            let done_residence = if archived {
-                archive_pairs
-                    .as_ref()
-                    .and_then(|result| result.as_ref().ok())
-                    .and_then(|pairs| {
-                        done_parent_stem(pairs, Path::new(&forward))
-                    })
-            } else {
-                None
-            };
-            for (line_index, raw) in lines.iter().enumerate() {
-                if front_end.is_some_and(|end| line_index <= end) {
-                    continue;
-                }
-                if fenced.contains(&line_index) {
-                    continue;
-                }
-                let stripped = strip_blockquote_prefix(raw);
-                let Some(mark) = task_mark(stripped) else {
-                    continue;
-                };
-                // Follow-ups on any task line.
-                for (target_part, frag) in follow_up_links(stripped) {
-                    if frag.is_empty() || !frag.starts_with("^h-") {
-                        continue;
-                    }
-                    // Resolve target part the same way as candidates.
-                    if let Some(key) = resolve_target_to_ref(
-                        &target_part,
-                        &ref_prefix,
-                        &ref_set,
-                        &stem_map,
-                    ) {
-                        // Same-note links never attributed elsewhere.
-                        if target_part.is_empty() {
-                            continue;
-                        }
-                        if key == forward {
-                            continue;
-                        }
-                        // Only when the line's file is not that ref note.
-                        if forward == key {
-                            continue;
-                        }
-                        if let Some((_, text, block_id)) =
-                            parse_follow_up_task(stripped)
-                        {
-                            follow_ups.entry(key).or_default().push(RefFollowUp {
-                                path: forward.clone(),
-                                line_index,
-                                mark,
-                                text,
-                                block_id: if block_id.is_empty() {
-                                    // Fall back to trailing block id.
-                                    crate::native::collect_done::trailing_block_id_in_line(
-                                        stripped,
-                                    )
-                                    .unwrap_or_default()
-                                } else {
-                                    block_id
-                                },
-                            });
-                        }
-                    }
-                }
-                // v2 candidate?
-                if !is_task_line(stripped) {
-                    continue;
-                }
-                if is_embed_task_line(stripped) {
-                    continue;
-                }
-                // Managed embed lines are ignored (they are not tasks).
-                if stripped.trim_start().starts_with("![[") {
-                    continue;
-                }
-                if has_caret_ref(stripped) {
-                    continue;
-                }
-                if !has_ref_token(stripped) {
-                    continue;
-                }
-                // Resolve first wikilink.
-                let spans =
-                    crate::native::task_dependencies::raw_wikilink_spans(
-                        stripped,
-                    );
-                let Some(first) = spans.first() else {
-                    orphans.push(OrphanRefTask {
-                        path: forward.clone(),
-                        line_index,
-                        reason: "no_link".to_string(),
-                        target: String::new(),
-                    });
-                    continue;
-                };
-                let inside = &stripped[first.open + 2..first.end - 2];
-                let target_raw = inside
-                    .split('|')
-                    .next()
-                    .unwrap_or("")
-                    .split('#')
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                if target_raw.contains('/') || target_raw.contains('\\') {
-                    // Path-qualified.
-                    let normalized =
-                        crate::native::vault_links::target_to_markdown_path(
-                            &target_raw,
-                        );
-                    let Some(norm) = normalized else {
-                        orphans.push(OrphanRefTask {
-                            path: forward.clone(),
-                            line_index,
-                            reason: "not_a_ref_link".to_string(),
-                            target: target_raw.clone(),
-                        });
-                        continue;
-                    };
-                    let norm_forward =
-                        norm.to_string_lossy().replace('\\', "/");
-                    if !ref_prefix.is_empty()
-                        && !norm_forward.starts_with(&ref_prefix)
-                    {
-                        orphans.push(OrphanRefTask {
-                            path: forward.clone(),
-                            line_index,
-                            reason: "not_a_ref_link".to_string(),
-                            target: target_raw.clone(),
-                        });
-                        continue;
-                    }
-                    // Under ref dir.
-                    if ref_set.contains(&norm_forward) {
-                        push_candidate(
-                            &mut candidates,
-                            &norm_forward,
-                            &forward,
-                            line_index,
-                            raw,
-                            mark,
-                            archived,
-                            is_root,
-                            &file_stem,
-                            &route_set,
-                            &done_residence,
-                        );
-                    } else {
-                        // Case-insensitive match against ref-note set.
-                        let lowered = norm_forward.to_ascii_lowercase();
-                        let found = ref_set
-                            .iter()
-                            .find(|p| p.to_ascii_lowercase() == lowered)
-                            .cloned();
-                        if let Some(key) = found {
-                            push_candidate(
-                                &mut candidates,
-                                &key,
-                                &forward,
-                                line_index,
-                                raw,
-                                mark,
-                                archived,
-                                is_root,
-                                &file_stem,
-                                &route_set,
-                                &done_residence,
-                            );
-                        } else {
-                            // Keyed for adoption + orphan.
-                            push_candidate(
-                                &mut candidates,
-                                &norm_forward,
-                                &forward,
-                                line_index,
-                                raw,
-                                mark,
-                                archived,
-                                is_root,
-                                &file_stem,
-                                &route_set,
-                                &done_residence,
-                            );
-                            orphans.push(OrphanRefTask {
-                                path: forward.clone(),
-                                line_index,
-                                reason: "no_ref_note".to_string(),
-                                target: target_raw.clone(),
-                            });
-                        }
-                    }
-                } else if target_raw.is_empty() {
-                    orphans.push(OrphanRefTask {
-                        path: forward.clone(),
-                        line_index,
-                        reason: "no_link".to_string(),
-                        target: String::new(),
-                    });
-                } else {
-                    // Bare stem.
-                    let lowered = target_raw.to_ascii_lowercase();
-                    match stem_map.get(&lowered) {
-                        Some(paths) if paths.len() == 1 => {
-                            push_candidate(
-                                &mut candidates,
-                                &paths[0],
-                                &forward,
-                                line_index,
-                                raw,
-                                mark,
-                                archived,
-                                is_root,
-                                &file_stem,
-                                &route_set,
-                                &done_residence,
-                            );
-                        }
-                        Some(paths) => {
-                            orphans.push(OrphanRefTask {
-                                path: forward.clone(),
-                                line_index,
-                                reason: "ambiguous_stem".to_string(),
-                                target: format!(
-                                    "{} ({})",
-                                    target_raw,
-                                    paths.join(", ")
-                                ),
-                            });
-                        }
-                        None => {
-                            orphans.push(OrphanRefTask {
-                                path: forward.clone(),
-                                line_index,
-                                reason: "no_ref_note".to_string(),
-                                target: target_raw.clone(),
-                            });
-                        }
-                    }
-                }
-            }
-        }
+        let (mut candidates, mut follow_ups, mut orphans) = hydrate_from_facts(
+            bob_dir,
+            &paths,
+            &ref_prefix,
+            &ref_set,
+            &stem_map,
+            &facts_by_path,
+            archive_pairs.as_ref(),
+        );
 
         // Sort candidates and follow-ups deterministically.
         for tasks in candidates.values_mut() {
@@ -639,6 +317,245 @@ impl RefTaskIndex {
     }
 }
 
+fn hydrate_from_facts(
+    bob_dir: &Path,
+    paths: &[PathBuf],
+    ref_prefix: &str,
+    ref_set: &BTreeSet<String>,
+    stem_map: &HashMap<String, Vec<String>>,
+    facts_by_path: &BTreeMap<String, RefTaskFileFact>,
+    archive_pairs: Option<
+        &Result<crate::native::collect_done::ArchivePairIndex, String>,
+    >,
+) -> (
+    BTreeMap<String, Vec<LocatedRefTask>>,
+    BTreeMap<String, Vec<RefFollowUp>>,
+    Vec<OrphanRefTask>,
+) {
+    let mut candidates: BTreeMap<String, Vec<LocatedRefTask>> = BTreeMap::new();
+    let mut follow_ups: BTreeMap<String, Vec<RefFollowUp>> = BTreeMap::new();
+    let mut orphans: Vec<OrphanRefTask> = Vec::new();
+
+    let mut need_routes = false;
+    for relative in paths {
+        let forward = relative.to_string_lossy().replace('\\', "/");
+        if !forward.contains('/')
+            && facts_by_path
+                .get(&forward)
+                .is_some_and(|fact| !fact.candidates.is_empty())
+        {
+            need_routes = true;
+            break;
+        }
+    }
+    let route_set = if need_routes {
+        let report =
+            crate::native::capture_targets::scan_capture_targets(bob_dir);
+        report
+            .targets
+            .iter()
+            .filter(|target| {
+                !matches!(
+                    target.kind,
+                    crate::native::capture_targets::CaptureTargetKind::Record
+                        | crate::native::capture_targets::CaptureTargetKind::Notebook
+                )
+            })
+            .map(|target| target.route.to_ascii_lowercase())
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
+
+    for relative in paths {
+        let forward = relative.to_string_lossy().replace('\\', "/");
+        let Some(fact) = facts_by_path.get(&forward) else {
+            continue;
+        };
+        let archived = crate::native::done_archive::is_archive_path(relative);
+        let is_root = !forward.contains('/');
+        let file_stem = Path::new(&forward)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("")
+            .to_string();
+        let done_residence = if archived {
+            archive_pairs
+                .and_then(|result| result.as_ref().ok())
+                .and_then(|pairs| done_parent_stem(pairs, Path::new(&forward)))
+        } else {
+            None
+        };
+        for follow_up in &fact.follow_ups {
+            if follow_up.frag.is_empty() || !follow_up.frag.starts_with("^h-") {
+                continue;
+            }
+            if follow_up.target_part.is_empty() {
+                continue;
+            }
+            let Some(key) = resolve_target_to_ref(
+                &follow_up.target_part,
+                ref_prefix,
+                ref_set,
+                stem_map,
+            ) else {
+                continue;
+            };
+            if key == forward {
+                continue;
+            }
+            follow_ups.entry(key).or_default().push(RefFollowUp {
+                path: forward.clone(),
+                line_index: follow_up.line_index,
+                mark: follow_up.mark,
+                text: follow_up.text.clone(),
+                block_id: follow_up.block_id.clone(),
+            });
+        }
+        for candidate in &fact.candidates {
+            let Some(target_raw) = candidate.target_raw.as_deref() else {
+                orphans.push(OrphanRefTask {
+                    path: forward.clone(),
+                    line_index: candidate.line_index,
+                    reason: "no_link".to_string(),
+                    target: String::new(),
+                });
+                continue;
+            };
+            if target_raw.contains('/') || target_raw.contains('\\') {
+                let normalized =
+                    crate::native::vault_links::target_to_markdown_path(
+                        target_raw,
+                    );
+                let Some(norm) = normalized else {
+                    orphans.push(OrphanRefTask {
+                        path: forward.clone(),
+                        line_index: candidate.line_index,
+                        reason: "not_a_ref_link".to_string(),
+                        target: target_raw.to_string(),
+                    });
+                    continue;
+                };
+                let norm_forward = norm.to_string_lossy().replace('\\', "/");
+                if !ref_prefix.is_empty()
+                    && !norm_forward.starts_with(ref_prefix)
+                {
+                    orphans.push(OrphanRefTask {
+                        path: forward.clone(),
+                        line_index: candidate.line_index,
+                        reason: "not_a_ref_link".to_string(),
+                        target: target_raw.to_string(),
+                    });
+                    continue;
+                }
+                if ref_set.contains(&norm_forward) {
+                    push_candidate(
+                        &mut candidates,
+                        &norm_forward,
+                        &forward,
+                        candidate.line_index,
+                        &candidate.raw,
+                        candidate.mark,
+                        archived,
+                        is_root,
+                        &file_stem,
+                        &route_set,
+                        &done_residence,
+                    );
+                } else {
+                    let lowered = norm_forward.to_ascii_lowercase();
+                    let found = ref_set
+                        .iter()
+                        .find(|path| path.to_ascii_lowercase() == lowered)
+                        .cloned();
+                    if let Some(key) = found {
+                        push_candidate(
+                            &mut candidates,
+                            &key,
+                            &forward,
+                            candidate.line_index,
+                            &candidate.raw,
+                            candidate.mark,
+                            archived,
+                            is_root,
+                            &file_stem,
+                            &route_set,
+                            &done_residence,
+                        );
+                    } else {
+                        push_candidate(
+                            &mut candidates,
+                            &norm_forward,
+                            &forward,
+                            candidate.line_index,
+                            &candidate.raw,
+                            candidate.mark,
+                            archived,
+                            is_root,
+                            &file_stem,
+                            &route_set,
+                            &done_residence,
+                        );
+                        orphans.push(OrphanRefTask {
+                            path: forward.clone(),
+                            line_index: candidate.line_index,
+                            reason: "no_ref_note".to_string(),
+                            target: target_raw.to_string(),
+                        });
+                    }
+                }
+            } else if target_raw.is_empty() {
+                orphans.push(OrphanRefTask {
+                    path: forward.clone(),
+                    line_index: candidate.line_index,
+                    reason: "no_link".to_string(),
+                    target: String::new(),
+                });
+            } else {
+                let lowered = target_raw.to_ascii_lowercase();
+                match stem_map.get(&lowered) {
+                    Some(matches) if matches.len() == 1 => {
+                        push_candidate(
+                            &mut candidates,
+                            &matches[0],
+                            &forward,
+                            candidate.line_index,
+                            &candidate.raw,
+                            candidate.mark,
+                            archived,
+                            is_root,
+                            &file_stem,
+                            &route_set,
+                            &done_residence,
+                        );
+                    }
+                    Some(matches) => {
+                        orphans.push(OrphanRefTask {
+                            path: forward.clone(),
+                            line_index: candidate.line_index,
+                            reason: "ambiguous_stem".to_string(),
+                            target: format!(
+                                "{} ({})",
+                                target_raw,
+                                matches.join(", ")
+                            ),
+                        });
+                    }
+                    None => {
+                        orphans.push(OrphanRefTask {
+                            path: forward.clone(),
+                            line_index: candidate.line_index,
+                            reason: "no_ref_note".to_string(),
+                            target: target_raw.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    (candidates, follow_ups, orphans)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push_candidate(
     candidates: &mut BTreeMap<String, Vec<LocatedRefTask>>,
@@ -697,35 +614,6 @@ fn done_parent_stem(
         .map(str::to_string)
 }
 
-/// Every `[[target|🔖]]` link on the line whose alias is exactly `🔖`,
-/// as `(target_part, fragment_after_#)`.
-fn follow_up_links(line: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for span in crate::native::task_dependencies::raw_wikilink_spans(line) {
-        let inside = &line[span.open + 2..span.end - 2];
-        let mut parts = inside.split('|');
-        let target_frag = parts.next().unwrap_or("").trim();
-        let alias = parts.next().unwrap_or("").trim();
-        // Alias must be exactly 🔖 (no extra aliases considered).
-        if alias != "🔖" {
-            continue;
-        }
-        let (target, frag) = match target_frag.find('#') {
-            Some(pos) => (
-                target_frag[..pos].trim().to_string(),
-                target_frag[pos + 1..].trim().to_string(),
-            ),
-            None => (target_frag.trim().to_string(), String::new()),
-        };
-        // Fragment must be #^h-…
-        if !frag.starts_with("^h-") {
-            continue;
-        }
-        out.push((target, frag));
-    }
-    out
-}
-
 fn resolve_target_to_ref(
     target_part: &str,
     ref_prefix: &str,
@@ -758,75 +646,4 @@ fn resolve_target_to_ref(
         Some(paths) if paths.len() == 1 => Some(paths[0].clone()),
         _ => None,
     }
-}
-
-fn contains_ref_marker(bytes: &[u8]) -> bool {
-    // 🔖 bytes.
-    if memchr::memmem::find(bytes, "🔖".as_bytes()).is_some() {
-        return true;
-    }
-    // ASCII case-insensitive #ref / ^ref.
-    let mut i = 0;
-    while i + 4 <= bytes.len() {
-        let b = bytes[i];
-        if (b == b'#' || b == b'^')
-            && bytes[i + 1].eq_ignore_ascii_case(&b'r')
-            && bytes[i + 2].eq_ignore_ascii_case(&b'e')
-            && bytes[i + 3].eq_ignore_ascii_case(&b'f')
-        {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-fn read_prefiltered_one(
-    pair: &(PathBuf, PathBuf),
-) -> Option<(PathBuf, String)> {
-    let bytes = std::fs::read(&pair.0).ok()?;
-    if !contains_ref_marker(&bytes) {
-        return None;
-    }
-    let text = String::from_utf8(bytes).ok()?;
-    Some((pair.1.clone(), text))
-}
-
-fn read_prefiltered_parallel(
-    pairs: &[(PathBuf, PathBuf)],
-) -> Vec<(PathBuf, String)> {
-    if pairs.is_empty() {
-        return Vec::new();
-    }
-    let worker_count = crate::native::worker_threads::available(4)
-        .min(pairs.len())
-        .max(1);
-    if worker_count <= 1 {
-        return pairs.iter().filter_map(read_prefiltered_one).collect();
-    }
-    let next = AtomicUsize::new(0);
-    let collected: Vec<Vec<(PathBuf, String)>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..worker_count)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut local = Vec::new();
-                    loop {
-                        let index = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(pair) = pairs.get(index) else {
-                            break;
-                        };
-                        if let Some(entry) = read_prefiltered_one(pair) {
-                            local.push(entry);
-                        }
-                    }
-                    local
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().expect("snapshot worker panicked"))
-            .collect()
-    });
-    collected.into_iter().flatten().collect()
 }

@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Mutex, MutexGuard, OnceLock,
     },
     time::{Duration, Instant},
@@ -31,6 +31,7 @@ const LOCK_OWNER_HOST_LIMIT: usize = 128;
 const LOCK_OWNER_COMMAND_LIMIT: usize = 200;
 
 static CACHE_WRITE_STATE: OnceLock<Mutex<usize>> = OnceLock::new();
+static COMPLETION_READ_ONLY: AtomicUsize = AtomicUsize::new(0);
 
 /// When set, `try_admit_cache_write` refuses every vault-cache write.
 /// `bob __complete` sets this at startup so shell completion stays
@@ -52,6 +53,24 @@ fn cache_write_state() -> MutexGuard<'static, usize> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Held for the whole `bob __complete` request so vault-cache scans can
+/// reuse a warm envelope without creating directories or writing one.
+#[must_use]
+pub(crate) struct CompletionReadOnlyGuard {
+    _private: (),
+}
+
+impl Drop for CompletionReadOnlyGuard {
+    fn drop(&mut self) {
+        COMPLETION_READ_ONLY.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn enter_completion_read_only() -> CompletionReadOnlyGuard {
+    COMPLETION_READ_ONLY.fetch_add(1, Ordering::SeqCst);
+    CompletionReadOnlyGuard { _private: () }
+}
+
 /// Admission held for the full duration of a cache persistence operation.
 /// Maintenance lock acquisition takes the same mutex around the OS-lock
 /// attempt and ownership mark, making the two transitions mutually exclusive.
@@ -60,7 +79,9 @@ pub(crate) struct CacheWriteAdmission {
 }
 
 pub(crate) fn try_admit_cache_write() -> Option<CacheWriteAdmission> {
-    if SUPPRESS_CACHE_WRITES.load(Ordering::SeqCst) {
+    if SUPPRESS_CACHE_WRITES.load(Ordering::SeqCst)
+        || COMPLETION_READ_ONLY.load(Ordering::SeqCst) > 0
+    {
         return None;
     }
     let state = match CACHE_WRITE_STATE.get_or_init(|| Mutex::new(0)).try_lock()
