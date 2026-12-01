@@ -851,7 +851,16 @@ pub(crate) fn adjustment_duration_for_range(range: &AdjustRange) -> u64 {
 
 /// Which clock a timed ledger row belongs to. Bare historical spans are
 /// off-clock and use their span as the recorded minutes until rewritten.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub(crate) enum SessionClock {
     Worked {
         minutes: u64,
@@ -865,7 +874,16 @@ pub(crate) enum SessionClock {
 }
 
 /// Diagnostic for the explicit clock metadata on a ledger row.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub(crate) enum ClockStamp {
     Keyed,
     #[default]

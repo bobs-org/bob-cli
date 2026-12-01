@@ -7,6 +7,7 @@ use std::{
 };
 
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, NaiveDateTime};
+use serde::{Deserialize, Serialize};
 use serde_yaml::Value as YamlValue;
 
 use super::clock::StatsClock;
@@ -16,8 +17,12 @@ use crate::native::{
     day_span::{self, adapter::SpanRow},
     pomodoro_homes, projects,
     task_dependencies::is_archive_path,
+    vault_cache::{self, CacheError},
     vault_links::NoteIndex,
 };
+
+const STATS_CACHE_NAMESPACE: &str = "stats-facts";
+const STATS_CACHE_SCHEMA: u32 = 1;
 
 /// Shared vault and journal facts for evaluators. The inputs phase
 /// fills this; no evaluator performs I/O.
@@ -75,7 +80,8 @@ pub(crate) enum DateDiagnostic {
     Future,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct DailyNoteInputs {
     pub(crate) path: String,
     pub(crate) has_pomodoros_heading: bool,
@@ -91,7 +97,8 @@ pub(crate) struct DailyNoteInputs {
     pub(crate) inline_fields: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct PomodoroSession {
     pub(crate) name: Option<String>,
     pub(crate) recorded_minutes: Option<u32>,
@@ -102,6 +109,18 @@ pub(crate) struct PomodoroSession {
     pub(crate) clock: crate::native::capture::SessionClock,
     pub(crate) stamp: crate::native::capture::ClockStamp,
     pub(crate) untracked: bool,
+}
+
+/// Parser outputs for one Markdown file. Original text is retained because
+/// the homes engine and clock-task lookup consume the original note bytes
+/// after StatsIndex has rebuilt current links and archive relationships.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StatsFileFact {
+    contents: String,
+    tasks: Vec<dataview::StatsTaskRecord>,
+    daily: Option<DailyNoteInputs>,
+    parent_target: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,7 +165,128 @@ impl StatsIndex {
         vault: &Path,
         now: NaiveDateTime,
     ) -> Result<Self, StatsError> {
-        Self::read_with(vault, now, |path| fs::read_to_string(path))
+        Self::read_cached(vault, now)
+    }
+
+    fn read_cached(
+        vault: &Path,
+        now: NaiveDateTime,
+    ) -> Result<Self, StatsError> {
+        // Preserve the existing vault probe and settings error behavior.
+        fs::read_dir(vault).map_err(|error| {
+            StatsError::io(format!("read {}: {error}", vault.display()))
+        })?;
+        let parser = dataview::StatsTaskParser::read_settings(vault, now)
+            .map_err(stats_settings_error)?;
+        if !parser.is_dataview() {
+            return Err(StatsError::non_dataview());
+        }
+
+        // Stats owns this membership policy. In particular, it includes
+        // ordinary Markdown under directories the Tasks inventory may omit.
+        let mut paths = Vec::new();
+        collect_markdown_paths(vault, vault, &mut paths)?;
+        paths.sort();
+        let absolute_paths = paths
+            .iter()
+            .map(|relative| vault.join(relative))
+            .collect::<Vec<_>>();
+        let mut facts_by_path = vault_cache::load_namespace(
+            vault,
+            &absolute_paths,
+            STATS_CACHE_NAMESPACE,
+            STATS_CACHE_SCHEMA,
+            &parser.cache_fingerprint(),
+            |path, relative, bytes| {
+                let contents = std::str::from_utf8(bytes).map_err(|error| {
+                    CacheError::new(
+                        path,
+                        io::Error::new(io::ErrorKind::InvalidData, error),
+                    )
+                })?;
+                Ok(vec![parse_stats_file_fact(relative, contents, &parser)])
+            },
+        )
+        .map_err(|error| {
+            StatsError::io(format!(
+                "read {}: {}",
+                error.path.display(),
+                error.error
+            ))
+        })?;
+
+        let mut facts = BTreeMap::new();
+        let mut buffers = Vec::with_capacity(paths.len());
+        for relative in &paths {
+            let relative_slash = path_string(relative);
+            let fact = match facts_by_path.remove(&relative_slash) {
+                Some(mut file_facts) if file_facts.len() == 1 => {
+                    file_facts.pop().expect("one stats fact")
+                }
+                _ => {
+                    // A structurally valid envelope can still contain a
+                    // consumer-invalid fact vector. Reparse that file just
+                    // as we would after any other cache miss.
+                    let path = vault.join(relative);
+                    let contents =
+                        fs::read_to_string(&path).map_err(|error| {
+                            StatsError::io(format!(
+                                "read {}: {error}",
+                                path.display()
+                            ))
+                        })?;
+                    parse_stats_file_fact(&relative_slash, &contents, &parser)
+                }
+            };
+            buffers.push((relative_slash.clone(), fact.contents.clone()));
+            facts.insert(relative_slash, fact);
+        }
+
+        let note_index =
+            NoteIndex::from_paths(paths.iter().map(|path| path.to_path_buf()));
+        let pair_index =
+            collect_done::ArchivePairIndex::from_buffers(&buffers, &note_index);
+        let parsed = facts
+            .iter()
+            .map(|(relative, fact)| {
+                hydrate_markdown_file(
+                    relative,
+                    fact,
+                    now,
+                    &note_index,
+                    &pair_index,
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut index = Self::default();
+        let mut parent_candidates = Vec::new();
+        for file in parsed {
+            index.health.invalid_dates += file.invalid_dates;
+            index.health.closed_without_date += file.closed_without_date;
+            index.health.missing_created += file.missing_created;
+            index.tasks.extend(file.tasks);
+            if let Some((date, daily)) = file.daily {
+                index.daily_notes.insert(date, daily);
+            }
+            if let Some(parent) = file.parent {
+                parent_candidates.push(parent);
+            }
+        }
+
+        // Classification depends on current whole-vault facts, so never
+        // cache resolved parents or archive residence.
+        parent_candidates.sort();
+        for (_, child, parent, _) in parent_candidates {
+            if child != parent {
+                index.parent_of.entry(child).or_insert(parent);
+            }
+        }
+        index.note_index = note_index;
+        index.buffers = buffers;
+        // Journal files are small mutable ledgers, not ordinary note facts.
+        // Read them every time so journal state is always current.
+        index.journal_events = read_journal(vault, &mut index.health.journal)?;
+        Ok(index)
     }
 
     fn read_with<F>(
@@ -521,6 +661,22 @@ fn resolved_residence(
     path.to_path_buf()
 }
 
+fn parse_stats_file_fact(
+    relative: &str,
+    contents: &str,
+    parser: &dataview::StatsTaskParser,
+) -> StatsFileFact {
+    StatsFileFact {
+        contents: contents.to_string(),
+        tasks: parser.parse_file(contents, relative.to_string()),
+        daily: canonical_daily_date(relative)
+            .map(|_| parse_daily_note(relative, contents)),
+        // Keep the unresolved authored target. Its resolution can change
+        // when another note is added, renamed, or archived.
+        parent_target: parent_target(contents),
+    }
+}
+
 fn parse_markdown_file(
     relative: &str,
     contents: &str,
@@ -529,12 +685,23 @@ fn parse_markdown_file(
     note_index: &NoteIndex,
     pair_index: &collect_done::ArchivePairIndex,
 ) -> ParsedMarkdownFile {
-    let task_rows = parser.parse_file(contents, relative.to_string());
+    let fact = parse_stats_file_fact(relative, contents, parser);
+    hydrate_markdown_file(relative, &fact, now, note_index, pair_index)
+}
+
+fn hydrate_markdown_file(
+    relative: &str,
+    fact: &StatsFileFact,
+    now: NaiveDateTime,
+    note_index: &NoteIndex,
+    pair_index: &collect_done::ArchivePairIndex,
+) -> ParsedMarkdownFile {
+    let mut task_rows = fact.tasks.clone();
     let mut tasks = Vec::with_capacity(task_rows.len());
     let mut invalid_dates = 0;
     let mut closed_without_date = 0;
     let mut missing_created = 0;
-    for task in task_rows {
+    for task in task_rows.drain(..) {
         let actual_path = task.path;
         let actual = Path::new(&actual_path);
         let source_path = if is_archive_path(actual) {
@@ -596,9 +763,10 @@ fn parse_markdown_file(
         });
     }
 
-    let daily = canonical_daily_date(relative)
-        .map(|date| (date, parse_daily_note(relative, contents)));
-    let parent = parent_target(contents).and_then(|target| {
+    let daily = canonical_daily_date(relative).and_then(|date| {
+        fact.daily.as_ref().map(|daily| (date, daily.clone()))
+    });
+    let parent = fact.parent_target.clone().and_then(|target| {
         let parent = note_index.resolve(Some(Path::new(relative)), &target)?;
         let actual_child = Path::new(relative);
         let source_child = resolved_residence(pair_index, actual_child);
