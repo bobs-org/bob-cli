@@ -294,6 +294,7 @@ use structure::*;
 use sync::*;
 
 pub(crate) use super::task_dependencies;
+pub(crate) use blocks::title_for_mint;
 pub(crate) use compose::{
     grouping_eligible_note, grouping_eligible_relative_note,
     task_group_classification,

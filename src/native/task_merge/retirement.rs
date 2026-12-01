@@ -52,6 +52,7 @@ fn move_context<'a>(context: &MergeContext<'a>) -> MoveContext<'a> {
     MoveContext {
         task_settings: context.task_settings,
         note_index: context.note_index,
+        previous_daily: None,
     }
 }
 

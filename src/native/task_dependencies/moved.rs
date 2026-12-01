@@ -56,7 +56,6 @@ impl MovedLink {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // Shared by the dependent-move planner phase.
 pub(crate) struct MovedChild {
     pub(crate) line_index: usize,
     pub(crate) parsed: MovedLine,
@@ -304,7 +303,6 @@ fn canonical_gaps(
 /// True for a task's direct-child MOVED lines, including malformed ones.
 /// Fenced lines, descendants of child bullets, and non-task owners are
 /// excluded. The returned children retain document order.
-#[cfg_attr(not(test), allow(dead_code))] // Shared by the dependent-move planner phase.
 pub(crate) fn moved_children_of(
     lines: &[&str],
     fenced: &BTreeSet<usize>,
@@ -337,7 +335,6 @@ pub(crate) fn moved_children_of(
     children
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Shared by the dependent-move planner phase.
 pub(crate) fn format_moved_line(
     indent: &str,
     deps: &[String],
@@ -350,7 +347,6 @@ pub(crate) fn format_moved_line(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // Shared by the dependent-move planner phase.
 pub(crate) struct MovedInsertSlot {
     pub(crate) line_index: usize,
     pub(crate) indent: String,
@@ -363,7 +359,6 @@ pub(crate) struct MovedInsertSlot {
 /// second after a first-child Cancel Log). Existing MOVED lines are
 /// never relocated. The indent reuses an existing direct child's
 /// whitespace when possible, falling back to one tab below the owner.
-#[cfg_attr(not(test), allow(dead_code))] // Shared by the dependent-move planner phase.
 pub(crate) fn moved_insert_slot(
     lines: &[&str],
     fenced: &BTreeSet<usize>,

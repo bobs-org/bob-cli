@@ -487,7 +487,10 @@ fn resolve_blocks_identity(
     Some((path, link.block_id.clone()))
 }
 
-fn title_for_mint(description: &str) -> String {
+/// Clean a task description for block-id minting: strip trailing
+/// Dataview fields and task tags. Shared with the dependent-move
+/// planner so minted ids match the BLOCKS writer.
+pub(crate) fn title_for_mint(description: &str) -> String {
     let mut state = description;
     for _ in 0..20 {
         if let Some((start, _, _)) = trailing_dataview_field(state) {

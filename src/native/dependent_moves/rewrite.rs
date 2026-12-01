@@ -272,7 +272,7 @@ pub(crate) fn remove_blocks_entry(
 
 /// Add `dependent` to `owner`'s BLOCKS line, creating the line when
 /// absent. Entries are deduplicated by resolved identity.
-fn add_blocks_entry(
+pub(crate) fn add_blocks_entry(
     staged: &mut BTreeMap<PathBuf, String>,
     owner: &(PathBuf, String),
     dependent: &(PathBuf, String),
