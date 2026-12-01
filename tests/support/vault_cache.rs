@@ -72,6 +72,8 @@ impl Harness {
             .args(args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .env("BOB_DIR", &self.vault)
+            .env("BOB_CONFIG_FILE", self.vault.join("missing-config.yml"))
             .env("BOB_NOW", "2026-07-10 12:00:00")
             .env("XDG_CACHE_HOME", &self.cache_home)
             .env_remove("DATE")
@@ -119,7 +121,15 @@ impl Harness {
             .as_array_mut()
             .expect("cached facts");
         assert!(index < facts.len(), "requested cache fact exists");
-        facts[index][field] = Value::String(value.to_string());
+        let mut target = &mut facts[index];
+        for segment in field.split('.') {
+            if let Ok(array_index) = segment.parse::<usize>() {
+                target = &mut target[array_index];
+            } else {
+                target = &mut target[segment];
+            }
+        }
+        *target = Value::String(value.to_string());
         fs::write(cache_file, serde_json::to_vec(&envelope).unwrap())
             .expect("write cache sentinel");
     }

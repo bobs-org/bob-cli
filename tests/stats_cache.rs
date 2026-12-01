@@ -54,12 +54,7 @@ fn run(
     args: &[&str],
     bypass: bool,
 ) -> std::process::Output {
-    let mut command = harness.command(binary, args, bypass);
-    command.env("BOB_DIR", harness.vault()).env(
-        "BOB_CONFIG_FILE",
-        harness.vault().join("missing-config.yml"),
-    );
-    command.output().expect("run stats cache consumer")
+    harness.run(binary, args, bypass)
 }
 
 fn run_at(
@@ -134,15 +129,13 @@ fn stats_cache_warm_bypass_and_cross_binary_parity() {
 
     // A changed cached raw date must affect the warm report. The copied
     // executable then proves the build identity rejects that poisoned fact.
-    let mut envelope: Value =
-        serde_json::from_slice(&fs::read(&cache).unwrap())
-            .expect("stats cache envelope");
-    let created =
-        &mut envelope["files"]["tasks.md"]["facts"][0]["tasks"][0]["created"];
-    assert_eq!(created, "2026-07-01");
-    *created = Value::String("2026-07-10".to_string());
-    fs::write(&cache, serde_json::to_vec(&envelope).unwrap())
-        .expect("poison cached task fact");
+    let initial_envelope = harness.read_envelope(&cache);
+    assert_eq!(
+        initial_envelope["files"]["tasks.md"]["facts"][0]["tasks"][0]
+            ["created"],
+        "2026-07-01"
+    );
+    harness.poison_fact(&cache, "tasks.md", 0, "tasks.0.created", "2026-07-10");
 
     let poisoned = run(&harness, Path::new(BOB_BIN), &STATS_ARGS, false);
     assert!(poisoned.status.success());
