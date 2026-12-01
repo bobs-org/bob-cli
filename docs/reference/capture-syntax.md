@@ -1545,7 +1545,7 @@ bob capture '%o Lunch @love^lunch %s2'
 
 ### Bare `%` {#percent-picker}
 
-Bare `%` opens the directive picker. It opens item rows (`%c`, `%n`, `%t`, `%l`), task rows (`%f`, `%s`, `%z`, `%p`, `%o`). Unavailable rows explain why; shell completion omits them. In Mac Capture, `\` where `%` would open the menu becomes `%` (not at line start); type `\` `\` `%` for `\%`.
+Bare `%` opens the directive picker. It opens item rows (`%c`, `%n`, `%t`, `%l`), task rows (`%f`, `%s`, `%z`, `%p`, `%o`). `%c` is content scope but stays first in the Item group; unavailable rows carry the commit's sentence. In Mac Capture, `\` where `%` would open the menu becomes `%`.
 
 Contract: [Directives (`%`)](../capture.md#directives).
 

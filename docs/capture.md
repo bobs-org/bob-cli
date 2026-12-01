@@ -1483,8 +1483,8 @@ token and the edge.
 
 | Token | Scope | Meaning |
 | --- | --- | --- |
-| `%c` | item | Read the live clipboard into child bullets of this item |
-| `%c<N>` (N ≥ 2) | item | Live clipboard plus history, N values in all. `%c1` is `%c` |
+| `%c` | content | Lands where you type it: the clipboard files beneath that line |
+| `%c<N>` (N ≥ 2) | content | Live clipboard plus history, N values in all. `%c1` is `%c` |
 | `%n` | item | Capture the item as a plain-text note on a Pomodoro, or create a notebook on a complete `@parent^id@` caret seal |
 | `%t` | item | Mark this item as the draft's template; see [Bulk templates](#bulk-templates) |
 | `%l` | item | Queue a bare-URL reference with companion audio (`URL %l`) |
@@ -1502,10 +1502,17 @@ token and the edge.
 invalid (`unknown_directive`). The malformed task forms `%f1`–`%f9`, `%s01`,
 `%p01`, `%s:3`, `%p:2`, `%z:1530`, `%sx`, `%px`, `%p0`, `%off`, `%offclock`,
 `%o1`, `%ox`, and `%on` refuse with teaching copy; `\%` keeps literal text
-and a mid-line `%` stays prose. Each directive appears at most once per item
-(`duplicate_capture_marker`, label `directive (%c)`, `directive (%t)`, and so
-on). Letters are lowercase only. `%t` is valid only on the draft's first item;
-a `%t` anywhere else is `template_directive_misplaced`.
+and a mid-line `%` stays prose. Each `%c` appears at most once per physical
+line (`duplicate_capture_marker`, "`%c` may appear once per line"). Letters
+are lowercase only. `%t` is valid only on the draft's first item; a `%t`
+anywhere else is `template_directive_misplaced`.
+
+One resolver owns every `%c` refusal: the `%` menu row, `capture-parse`,
+the dry-run preview, and the commit refuse the same contexts with the same
+coded, personalized sentence. A disabled `%` menu row carries the commit's
+sentence, and refusals fire before any clipboard provider runs. A note-less
+`@route+id` with first-level bullets refuses `%c` (and `%s`/`%p`) with
+`multi_note_marker`, naming the user's own route.
 
 See [Clipboard](#clipboard) for what `%c` reads.
 

@@ -4258,6 +4258,31 @@ fn attach_clip_incompatible_kind(parsed: &mut EditorItemParse) {
     }) {
         return;
     }
+    // A note-less `@route+id` with first-level bullets refuses item-wide
+    // `%c` (the multi-note form). This is the editor half of bob-cli-gk:
+    // execution already refuses in `resolve_sub_bullet_kind` and the
+    // planner backstop, and the shared resolver owns the copy.
+    if parsed.mode == EditorMode::SubBullet
+        && parsed.body.trim().is_empty()
+        && parsed.sub_bullets.iter().any(|bullet| bullet.depth.is_first())
+    {
+        let message = super::clip_placement::multi_note_clip_message(
+            parsed.route.as_deref(),
+            &parsed.body,
+        );
+        let range = parsed.spans.iter().find_map(|span| {
+            (span.kind == SpanKind::Directive)
+                .then_some((span.start, span.end))
+        });
+        parsed.diagnostics.push(Diagnostic {
+            severity: Severity::Error,
+            code: "multi_note_marker",
+            message,
+            range,
+            rewrite: None,
+        });
+        return;
+    }
     let (code, message) = match parsed.mode {
         EditorMode::PomodoroLink => (
             "invalid_pomodoro_link",
@@ -4286,6 +4311,11 @@ fn attach_clip_incompatible_kind(parsed: &mut EditorItemParse) {
         EditorMode::PomodoroClose => (
             "invalid_pomodoro_close",
             "Pomodoro close `x` cannot be combined with %c; capture the close alone"
+                .to_string(),
+        ),
+        EditorMode::PomodoroPast => (
+            "invalid_pomodoro_past",
+            "Pomodoro past `x=` cannot be combined with %c; capture the past alone"
                 .to_string(),
         ),
         EditorMode::PomodoroStart => (
@@ -7484,6 +7514,79 @@ pub(super) fn parse_editor_item_inner<'a>(
             .and_then(|index| local_destination_markers.get_mut(index))
         {
             marker.mode = EditorMode::TaskToggle;
+        }
+    }
+    // A note-less `@route+id` with first-level bullets refuses item-wide
+    // `%s`/`%p` (bob-cli-gk): execution refuses in `resolve_sub_bullet_kind`
+    // and the planner backstop, and the shared resolver owns the copy.
+    // `%c` is handled in `attach_clip_incompatible_kind`, which runs after
+    // this return; schedule and priority land here.
+    if mode == EditorMode::SubBullet
+        && body.trim().is_empty()
+        && sub_bullets.iter().any(|bullet| bullet.depth.is_first())
+        && !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "multi_note_marker")
+    {
+        let schedule_span = spans.iter().find(|span| {
+            matches!(span.kind, SpanKind::Schedule)
+        });
+        let priority_span = spans.iter().find(|span| {
+            matches!(span.kind, SpanKind::Priority)
+        });
+        let refusal = if seen.schedule {
+            let offset = schedule_span
+                .and_then(|span| item.source.get(span.start..span.end))
+                .and_then(|token| {
+                    token.strip_prefix("%s").and_then(|rest| {
+                        if rest.is_empty() {
+                            Some(1)
+                        } else {
+                            rest.parse::<u64>().ok()
+                        }
+                    })
+                })
+                .unwrap_or(1);
+            Some((
+                "multi_note_marker",
+                super::drawer_bullet::multi_note_schedule_error_for(
+                    route.as_deref(),
+                    offset,
+                ),
+                schedule_span.map(|span| (span.start, span.end)),
+            ))
+        } else if seen.priority {
+            let level = priority_span
+                .and_then(|span| item.source.get(span.start..span.end))
+                .and_then(|token| {
+                    token.strip_prefix("%p").and_then(|rest| {
+                        if rest.is_empty() {
+                            Some(1)
+                        } else {
+                            rest.parse::<u64>().ok()
+                        }
+                    })
+                })
+                .unwrap_or(1);
+            Some((
+                "multi_note_marker",
+                super::drawer_bullet::multi_note_priority_error_for(
+                    route.as_deref(),
+                    level,
+                ),
+                priority_span.map(|span| (span.start, span.end)),
+            ))
+        } else {
+            None
+        };
+        if let Some((code, message, range)) = refusal {
+            diagnostics.push(Diagnostic {
+                severity: Severity::Error,
+                code,
+                message,
+                range,
+                rewrite: None,
+            });
         }
     }
 

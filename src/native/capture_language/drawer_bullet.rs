@@ -330,32 +330,64 @@ pub(crate) fn multi_note_marker_error(
     example: &str,
     verb: &str,
 ) -> String {
-    format!(
-        "`{marker}` decorates a single note: put the note on the `@foo+bar` \
-line to {verb} it (`@foo+bar Call Morgan {example}`)"
-    )
+    multi_note_marker_error_for(None, marker, example, verb)
+}
+
+/// Personalized multi-note refusal naming the user's route. Drops the
+/// `@foo+bar Call Morgan` placeholder: the sentence names the route the
+/// user actually typed.
+pub(crate) fn multi_note_marker_error_for(
+    route: Option<&str>,
+    marker: &str,
+    example: &str,
+    verb: &str,
+) -> String {
+    match route {
+        Some(route) => format!(
+            "`{marker}` decorates a single note: put the note on the `{route}` \
+line to {verb} it (`{route} Call Morgan {example}`)"
+        ),
+        None => format!(
+            "`{marker}` decorates a single note: put the note on the task line \
+to {verb} it (`{example}` schedules one note)"
+        ),
+    }
 }
 
 pub(crate) fn multi_note_schedule_error(offset: u64) -> String {
+    multi_note_schedule_error_for(None, offset)
+}
+
+pub(crate) fn multi_note_schedule_error_for(
+    route: Option<&str>,
+    offset: u64,
+) -> String {
     let marker = if offset == 1 {
         "%s".to_string()
     } else {
         format!("%s{offset}")
     };
-    multi_note_marker_error(&marker, &marker, "schedule")
+    multi_note_marker_error_for(route, &marker, &marker, "schedule")
 }
 
 pub(crate) fn multi_note_priority_error(level: u64) -> String {
+    multi_note_priority_error_for(None, level)
+}
+
+pub(crate) fn multi_note_priority_error_for(
+    route: Option<&str>,
+    level: u64,
+) -> String {
     let marker = if level == 1 {
         "%p".to_string()
     } else {
         format!("%p{level}")
     };
-    multi_note_marker_error(&marker, &marker, "prioritize")
+    multi_note_marker_error_for(route, &marker, &marker, "prioritize")
 }
 
 pub(crate) fn multi_note_clip_error() -> String {
-    multi_note_marker_error("%c", "%c", "clip")
+    super::clip_placement::multi_note_clip_message(None, "")
 }
 
 pub(crate) fn code_for_message(message: &str) -> Option<&'static str> {
@@ -366,9 +398,7 @@ pub(crate) fn code_for_message(message: &str) -> Option<&'static str> {
             && message.contains("names a container but has no nested notes")
     {
         Some("empty_drawer_bullet")
-    } else if message
-        .contains("decorates a single note: put the note on the `@foo+bar`")
-    {
+    } else if message.contains("decorates a single note: put the note on the") {
         Some("multi_note_marker")
     } else if message.contains("names a drawer, but these bullets nest")
         || message.contains("already files every bullet into")

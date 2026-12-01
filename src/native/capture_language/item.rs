@@ -880,7 +880,12 @@ pub(super) fn parse_capture_item<'a>(
     };
 
     apply_directives(&mut outcome.parsed, &directive_occurrences)?;
-    refuse_clip_on_incompatible_kind(&outcome.parsed)?;
+    let parent_raw = item
+        .lines
+        .first()
+        .map(|line| line.raw.text)
+        .unwrap_or("");
+    refuse_clip_on_incompatible_kind(&outcome.parsed, parent_raw, template)?;
 
     if super::type_marker::is_existing_task_action(&outcome.parsed)
         && super::type_marker::has_clock_tag_at_item_edge(item)
@@ -2135,44 +2140,40 @@ fn apply_directives(
 
 fn refuse_clip_on_incompatible_kind(
     parsed: &ParsedCaptureText,
+    parent_raw: &str,
+    is_template: bool,
 ) -> Result<(), CaptureItemParseError> {
     if parsed.clip.is_none() {
         return Ok(());
     }
-    let message = match &parsed.kind {
-        CaptureKind::PomodoroLink { .. } => {
-            "Pomodoro link capture cannot be combined with %c"
-        }
-        CaptureKind::PomodoroAdjust { .. } => {
-            "Pomodoro adjustment `+N`/`-N` cannot be combined with %c; capture the adjustment alone"
-        }
-        CaptureKind::PomodoroShift { .. } => {
-            "Pomodoro shift `++N`/`--N` cannot be combined with %c; capture the shift alone"
-        }
-        CaptureKind::PomodoroSplit { .. } => {
-            "Pomodoro split `=/` cannot be combined with %c; capture the split alone"
-        }
-        CaptureKind::PomodoroMerge { .. } => {
-            "Pomodoro merge `=*` cannot be combined with %c; capture the merge alone"
-        }
-        CaptureKind::PomodoroClose { .. } => {
-            "Pomodoro close `x` cannot be combined with %c; capture the close alone"
-        }
-        CaptureKind::PomodoroPast { .. } => {
-            "Pomodoro past `x=` cannot be combined with %c; capture the past alone"
-        }
-        CaptureKind::PomodoroStart { .. } => {
-            "Pomodoro start `=<X>` cannot be combined with %c; capture the start alone"
-        }
-        CaptureKind::TaskComplete { .. } => {
-            "task complete cannot be combined with %c"
-        }
-        CaptureKind::ProjectNote { .. } => {
-            "project-note capture cannot be combined with %c"
-        }
-        _ => return Ok(()),
+    let descriptor = super::clip_placement::ClipDescriptor {
+        kind: &parsed.kind,
+        parent_body: &parsed.body,
+        route: parsed.route.as_deref(),
+        parent_raw,
+        has_clip: parsed.clip.is_some(),
+        has_sub_bullets: !parsed.sub_bullets.is_empty(),
+        has_first_level_bullet: parsed
+            .sub_bullets
+            .iter()
+            .any(|bullet| bullet.depth.is_first()),
+        scheduled_offset: parsed.scheduled_offset,
+        priority_level: parsed.priority_level,
+        fresh_present: parsed.fresh.is_some(),
+        off_clock_present: parsed.off_clock.is_some(),
+        is_template,
+        forced_clip: false,
+        is_existing_snooze: parsed.snooze.is_some()
+            && parsed.body.trim().is_empty(),
+        is_relationship_only: false,
     };
-    Err(CaptureItemParseError::generic(message.to_string()))
+    match super::clip_placement::resolve_clip(&descriptor) {
+        Ok(_) => Ok(()),
+        Err(refusal) => Err(CaptureItemParseError::coded(
+            refusal.code,
+            refusal.message,
+        )),
+    }
 }
 
 fn directive_only_error(
@@ -3519,6 +3520,11 @@ fn parse_capture_item_masked<'a>(
     if note && aggregate.route.is_some() {
         return Err(pomodoro_note_route_conflict_error());
     }
+    let route_for_multi_note = aggregate
+        .route
+        .as_ref()
+        .and_then(|route| route.token.route.as_deref())
+        .map(str::to_string);
     let (route, kind) = match aggregate.route {
         Some(line_route) => (line_route.token.route, line_route.token.kind),
         None => (None, CaptureKind::Task),
@@ -3571,6 +3577,7 @@ fn parse_capture_item_masked<'a>(
         aggregate.clip.is_some(),
         aggregate.fresh.is_some(),
         aggregate.off_clock.is_some(),
+        route_for_multi_note.as_deref(),
     )?;
     if matches!(kind, CaptureKind::PomodoroNote) {
         if aggregate.scheduled_offset.is_some() {
@@ -3728,6 +3735,7 @@ fn parse_capture_item_masked<'a>(
             aggregate.clip.is_some(),
             aggregate.fresh.is_some(),
             aggregate.off_clock.is_some(),
+            route_for_multi_note.as_deref(),
         )?
     } else {
         kind
@@ -3952,6 +3960,7 @@ pub(super) fn resolve_sub_bullet_kind(
     clip_present: bool,
     fresh_present: bool,
     off_clock_present: bool,
+    route: Option<&str>,
 ) -> Result<CaptureKind, String> {
     let no_other_item_markers = scheduled_offset.is_none()
         && priority_level.is_none()
@@ -3959,14 +3968,17 @@ pub(super) fn resolve_sub_bullet_kind(
         && !fresh_present
         && !off_clock_present;
     // A multi-note item decorates one note per bullet, so item-wide
-    // single-note markers are refused with a teaching error.
+    // single-note markers are refused with a teaching error. The `%c`
+    // copy is personalized with the user's route and never suggests
+    // dropping typed bullets (phase clip-agree, transitional until
+    // clip-existing-tasks lifts it).
     let multi_note_marker_error = || {
         if let Some(offset) = scheduled_offset {
-            super::drawer_bullet::multi_note_schedule_error(offset)
+            super::drawer_bullet::multi_note_schedule_error_for(route, offset)
         } else if let Some(level) = priority_level {
-            super::drawer_bullet::multi_note_priority_error(level)
+            super::drawer_bullet::multi_note_priority_error_for(route, level)
         } else {
-            super::drawer_bullet::multi_note_clip_error()
+            super::clip_placement::multi_note_clip_message(route, "")
         }
     };
     if matches!(kind, CaptureKind::TaskToggle { .. }) {

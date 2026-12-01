@@ -15,6 +15,7 @@
 
 mod alias_tip;
 mod bare_name;
+pub(crate) mod clip_placement;
 mod close_log;
 mod close_selection;
 mod completion;
@@ -154,9 +155,13 @@ pub(crate) use self::draft::template_list_error;
 pub(crate) use self::drawer_bullet::authored_level_groups;
 pub(crate) use self::drawer_bullet::empty_drawer_bullet_error;
 pub(crate) use self::drawer_bullet::first_level_groups as drawer_bullet_groups;
+pub(crate) use self::clip_placement::multi_note_clip_message;
 pub(crate) use self::drawer_bullet::multi_note_clip_error;
+pub(crate) use self::drawer_bullet::multi_note_marker_error_for;
 pub(crate) use self::drawer_bullet::multi_note_priority_error;
+pub(crate) use self::drawer_bullet::multi_note_priority_error_for;
 pub(crate) use self::drawer_bullet::multi_note_schedule_error;
+pub(crate) use self::drawer_bullet::multi_note_schedule_error_for;
 pub(crate) use self::drawer_bullet::DrawerBulletTarget;
 pub(crate) use self::editor_model::DependencyEntry;
 pub(crate) use self::editor_model::DependencyTarget;

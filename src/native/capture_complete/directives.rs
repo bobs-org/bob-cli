@@ -256,7 +256,7 @@ fn stage_one_candidates(
                 "A template can't capture the clipboard: `%c` would repeat once per row."
                     .to_string(),
             ),
-            "%c" => None,
+            "%c" => probe_refusal(request, token),
             // The notebook-create parser intentionally carries its own
             // missing-summary diagnostic while the author is still filling
             // the new note. Keep this `%n` action selectable so the record
@@ -279,6 +279,11 @@ fn stage_one_candidates(
             disabled = Some(
                 "A Pomodoro note can use only one `%n` directive on this line."
                     .to_string(),
+            );
+        }
+        if token == "%c" && has_other_clip_on_line(request) {
+            disabled = Some(
+                "`%c` may appear once per line.".to_string(),
             );
         }
         let mut replacement = if disabled.is_some() {
@@ -1233,6 +1238,32 @@ fn has_other_item_directive_on_line(
                 .get(span.start..span.end)
                 .is_some_and(|existing| existing == token)
             && (span.start, span.end) != request.field.replacement
+    })
+}
+
+/// Whether the caret's physical line already carries a `%c` site outside
+/// the completion range. Grammar 41 will allow many lines per item but
+/// still at most one `%c` per physical line.
+fn has_other_clip_on_line(request: &DirectiveRequest<'_>) -> bool {
+    let Some(item) = request.item else {
+        return false;
+    };
+    let Some(line) = request.line else {
+        return false;
+    };
+    item.spans.iter().any(|span| {
+        span.kind == SpanKind::Directive
+            && span.start >= line.start
+            && span.end <= line.end
+            && (span.start, span.end) != request.field.replacement
+            && request
+                .raw_text
+                .get(span.start..span.end)
+                .is_some_and(|existing| {
+                    existing == "%c"
+                        || (existing.starts_with("%c")
+                            && existing[2..].chars().all(|c| c.is_ascii_digit()))
+                })
     })
 }
 

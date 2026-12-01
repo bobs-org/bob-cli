@@ -3330,7 +3330,8 @@ fn plan_capture_item_inner(
     if is_clip_note {
         if let Some(offset) = parsed.scheduled_offset {
             return Err(CaptureError::usage_code(
-                crate::native::capture_language::multi_note_schedule_error(
+                crate::native::capture_language::multi_note_schedule_error_for(
+                    parsed.route.as_deref(),
                     offset,
                 ),
                 "multi_note_marker",
@@ -3338,7 +3339,8 @@ fn plan_capture_item_inner(
         }
         if let Some(level) = parsed.priority_level {
             return Err(CaptureError::usage_code(
-                crate::native::capture_language::multi_note_priority_error(
+                crate::native::capture_language::multi_note_priority_error_for(
+                    parsed.route.as_deref(),
                     level,
                 ),
                 "multi_note_marker",
@@ -6482,29 +6484,41 @@ pub(super) fn plan_multi_note_sub_bullet_item(
         SubBulletTarget,
     )>,
 ) -> Result<PlannedCaptureItem, CaptureError> {
-    // Item-wide single-note markers never spread over every note.
+    // Item-wide single-note markers never spread over every note. Copy
+    // is personalized with the user's route (shared resolver owns it).
     if let Some(offset) = parsed.scheduled_offset {
         return Err(CaptureError::usage_code(
-            crate::native::capture_language::multi_note_schedule_error(offset),
+            crate::native::capture_language::multi_note_schedule_error_for(
+                parsed.route.as_deref(),
+                offset,
+            ),
             "multi_note_marker",
         ));
     }
     if let Some(level) = parsed.priority_level {
         return Err(CaptureError::usage_code(
-            crate::native::capture_language::multi_note_priority_error(level),
+            crate::native::capture_language::multi_note_priority_error_for(
+                parsed.route.as_deref(),
+                level,
+            ),
             "multi_note_marker",
         ));
     }
     if parsed.clip.is_some() {
         return Err(CaptureError::usage_code(
-            crate::native::capture_language::multi_note_clip_error(),
+            crate::native::capture_language::multi_note_clip_message(
+                parsed.route.as_deref(),
+                &parsed.body,
+            ),
             "multi_note_marker",
         ));
     }
     if request.forced_clip.is_some() {
+        let route = parsed.route.as_deref().unwrap_or("this task");
         return Err(CaptureError::usage_code(
-            "`--clip` decorates a single note: put the note on the `@foo+bar` line to clip it (`@foo+bar Call Morgan --clip`)"
-                .to_string(),
+            format!(
+                "`--clip` decorates a single note: put the note on the `{route}` line to clip it (`{route} Call Morgan --clip`)"
+            ),
             "multi_note_marker",
         ));
     }
