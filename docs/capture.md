@@ -3576,6 +3576,56 @@ sees an earlier completion through the staged batch, so linking,
 starting, or completing it again is refused, or no-ops, exactly as
 after a `!`.
 
+**Moving dependents.** A close label moves dependents only when its
+configuration opts in with `dependents: move`; a bare label keeps the
+free-close behavior:
+
+```yaml
+relations:
+  cancel_labels:
+    - {label: duplicate of, dependents: move}
+    - replaced by
+  complete_labels:
+    - {label: verified by, dependents: move}
+```
+
+On an added or relabeled moving edge, capture plans the source's open
+dependents against the staged vault and places each eligible dependent
+on the relation target before closing the source. Fan-out and later
+items use earlier staged results. A dependent that would create a
+cycle, is the target itself, has a malformed dependency line, or sits
+in a read-only previous daily note stays in place; target status and
+project boundaries can also make a dependent stay. These are reported
+stays, not close refusals. Stays continue through the source's ordinary
+cancel or complete recovery. Moved tasks stay Blocked and keep their
+lane, freshness, schedule, priority, notes, and Task Links. They do not
+receive a transient `[unblocked::]` stamp or enter successor offers.
+Only the source's own dependents move: an embedded subtask's dependents
+keep the existing tree-close recovery behavior.
+
+The source's `🧱 **BLOCKS:**` line loses moved links and records their
+destination in a `🧱 **MOVED:**` entry. The dependent's Depends-On edge
+and the target's BLOCKS mirror are the live graph; MOVED is history and
+does not drive blocking or reconciliation. The close row's optional
+`dependents` JSON object reports `target_verdict`, `moved[]`,
+`stayed[]`, `moved_lines[]`, and the Bob-authored summary `message`.
+Moved rows identify their final target and say `now waits on`; stayed
+rows retain the planner's reason. `--dry-run` returns the same planned
+bytes and consequences without writing vault files, using `would move`
+and `would wait` copy. The committed response differs only in the
+documented dry-run metadata and those would-forms.
+
+`bob capture-complete` includes `dependents_estimate` for a typed
+moving close label. It estimates from the source's own BLOCKS line,
+deduplicates identities, and subtracts the selected target when listed.
+The estimate is only an inexpensive cue: it does not scan dependent
+notes or replace the authoritative plan that `bob capture` builds from
+the staged vault.
+
+Rust `bob capture` and `bob capture-complete` implement these moving
+close behaviors. The related label catalog and client surfaces continue
+to follow the [Task relations](task-relations.md) contract.
+
 **Human output.** Successful captures print `🪢` rows in the
 dependency style, for example:
 

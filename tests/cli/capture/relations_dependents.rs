@@ -14,7 +14,8 @@ const DAY: &str = "## Pomodoros\n- [ ] Unrelated placeholder\n";
 const CONFIG: &str = concat!(
     "relations:\n",
     "  cancel_labels:\n",
-    "    - duplicate of\n",
+    "    - {label: duplicate of, dependents: move}\n",
+    "    - replaced by\n",
     "    - {label: superseded by, dependents: move}\n",
     "  complete_labels:\n",
     "    - implemented by\n",
@@ -51,6 +52,29 @@ fn snapshot(vault: &Path, relatives: &[&str]) -> Vec<(String, String)> {
         .collect()
 }
 
+fn snapshot_all(vault: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut entries = Vec::new();
+    let mut stack = vec![vault.to_path_buf()];
+    while let Some(directory) = stack.pop() {
+        for entry in fs::read_dir(&directory).expect("read vault directory") {
+            let path = entry.expect("vault entry").path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let relative = path
+                    .strip_prefix(vault)
+                    .expect("vault-relative path")
+                    .to_string_lossy()
+                    .into_owned();
+                entries
+                    .push((relative, fs::read(path).expect("read vault file")));
+            }
+        }
+    }
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    entries
+}
+
 fn assert_unchanged(vault: &Path, before: &[(String, String)]) {
     for (relative, contents) in before {
         assert_eq!(
@@ -77,6 +101,7 @@ fn capture_json_with(
     draft: &str,
     extra: &[&str],
 ) -> serde_json::Value {
+    let before_dry = snapshot_all(vault);
     let run = |dry_run: bool| {
         let mut command = bob_command();
         command
@@ -99,6 +124,11 @@ fn capture_json_with(
         serde_json::from_str(stdout(&output).trim()).expect("capture JSON")
     };
     let dry: serde_json::Value = run(true);
+    assert_eq!(
+        snapshot_all(vault),
+        before_dry,
+        "moving-close dry run writes no vault files"
+    );
     assert_eq!(dry["dry_run"], true);
     let real: serde_json::Value = run(false);
     assert_eq!(real["dry_run"], false);
@@ -154,6 +184,69 @@ fn capture_fail_code(
         value["code"].as_str().unwrap_or_default().to_string(),
         value["error"].as_str().unwrap_or_default().to_string(),
     )
+}
+
+fn reconcile(vault: &Path, day: &Path, dry_run: bool) -> serde_json::Value {
+    let mut command = bob_command();
+    command
+        .args(["task", "reconcile", "--format", "json", "-r", "0"])
+        .arg("--bob-dir")
+        .arg(vault);
+    if dry_run {
+        command.arg("--dry-run");
+    }
+    let output = command
+        .env("BOB_DAY_FILE", day)
+        .env("BOB_NOW", NOW)
+        .output()
+        .expect("run reconcile");
+    assert_success(&output);
+    serde_json::from_str(stdout(&output).trim()).expect("reconcile JSON")
+}
+
+fn reconcile_dry(vault: &Path, day: &Path) -> serde_json::Value {
+    reconcile(vault, day, true)
+}
+
+fn assert_reconcile_no_changes(result: &serde_json::Value) {
+    for key in [
+        "marked_next",
+        "marked_in_progress",
+        "cleared",
+        "cleared_in_progress",
+        "marked_blocked",
+        "unblocked",
+        "struck_completed_references",
+        "embedded_completed_references",
+        "moved_completed_references",
+        "marker_added_references",
+        "marker_removed_references",
+        "removed_canceled_references",
+        "consumed_blocked_references",
+        "removed_duplicate_lines",
+        "removed_empty_pomodoros",
+        "grouped_task_sections",
+        "dependency_projection_updates",
+        "adopted_dependency_lines",
+        "healed_dependency_links",
+        "canonicalized_dependency_lines",
+        "blocks_line_updates",
+        "minted_dependent_block_ids",
+        "linked_from_line_updates",
+        "minted_relation_source_block_ids",
+        "prj_is_blocked_tags_added",
+        "prj_is_blocked_tags_stripped",
+        "unblocked_fields_written",
+        "unblocked_fields_pruned",
+        "settled",
+        "coalesced_pomodoros",
+    ] {
+        assert_eq!(
+            result[key].as_array().map(Vec::len),
+            Some(0),
+            "reconcile should not plan {key}: {result}"
+        );
+    }
 }
 
 fn work_note() -> &'static str {
@@ -411,12 +504,12 @@ fn mixed_free_and_moving_labels_move_only_the_moving_target() {
         &vault,
         &day,
         &config,
-        "@work+rest ~work:other|\"duplicate of\" ~work:graphql|\"superseded by\"",
+        "@work+rest ~work:other|\"replaced by\" ~work:graphql|\"superseded by\"",
     );
     let cancel = &json["relation_cancels"][0];
     assert_eq!(
         cancel["labels"],
-        serde_json::json!(["duplicate of", "superseded by"]),
+        serde_json::json!(["replaced by", "superseded by"]),
         "{cancel}"
     );
     let deps = &cancel["dependents"];
@@ -555,7 +648,7 @@ fn free_close_omits_dependents_payload() {
         &vault,
         &day,
         &config,
-        "@work+rest ~work:graphql|\"duplicate of\"",
+        "@work+rest ~work:graphql|\"replaced by\"",
     );
     let cancel = &json["relation_cancels"][0];
     assert!(
@@ -599,6 +692,774 @@ fn zero_movers_still_publish_dependents() {
     assert_eq!(deps["moved"].as_array().unwrap().len(), 0, "{deps}");
     assert_eq!(deps["stayed"].as_array().unwrap().len(), 0, "{deps}");
     assert_eq!(deps["message"], "", "{deps}");
+}
+
+#[test]
+fn research_cases_a_b_d_and_e_hold_dependents_on_their_targets() {
+    // Vault cases A/B/D/E: verified-by Roost, superseded WhisperFlow,
+    // duplicate-of Real ID, and both Video verification dependents.
+    for (case, source, label, complete, dependent_ids) in [
+        (
+            "A-roost",
+            "Roost skill",
+            "verified by",
+            true,
+            vec!["skill-check"],
+        ),
+        (
+            "B-whisperflow",
+            "WhisperFlow rewrite",
+            "superseded by",
+            false,
+            vec!["restore-whisperflow"],
+        ),
+        (
+            "D-real-id",
+            "Original ID flow",
+            "duplicate of",
+            false,
+            vec!["real-id-check"],
+        ),
+        (
+            "E-video",
+            "Video export",
+            "verified by",
+            true,
+            vec!["video-e2e", "video-upload"],
+        ),
+    ] {
+        let (_temp, vault, day, config) =
+            setup(&format!("bob-cli-move-case-{case}"));
+        let mut note = String::from(
+            "- [ ] #task Replacement [id:: replacement] ^replacement\n",
+        );
+        note.push_str(&format!(
+            "- [ ] #task {source} [id:: source] ^source\n  - 🧱 **BLOCKS:** "
+        ));
+        note.push_str(
+            &dependent_ids
+                .iter()
+                .map(|id| format!("[[#^{id}]]"))
+                .collect::<Vec<_>>()
+                .join(" • "),
+        );
+        note.push('\n');
+        for id in &dependent_ids {
+            note.push_str(&format!(
+                "- [?] #task {id} [id:: {id}] [dependsOn:: source] ^{id}\n  - ⛓️ **DEPENDS ON:** [[#^source]]\n"
+            ));
+        }
+        write_file(&vault.join("work.md"), &note);
+
+        let draft = format!("@work+source ~work:replacement|\"{label}\"");
+        let extra = if complete {
+            &["-p", "none"][..]
+        } else {
+            &[][..]
+        };
+        let json = capture_json_with(&vault, &day, &config, &draft, extra);
+        let close = if complete {
+            &json["relation_completes"][0]
+        } else {
+            &json["relation_cancels"][0]
+        };
+        let deps = &close["dependents"];
+        assert_eq!(
+            deps["moved"].as_array().unwrap().len(),
+            dependent_ids.len(),
+            "{case}: {deps}"
+        );
+        assert!(
+            deps["stayed"].as_array().unwrap().is_empty(),
+            "{case}: {deps}"
+        );
+        for row in deps["moved"].as_array().unwrap() {
+            assert_eq!(
+                row["target"]["block_id"], "replacement",
+                "{case}: {row}"
+            );
+            assert_eq!(row["target"]["text"], "Replacement", "{case}: {row}");
+            assert!(
+                close["message"].as_str().unwrap().contains(source),
+                "{case}: {close}"
+            );
+        }
+        assert_eq!(
+            deps["moved"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["block_id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            dependent_ids
+        );
+        let work = read(&vault, "work.md");
+        assert!(
+            work.contains("  - ⛓️ **DEPENDS ON:** [[#^replacement]]"),
+            "{case}: {work}"
+        );
+        assert!(
+            work.contains(if complete {
+                "- [x] #task"
+            } else {
+                "- [-] #task"
+            }),
+            "{case}: {work}"
+        );
+        assert!(
+            !work.contains("[unblocked::"),
+            "{case}: moved dependents are never recovered: {work}"
+        );
+    }
+}
+
+#[test]
+fn intro_cycle_stays_on_source_and_uses_normal_recovery() {
+    let (_temp, vault, day, config) = setup("bob-cli-move-case-c-intro-cycle");
+    write_file(
+        &vault.join("work.md"),
+        concat!(
+            "- [ ] #task Write introduction [id:: source] ^source\n",
+            "  - 🧱 **BLOCKS:** [[#^new-intro]]\n",
+            "- [?] #task Write the new introduction [id:: replacement] [dependsOn:: new-intro] ^replacement\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^new-intro]]\n",
+            "- [?] #task Write last [fresh:: 2026-10-14] [dependsOn:: source] [id:: new-intro] ^new-intro\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^source]]\n",
+        ),
+    );
+
+    let json = capture_json(
+        &vault,
+        &day,
+        &config,
+        "@work+source ~work:replacement|\"superseded by\"",
+    );
+    let cancel = &json["relation_cancels"][0];
+    let deps = &cancel["dependents"];
+    assert_eq!(deps["moved"].as_array().unwrap().len(), 0, "{deps}");
+    assert_eq!(deps["stayed"][0]["block_id"], "new-intro", "{deps}");
+    assert_eq!(deps["stayed"][0]["reason"], "cycle", "{deps}");
+    assert_eq!(cancel["recovered"][0]["block_id"], "new-intro", "{json}");
+    let work = read(&vault, "work.md");
+    assert!(
+        work.contains("- [ ] #task Write last"),
+        "stayed dependent recovers: {work}"
+    );
+    assert!(
+        work.contains("[unblocked:: 2026-10-14]"),
+        "ordinary recovery keeps its freshness receipt: {work}"
+    );
+}
+
+#[test]
+fn staged_close_chain_moves_s1_to_s2_to_s3() {
+    let (_temp, vault, day, config) = setup("bob-cli-move-staged-chain");
+    write_file(
+        &vault.join("work.md"),
+        concat!(
+            "- [ ] #task First [id:: s1] ^s1\n",
+            "  - 🧱 **BLOCKS:** [[#^dependent]]\n",
+            "- [ ] #task Second [id:: s2] ^s2\n",
+            "- [ ] #task Third [id:: s3] ^s3\n",
+            "- [?] #task Dependent [id:: dependent] [dependsOn:: s1] ^dependent\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^s1]]\n",
+        ),
+    );
+
+    let json = capture_json(
+        &vault,
+        &day,
+        &config,
+        "@work+s1 ~work:s2|\"superseded by\"\n\n@work+s2 ~work:s3|\"superseded by\"",
+    );
+    let captures = json["captures"].as_array().unwrap();
+    assert_eq!(captures.len(), 2, "{json}");
+    assert_eq!(
+        captures[0]["relation_cancels"][0]["dependents"]["moved"][0]["target"]
+            ["block_id"],
+        "s2",
+        "{json}"
+    );
+    assert_eq!(
+        captures[1]["relation_cancels"][0]["dependents"]["moved"][0]["target"]
+            ["block_id"],
+        "s3",
+        "{json}"
+    );
+    let work = read(&vault, "work.md");
+    assert!(
+        work.contains("⛓️ **DEPENDS ON:** [[#^s3]]"),
+        "later staged close sees earlier move: {work}"
+    );
+    assert!(
+        work.contains("🧱 **MOVED:** [[#^dependent]] → [[#^s2]]"),
+        "S1 records its own target: {work}"
+    );
+    assert!(
+        work.contains("🧱 **MOVED:** [[#^dependent]] → [[#^s3]]"),
+        "S2 records the next target: {work}"
+    );
+}
+
+#[test]
+fn unavailable_target_stays_compose_with_close_for_closed_archived_event_and_previous_daily_targets(
+) {
+    for (case, verdict, target_path, target_text, event_target, previous_daily) in [
+        ("closed", "closed", "work.md", "- [x] #task Closed replacement [id:: replacement] [completion:: 2026-10-01] ^replacement\n", false, false),
+        ("archived", "archived", "done/replacement.md", "- [x] #task Archived replacement [id:: replacement] [completion:: 2026-10-01] ^replacement\n", false, false),
+        ("event", "event_task", "day.md", "## Events\n- [ ] #task **0800-0830** Standup ^replacement\n", true, false),
+        ("previous-daily", "read_only", "2026/20261013.md", "- [ ] #task Yesterday replacement [id:: replacement] ^replacement\n", false, true),
+    ] {
+        let (_temp, vault, day, config) = setup(&format!("bob-cli-move-unavailable-{case}"));
+        let canonical_day = vault.join("2026/20261014.md");
+        if event_target {
+            write_file(&canonical_day, &format!("{DAY}{target_text}"));
+        } else if previous_daily {
+            write_file(&canonical_day, DAY);
+            write_file(&vault.join(target_path), target_text);
+        } else if target_path != "work.md" {
+            write_file(&vault.join(target_path), target_text);
+        }
+        let mut work = String::new();
+        if target_path == "work.md" {
+            work.push_str(target_text);
+        }
+        work.push_str(concat!(
+            "- [ ] #task Source [id:: source] ^source\n",
+            "  - 🧱 **BLOCKS:** [[#^dependent]]\n",
+            "- [?] #task Waiting [id:: dependent] [dependsOn:: source] ^dependent\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^source]]\n",
+        ));
+        write_file(&vault.join("work.md"), &work);
+        let target_note = if event_target { "2026/20261014" } else if previous_daily { "2026/20261013" } else if target_path.starts_with("done/") { "done/replacement" } else { "work" };
+        let draft = format!(r#"@work+source ~{target_note}:replacement|"superseded by""#);
+        let current_day = if event_target || previous_daily {
+            &canonical_day
+        } else {
+            &day
+        };
+        let json = capture_json(
+            &vault,
+            current_day,
+            &config,
+            &draft,
+        );
+        let deps = &json["relation_cancels"][0]["dependents"];
+        assert_eq!(deps["target_verdict"], verdict, "{case}: {deps}");
+        assert_eq!(deps["moved"].as_array().unwrap().len(), 0, "{case}: {deps}");
+        assert_eq!(deps["stayed"][0]["reason"], "target_unavailable", "{case}: {deps}");
+        assert!(read(&vault, "work.md").contains("- [ ] #task Waiting"), "normal close recovers the stay: {}", read(&vault, "work.md"));
+    }
+}
+
+#[test]
+fn moving_a_project_dependent_does_not_add_edges_to_residents() {
+    let (_temp, vault, day, config) = setup("bob-cli-move-project-dependent");
+    write_file(
+        &vault.join("work.md"),
+        concat!(
+            "- [ ] #task Replacement [id:: replacement] ^replacement\n",
+            "- [ ] #task Old approach [id:: source] ^source\n",
+            "  - 🧱 **BLOCKS:** [[project#^prj]]\n",
+        ),
+    );
+    write_file(
+        &vault.join("project.md"),
+        concat!(
+            "---\ntype: [[project]]\nstatus: wip\n---\n",
+            "- [?] #task Roost project [id:: prj] [dependsOn:: work__source] ^prj\n",
+            "  - ⛓️ **DEPENDS ON:** [[work#^source]]\n",
+            "- [?] #task Resident [id:: resident] #prj_is_blocked ^resident\n",
+        ),
+    );
+    let json = capture_json(
+        &vault,
+        &day,
+        &config,
+        "@work+source ~work:replacement|\"superseded by\"",
+    );
+    let deps = &json["relation_cancels"][0]["dependents"];
+    assert_eq!(deps["moved"][0]["path"], "project.md", "{deps}");
+    assert_eq!(deps["moved"][0]["block_id"], "prj", "{deps}");
+    let project = read(&vault, "project.md");
+    assert!(
+        project.contains("[dependsOn:: work__replacement]"),
+        "project task moves once: {project}"
+    );
+    let resident = project
+        .lines()
+        .skip_while(|line| !line.contains("#task Resident"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        project.contains("- [?] #task Resident")
+            && !resident.contains("DEPENDS ON:"),
+        "residents receive no manufactured edge: {project}"
+    );
+}
+
+#[test]
+fn project_internal_and_previous_daily_stays_remain_close_safe() {
+    {
+        let (_temp, vault, day, config) =
+            setup("bob-cli-move-project-internal");
+        write_file(
+            &vault.join("work.md"),
+            concat!(
+                "- [ ] #task Source [id:: work__source] ^source\n",
+                "  - 🧱 **BLOCKS:** [[project#^prj]]\n",
+            ),
+        );
+        write_file(
+            &vault.join("project.md"),
+            concat!(
+                "---\ntype: [[project]]\nstatus: wip\n---\n",
+                "- [ ] #task Resident target [id:: project__target] ^target\n",
+                "- [?] #task Project dependent [fresh:: 2026-10-14] [dependsOn:: work__source] [id:: project__prj] ^prj\n",
+                "  - ⛓️ **DEPENDS ON:** [[work#^source]]\n",
+            ),
+        );
+        let json = capture_json(
+            &vault,
+            &day,
+            &config,
+            "@work+source ~project:target|\"superseded by\"",
+        );
+        let deps = &json["relation_cancels"][0]["dependents"];
+        assert_eq!(deps["moved"].as_array().unwrap().len(), 0, "{deps}");
+        assert_eq!(deps["stayed"][0]["reason"], "project_internal", "{deps}");
+    }
+
+    {
+        let (_temp, vault, _day, config) =
+            setup("bob-cli-move-previous-daily-dependent");
+        let current = vault.join("2026/20261014.md");
+        let previous = vault.join("2026/20261013.md");
+        write_file(&current, DAY);
+        write_file(
+            &vault.join("work.md"),
+            concat!(
+                "- [ ] #task Replacement [id:: work__replacement] ^replacement\n",
+                "- [ ] #task Source [id:: work__source] ^source\n",
+                "  - 🧱 **BLOCKS:** [[2026/20261013#^leftover]]\n",
+            ),
+        );
+        write_file(
+            &previous,
+            concat!(
+                "- [?] #task Yesterday leftover [fresh:: 2026-10-13] [dependsOn:: work__source] [id:: previous__leftover] ^leftover\n",
+                "  - ⛓️ **DEPENDS ON:** [[work#^source]]\n",
+            ),
+        );
+        let json = capture_json(
+            &vault,
+            &current,
+            &config,
+            "@work+source ~work:replacement|\"superseded by\"",
+        );
+        let deps = &json["relation_cancels"][0]["dependents"];
+        assert_eq!(deps["moved"].as_array().unwrap().len(), 0, "{deps}");
+        assert_eq!(deps["stayed"][0]["reason"], "read_only", "{deps}");
+        let previous = read(&vault, "2026/20261013.md");
+        assert!(
+            previous.contains("[dependsOn:: work__source]")
+                && !previous.contains("[dependsOn:: work__replacement]"),
+            "the previous-daily dependent stays on S rather than moving to T: {previous}"
+        );
+    }
+}
+
+#[test]
+fn idless_dependent_gets_an_id_only_when_the_move_is_accepted() {
+    let (_temp, vault, day, config) = setup("bob-cli-move-idless");
+    write_file(
+        &vault.join("work.md"),
+        concat!(
+            "- [ ] #task Replacement [id:: replacement] ^replacement\n",
+            "- [ ] #task Source [id:: source] ^source\n",
+            "  - 🧱 **BLOCKS:**\n",
+            "- [?] #task Waiting [dependsOn:: source] [id:: waiting]\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^source]]\n",
+        ),
+    );
+
+    let json = capture_json(
+        &vault,
+        &day,
+        &config,
+        "@work+source ~work:replacement|\"superseded by\"",
+    );
+    let deps = &json["relation_cancels"][0]["dependents"];
+    assert_eq!(deps["moved"].as_array().unwrap().len(), 1, "{deps}");
+    let minted = deps["moved"][0]["block_id"]
+        .as_str()
+        .expect("minted block ID");
+    assert!(
+        !minted.is_empty(),
+        "the accepted move mints an anchor: {deps}"
+    );
+    assert_eq!(deps["moved"][0]["minted_block_id"], true, "{deps}");
+    let work = read(&vault, "work.md");
+    assert!(
+        work.contains("[id:: waiting]"),
+        "task ID remains intact: {work}"
+    );
+    assert!(
+        work.contains(&format!("^{minted}")),
+        "accepted move mints an anchor: {work}"
+    );
+    assert!(work.contains("[dependsOn:: work__replacement]"), "{work}");
+}
+
+#[test]
+fn closing_a_project_source_moves_its_edge_without_linking_residents() {
+    let (_temp, vault, day, config) = setup("bob-cli-move-project-source");
+    write_file(
+        &vault.join("project.md"),
+        concat!(
+            "---\ntype: [[project]]\nstatus: wip\n---\n",
+            "- [ ] #task Project source [id:: project__source] ^prj\n",
+            "  - 🧱 **BLOCKS:** [[work#^dependent]]\n",
+            "- [?] #task Resident [fresh:: 2026-10-14] [id:: resident] #prj_is_blocked ^resident\n",
+        ),
+    );
+    write_file(
+        &vault.join("work.md"),
+        concat!(
+            "- [ ] #task Replacement [id:: replacement] ^replacement\n",
+            "- [?] #task Waiting [fresh:: 2026-10-14] [dependsOn:: project__source] [id:: dependent] ^dependent\n",
+            "  - ⛓️ **DEPENDS ON:** [[project#^prj]]\n",
+        ),
+    );
+
+    let json = capture_json(
+        &vault,
+        &day,
+        &config,
+        "@project+prj ~work:replacement|\"superseded by\"",
+    );
+    let deps = &json["relation_cancels"][0]["dependents"];
+    assert_eq!(deps["moved"][0]["block_id"], "dependent", "{deps}");
+    let project = read(&vault, "project.md");
+    let resident = project
+        .lines()
+        .skip_while(|line| !line.contains("#task Resident"))
+        .next()
+        .expect("resident line");
+    assert!(
+        !resident.contains("dependsOn::"),
+        "resident has no authored edge: {resident}"
+    );
+    let work = read(&vault, "work.md");
+    assert!(
+        work.contains("[dependsOn:: work__replacement]"),
+        "dependent moves once: {work}"
+    );
+}
+
+#[test]
+fn relation_tree_close_moves_only_the_source_dependents() {
+    let (_temp, vault, day, config) = setup("bob-cli-move-tree-close-limit");
+    write_file(
+        &vault.join("work.md"),
+        concat!(
+            "- [ ] #task Replacement [id:: replacement] ^replacement\n",
+            "- [ ] #task Source [id:: source] ^source\n",
+            "  - ![[child#^child]]\n",
+            "  - 🧱 **BLOCKS:** [[#^direct]]\n",
+            "- [?] #task Direct dependent [fresh:: 2026-10-14] [dependsOn:: source] [id:: direct] ^direct\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^source]]\n",
+        ),
+    );
+    write_file(
+        &vault.join("child.md"),
+        concat!(
+            "- [ ] #task Embedded child [id:: child] ^child\n",
+            "- [?] #task Child dependent [fresh:: 2026-10-14] [dependsOn:: child] [id:: child-waiter] ^child-waiter\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^child]]\n",
+        ),
+    );
+
+    let json = capture_json_with(
+        &vault,
+        &day,
+        &config,
+        "@work+source ~work:replacement|\"verified by\"",
+        &["-p", "none"],
+    );
+    let close = &json["relation_completes"][0];
+    let deps = &close["dependents"];
+    assert_eq!(
+        deps["moved"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["block_id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["direct"],
+        "only S's own dependent moves: {deps}"
+    );
+    let child = read(&vault, "child.md");
+    assert!(
+        child.contains("- [x] #task Embedded child"),
+        "tree completion still closes the embedded child: {child}"
+    );
+    assert!(
+        child.contains("- [ ] #task Child dependent"),
+        "the embedded child's dependent recovers normally: {child}"
+    );
+    assert!(
+        child.contains("[unblocked:: 2026-10-14]"),
+        "ordinary tree recovery retains its receipt: {child}"
+    );
+    assert!(
+        !deps["moved"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["block_id"] == "child-waiter"),
+        "embedded descendants are outside the moving source's edge set"
+    );
+}
+
+#[test]
+fn source_dependent_and_malformed_stays_keep_their_normal_close_behavior() {
+    let (_temp, vault, day, config) = setup("bob-cli-move-stays");
+    write_file(
+        &vault.join("work.md"),
+        concat!(
+            "- [ ] #task Source [id:: source] ^source\n",
+            "  - 🧱 **BLOCKS:** [[#^replacement]] • [[#^malformed]]\n",
+            "- [?] #task Replacement [fresh:: 2026-10-14] [dependsOn:: source] [id:: replacement] ^replacement\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^source]]\n",
+            "- [?] #task Malformed edge [fresh:: 2026-10-14] [dependsOn:: source] [id:: malformed] ^malformed\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^source]] until Friday\n",
+        ),
+    );
+
+    let json = capture_json(
+        &vault,
+        &day,
+        &config,
+        "@work+source ~work:replacement|\"superseded by\"",
+    );
+    let cancel = &json["relation_cancels"][0];
+    let deps = &cancel["dependents"];
+    assert_eq!(deps["moved"].as_array().unwrap().len(), 0, "{deps}");
+    assert_eq!(deps["stayed"][0]["block_id"], "replacement", "{deps}");
+    assert_eq!(deps["stayed"][0]["reason"], "is_target", "{deps}");
+    assert_eq!(deps["stayed"][1]["block_id"], "malformed", "{deps}");
+    assert_eq!(deps["stayed"][1]["reason"], "malformed_line", "{deps}");
+    assert_eq!(
+        json["warnings"][0]["code"], "relation_dependent_not_moved",
+        "{json}"
+    );
+    let work = read(&vault, "work.md");
+    assert!(
+        work.contains("- [ ] #task Replacement"),
+        "source dependent recovers normally: {work}"
+    );
+    assert!(
+        work.contains("- [ ] #task Malformed edge"),
+        "malformed stay uses ordinary recovery: {work}"
+    );
+}
+
+#[test]
+fn moving_close_is_reconcile_noop_and_moved_is_history_only() {
+    let (_temp, vault, day, config) = setup("bob-cli-move-invariants");
+    write_file(
+        &vault.join("work.md"),
+        concat!(
+            "- [?] #task Replacement [id:: work__target] [dependsOn:: work__cycle] ^target\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^cycle]]\n",
+            "- [ ] #task Source [id:: work__source] ^source\n",
+            "  - 🧱 **BLOCKS:** [[#^d1]] • [[#^d2]] • [[#^cycle]]\n",
+            "- [?] #task First dependent [fresh:: 2026-10-01] [keeps:: 2] [dependsOn:: work__source] [id:: work__d1] ^d1\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^source]]\n",
+            "- [?] #task Second dependent [id:: work__d2] [dependsOn:: work__source] ^d2\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^source]]\n",
+            "- [?] #task Cycle dependent [id:: work__cycle] [dependsOn:: work__source] ^cycle\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^source]]\n",
+        ),
+    );
+    reconcile(&vault, &day, false);
+    let before = reconcile_dry(&vault, &day);
+    assert_reconcile_no_changes(&before);
+
+    let json = capture_json_with(
+        &vault,
+        &day,
+        &config,
+        "@work+source ~work:target|\"verified by\"",
+        &["-p", "none"],
+    );
+    let close = &json["relation_completes"][0];
+    let deps = &close["dependents"];
+    let moved = deps["moved"].as_array().unwrap();
+    assert_eq!(
+        moved
+            .iter()
+            .map(|row| row["block_id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["d1", "d2"],
+        "{deps}"
+    );
+    assert_eq!(deps["stayed"].as_array().unwrap().len(), 1, "{deps}");
+    let work = read(&vault, "work.md");
+    let source_block = work
+        .lines()
+        .skip_while(|line| !line.contains("#task Source"))
+        .take_while(|line| line.starts_with("- ") || line.starts_with("  "))
+        .collect::<Vec<_>>();
+    let frozen_blocks = source_block
+        .iter()
+        .find(|line| line.contains("🧱 **BLOCKS:**"))
+        .expect("source retains the stayed dependent in BLOCKS")
+        .split("[[#^")
+        .skip(1)
+        .filter_map(|link| link.split_once("]]"))
+        .map(|(block_id, _)| block_id.to_string())
+        .collect::<std::collections::BTreeSet<_>>();
+    let source_block_ids = deps["moved"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["block_id"].as_str().unwrap().to_string())
+        .chain(frozen_blocks)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        source_block_ids,
+        ["d1".to_string(), "d2".to_string(), "cycle".to_string()]
+            .into_iter()
+            .collect(),
+        "MOVED plus frozen BLOCKS accounts for every open dependent"
+    );
+
+    let first_dependent = work
+        .lines()
+        .find(|line| {
+            line.contains("#task First dependent") && line.contains("^d1")
+        })
+        .expect("first dependent row");
+    assert!(
+        first_dependent.starts_with("- [?]"),
+        "move keeps the dependent Blocked: {first_dependent}"
+    );
+    assert!(
+        first_dependent.contains("[fresh:: 2026-10-01]")
+            && first_dependent.contains("[keeps:: 2]"),
+        "move preserves freshness and lane fields: {first_dependent}"
+    );
+    assert!(first_dependent.contains("[id:: work__d1]") && first_dependent.contains("[dependsOn:: work__target]"), "move preserves identity and changes only its prerequisite: {first_dependent}");
+    assert!(
+        !first_dependent.contains("[unblocked::"),
+        "moved D1 never receives an unblocked stamp: {first_dependent}"
+    );
+    let second_dependent = work
+        .lines()
+        .find(|line| {
+            line.contains("#task Second dependent") && line.contains("^d2")
+        })
+        .expect("second dependent row");
+    assert!(
+        second_dependent.starts_with("- [?]")
+            && !second_dependent.contains("[unblocked::"),
+        "second moved dependent stays Blocked without a transient recovery stamp: {second_dependent}"
+    );
+    assert!(
+        close["task_complete"]["unblocked"]
+            .as_array()
+            .is_none_or(|rows| rows
+                .iter()
+                .all(|row| row["block_id"] != "d1" && row["block_id"] != "d2")),
+        "moved rows are never offered: {close}"
+    );
+    assert_reconcile_no_changes(&reconcile_dry(&vault, &day));
+
+    let shadow = _temp.path().join("without-moved");
+    for (relative, bytes) in snapshot_all(&vault) {
+        let path = shadow.join(&relative);
+        fs::create_dir_all(path.parent().unwrap())
+            .expect("create shadow folder");
+        fs::write(path, bytes).expect("copy fixture file");
+    }
+    let copied_work = shadow.join("work.md");
+    let stripped = fs::read_to_string(&copied_work)
+        .expect("read copied work note")
+        .lines()
+        .filter(|line| !line.contains("🧱 **MOVED:**"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    fs::write(copied_work, stripped).expect("remove receipts in shadow copy");
+    let shadow_result = reconcile_dry(&shadow, &shadow.join("day.md"));
+    assert_reconcile_no_changes(&shadow_result);
+    assert_eq!(
+        reconcile_dry(&vault, &day),
+        shadow_result,
+        "MOVED records do not affect blocking, fields, promotion, or reconcile output"
+    );
+}
+
+#[test]
+fn moving_and_free_close_keep_the_source_line_identical() {
+    let (_temp, moving_vault, moving_day, moving_config) =
+        setup("bob-cli-move-source-line");
+    let (_free_temp, free_vault, free_day, free_config) =
+        setup("bob-cli-free-source-line");
+    let fixture = concat!(
+        "- [ ] #task Prerequisite [id:: prep] ^prep\n",
+        "- [ ] #task Replacement [id:: target] ^target\n",
+        "- [?] #task Source [id:: source] [dependsOn:: prep] ^source\n",
+        "  - ⛓️ **DEPENDS ON:** [[#^prep]]\n",
+        "  - 🧱 **BLOCKS:** [[#^dependent]]\n",
+        "- [?] #task Dependent [id:: dependent] [dependsOn:: source] ^dependent\n",
+        "  - ⛓️ **DEPENDS ON:** [[#^source]]\n",
+    );
+    write_file(&moving_vault.join("work.md"), fixture);
+    write_file(&free_vault.join("work.md"), fixture);
+    write_file(
+        &free_config,
+        "relations:\n  cancel_labels:\n    - superseded by\n",
+    );
+
+    capture_json(
+        &moving_vault,
+        &moving_day,
+        &moving_config,
+        "@work+source ~work:target|\"superseded by\"",
+    );
+    capture_json(
+        &free_vault,
+        &free_day,
+        &free_config,
+        "@work+source ~work:target|\"superseded by\"",
+    );
+    let source_line = |vault: &Path| {
+        read(vault, "work.md")
+            .lines()
+            .find(|line| {
+                line.contains("#task Source") && line.contains("^source")
+            })
+            .expect("source line")
+            .to_string()
+    };
+    assert_eq!(source_line(&moving_vault), source_line(&free_vault));
+    let source_prerequisite = |vault: &Path| {
+        read(vault, "work.md")
+            .lines()
+            .skip_while(|line| !line.contains("#task Source"))
+            .take_while(|line| line.starts_with("- ") || line.starts_with("  "))
+            .find(|line| line.contains("⛓️ **DEPENDS ON:**"))
+            .expect("source prerequisite line")
+            .to_string()
+    };
+    assert_eq!(
+        source_prerequisite(&moving_vault),
+        source_prerequisite(&free_vault),
+        "moving does not rewrite S's own prerequisite edge"
+    );
 }
 
 fn capture_human(

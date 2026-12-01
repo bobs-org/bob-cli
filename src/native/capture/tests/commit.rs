@@ -848,6 +848,240 @@ fn merge_fixture() -> (
     (dir, request, guard)
 }
 
+struct MovingCloseFixture {
+    dir: tempfile::TempDir,
+    request: CaptureRequest,
+    _env: crate::native::env::TestEnvGuard,
+    source: PathBuf,
+    target: PathBuf,
+    dependent: PathBuf,
+    readonly: PathBuf,
+}
+
+fn moving_close_fixture(same_note: bool) -> MovingCloseFixture {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (source, target, dependent, draft) = if same_note {
+        let work = dir.path().join("work.md");
+        fs::write(
+            &work,
+            concat!(
+                "- [ ] #task Replacement [id:: target] ^target\n",
+                "- [ ] #task Source [id:: source] ^source\n",
+                "  - 🧱 **BLOCKS:** [[#^dependent]]\n",
+                "- [?] #task Dependent [dependsOn:: source] [id:: dependent] ^dependent\n",
+                "  - ⛓️ **DEPENDS ON:** [[#^source]]\n",
+            ),
+        )
+        .expect("write same-note fixture");
+        (
+            work.clone(),
+            work.clone(),
+            work.clone(),
+            "@work+source ~work:target|\"superseded by\"",
+        )
+    } else {
+        let source = dir.path().join("a.md");
+        let target = dir.path().join("z.md");
+        let dependent = dir.path().join("dependent.md");
+        fs::write(
+            &source,
+            "- [ ] #task Source [id:: source] ^source\n  - 🧱 **BLOCKS:** [[dependent#^dependent]]\n",
+        )
+        .expect("write source");
+        fs::write(&target, "- [ ] #task Replacement [id:: target] ^target\n")
+            .expect("write target");
+        fs::write(
+            &dependent,
+            "- [?] #task Dependent [dependsOn:: source] [id:: dependent] ^dependent\n  - ⛓️ **DEPENDS ON:** [[a#^source]]\n",
+        )
+        .expect("write dependent");
+        (
+            source,
+            target,
+            dependent,
+            "@a+source ~z:target|\"superseded by\"",
+        )
+    };
+    let readonly = dir.path().join("readonly.md");
+    fs::write(&readonly, "A scanned note that the close does not edit.\n")
+        .expect("write scanned note");
+    let day = dir.path().join("day.md");
+    fs::write(&day, "## Pomodoros\n").expect("write day");
+    let settings = dir.path().join(".obsidian/plugins/obsidian-tasks-plugin");
+    fs::create_dir_all(&settings).expect("create task settings directory");
+    fs::write(
+        settings.join("data.json"),
+        concat!(
+            "{\"globalFilter\":\"#task\",\"taskFormat\":\"dataview\",",
+            "\"statusSettings\":{\"coreStatuses\":[",
+            "{\"symbol\":\" \",\"name\":\"Todo\",\"nextStatusSymbol\":\"x\",\"availableAsCommand\":true,\"type\":\"TODO\"},",
+            "{\"symbol\":\"x\",\"name\":\"Done\",\"nextStatusSymbol\":\" \",\"availableAsCommand\":true,\"type\":\"DONE\"}],",
+            "\"customStatuses\":[",
+            "{\"symbol\":\"?\",\"name\":\"Blocked\",\"nextStatusSymbol\":\" \",\"availableAsCommand\":true,\"type\":\"ON_HOLD\"},",
+            "{\"symbol\":\"-\",\"name\":\"Canceled\",\"nextStatusSymbol\":\" \",\"availableAsCommand\":true,\"type\":\"CANCELLED\"}]}}"
+        ),
+    )
+    .expect("write task settings");
+    let config = dir.path().join("config.yml");
+    fs::write(
+        &config,
+        "relations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n",
+    )
+    .expect("write moving-close config");
+    let guard = crate::native::env::TestEnvGuard::set(&[
+        ("BOB_DAY_FILE", Some(day.as_os_str())),
+        ("BOB_NOW", Some(std::ffi::OsStr::new("2026-10-14 10:20:00"))),
+        ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+    ]);
+    let request = CaptureRequest {
+        bob_dir: dir.path().to_path_buf(),
+        dry_run: false,
+        forced_clip: None,
+        forced_destination_flags: Vec::new(),
+        forced_route: None,
+        forced_section: None,
+        forced_sub_bullet_target: None,
+        forced_drawer: None,
+        inbox_routes: Vec::new(),
+        move_in: None,
+        mail_close: None,
+        no_clip: true,
+        no_ref: true,
+        pull_in: None,
+        jump_offer: None,
+        complete_offers: Vec::new(),
+        cancel_offers: Vec::new(),
+        offer_verdicts: Vec::new(),
+        carry: Vec::new(),
+        refuse_override: false,
+        require_inbox_route_choice: false,
+        require_pull_in_choice: false,
+        expect_past_windows: None,
+        argv: false,
+        template_origin: None,
+        raw_text: draft.to_string(),
+        req_choice: false,
+        req_selection: None,
+        selection: crate::native::task_complete::SuccessorSelection::None,
+    };
+    MovingCloseFixture {
+        dir,
+        request,
+        _env: guard,
+        source,
+        target,
+        dependent,
+        readonly,
+    }
+}
+
+#[test]
+fn moving_close_orders_target_dependent_source_and_rolls_back_source_failure() {
+    let fixture = moving_close_fixture(false);
+    let mut batch =
+        plan_capture_batch(&fixture.request, None).expect("moving close plans");
+    let target_at = batch
+        .text_files
+        .iter()
+        .position(|file| file.target == fixture.target)
+        .expect("target is staged");
+    let dependent_at = batch
+        .text_files
+        .iter()
+        .position(|file| file.target == fixture.dependent)
+        .expect("dependent is staged");
+    let source_at = batch
+        .text_files
+        .iter()
+        .position(|file| file.target == fixture.source)
+        .expect("source is staged");
+    assert!(
+        target_at < dependent_at && dependent_at < source_at,
+        "target → dependent → source order: {:#?}",
+        batch.text_files
+    );
+    assert_eq!(
+        source_at,
+        batch.text_files.len() - 1,
+        "source installs last"
+    );
+    let source_before = fs::read(&fixture.source).expect("source preimage");
+    let target_before = fs::read(&fixture.target).expect("target preimage");
+    let dependent_before =
+        fs::read(&fixture.dependent).expect("dependent preimage");
+
+    RENAME_FAIL_TARGET
+        .with(|target| *target.borrow_mut() = Some(fixture.source.clone()));
+    let result = commit_capture_batch(&mut batch, fixture.dir.path());
+    RENAME_FAIL_TARGET.with(|target| *target.borrow_mut() = None);
+    let error =
+        result.expect_err("failed source install rolls back moving close");
+    assert!(error.message.contains("rolled back"), "{error:?}");
+    assert_eq!(fs::read(&fixture.source).unwrap(), source_before);
+    assert_eq!(fs::read(&fixture.target).unwrap(), target_before);
+    assert_eq!(fs::read(&fixture.dependent).unwrap(), dependent_before);
+    no_capture_litter(fixture.dir.path());
+}
+
+#[test]
+fn moving_close_coalesces_same_note_and_guards_scanned_bytes_and_membership() {
+    let fixture = moving_close_fixture(true);
+    let mut batch = plan_capture_batch(&fixture.request, None)
+        .expect("same-note moving close plans");
+    assert_eq!(batch.text_files.len(), 1, "one same-note replacement");
+    assert_eq!(batch.text_files[0].target, fixture.source);
+    commit_capture_batch(&mut batch, fixture.dir.path())
+        .expect("commit same-note close");
+
+    for change in ["edit", "create", "delete"] {
+        let fixture = moving_close_fixture(false);
+        let mut batch = plan_capture_batch(&fixture.request, None)
+            .expect("moving close plans before external change");
+        let source_before = fs::read(&fixture.source).unwrap();
+        let target_before = fs::read(&fixture.target).unwrap();
+        let dependent_before = fs::read(&fixture.dependent).unwrap();
+        let new_note = fixture.dir.path().join("new.md");
+        match change {
+            "edit" => fs::write(&fixture.readonly, "changed after planning\n")
+                .unwrap(),
+            "create" => fs::write(&new_note, "added after planning\n").unwrap(),
+            "delete" => fs::remove_file(&fixture.readonly).unwrap(),
+            _ => unreachable!(),
+        }
+        let error = commit_capture_batch(&mut batch, fixture.dir.path())
+            .expect_err("stale moving-close snapshot refuses");
+        assert!(error.message.contains("changed"), "{change}: {error:?}");
+        assert_eq!(
+            fs::read(&fixture.source).unwrap(),
+            source_before,
+            "{change}"
+        );
+        assert_eq!(
+            fs::read(&fixture.target).unwrap(),
+            target_before,
+            "{change}"
+        );
+        assert_eq!(
+            fs::read(&fixture.dependent).unwrap(),
+            dependent_before,
+            "{change}"
+        );
+        match change {
+            "edit" => assert_eq!(
+                fs::read_to_string(&fixture.readonly).unwrap(),
+                "changed after planning\n"
+            ),
+            "create" => assert_eq!(
+                fs::read_to_string(new_note).unwrap(),
+                "added after planning\n"
+            ),
+            "delete" => assert!(!fixture.readonly.exists()),
+            _ => unreachable!(),
+        }
+        no_capture_litter(fixture.dir.path());
+    }
+}
+
 #[test]
 fn transfer_merge_guards_unchanged_reads_membership_and_missing_day() {
     for change in ["edit", "create", "delete", "day"] {
