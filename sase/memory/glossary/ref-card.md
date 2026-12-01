@@ -24,11 +24,12 @@ note lacks; nothing is zeroed.
   scan (never reading progress). Reread lineage, arXiv/DOI chips, and bob's
   diagnostics sit in the foot. Report data patches existing rows and never
   adds a line.
-- **Keys.** `=` opens the Reference editor (Title, Summary, Authors,
-  Published, Source, Aliases). It routes reading state, residence, and file
-  name to the [[reference-task]] and `bob ref rename`. `+` opens the Property
-  Editor; `_` opens the drawer, where bob-owned sync bookkeeping folds under
-  Managed; `-` compacts the card to kicker and title.
+- **Keys.** `-` arms the cabinet pick; `--` folds or unfolds the compact
+  details as its single rung. `-0` opens the Properties drawer; bare `_` is
+  Vim's first-non-blank motion. `=` opens the Reference editor (Title, Summary,
+  Authors, Published, Source, Aliases). It routes reading state, residence,
+  and file name to the [[reference-task]] and `bob ref rename`. `+` opens the
+  Property Editor; bob-owned sync bookkeeping folds under Managed.
 - **Passive.** Painting never writes, spawns bob, or touches a PDF. Native
   Properties return on uncertain evidence, and the reading-task embed stays
   visible below the card.

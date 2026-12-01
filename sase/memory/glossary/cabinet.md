@@ -11,11 +11,11 @@ A named, independently collapsible compartment at the bottom of a
 [[property-card]]. It has one header row (chevron, noun, a one-line summary
 that still says what a closed cabinet holds, any attention chip or stamp,
 and a keycap) over a body that opens in place. Cabinets stack in one fixed
-order, with the **property cabinet** (Properties, toggled with `_`) always
-last. Above it come content cabinets (Areas, Projects, Notebooks, Albums, and
-Prose on an [[area-card]] or [[project-card]]; Records on an [[album-card]];
-Prose on a prose card; Outline on a prose card), then configuration cabinets
-(Schema on an album card, Setup on the [[bank-card]]). The Prose cabinet lists
+order, with the **Properties** cabinet always last and numbered `0`. Above it
+come content cabinets (Areas, Projects, Notebooks, Albums, and Prose on an
+[[area-card]] or [[project-card]]; Records on an [[album-card]]; Prose on a prose
+card; Outline on a prose card), then configuration cabinets (Schema on an
+album card, Setup on the [[bank-card]]). The Prose cabinet lists
 direct child [[prose-note]]s derived from their `parent:` keys, with each child's
 summary shown and a `＋ Add summary` ghost when it is missing; when any child lacks
 one the header carries a missing-summary attention chip counting them. It stands in for no callout and hides nothing. Empty catalogs get none. A cabinet starts
@@ -30,13 +30,16 @@ and only its rendered section (plus an H2 that labels nothing else) hides
 while a working cabinet is mounted. Source mode, mobile, embeds, hover,
 print, and anything uncertain show the stored section instead.
 
-In Live Preview Vim normal mode, `_` toggles Properties. `-` routes the
-cabinets above it, or the card's details fold when none exist. One cabinet
-toggles at once; two or more arm a numbered pick whose digits count up from
-`1` just above Properties and are lit on the headers and in the footer. A
-digit toggles that cabinet. Armed `--` closes the open cabinet with the
-highest number, or opens cabinet `1` if none are open; Properties never counts
-as open for this rule. Armed `_` toggles Properties. Esc, `q`, or Ctrl+`[` cancels.
+In Live Preview Vim normal mode, `-` always arms a numbered pick and previews
+the next `--` step. `-0` toggles Properties; `-1` through `-9` toggle the
+numbered cabinet above it (bottom-up). `--` takes one step: it closes
+Properties first when open; otherwise it opens the lowest closed cabinet when
+all are closed, closes the highest open cabinet when all are open, and follows
+the remembered up/down heading for a mixed stack. A card with no numbered
+cabinets uses its details fold as the one rung; a card with no rung consumes
+`--` without changing anything. Bare `_` is Vim's first-non-blank motion.
+Esc, `q`, or Ctrl+`[` cancels; any other key disarms and passes through to Vim.
+The pick, open state, and heading are session-only view state.
 
 Open or closed is session-only view state: never frontmatter, never a vault
 write, and never a bob spawn. Not a [[task-drawer]], an Obsidian heading or

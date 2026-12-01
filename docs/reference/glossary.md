@@ -66,10 +66,11 @@ Area Settings require `props_contract_v1` on top of `props_v1`. One shared
 Properties [Cabinet](#cabinet) shows `created` and every top-level key as the foot.
 Child cabinets render above it: Areas, Projects, Notebooks, Albums, and Prose;
 each starts closed unless Bob's `cabinets:` config opens it for this card type.
-`_` toggles the Properties cabinet; `-` toggles or picks the cabinets above
-it (the details fold only when none exist). In an armed pick, `--` toggles
-the highest-numbered open cabinet, or opens cabinet 1 when none are open,
-skipping Properties; an armed `_` toggles Properties. `=` opens Area Settings,
+`-` always arms the cabinet pick. `-0` toggles Properties; `-1` through `-9`
+toggle numbered cabinets above it. `--` closes open Properties first;
+otherwise it opens the lowest closed cabinet when all are closed, closes the
+highest open cabinet when all are open, or follows the remembered up/down
+heading for a mixed stack. Bare `_` is Vim's first-non-blank motion. `=` opens Area Settings,
 and `+` opens the
 generic Property Editor. Paint reads local metadata, confirmed source, and
 cached reports; it never writes the vault or spawns bob.
@@ -119,9 +120,10 @@ title-slot Bank Card owns it, gated by source/cache evidence, confirmed
 `props_v1`, and working editor routing. Otherwise native Properties and the
 existing per-row `bank` fallback return. The card's Setup section shows
 `bob bank config` categories, accounts, rules, and findings; its title block
-keeps the bank identity and cash breadcrumb. Setup starts closed; `-`
-toggles it, `_` toggles the Properties drawer, `=` opens Bank Setup, and `+`
-opens the generic Property Editor.
+keeps the bank identity and cash breadcrumb. Setup starts closed; `-` arms the pick and `--` opens or closes Setup as its
+single rung. `-0` toggles the Properties drawer; bare `_` is Vim's
+first-non-blank motion. `=` opens Bank Setup, and `+` opens the generic
+Property Editor.
 The `bank` row hands off to `=`; the card has no Area Settings, including when
 older Bob reports the former hybrid contract. The shared foot is the only
 Properties drawer, toggled with `_`. Painting never writes; mobile remains
@@ -200,11 +202,11 @@ A named, independently collapsible compartment at the bottom of a
 [Property Card](#property-card). It has one header row (chevron, noun, a one-line summary
 that still says what a closed cabinet holds, any attention chip or stamp,
 and a keycap) over a body that opens in place. Cabinets stack in one fixed
-order, with the **property cabinet** (Properties, toggled with `_`) always
-last. Above it come content cabinets (Areas, Projects, Notebooks, Albums, and
-Prose on an [Area Card](#area-card) or [Project Card](#project-card); Records on an [Album Card](#album-card);
-Prose on a prose card; Outline on a prose card), then configuration cabinets
-(Schema on an album card, Setup on the [Bank Card](#bank-card)). The Prose cabinet lists
+order, with the **Properties** cabinet always last and numbered `0`. Above it
+come content cabinets (Areas, Projects, Notebooks, Albums, and Prose on an
+[Area Card](#area-card) or [Project Card](#project-card); Records on an [Album Card](#album-card); Prose on a prose
+card; Outline on a prose card), then configuration cabinets (Schema on an
+album card, Setup on the [Bank Card](#bank-card)). The Prose cabinet lists
 direct child [Prose Note](#prose-note)s derived from their `parent:` keys, with each child's
 summary shown and a `＋ Add summary` ghost when it is missing; when any child lacks
 one the header carries a missing-summary attention chip counting them. It stands in for no callout and hides nothing. Empty catalogs get none. A cabinet starts
@@ -219,13 +221,16 @@ and only its rendered section (plus an H2 that labels nothing else) hides
 while a working cabinet is mounted. Source mode, mobile, embeds, hover,
 print, and anything uncertain show the stored section instead.
 
-In Live Preview Vim normal mode, `_` toggles Properties. `-` routes the
-cabinets above it, or the card's details fold when none exist. One cabinet
-toggles at once; two or more arm a numbered pick whose digits count up from
-`1` just above Properties and are lit on the headers and in the footer. A
-digit toggles that cabinet. Armed `--` closes the open cabinet with the
-highest number, or opens cabinet `1` if none are open; Properties never counts
-as open for this rule. Armed `_` toggles Properties. Esc, `q`, or Ctrl+`[` cancels.
+In Live Preview Vim normal mode, `-` always arms a numbered pick and previews
+the next `--` step. `-0` toggles Properties; `-1` through `-9` toggle the
+numbered cabinet above it (bottom-up). `--` takes one step: it closes
+Properties first when open; otherwise it opens the lowest closed cabinet when
+all are closed, closes the highest open cabinet when all are open, and follows
+the remembered up/down heading for a mixed stack. A card with no numbered
+cabinets uses its details fold as the one rung; a card with no rung consumes
+`--` without changing anything. Bare `_` is Vim's first-non-blank motion.
+Esc, `q`, or Ctrl+`[` cancels; any other key disarms and passes through to Vim.
+The pick, open state, and heading are session-only view state.
 
 Open or closed is session-only view state: never frontmatter, never a vault
 write, and never a bob spawn. Not a [Task Drawer](#task-drawer), an Obsidian heading or
@@ -791,8 +796,10 @@ header wherever it mounts.
   foot's lint chip. Missing report data is omitted, never zeroed.
 - **Foot.** It carries `created`, the `@stem` capture route (click copies), and
   the Properties drawer, where importer keys fold under Managed.
-- **Keys.** `=` focuses `summary`, `+` opens the Property Editor, `_` the
-  Properties drawer, and `-` folds the card's details.
+- **Keys.** In Live Preview Vim normal mode, `-` arms the pick and `--` folds
+  or unfolds the details as its single rung. `-0` toggles the Properties
+  drawer; bare `_` is Vim's first-non-blank motion. `=` focuses `summary`, and
+  `+` opens the Property Editor.
 - **Passive.** Painting writes nothing, creates no tasks, and spawns no bob.
 
 Not the `[!notebooks]` catalog on an owner note, a task home, or a review
@@ -855,11 +862,11 @@ Settings require `props_contract_v1` on top of `props_v1`; the card does not
 infer parent policies. One shared Properties [Cabinet](#cabinet) shows `created` and
 every top-level key as the foot. Child cabinets render above it: Areas,
 Projects, Notebooks, Albums, and Prose; each starts closed unless Bob's
-`cabinets:` config opens it for this card type. `_` toggles the Properties
-cabinet; `-` toggles or picks the cabinets above it (the details fold only
-when none exist). In an armed pick, `--` toggles the highest-numbered open
-cabinet, or opens cabinet 1 when none are open, skipping Properties; an armed
-`_` toggles Properties. `=` opens Project Settings, and `+` opens the generic
+`cabinets:` config opens it for this card type. `-` always arms the cabinet pick. `-0` toggles Properties; `-1` through `-9`
+toggle numbered cabinets above it. `--` closes open Properties first;
+otherwise it opens the lowest closed cabinet when all are closed, closes the
+highest open cabinet when all are open, or follows the remembered up/down
+heading for a mixed stack. Bare `_` is Vim's first-non-blank motion. `=` opens Project Settings, and `+` opens the generic
 Property Editor.
 
 Paint reads local metadata, confirmed source, and cached reports; it never
@@ -955,11 +962,13 @@ editor under `props_ref_contract_v1`, else focus-or-add on `title`. The
 path-canonical `bank.md` hub is
 untyped and taskless; its one Bank Card uses `props_v1` and never has Area
 semantics. The foot is the Properties [Cabinet](#cabinet): `created` and every
-top-level key. `_` toggles it; `-` toggles the only cabinet above it or arms
-the numbered pick with two or more (the card's own details fold only when
-none exist). In an armed pick, `--` toggles the highest-numbered open cabinet,
-or opens cabinet 1 when none are open, skipping Properties; an armed `_`
-toggles Properties. `=` opens the species editor,
+top-level key. In Live Preview Vim normal mode, `-` always arms the cabinet
+pick; `-0` toggles Properties, `-1` through `-9` toggle numbered cabinets
+above it, and `--` takes one step through the stack. It closes open Properties
+first; otherwise it opens the lowest closed cabinet, closes the highest open
+one, or follows the remembered up/down heading for a mixed stack. A card
+without numbered cabinets uses its details fold as the one rung; with no rung,
+`--` does nothing. Bare `_` is Vim's first-non-blank motion. `=` opens the species editor,
 and `+` opens the generic Property Editor in Live Preview Vim normal mode.
 Every card owns one visible title: its species tile and kicker name it; hue
 does not. The inline title and recognized H1/nav lines hide at render time,
@@ -996,16 +1005,18 @@ desktop Live Preview and Reading view.
   without Bob Prose the card is identity-only. A `§` chip shows local
   `section_numbers` and toggles it through Bob Prose's command.
 - **Fold and title.** The outline is folded by default; without child prose
-  notes, `-` or a `to write` chip opens a bounded outline whose rows jump to
+  notes, `--` or a `to write` chip opens a bounded outline whose rows jump to
   their sections, then findings. Outline rows show each section's summary under
-  its title. When the card has child prose notes, `-` arms
-  the numbered cabinet pick. In the armed pick, `--` toggles the
-  highest-numbered open cabinet, or opens cabinet 1 when none are open,
-  skipping Properties. It owns only the
+  its title. In Live Preview Vim normal mode, `-` always arms the pick. `-0` toggles
+  Properties; numbered keys toggle cabinets above it; `--` closes open
+  Properties first, then takes one step through the cabinet stack, following
+  its remembered up/down heading when the stack is mixed. With no child prose
+  cabinets, the details fold is the one rung. Bare `_` is Vim's first-non-blank
+  motion. It owns only the
   inline title, because every body heading is a section and stays visible.
 - **Takeover and keys.** It replaces native Properties only under the family
-  gate. `=` focuses `title`, `+` opens the Property Editor, and `_` the
-  drawer.
+  gate. `=` focuses `title`, `+` opens the Property Editor, and `-0` opens
+  Properties.
 - **Passive.** Painting never computes counts, numbers, or stubs, and never
   writes, formats, or spawns bob.
 
@@ -1050,8 +1061,11 @@ routing is ready. A sheet tile and a `RECORD` kicker naming the
 parent album lead the title, which paints from local metadata before any report.
 Whenever the card owns the title, the inline title and a matching first-body H1
 or walk line hide at render time, and a Live Preview cursor reveals the raw line.
-The foot carries the created stamp; the `_` drawer and `+` Property Editor
-inventory every key, including identity, legacy, and unrelated values.
+The foot carries the created stamp; the `-0` Properties drawer and `+`
+Property Editor inventory every key, including identity, legacy, and unrelated
+values. In Live Preview Vim normal mode, `-` arms the cabinet pick; `-1`
+toggles Records, and `--` steps the stack. Bare `_` is Vim's first-non-blank
+motion.
 Without whole ownership, existing album-schema row hiding remains when
 eligible; failed mounts and denied contexts restore native rendering. The
 Record Card editor (`=`) remains the keyboard-first editor for the record's
@@ -1097,11 +1111,12 @@ note lacks; nothing is zeroed.
   scan (never reading progress). Reread lineage, arXiv/DOI chips, and bob's
   diagnostics sit in the foot. Report data patches existing rows and never
   adds a line.
-- **Keys.** `=` opens the Reference editor (Title, Summary, Authors,
-  Published, Source, Aliases). It routes reading state, residence, and file
-  name to the [Reference Task](#reference-task) and `bob ref rename`. `+` opens the Property
-  Editor; `_` opens the drawer, where bob-owned sync bookkeeping folds under
-  Managed; `-` compacts the card to kicker and title.
+- **Keys.** `-` arms the cabinet pick; `--` folds or unfolds the compact
+  details as its single rung. `-0` opens the Properties drawer; bare `_` is
+  Vim's first-non-blank motion. `=` opens the Reference editor (Title, Summary,
+  Authors, Published, Source, Aliases). It routes reading state, residence,
+  and file name to the [Reference Task](#reference-task) and `bob ref rename`. `+` opens the
+  Property Editor; bob-owned sync bookkeeping folds under Managed.
 - **Passive.** Painting never writes, spawns bob, or touches a PDF. Native
   Properties return on uncertain evidence, and the reading-task embed stays
   visible below the card.

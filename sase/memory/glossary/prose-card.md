@@ -20,16 +20,18 @@ desktop Live Preview and Reading view.
   without Bob Prose the card is identity-only. A `§` chip shows local
   `section_numbers` and toggles it through Bob Prose's command.
 - **Fold and title.** The outline is folded by default; without child prose
-  notes, `-` or a `to write` chip opens a bounded outline whose rows jump to
+  notes, `--` or a `to write` chip opens a bounded outline whose rows jump to
   their sections, then findings. Outline rows show each section's summary under
-  its title. When the card has child prose notes, `-` arms
-  the numbered cabinet pick. In the armed pick, `--` toggles the
-  highest-numbered open cabinet, or opens cabinet 1 when none are open,
-  skipping Properties. It owns only the
+  its title. In Live Preview Vim normal mode, `-` always arms the pick. `-0` toggles
+  Properties; numbered keys toggle cabinets above it; `--` closes open
+  Properties first, then takes one step through the cabinet stack, following
+  its remembered up/down heading when the stack is mixed. With no child prose
+  cabinets, the details fold is the one rung. Bare `_` is Vim's first-non-blank
+  motion. It owns only the
   inline title, because every body heading is a section and stays visible.
 - **Takeover and keys.** It replaces native Properties only under the family
-  gate. `=` focuses `title`, `+` opens the Property Editor, and `_` the
-  drawer.
+  gate. `=` focuses `title`, `+` opens the Property Editor, and `-0` opens
+  Properties.
 - **Passive.** Painting never computes counts, numbers, or stubs, and never
   writes, formats, or spawns bob.
 

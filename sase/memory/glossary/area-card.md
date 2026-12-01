@@ -16,10 +16,11 @@ Area Settings require `props_contract_v1` on top of `props_v1`. One shared
 Properties [[cabinet]] shows `created` and every top-level key as the foot.
 Child cabinets render above it: Areas, Projects, Notebooks, Albums, and Prose;
 each starts closed unless Bob's `cabinets:` config opens it for this card type.
-`_` toggles the Properties cabinet; `-` toggles or picks the cabinets above
-it (the details fold only when none exist). In an armed pick, `--` toggles
-the highest-numbered open cabinet, or opens cabinet 1 when none are open,
-skipping Properties; an armed `_` toggles Properties. `=` opens Area Settings,
+`-` always arms the cabinet pick. `-0` toggles Properties; `-1` through `-9`
+toggle numbered cabinets above it. `--` closes open Properties first;
+otherwise it opens the lowest closed cabinet when all are closed, closes the
+highest open cabinet when all are open, or follows the remembered up/down
+heading for a mixed stack. Bare `_` is Vim's first-non-blank motion. `=` opens Area Settings,
 and `+` opens the
 generic Property Editor. Paint reads local metadata, confirmed source, and
 cached reports; it never writes the vault or spawns bob.
