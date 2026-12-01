@@ -183,11 +183,11 @@ the remaining path rows with the shipped SVG `d` values.
 | MOVED reroute | filled by the link-marks plugin phase |
 | Sub-projects fork | filled by the link-marks plugin phase |
 | Wire envelope | filled by the link-marks plugin phase |
-| Cancel circle-slash | filled by the log-marks plugin phase |
-| Schedule calendar | filled by the log-marks plugin phase |
-| Work wrench | filled by the log-marks plugin phase |
-| Rotten wilted stem | filled by the log-marks plugin phase |
-| Reopen loop | filled by the log-marks plugin phase |
+| Cancel circle-slash | `<circle cx="8" cy="8" r="5.9"/><path d="M3.83 3.83l8.34 8.34"/>` |
+| Schedule calendar | `M2.5 4.2h11v9.3h-11z M2.5 7.3h11 M5.3 2.2v3 M10.7 2.2v3` |
+| Work wrench | `M10.8 2.4a3.4 3.4 0 0 0-3.9 4.5L3 10.8a1.5 1.5 0 1 0 2.1 2.1l3.9-3.9a3.4 3.4 0 0 0 4.5-3.9l-2 2-1.8-1.8Z` |
+| Rotten wilted stem | `M8 13.8V7.2 M8 7.2C8 4.2 10.5 2.4 13.5 2.4c0 3.2-2.1 5.6-5.5 5.6 M8 8.8C5.4 8.8 3.2 7.2 2.5 4.8c2.4 0 4.5 1.2 5.5 4` |
+| Reopen loop | `M3.2 5.5A5.6 5.6 0 1 1 2.7 9.8 M3.2 2.3v3.4h3.4` |
 
 Requirement diamonds and drawer trays keep the paths in
 [task requirements §4](task-requirements.md#4-rendering) and
