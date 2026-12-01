@@ -13,6 +13,7 @@ use super::{
         NotebookRoutePolicy,
     },
     notebooks::scan::{derive_title, first_alias},
+    notebooks::snapshot::VaultSnapshot,
     projects::{
         frontmatter_is_area, frontmatter_is_notebook, frontmatter_is_project,
         frontmatter_value, parse_frontmatter, wikilink_path_target,
@@ -35,7 +36,7 @@ pub(crate) fn notebook_policy_for_draft(
             candidates.push(create.route.clone());
         }
     }
-    let (mut policy, _) = build_notebook_policy(vault_root, candidates);
+    let (mut policy, _) = build_notebook_policy(vault_root, candidates, None);
     for create in creates {
         if policy.get(&create.route).is_some() {
             continue;
@@ -90,12 +91,26 @@ pub(crate) fn notebook_policy_for_forced_route(
 ) -> NotebookRoutePolicy {
     let candidates =
         candidate_notebook_route(forced_route).into_iter().collect();
-    build_notebook_policy(vault_root, candidates).0
+    build_notebook_policy(vault_root, candidates, None).0
+}
+
+/// Resolve a forced route from the caller's already loaded note facts. The
+/// snapshot keeps the same route/parent policy while avoiding another note
+/// read for each notebook target in one command.
+pub(crate) fn notebook_policy_for_forced_route_from_snapshot(
+    vault_root: &Path,
+    forced_route: &str,
+    snapshot: &VaultSnapshot,
+) -> NotebookRoutePolicy {
+    let candidates =
+        candidate_notebook_route(forced_route).into_iter().collect();
+    build_notebook_policy(vault_root, candidates, Some(snapshot)).0
 }
 
 fn build_notebook_policy(
     vault_root: &Path,
     candidates: Vec<String>,
+    snapshot: Option<&VaultSnapshot>,
 ) -> (NotebookRoutePolicy, Vec<PathBuf>) {
     if candidates.is_empty() {
         return (NotebookRoutePolicy::absent(), Vec::new());
@@ -108,7 +123,7 @@ fn build_notebook_policy(
     for route in candidates {
         let path = PathBuf::from(format!("{route}.md"));
         let Some(contents) =
-            read_cached(vault_root, &path, &mut cache, &mut reads)
+            read_cached(vault_root, &path, &mut cache, &mut reads, snapshot)
         else {
             continue;
         };
@@ -120,6 +135,7 @@ fn build_notebook_policy(
         }
         let info = route_info(
             vault_root, &path, &contents, &links, &mut cache, &mut reads,
+            snapshot,
         );
         policy.insert_with_source(route, info, contents);
     }
@@ -134,13 +150,15 @@ fn read_cached(
     relative: &Path,
     cache: &mut HashMap<PathBuf, Option<String>>,
     reads: &mut Vec<PathBuf>,
+    snapshot: Option<&VaultSnapshot>,
 ) -> Option<String> {
     if !cache.contains_key(relative) {
         reads.push(relative.to_path_buf());
-        cache.insert(
-            relative.to_path_buf(),
-            fs::read_to_string(vault_root.join(relative)).ok(),
-        );
+        let contents = snapshot
+            .and_then(|snapshot| snapshot.policy_source(relative))
+            .map(str::to_owned)
+            .or_else(|| fs::read_to_string(vault_root.join(relative)).ok());
+        cache.insert(relative.to_path_buf(), contents);
     }
     cache.get(relative).and_then(Clone::clone)
 }
@@ -152,6 +170,7 @@ fn route_info(
     links: &VaultLinkResolver,
     cache: &mut HashMap<PathBuf, Option<String>>,
     reads: &mut Vec<PathBuf>,
+    snapshot: Option<&VaultSnapshot>,
 ) -> NotebookRouteInfo {
     let candidate_stem = stem(candidate);
     let mut chain: Vec<(String, String)> = Vec::new();
@@ -162,10 +181,9 @@ fn route_info(
     let mut current_contents = Some(contents.to_string());
 
     for _ in 0..16 {
-        let Some(note) = current_contents
-            .take()
-            .or_else(|| read_cached(vault_root, &current, cache, reads))
-        else {
+        let Some(note) = current_contents.take().or_else(|| {
+            read_cached(vault_root, &current, cache, reads, snapshot)
+        }) else {
             break;
         };
         let Some(frontmatter) = parse_frontmatter(&note) else {

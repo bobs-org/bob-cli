@@ -21,6 +21,7 @@ use crate::native::{
     projects::{
         frontmatter_has_type, frontmatter_type_names, frontmatter_value,
         is_excluded_directory, is_markdown_file, parse_frontmatter,
+        project_name_aliases, ProjectStatus,
     },
     records::schema::RecordDiagnostic,
     vault_cache::{self, CacheError},
@@ -28,8 +29,8 @@ use crate::native::{
 };
 
 pub(crate) const SNAPSHOT_NAMESPACE: &str = "snapshot-facts";
-const SNAPSHOT_SCHEMA: u32 = 1;
-const SNAPSHOT_INPUT: &[u8] = b"snapshot-facts-v1";
+const SNAPSHOT_SCHEMA: u32 = 2;
+const SNAPSHOT_INPUT: &[u8] = b"snapshot-facts-v2";
 
 /// Note-local facts cached per file. Cross-note classification (the
 /// whole-vault `record_ids` set) is rebuilt after loading, so an album noun
@@ -43,6 +44,9 @@ pub(crate) struct SnapshotFileFact {
     pub(crate) parent_count: usize,
     pub(crate) summary_raw: Option<String>,
     pub(crate) aliases_first: Option<String>,
+    pub(crate) project_status: ProjectStatus,
+    pub(crate) project_name_aliases: Vec<String>,
+    pub(crate) project_alias_warnings: Vec<String>,
     pub(crate) type_names: Vec<String>,
     pub(crate) has_album: bool,
     pub(crate) has_area: bool,
@@ -58,6 +62,12 @@ pub(crate) struct NoteFactsLite {
     pub(crate) relative_slash: String,
     pub(crate) stem: String,
     pub(crate) kind: LiteKind,
+    pub(crate) has_area: bool,
+    pub(crate) has_project: bool,
+    pub(crate) has_notebook: bool,
+    pub(crate) project_status: ProjectStatus,
+    pub(crate) project_name_aliases: Vec<String>,
+    pub(crate) project_alias_warnings: Vec<String>,
     pub(crate) parent_raw: Option<String>,
     pub(crate) parent_line: Option<usize>,
     pub(crate) parent_count: usize,
@@ -226,6 +236,14 @@ impl VaultSnapshot {
             .and_then(|file| file.contents.as_deref())
     }
 
+    /// Text sufficient for notebook route policy. Notebook, area, and project
+    /// notes retain their body; other notes need only the parsed header to
+    /// decide that they are not a notebook owner.
+    pub(crate) fn policy_source(&self, relative: &Path) -> Option<&str> {
+        let file = self.files.get(relative)?;
+        Some(file.contents.as_deref().unwrap_or(&file.header))
+    }
+
     /// A snapshot over already-read buffers (for example frontmatter
     /// prefixes) without touching the filesystem. Paths in `discovered`
     /// without a buffer stay discovered but unclassified, mirroring
@@ -340,6 +358,9 @@ pub(crate) fn parse_local_fact(
             parent_count: 0,
             summary_raw: None,
             aliases_first: None,
+            project_status: ProjectStatus::Wip,
+            project_name_aliases: Vec::new(),
+            project_alias_warnings: Vec::new(),
             type_names: Vec::new(),
             has_album: false,
             has_area: false,
@@ -359,6 +380,10 @@ pub(crate) fn parse_local_fact(
         frontmatter_value(&frontmatter, "status"),
     )
     .is_terminal();
+    let project_status =
+        ProjectStatus::parse(frontmatter_value(&frontmatter, "status"));
+    let (project_name_aliases, project_alias_warnings) =
+        project_name_aliases(&frontmatter);
     let (parent_raw, parent_line, parent_count) = parent_info(&frontmatter);
     let summary_raw =
         frontmatter_value(&frontmatter, "summary").map(str::to_string);
@@ -377,6 +402,9 @@ pub(crate) fn parse_local_fact(
         parent_count,
         summary_raw,
         aliases_first,
+        project_status,
+        project_name_aliases,
+        project_alias_warnings,
         type_names,
         has_album,
         has_area,
@@ -437,6 +465,12 @@ impl SnapshotFile {
                 relative_slash: slash,
                 stem,
                 kind,
+                has_area: fact.has_area,
+                has_project: fact.has_project,
+                has_notebook: fact.has_notebook,
+                project_status: fact.project_status,
+                project_name_aliases: fact.project_name_aliases,
+                project_alias_warnings: fact.project_alias_warnings,
                 parent_raw: fact.parent_raw,
                 parent_line: fact.parent_line,
                 parent_count: fact.parent_count,

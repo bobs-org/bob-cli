@@ -13,6 +13,7 @@ use serde_json::json;
 
 use super::{
     capture, env as bob_env,
+    notebooks::snapshot::VaultSnapshot,
     projects::{
         frontmatter_is_area, frontmatter_is_notebook, frontmatter_is_project,
         frontmatter_value, is_markdown_file, parse_frontmatter,
@@ -270,11 +271,24 @@ pub(crate) fn scan_capture_targets_with_notebooks(
 fn scan_capture_targets_with_notebooks_inner(
     bob_dir: &Path,
 ) -> CaptureTargetsReport {
-    let mut report = scan_capture_targets_inner(bob_dir);
+    let entries = match read_sorted_root_directory(bob_dir) {
+        Ok(entries) => entries,
+        Err(error) => return root_directory_error(error),
+    };
+    let snapshot = VaultSnapshot::load(bob_dir);
+    let context = RecordContext::from_registry(
+        super::albums::registry::AlbumRegistry::from_snapshot(
+            bob_dir, &snapshot,
+        ),
+    );
+    let (mut report, notebook_routes) = scan_capture_targets_from_snapshot(
+        bob_dir, entries, &snapshot, &context,
+    );
     if !report.issues.is_empty() {
         return report;
     }
-    let notebooks = collect_notebook_targets(bob_dir);
+    let notebooks =
+        collect_notebook_targets(bob_dir, &snapshot, notebook_routes);
     if notebooks.is_empty() {
         return report;
     }
@@ -291,46 +305,19 @@ fn scan_capture_targets_with_notebooks_inner(
 /// the vault-relative filename as `label` and reports the notebook catalog
 /// title, summary, owner, and breadcrumb. Notes that fail to read or that
 /// the notebook policy does not recognize stay absent.
-fn collect_notebook_targets(bob_dir: &Path) -> Vec<CaptureTarget> {
-    let entries = match read_sorted_root_directory(bob_dir) {
-        Ok(entries) => entries,
-        Err(_) => return Vec::new(),
-    };
-    let mut routes = Vec::new();
-    for entry in entries {
-        let path = entry.path();
-        if !entry.file_type().is_ok_and(|kind| kind.is_file())
-            || !is_markdown_file(&path)
-        {
-            continue;
-        }
-        let Some(route) = routable_route_for_root_file(&path) else {
-            continue;
-        };
-        if route == capture::inbox_route() {
-            continue;
-        }
-        let contents = match fs::read_to_string(&path) {
-            Ok(contents) => contents,
-            Err(_) => continue,
-        };
-        // Reuse the frontmatter gate the base scan uses: only notebook
-        // notes become notebook rows.
-        let Some(frontmatter) = parse_frontmatter(&contents) else {
-            continue;
-        };
-        if !frontmatter_is_notebook(&frontmatter) {
-            continue;
-        }
-        routes.push(route);
-    }
+fn collect_notebook_targets(
+    bob_dir: &Path,
+    snapshot: &VaultSnapshot,
+    mut routes: Vec<String>,
+) -> Vec<CaptureTarget> {
     routes.sort();
     routes.dedup();
     let mut targets = Vec::new();
     for route in routes {
-        let policy = super::capture_notebooks::notebook_policy_for_forced_route(
-            bob_dir, &route,
-        );
+        let policy =
+            super::capture_notebooks::notebook_policy_for_forced_route_from_snapshot(
+                bob_dir, &route, snapshot,
+            );
         let Some(info) = policy.get(&route) else {
             continue;
         };
@@ -357,6 +344,39 @@ fn collect_notebook_targets(bob_dir: &Path) -> Vec<CaptureTarget> {
 }
 
 fn scan_capture_targets_inner(bob_dir: &Path) -> CaptureTargetsReport {
+    let entries = match read_sorted_root_directory(bob_dir) {
+        Ok(entries) => entries,
+        Err(error) => return root_directory_error(error),
+    };
+    let snapshot = VaultSnapshot::load(bob_dir);
+    let context = RecordContext::from_registry(
+        super::albums::registry::AlbumRegistry::from_snapshot(
+            bob_dir, &snapshot,
+        ),
+    );
+    scan_capture_targets_from_snapshot(bob_dir, entries, &snapshot, &context).0
+}
+
+fn root_directory_error(error: io::Error) -> CaptureTargetsReport {
+    let mut report = CaptureTargetsReport {
+        targets: vec![default_inbox_target()],
+        warnings: Vec::new(),
+        issues: Vec::new(),
+        alias_warnings: Vec::new(),
+    };
+    report.issues.push(ScanNote::path(
+        PathBuf::from("."),
+        format!("failed to read directory: {error}"),
+    ));
+    report
+}
+
+fn scan_capture_targets_from_snapshot(
+    bob_dir: &Path,
+    entries: Vec<fs::DirEntry>,
+    snapshot: &VaultSnapshot,
+    context: &RecordContext,
+) -> (CaptureTargetsReport, Vec<String>) {
     let mut report = CaptureTargetsReport {
         targets: vec![default_inbox_target()],
         warnings: Vec::new(),
@@ -365,31 +385,29 @@ fn scan_capture_targets_inner(bob_dir: &Path) -> CaptureTargetsReport {
     };
     let mut areas = Vec::new();
     let mut projects = Vec::new();
-
-    let entries = match read_sorted_root_directory(bob_dir) {
-        Ok(entries) => entries,
-        Err(error) => {
-            report.issues.push(ScanNote::path(
-                PathBuf::from("."),
-                format!("failed to read directory: {error}"),
-            ));
-            return report;
-        }
-    };
+    let mut notebook_routes = Vec::new();
 
     for entry in entries {
-        scan_root_entry(bob_dir, entry, &mut report, &mut areas, &mut projects);
+        scan_root_entry(
+            bob_dir,
+            entry,
+            snapshot,
+            &mut report,
+            &mut areas,
+            &mut projects,
+            &mut notebook_routes,
+        );
     }
 
     sort_targets(&mut areas);
     sort_targets(&mut projects);
     report.targets.extend(areas);
     report.targets.extend(projects);
-    append_record_targets(bob_dir, &mut report);
+    append_record_targets(bob_dir, &mut report, context);
     let conflicts = alias_conflict_warnings(&report.targets);
     report.warnings.extend(conflicts.iter().cloned());
     report.alias_warnings.extend(conflicts);
-    report
+    (report, notebook_routes)
 }
 
 /// Cross-note alias problems: two notes claiming one alias, and an alias
@@ -456,9 +474,11 @@ fn read_sorted_root_directory(
 fn scan_root_entry(
     root: &Path,
     entry: fs::DirEntry,
+    snapshot: &VaultSnapshot,
     report: &mut CaptureTargetsReport,
     areas: &mut Vec<CaptureTarget>,
     projects: &mut Vec<CaptureTarget>,
+    notebook_routes: &mut Vec<String>,
 ) {
     let path = entry.path();
     let relative_path = relative_or_original(root, &path);
@@ -489,6 +509,45 @@ fn scan_root_entry(
         return;
     }
 
+    if let Some(file) = snapshot.files.get(&relative_path) {
+        let facts = &file.lite;
+        if facts.has_notebook {
+            notebook_routes.push(route.clone());
+        }
+        if facts.has_area {
+            push_alias_warnings(
+                report,
+                &relative_path,
+                facts.project_alias_warnings.clone(),
+            );
+            areas.push(target_from_route(
+                route,
+                CaptureTargetKind::Area,
+                None,
+                facts.project_name_aliases.clone(),
+            ));
+            return;
+        }
+        if !facts.has_project || facts.project_status.is_terminal() {
+            return;
+        }
+        push_alias_warnings(
+            report,
+            &relative_path,
+            facts.project_alias_warnings.clone(),
+        );
+        projects.push(target_from_route(
+            route,
+            CaptureTargetKind::Project,
+            Some(facts.project_status.label().to_string()),
+            facts.project_name_aliases.clone(),
+        ));
+        return;
+    }
+
+    // A path can appear after the snapshot inventory was collected. Keep the
+    // old direct read behavior for that race, and for unreadable paths so the
+    // capture-targets diagnostic remains specific to the source file.
     let contents = match fs::read_to_string(&path) {
         Ok(contents) => contents,
         Err(error) => {
@@ -503,6 +562,10 @@ fn scan_root_entry(
     let Some(frontmatter) = parse_frontmatter(&contents) else {
         return;
     };
+
+    if frontmatter_is_notebook(&frontmatter) {
+        notebook_routes.push(route.clone());
+    }
 
     if frontmatter_is_area(&frontmatter) {
         let (aliases, alias_warnings) = project_name_aliases(&frontmatter);
@@ -595,8 +658,11 @@ fn target_from_route(
     }
 }
 
-fn append_record_targets(bob_dir: &Path, report: &mut CaptureTargetsReport) {
-    let context = RecordContext::discover(bob_dir);
+fn append_record_targets(
+    bob_dir: &Path,
+    report: &mut CaptureTargetsReport,
+    context: &RecordContext,
+) {
     // A partial album-registry walk hides every record capture target. This
     // matches the completion provider, which also offers no record types
     // unless discovery is Complete. The root scan above
