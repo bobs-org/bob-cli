@@ -561,3 +561,116 @@ fn clip_notes_keep_relationship_refusal() {
         "expected relationship_needs_text refusal, got: {json}"
     );
 }
+
+#[test]
+fn same_line_requirement_nests_clip_under_new_requirement() {
+    // Regression for bob-cli-so: `@route+id [ ] text %c` reported the clip
+    // but wrote none of it. The clip now nests under the new requirement,
+    // after its authored children, and attachments stay linked.
+    let temp = TempDir::new("bob-cli-same-line-req-clip");
+    let vault = temp.path().join("vault");
+    let clipboard = temp.path().join("clipboard");
+    write_clipboard(&clipboard, "#!/bin/sh\nprintf 'COPIED EVIDENCE\\n'\n");
+    write_file(
+        &vault.join("cash.md"),
+        "- [ ] #task Parent ^goog-exit\n\t- existing note\n",
+    );
+
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-f")
+        .arg("json")
+        .arg("@cash+goog-exit [ ] Fix issue %c")
+        .env("BOB_CLIPBOARD_CMD", &clipboard)
+        .env("BOB_NOW", "2026-07-31 13:14:15")
+        .output()
+        .expect("same-line requirement clip capture");
+    assert_success(&output);
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("clip JSON");
+    assert_eq!(json["clip"]["status"], "read");
+    assert_eq!(
+        fs::read_to_string(vault.join("cash.md")).expect("read note"),
+        concat!(
+            "- [ ] #task Parent ^goog-exit\n",
+            "\t- [ ] Fix issue\n",
+            "\t\t- COPIED EVIDENCE\n",
+            "\t- **Notes**\n",
+            "\t\t- existing note\n",
+        )
+    );
+    // The previewed block carries the clip at its row.
+    let lines: Vec<&str> = json["task_blocks"][0]["lines"]
+        .as_array()
+        .expect("task block lines")
+        .iter()
+        .map(|row| row["text"].as_str().expect("row text"))
+        .collect();
+    assert!(
+        lines.contains(&"\t\t- COPIED EVIDENCE"),
+        "preview should nest the clip under the requirement: {lines:?}"
+    );
+
+    // An authored child stays ahead of the clip.
+    write_file(
+        &vault.join("cash.md"),
+        "- [ ] #task Parent ^goog-exit\n\t- existing note\n",
+    );
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("@cash+goog-exit [ ] Fix issue %c\n- detail note")
+        .env("BOB_CLIPBOARD_CMD", &clipboard)
+        .env("BOB_NOW", "2026-07-31 13:14:15")
+        .output()
+        .expect("same-line requirement with child");
+    assert_success(&output);
+    assert_eq!(
+        fs::read_to_string(vault.join("cash.md")).expect("read note"),
+        concat!(
+            "- [ ] #task Parent ^goog-exit\n",
+            "\t- [ ] Fix issue\n",
+            "\t\t- detail note\n",
+            "\t\t- COPIED EVIDENCE\n",
+            "\t- **Notes**\n",
+            "\t\t- existing note\n",
+        )
+    );
+
+    // An attachment clipboard links under the requirement instead of
+    // staging an orphaned file.
+    let source = temp.path().join("doc.txt");
+    fs::write(&source, b"attachment bytes").expect("write source");
+    write_executable(
+        &clipboard,
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' {}\n",
+            shell_single_quote(source.to_str().expect("utf8 source"))
+        ),
+    );
+    write_file(
+        &vault.join("cash.md"),
+        "- [ ] #task Parent ^goog-exit\n\t- existing note\n",
+    );
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-f")
+        .arg("json")
+        .arg("@cash+goog-exit [ ] Fix issue %c")
+        .env("BOB_CLIPBOARD_CMD", &clipboard)
+        .env("BOB_NOW", "2026-07-31 13:14:15")
+        .output()
+        .expect("same-line attachment clip");
+    assert_success(&output);
+    let after = fs::read_to_string(vault.join("cash.md")).expect("read attach");
+    assert!(
+        after.contains("\t\t- [[file/doc.txt]]\n"),
+        "attachment should nest under the requirement: {after}"
+    );
+    assert!(vault.join("file/doc.txt").exists());
+}

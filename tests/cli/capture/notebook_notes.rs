@@ -806,3 +806,115 @@ fn dry_json_captures(vault: &std::path::Path, draft: &str) -> Value {
     assert_success(&output);
     serde_json::from_str(stdout(&output).trim()).expect("capture JSON")
 }
+
+#[test]
+fn notebook_child_bullet_strips_consumed_clip_marker() {
+    // Regression for bob-cli-sp (1): a child `%c` leaked literally into the
+    // note body while the clip also filed as a sibling.
+    let temp = TempDir::new("bob-cli-notebook-child-clip");
+    let vault = vault_with_notebook(&temp);
+    let clipboard = temp.path().join("clipboard");
+    write_executable(&clipboard, "#!/bin/sh\nprintf 'COPIED EVIDENCE\\n'\n");
+
+    let draft = "@dev_tools Note title\n- child note %c\n";
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("--")
+        .arg(draft)
+        .env("BOB_CLIPBOARD_CMD", &clipboard)
+        .env("BOB_NOW", NOW)
+        .env("TZ", "UTC0")
+        .output()
+        .expect("notebook child clip capture");
+    assert_success(&output);
+    let after = read_notebook(&vault);
+    assert!(
+        after.contains(&format!(
+            "- Note title [created::{DATE}]\n\t- child note\n"
+        )),
+        "child body should not leak %c: {after}"
+    );
+    assert!(
+        !after.contains("%c"),
+        "no literal %c should remain in the vault: {after}"
+    );
+    assert!(
+        after.contains("\t- COPIED EVIDENCE\n"),
+        "clip should file as a sibling until line-owned clips: {after}"
+    );
+}
+
+#[test]
+fn bodyless_notebook_clips_file_directly_without_wrapper() {
+    // Regression for bob-cli-sp (2): bodyless notebook clips wrote an empty
+    // `- ` wrapper bullet. They now file directly: stamped top-level notes
+    // for `@nb`, unstamped sub-note bullets for `@nb+id`.
+    let temp = TempDir::new("bob-cli-notebook-bodyless-clip");
+    let vault = vault_with_notebook(&temp);
+    let clipboard = temp.path().join("clipboard");
+    write_executable(&clipboard, "#!/bin/sh\nprintf 'COPIED EVIDENCE\\n'\n");
+
+    let run = |draft: &str| {
+        bob_command()
+            .arg("capture")
+            .arg("-b")
+            .arg(&vault)
+            .arg("-f")
+            .arg("json")
+            .arg("--")
+            .arg(draft)
+            .env("BOB_CLIPBOARD_CMD", &clipboard)
+            .env("BOB_NOW", NOW)
+            .env("TZ", "UTC0")
+            .output()
+            .expect("bodyless notebook clip")
+    };
+
+    // Top-level `@nb %c` becomes a stamped note with no wrapper.
+    let output = run("@dev_tools %c");
+    assert_success(&output);
+    let json: Value =
+        serde_json::from_str(stdout(&output).trim()).expect("bodyless JSON");
+    assert_eq!(json["task_line"], "");
+    assert_eq!(
+        json["clip"]["lines"],
+        serde_json::json!([format!("- COPIED EVIDENCE [created::{DATE}]")])
+    );
+    let after = read_notebook(&vault);
+    assert!(
+        after.contains(&format!("- COPIED EVIDENCE [created::{DATE}]\n")),
+        "top-level clip should be a stamped note: {after}"
+    );
+    assert!(
+        !after.contains("-  [created::"),
+        "no empty wrapper should remain: {after}"
+    );
+
+    // A section bodyless clip lands in that section, also stamped.
+    let output = run("@dev_tools#Git %c");
+    assert_success(&output);
+    let after = read_notebook(&vault);
+    assert!(
+        after.contains(&format!("- COPIED EVIDENCE [created::{DATE}]\n")),
+        "section clip should be a stamped note: {after}"
+    );
+
+    // A sub-note bodyless clip becomes an unstamped child with no wrapper.
+    let output = run("@dev_tools+existing %c");
+    assert_success(&output);
+    let json: Value =
+        serde_json::from_str(stdout(&output).trim()).expect("sub-note JSON");
+    assert_eq!(json["task_line"], "");
+    assert_eq!(
+        json["clip"]["lines"],
+        serde_json::json!(["\t- COPIED EVIDENCE"])
+    );
+    let after = read_notebook(&vault);
+    assert!(
+        after.contains("- Existing note [created::2026-11-08] ^existing\n\t- COPIED EVIDENCE\n"),
+        "sub-note clip should be an unstamped child: {after}"
+    );
+    assert!(!after.contains("\t- \n"), "no empty wrapper: {after}");
+}

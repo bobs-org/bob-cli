@@ -8085,7 +8085,11 @@ fn print_human_notebook_success(
         notebook.title.clone()
     };
     println!("{prefix} 📓 Note → {ordinal}{detail}");
-    println!("  {}", styler.dim(&result.task_line));
+    // Bodyless clips keep `task_line` empty (clipboard-notes precedent) so
+    // the clip prints once instead of as a duplicated wrapper plus clip.
+    if !result.task_line.is_empty() {
+        println!("  {}", styler.dim(&result.task_line));
+    }
     for line in &result.sub_bullets {
         println!("  {}", styler.dim(line));
     }

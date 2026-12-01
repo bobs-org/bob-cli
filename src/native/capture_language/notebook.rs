@@ -1254,8 +1254,19 @@ fn notebook_sub_bullets(
         ) {
             super::draft::AuthoredLineClass::EmptyOrPlaceholder => continue,
             super::draft::AuthoredLineClass::Item(authored) => {
+                let raw = authored.body.trim().to_string();
+                // A consumed `%c` must not leak into the note body. The clip
+                // keeps today's item-wide filing until line-owned clips land.
+                let body = if raw.contains("%c") {
+                    strip_clip_tokens(&raw).trim().to_string()
+                } else {
+                    raw
+                };
+                if body.is_empty() {
+                    continue;
+                }
                 sub_bullets.push(AuthoredSubBullet {
-                    body: authored.body.trim().to_string(),
+                    body,
                     depth: if list {
                         super::model::AuthoredDepth::FIRST
                     } else {

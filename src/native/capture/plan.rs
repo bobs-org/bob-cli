@@ -4920,6 +4920,7 @@ fn plan_capture_item_inner(
                 let block = render_same_line_req_block(
                     &parsed.body,
                     &parsed.sub_bullets,
+                    clip_plan.as_ref().map(|plan| plan.output.lines.as_slice()),
                     &indent,
                 );
                 let (plan, report) = plan_insert_reqs_capture(
@@ -5940,9 +5941,12 @@ fn render_existing_req_groups(
 }
 
 /// Render an admitted same-line requirement plus every authored child.
+/// Clipboard lines nest under the new requirement, after its authored
+/// children, so the vault bytes match the human preview.
 fn render_same_line_req_block(
     item_body: &str,
     sub_bullets: &[AuthoredSubBullet],
+    clip_lines: Option<&[String]>,
     indent_unit: &str,
 ) -> String {
     let mut lines = vec![format!("- {}", item_body.trim())];
@@ -5953,6 +5957,11 @@ fn render_same_line_req_block(
             indent_unit.repeat(units),
             bullet.body.trim()
         ));
+    }
+    if let Some(clip_lines) = clip_lines {
+        for line in clip_lines {
+            lines.push(line.clone());
+        }
     }
     lines.join("\n")
 }
