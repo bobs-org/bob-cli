@@ -8,8 +8,6 @@
 //! children the rule yields parent indent plus one tab, and the
 //! formatted line still parses accepted either way.
 
-use std::collections::BTreeSet;
-
 use super::blocks::{is_blocks_line, parse_blocks_line, BlocksLine};
 use super::moved::{
     format_moved_line, is_moved_line, moved_children_of, moved_insert_slot,

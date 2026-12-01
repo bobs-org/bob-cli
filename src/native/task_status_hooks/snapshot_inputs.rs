@@ -8,17 +8,20 @@
 //! lock, then validates every snapshot and inventory before writing.
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use chrono::{NaiveDate, NaiveDateTime, Timelike};
 
 use crate::native::{
     config as bob_config,
-    pomodoro_homes::{HomeResolver, TypeRules},
+    pomodoro_homes::{HomeResolver, HomeSource, TypeRules},
     pomodoro_themes::{journal as theme_journal, Catalog},
     pref_journal,
+    vault_links::{self, LinkResolution, NoteIndex},
 };
 
 use super::super::task_status_hooks_write::{
@@ -52,25 +55,14 @@ pub(crate) struct CapturedConfig {
     pub mentions_enabled: bool,
 }
 
-/// Capture the global Bob config file once. Missing means defaults,
-/// exactly like the live loaders. An unreadable file degrades to
-/// defaults with the same warning shape, never a second read.
-pub(crate) fn capture_config() -> CapturedConfig {
+/// Capture the global Bob config file once. Missing means defaults.
+/// Unstable bytes reach the retry controller; an unreadable existing
+/// file is an error, never a validated missing input.
+pub(crate) fn capture_config() -> Result<CapturedConfig, super::SyncError> {
     let path = bob_config::config_path();
-    match capture_optional(&path, InputKind::Config) {
-        Ok(snapshot) => parse_config_snapshot(snapshot),
-        Err(error) => {
-            eprintln!(
-                "{}: warning: invalid config: {}; using defaults",
-                super::COMMAND_NAME,
-                error.message()
-            );
-            parse_config_snapshot(InputSnapshot::missing(
-                path,
-                InputKind::Config,
-            ))
-        }
-    }
+    let snapshot = capture_optional(&path, InputKind::Config)
+        .map_err(|error| super::capture_to_sync("read config", error))?;
+    Ok(parse_config_snapshot(snapshot))
 }
 
 /// Parse every planning consumer from one captured config snapshot.
@@ -133,10 +125,7 @@ pub(crate) fn parse_config_snapshot(snapshot: InputSnapshot) -> CapturedConfig {
     let theme_sources = if has_bytes {
         bob_config::themes::theme_sources_from_text(&text, &path)
     } else {
-        // Missing config: same defaults as a missing file read.
-        bob_config::themes::load_theme_sources_from(Path::new(
-            "/definitely/missing/bob-cli-test-config.yml",
-        ))
+        bob_config::themes::ThemeSources::defaults()
     };
     let type_rules = TypeRules {
         reading: plan.reading_theme().map(str::to_string),
@@ -167,40 +156,24 @@ pub(crate) struct CapturedJournals {
 
 /// Capture all theme journal files once, then fold from those bytes.
 /// Uses the existing envelope + payload parsers, never a second read.
-pub(crate) fn capture_journals(vault: &Path) -> CapturedJournals {
+/// An unreadable existing journal is an error, not a validated miss.
+pub(crate) fn capture_journals(
+    vault: &Path,
+) -> Result<CapturedJournals, super::SyncError> {
     let dir = pref_journal::journal_dir(vault, pref_journal::THEMES);
     let mut snapshots = Vec::new();
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return CapturedJournals {
-            snapshots,
-            prefs: theme_journal::Prefs::default(),
-            warnings: Vec::new(),
-        };
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
-        .collect();
-    paths.sort();
+    let paths = super::list_journal_paths(vault).map_err(|error| {
+        super::SyncError::io("scan theme journals", &dir, error)
+    })?;
     for path in paths {
-        match capture_optional(&path, InputKind::Journal) {
-            Ok(snapshot) => {
-                snapshots.push(snapshot);
-            }
-            Err(_) => {
-                // Unreadable journal files fail the plan at validation
-                // time via the missing snapshot; keep going so one bad
-                // file does not hide the rest of the read set.
-                continue;
-            }
-        }
+        super::capture_reusing(&mut snapshots, &path, InputKind::Journal)?;
     }
     let (prefs, warnings) = fold_captured_journals(&snapshots);
-    CapturedJournals {
+    Ok(CapturedJournals {
         snapshots,
         prefs,
         warnings,
-    }
+    })
 }
 
 /// Fold prefs from already-captured journal bytes. Malformed lines get
@@ -403,19 +376,228 @@ fn merge_snapshot_file(
     }
 }
 
+/// One reconcile-local captured home store: frozen resolver-visible
+/// basename inventory plus exact-path and ancestor bytes actually
+/// consumed during planning. Lazy captures reuse already stored
+/// identity+bytes and never fall back to a live disk read while a
+/// frozen [`SnapshotHomeSource`] interprets a plan.
+pub(crate) struct CapturedHomeStore {
+    inner: Rc<CapturedHomeInner>,
+}
+
+struct CapturedHomeInner {
+    vault: PathBuf,
+    extras: RefCell<Vec<InputSnapshot>>,
+    basename_index: NoteIndex,
+    exact: RefCell<BTreeSet<PathBuf>>,
+    contents: RefCell<BTreeMap<PathBuf, String>>,
+    missing: RefCell<BTreeSet<PathBuf>>,
+    last_error: RefCell<Option<super::SyncError>>,
+}
+
+impl Clone for CapturedHomeStore {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Rc::clone(&self.inner),
+        }
+    }
+}
+
+impl CapturedHomeStore {
+    /// Walk the live resolver's exclusions once, seed exact+contents
+    /// from already scanned task notes, and leave other lookups to
+    /// lazy capture.
+    pub(crate) fn open(
+        vault: &Path,
+        files: &[super::FileScan],
+    ) -> Result<Self, super::SyncError> {
+        let relative_paths = vault_links::resolver_visible_markdown(vault)
+            .map_err(|error| {
+                super::SyncError::io("scan resolver notes", vault, error)
+            })?;
+        let store = Self {
+            inner: Rc::new(CapturedHomeInner {
+                vault: vault.to_path_buf(),
+                extras: RefCell::new(Vec::new()),
+                basename_index: NoteIndex::from_paths(relative_paths),
+                exact: RefCell::new(BTreeSet::new()),
+                contents: RefCell::new(BTreeMap::new()),
+                missing: RefCell::new(BTreeSet::new()),
+                last_error: RefCell::new(None),
+            }),
+        };
+        store.ingest_scans(files);
+        Ok(store)
+    }
+
+    pub(crate) fn ingest_scans(&self, files: &[super::FileScan]) {
+        for file in files {
+            self.seed(file.relative_path.clone(), file.contents.clone());
+        }
+    }
+
+    fn seed(&self, relative: PathBuf, contents: String) {
+        self.inner.missing.borrow_mut().remove(&relative);
+        self.inner.exact.borrow_mut().insert(relative.clone());
+        self.inner.contents.borrow_mut().insert(relative, contents);
+    }
+
+    pub(crate) fn resolver(
+        &self,
+        type_rules: TypeRules,
+    ) -> HomeResolver<CapturingHomeSource> {
+        let mut resolver = HomeResolver::new(CapturingHomeSource {
+            store: self.clone(),
+        });
+        resolver.set_type_rules(type_rules);
+        resolver
+    }
+
+    pub(crate) fn drain_extras(&self) -> Vec<InputSnapshot> {
+        self.inner.extras.replace(Vec::new())
+    }
+
+    pub(crate) fn take_error(&self) -> Option<super::SyncError> {
+        self.inner.last_error.borrow_mut().take()
+    }
+
+    fn set_error(&self, error: super::SyncError) {
+        let mut slot = self.inner.last_error.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(error);
+        }
+    }
+
+    fn relative_of(&self, path: &Path) -> PathBuf {
+        path.strip_prefix(&self.inner.vault)
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|_| path.to_path_buf())
+    }
+
+    fn abs(&self, relative: &Path) -> PathBuf {
+        if relative.is_absolute() {
+            relative.to_path_buf()
+        } else {
+            self.inner.vault.join(relative)
+        }
+    }
+
+    fn capture_relative(&self, relative: &Path) -> Option<String> {
+        if let Some(contents) = self.inner.contents.borrow().get(relative) {
+            return Some(contents.clone());
+        }
+        if self.inner.missing.borrow().contains(relative) {
+            return None;
+        }
+        if self.inner.last_error.borrow().is_some() {
+            return None;
+        }
+        let abs = self.abs(relative);
+        let kind = if crate::native::done_archive::is_archive_path(relative) {
+            InputKind::Archive
+        } else {
+            InputKind::Note
+        };
+        let snapshot = match capture_optional(&abs, kind) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                self.set_error(super::capture_to_sync(
+                    "read home lookup",
+                    error,
+                ));
+                return None;
+            }
+        };
+        if snapshot.is_missing() {
+            self.inner
+                .missing
+                .borrow_mut()
+                .insert(relative.to_path_buf());
+            self.inner.extras.borrow_mut().push(snapshot);
+            return None;
+        }
+        match snapshot.utf8_contents() {
+            Ok(Some(contents)) => {
+                self.seed(relative.to_path_buf(), contents.clone());
+                self.inner.extras.borrow_mut().push(snapshot);
+                Some(contents)
+            }
+            Ok(None) => {
+                self.inner
+                    .missing
+                    .borrow_mut()
+                    .insert(relative.to_path_buf());
+                self.inner.extras.borrow_mut().push(snapshot);
+                None
+            }
+            Err(error) => {
+                self.set_error(super::capture_to_sync(
+                    "read home lookup",
+                    error,
+                ));
+                None
+            }
+        }
+    }
+}
+
+/// Live planning source over [`CapturedHomeStore`]: exact hits lazy-
+/// capture consumed paths (including missing), basename fallback uses
+/// the frozen resolver-visible inventory.
+pub(crate) struct CapturingHomeSource {
+    store: CapturedHomeStore,
+}
+
+impl HomeSource for CapturingHomeSource {
+    fn resolve(&self, current: &Path, target: &str) -> LinkResolution {
+        if target.is_empty() {
+            return LinkResolution::Found(current.to_path_buf());
+        }
+        let Some(candidate) = vault_links::target_to_markdown_path(target)
+        else {
+            return LinkResolution::Missing;
+        };
+        if self.store.inner.last_error.borrow().is_some() {
+            return LinkResolution::Missing;
+        }
+        if self.store.capture_relative(&candidate).is_some() {
+            return LinkResolution::Found(candidate);
+        }
+        if self.store.inner.last_error.borrow().is_some() {
+            return LinkResolution::Missing;
+        }
+        self.store
+            .inner
+            .basename_index
+            .resolve_detailed(Some(current), target)
+    }
+
+    fn read_facts(
+        &self,
+        path: &Path,
+    ) -> Option<crate::native::pomodoro_homes::NoteFacts> {
+        let relative = self.store.relative_of(path);
+        self.store.capture_relative(&relative).map(|contents| {
+            crate::native::pomodoro_homes::NoteFacts::parse(&contents)
+        })
+    }
+}
+
 /// Snapshot-backed home source: exact-path hits come from the captured
 /// vault membership, basename fallback from the captured note index,
 /// and facts from captured buffers. No `is_file`, no `read_to_string`.
+#[cfg(test)]
 pub(crate) struct SnapshotHomeSource {
-    index: crate::native::vault_links::NoteIndex,
+    index: NoteIndex,
     exact: BTreeSet<PathBuf>,
     contents: BTreeMap<PathBuf, String>,
 }
 
+#[cfg(test)]
 impl SnapshotHomeSource {
     pub(crate) fn from_files(
-        files: &[crate::native::task_status_hooks::FileScan],
-        archives: &[crate::native::task_status_hooks::FileScan],
+        files: &[super::FileScan],
+        archives: &[super::FileScan],
         extra_exact: &BTreeSet<PathBuf>,
     ) -> Self {
         let mut exact = BTreeSet::new();
@@ -427,9 +609,7 @@ impl SnapshotHomeSource {
         for path in extra_exact {
             exact.insert(path.clone());
         }
-        let index = crate::native::vault_links::NoteIndex::from_paths(
-            exact.iter().cloned(),
-        );
+        let index = NoteIndex::from_paths(exact.iter().cloned());
         Self {
             index,
             exact,
@@ -438,24 +618,16 @@ impl SnapshotHomeSource {
     }
 }
 
-impl crate::native::pomodoro_homes::HomeSource for SnapshotHomeSource {
-    fn resolve(
-        &self,
-        current: &Path,
-        target: &str,
-    ) -> crate::native::vault_links::LinkResolution {
-        use crate::native::vault_links::{
-            target_to_markdown_path, LinkResolution,
-        };
+#[cfg(test)]
+impl HomeSource for SnapshotHomeSource {
+    fn resolve(&self, current: &Path, target: &str) -> LinkResolution {
         if target.is_empty() {
             return LinkResolution::Found(current.to_path_buf());
         }
-        let Some(candidate) = target_to_markdown_path(target) else {
+        let Some(candidate) = vault_links::target_to_markdown_path(target)
+        else {
             return LinkResolution::Missing;
         };
-        // Exact-path rule, but against the captured membership instead
-        // of a live `is_file` probe: a file appearing after capture
-        // cannot change this decision without invalidating the set.
         if self.exact.contains(&candidate) {
             return LinkResolution::Found(candidate);
         }
@@ -475,9 +647,10 @@ impl crate::native::pomodoro_homes::HomeSource for SnapshotHomeSource {
 /// Resolver over captured buffers with captured type rules injected.
 /// Replaces `DiskHomeSource` in reconcile planning; unrelated commands
 /// keep their disk entry points.
+#[cfg(test)]
 pub(crate) fn snapshot_resolver(
-    files: &[crate::native::task_status_hooks::FileScan],
-    archives: &[crate::native::task_status_hooks::FileScan],
+    files: &[super::FileScan],
+    archives: &[super::FileScan],
     type_rules: TypeRules,
 ) -> HomeResolver<SnapshotHomeSource> {
     let source =
@@ -615,14 +788,14 @@ dependencies:
         .to_string();
         std::fs::write(journal_dir.join("athena.jsonl"), format!("{line}\n"))
             .expect("journal file");
-        let captured = capture_journals(vault);
+        let captured = capture_journals(vault).expect("capture journals");
         assert_eq!(captured.snapshots.len(), 1);
         assert!(captured.prefs.hidden("plan"));
         // A new journal file appearing after capture is not in the
         // captured set: validation must see it as a membership change.
         std::fs::write(journal_dir.join("apollo.jsonl"), format!("{line}\n"))
             .expect("second journal");
-        let recaptured = capture_journals(vault);
+        let recaptured = capture_journals(vault).expect("recapture journals");
         assert_eq!(recaptured.snapshots.len(), 2);
         assert_ne!(captured.snapshots.len(), recaptured.snapshots.len());
     }
@@ -699,6 +872,117 @@ dependencies:
         let mut resolver = resolver;
         assert!(resolver.facts(Path::new("Note.md")).is_some());
         assert!(resolver.facts(Path::new("Missing.md")).is_none());
+    }
+
+    fn write_note(vault: &Path, relative: &str, contents: &str) {
+        let path = vault.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("note parent");
+        }
+        std::fs::write(path, contents).expect("note");
+    }
+
+    #[test]
+    fn capturing_home_source_matches_disk_on_excluded_inventory() {
+        use crate::native::pomodoro_homes::DiskHomeSource;
+        use crate::native::task_status_hooks::FileScan;
+        let dir = tempfile::tempdir().expect("vault");
+        let vault = dir.path();
+        write_note(
+            vault,
+            "Task.md",
+            "---\narea: true\nparent: \"[[Ancestor]]\"\n---\n- [ ] #task Work ^abc123\n",
+        );
+        write_note(
+            vault,
+            "_templates/Ancestor.md",
+            "---\narea: true\noffclock: always\n---\n",
+        );
+        write_note(vault, "_templates/Dup.md", "# template dup\n");
+        write_note(vault, "done/Dup.md", "# archive dup\n");
+        write_note(vault, "done/OnlyArchive.md", "# archived exact\n");
+        let files = vec![FileScan {
+            path: vault.join("Task.md"),
+            relative_path: PathBuf::from("Task.md"),
+            contents: std::fs::read_to_string(vault.join("Task.md")).unwrap(),
+            tasks: Vec::new(),
+        }];
+        let store = CapturedHomeStore::open(vault, &files).expect("open store");
+        let captured = store.resolver(TypeRules::default());
+        let disk = HomeResolver::new(DiskHomeSource::new(vault));
+        let cases = [
+            ("Task.md", "Task"),
+            ("Task.md", "_templates/Ancestor"),
+            ("Task.md", "done/OnlyArchive"),
+            ("Task.md", "Dup"),
+            ("Task.md", "MissingNote"),
+        ];
+        for (current, target) in cases {
+            let current = Path::new(current);
+            assert_eq!(
+                captured.resolve_target(current, target),
+                disk.resolve_target(current, target),
+                "resolve {target}"
+            );
+        }
+        let mut captured = captured;
+        let mut disk = disk;
+        let ancestor = Path::new("_templates/Ancestor.md");
+        assert_eq!(
+            captured.facts(ancestor).map(|facts| facts.offclock.clone()),
+            disk.facts(ancestor).map(|facts| facts.offclock.clone())
+        );
+        assert!(
+            matches!(
+                captured.resolve_target(Path::new("Task.md"), "Dup"),
+                LinkResolution::Ambiguous
+            ),
+            "basename outside the task scan must still be ambiguous"
+        );
+        let old = snapshot_resolver(
+            &files,
+            &[],
+            TypeRules {
+                reading: None,
+                default: None,
+            },
+        );
+        assert!(
+            matches!(
+                old.resolve_target(Path::new("Task.md"), "Dup"),
+                LinkResolution::Missing
+            ),
+            "task-scan-only index misses excluded duplicates"
+        );
+    }
+
+    #[test]
+    fn capture_reusing_keeps_first_bytes_and_rejects_drift() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("archive.md");
+        std::fs::write(&path, "one\n").expect("write");
+        let mut inputs = Vec::new();
+        let first = super::super::capture_reusing(
+            &mut inputs,
+            &path,
+            InputKind::Archive,
+        )
+        .expect("first capture");
+        std::fs::write(&path, "two\n").expect("rewrite");
+        let second = super::super::capture_reusing(
+            &mut inputs,
+            &path,
+            InputKind::Archive,
+        )
+        .expect("reuse");
+        assert_eq!(first.bytes(), second.bytes());
+        assert_eq!(first.bytes().unwrap(), b"one\n");
+        let drifted = capture_optional(&path, InputKind::Archive)
+            .expect("recapture drifted");
+        assert!(
+            super::super::reject_inconsistent_recapture(&inputs, &drifted)
+                .is_err()
+        );
     }
 
     #[test]

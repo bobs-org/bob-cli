@@ -240,9 +240,38 @@ where
     }
 }
 
+/// Polling allowance for one guarded apply: `window` is the contention
+/// wait for this attempt (`ZERO` on the fail-fast first probe), and
+/// `overall_remaining` is the retry budget still left when apply starts.
+/// Quiet preparation can consume some of that remaining budget before
+/// polling begins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct LockPollBudget {
+    pub window: Duration,
+    pub overall_remaining: Duration,
+}
+
+/// Remaining lock-poll timeout after quiet preparation. Quiet time
+/// reduces the overall budget; the contention window is capped by what
+/// is left, so extra waiting stays bounded.
+pub(super) fn remaining_poll_timeout(
+    budget: LockPollBudget,
+    spent: Duration,
+) -> Duration {
+    let remaining_overall = budget.overall_remaining.saturating_sub(spent);
+    budget.window.min(remaining_overall)
+}
+
+enum RetryPhase {
+    NeedPlan,
+    ApplyFailFast,
+    PollLock { delay: Duration },
+}
+
 /// Live retry loop: plan once, then either poll the pending lock
 /// acquisition inside the existing jitter window or rebuild after a
-/// full backoff for every other retryable reason.
+/// full backoff for every other retryable reason. Planning errors use
+/// the same allowlist as apply errors.
 pub(super) fn retry_live_loop<Plan>(
     run_id: &str,
     budget: Duration,
@@ -250,7 +279,7 @@ pub(super) fn retry_live_loop<Plan>(
     mut plan: impl FnMut() -> Result<Plan, SyncError>,
     mut apply: impl FnMut(
         &Plan,
-        Duration,
+        LockPollBudget,
         &mut LockTimings,
     ) -> Result<SyncResult, SyncError>,
 ) -> Result<SyncResult, SyncError> {
@@ -258,168 +287,297 @@ pub(super) fn retry_live_loop<Plan>(
     let mut attempt_number: u32 = 1;
     let mut retried = false;
     let mut timings = LockTimings::default();
-    let mut pending = plan().map_err(|error| error.with_lock(timings))?;
+    let mut pending: Option<Plan> = None;
+    let mut phase = RetryPhase::NeedPlan;
 
     loop {
-        let error = match apply(&pending, Duration::ZERO, &mut timings) {
-            Ok(result) => {
-                if retried {
-                    log_retry_summary(
+        match phase {
+            RetryPhase::NeedPlan => match plan() {
+                Ok(next) => {
+                    pending = Some(next);
+                    phase = RetryPhase::ApplyFailFast;
+                }
+                Err(error) => {
+                    let error = error.with_lock(timings);
+                    match backoff_or_stop(
                         env,
                         run_id,
-                        "succeeded",
+                        budget,
+                        start,
                         attempt_number,
-                        (env.now)() - start,
-                        None,
-                    );
+                        retried,
+                        error,
+                    ) {
+                        Backoff::Stop(error) => return Err(error),
+                        Backoff::Again { delay, error } => {
+                            (env.sleep)(delay);
+                            retried = true;
+                            let elapsed_after_sleep = (env.now)() - start;
+                            if elapsed_after_sleep >= budget {
+                                log_retry_summary(
+                                    env,
+                                    run_id,
+                                    "exhausted retry budget",
+                                    attempt_number,
+                                    elapsed_after_sleep,
+                                    error.reason.as_deref(),
+                                );
+                                return Err(error);
+                            }
+                            attempt_number += 1;
+                            pending = None;
+                            phase = RetryPhase::NeedPlan;
+                        }
+                    }
                 }
-                return Ok(result);
-            }
-            Err(error) => error.with_lock(timings),
-        };
-
-        if !is_retryable(&error) {
-            if retried {
-                log_retry_summary(
-                    env,
-                    run_id,
-                    "stopped",
-                    attempt_number,
-                    (env.now)() - start,
-                    error.reason.as_deref(),
-                );
-            }
-            return Err(error);
-        }
-
-        let elapsed = (env.now)() - start;
-        if elapsed >= budget {
-            log_retry_summary(
-                env,
-                run_id,
-                "exhausted retry budget",
-                attempt_number,
-                elapsed,
-                error.reason.as_deref(),
-            );
-            return Err(error);
-        }
-
-        let ceiling = Duration::from_secs(retry_ceiling_secs(attempt_number));
-        let remaining = budget - elapsed;
-        let delay = retry_delay(ceiling, (env.jitter)()).min(remaining);
-        log_retry_decision(env, run_id, attempt_number, elapsed, &error, delay);
-
-        if error.reason.as_deref() == Some("lock_contention") {
-            match apply(&pending, delay, &mut timings) {
-                Ok(result) => {
-                    log_retry_summary(
-                        env,
-                        run_id,
-                        "succeeded",
-                        attempt_number,
-                        (env.now)() - start,
-                        None,
-                    );
-                    return Ok(result);
-                }
-                Err(poll_error) => {
-                    let poll_error = poll_error.with_lock(timings);
-                    if poll_error.reason.as_deref() == Some("lock_contention") {
-                        retried = true;
-                        let elapsed_after = (env.now)() - start;
-                        if elapsed_after >= budget {
+            },
+            RetryPhase::ApplyFailFast => {
+                let Some(plan_ref) = pending.as_ref() else {
+                    phase = RetryPhase::NeedPlan;
+                    continue;
+                };
+                let elapsed = (env.now)() - start;
+                let overall_remaining = budget.saturating_sub(elapsed);
+                match apply(
+                    plan_ref,
+                    LockPollBudget {
+                        window: Duration::ZERO,
+                        overall_remaining,
+                    },
+                    &mut timings,
+                ) {
+                    Ok(result) => {
+                        if retried {
+                            log_retry_summary(
+                                env,
+                                run_id,
+                                "succeeded",
+                                attempt_number,
+                                (env.now)() - start,
+                                None,
+                            );
+                        }
+                        return Ok(result);
+                    }
+                    Err(error) => {
+                        let error = error.with_lock(timings);
+                        if !is_retryable(&error) {
+                            if retried {
+                                log_retry_summary(
+                                    env,
+                                    run_id,
+                                    "stopped",
+                                    attempt_number,
+                                    (env.now)() - start,
+                                    error.reason.as_deref(),
+                                );
+                            }
+                            return Err(error);
+                        }
+                        let elapsed = (env.now)() - start;
+                        if elapsed >= budget {
                             log_retry_summary(
                                 env,
                                 run_id,
                                 "exhausted retry budget",
                                 attempt_number,
-                                elapsed_after,
+                                elapsed,
+                                error.reason.as_deref(),
+                            );
+                            return Err(error);
+                        }
+                        let ceiling = Duration::from_secs(retry_ceiling_secs(
+                            attempt_number,
+                        ));
+                        let remaining = budget - elapsed;
+                        let delay =
+                            retry_delay(ceiling, (env.jitter)()).min(remaining);
+                        log_retry_decision(
+                            env,
+                            run_id,
+                            attempt_number,
+                            elapsed,
+                            &error,
+                            delay,
+                        );
+                        if error.reason.as_deref() == Some("lock_contention") {
+                            phase = RetryPhase::PollLock { delay };
+                            continue;
+                        }
+                        (env.sleep)(delay);
+                        retried = true;
+                        let elapsed_after_sleep = (env.now)() - start;
+                        if elapsed_after_sleep >= budget {
+                            log_retry_summary(
+                                env,
+                                run_id,
+                                "exhausted retry budget",
+                                attempt_number,
+                                elapsed_after_sleep,
+                                error.reason.as_deref(),
+                            );
+                            return Err(error);
+                        }
+                        attempt_number += 1;
+                        pending = None;
+                        phase = RetryPhase::NeedPlan;
+                    }
+                }
+            }
+            RetryPhase::PollLock { delay } => {
+                let Some(plan_ref) = pending.as_ref() else {
+                    phase = RetryPhase::NeedPlan;
+                    continue;
+                };
+                let elapsed = (env.now)() - start;
+                let overall_remaining = budget.saturating_sub(elapsed);
+                match apply(
+                    plan_ref,
+                    LockPollBudget {
+                        window: delay,
+                        overall_remaining,
+                    },
+                    &mut timings,
+                ) {
+                    Ok(result) => {
+                        log_retry_summary(
+                            env,
+                            run_id,
+                            "succeeded",
+                            attempt_number,
+                            (env.now)() - start,
+                            None,
+                        );
+                        return Ok(result);
+                    }
+                    Err(poll_error) => {
+                        let poll_error = poll_error.with_lock(timings);
+                        if poll_error.reason.as_deref()
+                            == Some("lock_contention")
+                        {
+                            retried = true;
+                            let elapsed_after = (env.now)() - start;
+                            if elapsed_after >= budget {
+                                log_retry_summary(
+                                    env,
+                                    run_id,
+                                    "exhausted retry budget",
+                                    attempt_number,
+                                    elapsed_after,
+                                    poll_error.reason.as_deref(),
+                                );
+                                return Err(poll_error);
+                            }
+                            attempt_number += 1;
+                            pending = None;
+                            phase = RetryPhase::NeedPlan;
+                            continue;
+                        }
+                        if !is_retryable(&poll_error) {
+                            log_retry_summary(
+                                env,
+                                run_id,
+                                "stopped",
+                                attempt_number,
+                                (env.now)() - start,
+                                poll_error.reason.as_deref(),
+                            );
+                            return Err(poll_error);
+                        }
+                        let elapsed = (env.now)() - start;
+                        if elapsed >= budget {
+                            log_retry_summary(
+                                env,
+                                run_id,
+                                "exhausted retry budget",
+                                attempt_number,
+                                elapsed,
+                                poll_error.reason.as_deref(),
+                            );
+                            return Err(poll_error);
+                        }
+                        let ceiling = Duration::from_secs(retry_ceiling_secs(
+                            attempt_number,
+                        ));
+                        let remaining = budget - elapsed;
+                        let delay =
+                            retry_delay(ceiling, (env.jitter)()).min(remaining);
+                        log_retry_decision(
+                            env,
+                            run_id,
+                            attempt_number,
+                            elapsed,
+                            &poll_error,
+                            delay,
+                        );
+                        (env.sleep)(delay);
+                        retried = true;
+                        let elapsed_after_sleep = (env.now)() - start;
+                        if elapsed_after_sleep >= budget {
+                            log_retry_summary(
+                                env,
+                                run_id,
+                                "exhausted retry budget",
+                                attempt_number,
+                                elapsed_after_sleep,
                                 poll_error.reason.as_deref(),
                             );
                             return Err(poll_error);
                         }
                         attempt_number += 1;
-                        pending =
-                            plan().map_err(|error| error.with_lock(timings))?;
-                        continue;
+                        pending = None;
+                        phase = RetryPhase::NeedPlan;
                     }
-                    if !is_retryable(&poll_error) {
-                        log_retry_summary(
-                            env,
-                            run_id,
-                            "stopped",
-                            attempt_number,
-                            (env.now)() - start,
-                            poll_error.reason.as_deref(),
-                        );
-                        return Err(poll_error);
-                    }
-                    let elapsed = (env.now)() - start;
-                    if elapsed >= budget {
-                        log_retry_summary(
-                            env,
-                            run_id,
-                            "exhausted retry budget",
-                            attempt_number,
-                            elapsed,
-                            poll_error.reason.as_deref(),
-                        );
-                        return Err(poll_error);
-                    }
-                    let ceiling =
-                        Duration::from_secs(retry_ceiling_secs(attempt_number));
-                    let remaining = budget - elapsed;
-                    let delay =
-                        retry_delay(ceiling, (env.jitter)()).min(remaining);
-                    log_retry_decision(
-                        env,
-                        run_id,
-                        attempt_number,
-                        elapsed,
-                        &poll_error,
-                        delay,
-                    );
-                    (env.sleep)(delay);
-                    retried = true;
-                    let elapsed_after_sleep = (env.now)() - start;
-                    if elapsed_after_sleep >= budget {
-                        log_retry_summary(
-                            env,
-                            run_id,
-                            "exhausted retry budget",
-                            attempt_number,
-                            elapsed_after_sleep,
-                            poll_error.reason.as_deref(),
-                        );
-                        return Err(poll_error);
-                    }
-                    attempt_number += 1;
-                    pending =
-                        plan().map_err(|error| error.with_lock(timings))?;
-                    continue;
                 }
             }
         }
+    }
+}
 
-        (env.sleep)(delay);
-        retried = true;
+enum Backoff {
+    Stop(SyncError),
+    Again { delay: Duration, error: SyncError },
+}
 
-        let elapsed_after_sleep = (env.now)() - start;
-        if elapsed_after_sleep >= budget {
+fn backoff_or_stop(
+    env: &RetryEnv,
+    run_id: &str,
+    budget: Duration,
+    start: Instant,
+    attempt_number: u32,
+    retried: bool,
+    error: SyncError,
+) -> Backoff {
+    if !is_retryable(&error) {
+        if retried {
             log_retry_summary(
                 env,
                 run_id,
-                "exhausted retry budget",
+                "stopped",
                 attempt_number,
-                elapsed_after_sleep,
+                (env.now)() - start,
                 error.reason.as_deref(),
             );
-            return Err(error);
         }
-        attempt_number += 1;
-        pending = plan().map_err(|error| error.with_lock(timings))?;
+        return Backoff::Stop(error);
     }
+    let elapsed = (env.now)() - start;
+    if elapsed >= budget {
+        log_retry_summary(
+            env,
+            run_id,
+            "exhausted retry budget",
+            attempt_number,
+            elapsed,
+            error.reason.as_deref(),
+        );
+        return Backoff::Stop(error);
+    }
+    let ceiling = Duration::from_secs(retry_ceiling_secs(attempt_number));
+    let remaining = budget - elapsed;
+    let delay = retry_delay(ceiling, (env.jitter)()).min(remaining);
+    log_retry_decision(env, run_id, attempt_number, elapsed, &error, delay);
+    Backoff::Again { delay, error }
 }
 
 pub(super) fn run_with_retries(
@@ -432,8 +590,8 @@ pub(super) fn run_with_retries(
         request.retry_timeout,
         env,
         || plan_pending(request),
-        |pending, timeout, timings| {
-            apply_pending_live(request, pending, env, timeout, timings)
+        |pending, budget, timings| {
+            apply_pending_live(request, pending, env, budget, timings)
         },
     )
 }
@@ -804,7 +962,11 @@ mod tests {
         Rc<RefCell<u32>>,
         Rc<RefCell<Vec<Duration>>>,
         impl FnMut() -> Result<(), SyncError>,
-        impl FnMut(&(), Duration, &mut LockTimings) -> Result<SyncResult, SyncError>,
+        impl FnMut(
+            &(),
+            LockPollBudget,
+            &mut LockTimings,
+        ) -> Result<SyncResult, SyncError>,
     ) {
         let plan_calls = Rc::new(RefCell::new(0u32));
         let apply_timeouts = Rc::new(RefCell::new(Vec::new()));
@@ -819,9 +981,10 @@ mod tests {
             )
         };
         let apply = move |_pending: &(),
-                          timeout: Duration,
+                          budget: LockPollBudget,
                           timings: &mut LockTimings| {
-            apply_timeouts.borrow_mut().push(timeout);
+            apply_timeouts.borrow_mut().push(budget.window);
+            let timeout = budget.window;
             let result = applies.next().expect(
                 "retry_live_loop requested more applies than were scripted",
             );
@@ -968,5 +1131,111 @@ mod tests {
         assert_eq!(*plans.borrow(), 1);
         assert_eq!(*timeouts.borrow(), vec![Duration::ZERO]);
         assert!(sleeps.borrow().is_empty());
+    }
+
+    #[test]
+    fn retry_live_loop_retries_initial_planning_unstable_read() {
+        let (sleeps, logs, env) = mock_env(vec![0.0]);
+        let (plans, timeouts, plan, apply) = scripted_live(
+            vec![
+                Err(sync_error("read", Some("unstable_read"), vec![])),
+                Ok(()),
+            ],
+            vec![Ok(empty_sync_result("2026/20260710.md"))],
+        );
+        let result = retry_live_loop(
+            "plan-retry",
+            Duration::from_secs(10),
+            &env,
+            plan,
+            apply,
+        );
+        assert!(result.is_ok());
+        assert_eq!(*plans.borrow(), 2);
+        assert_eq!(*timeouts.borrow(), vec![Duration::ZERO]);
+        assert_eq!(*sleeps.borrow(), vec![Duration::from_secs(1)]);
+        assert!(logs.borrow()[0].contains("reason=unstable_read"));
+    }
+
+    #[test]
+    fn retry_live_loop_retries_replan_unstable_read() {
+        let (_sleeps, _logs, env) = mock_env(vec![0.0, 0.0]);
+        let (plans, timeouts, plan, apply) = scripted_live(
+            vec![
+                Ok(()),
+                Err(sync_error("read", Some("unstable_read"), vec![])),
+                Ok(()),
+            ],
+            vec![
+                Err(sync_error("changed", Some("vault_changed"), vec![])),
+                Ok(empty_sync_result("2026/20260710.md")),
+            ],
+        );
+        let result = retry_live_loop(
+            "replan-retry",
+            Duration::from_secs(120),
+            &env,
+            plan,
+            apply,
+        );
+        assert!(result.is_ok());
+        assert_eq!(*plans.borrow(), 3);
+        assert_eq!(*timeouts.borrow(), vec![Duration::ZERO, Duration::ZERO]);
+    }
+
+    #[test]
+    fn retry_live_loop_partial_apply_is_terminal() {
+        let (sleeps, _logs, env) = mock_env(vec![0.0]);
+        let (plans, timeouts, plan, apply) = scripted_live(
+            vec![Ok(())],
+            vec![Err(sync_error(
+                "partial",
+                Some("partial_apply"),
+                vec!["note.md"],
+            ))],
+        );
+        let result = retry_live_loop(
+            "partial",
+            Duration::from_secs(30),
+            &env,
+            plan,
+            apply,
+        );
+        assert!(result.is_err());
+        assert_eq!(*plans.borrow(), 1);
+        assert_eq!(*timeouts.borrow(), vec![Duration::ZERO]);
+        assert!(sleeps.borrow().is_empty());
+    }
+
+    #[test]
+    fn remaining_poll_timeout_caps_window_by_budget_after_quiet() {
+        let budget = LockPollBudget {
+            window: Duration::from_secs(5),
+            overall_remaining: Duration::from_secs(5),
+        };
+        assert_eq!(
+            remaining_poll_timeout(budget, Duration::from_secs(2)),
+            Duration::from_secs(3)
+        );
+        assert_eq!(
+            remaining_poll_timeout(
+                LockPollBudget {
+                    window: Duration::ZERO,
+                    overall_remaining: Duration::from_secs(30),
+                },
+                Duration::from_secs(2),
+            ),
+            Duration::ZERO
+        );
+        assert_eq!(
+            remaining_poll_timeout(
+                LockPollBudget {
+                    window: Duration::from_secs(8),
+                    overall_remaining: Duration::from_millis(500),
+                },
+                Duration::from_secs(2),
+            ),
+            Duration::ZERO
+        );
     }
 }

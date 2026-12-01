@@ -90,7 +90,7 @@ pub(crate) enum LockWaitEvent {
 }
 
 impl LockOwnerDiagnostic {
-    fn summary(&self) -> Option<String> {
+    pub(crate) fn summary(&self) -> Option<String> {
         let owner = self.owner.as_ref()?;
         let held = self
             .held_for
@@ -101,6 +101,63 @@ impl LockOwnerDiagnostic {
             owner.pid, owner.host, owner.command, held, self.liveness
         ))
     }
+}
+
+/// Bounded stderr line for a waiter event. Uncontended first-probe success
+/// is silent. Fail-fast (`timeout == 0`) callers skip this so JSON stdout
+/// stays a single document without wait noise.
+pub(crate) fn format_lock_wait_event(event: &LockWaitEvent) -> Option<String> {
+    match event {
+        LockWaitEvent::Contended(diagnostic) => {
+            Some(match diagnostic.summary() {
+                Some(summary) => {
+                    format!(
+                        "waiting for another vault maintenance run; {summary}"
+                    )
+                }
+                None => {
+                    "waiting for another vault maintenance run…".to_string()
+                }
+            })
+        }
+        LockWaitEvent::Acquired { waited, probes }
+            if *probes > 1 || !waited.is_zero() =>
+        {
+            Some(format!(
+                "acquired vault lock after {} ms ({} probes)",
+                waited.as_millis(),
+                probes
+            ))
+        }
+        LockWaitEvent::TimedOut { waited, probes } => Some(format!(
+            "timed out waiting for vault lock after {} ms ({} probes)",
+            waited.as_millis(),
+            probes
+        )),
+        LockWaitEvent::Failed { waited, probes } => Some(format!(
+            "failed waiting for vault lock after {} ms ({} probes)",
+            waited.as_millis(),
+            probes
+        )),
+        LockWaitEvent::Acquired { .. } => None,
+    }
+}
+
+pub(crate) fn report_lock_wait_event(event: &LockWaitEvent) {
+    if let Some(line) = format_lock_wait_event(event) {
+        eprintln!("bob: {line}");
+    }
+}
+
+fn emit_lock_wait_event(
+    timeout: Duration,
+    event: LockWaitEvent,
+    on_event: &mut impl FnMut(LockWaitEvent),
+) {
+    if !timeout.is_zero() {
+        report_lock_wait_event(&event);
+    }
+    on_event(event);
 }
 
 fn parse_owner_record(bytes: &[u8]) -> Option<LockOwnerRecord> {
@@ -623,7 +680,11 @@ pub(crate) fn acquire_lock_waiting_with_clock(
                 let key = (diagnostic.owner.clone(), diagnostic.liveness);
                 if last_owner.as_ref() != Some(&key) {
                     last_owner = Some(key);
-                    on_event(LockWaitEvent::Contended(diagnostic));
+                    emit_lock_wait_event(
+                        timeout,
+                        LockWaitEvent::Contended(diagnostic),
+                        &mut on_event,
+                    );
                 }
                 Ok(None)
             }
@@ -641,11 +702,19 @@ pub(crate) fn acquire_lock_waiting_with_clock(
                 waited,
                 probes,
             };
-            on_event(LockWaitEvent::Acquired { waited, probes });
+            emit_lock_wait_event(
+                timeout,
+                LockWaitEvent::Acquired { waited, probes },
+                &mut on_event,
+            );
             Ok(guard)
         }
         Err(PollLockError::Timeout { waited, probes }) => {
-            on_event(LockWaitEvent::TimedOut { waited, probes });
+            emit_lock_wait_event(
+                timeout,
+                LockWaitEvent::TimedOut { waited, probes },
+                &mut on_event,
+            );
             Err(LockWaitError::Timeout { path })
         }
         Err(PollLockError::Io {
@@ -653,7 +722,11 @@ pub(crate) fn acquire_lock_waiting_with_clock(
             waited,
             probes,
         }) => {
-            on_event(LockWaitEvent::Failed { waited, probes });
+            emit_lock_wait_event(
+                timeout,
+                LockWaitEvent::Failed { waited, probes },
+                &mut on_event,
+            );
             Err(LockWaitError::Acquire { path, error })
         }
     }
@@ -685,16 +758,24 @@ fn poll_lock<T>(
         match probe() {
             Ok(Some(value)) => {
                 let acquired_at = now();
-                return Ok((
-                    value,
+                // A first successful probe is uncontended: do not count
+                // scheduling delay between clock reads as wait time.
+                let waited = if probes <= 1 {
+                    Duration::ZERO
+                } else {
                     acquired_at
                         .saturating_duration_since(started)
-                        .saturating_add(accounted_sleep),
-                    probes,
-                    acquired_at,
-                ));
+                        .saturating_add(accounted_sleep)
+                };
+                return Ok((value, waited, probes, acquired_at));
             }
             Ok(None) => {
+                if probes <= 1 && timeout.is_zero() {
+                    return Err(PollLockError::Timeout {
+                        waited: Duration::ZERO,
+                        probes,
+                    });
+                }
                 let elapsed = now()
                     .saturating_duration_since(started)
                     .saturating_add(accounted_sleep);
@@ -1170,6 +1251,60 @@ mod tests {
                 Duration::from_millis(25)
             ]
         );
+    }
+
+    #[test]
+    fn first_successful_probe_reports_zero_wait_despite_clock_advance() {
+        let base = Instant::now();
+        let ticks = std::cell::Cell::new(0_u32);
+        let result = poll_lock(
+            Duration::from_secs(1),
+            || Ok::<Option<()>, io::Error>(Some(())),
+            || {
+                ticks.set(ticks.get() + 1);
+                base + Duration::from_millis(10 * u64::from(ticks.get()))
+            },
+            |_| {},
+        );
+        match result {
+            Ok((_, waited, probes, _)) => {
+                assert_eq!(waited, Duration::ZERO);
+                assert_eq!(probes, 1);
+            }
+            Err(_) => panic!("uncontended first probe must succeed"),
+        }
+    }
+
+    #[test]
+    fn format_lock_wait_event_names_owner_and_skips_uncontended_acquire() {
+        let diagnostic = LockOwnerDiagnostic {
+            owner: Some(LockOwnerRecord {
+                version: 1,
+                pid: 42,
+                host: "athena".to_string(),
+                command: "bob task".to_string(),
+                acquired_at: "2026-11-30T00:00:00Z".to_string(),
+            }),
+            held_for: Some(Duration::from_millis(450)),
+            liveness: OwnerLiveness::Alive,
+        };
+        let contended = format_lock_wait_event(&LockWaitEvent::Contended(
+            diagnostic.clone(),
+        ))
+        .expect("contended wait names the owner");
+        assert!(contended.contains("owner pid=42"));
+        assert!(contended.contains("host=athena"));
+        assert!(contended.contains("held for 450 ms"));
+        assert!(format_lock_wait_event(&LockWaitEvent::Acquired {
+            waited: Duration::ZERO,
+            probes: 1,
+        })
+        .is_none());
+        assert!(format_lock_wait_event(&LockWaitEvent::Acquired {
+            waited: Duration::from_millis(150),
+            probes: 2,
+        })
+        .is_some());
     }
 
     #[test]

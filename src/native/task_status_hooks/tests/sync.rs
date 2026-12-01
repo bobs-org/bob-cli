@@ -1297,3 +1297,159 @@ fn lane_raises_strip_keeps_and_ready_unblock_preserves_them() {
         "- [ ] #task Resident [fresh:: 2026-07-16] [keeps:: 2] [unblocked:: 2026-07-16] ^r1"
     );
 }
+
+fn live_request_vault() -> (
+    tempfile::TempDir,
+    PathBuf,
+    PathBuf,
+    crate::native::env::TestEnvGuard,
+) {
+    let temp = tempfile::tempdir().expect("vault");
+    let vault = temp.path().join("vault");
+    let daily = vault.join("2026/20260710.md");
+    std::fs::create_dir_all(daily.parent().unwrap()).expect("day dir");
+    std::fs::write(
+        &daily,
+        "## Pomodoros\n\n- [ ] Current (0900-0930)\n\n## Tasks\n\n- [*] #task Stale next ^stale\n",
+    )
+    .expect("daily");
+    std::fs::write(vault.join("tasks.md"), "- [*] #task Stale next ^stale\n")
+        .expect("tasks");
+    let config = temp.path().join("config.yml");
+    std::fs::write(&config, "").expect("config");
+    let lock = temp.path().join("bob.lock");
+    let guard = crate::native::env::TestEnvGuard::set(&[
+        ("BOB_DAY_FILE", Some(daily.as_os_str())),
+        ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+        ("BOB_VAULT_SYNC_LOCK_FILE", Some(lock.as_os_str())),
+    ]);
+    (temp, vault, daily, guard)
+}
+
+#[test]
+fn second_writer_can_acquire_during_planning_and_after_release() {
+    use crate::native::ob::{self, LockAcquireError};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let (_temp, vault, _daily, _guard) = live_request_vault();
+    let planning_free = Rc::new(Cell::new(false));
+    let apply_held = Rc::new(Cell::new(false));
+    let after_free = Rc::new(Cell::new(false));
+    apply_phase_hooks::set(
+        Some(Box::new({
+            let planning_free = Rc::clone(&planning_free);
+            move || {
+                if let Ok(guard) = ob::try_acquire_lock() {
+                    planning_free.set(true);
+                    drop(guard);
+                }
+            }
+        })),
+        Some(Box::new({
+            let apply_held = Rc::clone(&apply_held);
+            move || {
+                apply_held.set(matches!(
+                    ob::try_acquire_lock(),
+                    Err(LockAcquireError::Contended { .. })
+                ));
+            }
+        })),
+        Some(Box::new({
+            let after_free = Rc::clone(&after_free);
+            move || {
+                if let Ok(guard) = ob::try_acquire_lock() {
+                    after_free.set(true);
+                    drop(guard);
+                }
+            }
+        })),
+    );
+    let request = Request {
+        bob_dir: vault.clone(),
+        dry_run: false,
+        retry_timeout: Duration::ZERO,
+    };
+    let result = sync_task_statuses(&request);
+    apply_phase_hooks::clear();
+    result.expect("reconcile");
+    assert!(planning_free.get(), "planning must not hold the lock");
+    assert!(apply_held.get(), "apply must hold the lock");
+    assert!(after_free.get(), "enrichment must run after release");
+}
+
+#[test]
+fn archive_inventory_change_after_plan_invalidates_apply() {
+    let (_temp, vault, daily, _guard) = live_request_vault();
+    std::fs::create_dir_all(vault.join("done/2026")).expect("archive dir");
+    std::fs::write(
+        vault.join("done/2026/old.md"),
+        "- [x] #task Archived ^arch01\n",
+    )
+    .expect("archive");
+    let request = Request {
+        bob_dir: vault.clone(),
+        dry_run: false,
+        retry_timeout: Duration::ZERO,
+    };
+    let pending = plan_pending(&request).expect("plan");
+    std::fs::write(
+        vault.join("done/2026/new.md"),
+        "- [x] #task New archive ^arch02\n",
+    )
+    .expect("new archive");
+    let env = RetryEnv::production_clocks();
+    let mut timings = LockTimings::default();
+    let error = apply_pending_live(
+        &request,
+        &pending,
+        &env,
+        LockPollBudget {
+            window: Duration::ZERO,
+            overall_remaining: Duration::ZERO,
+        },
+        &mut timings,
+    )
+    .expect_err("membership must change");
+    assert_eq!(error.reason.as_deref(), Some("vault_changed"));
+    assert_eq!(
+        std::fs::read_to_string(vault.join("tasks.md")).unwrap(),
+        "- [*] #task Stale next ^stale\n"
+    );
+    let _ = daily;
+}
+
+#[test]
+fn captured_archive_byte_change_after_plan_invalidates_apply() {
+    let (_temp, vault, _daily, _guard) = live_request_vault();
+    let archive = vault.join("done/2026/old.md");
+    std::fs::create_dir_all(archive.parent().unwrap()).expect("archive dir");
+    std::fs::write(&archive, "- [x] #task Archived ^arch01\n")
+        .expect("archive");
+    let request = Request {
+        bob_dir: vault.clone(),
+        dry_run: false,
+        retry_timeout: Duration::ZERO,
+    };
+    let pending = plan_pending(&request).expect("plan");
+    std::fs::write(&archive, "- [x] #task Archived changed ^arch01\n")
+        .expect("mutate archive");
+    let env = RetryEnv::production_clocks();
+    let mut timings = LockTimings::default();
+    let error = apply_pending_live(
+        &request,
+        &pending,
+        &env,
+        LockPollBudget {
+            window: Duration::ZERO,
+            overall_remaining: Duration::ZERO,
+        },
+        &mut timings,
+    )
+    .expect_err("archive bytes must be validated");
+    assert_eq!(error.reason.as_deref(), Some("vault_changed"));
+    assert_eq!(
+        std::fs::read_to_string(vault.join("tasks.md")).unwrap(),
+        "- [*] #task Stale next ^stale\n"
+    );
+}

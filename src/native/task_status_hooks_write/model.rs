@@ -130,7 +130,7 @@ impl InputSnapshot {
         }
     }
 
-    pub(super) fn matches(&self, other: &Self) -> bool {
+    pub(crate) fn matches(&self, other: &Self) -> bool {
         match (&self.state, &other.state) {
             (InputState::Missing, InputState::Missing) => true,
             (

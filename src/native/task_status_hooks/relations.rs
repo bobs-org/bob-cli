@@ -69,20 +69,17 @@ pub(super) fn load_relation_archives(
     let done_root = vault.join("done");
     let mut archives = Vec::new();
     let mut loaded = BTreeSet::new();
-    if done_root.is_dir() {
-        let mut paths = Vec::new();
-        collect_markdown_files(vault, &done_root, &mut paths).map_err(
-            |error| SyncError::io("scan archive notes", &done_root, error),
-        )?;
-        for path in paths {
-            let Some(scan) = load_archive_file(vault, settings, &path, inputs)?
-            else {
-                continue;
-            };
-            if admits_relation_scan(&scan.contents, mentions_enabled) {
-                loaded.insert(scan.relative_path.clone());
-                archives.push(scan);
-            }
+    let paths = list_archive_markdown(vault).map_err(|error| {
+        SyncError::io("scan archive notes", &done_root, error)
+    })?;
+    for path in paths {
+        let Some(scan) = load_archive_file(vault, settings, &path, inputs)?
+        else {
+            continue;
+        };
+        loaded.insert(scan.relative_path.clone());
+        if admits_relation_scan(&scan.contents, mentions_enabled) {
+            archives.push(scan);
         }
     }
 
@@ -109,26 +106,13 @@ fn load_archive_file(
     path: &Path,
     inputs: &mut Vec<InputSnapshot>,
 ) -> Result<Option<FileScan>, SyncError> {
-    if !path.is_file() {
-        return Ok(None);
-    }
-    let snapshot = match capture_optional(path, InputKind::Archive) {
-        Ok(snapshot) => snapshot,
-        Err(CaptureError::Unsupported { .. }) => return Ok(None),
-        Err(error) => {
-            return Err(capture_to_sync("read archive note", error));
-        }
-    };
+    let snapshot = capture_reusing(inputs, path, InputKind::Archive)?;
     if snapshot.is_missing() {
-        push_unique_input(inputs, snapshot);
         return Ok(None);
     }
     let contents = match snapshot.utf8_contents() {
         Ok(Some(contents)) => contents,
-        Ok(None) => {
-            push_unique_input(inputs, snapshot);
-            return Ok(None);
-        }
+        Ok(None) => return Ok(None),
         Err(error) => {
             return Err(capture_to_sync("read archive note", error));
         }
@@ -136,7 +120,6 @@ fn load_archive_file(
     let relative_path = path
         .strip_prefix(vault)
         .map_or_else(|_| path.to_path_buf(), Path::to_path_buf);
-    push_unique_input(inputs, snapshot);
     let tasks = parse_tasks(&contents, settings);
     Ok(Some(FileScan {
         path: path.to_path_buf(),

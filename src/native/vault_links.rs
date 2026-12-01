@@ -273,22 +273,49 @@ impl VaultLinkResolver {
     }
 }
 
+/// Vault-relative Markdown paths visible to [`VaultLinkResolver`] basename
+/// fallback: every non-hidden directory, including `done/`. Scan failures
+/// return `Err` instead of an empty inventory so a reconcile snapshot cannot
+/// validate an accidentally empty resolver set.
+pub(crate) fn resolver_visible_markdown(
+    root: &Path,
+) -> io::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    collect_markdown_paths_strict(root, root, &mut paths)?;
+    Ok(paths)
+}
+
+/// Absolute paths for the same inventory as [`resolver_visible_markdown`].
+pub(crate) fn resolver_visible_markdown_abs(
+    root: &Path,
+) -> io::Result<Vec<PathBuf>> {
+    Ok(resolver_visible_markdown(root)?
+        .into_iter()
+        .map(|relative| root.join(relative))
+        .collect())
+}
+
 fn collect_markdown_paths(
     root: &Path,
     directory: &Path,
     paths: &mut Vec<PathBuf>,
 ) {
-    let Ok(entries) = fs::read_dir(directory) else {
+    let Ok(()) = collect_markdown_paths_strict(root, directory, paths) else {
         return;
     };
-    let mut entries = entries.filter_map(Result::ok).collect::<Vec<_>>();
+}
+
+fn collect_markdown_paths_strict(
+    root: &Path,
+    directory: &Path,
+    paths: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    let mut entries =
+        fs::read_dir(directory)?.collect::<Result<Vec<_>, _>>()?;
     entries.sort_by_key(|entry| entry.file_name());
     for entry in entries {
         let path = entry.path();
-        let file_type = match entry.file_type() {
-            Ok(file_type) => file_type,
-            Err(_) => continue,
-        };
+        let file_type = entry.file_type()?;
         if file_type.is_dir() {
             if entry
                 .file_name()
@@ -297,7 +324,7 @@ fn collect_markdown_paths(
             {
                 continue;
             }
-            collect_markdown_paths(root, &path, paths);
+            collect_markdown_paths_strict(root, &path, paths)?;
         } else if file_type.is_file()
             && path
                 .extension()
@@ -308,6 +335,7 @@ fn collect_markdown_paths(
             paths.push(relative.to_path_buf());
         }
     }
+    Ok(())
 }
 
 /// Return the requested block IDs referenced anywhere in vault Markdown.

@@ -53,7 +53,7 @@ pub(crate) struct ThemeSources {
 }
 
 impl ThemeSources {
-    fn defaults() -> Self {
+    pub(crate) fn defaults() -> Self {
         Self {
             exempt: super::PlanConfig::default()
                 .exempt()

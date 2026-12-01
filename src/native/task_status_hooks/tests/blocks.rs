@@ -45,7 +45,8 @@ fn reconcile_edges(
         &settings,
         None,
         &mut inputs,
-    );
+    )
+    .expect("reconcile test vault");
     (files, outcome)
 }
 

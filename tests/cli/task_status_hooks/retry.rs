@@ -282,10 +282,13 @@ fn task_status_hooks_human_retry_progress_goes_to_stdout() {
         stdout(&output),
         seen.join("\n")
     );
+    let human_stderr = stderr(&output);
     assert!(
-        stderr(&output).is_empty(),
-        "human retry success without warnings must keep stderr empty:\n{}",
-        stderr(&output)
+        human_stderr
+            .lines()
+            .all(|line| line.contains("waiting for another vault maintenance run")
+                || line.contains("acquired vault lock")),
+        "human retry may report lock waiters on stderr, nothing else:\n{human_stderr}"
     );
     assert!(
         seen.iter().any(|line| line.contains("succeeded")),
@@ -326,7 +329,7 @@ fn task_status_hooks_json_retry_progress_stays_off_stdout() {
     );
     write_file(&tasks, "- [*] #task Stale next ^stale\n");
 
-    let lock = fs::OpenOptions::new()
+    let mut lock = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
@@ -334,6 +337,21 @@ fn task_status_hooks_json_retry_progress_stays_off_stdout() {
         .open(&lock_path)
         .expect("open lock");
     lock.try_lock_exclusive().expect("hold lock");
+    {
+        use std::io::{Seek, SeekFrom, Write};
+        let record = serde_json::json!({
+            "version": 1,
+            "pid": 4242,
+            "host": "testhost",
+            "command": "bob task",
+            "acquired_at": "2026-11-30T00:00:00Z",
+        });
+        lock.set_len(0).expect("truncate owner record");
+        lock.seek(SeekFrom::Start(0)).expect("seek owner record");
+        lock.write_all(record.to_string().as_bytes())
+            .expect("write owner record");
+        lock.flush().expect("flush owner record");
+    }
 
     let mut child = bob_command()
         .args(["task", "reconcile"])
@@ -364,20 +382,28 @@ fn task_status_hooks_json_retry_progress_stays_off_stdout() {
 
     let mut seen = Vec::new();
     let mut saw_retry_decision = false;
+    let mut saw_owner_wait = false;
     while let Ok(line) = rx.recv_timeout(Duration::from_secs(20)) {
         let is_decision =
             line.contains("retry run=") && line.contains("attempt=1");
+        let is_owner_wait = line
+            .contains("waiting for another vault maintenance run")
+            && line.contains("owner pid=4242")
+            && line.contains("host=testhost");
         seen.push(line);
         if is_decision {
             saw_retry_decision = true;
+        }
+        if is_owner_wait {
+            saw_owner_wait = true;
             break;
         }
     }
-    if !saw_retry_decision {
+    if !saw_retry_decision || !saw_owner_wait {
         let _ = child.kill();
         let _ = child.wait();
         panic!(
-            "expected a retry diagnostic on stderr before the lock was released; saw:\n{}",
+            "expected retry progress and an owner wait line on stderr before the lock was released; saw:\n{}",
             seen.join("\n")
         );
     }
@@ -414,6 +440,19 @@ fn task_status_hooks_json_retry_progress_stays_off_stdout() {
         seen.iter().any(|line| line.contains("succeeded")),
         "expected a retry success summary on stderr; saw:\n{}",
         seen.join("\n")
+    );
+    assert!(
+        seen.iter().any(|line| {
+            line.contains("waiting for another vault maintenance run")
+                && line.contains("owner pid=4242")
+                && line.contains("host=testhost")
+        }),
+        "JSON waiters must name the lock owner on stderr:\n{}",
+        seen.join("\n")
+    );
+    assert!(
+        !out.contains("waiting for another vault maintenance run"),
+        "JSON stdout must stay one document without waiter lines:\n{out}"
     );
     assert_eq!(
         fs::read_to_string(&tasks).unwrap(),
@@ -616,9 +655,13 @@ fn task_status_hooks_cron_redirection_captures_retry_and_final_result() {
         "parent stdout must stay empty under stdout log redirection:\n{}",
         format_output(&output)
     );
+    let cron_stderr = stderr(&output);
     assert!(
-        stderr(&output).is_empty(),
-        "parent stderr must stay empty when a successful retry has no diagnostics:\n{}",
+        cron_stderr.lines().all(|line| {
+            line.contains("waiting for another vault maintenance run")
+                || line.contains("acquired vault lock")
+        }),
+        "cron parent stderr may report lock waiters, nothing else:\n{}",
         format_output(&output)
     );
 

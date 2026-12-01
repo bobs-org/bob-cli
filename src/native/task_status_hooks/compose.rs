@@ -1,4 +1,6 @@
 //! Output composition and task-grouping eligibility.
+use std::io;
+
 use super::super::task_settle::settle_note;
 use super::*;
 
@@ -324,16 +326,16 @@ pub(super) fn write_plan_and_session(
     let vault_canonical =
         vault.canonicalize().unwrap_or_else(|_| vault.to_path_buf());
     let rescan_vault = vault.to_path_buf();
-    // Snapshot-inputs: the guarded write validates the complete read
-    // set. Journal files join the note membership so a new journal file
-    // or an absent journal directory becoming present invalidates the
-    // plan, just like a note addition or removal.
+    // Frozen membership is the plan-time union. Re-walking live files
+    // here would bake post-plan additions into the expected set and
+    // let apply succeed against a stale plan. A scan failure on the
+    // apply-time rescan is an error, never an empty inventory.
     let mut full_scan_paths = scan_paths.to_vec();
     full_scan_paths.extend(journal_paths.iter().cloned());
+    full_scan_paths.sort();
+    full_scan_paths.dedup();
     let mut session = ApplySession::production(Box::new(move || {
-        let mut rescanned = markdown_files(&rescan_vault)?;
-        rescanned.extend(list_journal_paths(&rescan_vault));
-        Ok(rescanned)
+        live_membership(&rescan_vault)
     }));
     session.sleep = sleep;
     Ok((
@@ -368,17 +370,50 @@ pub(super) fn apply_report_from_outcome(
     }
 }
 
-fn list_journal_paths(vault: &Path) -> Vec<PathBuf> {
-    let dir = vault.join(".bob/themes");
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Vec::new();
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
-        .collect();
+pub(super) fn live_membership(vault: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut paths = markdown_files(vault)?;
+    paths.extend(crate::native::vault_links::resolver_visible_markdown_abs(
+        vault,
+    )?);
+    paths.extend(list_journal_paths(vault)?);
+    paths.extend(list_archive_markdown(vault)?);
     paths.sort();
-    paths
+    paths.dedup();
+    Ok(paths)
+}
+
+pub(super) fn list_journal_paths(vault: &Path) -> io::Result<Vec<PathBuf>> {
+    let dir = vault.join(".bob/themes");
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error),
+    };
+    let mut paths = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "jsonl") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+pub(super) fn list_archive_markdown(vault: &Path) -> io::Result<Vec<PathBuf>> {
+    let done_root = vault.join("done");
+    match std::fs::metadata(&done_root) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
+        Ok(metadata) if metadata.is_dir() => {
+            let mut paths = Vec::new();
+            collect_markdown_files(vault, &done_root, &mut paths)?;
+            Ok(paths)
+        }
+        Ok(_) => Ok(Vec::new()),
+    }
 }
 
 pub(super) fn display_report_path(vault: &Path, path: &Path) -> String {
@@ -395,6 +430,43 @@ pub(super) fn push_unique_input(
         return;
     }
     inputs.push(snapshot);
+}
+
+/// Reuse an already captured path's exact bytes. A later consumer never
+/// parses a different version than the one validation will check.
+pub(super) fn capture_reusing(
+    inputs: &mut Vec<InputSnapshot>,
+    path: &Path,
+    kind: InputKind,
+) -> Result<InputSnapshot, SyncError> {
+    if let Some(existing) = snapshot_for_path(inputs, path) {
+        return Ok(existing.clone());
+    }
+    let snapshot = capture_optional(path, kind)
+        .map_err(|error| capture_to_sync("read captured input", error))?;
+    inputs.push(snapshot.clone());
+    Ok(snapshot)
+}
+
+/// Recapture a path already in the set and reject it when the bytes or
+/// identity differ from the retained preimage.
+#[cfg(test)]
+pub(super) fn reject_inconsistent_recapture(
+    inputs: &[InputSnapshot],
+    snapshot: &InputSnapshot,
+) -> Result<(), SyncError> {
+    let Some(existing) = snapshot_for_path(inputs, &snapshot.path) else {
+        return Ok(());
+    };
+    if existing.matches(snapshot) {
+        return Ok(());
+    }
+    let mut error = SyncError::new(format!(
+        "captured input changed during planning: {}",
+        snapshot.path.display()
+    ));
+    error.reason = Some("vault_changed".to_string());
+    Err(error)
 }
 
 pub(super) fn required_utf8(

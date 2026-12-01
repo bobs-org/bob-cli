@@ -71,25 +71,25 @@ where
             }
         }
 
-        let snapshot = match capture_optional(&path, InputKind::Archive) {
+        let snapshot = match capture_reusing(inputs, &path, InputKind::Archive)
+        {
             Ok(snapshot) => snapshot,
-            Err(CaptureError::Unsupported { .. }) => {
+            Err(error)
+                if error.reason.as_deref() == Some("unsupported_file") =>
+            {
                 catalog.load_failures.insert(
                     relative_path.clone(),
                     format!("archive target {display} is not a file"),
                 );
                 continue;
             }
-            Err(error) => {
-                return Err(capture_to_sync("read archive note", error));
-            }
+            Err(error) => return Err(error),
         };
         if snapshot.is_missing() {
             catalog.load_failures.insert(
                 relative_path.clone(),
                 format!("archive target {display} does not exist"),
             );
-            push_unique_input(inputs, snapshot);
             continue;
         }
         let contents = match snapshot.utf8_contents() {
@@ -99,14 +99,12 @@ where
                     relative_path.clone(),
                     format!("archive target {display} does not exist"),
                 );
-                push_unique_input(inputs, snapshot);
                 continue;
             }
             Err(error) => {
                 return Err(capture_to_sync("read archive note", error));
             }
         };
-        push_unique_input(inputs, snapshot);
         catalog.note_paths.insert(relative_path.clone());
         for task in parse_tasks(&contents, settings) {
             if let Some(block_id) = task.block_id {

@@ -409,7 +409,8 @@ pub(crate) fn reconcile_for_scanner_isolation(contents: &str) -> String {
         &settings,
         None,
         &mut inputs,
-    );
+    )
+    .expect("scanner isolation reconcile");
     files.remove(0).contents
 }
 
@@ -457,7 +458,8 @@ pub(crate) fn reconcile_merge_snapshot_for_tests(
         settings,
         None,
         &mut inputs,
-    );
+    )
+    .expect("merge snapshot reconcile");
     for file_index in &dependencies.touched_files {
         let file = &mut files[*file_index];
         file.tasks = parse_tasks(&file.contents, settings);

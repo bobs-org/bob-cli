@@ -299,7 +299,16 @@ pub(super) fn complete_once(
     }
     let env = RetryEnv::production_clocks();
     let mut timings = LockTimings::default();
-    apply_pending_live(request, &pending, &env, Duration::ZERO, &mut timings)
+    apply_pending_live(
+        request,
+        &pending,
+        &env,
+        LockPollBudget {
+            window: Duration::ZERO,
+            overall_remaining: Duration::ZERO,
+        },
+        &mut timings,
+    )
 }
 
 pub(super) fn finish_with_budget(
@@ -329,7 +338,7 @@ pub(super) fn apply_pending_live(
     request: &Request,
     pending: &PendingPlan,
     env: &RetryEnv,
-    lock_timeout: Duration,
+    budget: LockPollBudget,
     timings: &mut LockTimings,
 ) -> Result<SyncResult, SyncError> {
     let sleep = Rc::clone(&env.sleep);
@@ -342,8 +351,11 @@ pub(super) fn apply_pending_live(
         Box::new(move |duration| sleep(duration)),
     )?;
 
+    let apply_started = (env.now)();
     wait_quiet_period(&plan, &session)
         .map_err(|error| SyncError::from_apply(error).with_lock(*timings))?;
+    let spent = (env.now)().saturating_duration_since(apply_started);
+    let lock_timeout = remaining_poll_timeout(budget, spent);
 
     let mut waited = Duration::ZERO;
     let mut probes = 0_u64;
@@ -391,21 +403,24 @@ pub(super) fn apply_pending_live(
     };
 
     let hold_start = lock.acquired_at;
-    let mut fail_hold = || {
+    let account_hold = |timings: &mut LockTimings| {
         timings.add_hold((env.now)().saturating_duration_since(hold_start));
     };
 
+    #[cfg(test)]
+    apply_phase_hooks::run_during_apply();
+
     if let Err(error) = verify_quiet_without_sleep(&plan, &session) {
-        fail_hold();
         drop(lock);
+        account_hold(timings);
         return Err(SyncError::from_apply(error).with_lock(*timings));
     }
     if snapshot_inputs::planning_clock_stale(
         pending.planning_now,
         bob_env::current_datetime(),
     ) {
-        fail_hold();
         drop(lock);
+        account_hold(timings);
         return Err(SyncError::from_apply(ApplyError::vault_changed(
             &plan,
             &[],
@@ -416,8 +431,10 @@ pub(super) fn apply_pending_live(
     }
 
     let apply_result = apply_reconcile_plan(&plan, &session);
-    fail_hold();
     drop(lock);
+    account_hold(timings);
+    #[cfg(test)]
+    apply_phase_hooks::run_after_release();
     let apply_report = match apply_result {
         Ok(outcome) => apply_report_from_outcome(&request.bob_dir, outcome),
         Err(error) => {
@@ -431,6 +448,58 @@ pub(super) fn apply_pending_live(
     Ok(finish_with_budget(request, pending, apply_report, *timings))
 }
 
+#[cfg(test)]
+pub(super) mod apply_phase_hooks {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static DURING_PLANNING: RefCell<Option<Box<dyn Fn()>>> =
+            RefCell::new(None);
+        static DURING_APPLY: RefCell<Option<Box<dyn Fn()>>> =
+            RefCell::new(None);
+        static AFTER_RELEASE: RefCell<Option<Box<dyn Fn()>>> =
+            RefCell::new(None);
+    }
+
+    pub(crate) fn set(
+        during_planning: Option<Box<dyn Fn()>>,
+        during_apply: Option<Box<dyn Fn()>>,
+        after_release: Option<Box<dyn Fn()>>,
+    ) {
+        DURING_PLANNING.with(|slot| *slot.borrow_mut() = during_planning);
+        DURING_APPLY.with(|slot| *slot.borrow_mut() = during_apply);
+        AFTER_RELEASE.with(|slot| *slot.borrow_mut() = after_release);
+    }
+
+    pub(crate) fn clear() {
+        set(None, None, None);
+    }
+
+    pub(super) fn run_during_planning() {
+        DURING_PLANNING.with(|slot| {
+            if let Some(hook) = slot.borrow().as_ref() {
+                hook();
+            }
+        });
+    }
+
+    pub(super) fn run_during_apply() {
+        DURING_APPLY.with(|slot| {
+            if let Some(hook) = slot.borrow().as_ref() {
+                hook();
+            }
+        });
+    }
+
+    pub(super) fn run_after_release() {
+        AFTER_RELEASE.with(|slot| {
+            if let Some(hook) = slot.borrow().as_ref() {
+                hook();
+            }
+        });
+    }
+}
+
 pub(super) fn plan_pending(
     request: &Request,
 ) -> Result<PendingPlan, SyncError> {
@@ -442,7 +511,7 @@ pub(super) fn plan_pending(
     // every planning consumer (dependencies, relations, plan config,
     // type sources, resolver type rules). A controlled edit after the
     // first read cannot affect the plan without invalidating the set.
-    let captured_config = snapshot_inputs::capture_config();
+    let captured_config = snapshot_inputs::capture_config()?;
 
     let daily_path = native_pomodoro::day_file_for(&request.bob_dir);
     let daily_snapshot = match capture_required(&daily_path, InputKind::Daily) {
@@ -497,7 +566,6 @@ pub(super) fn plan_pending(
     let markdown_files = markdown_files(&request.bob_dir).map_err(|error| {
         SyncError::io("scan vault", &request.bob_dir, error)
     })?;
-    let scan_paths = markdown_files.clone();
     let now = planning_now;
     let anchor = daily_anchor_date(&daily_path, now.date());
     let previous_daily_path =
@@ -658,6 +726,12 @@ pub(super) fn plan_pending(
     // derivation, so completed rows and new MEETs flow through the rest
     // of this pass. Same-note links resolve locally; explicit paths to
     // the daily note resolve too.
+    let home_store =
+        snapshot_inputs::CapturedHomeStore::open(&request.bob_dir, &files)?;
+    let mut home_resolver =
+        home_store.resolver(captured_config.type_rules.clone());
+    #[cfg(test)]
+    apply_phase_hooks::run_during_planning();
     let mut settled_events: Vec<SettledEvent> = Vec::new();
     let mut settle_removed_empty: Vec<RemovedEmptyPomodoro> = Vec::new();
     if let Some(daily_rel) = daily_relative {
@@ -689,11 +763,6 @@ pub(super) fn plan_pending(
             }
         }
         let now_dt = planning_now;
-        let mut settle_resolver = snapshot_inputs::snapshot_resolver(
-            &files,
-            &[],
-            captured_config.type_rules.clone(),
-        );
         let settle = plan_settle(
             &normalized_daily,
             &daily_rel_buf,
@@ -701,7 +770,7 @@ pub(super) fn plan_pending(
             now_dt,
             &settle_resolved,
             &settings.global_filter,
-            &mut settle_resolver,
+            &mut home_resolver,
         );
         if !settle.settled.is_empty() || settle.contents != normalized_daily {
             normalized_daily = settle.contents;
@@ -715,17 +784,15 @@ pub(super) fn plan_pending(
                 scan_pomodoros(&updated_lines, updated_section.clone());
         }
     }
+    if let Some(error) = home_store.take_error() {
+        return Err(error);
+    }
     // Coalesce credit-neutral continuous sessions after settle has produced
     // the final structural ledger and before any later stage reads it.
     let mut coalesced_pomodoros = Vec::new();
     if let Some(daily_rel) = daily_relative {
-        let mut coalesce_resolver = snapshot_inputs::snapshot_resolver(
-            &files,
-            &[],
-            captured_config.type_rules.clone(),
-        );
         let coalesced =
-            plan_coalesce(&normalized_daily, daily_rel, &mut coalesce_resolver);
+            plan_coalesce(&normalized_daily, daily_rel, &mut home_resolver);
         if coalesced.contents != normalized_daily {
             normalized_daily = coalesced.contents;
             updated_lines = logical_lines(&normalized_daily);
@@ -736,6 +803,9 @@ pub(super) fn plan_pending(
                 scan_pomodoros(&updated_lines, updated_section.clone());
         }
         coalesced_pomodoros = coalesced.coalesced;
+    }
+    if let Some(error) = home_store.take_error() {
+        return Err(error);
     }
     let mut files = files;
     let canonical_daily_path = daily_path.canonicalize().ok();
@@ -774,7 +844,7 @@ pub(super) fn plan_pending(
         &settings,
         previous_daily_path.as_deref(),
         &mut inputs,
-    );
+    )?;
     for file_index in &reconcile.touched_files {
         let file = &mut files[*file_index];
         file.tasks = parse_tasks(&file.contents, &settings);
@@ -794,11 +864,9 @@ pub(super) fn plan_pending(
     // config bytes, never a second filesystem read. Warnings match the
     // live loaders' stderr behaviour.
     for warning in &captured_config.relation_warnings {
-        if warning.starts_with("relations.linked_from_lines") {
-            eprintln!(
-                "{COMMAND_NAME}: warning: invalid relations config: {warning}"
-            );
-        }
+        eprintln!(
+            "{COMMAND_NAME}: warning: invalid relations config: {warning}"
+        );
     }
     let blocks_enabled = captured_config.blocks_enabled;
     let mut pre_reconcile = reconcile.original_contents;
@@ -826,12 +894,8 @@ pub(super) fn plan_pending(
     }
     let relations_enabled = captured_config.relations_enabled;
     let mentions_enabled = captured_config.mentions_enabled;
-    for warning in &captured_config.relation_warnings {
-        if warning.starts_with("relations.linked_from_mentions") {
-            eprintln!(
-                "{COMMAND_NAME}: warning: invalid relations config: {warning}"
-            );
-        }
+    for snapshot in home_store.drain_extras() {
+        snapshot_inputs::push_snapshot_input(&mut inputs, snapshot);
     }
     let relation_archives = load_relation_archives(
         &request.bob_dir,
@@ -840,6 +904,8 @@ pub(super) fn plan_pending(
         &mut inputs,
         mentions_enabled,
     )?;
+    home_store.ingest_scans(&relation_archives);
+    home_resolver.refresh();
     let relations = reconcile_relation_lines(
         &mut files,
         &note_index,
@@ -1250,7 +1316,8 @@ pub(super) fn plan_pending(
     // no cache and no filesystem read. Area/project notes are already in
     // `inputs`; journals join them here so the guarded write validates
     // the complete read set, including a journal directory appearing.
-    let captured_journals = snapshot_inputs::capture_journals(&request.bob_dir);
+    let captured_journals =
+        snapshot_inputs::capture_journals(&request.bob_dir)?;
     for snapshot in &captured_journals.snapshots {
         snapshot_inputs::push_snapshot_input(&mut inputs, snapshot.clone());
     }
@@ -1284,12 +1351,26 @@ pub(super) fn plan_pending(
         &captured_config,
         snapshot_catalog.clone(),
         &relation_archives,
+        home_resolver,
     );
+    if let Some(error) = home_store.take_error() {
+        return Err(error);
+    }
+    for snapshot in home_store.drain_extras() {
+        snapshot_inputs::push_snapshot_input(&mut inputs, snapshot);
+    }
     let journal_paths: Vec<PathBuf> = captured_journals
         .snapshots
         .iter()
         .map(|snapshot| snapshot.path.clone())
         .collect();
+    let mut scan_paths =
+        live_membership(&request.bob_dir).map_err(|error| {
+            SyncError::io("scan reconcile membership", &request.bob_dir, error)
+        })?;
+    scan_paths.extend(journal_paths.iter().cloned());
+    scan_paths.sort();
+    scan_paths.dedup();
     Ok(PendingPlan {
         inputs,
         scan_paths,
@@ -1764,6 +1845,7 @@ fn apply_type_agreement(
     captured: &snapshot_inputs::CapturedConfig,
     snapshot_catalog: crate::native::pomodoro_themes::Catalog,
     relation_archives: &[FileScan],
+    resolver: HomeResolver<snapshot_inputs::CapturingHomeSource>,
 ) -> (Vec<TypeAgreementRename>, Vec<TypeAgreementUnrepaired>) {
     let daily_output_index = compose.outputs.iter().position(|output| {
         output.path == daily_path
@@ -1865,11 +1947,7 @@ fn apply_type_agreement(
         staged,
         catalog,
         plan_config,
-        resolver: snapshot_inputs::snapshot_resolver(
-            files,
-            relation_archives,
-            captured.type_rules.clone(),
-        ),
+        resolver,
         settings: settings.clone(),
     };
     let outcome =
@@ -1945,7 +2023,7 @@ struct StagedAgreementLookup {
     staged: BTreeMap<(PathBuf, String), String>,
     catalog: crate::native::pomodoro_themes::Catalog,
     plan_config: crate::native::config::PlanConfig,
-    resolver: HomeResolver<snapshot_inputs::SnapshotHomeSource>,
+    resolver: HomeResolver<snapshot_inputs::CapturingHomeSource>,
     settings: crate::native::note_tasks::NoteTaskSettings,
 }
 

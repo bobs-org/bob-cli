@@ -60,7 +60,7 @@ pub(super) fn reconcile_dependencies(
     settings: &TasksSettings,
     previous_daily_path: Option<&Path>,
     inputs: &mut Vec<InputSnapshot>,
-) -> ReconcileOutcome {
+) -> Result<ReconcileOutcome, SyncError> {
     let mut worker = ReconcileWorker::new(
         vault,
         files,
@@ -70,7 +70,10 @@ pub(super) fn reconcile_dependencies(
         previous_daily_path,
     );
     worker.plan(files, inputs);
-    worker.apply(files)
+    if let Some(error) = worker.last_error {
+        return Err(error);
+    }
+    Ok(worker.apply(files))
 }
 
 /// Key of a pending task-line rewrite: (file index, line index).
@@ -111,6 +114,9 @@ struct ReconcileWorker<'a> {
     non_task_blocks: BTreeMap<PathBuf, BTreeSet<String>>,
     /// Parsed `done/` targets, loaded on demand for archive links.
     archive_tasks: BTreeMap<PathBuf, Vec<TaskLine>>,
+    /// First capture failure while resolving archive targets. Unstable
+    /// bytes must reach the retry controller instead of looking missing.
+    last_error: Option<SyncError>,
     /// File snapshots: lines plus per-task parse data.
     snapshots: Vec<NoteSnapshot>,
     /// Live graph for R7: dependent identity to scanned targets.
@@ -286,6 +292,7 @@ impl<'a> ReconcileWorker<'a> {
             previous_daily_file,
             edits: Vec::new(),
             outcome: ReconcileOutcome::empty(),
+            last_error: None,
         }
     }
 
@@ -496,18 +503,23 @@ impl<'a> ReconcileWorker<'a> {
         let archive_path = archive.to_path_buf();
         if !self.archive_tasks.contains_key(&archive_path) {
             let path = self.vault.join(archive);
-            let snapshot = match capture_optional(&path, InputKind::Archive) {
-                Ok(snapshot) => snapshot,
-                Err(_) => return LinkTarget::Unresolved,
-            };
+            let snapshot =
+                match capture_reusing(inputs, &path, InputKind::Archive) {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => {
+                        self.last_error = Some(error);
+                        return LinkTarget::Unresolved;
+                    }
+                };
             let contents = match snapshot.utf8_contents() {
                 Ok(Some(contents)) => contents,
-                _ => {
-                    push_unique_input(inputs, snapshot);
+                Ok(None) => return LinkTarget::Unresolved,
+                Err(error) => {
+                    self.last_error =
+                        Some(capture_to_sync("read archive note", error));
                     return LinkTarget::Unresolved;
                 }
             };
-            push_unique_input(inputs, snapshot);
             self.archive_tasks.insert(
                 archive_path.clone(),
                 parse_tasks(&contents, self.settings),
