@@ -25,6 +25,7 @@ use crate::native::{
 
 pub(super) struct TaskTypeContext {
     pub(super) candidates: Vec<TaskTypeCandidate>,
+    pub(super) configured_types: Option<Vec<super::auto_apply::ConfiguredType>>,
     pub(super) subject: &'static str,
     pub(super) suggestion: Option<MenuSuggestion>,
     pub(super) warnings: Vec<String>,
@@ -323,8 +324,10 @@ fn build_inner(
         fallback: None,
         create: false,
     });
+    let configured_types = super::auto_apply::configured_types(&catalog);
     Ok(TaskTypeContext {
         candidates,
+        configured_types,
         subject,
         suggestion,
         warnings,
@@ -659,6 +662,7 @@ fn candidate(
     TaskTypeCandidate {
         cursor_after: field.replacement.0 + replacement.len(),
         replacement,
+        accelerator: None,
         name,
         key,
         themes,

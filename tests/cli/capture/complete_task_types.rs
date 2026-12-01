@@ -143,6 +143,36 @@ fn configured_menu_uses_config_order_and_carries_task_effects() {
 }
 
 #[test]
+fn configured_unique_prefix_exposes_auto_apply_and_peel() {
+    let temp = TempDir::new("bob-cli-complete-task-types-auto-apply");
+    let (vault, config) = fixture(temp.path(), true);
+    let ambiguous = complete_end(temp.path(), &vault, &config, "@dev #fix");
+    assert!(ambiguous.get("auto_apply").is_none(), "{ambiguous}");
+
+    let empty = complete_end(temp.path(), &vault, &config, "@dev #");
+    let empty_fixup = empty["candidates"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|row| row["name"] == "FIXUP")
+        .expect("FIXUP row");
+    assert_eq!(empty_fixup["accelerator"], "fixu", "{empty}");
+
+    let draft = "@dev #fixu";
+    let result = complete_end(temp.path(), &vault, &config, draft);
+
+    assert_eq!(result["context"], "task_type");
+    assert_eq!(result["auto_apply"]["index"], 0, "{result}");
+    assert_eq!(result["auto_apply"]["overtype"], serde_json::Value::Null);
+    assert_eq!(
+        result["auto_apply"]["peel"],
+        serde_json::json!({"text": "#fix", "cursor_after": 9})
+    );
+    assert_eq!(result["candidates"][0]["name"], "FIXUP");
+    assert_eq!(result["candidates"][0]["accelerator"], "fixu");
+}
+
+#[test]
 fn clock_tag_spellings_never_appear_as_type_completion_choices() {
     let temp = TempDir::new("bob-cli-complete-task-types-clock-tags");
     let (vault, config) = fixture(temp.path(), false);

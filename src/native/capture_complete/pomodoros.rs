@@ -39,9 +39,19 @@ pub(super) fn pomodoro_candidates(
     start: bool,
     literal: bool,
 ) -> Result<(Candidates, Vec<String>), CompleteError> {
-    let (candidates, warnings, _) =
+    let data =
         pomodoro_candidates_inner(bob_dir, query, start, literal, None, false)?;
-    Ok((candidates, warnings))
+    Ok((data.candidates, data.warnings))
+}
+
+pub(super) fn pomodoro_candidates_for_auto_apply(
+    bob_dir: &Path,
+    query: &str,
+    start: bool,
+    literal: bool,
+    past: bool,
+) -> Result<PomodoroCandidateData, CompleteError> {
+    pomodoro_candidates_inner(bob_dir, query, start, literal, None, past)
 }
 
 pub(super) fn pomodoro_past_candidates(
@@ -49,9 +59,9 @@ pub(super) fn pomodoro_past_candidates(
     query: &str,
     literal: bool,
 ) -> Result<(Candidates, Vec<String>), CompleteError> {
-    let (candidates, warnings, _) =
+    let data =
         pomodoro_candidates_inner(bob_dir, query, true, literal, None, true)?;
-    Ok((candidates, warnings))
+    Ok((data.candidates, data.warnings))
 }
 
 /// Segment picker rows for the `pomodoro_past_segment` context. Reads today's
@@ -385,14 +395,23 @@ pub(super) fn pomodoro_name_candidates_for_task(
     block_id: Option<&str>,
     new_task: bool,
 ) -> Result<(Candidates, Vec<String>, Option<MenuSuggestion>), CompleteError> {
-    pomodoro_candidates_inner(
+    let data = pomodoro_candidates_inner(
         bob_dir,
         query,
         false,
         literal,
         Some((route, if new_task { None } else { block_id })),
         false,
-    )
+    )?;
+    Ok((data.candidates, data.warnings, data.suggestion))
+}
+
+pub(super) struct PomodoroCandidateData {
+    pub(super) candidates: Candidates,
+    pub(super) warnings: Vec<String>,
+    pub(super) suggestion: Option<MenuSuggestion>,
+    pub(super) configured_types: Option<Vec<super::auto_apply::ConfiguredType>>,
+    pub(super) today_names: Vec<super::auto_apply::TodayName>,
 }
 
 fn pomodoro_candidates_inner(
@@ -402,7 +421,7 @@ fn pomodoro_candidates_inner(
     literal: bool,
     task_target: Option<(&str, Option<&str>)>,
     past: bool,
-) -> Result<(Candidates, Vec<String>, Option<MenuSuggestion>), CompleteError> {
+) -> Result<PomodoroCandidateData, CompleteError> {
     // Resolve Bob's date once: DATE may be a subprocess and timezone
     // configuration is read on each call.
     let today = crate::native::env::current_datetime().date();
@@ -528,11 +547,17 @@ fn pomodoro_candidates_inner(
             )
         });
     }
-    Ok((
-        Candidates::PomodoroName(candidates),
+    let today_names = super::auto_apply::today_names(&scan, next_up_line);
+    let configured_types = catalog
+        .as_ref()
+        .and_then(super::auto_apply::configured_types);
+    Ok(PomodoroCandidateData {
+        candidates: Candidates::PomodoroName(candidates),
         warnings,
-        menu_suggestion,
-    ))
+        suggestion: menu_suggestion,
+        configured_types,
+        today_names,
+    })
 }
 
 pub(super) fn resolve_task_suggestion(
@@ -1002,6 +1027,7 @@ pub(super) fn creation_candidate(
 ) -> PomodoroNameCandidate {
     PomodoroNameCandidate {
         replacement: theme_menu::lossless_replacement(scan, &name),
+        accelerator: None,
         pomodoro_ref: None,
         name: Some(name),
         themes: Vec::new(),
@@ -1118,6 +1144,7 @@ pub(super) fn pomodoro_name_candidate_with_next_up(
         } else {
             entry.slug.clone()
         },
+        accelerator: None,
         pomodoro_ref: Some(entry.pomodoro_ref.clone()),
         name: entry.name.clone(),
         themes: Vec::new(),
@@ -1220,6 +1247,7 @@ pub(super) fn pomodoro_split_base_candidates(
     let mut items: Vec<PomodoroNameCandidate> = Vec::new();
     items.push(PomodoroNameCandidate {
         replacement: String::new(),
+        accelerator: None,
         pomodoro_ref: None,
         name: Some("current".to_string()),
         themes: Vec::new(),
@@ -1262,6 +1290,7 @@ pub(super) fn pomodoro_split_base_candidates(
             .unwrap_or_default();
         items.push(PomodoroNameCandidate {
             replacement: base,
+            accelerator: None,
             pomodoro_ref: Some(entry.pomodoro_ref.clone()),
             name: Some(full_name),
             themes,
@@ -1578,6 +1607,7 @@ pub(super) fn pomodoro_split_type_candidates(
         let count = counts.get(&key).copied().unwrap_or(0);
         items.push(PomodoroNameCandidate {
             replacement: name.clone(),
+            accelerator: None,
             pomodoro_ref: None,
             name: Some(format!(
                 "{name} · {}",
@@ -1734,6 +1764,7 @@ pub(super) fn pomodoro_merge_src_candidates(
     let mut items: Vec<PomodoroNameCandidate> = Vec::new();
     items.push(PomodoroNameCandidate {
         replacement: String::new(),
+        accelerator: None,
         pomodoro_ref: None,
         name: Some(match capture_pomodoros::current_pomodoro(&scan) {
             capture_pomodoros::CurrentPomodoro::Running(index)
@@ -1799,6 +1830,7 @@ pub(super) fn pomodoro_merge_src_candidates(
         let running = entry.is_current || entry.time_range.is_some();
         items.push(PomodoroNameCandidate {
             replacement: selector.clone(),
+            accelerator: None,
             pomodoro_ref: Some(entry.pomodoro_ref.clone()),
             name: Some(merge_display_label(
                 &selector,
@@ -1978,6 +2010,7 @@ pub(super) fn pomodoro_merge_dest_candidates(
         }
         items.push(PomodoroNameCandidate {
             replacement: selector.clone(),
+            accelerator: None,
             pomodoro_ref: Some(entry.pomodoro_ref.clone()),
             name: Some(merge_display_label(
                 &selector,

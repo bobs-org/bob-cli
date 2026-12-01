@@ -976,6 +976,8 @@ pub(super) struct TaskTypeLead {
 pub(super) struct TaskTypeCandidate {
     pub(super) replacement: String,
     pub(super) cursor_after: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) accelerator: Option<String>,
     pub(super) name: String,
     pub(super) key: String,
     pub(super) themes: Vec<ThemeRef>,
@@ -1148,6 +1150,8 @@ pub(super) struct ActiveTaskCandidate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct PomodoroNameCandidate {
     pub(super) replacement: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) accelerator: Option<String>,
     #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
     pub(super) pomodoro_ref: Option<capture_pomodoros::PomodoroRef>,
     pub(super) name: Option<String>,
@@ -1352,6 +1356,9 @@ pub(super) struct CaptureCompleteResult {
     pub(super) grammar: u32,
     pub(super) cursor: usize,
     pub(super) replacement: Replacement,
+    /// Bob-proved unique-prefix replacement for eligible capture fields.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) auto_apply: Option<AutoApply>,
     pub(super) context: Option<CompletionContext>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) initial_selection: Option<&'static str>,
@@ -1442,6 +1449,21 @@ pub(super) struct CaptureCompleteResult {
     pub(super) place_menu: Option<PlaceMenu>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct AutoApply {
+    /// Candidate index to apply using its existing replacement and cursor.
+    pub(super) index: usize,
+    pub(super) peel: AutoApplyPeel,
+    /// Remaining selector slug after the typed prefix; task types omit it.
+    pub(super) overtype: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct AutoApplyPeel {
+    pub(super) text: String,
+    pub(super) cursor_after: usize,
+}
+
 impl CaptureCompleteResult {
     pub(super) fn empty(cursor: usize) -> Self {
         Self {
@@ -1453,6 +1475,7 @@ impl CaptureCompleteResult {
                 start: cursor,
                 end: cursor,
             },
+            auto_apply: None,
             context: None,
             initial_selection: None,
             subject: None,

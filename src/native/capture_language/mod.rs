@@ -184,6 +184,7 @@ pub(crate) use self::editor_parse::parse_for_editor;
 pub(crate) use self::editor_parse::parse_for_editor_with;
 pub(crate) use self::editor_parse::tokenize_line_with_spans;
 pub(crate) use self::editor_pomodoro::cursor_in_close_log_text;
+pub(crate) use self::item::{session_equals_token, EqualsToken};
 pub(crate) use self::line::album_holds_no_tasks_error;
 pub(crate) use self::line::bank_holds_no_tasks_error;
 pub(crate) use self::line::is_bank_hub_route;

@@ -1314,6 +1314,71 @@ fn capture_complete_pomodoro_start_name_json_covers_empty_and_new_queries() {
 }
 
 #[test]
+fn configured_unique_prefix_expands_start_and_past_names_after_today_blocker() {
+    let temp = TempDir::new("bob-cli-capture-complete-auto-apply-names");
+    let vault = temp.path().join("vault");
+    let day_file = vault.join("2026/20261102.md");
+    let config = temp.path().join("config.yml");
+    write_file(
+        &day_file,
+        concat!(
+            "## Pomodoros\n",
+            "- [x] (0800-0825) — FIXUP\n",
+            "- [x] (0830-0855) — FIXTURES\n",
+        ),
+    );
+    write_file(&config, "types:\n  FIXUP: blue\n  FIZZ: red\n");
+
+    let complete = |draft: &str| {
+        let output = bob_command()
+            .arg("capture-complete")
+            .arg("-b")
+            .arg(&vault)
+            .arg("-c")
+            .arg(draft.len().to_string())
+            .arg("-f")
+            .arg("json")
+            .arg("--")
+            .arg(draft)
+            .env("BOB_NOW", "2026-11-02 10:00:00")
+            .env("BOB_DAY_FILE", &day_file)
+            .env("BOB_CONFIG_FILE", &config)
+            .env("XDG_CACHE_HOME", temp.path().join("cache"))
+            .output()
+            .expect("run name completion");
+        assert_success(&output);
+        serde_json::from_str::<serde_json::Value>(stdout(&output).trim())
+            .expect("completion JSON")
+    };
+
+    let blocked = complete("=fix");
+    assert_eq!(blocked["context"], "pomodoro_start_name", "{blocked}");
+    assert!(blocked.get("auto_apply").is_none(), "{blocked}");
+    let target = blocked["candidates"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|row| row["name"] == "FIXUP")
+        .expect("Today FIXUP row");
+    assert_eq!(target["accelerator"], "fixu", "{blocked}");
+
+    for draft in ["=fixu", "x=fixu"] {
+        let result = complete(draft);
+        assert_eq!(result["auto_apply"]["index"], 0, "{draft}: {result}");
+        assert_eq!(result["auto_apply"]["overtype"], "p", "{draft}: {result}");
+        assert_eq!(
+            result["auto_apply"]["peel"]["text"], "fix",
+            "{draft}: {result}"
+        );
+        assert_eq!(
+            result["auto_apply"]["peel"]["cursor_after"],
+            if draft.starts_with("x=") { 5 } else { 4 },
+            "{draft}: {result}"
+        );
+    }
+}
+
+#[test]
 fn capture_complete_start_name_marks_meet_next_up_during_the_event() {
     let temp = TempDir::new("bob-cli-capture-complete-meet-next-up");
     let vault = temp.path().join("vault");

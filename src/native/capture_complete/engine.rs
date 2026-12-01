@@ -15,10 +15,7 @@ use super::{
         CompletionRelation, DrawerTarget, OverrideCompletion, PickerDescriptor,
         PickerKind, PickerScope, Replacement, WorkLogCandidate, SCHEMA_VERSION,
     },
-    pomodoros::{
-        apply_bare_start_name_replacements, pomodoro_candidates,
-        running_pomodoro_session,
-    },
+    pomodoros::{apply_bare_start_name_replacements, running_pomodoro_session},
 };
 use crate::native::{
     capture, capture_active_tasks, capture_block_ids, capture_dependency_tasks,
@@ -183,6 +180,7 @@ fn wikilink_task_result(
         grammar: capture_language::GRAMMAR_REVISION,
         cursor,
         replacement: marker_range,
+        auto_apply: None,
         context: Some(CompletionContext::WikilinkTask),
         initial_selection: None,
         subject: None,
@@ -291,6 +289,7 @@ fn wikilink_field_result(
             start: field.replacement.0,
             end: field.replacement.1,
         },
+        auto_apply: None,
         context: Some(field.context),
         initial_selection: None,
         subject: None,
@@ -484,6 +483,7 @@ fn build_result_inner(
                 start: field.replacement.0,
                 end: field.replacement.1,
             },
+            auto_apply: None,
             context: Some(field.context),
             initial_selection,
             subject: None,
@@ -580,6 +580,7 @@ fn build_result_inner(
                 start: field.replacement.0,
                 end: field.replacement.1,
             },
+            auto_apply: None,
             context: Some(field.context),
             initial_selection: None,
             subject: None,
@@ -636,6 +637,8 @@ fn build_result_inner(
         .is_some_and(|(_, _, hidden)| hidden);
     let mut theme_suggestion = None;
     let mut note_goto = None;
+    let mut auto_configured_types = None;
+    let mut auto_today_names = Vec::new();
     let (mut candidates, mut warnings) = match field.context {
         CompletionContext::Route => {
             (route_candidates(bob_dir, &field.query)?, Vec::new())
@@ -737,18 +740,29 @@ fn build_result_inner(
             theme_suggestion = Some(suggestion);
             (candidates, warnings)
         }
-        CompletionContext::PomodoroStartName => pomodoro_candidates(
-            bob_dir,
-            &field.query,
-            true,
-            raw_text[field.replacement.0..].starts_with(['"', '“']),
-        )?,
-        CompletionContext::PomodoroPastName => {
-            super::pomodoros::pomodoro_past_candidates(
+        CompletionContext::PomodoroStartName => {
+            let data = super::pomodoros::pomodoro_candidates_for_auto_apply(
                 bob_dir,
                 &field.query,
+                true,
                 raw_text[field.replacement.0..].starts_with(['"', '“']),
-            )?
+                false,
+            )?;
+            auto_configured_types = data.configured_types;
+            auto_today_names = data.today_names;
+            (data.candidates, data.warnings)
+        }
+        CompletionContext::PomodoroPastName => {
+            let data = super::pomodoros::pomodoro_candidates_for_auto_apply(
+                bob_dir,
+                &field.query,
+                true,
+                raw_text[field.replacement.0..].starts_with(['"', '“']),
+                true,
+            )?;
+            auto_configured_types = data.configured_types;
+            auto_today_names = data.today_names;
+            (data.candidates, data.warnings)
         }
         CompletionContext::PomodoroPastSegment => {
             super::pomodoros::pomodoro_past_segment_candidates(
@@ -810,6 +824,7 @@ fn build_result_inner(
             )?;
             subject = Some(context.subject);
             theme_suggestion = Some(context.suggestion);
+            auto_configured_types = context.configured_types;
             (Candidates::TaskType(context.candidates), context.warnings)
         }
         CompletionContext::Directive => (
@@ -1265,6 +1280,18 @@ fn build_result_inner(
         );
     }
 
+    let auto_apply = super::auto_apply::decorate(
+        &mut candidates,
+        auto_configured_types.as_deref(),
+        &auto_today_names,
+        field.context,
+        raw_text,
+        cursor,
+        &field,
+        editor_item.as_ref(),
+        &editor_options,
+    );
+
     let drawer_target = if field.context == CompletionContext::Drawer {
         bullet
             .as_ref()
@@ -1283,6 +1310,7 @@ fn build_result_inner(
         grammar: capture_language::GRAMMAR_REVISION,
         cursor,
         replacement,
+        auto_apply,
         context: Some(field.context),
         initial_selection: None,
         subject,

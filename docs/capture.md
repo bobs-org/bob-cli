@@ -10966,8 +10966,8 @@ suggested row. With a nonempty query, PT7 ordering stays unchanged and a
 matching row is marked in place. The top-level suggestion adds
 `fallback: "unknown_theme" | "creation_blocked"` when no
 row can be preselected. Zsh descriptions for a marked row read
-`suggested · <label>`. `pomodoro_start_name` and all other contexts keep
-their existing response shape.
+`suggested · <label>`. `pomodoro_start_name` and other contexts do not gain
+the task-aware `theme_suggestion` metadata.
 
 Accepting a creation or Recent row edits the draft only; the later
 `bob capture` transaction performs the write with its normal placement,
@@ -11171,7 +11171,7 @@ space), label `🍽️ New restaurant · 92`, and the same next-field
 continuation. See [Guided fields](#guided-fields).
 
 Every successful `capture-parse` and `capture-complete` response includes
-top-level `grammar: 36`; `schema_version` remains 1. An empty query opened by a
+top-level `grammar: 40`; `schema_version` remains 1. An empty query opened by a
 bare `#`, `%`, or `%z` adds `initial_selection: "none"`, so clients leave every
 row unselected. The field is omitted for typed queries and other contexts.
 
@@ -11243,6 +11243,37 @@ Accepting `#f` in an empty panel reports `replacement: "#fix "`,
 
 Shell completion puts these rows in the `task types` group. `bob capture Fix it
 #<TAB>` offers the configured type vocabulary.
+
+Capture completion can also prove a configured-type prefix for `task_type`,
+`pomodoro_start_name`, and `pomodoro_past_name`. It adds `auto_apply` only
+when the nonempty query before the caret is one unquoted, unescaped component,
+uniquely prefixes exactly one configured type (hidden types count as
+competitors but cannot be selected), and the visible candidate's existing
+replacement changes the draft while preserving its parsed item mode and
+adding no diagnostic. In `task_type`, prefixes that could begin a reserved
+clock tag (`#off`, `#on`, and legacy off-clock tags) are blocked. In the two
+Pomodoro-name contexts, a different selectable Today name that begins with
+the prefix blocks it; running-session utilities and rows that require a name
+are not blockers. The target must be present in the current response, so
+truncated Recent rows are never invented.
+
+The additive `auto_apply` object contains `index` (the candidate row to accept),
+`peel: {text, cursor_after}` (the original replacement text with the character
+before the caret removed, plus its absolute UTF-8 caret offset), and
+`overtype`. `overtype` is `null` for `task_type`; for a Pomodoro name it is the
+remaining configured selector slug after the typed prefix. A candidate may
+carry `accelerator`, the shortest slug prefix that passes the same uniqueness,
+visibility, clock-tag, Today-name, replacement, and parser checks. Both fields
+are omitted when no proposal applies; `schema_version` and capture grammar
+stay unchanged.
+
+For example, when `FIX` and `FIXUP` are configured, `@dev #fix` remains a
+menu because both types match, while `@dev #fixu` can return
+`auto_apply: {"index": 0, "peel": {"text": "#fix", "cursor_after": 9},
+"overtype": null}` for the visible `FIXUP` row. In `=name` or `x=name`,
+the same proposal carries the remaining selector in `overtype` (for example,
+`"p"` for `fixu` → `FIXUP`). A Today name such as `FIXTURES` blocks `=fix`,
+but not `=fixu`.
 
 The analogous parent-task picker accepts a terminal `+query` on an item's
 parent line or an eligible authored child line. It uses context `task_parent`,
