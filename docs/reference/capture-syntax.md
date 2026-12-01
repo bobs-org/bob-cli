@@ -756,7 +756,7 @@ Configured cancel, complete, or merge labels also act on that source;
 other labels record the link. Successor labels can offer the source when
 a Bob action parks or completes the target; adding a link after that event
 does not offer it. See [relation effects](configuration.md#relations).
-`||` also hides the label from suggestions after capture succeeds.
+`~note:block-id||label` hides its label from suggestions after capture.
 Three pipes fail: `use || to hide a label, | to name one`.
 
 The label pipe attaches directly to the target. Editor
