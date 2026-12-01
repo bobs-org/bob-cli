@@ -609,6 +609,7 @@ fn tasks_short_flags_files_stdin_and_comments_reach_filterless_slice() {
         .arg(fixture_vault_path())
         .arg("-T")
         .arg("-")
+        .env("XDG_CACHE_HOME", temp.path().join("cache"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1900,12 +1901,15 @@ fn run_fixture(args: &[&str]) -> Output {
 }
 
 fn run_tasks(vault: &Path, args: &[&str]) -> Output {
+    let cache = TempDir::new("bob-cli-tasks-parity-cache");
     bob_command()
         .arg("query")
         .arg("--bob-dir")
         .arg(vault)
         .args(args)
         .env("BOB_NOW", "2026-07-10 12:00:00")
+        .env("XDG_CACHE_HOME", cache.path())
+        .env_remove("BOB_NO_CACHE")
         .output()
         .unwrap_or_else(|error| {
             panic!("run bob query against {}: {error}", vault.display())

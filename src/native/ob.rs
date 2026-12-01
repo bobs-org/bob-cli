@@ -9,6 +9,7 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Mutex, MutexGuard, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -25,6 +26,34 @@ pub(crate) const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(150);
 const LOCK_OWNER_RECORD_LIMIT: usize = 2048;
 const LOCK_OWNER_HOST_LIMIT: usize = 128;
 const LOCK_OWNER_COMMAND_LIMIT: usize = 200;
+
+static CACHE_WRITE_STATE: OnceLock<Mutex<usize>> = OnceLock::new();
+
+fn cache_write_state() -> MutexGuard<'static, usize> {
+    CACHE_WRITE_STATE
+        .get_or_init(|| Mutex::new(0))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Admission held for the full duration of a cache persistence operation.
+/// Maintenance lock acquisition takes the same mutex around the OS-lock
+/// attempt and ownership mark, making the two transitions mutually exclusive.
+pub(crate) struct CacheWriteAdmission {
+    _state: MutexGuard<'static, usize>,
+}
+
+pub(crate) fn try_admit_cache_write() -> Option<CacheWriteAdmission> {
+    let state = match CACHE_WRITE_STATE.get_or_init(|| Mutex::new(0)).try_lock()
+    {
+        Ok(state) => state,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+            poisoned.into_inner()
+        }
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+    };
+    (*state == 0).then_some(CacheWriteAdmission { _state: state })
+}
 
 /// An owning guard for the shared vault-maintenance lock.
 ///
@@ -50,11 +79,13 @@ impl std::fmt::Debug for MaintenanceLock {
 
 impl Drop for MaintenanceLock {
     fn drop(&mut self) {
+        let mut active_locks = cache_write_state();
         // Owner data is diagnostic only. A failed clear must never turn a
         // successful acquisition into a reported contention or release the
         // operating-system lock early.
         clear_owner_record(&mut self.file);
         let _ = FileExt::unlock(&self.file);
+        *active_locks = active_locks.saturating_sub(1);
     }
 }
 
@@ -524,7 +555,17 @@ pub(crate) fn try_acquire_lock() -> Result<MaintenanceLock, LockAcquireError> {
             error,
         })?;
 
-    match file.try_lock_exclusive() {
+    let acquisition = {
+        let mut active_locks = cache_write_state();
+        match file.try_lock_exclusive() {
+            Ok(()) => {
+                *active_locks += 1;
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    };
+    match acquisition {
         Ok(()) => {
             let acquired_at = Instant::now();
             let mut file = file;
@@ -672,23 +713,35 @@ pub(crate) fn acquire_lock_waiting_with_clock(
     let mut last_owner: Option<(Option<LockOwnerRecord>, OwnerLiveness)> = None;
     let outcome = poll_lock(
         timeout,
-        || match file.try_lock_exclusive() {
-            Ok(()) => Ok(Some(())),
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                let diagnostic =
-                    lock_owner_diagnostic_for_host(&mut file, &local_host);
-                let key = (diagnostic.owner.clone(), diagnostic.liveness);
-                if last_owner.as_ref() != Some(&key) {
-                    last_owner = Some(key);
-                    emit_lock_wait_event(
-                        timeout,
-                        LockWaitEvent::Contended(diagnostic),
-                        &mut on_event,
-                    );
+        || {
+            let acquisition = {
+                let mut active_locks = cache_write_state();
+                match file.try_lock_exclusive() {
+                    Ok(()) => {
+                        *active_locks += 1;
+                        Ok(Some(()))
+                    }
+                    Err(error) => Err(error),
                 }
-                Ok(None)
+            };
+            match acquisition {
+                Ok(acquired) => Ok(acquired),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    let diagnostic =
+                        lock_owner_diagnostic_for_host(&mut file, &local_host);
+                    let key = (diagnostic.owner.clone(), diagnostic.liveness);
+                    if last_owner.as_ref() != Some(&key) {
+                        last_owner = Some(key);
+                        emit_lock_wait_event(
+                            timeout,
+                            LockWaitEvent::Contended(diagnostic),
+                            &mut on_event,
+                        );
+                    }
+                    Ok(None)
+                }
+                Err(error) => Err(error),
             }
-            Err(error) => Err(error),
         },
         now,
         sleep,
@@ -938,6 +991,29 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
         Arc,
     };
+
+    #[test]
+    fn cache_write_admission_never_waits_for_another_admission_transition() {
+        let state = cache_write_state();
+        let (started, started_rx) = std::sync::mpsc::channel();
+        let (finished, finished_rx) = std::sync::mpsc::channel();
+        let admission_thread = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            let admitted = try_admit_cache_write().is_some();
+            finished.send(admitted).unwrap();
+            admitted
+        });
+
+        started_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("admission thread started");
+        let attempt = finished_rx.recv_timeout(Duration::from_secs(1));
+        drop(state);
+        let joined_attempt = admission_thread.join().unwrap();
+
+        assert_eq!(attempt, Ok(false));
+        assert!(!joined_attempt);
+    }
 
     #[test]
     fn git_command_runs_auto_maintenance_in_foreground() {

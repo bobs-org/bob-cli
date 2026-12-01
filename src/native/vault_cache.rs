@@ -1,0 +1,969 @@
+//! Shared per-file facts cache for read-only vault scans.
+//!
+//! Callers own membership and parsing. This module owns the sorted file
+//! inventory, fingerprint validation, namespace identity, and best-effort
+//! persistence shared by those callers.
+
+use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::{env as bob_env, ob};
+
+const ENVELOPE_SCHEMA: u32 = 1;
+const RACY_WINDOW: Duration = Duration::from_secs(2);
+const STALE_TEMP_AGE: Duration = Duration::from_secs(10 * 60);
+
+#[derive(Debug)]
+pub(crate) struct CacheError {
+    pub(crate) path: PathBuf,
+    pub(crate) error: io::Error,
+}
+
+impl CacheError {
+    pub(crate) fn new(path: impl Into<PathBuf>, error: io::Error) -> Self {
+        Self {
+            path: path.into(),
+            error,
+        }
+    }
+}
+
+/// Walk a caller-selected set of regular files. The directory predicate lets
+/// consumers retain their own hidden-directory and archive policies.
+pub(crate) fn inventory(
+    vault: &Path,
+    mut descend_directory: impl FnMut(&OsStr) -> bool,
+    mut include_file: impl FnMut(&Path) -> bool,
+) -> Result<Vec<PathBuf>, CacheError> {
+    fn walk(
+        directory: &Path,
+        descend_directory: &mut impl FnMut(&OsStr) -> bool,
+        include_file: &mut impl FnMut(&Path) -> bool,
+        paths: &mut Vec<PathBuf>,
+    ) -> Result<(), CacheError> {
+        let entries = fs::read_dir(directory)
+            .map_err(|error| CacheError::new(directory, error))?;
+        for entry in entries {
+            let entry =
+                entry.map_err(|error| CacheError::new(directory, error))?;
+            let path = entry.path();
+            let kind = entry
+                .file_type()
+                .map_err(|error| CacheError::new(&path, error))?;
+            if kind.is_dir() {
+                if descend_directory(&entry.file_name()) {
+                    walk(&path, descend_directory, include_file, paths)?;
+                }
+            } else if kind.is_file() && include_file(&path) {
+                paths.push(path);
+            }
+        }
+        Ok(())
+    }
+
+    let mut paths = Vec::new();
+    walk(vault, &mut descend_directory, &mut include_file, &mut paths)?;
+    paths.sort();
+    Ok(paths)
+}
+
+pub(crate) fn markdown_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
+
+/// Load one versioned namespace over a fresh caller-selected inventory.
+/// Parser failures remain source errors; every cache failure is a silent miss.
+pub(crate) fn load_namespace<T>(
+    vault: &Path,
+    paths: &[PathBuf],
+    namespace: &str,
+    namespace_schema: u32,
+    input_fingerprint: &[u8],
+    mut parse: impl FnMut(&Path, &str, &[u8]) -> Result<Vec<T>, CacheError>,
+) -> Result<BTreeMap<String, Vec<T>>, CacheError>
+where
+    T: Serialize + DeserializeOwned + Clone,
+{
+    load_namespace_at(
+        vault,
+        paths,
+        namespace,
+        namespace_schema,
+        input_fingerprint,
+        SystemTime::now,
+        ob::try_admit_cache_write,
+        &mut parse,
+    )
+}
+
+fn load_namespace_at<T, Admission>(
+    vault: &Path,
+    paths: &[PathBuf],
+    namespace: &str,
+    namespace_schema: u32,
+    input_fingerprint: &[u8],
+    mut clock: impl FnMut() -> SystemTime,
+    mut admit_cache_write: impl FnMut() -> Option<Admission>,
+    parse: &mut impl FnMut(&Path, &str, &[u8]) -> Result<Vec<T>, CacheError>,
+) -> Result<BTreeMap<String, Vec<T>>, CacheError>
+where
+    T: Serialize + DeserializeOwned + Clone,
+{
+    if namespace.is_empty()
+        || !namespace
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+    {
+        return Err(CacheError::new(
+            vault,
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid cache namespace",
+            ),
+        ));
+    }
+
+    let bypass = bob_env::var("BOB_NO_CACHE").is_ok_and(|value| value == "1");
+    if bypass {
+        return parse_inventory(vault, paths, parse);
+    }
+
+    let canonical_vault = fs::canonicalize(vault).ok();
+    let build = BuildIdentity::current();
+    let (Some(canonical_vault), Some(build)) = (canonical_vault, build) else {
+        return parse_inventory(vault, paths, parse);
+    };
+    let vault_identity = canonical_vault.to_string_lossy().into_owned();
+    let input_sha256 = digest(input_fingerprint);
+    let vault_key = digest(vault_identity.as_bytes());
+    let cache_root = bob_env::bob_cli_cache_dir()
+        .join("vault-cache")
+        .join(vault_key);
+    let cache_path = cache_root.join(format!("{namespace}.json"));
+
+    let old_bytes = fs::read(&cache_path).ok();
+    let old_envelope = old_bytes
+        .as_deref()
+        .and_then(|bytes| {
+            serde_json::from_slice::<Envelope<Vec<T>>>(bytes).ok()
+        })
+        .filter(|envelope| {
+            envelope.schema == ENVELOPE_SCHEMA
+                && envelope.namespace == namespace
+                && envelope.namespace_schema == namespace_schema
+                && envelope.vault_identity == vault_identity
+                && envelope.input_sha256 == input_sha256
+                && envelope.package_version == env!("CARGO_PKG_VERSION")
+                && envelope.build == build
+        });
+
+    let mut entries = BTreeMap::new();
+    let mut output = BTreeMap::new();
+    for path in paths {
+        let relative_path = path.strip_prefix(vault).map_err(|error| {
+            CacheError::new(
+                path,
+                io::Error::new(io::ErrorKind::InvalidInput, error),
+            )
+        })?;
+        let relative = relative_path.to_string_lossy().replace('\\', "/");
+        let before = Fingerprint::from_path(path);
+        let cached = old_envelope
+            .as_ref()
+            .and_then(|envelope| envelope.files.get(&relative));
+
+        if let (Some(fingerprint), Some(cached)) = (before.as_ref(), cached)
+            && fingerprint.is_trustworthy()
+            && !cached.racy
+            && &cached.fingerprint == fingerprint
+        {
+            output.insert(relative.clone(), cached.facts.clone());
+            entries.insert(relative, cached.clone());
+            continue;
+        }
+
+        let read_started = clock();
+        let mut file =
+            File::open(path).map_err(|error| CacheError::new(path, error))?;
+        let mut contents = Vec::new();
+        file.read_to_end(&mut contents)
+            .map_err(|error| CacheError::new(path, error))?;
+        let content_sha256 = digest(&contents);
+        let after = Fingerprint::from_path(path);
+
+        let facts = if let Some(cached) = cached
+            && cached.content_sha256 == content_sha256
+        {
+            cached.facts.clone()
+        } else {
+            parse(path, &relative, &contents)?
+        };
+        output.insert(relative.clone(), facts.clone());
+
+        if let (Some(before), Some(after)) = (before, after)
+            && before.is_trustworthy()
+            && after.is_trustworthy()
+            && before == after
+        {
+            let racy = is_racy(after.mtime_ns, read_started);
+            entries.insert(
+                relative,
+                CacheEntry {
+                    fingerprint: after,
+                    content_sha256,
+                    racy,
+                    facts,
+                },
+            );
+        }
+    }
+
+    let envelope = Envelope {
+        schema: ENVELOPE_SCHEMA,
+        namespace: namespace.to_string(),
+        namespace_schema,
+        vault_identity,
+        input_sha256,
+        package_version: env!("CARGO_PKG_VERSION").to_string(),
+        build,
+        files: entries,
+    };
+    if let (Ok(new_bytes), Some(old_bytes)) =
+        (serde_json::to_vec(&envelope), old_bytes.as_deref())
+        && new_bytes == old_bytes
+    {
+        return Ok(output);
+    }
+
+    if let Ok(bytes) = serde_json::to_vec(&envelope)
+        && let Some(admission) = admit_cache_write()
+    {
+        let _admission = admission;
+        persist(&cache_root, &cache_path, namespace, &bytes);
+    }
+    Ok(output)
+}
+
+fn parse_inventory<T>(
+    vault: &Path,
+    paths: &[PathBuf],
+    parse: &mut impl FnMut(&Path, &str, &[u8]) -> Result<Vec<T>, CacheError>,
+) -> Result<BTreeMap<String, Vec<T>>, CacheError> {
+    let mut output = BTreeMap::new();
+    for path in paths {
+        let relative_path = path.strip_prefix(vault).map_err(|error| {
+            CacheError::new(
+                path,
+                io::Error::new(io::ErrorKind::InvalidInput, error),
+            )
+        })?;
+        let relative = relative_path.to_string_lossy().replace('\\', "/");
+        let contents =
+            fs::read(path).map_err(|error| CacheError::new(path, error))?;
+        let facts = parse(path, &relative, &contents)?;
+        output.insert(relative, facts);
+    }
+    Ok(output)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct Envelope<T> {
+    schema: u32,
+    namespace: String,
+    namespace_schema: u32,
+    vault_identity: String,
+    input_sha256: String,
+    package_version: String,
+    build: BuildIdentity,
+    files: BTreeMap<String, CacheEntry<T>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct CacheEntry<T> {
+    fingerprint: Fingerprint,
+    content_sha256: String,
+    racy: bool,
+    facts: T,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct BuildIdentity {
+    executable: String,
+    fingerprint: Fingerprint,
+}
+
+impl BuildIdentity {
+    fn current() -> Option<Self> {
+        let executable =
+            fs::canonicalize(std::env::current_exe().ok()?).ok()?;
+        let fingerprint = Fingerprint::from_path(&executable)?;
+        fingerprint.is_trustworthy().then(|| Self {
+            executable: executable.to_string_lossy().into_owned(),
+            fingerprint,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct Fingerprint {
+    size: Option<u64>,
+    mtime_ns: Option<i128>,
+    #[serde(default)]
+    device: Option<u64>,
+    #[serde(default)]
+    inode: Option<u64>,
+    #[serde(default)]
+    ctime_ns: Option<i128>,
+}
+
+impl Fingerprint {
+    fn from_path(path: &Path) -> Option<Self> {
+        let metadata = fs::metadata(path).ok()?;
+        let modified = metadata.modified().ok()?;
+        let mtime_ns = system_time_ns(modified);
+        #[cfg(unix)]
+        let (device, inode, ctime_ns) = {
+            use std::os::unix::fs::MetadataExt;
+            (
+                Some(metadata.dev()),
+                Some(metadata.ino()),
+                Some(
+                    i128::from(metadata.ctime()) * 1_000_000_000
+                        + i128::from(metadata.ctime_nsec()),
+                ),
+            )
+        };
+        #[cfg(not(unix))]
+        let (device, inode, ctime_ns) = (None, None, None);
+        Some(Self {
+            size: Some(metadata.len()),
+            mtime_ns,
+            device,
+            inode,
+            ctime_ns,
+        })
+    }
+
+    fn is_trustworthy(&self) -> bool {
+        if self.size.is_none() || self.mtime_ns.is_none() {
+            return false;
+        }
+        #[cfg(unix)]
+        if self.device.is_none()
+            || self.inode.is_none()
+            || self.ctime_ns.is_none()
+        {
+            return false;
+        }
+        true
+    }
+}
+
+fn is_racy(mtime_ns: Option<i128>, read_started: SystemTime) -> bool {
+    let Some(mtime_ns) = mtime_ns else {
+        return true;
+    };
+    let Some(read_started_ns) = system_time_ns(read_started) else {
+        return true;
+    };
+    let window_ns = i128::try_from(RACY_WINDOW.as_nanos()).unwrap_or(i128::MAX);
+    mtime_ns >= read_started_ns.saturating_sub(window_ns)
+}
+
+fn system_time_ns(value: SystemTime) -> Option<i128> {
+    match value.duration_since(UNIX_EPOCH) {
+        Ok(duration) => Some(
+            i128::from(duration.as_secs()) * 1_000_000_000
+                + i128::from(duration.subsec_nanos()),
+        ),
+        Err(error) => {
+            let duration = error.duration();
+            Some(
+                -(i128::from(duration.as_secs()) * 1_000_000_000
+                    + i128::from(duration.subsec_nanos())),
+            )
+        }
+    }
+}
+
+fn digest(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+fn persist(
+    cache_root: &Path,
+    cache_path: &Path,
+    namespace: &str,
+    bytes: &[u8],
+) {
+    if bob_env::ensure_bob_cli_cache_dir().is_err() {
+        return;
+    }
+    if fs::create_dir_all(cache_root).is_err() {
+        return;
+    }
+    set_private_directory_permissions(cache_root);
+    if let Some(parent) = cache_root.parent() {
+        set_private_directory_permissions(parent);
+        if let Some(app_cache_dir) = parent.parent() {
+            set_private_directory_permissions(app_cache_dir);
+        }
+    }
+    sweep_stale_temps(cache_root, namespace);
+
+    for attempt in 0..8_u8 {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or_default();
+        let temp_path = cache_root.join(format!(
+            ".{namespace}.tmp-{}-{unique}-{attempt}",
+            std::process::id()
+        ));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        set_private_file_mode(&mut options);
+        let Ok(mut file) = options.open(&temp_path) else {
+            continue;
+        };
+        if file.write_all(bytes).is_err() || file.flush().is_err() {
+            let _ = fs::remove_file(&temp_path);
+            return;
+        }
+        set_private_file_permissions(&file);
+        drop(file);
+        if fs::rename(&temp_path, cache_path).is_ok() {
+            return;
+        }
+        let _ = fs::remove_file(&temp_path);
+        return;
+    }
+}
+
+fn sweep_stale_temps(cache_root: &Path, namespace: &str) {
+    let prefix = format!(".{namespace}.tmp-");
+    let now = SystemTime::now();
+    let Ok(entries) = fs::read_dir(cache_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(&prefix) {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .ok()
+            .and_then(|metadata| metadata.modified().ok())
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age >= STALE_TEMP_AGE);
+        if stale {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+#[cfg(unix)]
+fn set_private_directory_permissions(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+}
+
+#[cfg(not(unix))]
+fn set_private_directory_permissions(_path: &Path) {}
+
+#[cfg(unix)]
+fn set_private_file_mode(options: &mut OpenOptions) {
+    use std::os::unix::fs::OpenOptionsExt;
+    options.mode(0o600);
+}
+
+#[cfg(not(unix))]
+fn set_private_file_mode(_options: &mut OpenOptions) {}
+
+#[cfg(unix)]
+fn set_private_file_permissions(file: &File) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+}
+
+#[cfg(not(unix))]
+fn set_private_file_permissions(_file: &File) {}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        ffi::OsStr,
+        fs,
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc, Mutex, MutexGuard,
+        },
+        time::{Duration, Instant},
+    };
+
+    use super::*;
+    use crate::native::{env::TestEnvGuard, ob};
+
+    fn serial_cache_test() -> MutexGuard<'static, ()> {
+        static TEST_LOCK: Mutex<()> = Mutex::new(());
+        TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn scoped_cache_env(cache_home: &Path) -> TestEnvGuard {
+        TestEnvGuard::set(&[
+            ("XDG_CACHE_HOME", Some(cache_home.as_os_str())),
+            ("BOB_NO_CACHE", None),
+        ])
+    }
+
+    fn markdown_paths(vault: &Path) -> Vec<PathBuf> {
+        inventory(
+            vault,
+            |name| {
+                !name.to_string_lossy().starts_with('.')
+                    && !crate::native::is_always_excluded_note_directory_name(
+                        name,
+                    )
+            },
+            markdown_file,
+        )
+        .unwrap()
+    }
+
+    fn load_strings(
+        vault: &Path,
+        paths: &[PathBuf],
+        parser_calls: Arc<AtomicUsize>,
+        clock: SystemTime,
+    ) -> BTreeMap<String, Vec<String>> {
+        load_strings_with(
+            vault,
+            paths,
+            parser_calls,
+            clock,
+            "test",
+            1,
+            b"settings",
+        )
+    }
+
+    fn load_strings_with(
+        vault: &Path,
+        paths: &[PathBuf],
+        parser_calls: Arc<AtomicUsize>,
+        clock: SystemTime,
+        namespace: &str,
+        schema: u32,
+        input: &[u8],
+    ) -> BTreeMap<String, Vec<String>> {
+        load_strings_using_admission(
+            vault,
+            paths,
+            parser_calls,
+            clock,
+            namespace,
+            schema,
+            input,
+            || Some(()),
+        )
+    }
+
+    fn load_strings_with_real_admission(
+        vault: &Path,
+        paths: &[PathBuf],
+        parser_calls: Arc<AtomicUsize>,
+        clock: SystemTime,
+    ) -> BTreeMap<String, Vec<String>> {
+        load_strings_using_admission(
+            vault,
+            paths,
+            parser_calls,
+            clock,
+            "test",
+            1,
+            b"settings",
+            ob::try_admit_cache_write,
+        )
+    }
+
+    fn load_strings_using_admission<Admission>(
+        vault: &Path,
+        paths: &[PathBuf],
+        parser_calls: Arc<AtomicUsize>,
+        clock: SystemTime,
+        namespace: &str,
+        schema: u32,
+        input: &[u8],
+        admit_cache_write: impl FnMut() -> Option<Admission>,
+    ) -> BTreeMap<String, Vec<String>> {
+        load_namespace_at(
+            vault,
+            paths,
+            namespace,
+            schema,
+            input,
+            || clock,
+            admit_cache_write,
+            &mut |path, _, bytes| {
+                parser_calls.fetch_add(1, Ordering::SeqCst);
+                let text = std::str::from_utf8(bytes).map_err(|error| {
+                    CacheError::new(
+                        path,
+                        io::Error::new(io::ErrorKind::InvalidData, error),
+                    )
+                })?;
+                Ok(vec![text.to_string()])
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn inventory_is_sorted_and_keeps_caller_membership_policy() {
+        let _serial = serial_cache_test();
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        fs::create_dir_all(vault.join("B")).unwrap();
+        fs::create_dir_all(vault.join(".hidden")).unwrap();
+        fs::create_dir_all(vault.join("_conflicts")).unwrap();
+        fs::write(vault.join("B/z.MD"), "z").unwrap();
+        fs::write(vault.join("a.md"), "a").unwrap();
+        fs::write(vault.join(".hidden/n.md"), "hidden").unwrap();
+        fs::write(vault.join("_conflicts/n.md"), "conflict").unwrap();
+
+        let paths = markdown_paths(&vault);
+        let relative = paths
+            .iter()
+            .map(|path| path.strip_prefix(&vault).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(relative, [Path::new("B/z.MD"), Path::new("a.md")]);
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                vault.join("a.md"),
+                vault.join("link.md"),
+            )
+            .unwrap();
+            assert_eq!(markdown_paths(&vault).len(), 2);
+        }
+    }
+
+    #[test]
+    fn warm_hit_avoids_parser_and_does_not_rewrite_cache() {
+        let _serial = serial_cache_test();
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let cache_home = temp.path().join("cache");
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("Note.md"), "stable input").unwrap();
+        let _env = scoped_cache_env(&cache_home);
+        let paths = markdown_paths(&vault);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let safe_time = SystemTime::now() + Duration::from_secs(5);
+
+        let first = load_strings(&vault, &paths, calls.clone(), safe_time);
+        assert_eq!(first["Note.md"], ["stable input"]);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let cache_path = cache_file(&cache_home, &vault, "test");
+        let before_bytes = fs::read(&cache_path).unwrap();
+        let before_metadata = fs::metadata(&cache_path).unwrap();
+
+        let second = load_strings(&vault, &paths, calls.clone(), safe_time);
+        assert_eq!(second, first);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(fs::read(&cache_path).unwrap(), before_bytes);
+        assert_eq!(
+            fs::metadata(&cache_path).unwrap().modified().unwrap(),
+            before_metadata.modified().unwrap()
+        );
+    }
+
+    #[test]
+    fn racy_entries_are_reread_until_a_stable_reread() {
+        let _serial = serial_cache_test();
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let cache_home = temp.path().join("cache");
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("Note.md"), "new file").unwrap();
+        let _env = scoped_cache_env(&cache_home);
+        let paths = markdown_paths(&vault);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let early = SystemTime::now();
+
+        load_strings(&vault, &paths, calls.clone(), early);
+        let cache_path = cache_file(&cache_home, &vault, "test");
+        let envelope: serde_json::Value =
+            serde_json::from_slice(&fs::read(&cache_path).unwrap()).unwrap();
+        assert_eq!(envelope["files"]["Note.md"]["racy"], true);
+
+        let stable = SystemTime::now() + Duration::from_secs(5);
+        load_strings(&vault, &paths, calls.clone(), stable);
+        let envelope: serde_json::Value =
+            serde_json::from_slice(&fs::read(&cache_path).unwrap()).unwrap();
+        assert_eq!(envelope["files"]["Note.md"]["racy"], false);
+        let calls_after_reread = calls.load(Ordering::SeqCst);
+        load_strings(&vault, &paths, calls.clone(), stable);
+        assert_eq!(calls.load(Ordering::SeqCst), calls_after_reread);
+    }
+
+    #[test]
+    fn input_schema_file_and_vault_changes_invalidate_the_right_facts() {
+        let _serial = serial_cache_test();
+        let temp = tempfile::tempdir().unwrap();
+        let cache_home = temp.path().join("cache");
+        let vault = temp.path().join("vault");
+        let other_vault = temp.path().join("other-vault");
+        fs::create_dir_all(&vault).unwrap();
+        fs::create_dir_all(&other_vault).unwrap();
+        let note = vault.join("Note.md");
+        let other_note = other_vault.join("Note.md");
+        fs::write(&note, "one").unwrap();
+        fs::write(&other_note, "two").unwrap();
+        let original_mtime = fs::metadata(&note).unwrap().modified().unwrap();
+        let safe_time = SystemTime::now() + Duration::from_secs(5);
+        let _env = scoped_cache_env(&cache_home);
+        let paths = markdown_paths(&vault);
+        let other_paths = markdown_paths(&other_vault);
+        let calls = Arc::new(AtomicUsize::new(0));
+
+        load_strings(&vault, &paths, calls.clone(), safe_time);
+        let first_cache = cache_file(&cache_home, &vault, "test");
+        load_strings(&other_vault, &other_paths, calls.clone(), safe_time);
+        let other_cache = cache_file(&cache_home, &other_vault, "test");
+        assert_ne!(first_cache, other_cache);
+
+        load_strings_with(
+            &vault,
+            &paths,
+            calls.clone(),
+            safe_time,
+            "test",
+            1,
+            b"different settings",
+        );
+        load_strings_with(
+            &vault,
+            &paths,
+            calls.clone(),
+            safe_time,
+            "test",
+            2,
+            b"different settings",
+        );
+        fs::write(&first_cache, b"corrupt JSON").unwrap();
+        load_strings_with(
+            &vault,
+            &paths,
+            calls.clone(),
+            safe_time,
+            "test",
+            2,
+            b"different settings",
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 5);
+
+        let original = Fingerprint::from_path(&note).unwrap();
+        let replacement = vault.join("replacement.tmp");
+        fs::write(&replacement, "two").unwrap();
+        let file = OpenOptions::new().write(true).open(&replacement).unwrap();
+        file.set_times(fs::FileTimes::new().set_modified(original_mtime))
+            .unwrap();
+        fs::rename(replacement, &note).unwrap();
+        assert_ne!(Fingerprint::from_path(&note).unwrap(), original);
+        let edited = load_strings_with(
+            &vault,
+            &paths,
+            calls.clone(),
+            safe_time,
+            "test",
+            2,
+            b"different settings",
+        );
+        assert_eq!(edited["Note.md"], ["two"]);
+        assert_eq!(calls.load(Ordering::SeqCst), 6);
+
+        let created = vault.join("Created.md");
+        fs::write(&created, "created").unwrap();
+        let paths = markdown_paths(&vault);
+        let with_create = load_strings_with(
+            &vault,
+            &paths,
+            calls.clone(),
+            safe_time,
+            "test",
+            2,
+            b"different settings",
+        );
+        assert_eq!(with_create["Created.md"], ["created"]);
+        assert_eq!(calls.load(Ordering::SeqCst), 7);
+
+        fs::rename(&created, vault.join("Renamed.md")).unwrap();
+        fs::remove_file(&note).unwrap();
+        let paths = markdown_paths(&vault);
+        let after_rename_delete = load_strings_with(
+            &vault,
+            &paths,
+            calls.clone(),
+            safe_time,
+            "test",
+            2,
+            b"different settings",
+        );
+        assert!(!after_rename_delete.contains_key("Note.md"));
+        assert!(!after_rename_delete.contains_key("Created.md"));
+        assert!(after_rename_delete.contains_key("Renamed.md"));
+        assert_eq!(calls.load(Ordering::SeqCst), 8);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let alias = temp.path().join("vault-alias");
+            symlink(&other_vault, &alias).unwrap();
+            let alias_paths = markdown_paths(&alias);
+            load_strings(&alias, &alias_paths, calls.clone(), safe_time);
+            assert_eq!(calls.load(Ordering::SeqCst), 8);
+            assert_eq!(cache_file(&cache_home, &alias, "test"), other_cache);
+        }
+    }
+
+    #[test]
+    fn unavailable_storage_falls_back_without_changing_scan_results() {
+        let _serial = serial_cache_test();
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let cache_home = temp.path().join("cache");
+        fs::create_dir_all(&vault).unwrap();
+        fs::create_dir_all(&cache_home).unwrap();
+        fs::write(vault.join("Note.md"), "source").unwrap();
+        fs::write(cache_home.join("bob-cli"), "not a directory").unwrap();
+        let _env = scoped_cache_env(&cache_home);
+        let paths = markdown_paths(&vault);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let result = load_strings(
+            &vault,
+            &paths,
+            calls.clone(),
+            SystemTime::now() + Duration::from_secs(5),
+        );
+        assert_eq!(result["Note.md"], ["source"]);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn bypass_does_not_read_repair_or_create_cache_state() {
+        let _serial = serial_cache_test();
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let cache_home = temp.path().join("cache");
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("Note.md"), "source").unwrap();
+        let _env = scoped_cache_env(&cache_home);
+        let paths = markdown_paths(&vault);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let normal_time = SystemTime::now() + Duration::from_secs(5);
+        load_strings(&vault, &paths, calls.clone(), normal_time);
+        let cache_path = cache_file(&cache_home, &vault, "test");
+        fs::write(&cache_path, b"corrupt").unwrap();
+        let corrupt_bytes = fs::read(&cache_path).unwrap();
+        let corrupt_metadata = fs::metadata(&cache_path).unwrap();
+
+        let _bypass =
+            TestEnvGuard::set(&[("BOB_NO_CACHE", Some(OsStr::new("1")))]);
+        let result = load_strings(&vault, &paths, calls, normal_time);
+        assert_eq!(result["Note.md"], ["source"]);
+        assert_eq!(fs::read(&cache_path).unwrap(), corrupt_bytes);
+        assert_eq!(
+            fs::metadata(&cache_path).unwrap().modified().unwrap(),
+            corrupt_metadata.modified().unwrap()
+        );
+    }
+
+    #[test]
+    fn maintenance_lock_suppresses_all_cache_mutation_but_keeps_results() {
+        let _serial = serial_cache_test();
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let cache_home = temp.path().join("cache");
+        let lock_file = temp.path().join("maintenance.lock");
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("Note.md"), "source").unwrap();
+        let _env = TestEnvGuard::set(&[
+            ("XDG_CACHE_HOME", Some(cache_home.as_os_str())),
+            ("BOB_NO_CACHE", None),
+            ("BOB_VAULT_SYNC_LOCK_FILE", Some(lock_file.as_os_str())),
+        ]);
+        let paths = markdown_paths(&vault);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let lock = ob::try_acquire_lock().expect("acquire maintenance lock");
+        let result = load_strings_with_real_admission(
+            &vault,
+            &paths,
+            calls.clone(),
+            SystemTime::now() + Duration::from_secs(5),
+        );
+        assert_eq!(result["Note.md"], ["source"]);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(!cache_home.join("bob-cli/vault-cache").exists());
+        assert!(ob::try_admit_cache_write().is_none());
+        drop(lock);
+    }
+
+    #[test]
+    fn waiting_maintenance_lock_also_suppresses_cache_mutation() {
+        let _serial = serial_cache_test();
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let cache_home = temp.path().join("cache");
+        let lock_file = temp.path().join("maintenance.lock");
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("Note.md"), "source").unwrap();
+        let _env = TestEnvGuard::set(&[
+            ("XDG_CACHE_HOME", Some(cache_home.as_os_str())),
+            ("BOB_NO_CACHE", None),
+            ("BOB_VAULT_SYNC_LOCK_FILE", Some(lock_file.as_os_str())),
+        ]);
+        let paths = markdown_paths(&vault);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let lock = ob::acquire_lock_waiting_with_clock(
+            Duration::from_secs(1),
+            Instant::now,
+            |_| {},
+            |_| {},
+        )
+        .expect("acquire maintenance lock through wait path");
+        let result = load_strings_with_real_admission(
+            &vault,
+            &paths,
+            calls.clone(),
+            SystemTime::now() + Duration::from_secs(5),
+        );
+        assert_eq!(result["Note.md"], ["source"]);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(!cache_home.join("bob-cli/vault-cache").exists());
+        drop(lock);
+    }
+
+    fn cache_file(cache_home: &Path, vault: &Path, namespace: &str) -> PathBuf {
+        let vault_identity = fs::canonicalize(vault).unwrap();
+        let key = digest(vault_identity.to_string_lossy().as_bytes());
+        cache_home
+            .join("bob-cli/vault-cache")
+            .join(key)
+            .join(format!("{namespace}.json"))
+    }
+}

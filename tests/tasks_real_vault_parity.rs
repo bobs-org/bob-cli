@@ -423,16 +423,27 @@ fn assert_task_sets_equal(
 }
 
 fn run_json_query(vault: &Path, now: &str, args: &[&str]) -> Value {
+    let cache_home = env::temp_dir().join(format!(
+        "bob-cli-real-parity-cache-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock before UNIX_EPOCH")
+            .as_nanos()
+    ));
     let output = Command::new(BOB_BIN)
         .arg("query")
         .arg("--bob-dir")
         .arg(vault)
         .args(args)
         .env("BOB_NOW", now)
+        .env("XDG_CACHE_HOME", &cache_home)
+        .env_remove("BOB_NO_CACHE")
         .output()
         .unwrap_or_else(|error| {
             panic!("run bob query against {}: {error}", vault.display())
         });
+    let _ = fs::remove_dir_all(cache_home);
     assert_success(&output);
     serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
         panic!("parse query JSON: {error}\n{}", format_output(&output))

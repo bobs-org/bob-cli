@@ -1,8 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    ffi::OsStr,
-    fs,
-    path::{Path, PathBuf},
+    io,
+    path::Path,
 };
 
 use chrono::NaiveDateTime;
@@ -10,9 +9,12 @@ use chrono::NaiveDateTime;
 use super::{
     parse::frontmatter_block,
     settings::TasksSettings,
-    task::{parse_list_line, StatusRegistry, Task, TaskFile},
+    task::{parse_list_line, StatusRegistry, Task, TaskFact, TaskFile},
 };
-use crate::native::dataview::DataviewError;
+use crate::native::{
+    dataview::DataviewError,
+    vault_cache::{self, CacheError},
+};
 
 #[derive(Debug)]
 pub(super) struct TaskIndex {
@@ -26,18 +28,45 @@ impl TaskIndex {
         now: NaiveDateTime,
     ) -> Result<Self, DataviewError> {
         let statuses = StatusRegistry::new(&settings.status_settings);
-        let mut markdown_paths = Vec::new();
-        collect_markdown_paths(vault, &mut markdown_paths)?;
-        markdown_paths.sort();
+        let markdown_paths = vault_cache::inventory(
+            vault,
+            |name| {
+                !name.to_string_lossy().starts_with('.')
+                    && !crate::native::is_always_excluded_note_directory_name(
+                        name,
+                    )
+            },
+            vault_cache::markdown_file,
+        )
+        .map_err(cache_error)?;
+        let input_fingerprint = serde_json::to_vec(settings)
+            .expect("Tasks settings are serializable");
+        let mut facts_by_path = vault_cache::load_namespace(
+            vault,
+            &markdown_paths,
+            "tasks",
+            1,
+            &input_fingerprint,
+            |path, relative, bytes| {
+                let contents = std::str::from_utf8(bytes).map_err(|error| {
+                    CacheError::new(
+                        path,
+                        io::Error::new(io::ErrorKind::InvalidData, error),
+                    )
+                })?;
+                Ok(parse_file_facts(
+                    contents,
+                    relative.to_string(),
+                    settings,
+                    &statuses,
+                    now,
+                ))
+            },
+        )
+        .map_err(cache_error)?;
 
         let mut tasks = Vec::new();
         for path in markdown_paths {
-            let contents = fs::read_to_string(&path).map_err(|error| {
-                DataviewError::NativeVaultRead {
-                    path: path.clone(),
-                    error,
-                }
-            })?;
             let relative_path = path.strip_prefix(vault).map_err(|error| {
                 DataviewError::TasksQuery {
                     message: format!(
@@ -48,18 +77,41 @@ impl TaskIndex {
             })?;
             let relative_path =
                 relative_path.to_string_lossy().replace('\\', "/");
-            parse_file(
-                &contents,
-                TaskFile::new(relative_path),
-                settings,
-                &statuses,
-                now,
-                &mut tasks,
-            );
+            if let Some(facts) = facts_by_path.remove(&relative_path) {
+                tasks.extend(facts.into_iter().map(|fact| {
+                    fact.into_task(&relative_path, &statuses, now)
+                }));
+            }
         }
         apply_dependencies(&mut tasks);
         Ok(Self { tasks })
     }
+}
+
+fn cache_error(error: CacheError) -> DataviewError {
+    DataviewError::NativeVaultRead {
+        path: error.path,
+        error: error.error,
+    }
+}
+
+fn parse_file_facts(
+    contents: &str,
+    relative_path: String,
+    settings: &TasksSettings,
+    statuses: &StatusRegistry,
+    now: NaiveDateTime,
+) -> Vec<TaskFact> {
+    let mut tasks = Vec::new();
+    parse_file(
+        contents,
+        TaskFile::new(relative_path),
+        settings,
+        statuses,
+        now,
+        &mut tasks,
+    );
+    tasks.into_iter().map(TaskFact::from_task).collect()
 }
 
 /// Minimal task facts needed by Daily Stats, parsed by the same Tasks
@@ -139,53 +191,6 @@ impl StatsTaskParser {
             })
             .collect()
     }
-}
-
-fn collect_markdown_paths(
-    directory: &Path,
-    paths: &mut Vec<PathBuf>,
-) -> Result<(), DataviewError> {
-    let entries = fs::read_dir(directory).map_err(|error| {
-        DataviewError::NativeVaultRead {
-            path: directory.to_path_buf(),
-            error,
-        }
-    })?;
-
-    for entry in entries {
-        let entry = entry.map_err(|error| DataviewError::NativeVaultRead {
-            path: directory.to_path_buf(),
-            error,
-        })?;
-        let path = entry.path();
-        let file_type = entry.file_type().map_err(|error| {
-            DataviewError::NativeVaultRead {
-                path: path.clone(),
-                error,
-            }
-        })?;
-        if file_type.is_dir() {
-            let name = entry.file_name();
-            // Honor the shared always-excluded note directories (which
-            // cover `_conflicts`, `_generated`, and `_templates`), so the
-            // Tasks index stops reading those trees like every other
-            // vault walk; dot directories stay excluded as before.
-            if !name.to_string_lossy().starts_with('.')
-                && !crate::native::is_always_excluded_note_directory_name(&name)
-            {
-                collect_markdown_paths(&path, paths)?;
-            }
-        } else if file_type.is_file() && is_markdown(&path) {
-            paths.push(path);
-        }
-    }
-    Ok(())
-}
-
-fn is_markdown(path: &Path) -> bool {
-    path.extension()
-        .and_then(OsStr::to_str)
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
 #[derive(Debug)]
@@ -466,6 +471,7 @@ fn update_fence(line: &str, fence: &mut Option<(char, usize)>) -> bool {
 mod tests {
     use super::*;
     use crate::native::env as bob_env;
+    use chrono::NaiveDate;
 
     fn parsed(contents: &str) -> Vec<Task> {
         let settings = TasksSettings::default();
@@ -484,6 +490,10 @@ mod tests {
 
     #[test]
     fn fixture_index_builds_hierarchy_and_skips_excluded_directories() {
+        let _no_cache = bob_env::TestEnvGuard::set(&[(
+            "BOB_NO_CACHE",
+            Some(std::ffi::OsStr::new("1")),
+        )]);
         let vault = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/tasks_parity/vault");
         let settings = TasksSettings::read(&vault).unwrap();
@@ -539,6 +549,138 @@ mod tests {
         assert_eq!(non_task_child.parent_line_number, Some(5));
         assert_eq!(non_task_child.parent_task_line_number, None);
         assert_eq!(parent.heading.as_deref(), Some("Nested Tasks"));
+    }
+
+    #[test]
+    fn warm_task_facts_rehydrate_clock_and_dependency_state() {
+        use std::time::{Duration, SystemTime};
+
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let cache_home = temp.path().join("cache");
+        std::fs::create_dir_all(&vault).unwrap();
+        let prerequisite = vault.join("A.md");
+        let dependent_path = vault.join("B.md");
+        std::fs::write(&prerequisite, "- [ ] prerequisite 🆔 base\n").unwrap();
+        std::fs::write(
+            &dependent_path,
+            "- [ ] dependent ⛔ base 📅 2026-07-11\n",
+        )
+        .unwrap();
+        let old_mtime = SystemTime::now() - Duration::from_secs(10);
+        for path in [&prerequisite, &dependent_path] {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_times(std::fs::FileTimes::new().set_modified(old_mtime))
+                .unwrap();
+        }
+        let _env = bob_env::TestEnvGuard::set(&[
+            ("XDG_CACHE_HOME", Some(cache_home.as_os_str())),
+            ("BOB_NO_CACHE", None),
+        ]);
+        let settings = TasksSettings::default();
+        let first_now = NaiveDate::from_ymd_opt(2026, 7, 10)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+        let first = TaskIndex::read(&vault, &settings, first_now).unwrap();
+        let first_dependent = first
+            .tasks
+            .iter()
+            .find(|task| {
+                task.id.is_empty() && task.description.starts_with("dependent")
+            })
+            .expect("dependent task");
+        assert!(first_dependent.is_blocked);
+        let first_urgency = first_dependent.urgency;
+
+        std::fs::write(&prerequisite, "- [x] prerequisite 🆔 base\n").unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&prerequisite)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(old_mtime))
+            .unwrap();
+        let second_now = NaiveDate::from_ymd_opt(2026, 7, 20)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+        let second = TaskIndex::read(&vault, &settings, second_now).unwrap();
+        let second_dependent = second
+            .tasks
+            .iter()
+            .find(|task| task.description.starts_with("dependent"))
+            .expect("dependent task after prerequisite change");
+        assert!(!second_dependent.is_blocked);
+        assert_ne!(second_dependent.urgency, first_urgency);
+    }
+
+    #[test]
+    #[ignore = "manual read-only measurement of the real vault cache floor"]
+    fn measure_real_vault_task_cache_components() {
+        use std::{ffi::OsStr, time::Instant};
+
+        let vault = bob_env::bob_dir();
+        let settings =
+            TasksSettings::read(&vault).expect("read Tasks settings");
+        let inventory_start = Instant::now();
+        let paths = vault_cache::inventory(
+            &vault,
+            |name| {
+                !name.to_string_lossy().starts_with('.')
+                    && !crate::native::is_always_excluded_note_directory_name(
+                        name,
+                    )
+            },
+            vault_cache::markdown_file,
+        )
+        .expect("inventory real vault");
+        let inventory_elapsed = inventory_start.elapsed();
+        let cache_home = tempfile::tempdir().unwrap();
+        let _cache_env = bob_env::TestEnvGuard::set(&[
+            ("XDG_CACHE_HOME", Some(cache_home.path().as_os_str())),
+            ("BOB_NO_CACHE", None),
+        ]);
+        let now = bob_env::current_datetime();
+
+        let cold_start = Instant::now();
+        let cold = TaskIndex::read(&vault, &settings, now).expect("cold index");
+        let cold_elapsed = cold_start.elapsed();
+        let warm_start = Instant::now();
+        let warm = TaskIndex::read(&vault, &settings, now).expect("warm index");
+        let warm_elapsed = warm_start.elapsed();
+        let _bypass = bob_env::TestEnvGuard::set(&[(
+            "BOB_NO_CACHE",
+            Some(OsStr::new("1")),
+        )]);
+        let bypass_start = Instant::now();
+        let bypass =
+            TaskIndex::read(&vault, &settings, now).expect("bypass index");
+        let bypass_elapsed = bypass_start.elapsed();
+        let serialized_bytes =
+            std::fs::read_dir(cache_home.path().join("bob-cli/vault-cache"))
+                .ok()
+                .and_then(|mut directories| directories.next())
+                .and_then(Result::ok)
+                .map(|directory| directory.path().join("tasks.json"))
+                .and_then(|path| std::fs::metadata(path).ok())
+                .map_or(0, |metadata| metadata.len());
+
+        assert_eq!(cold.tasks.len(), warm.tasks.len());
+        assert_eq!(cold.tasks.len(), bypass.tasks.len());
+        eprintln!(
+            "vault={} files={} tasks={} inventory_ms={:.3} cold_ms={:.3} warm_ms={:.3} bypass_ms={:.3} cache_bytes={}",
+            vault.display(),
+            paths.len(),
+            cold.tasks.len(),
+            inventory_elapsed.as_secs_f64() * 1000.0,
+            cold_elapsed.as_secs_f64() * 1000.0,
+            warm_elapsed.as_secs_f64() * 1000.0,
+            bypass_elapsed.as_secs_f64() * 1000.0,
+            serialized_bytes,
+        );
     }
 
     #[test]

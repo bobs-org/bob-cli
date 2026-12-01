@@ -415,8 +415,9 @@ unless their contract says otherwise.
 | --- | --- | --- |
 | `BOB_DIR` | `$HOME/bob` | Default vault root when `--bob-dir` is omitted; a leading `~` is expanded. |
 | `BOB_CONFIG_FILE` | `XDG_CONFIG_HOME/bob/config.yml`, else `~/.config/bob/config.yml` | Exact config file; empty means unset; leading `~` and `~/` expand. |
-| `BOB_DAY_FILE` | `<BOB_DIR>/YYYY/YYYYMMDD.md` for the selected day | Exact daily note path for commands that read the Pomodoro ledger. The configured `timezone` determines the selected day when set. |
-| `BOB_NOW` | Current time in configured `timezone`, else the host's system timezone | `YYYY-MM-DD`, `YYYY-MM-DD HH:MM[:SS]`, or a `T`-separated timestamp pins wall time. RFC 3339 values with an offset or `Z` pin an instant converted to Bob's timezone. Invalid text is ignored. |
+| `BOB_DAY_FILE` | `<BOB_DIR>/YYYY/YYYYMMDD.md` for the selected day | Daily note path for Pomodoro commands; `timezone` selects the day. |
+| `BOB_NOW` | Current time in configured or host timezone | Accepts `YYYY-MM-DD`, space- or `T`-separated timestamps, and RFC 3339 offsets or `Z`; invalid values are ignored. |
+| `BOB_NO_CACHE` | Shared vault fact cache enabled | Set to `1` to bypass shared cache reads and writes for one command. |
 | `BOB_PRIORITY_ROLL_SEED` | Fresh time/process-derived seed | A nonnegative integer seed makes `%p<N>` priority rolls reproducible. |
 | `BOB_CAPTURE_TEMPLATES_FILE` | `$XDG_STATE_HOME/bob-cli/capture/templates.json`, else `$HOME/.local/state/bob-cli/capture/templates.json` | Exact saved-template shelf file. |
 | `BOB_VAULT_SYNC_LOCK_FILE` | `$XDG_RUNTIME_DIR/bob_sync.lock` when that directory exists, otherwise `/tmp/bob_sync.lock` | Shared maintenance lock path for vault sync, nightly maintenance, task reconcile, task reroll, and theme/relation-label journal writes and renames. |

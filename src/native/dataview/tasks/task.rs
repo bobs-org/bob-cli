@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use chrono::{NaiveDate, NaiveDateTime};
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::settings::{StatusSettings, TaskFormat, TasksSettings};
 
@@ -163,7 +163,9 @@ impl StatusRegistry {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 pub(crate) enum Priority {
     Highest,
     High,
@@ -432,6 +434,148 @@ impl Task {
             is_blocking: false,
             urgency,
         })
+    }
+}
+
+/// Byte-derived one-file task facts cached independently of runtime status,
+/// dependency, and clock judgments.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TaskFact {
+    line_number: usize,
+    heading: Option<String>,
+    indentation: String,
+    list_marker: String,
+    original_markdown: String,
+    text: String,
+    description: String,
+    display_description: String,
+    description_without_tags: String,
+    status_symbol: String,
+    priority: Priority,
+    created: Option<String>,
+    start: Option<String>,
+    scheduled: Option<String>,
+    due: Option<String>,
+    done: Option<String>,
+    cancelled: Option<String>,
+    recurrence_rule: String,
+    on_completion: String,
+    id: String,
+    depends_on: Vec<String>,
+    tags: Vec<String>,
+    block_id: Option<String>,
+    parent_line_number: Option<usize>,
+    parent_task_line_number: Option<usize>,
+    child_line_numbers: Vec<usize>,
+    child_task_line_numbers: Vec<usize>,
+    root_line_number: usize,
+    is_root: bool,
+}
+
+impl TaskFact {
+    pub(super) fn from_task(task: Task) -> Self {
+        Self {
+            line_number: task.line_number,
+            heading: task.heading,
+            indentation: task.indentation,
+            list_marker: task.list_marker,
+            original_markdown: task.original_markdown,
+            text: task.text,
+            description: task.description,
+            display_description: task.display_description,
+            description_without_tags: task.description_without_tags,
+            status_symbol: task.status.symbol,
+            priority: task.priority,
+            created: task.created.map(|date| date.raw),
+            start: task.start.map(|date| date.raw),
+            scheduled: task.scheduled.map(|date| date.raw),
+            due: task.due.map(|date| date.raw),
+            done: task.done.map(|date| date.raw),
+            cancelled: task.cancelled.map(|date| date.raw),
+            recurrence_rule: task.recurrence_rule,
+            on_completion: task.on_completion,
+            id: task.id,
+            depends_on: task.depends_on,
+            tags: task.tags,
+            block_id: task.block_id,
+            parent_line_number: task.parent_line_number,
+            parent_task_line_number: task.parent_task_line_number,
+            child_line_numbers: task.child_line_numbers,
+            child_task_line_numbers: task.child_task_line_numbers,
+            root_line_number: task.root_line_number,
+            is_root: task.is_root,
+        }
+    }
+
+    pub(super) fn into_task(
+        self,
+        relative_path: &str,
+        statuses: &StatusRegistry,
+        now: NaiveDateTime,
+    ) -> Task {
+        let file = TaskFile::new(relative_path.to_string());
+        let path = file.path.clone();
+        let status_symbol = self.status_symbol.chars().next().unwrap_or(' ');
+        let status = statuses.by_symbol_or_create(status_symbol);
+        let is_done = status.status_type.is_done();
+        let priority_number = self.priority.number();
+        let created = self.created.map(|raw| TaskDate::parse(&raw));
+        let start = self.start.map(|raw| TaskDate::parse(&raw));
+        let scheduled = self.scheduled.map(|raw| TaskDate::parse(&raw));
+        let due = self.due.map(|raw| TaskDate::parse(&raw));
+        let done = self.done.map(|raw| TaskDate::parse(&raw));
+        let cancelled = self.cancelled.map(|raw| TaskDate::parse(&raw));
+        let urgency = calculate_urgency_from_dates(
+            self.priority,
+            due.as_ref(),
+            scheduled.as_ref(),
+            start.as_ref(),
+            now,
+        );
+        let has_heading = self.heading.is_some();
+        let is_recurring = !self.recurrence_rule.is_empty();
+
+        Task {
+            file,
+            path,
+            line_number: self.line_number,
+            heading: self.heading,
+            has_heading,
+            indentation: self.indentation,
+            list_marker: self.list_marker,
+            original_markdown: self.original_markdown,
+            text: self.text,
+            description: self.description,
+            display_description: self.display_description,
+            description_without_tags: self.description_without_tags,
+            status,
+            is_done,
+            priority: self.priority,
+            priority_number,
+            created,
+            start,
+            scheduled,
+            due,
+            done,
+            cancelled,
+            recurrence_rule: self.recurrence_rule,
+            is_recurring,
+            on_completion: self.on_completion,
+            id: self.id,
+            depends_on: self.depends_on,
+            tags: self.tags,
+            block_id: self.block_id,
+            parent_line_number: self.parent_line_number,
+            parent_task_line_number: self.parent_task_line_number,
+            child_line_numbers: self.child_line_numbers,
+            child_task_line_numbers: self.child_task_line_numbers,
+            root_line_number: self.root_line_number,
+            is_root: self.is_root,
+            is_blocked: false,
+            is_blocking: false,
+            urgency,
+        }
     }
 }
 
@@ -922,9 +1066,25 @@ fn title_case(value: &str) -> String {
 }
 
 fn calculate_urgency(details: &TaskDetails, now: NaiveDateTime) -> f64 {
+    calculate_urgency_from_dates(
+        details.priority,
+        details.due.as_ref(),
+        details.scheduled.as_ref(),
+        details.start.as_ref(),
+        now,
+    )
+}
+
+fn calculate_urgency_from_dates(
+    priority: Priority,
+    due: Option<&TaskDate>,
+    scheduled: Option<&TaskDate>,
+    start: Option<&TaskDate>,
+    now: NaiveDateTime,
+) -> f64 {
     let today = now.date();
-    let mut urgency = details.priority.urgency();
-    if let Some(due) = details.due.as_ref() {
+    let mut urgency = priority.urgency();
+    if let Some(due) = due {
         let multiplier = if let Some(due) = due.valid_date() {
             let days_overdue =
                 today.signed_duration_since(due).num_days() as f64;
@@ -940,17 +1100,13 @@ fn calculate_urgency(details: &TaskDetails, now: NaiveDateTime) -> f64 {
         };
         urgency += multiplier * 12.0;
     }
-    if details
-        .scheduled
-        .as_ref()
+    if scheduled
         .and_then(TaskDate::valid_date)
         .is_some_and(|scheduled| today >= scheduled)
     {
         urgency += 5.0;
     }
-    if details
-        .start
-        .as_ref()
+    if start
         .and_then(TaskDate::valid_date)
         .is_some_and(|start| today < start)
     {
