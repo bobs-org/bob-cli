@@ -64,10 +64,11 @@ pub(crate) fn run_complete(argv: &[OsString]) -> i32 {
 }
 
 fn run_complete_inner(argv: &[OsString]) -> i32 {
-    // Completion must never persist vault-cache entries: suppress writes
-    // process-wide before any provider runs. Reads still reuse warm
-    // entries; theme indexes keep their own writer and stay allowed.
-    crate::native::ob::suppress_cache_writes_for_completion();
+    // Completion must never persist vault-cache entries: hold the
+    // read-only guard for the whole request, before any provider runs.
+    // Reads still reuse warm entries; theme indexes keep their own writer
+    // and stay allowed.
+    let _read_only = crate::native::ob::enter_completion_read_only();
     let started = Instant::now();
     let mut debug_error: Option<String> = None;
     // The shell changes only presentation in protocol 1, and the suffix

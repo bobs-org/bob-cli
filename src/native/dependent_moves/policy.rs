@@ -1144,15 +1144,8 @@ pub(crate) fn plan_label_moves(
             .then_with(|| left.0.text.cmp(&right.0.text))
             .then_with(|| left.2.idless_ordinal.cmp(&right.2.idless_ordinal))
     });
-    let mut stayed: Vec<StayedRow> =
+    let stayed: Vec<StayedRow> =
         stayed_combined.into_iter().map(|(row, _, _)| row).collect();
-    stayed.sort_by(|left, right| {
-        left.path
-            .cmp(&right.path)
-            .then_with(|| left.line.cmp(&right.line))
-            .then_with(|| left.block_id.cmp(&right.block_id))
-            .then_with(|| left.text.cmp(&right.text))
-    });
 
     let mut repointed: Vec<String> = moved_pairs
         .iter()
