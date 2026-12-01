@@ -464,14 +464,23 @@ pub(super) fn apply_default_fit_to_item<V: CloseVault + ?Sized>(
     summary.default_fit = Some(fit_plan.summary);
     // A fitted span ends before the first candidate event by construction.
     summary.event_conflict = None;
-    item.result.task_line =
-        item.result
-            .task_line
-            .replacen(&old_time_range, &fitted_time_range, 1);
+    // Only start captures expose the started Pomodoro headline as task_line.
+    // Task and Pomodoro-link captures expose the authored task line instead.
+    if item.result.kind == "pomodoro_start" {
+        item.result.task_line = item.result.task_line.replacen(
+            &old_time_range,
+            &fitted_time_range,
+            1,
+        );
+    }
     if let Some(destination) = item.result.pomodoro_link_destination.as_mut()
-        && destination.time_range.as_deref() == Some(old_clock_range.as_str())
+        && let Some(time_range) = destination.time_range.as_mut()
     {
-        destination.time_range = Some(new_clock_range);
+        if time_range == &old_time_range {
+            *time_range = fitted_time_range;
+        } else if time_range == &old_clock_range {
+            *time_range = new_clock_range;
+        }
     }
     Ok(Some(updated))
 }

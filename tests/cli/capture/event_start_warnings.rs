@@ -388,6 +388,92 @@ fn link_start_fits_and_reports_the_full_length_token() {
     assert_eq!(start["default_fit"]["minutes"], 10);
     assert_eq!(start["default_fit"]["full"], "=5");
     assert!(start.get("event_conflict").is_none(), "{start}");
+    assert_eq!(
+        json["pomodoro_link_destination"]["time_range"], "1150-1200",
+        "{json}"
+    );
+}
+
+#[test]
+fn new_task_start_fit_keeps_the_authored_task_line_and_fits_its_destination() {
+    let authored = "(**1150-1215** [t:: 25m])";
+    for dry_run in [true, false] {
+        let label = if dry_run { "dry" } else { "commit" };
+        let temp =
+            TempDir::new(&format!("bob-cli-default-fit-new-task-{label}"));
+        let vault = temp.path().join("vault");
+        let day_file = vault.join("2026/20261101.md");
+        let task_file = vault.join("sase.md");
+        write_file(&task_file, "# S\n## Tasks\n");
+        write_file(&day_file, STANDUP_DAY);
+
+        let mut command = bob_command();
+        command
+            .arg("capture")
+            .arg("-b")
+            .arg(&vault)
+            .arg("-f")
+            .arg("json");
+        if dry_run {
+            command.arg("--dry-run");
+        }
+        let output = command
+            .arg("--")
+            .arg(format!("Work {authored} @sase:new-work="))
+            .env("BOB_DAY_FILE", &day_file)
+            .env("BOB_NOW", "2026-11-01 11:50:00")
+            .output()
+            .expect("run new-task start");
+        assert_success(&output);
+        let json: Value =
+            serde_json::from_str(stdout(&output).trim()).expect("capture JSON");
+        let start = &json["pomodoro_start"];
+        assert_eq!(start["start"], "1150", "{json}");
+        assert_eq!(start["end"], "1200", "{json}");
+        assert_eq!(start["duration_minutes"], 10, "{json}");
+        assert_eq!(
+            json["pomodoro_link_destination"]["time_range"],
+            "(**1150-1200** [t:: 10m])",
+            "{json}"
+        );
+        assert!(
+            json["task_line"].as_str().unwrap().contains(authored),
+            "{json}"
+        );
+
+        if dry_run {
+            assert_eq!(
+                fs::read_to_string(&day_file).expect("day"),
+                STANDUP_DAY
+            );
+            assert_eq!(
+                fs::read_to_string(&task_file).expect("task note"),
+                "# S\n## Tasks\n"
+            );
+        } else {
+            let saved_task =
+                fs::read_to_string(&task_file).expect("saved task");
+            assert!(saved_task.contains(authored), "{saved_task}");
+
+            let counted_temp =
+                TempDir::new("bob-cli-default-fit-new-task-counted");
+            let counted_vault = counted_temp.path().join("vault");
+            let counted_day = counted_vault.join("2026/20261101.md");
+            write_file(&counted_vault.join("sase.md"), "# S\n## Tasks\n");
+            write_file(&counted_day, STANDUP_DAY);
+            let counted = capture_json(
+                &counted_vault,
+                &counted_day,
+                "2026-11-01 11:50:00",
+                &["Work (**1150-1215** [t:: 25m]) @sase:new-work=2"],
+            );
+            assert_eq!(
+                fs::read_to_string(&day_file).expect("fitted ledger"),
+                fs::read_to_string(&counted_day).expect("counted ledger")
+            );
+            assert_eq!(counted["pomodoro_start"]["end"], "1200", "{counted}");
+        }
+    }
 }
 
 #[test]
