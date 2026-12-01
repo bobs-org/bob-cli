@@ -10,8 +10,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        Mutex, MutexGuard, OnceLock,
         atomic::{AtomicBool, Ordering},
+        Mutex, MutexGuard, OnceLock,
     },
     time::{Duration, Instant},
 };
