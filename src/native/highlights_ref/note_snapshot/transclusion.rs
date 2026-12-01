@@ -1869,6 +1869,7 @@ fn count_log_blocks(blocks: &[Block], counts: &mut (u64, u64, u64)) {
                             ManagedTaskLogKind::Schedule => counts.0 += entries,
                             ManagedTaskLogKind::Work => counts.1 += entries,
                             ManagedTaskLogKind::Rotten => counts.2 += entries,
+                            ManagedTaskLogKind::Reopen => {}
                         }
                     }
                     count_log_blocks(&item.children, counts);
@@ -2530,6 +2531,8 @@ mod tests {
     fn settings() -> SnapshotSettings {
         TasksSettings {
             global_filter: "#task".to_string(),
+            gmail_folder: crate::native::gmail::config::DEFAULT_FOLDER
+                .to_string(),
             done_statuses: BTreeSet::from(['x', 'X']),
             status_types: BTreeMap::from([
                 (' ', TaskStatusType::Todo),

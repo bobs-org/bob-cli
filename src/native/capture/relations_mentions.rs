@@ -863,6 +863,8 @@ mod tests {
     fn vanished_occurrences_preserve_mirrors_when_postimage_is_uncertain() {
         let settings = task_status_hooks::TasksSettings {
             global_filter: "#task".into(),
+            gmail_folder: crate::native::gmail::config::DEFAULT_FOLDER
+                .to_string(),
             done_statuses: BTreeSet::from(['x']),
             status_types: BTreeMap::from([(
                 ' ',
@@ -942,6 +944,8 @@ mod snoozed_mention_tests {
     fn settings() -> task_status_hooks::TasksSettings {
         task_status_hooks::TasksSettings {
             global_filter: "#task".into(),
+            gmail_folder: crate::native::gmail::config::DEFAULT_FOLDER
+                .to_string(),
             done_statuses: BTreeSet::from(['x']),
             status_types: BTreeMap::from([(
                 ' ',

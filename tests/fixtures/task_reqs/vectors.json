@@ -1107,6 +1107,25 @@
       "expect": {
         "nodes": []
       }
+    },
+    {
+      "id": "RQ23",
+      "title": "a checkbox under a Gmail wire stays a checklist",
+      "source_lines": [
+        "- [ ] #task Parent ^parent",
+        "\t- [[mail/2026/thread.md|✉️ Reply thread]]",
+        "\t\t- [ ] ordinary mail checklist",
+        "\t- [ ] a real requirement"
+      ],
+      "expect": {
+        "nodes": [
+          {"line": 4, "depth": 1, "parent": null, "owner": 1, "mark": "open", "state": "pending", "text": "a real requirement", "anchor": null, "path": "1", "subtree_end": 4, "notes": []}
+        ],
+        "probes": [
+          {"line": 3, "owner": null, "is_req": false},
+          {"line": 4, "owner": 1, "is_req": true}
+        ]
+      }
     }
   ]
 }

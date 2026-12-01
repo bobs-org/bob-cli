@@ -474,7 +474,7 @@ pub(crate) fn first_child_indentation(
         .map(str::to_string)
 }
 
-// Plugin-compatible Schedule Log / Work Log / Rotten Log markers: optional
+// Plugin-compatible Schedule Log / Work Log / Rotten Log / Reopen Log markers: optional
 // matching emoji, the canonical or legacy bold label, an optional colon, and
 // no trailing text. Direct-child ancestry skips blanks and uses the nearest
 // shallower list item, so a log nested under another child does not move
@@ -484,10 +484,11 @@ pub(crate) fn first_child_indentation(
 // task, so newly captured notes land below it via the managed-log anchors,
 // and emoji-led bullets are never task drawers anyway. Mirrors
 // `plugins/bob-navigation-hotkeys` managed-log grammar, which now also knows
-// the Rotten kind.
+// the Rotten kind. Reopen Log joins the managed anchor registry.
 pub(super) const SCHEDULE_LOG_EMOJI: &str = "🗓️";
 pub(super) const WORK_LOG_EMOJI: &str = "🛠️";
 pub(super) const ROTTEN_LOG_EMOJI: &str = "🥀";
+pub(super) const REOPEN_LOG_EMOJI: &str = "📬";
 pub(crate) const MANAGED_TASK_LOG_LABELS: &[(&str, ManagedTaskLogKind)] = &[
     ("SCHEDULE LOG", ManagedTaskLogKind::Schedule),
     ("Schedule log", ManagedTaskLogKind::Schedule),
@@ -495,6 +496,8 @@ pub(crate) const MANAGED_TASK_LOG_LABELS: &[(&str, ManagedTaskLogKind)] = &[
     ("Work log", ManagedTaskLogKind::Work),
     ("ROTTEN LOG", ManagedTaskLogKind::Rotten),
     ("Rotten log", ManagedTaskLogKind::Rotten),
+    ("REOPEN LOG", ManagedTaskLogKind::Reopen),
+    ("Reopen log", ManagedTaskLogKind::Reopen),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -502,6 +505,7 @@ pub(crate) enum ManagedTaskLogKind {
     Schedule,
     Work,
     Rotten,
+    Reopen,
 }
 
 pub(crate) fn first_direct_managed_log_start(
@@ -564,6 +568,10 @@ pub(crate) fn parse_managed_task_log_marker(
     if let Some(after_emoji) = strip_rotten_log_emoji(rest) {
         return parse_managed_task_log_label(after_emoji)
             .filter(|kind| *kind == ManagedTaskLogKind::Rotten);
+    }
+    if let Some(after_emoji) = strip_log_emoji(rest, REOPEN_LOG_EMOJI) {
+        return parse_managed_task_log_label(after_emoji)
+            .filter(|kind| *kind == ManagedTaskLogKind::Reopen);
     }
     parse_managed_task_log_label(rest)
 }

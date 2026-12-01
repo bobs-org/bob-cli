@@ -1204,6 +1204,7 @@ fn authored_payload_moves_while_managed_history_stays_on_source() {
     let source = concat!(
         "- [ ] #task Source ^src\n",
         "\t- Authored note\n",
+        "\t- [[mail/2026/thread.md|✉️ Reply thread]]\n",
         "\t- 🪢 **LINKS:** [[other#^related]]\n",
         "\t- 🛠️ **WORK LOG**\n",
         "\t\t- *2026-11-02* · 25m\n",
@@ -1222,11 +1223,16 @@ fn authored_payload_moves_while_managed_history_stays_on_source() {
 
     assert!(post(&plan, "dest.md").contains("\t\t- Authored note\n"));
     assert!(
+        !post(&plan, "dest.md").contains("mail/2026/thread.md"),
+        "the Gmail wire remains attached to the source task"
+    );
+    assert!(
         !plan.postimages.contains_key(Path::new("src.md")),
         "prepare copies notes and leaves the source note uncut"
     );
     let source_note = snapshot.notes[Path::new("src.md")].as_str();
     assert!(source_note.contains("Authored note"));
+    assert!(source_note.contains("mail/2026/thread.md"));
     assert!(source_note.contains("🪢 **LINKS:** [[other#^related]]"));
     assert!(source_note.contains("🛠️ **WORK LOG**"));
     assert!(source_note.contains("❌ **CANCEL LOG**"));

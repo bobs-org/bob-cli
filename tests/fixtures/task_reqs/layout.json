@@ -638,6 +638,25 @@
           "line": 3
         }
       ]
+    },
+    {
+      "id": "RL64",
+      "title": "a pinned Gmail wire does not create an out-of-zone violation",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- [[mail/2026/thread.md|✉️ Reply thread]]",
+        "\t- [ ] a requirement",
+        "\t- loose note",
+        "\t- 📬 **REOPEN LOG**",
+        "\t\t- *2026-12-01 11:00* — replied"
+      ],
+      "task": 1,
+      "expect": [
+        {
+          "line": 4,
+          "kind": "note-outside-notes"
+        }
+      ]
     }
   ],
   "tidy": [
@@ -1081,6 +1100,33 @@
       ],
       "task": 4,
       "expect": null
+    },
+    {
+      "id": "RL65",
+      "title": "first-req tidy files prose but pins a Gmail wire and keeps REOPEN LOG managed",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- [[mail/2026/thread.md|✉️ Reply thread]]",
+        "\t- [ ] a requirement",
+        "\t- loose note",
+        "\t- 📬 **REOPEN LOG**",
+        "\t\t- *2026-12-01 11:00* — replied"
+      ],
+      "task": 1,
+      "expect": {
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [[mail/2026/thread.md|✉️ Reply thread]]",
+          "\t- [ ] a requirement",
+          "\t- **Notes**",
+          "\t\t- loose note",
+          "\t- 📬 **REOPEN LOG**",
+          "\t\t- *2026-12-01 11:00* — replied"
+        ],
+        "moves": 0,
+        "notes_filed": 1,
+        "notes_created": true
+      }
     }
   ],
   "note_homes": [

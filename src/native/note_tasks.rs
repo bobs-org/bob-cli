@@ -255,7 +255,26 @@ impl NoteTaskScan {
 }
 
 pub(crate) fn read_settings(bob_dir: &Path) -> NoteTaskSettings {
-    task_status_hooks::read_tasks_settings(bob_dir)
+    let mut settings = task_status_hooks::read_tasks_settings(bob_dir);
+    // The task classifier stays pure by receiving the configured mail folder
+    // as data. A Gmail setup error must not disable unrelated task readers, so
+    // keep the default folder when Gmail config cannot be resolved.
+    if let Some(folder) = resolved_gmail_folder() {
+        settings.gmail_folder = folder;
+    }
+    settings
+}
+
+#[cfg(not(test))]
+fn resolved_gmail_folder() -> Option<String> {
+    crate::native::gmail::config::GmailConfig::resolve()
+        .ok()
+        .map(|gmail| gmail.folder().to_string())
+}
+
+#[cfg(test)]
+fn resolved_gmail_folder() -> Option<String> {
+    None
 }
 
 pub(crate) fn scan(

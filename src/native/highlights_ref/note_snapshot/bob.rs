@@ -1404,6 +1404,8 @@ mod tests {
     fn settings() -> SnapshotSettings {
         TasksSettings {
             global_filter: "#task".to_string(),
+            gmail_folder: crate::native::gmail::config::DEFAULT_FOLDER
+                .to_string(),
             done_statuses: BTreeSet::from(['x', 'X']),
             status_types: BTreeMap::from([
                 (' ', TaskStatusType::Todo),
@@ -1604,6 +1606,8 @@ mod tests {
         let mut attachments = AttachmentIndex::new(vault_root);
         let empty_settings: SnapshotSettings = TasksSettings {
             global_filter: String::new(),
+            gmail_folder: crate::native::gmail::config::DEFAULT_FOLDER
+                .to_string(),
             done_statuses: BTreeSet::from(['x', 'X']),
             status_types: BTreeMap::from([
                 (' ', TaskStatusType::Todo),

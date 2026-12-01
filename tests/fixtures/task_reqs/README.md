@@ -2,7 +2,7 @@
 
 `vectors.json` is the single source of truth for the recursive requirement
 recognizer in bob-cli (`src/native/task_reqs.rs`, contract
-`docs/task-requirements.md` §1–§2). Its cases are `RQ1`–`RQ22`, covering:
+`docs/task-requirements.md` §1–§2). Its cases are `RQ1`–`RQ23`, covering:
 
 - every positive and negative position (notes, drawers, managed lines, logs,
   notebook-adjacent rows, fences inside list items, quotes, pasted checklists);
@@ -17,6 +17,7 @@ recognizer in bob-cli (`src/native/task_reqs.rs`, contract
 - trailing `^anchor` capture and clean text;
 - whole-token `#task` matching (`#tasks` and `#taskbar` are not tasks).
 - bold drawer headers that keep their checkbox children out of reqs.
+- checkboxes below direct Gmail wires, which remain ordinary checklists.
 
 Bob-cli owns this file; the Obsidian twins copy it byte for byte. A behavior
 change edits the contract and this fixture together.
@@ -46,7 +47,7 @@ change edits the contract and this fixture together.
 
 # Layout and writer vectors
 
-`layout.json` (`RL1`–`RL63`) and `writes.json` (`RW1`–`RW68`) pin the task
+`layout.json` (`RL1`–`RL65`) and `writes.json` (`RW1`–`RW69`) pin the task
 block layout module (`src/native/task_block_layout.rs`, contract
 `docs/task-requirements.md` §3). bob-cli owns both files; each plugin copies
 them byte for byte after updating bob-cli first. A behavior change edits the
@@ -56,6 +57,8 @@ line number is 1-based. `RL53`–`RL61` and `RW54`–`RW57` pin a req-owning
 `^prj` task's `## Notes` home (slots, tidy, note homes, first-req scoop,
 req→note, CRLF); `RL61` also proves a bold `**Notes**` drawer is reused.
 `RL62`–`RL63` pin the `^prj` `## Notes` home before its first requirement.
+`RL64`–`RL65` and `RW69` pin Gmail wire preservation through layout checks,
+tidy, and the first-req scoop; `RL65` also covers the managed REOPEN LOG.
 `RW35` and `RW58`–`RW68` pin the Ctrl+] drawer lift: any recognized drawer
 entry becomes a req, and a drawer the gesture empties loses its header.
 

@@ -80,6 +80,7 @@ pub(crate) enum AgendaLog {
     Work,
     Schedule,
     Rotten,
+    Reopen,
 }
 
 impl AgendaLog {
@@ -88,6 +89,7 @@ impl AgendaLog {
             ManagedTaskLogKind::Work => Self::Work,
             ManagedTaskLogKind::Schedule => Self::Schedule,
             ManagedTaskLogKind::Rotten => Self::Rotten,
+            ManagedTaskLogKind::Reopen => Self::Reopen,
         }
     }
 }

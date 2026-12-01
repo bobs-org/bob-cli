@@ -15,6 +15,7 @@ fn identity(block_id: &str) -> (PathBuf, String) {
 pub(super) fn test_settings() -> TasksSettings {
     TasksSettings {
         global_filter: "#task".to_string(),
+        gmail_folder: crate::native::gmail::config::DEFAULT_FOLDER.to_string(),
         done_statuses: BTreeSet::from(['x', 'X']),
         status_types: BTreeMap::from([
             (' ', TaskStatusType::Todo),

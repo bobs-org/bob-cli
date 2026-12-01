@@ -500,6 +500,8 @@ pub(super) struct ComposeContext<'a> {
 #[derive(Debug, Clone)]
 pub(crate) struct TasksSettings {
     pub(crate) global_filter: String,
+    /// Gmail mail-note folder used by the pure task-child classifier.
+    pub(crate) gmail_folder: String,
     pub(crate) done_statuses: BTreeSet<char>,
     pub(crate) status_types: BTreeMap<char, TaskStatusType>,
     pub(crate) status_definitions: Vec<TaskStatusDefinition>,

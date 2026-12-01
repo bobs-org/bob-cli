@@ -8,7 +8,11 @@
 //! 3. **Reqs** — each req moves with its whole subtree.
 //! 4. **Authored** — loose notes and nested `#task` subtasks, authored order.
 //! 5. **Drawers** — `NOTES` first, then the others in authored order.
-//! 6. **Logs** — SCHEDULE, WORK, ROTTEN, in their existing relative order.
+//! 6. **Logs** — SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative order.
+//!
+//! Gmail's direct link-only wire is a managed child pinned to its authored
+//! slot. Tidy and first-req scoops leave it in place; merge keeps it with the
+//! source task so its watch remains intact.
 //!
 //! Order inside a zone is authored order and is never re-sorted. Order is a
 //! writer rule plus `bob task tidy`, which runs on request and from bob tick's
@@ -200,6 +204,7 @@ impl TaskBlock {
         contents: &str,
         task: &NoteTask,
         global_filter: &str,
+        gmail_folder: &str,
     ) -> Self {
         let lines = line_spans(contents);
         let last_line = block_last_line(&lines, task);
@@ -207,6 +212,7 @@ impl TaskBlock {
             contents,
             task,
             global_filter,
+            gmail_folder,
         );
         let children = classified
             .iter()
@@ -248,9 +254,9 @@ pub(crate) fn zone_of(kind: &TaskChildKind) -> Zone {
         TaskChildKind::ManagedLog(ManagedLogKind::Cancel) => Zone::CancelLog,
         TaskChildKind::ManagedLink(_) => Zone::ManagedLinks,
         TaskChildKind::Requirement { .. } => Zone::Reqs,
-        TaskChildKind::Authored | TaskChildKind::NestedTask { .. } => {
-            Zone::Authored
-        }
+        TaskChildKind::Authored
+        | TaskChildKind::Wire
+        | TaskChildKind::NestedTask { .. } => Zone::Authored,
         TaskChildKind::Drawer { .. } => Zone::Drawers,
         TaskChildKind::ManagedLog(_) => Zone::Logs,
     }
@@ -304,7 +310,12 @@ pub(crate) fn insertion_offset(
     settings: &NoteTaskSettings,
 ) -> Slot {
     let lines = line_spans(contents);
-    let block = TaskBlock::read(contents, task, &settings.global_filter);
+    let block = TaskBlock::read(
+        contents,
+        task,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    );
     let line_index = slot_line(&lines, &block, kind);
     Slot {
         line_index,
@@ -360,7 +371,12 @@ pub(crate) fn drawer_header_offset(
     notes_first: bool,
 ) -> usize {
     let lines = line_spans(contents);
-    let block = TaskBlock::read(contents, task, DEFAULT_FILTER);
+    let block = TaskBlock::read(
+        contents,
+        task,
+        DEFAULT_FILTER,
+        crate::native::gmail::config::DEFAULT_FOLDER,
+    );
     let kind = if notes_first {
         ChildKind::NotesDrawer
     } else {
@@ -469,7 +485,12 @@ pub(crate) fn note_home(
         return notes_drawer(contents, task)
             .map_or(NoteHome::NewNotes, NoteHome::Notes);
     }
-    let block = TaskBlock::read(contents, task, &settings.global_filter);
+    let block = TaskBlock::read(
+        contents,
+        task,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    );
     if !block.owns_reqs() {
         return NoteHome::Loose(insertion_offset(
             contents,
@@ -533,8 +554,25 @@ fn sort_key(child: &BlockChild, owns_reqs: bool) -> (u8, u8) {
 /// stable sort, so authored order survives inside each zone.
 pub(crate) fn desired_order(block: &TaskBlock) -> Vec<usize> {
     let owns_reqs = block.owns_reqs();
-    let mut order: Vec<usize> = (0..block.children.len()).collect();
-    order.sort_by_key(|&index| sort_key(&block.children[index], owns_reqs));
+    let mut movable: Vec<usize> = (0..block.children.len())
+        .filter(|&index| {
+            !matches!(block.children[index].kind, TaskChildKind::Wire)
+        })
+        .collect();
+    movable.sort_by_key(|&index| sort_key(&block.children[index], owns_reqs));
+    let mut movable = movable.into_iter();
+    let order: Vec<usize> = block
+        .children
+        .iter()
+        .enumerate()
+        .map(|(index, child)| {
+            if matches!(child.kind, TaskChildKind::Wire) {
+                index
+            } else {
+                movable.next().expect("one movable child per open slot")
+            }
+        })
+        .collect();
     order
 }
 
@@ -544,11 +582,21 @@ pub(crate) fn layout_violations(
     task: &NoteTask,
     settings: &NoteTaskSettings,
 ) -> Vec<Violation> {
-    let block = TaskBlock::read(contents, task, &settings.global_filter);
+    let block = TaskBlock::read(
+        contents,
+        task,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    );
     let owns_reqs = block.owns_reqs();
     let mut violations = Vec::new();
     let mut highest: Option<(u8, u8)> = None;
     for child in &block.children {
+        // Wires are Bob-managed, but their authored direct-child slot is
+        // pinned. They do not participate in ordering violations.
+        if matches!(child.kind, TaskChildKind::Wire) {
+            continue;
+        }
         let key = sort_key(child, owns_reqs);
         if highest.is_some_and(|highest| key < highest) {
             let kind = if child.zone == Zone::Drawers && child.is_notes_drawer()

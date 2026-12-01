@@ -28,11 +28,15 @@ pub(crate) enum ManagedLogKind {
     Work,
     Rotten,
     Cancel,
+    Reopen,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TaskChildKind {
     Authored,
+    /// Gmail's direct link-only child wire. It is managed for transfer and
+    /// scoop purposes, while its authored slot remains pinned by task tidy.
+    Wire,
     Drawer {
         title: String,
     },
@@ -52,7 +56,10 @@ pub(crate) enum TaskChildKind {
 
 impl TaskChildKind {
     pub(crate) fn is_managed(&self) -> bool {
-        matches!(self, Self::ManagedLink(_) | Self::ManagedLog(_))
+        matches!(
+            self,
+            Self::Wire | Self::ManagedLink(_) | Self::ManagedLog(_)
+        )
     }
 }
 
@@ -82,6 +89,22 @@ pub(crate) fn classify_task_child_with_filter(
     nested_task_open: Option<bool>,
     global_filter: &str,
 ) -> TaskChildKind {
+    classify_task_child_with_filter_and_gmail_folder(
+        line,
+        nested_task_open,
+        global_filter,
+        crate::native::gmail::config::DEFAULT_FOLDER,
+    )
+}
+
+/// [`classify_task_child_with_filter`] with the configured Gmail mail-note
+/// folder supplied by the caller's settings.
+pub(crate) fn classify_task_child_with_filter_and_gmail_folder(
+    line: &str,
+    nested_task_open: Option<bool>,
+    global_filter: &str,
+    gmail_folder: &str,
+) -> TaskChildKind {
     if task_relations::parse::is_subprojects_line(line) {
         return TaskChildKind::ManagedLink(ManagedLinkKind::SubProjects);
     }
@@ -110,7 +133,12 @@ pub(crate) fn classify_task_child_with_filter(
             ManagedTaskLogKind::Schedule => ManagedLogKind::Schedule,
             ManagedTaskLogKind::Work => ManagedLogKind::Work,
             ManagedTaskLogKind::Rotten => ManagedLogKind::Rotten,
+            ManagedTaskLogKind::Reopen => ManagedLogKind::Reopen,
         });
+    }
+
+    if is_gmail_wire_bullet_in_folder(line, gmail_folder) {
+        return TaskChildKind::Wire;
     }
 
     if let Some(open) = nested_task_open {
@@ -147,6 +175,26 @@ pub(crate) fn classify_task_child_with_filter(
     TaskChildKind::Authored
 }
 
+/// True for a Gmail watch bullet under `gmail_folder`. The pure classifier
+/// has no vault or Gmail client context, so the folder comes from settings.
+pub(crate) fn is_gmail_wire_bullet_in_folder(
+    line: &str,
+    gmail_folder: &str,
+) -> bool {
+    if gmail_folder.is_empty() {
+        return false;
+    }
+    let Some(inner) = super::gmail::sync::scan::link_only_bullet(line) else {
+        return false;
+    };
+    let Some(target) = super::gmail::sync::scan::link_target(inner) else {
+        return false;
+    };
+    target
+        .strip_prefix(gmail_folder)
+        .is_some_and(|remainder| remainder.starts_with('/'))
+}
+
 /// True when the checkbox body carries the task filter as a whole token.
 fn carries_task_filter(line: &str, global_filter: &str) -> bool {
     list_item_body(line).is_some_and(|body| {
@@ -174,6 +222,7 @@ pub(crate) fn classify_direct_children(
         contents,
         parent,
         &settings.global_filter,
+        &settings.gmail_folder,
         |line_index| tasks_by_line.get(&line_index).copied(),
     )
 }
@@ -187,16 +236,22 @@ pub(crate) fn classify_direct_children_by_filter(
     contents: &str,
     parent: &NoteTask,
     global_filter: &str,
+    gmail_folder: &str,
 ) -> Vec<ClassifiedTaskChild> {
-    classify_direct_children_with(contents, parent, global_filter, |_| {
-        Some(true)
-    })
+    classify_direct_children_with(
+        contents,
+        parent,
+        global_filter,
+        gmail_folder,
+        |_| Some(true),
+    )
 }
 
 fn classify_direct_children_with(
     contents: &str,
     parent: &NoteTask,
     global_filter: &str,
+    gmail_folder: &str,
     nested_task_open: impl Fn(usize) -> Option<bool>,
 ) -> Vec<ClassifiedTaskChild> {
     let lines = line_spans(contents);
@@ -226,10 +281,11 @@ fn classify_direct_children_with(
             {
                 return None;
             }
-            let classified = classify_task_child_with_filter(
+            let classified = classify_task_child_with_filter_and_gmail_folder(
                 line.text,
                 nested_task_open(line_index),
                 global_filter,
+                gmail_folder,
             );
             let kind = if let Some(header) =
                 super::capture_drawers::recognize_drawer_header(

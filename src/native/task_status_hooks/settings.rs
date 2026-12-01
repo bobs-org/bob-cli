@@ -15,6 +15,7 @@ pub(crate) fn parse_tasks_settings(
 ) -> TasksSettings {
     let mut settings = TasksSettings {
         global_filter: DEFAULT_GLOBAL_FILTER.to_string(),
+        gmail_folder: crate::native::gmail::config::DEFAULT_FOLDER.to_string(),
         done_statuses: BTreeSet::from(['x', 'X']),
         status_types: BTreeMap::from([
             (' ', TaskStatusType::Todo),

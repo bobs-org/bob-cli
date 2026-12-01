@@ -345,6 +345,11 @@ fn zones_name_every_task_child_kind() {
         ("\t- 🛠️ **WORK LOG**", Zone::Logs),
         ("\t- 🗓️ **SCHEDULE LOG**", Zone::Logs),
         ("\t- 🥀 **ROTTEN LOG**", Zone::Logs),
+        ("\t- 📬 **REOPEN LOG**", Zone::Logs),
+        (
+            "\t- [[mail/2026/thread.md|✉️ Reply thread]]",
+            Zone::Authored,
+        ),
     ] {
         let kind = classify_task_child_with_filter(line, Some(true), "#task");
         assert_eq!(zone_of(&kind), zone, "{line}");

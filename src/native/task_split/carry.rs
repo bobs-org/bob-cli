@@ -160,10 +160,14 @@ pub(super) fn insert_managed_back_link(
     if let Some(task) = find_task(scratch, 0, settings) {
         let slot =
             insertion_offset(scratch, &task, ChildKind::ManagedLink, settings);
-        let has_children =
-            !TaskBlock::read(scratch, &task, &settings.global_filter)
-                .children
-                .is_empty();
+        let has_children = !TaskBlock::read(
+            scratch,
+            &task,
+            &settings.global_filter,
+            &settings.gmail_folder,
+        )
+        .children
+        .is_empty();
         let indent = if has_children {
             slot.indent.as_str()
         } else {
@@ -245,7 +249,12 @@ fn block_units(contents: &str, settings: &NoteTaskSettings) -> Vec<Vec<usize>> {
         return Vec::new();
     };
     let lines = line_spans(contents);
-    let block = TaskBlock::read(contents, &task, &settings.global_filter);
+    let block = TaskBlock::read(
+        contents,
+        &task,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    );
     let nonblank = |from: usize, to: usize| -> Vec<usize> {
         (from..=to)
             .filter(|index| !lines[*index].text.trim().is_empty())

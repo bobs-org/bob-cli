@@ -87,6 +87,7 @@ fn marker_kind(line: &str) -> Option<LogKind> {
         ManagedTaskLogKind::Schedule => Some(LogKind::Schedule),
         ManagedTaskLogKind::Work => Some(LogKind::Work),
         ManagedTaskLogKind::Rotten => Some(LogKind::Rotten),
+        ManagedTaskLogKind::Reopen => None,
     }
 }
 

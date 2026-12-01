@@ -83,6 +83,11 @@ fn recognizes_plugin_compatible_managed_log_markers() {
         ("2) 🥀 **Rotten log**", ManagedTaskLogKind::Rotten),
         ("\t- 🥀️ **ROTTEN LOG**", ManagedTaskLogKind::Rotten),
         ("  * 🥀️ **Rotten log:**", ManagedTaskLogKind::Rotten),
+        ("\t- 📬 **REOPEN LOG**", ManagedTaskLogKind::Reopen),
+        ("  * **REOPEN LOG**", ManagedTaskLogKind::Reopen),
+        ("\t+ **Reopen log:**", ManagedTaskLogKind::Reopen),
+        ("  1. **Reopen log**", ManagedTaskLogKind::Reopen),
+        ("2) 📬 **Reopen log**", ManagedTaskLogKind::Reopen),
     ];
     for (line, kind) in accepted {
         assert_eq!(parse_managed_task_log_marker(line), Some(kind), "{line}");
@@ -98,6 +103,9 @@ fn recognizes_plugin_compatible_managed_log_markers() {
         "\t- **ROTTEN LOG** trailing",
         "\t- **rotten log**",
         "\t- **Rotten Log:**",
+        "\t- **REOPEN LOG** trailing",
+        "\t- **reopen log**",
+        "\t- **Reopen Log:**",
         "\t- SCHEDULE LOG",
         "\t- [ ] 🗓️ **SCHEDULE LOG**",
         "\t- 🗓️ **WORK LOG**",
@@ -108,6 +116,9 @@ fn recognizes_plugin_compatible_managed_log_markers() {
         "\t- 🥀 **SCHEDULE LOG**",
         "\t- 🥀 **WORK LOG**",
         "\t- 🥀**ROTTEN LOG**",
+        "\t- 📬 **WORK LOG**",
+        "\t- 📬**REOPEN LOG**",
+        "\t- 📬 **REOPEN LOG** trailing",
         "- [ ] #task 🗓️ **SCHEDULE LOG**",
         "- [ ] #task 🥀 **ROTTEN LOG**",
         // Depends-On lines are never managed logs

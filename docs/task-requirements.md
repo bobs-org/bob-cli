@@ -52,7 +52,7 @@ keeps it right.
 
 These are **never** reqs:
 
-- a checkbox under a note, a drawer, a managed link line, or a log;
+- a checkbox under a note, a drawer, a managed link line, a Gmail wire, or a log;
 - a checkbox in a notebook, a Pomodoro row, a bank row, a fence, or a quote;
 - any line that carries `#task`. A nested `#task` child is a **subtask**,
   which is the existing contract term (`subtasks`, `open_subtask`). It starts
@@ -129,15 +129,23 @@ The zones, in order:
 2. **Managed links.** DEPENDS ON, BLOCKS, SUB-PROJECTS, LINKS, LINKED FROM.
 3. **Reqs.** Each req moves with its whole subtree.
 4. **Authored.** Loose notes and nested `#task` subtasks, in authored order.
+   A direct Gmail wire is managed and pinned in its existing direct-child slot.
 5. **Drawers.** `NOTES` comes first (writers create `- **Notes**`; an existing
    bold Notes header is reused as-is), then the other drawers in authored
    order.
-6. **Logs.** SCHEDULE, WORK, ROTTEN, in their existing relative order.
+6. **Logs.** SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative
+   order.
 
 **Zone rules:**
 
 - Writers insert into the right zone.
 - Order _within_ a zone is authored order and is never re-sorted.
+- A direct Gmail wire is one link-only child bullet whose wikilink target sits
+  under `gmail.folder` (default `mail`). First-req scoops never file it into
+  `NOTES`, tidy pins it in its existing direct-child slot, task split refuses
+  it as a managed line, and task merge keeps it with the source task so the
+  Gmail watch remains attached. A child checkbox under the wire is a checklist,
+  not a requirement. Other link-only bullets remain notes.
 - Under a req, children keep authored order. Reqs and notes interleave
   freely there, and a req never gets its own `NOTES` drawer.
 - Order is a writer rule plus `bob task tidy`, which runs on request and from
@@ -148,8 +156,8 @@ keeps its notes in a `NOTES` drawer:
 
 - The gesture that gives a task its **first** req files that task's loose
   direct notes into `NOTES` in the same write. Only the task's own notes
-  move, never notes attached to reqs, and nested `#task` subtasks stay where
-  they are. The write is previewed in capture and is one undo step in
+  move, never notes attached to reqs or Gmail wires, and nested `#task`
+  subtasks stay where they are. The write is previewed in capture and is one undo step in
   Obsidian. This is the "first-req scoop".
 - Later Bob-written notes to a req-owning task file into `NOTES`. A capture
   note, a carry, and a promotion row all go through `note_home`.
@@ -228,7 +236,8 @@ rewritten. It:
 1. files a req-owning task's loose direct notes into `NOTES` (creating it
    only when a note moves), rebasing their indentation under the drawer;
 2. moves whole child subtrees into their zones, with a stable sort so authored
-   order survives inside each zone and `NOTES` leads the drawers.
+   order survives inside each zone and `NOTES` leads the drawers. Gmail wires
+   keep their existing direct-child slot and do not participate in zone order.
 
 It returns `None` when the block is already canonical, so a second run
 reports nothing. The plan carries `moves` (the fewest subtrees that changed

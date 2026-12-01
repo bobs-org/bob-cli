@@ -381,7 +381,12 @@ fn drawer_owners(
         if !holds_candidate {
             continue;
         }
-        let block = TaskBlock::read(contents, task, &settings.global_filter);
+        let block = TaskBlock::read(
+            contents,
+            task,
+            &settings.global_filter,
+            &settings.gmail_folder,
+        );
         let participants: Vec<BlockChild> = block
             .children
             .iter()

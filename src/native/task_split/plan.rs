@@ -223,8 +223,13 @@ pub(crate) fn plan_task_split(
         owner.kind,
         task_settings,
     );
-    let mut selected =
-        select_candidates(&candidates, &request.selection, source, &owner)?;
+    let mut selected = select_candidates(
+        &candidates,
+        &request.selection,
+        source,
+        &owner,
+        task_settings,
+    )?;
     selected.sort_unstable();
     selected.dedup();
     if selected.is_empty() {
@@ -893,7 +898,12 @@ fn collect_candidates(
                 )
             });
             let mut child_kind =
-                task_children::classify_task_child(content[index], None);
+                task_children::classify_task_child_with_filter_and_gmail_folder(
+                    content[index],
+                    None,
+                    &settings.global_filter,
+                    &settings.gmail_folder,
+                );
             if drawer_header.is_none()
                 && matches!(child_kind, TaskChildKind::Drawer { .. })
             {
@@ -905,6 +915,7 @@ fn collect_candidates(
                     child_kind,
                     TaskChildKind::ManagedLink(_)
                         | TaskChildKind::ManagedLog(_)
+                        | TaskChildKind::Wire
                         | TaskChildKind::NestedTask { .. }
                 )
             {
@@ -1010,6 +1021,7 @@ fn select_candidates(
     selection: &SplitSelection,
     source: &str,
     owner: &SelectedOwner,
+    task_settings: &NoteTaskSettings,
 ) -> Result<Vec<usize>, SplitError> {
     let lines = split_lines(source);
     // Requirement candidates nest, so a line maps to the innermost
@@ -1034,15 +1046,19 @@ fn select_candidates(
                 return validate_candidates(candidates, vec![candidate]);
             }
             if let Some(raw) = lines.get(index) {
-                if raw.contains("DEPENDS ON")
-                    || raw.contains("BLOCKS:")
-                    || raw.contains("LINKS:")
-                    || raw.contains("LINKED FROM")
-                    || raw.contains("SCHEDULE LOG")
-                    || raw.contains("WORK LOG")
-                    || raw.contains("ROTTEN LOG")
-                    || raw.contains("CANCEL LOG")
-                    || raw.trim_start().starts_with("- (**")
+                let kind =
+                    task_children::classify_task_child_with_filter_and_gmail_folder(
+                        raw,
+                        None,
+                        &task_settings.global_filter,
+                        &task_settings.gmail_folder,
+                    );
+                if matches!(
+                    kind,
+                    TaskChildKind::ManagedLink(_)
+                        | TaskChildKind::ManagedLog(_)
+                        | TaskChildKind::Wire
+                ) || raw.trim_start().starts_with("- (**")
                 {
                     return Err(error("split_managed_line", "Managed line — Bob writes it; split a note or drawer entry instead"));
                 }

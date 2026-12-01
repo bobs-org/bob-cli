@@ -315,7 +315,7 @@ pub(crate) fn checkbox_mark_without_filter(
 
 /// Lines that can never be a req or a req parent by shape: drawer titles and
 /// managed link/log lines.
-fn is_structural_container(line: &str) -> bool {
+fn is_structural_container(line: &str, gmail_folder: &str) -> bool {
     if let Some(body) = list_item_body(line)
         && let Some((title, _)) = capture_drawers::drawer_body_title(body)
         && !capture_drawers::is_reserved_drawer_key(
@@ -331,6 +331,10 @@ fn is_structural_container(line: &str) -> bool {
         || task_dependencies::is_managed_link_line(line)
         || task_dependencies::blocks::is_cancel_log(line)
         || parse_managed_task_log_marker(line).is_some()
+        || super::task_children::is_gmail_wire_bullet_in_folder(
+            line,
+            gmail_folder,
+        )
     {
         return true;
     }
@@ -499,7 +503,7 @@ fn forest_for_note(
             else {
                 continue;
             };
-            if is_structural_container(line.text) {
+            if is_structural_container(line.text, &settings.gmail_folder) {
                 continue;
             }
             let parent_line =
@@ -508,7 +512,10 @@ fn forest_for_note(
                 continue;
             };
             if fenced.contains(&parent_line)
-                || is_structural_container(lines[parent_line].text)
+                || is_structural_container(
+                    lines[parent_line].text,
+                    &settings.gmail_folder,
+                )
             {
                 continue;
             }
@@ -613,9 +620,13 @@ fn forest_for_note(
                 // with the req but are never its notes.
                 if !node_by_line.contains_key(&cursor)
                     && is_list
-                    && !is_structural_container(text)
+                    && !is_structural_container(text, &settings.gmail_folder)
                     && !chain_crosses_container(
-                        &lines, &fenced, cursor, line_index,
+                        &lines,
+                        &fenced,
+                        cursor,
+                        line_index,
+                        &settings.gmail_folder,
                     )
                     && req_head_mark(text, &settings.global_filter).is_none()
                 {
@@ -731,6 +742,7 @@ fn chain_crosses_container(
     fenced: &BTreeSet<usize>,
     mut line_index: usize,
     target: usize,
+    gmail_folder: &str,
 ) -> bool {
     loop {
         if line_index == target {
@@ -742,7 +754,7 @@ fn chain_crosses_container(
         match nearest_shallower_list_item_parent(lines, line_index) {
             Some(parent) => {
                 if parent != target
-                    && is_structural_container(lines[parent].text)
+                    && is_structural_container(lines[parent].text, gmail_folder)
                 {
                     return true;
                 }

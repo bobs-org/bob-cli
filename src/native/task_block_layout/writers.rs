@@ -485,10 +485,11 @@ fn note_to_req(
 ) -> Written<ToggleWrite> {
     let lines = line_spans(contents);
     let text = lines[target.line_index].text;
-    let kind = task_children::classify_task_child_with_filter(
+    let kind = task_children::classify_task_child_with_filter_and_gmail_folder(
         text,
         Some(true),
         &settings.global_filter,
+        &settings.gmail_folder,
     );
     let refuse_parent =
         || WriteRefusal::new("req_parent", task_reqs::copy::REQ_PARENT);
@@ -571,7 +572,12 @@ fn note_to_req(
     // Depth 1: the note and its subtree move to the end of the reqs zone.
     let owner =
         find_task(contents, owner_line, settings).ok_or_else(refuse_parent)?;
-    let block = TaskBlock::read(contents, &owner, &settings.global_filter);
+    let block = TaskBlock::read(
+        contents,
+        &owner,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    );
     let had_reqs = block.owns_reqs();
     let child = block
         .children
@@ -659,7 +665,12 @@ fn lift_drawer_note(
     let prefix = &text[..text.len() - body.len()];
     let converted = format!("{prefix}[ ] {body}");
     let entry_end = drawer_entry_content_end(&lines, target.line_index);
-    let block = TaskBlock::read(contents, task, &settings.global_filter);
+    let block = TaskBlock::read(
+        contents,
+        task,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    );
     let had_reqs = block.owns_reqs();
     let owner_line = task.line_index;
     let (without, mut pulled) =
@@ -791,8 +802,13 @@ pub(crate) fn insert_reqs(
         }
     }
 
-    let had_reqs =
-        TaskBlock::read(contents, &task, &settings.global_filter).owns_reqs();
+    let had_reqs = TaskBlock::read(
+        contents,
+        &task,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    )
+    .owns_reqs();
     let slot = insertion_offset(contents, &task, ChildKind::Req, settings);
     let lines: Vec<String> = blocks
         .iter()

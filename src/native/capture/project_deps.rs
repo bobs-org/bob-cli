@@ -689,6 +689,8 @@ mod tests {
 
     fn settings() -> note_tasks::NoteTaskSettings {
         note_tasks::NoteTaskSettings {
+            gmail_folder: crate::native::gmail::config::DEFAULT_FOLDER
+                .to_string(),
             global_filter: "#task".to_string(),
             done_statuses: BTreeSet::from(['x', 'X']),
             status_types: BTreeMap::from([

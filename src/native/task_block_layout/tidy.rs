@@ -54,7 +54,12 @@ pub(crate) fn plan_tidy(
     let mut updated = contents.to_string();
     let mut notes_filed = 0;
     let mut notes_created = false;
-    let block = TaskBlock::read(contents, task, &settings.global_filter);
+    let block = TaskBlock::read(
+        contents,
+        task,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    );
     if block.owns_reqs()
         && let Some(scoop) =
             scoop_loose_notes(&updated, task.line_index, settings)
@@ -106,7 +111,12 @@ pub(crate) fn canonicalize_new_req_block(
     settings: &NoteTaskSettings,
 ) -> Option<CanonicalReqBlock> {
     let task = find_task(block, 0, settings)?;
-    let read = TaskBlock::read(block, &task, &settings.global_filter);
+    let read = TaskBlock::read(
+        block,
+        &task,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    );
     if !read.owns_reqs() {
         return None;
     }
@@ -136,7 +146,12 @@ fn reorder(
     task: &NoteTask,
     settings: &NoteTaskSettings,
 ) -> Option<(String, usize)> {
-    let block = TaskBlock::read(contents, task, &settings.global_filter);
+    let block = TaskBlock::read(
+        contents,
+        task,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    );
     let order = desired_order(&block);
     if order.iter().enumerate().all(|(slot, &index)| slot == index) {
         return None;
@@ -200,7 +215,12 @@ pub(super) fn scoop_loose_notes(
     settings: &NoteTaskSettings,
 ) -> Option<Scoop> {
     let task = find_task(contents, task_line, settings)?;
-    let block = TaskBlock::read(contents, &task, &settings.global_filter);
+    let block = TaskBlock::read(
+        contents,
+        &task,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    );
     let lines = super::super::capture::line_spans(contents);
     let ranges: Vec<(usize, usize)> = block
         .children

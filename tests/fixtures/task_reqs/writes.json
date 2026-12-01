@@ -1555,6 +1555,33 @@
         "notes_created": false,
         "scooped": 0
       }
+    },
+    {
+      "id": "RW69",
+      "title": "the first-req scoop leaves a Gmail wire as a direct child",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- [[mail/2026/thread.md|✉️ Reply thread]]",
+        "\t- loose note"
+      ],
+      "task": 1,
+      "op": "insert",
+      "blocks": [
+        "- [ ] a requirement"
+      ],
+      "expect": {
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] a requirement",
+          "\t- [[mail/2026/thread.md|✉️ Reply thread]]",
+          "\t- **Notes**",
+          "\t\t- loose note"
+        ],
+        "first_line": 2,
+        "line_count": 1,
+        "scooped": 1,
+        "notes_created": true
+      }
     }
   ],
   "stamp": "2026-11-21 14:32"

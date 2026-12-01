@@ -147,6 +147,33 @@ fn split_conformance_vectors_match_byte_for_byte() {
     }
 }
 
+#[test]
+fn split_refuses_a_gmail_wire_as_a_managed_line() {
+    let snapshot = VaultSnapshot::from_notes([(
+        PathBuf::from("db.md"),
+        concat!(
+            "- [ ] #task Parent ^parent\n",
+            "  - [[mail/2026/thread.md|✉️ Reply thread]]\n",
+            "  - Authored note\n",
+        )
+        .to_string(),
+    )]);
+    let error = plan_task_split(
+        &snapshot,
+        &SplitRequest {
+            owner_path: PathBuf::from("db.md"),
+            owner_line: 1,
+            selection: SplitSelection::Cursor { line: 2 },
+        },
+        "2026-11-19",
+        &settings(),
+        &task_settings(),
+    )
+    .expect_err("Gmail wire is Bob-managed");
+
+    assert_eq!(error.code, "split_managed_line");
+}
+
 /// A planned task as the vectors pin it. Carried requirements add their
 /// depth and move map; plain splits keep the original five fields.
 fn vector_task(task: &super::plan::SplitTask) -> Value {

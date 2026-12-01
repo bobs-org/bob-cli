@@ -46,9 +46,18 @@ fn classifies_managed_links_logs_drawers_and_nested_tasks() {
             TaskChildKind::ManagedLog(ManagedLogKind::Rotten),
         ),
         (
+            "\t- 📬 **REOPEN LOG**",
+            TaskChildKind::ManagedLog(ManagedLogKind::Reopen),
+        ),
+        (
             "\t- ❌ **CANCEL LOG**",
             TaskChildKind::ManagedLog(ManagedLogKind::Cancel),
         ),
+        (
+            "\t- [[mail/2026/thread.md|✉️ Reply thread]]",
+            TaskChildKind::Wire,
+        ),
+        ("\t- [[/mail/2026/thread.md]]", TaskChildKind::Wire),
         (
             "\t- **Requirements**",
             TaskChildKind::Drawer {
@@ -71,6 +80,52 @@ fn classifies_managed_links_logs_drawers_and_nested_tasks() {
         };
         assert_eq!(classify_task_child(line, open), expected, "{line}");
     }
+}
+
+#[test]
+fn only_link_only_mail_bullets_are_managed_wires() {
+    for line in [
+        "\t- [[projects/one.md|✉️ Reply thread]]",
+        "\t- Reply in [[mail/2026/thread.md]]",
+        "\t- [[mail/2026/thread.md]] and [[mail/2026/other.md]]",
+    ] {
+        assert_eq!(
+            classify_task_child(line, None),
+            TaskChildKind::Authored,
+            "{line}"
+        );
+    }
+    assert_eq!(
+        classify_task_child("\t- [ ] [[mail/2026/thread.md]]", None),
+        TaskChildKind::Requirement {
+            mark: task_reqs::ReqMark::Open
+        }
+    );
+
+    assert!(TaskChildKind::Wire.is_managed());
+    assert!(TaskChildKind::ManagedLog(ManagedLogKind::Reopen).is_managed());
+}
+
+#[test]
+fn wire_recognition_uses_the_configured_gmail_folder() {
+    assert_eq!(
+        classify_task_child_with_filter_and_gmail_folder(
+            "\t- [[archive/mail/2026/thread.md|✉️ Reply thread]]",
+            None,
+            "#task",
+            "archive/mail",
+        ),
+        TaskChildKind::Wire
+    );
+    assert_eq!(
+        classify_task_child_with_filter_and_gmail_folder(
+            "\t- [[mail/2026/thread.md|✉️ Reply thread]]",
+            None,
+            "#task",
+            "archive/mail",
+        ),
+        TaskChildKind::Authored
+    );
 }
 
 #[test]

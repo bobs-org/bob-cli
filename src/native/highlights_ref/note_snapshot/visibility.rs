@@ -1213,6 +1213,7 @@ fn log_kind_for_item(item: &ListItem) -> Option<LogKind> {
         Some(ManagedTaskLogKind::Schedule) => Some(LogKind::Schedule),
         Some(ManagedTaskLogKind::Work) => Some(LogKind::Work),
         Some(ManagedTaskLogKind::Rotten) => Some(LogKind::Rotten),
+        Some(ManagedTaskLogKind::Reopen) => None,
         None => None,
     }
 }
@@ -1605,6 +1606,8 @@ mod tests {
     fn settings() -> SnapshotSettings {
         TasksSettings {
             global_filter: "#task".to_string(),
+            gmail_folder: crate::native::gmail::config::DEFAULT_FOLDER
+                .to_string(),
             done_statuses: BTreeSet::from(['x', 'X']),
             status_types: BTreeMap::from([
                 (' ', TaskStatusType::Todo),
