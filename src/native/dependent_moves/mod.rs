@@ -31,7 +31,7 @@ pub(crate) use discovery::{
 pub(crate) use rewrite::remove_blocks_entry;
 pub(crate) use types::{
     CyclePolicy, DependentMovePlan, MissingIdPolicy, MoveContext, MoveError,
-    MovePolicy, MoveRequest, TargetVerdict,
+    MovePolicy, MoveRequest, StayReason, TargetVerdict,
 };
 
 use graph::validate_repoint_cycles;

@@ -13,16 +13,14 @@ pub(crate) struct OpenDependent {
     pub(crate) line_index: usize,
 }
 
-/// Temporary label-policy surface: constructed by the Stay/Mint/record
-/// path and its tests now, and by capture/relate once bob-cli-sd.5 wires
-/// `MovePolicy::LABEL`. Remove each `not(test)` allowance below when that
-/// phase lands its first production caller.
+/// Label-policy knobs: capture composes [`MovePolicy::LABEL`]
+/// (Stay/Mint/record) before cancel and complete; merge keeps
+/// Refuse/Refuse/no-record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CyclePolicy {
     /// Refuse the whole batch, matching merge MG7.
     Refuse,
     /// Keep D on S and continue. Label path in bob-cli-sd.4.1.2.
-    #[cfg_attr(not(test), allow(dead_code))]
     Stay,
 }
 
@@ -33,7 +31,6 @@ pub(crate) enum MissingIdPolicy {
     Refuse,
     /// Mint a block id when a move is accepted. Label path in
     /// bob-cli-sd.4.1.2.
-    #[cfg_attr(not(test), allow(dead_code))]
     Mint,
 }
 
@@ -58,7 +55,6 @@ impl MovePolicy {
     /// Moving close labels: per-proposal stay reasons, mint-on-accept,
     /// and one frozen MOVED line per source and accepting target.
     /// `docs/task-relations.md` MD3/MD5.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) const LABEL: Self = Self {
         on_cycle: CyclePolicy::Stay,
         missing_id: MissingIdPolicy::Mint,
@@ -118,7 +114,6 @@ pub(crate) enum TargetVerdict {
 
 impl TargetVerdict {
     /// Stable MD7 contract code.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn code(self) -> &'static str {
         match self {
             Self::Accepts => "accepts",
@@ -150,7 +145,6 @@ pub(crate) enum StayReason {
 
 impl StayReason {
     /// Stable MD3 contract code.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn code(self) -> &'static str {
         match self {
             Self::IsTarget => "is_target",
@@ -165,7 +159,6 @@ impl StayReason {
 
 /// One target's eligibility, classified once per invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct MoveTarget {
     pub(crate) identity: (PathBuf, String),
     pub(crate) verdict: TargetVerdict,
@@ -173,7 +166,6 @@ pub(crate) struct MoveTarget {
 
 /// One dependent that now waits on a target.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct MovedRow {
     pub(crate) path: PathBuf,
     /// One-based line in the final staged text.
@@ -188,7 +180,6 @@ pub(crate) struct MovedRow {
 
 /// One open dependent left on its source.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct StayedRow {
     pub(crate) path: PathBuf,
     /// One-based line in the final staged text.
@@ -202,7 +193,6 @@ pub(crate) struct StayedRow {
 /// warnings keep flowing through `warnings`; these carry the MD7 code
 /// for `malformed_line` and `read_only` stays.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct StayWarning {
     pub(crate) code: &'static str,
     pub(crate) reason: StayReason,

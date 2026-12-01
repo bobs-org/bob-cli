@@ -116,6 +116,7 @@ mod relation_successors;
 mod relations;
 mod relations_cancel;
 mod relations_complete;
+mod relations_dependents;
 mod relations_merge;
 mod req_annotations;
 mod req_close;

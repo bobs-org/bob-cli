@@ -2093,6 +2093,10 @@ pub(super) struct RelationCancelJson {
     pub(super) pomodoro_links_removed: usize,
     pub(super) recovered: Vec<RelationCancelRecoveredJson>,
     pub(super) message: String,
+    /// MD7 dependents payload. Present for a moving close even when
+    /// nothing moved; omitted on ordinary free closes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) dependents: Option<RelationDependentsJson>,
 }
 
 fn relation_cancels_is_empty(cancels: &[RelationCancelJson]) -> bool {
@@ -2183,6 +2187,52 @@ pub(super) struct RelationCompleteJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) project_open_tasks: Option<usize>,
     pub(super) task_complete: TaskCompleteSummaryJson,
+    pub(super) message: String,
+    /// MD7 dependents payload. Present for a moving close even when
+    /// nothing moved; omitted on ordinary free closes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) dependents: Option<RelationDependentsJson>,
+}
+
+/// Additive MD7 dependents report on a moving cancel or complete row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct RelationDependentsJson {
+    pub(super) target_verdict: &'static str,
+    pub(super) moved: Vec<RelationDependentMovedJson>,
+    pub(super) stayed: Vec<RelationDependentStayedJson>,
+    pub(super) moved_lines: Vec<String>,
+    pub(super) message: String,
+}
+
+/// One dependent this moving close re-pointed onto a target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct RelationDependentMovedJson {
+    pub(super) path: String,
+    pub(super) line: usize,
+    pub(super) block_id: String,
+    pub(super) text: String,
+    pub(super) target: RelationDependentTargetJson,
+    #[serde(skip_serializing_if = "is_false")]
+    pub(super) minted_block_id: bool,
+    pub(super) message: String,
+}
+
+/// The target a moved dependent now waits on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct RelationDependentTargetJson {
+    pub(super) path: String,
+    pub(super) block_id: String,
+    pub(super) text: String,
+}
+
+/// One open dependent left on the source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct RelationDependentStayedJson {
+    pub(super) path: String,
+    pub(super) line: usize,
+    pub(super) block_id: String,
+    pub(super) text: String,
+    pub(super) reason: &'static str,
     pub(super) message: String,
 }
 
@@ -9026,6 +9076,7 @@ mod tests {
             project_open_tasks: None,
             task_complete: nested,
             message: "✓ completed".to_string(),
+            dependents: None,
         });
         let texts: Vec<String> =
             all_unblocked(&result).map(|row| row.text.clone()).collect();
@@ -9078,6 +9129,7 @@ mod tests {
             project_open_tasks: None,
             task_complete: nested,
             message: String::new(),
+            dependents: None,
         });
         for vec in unblocked_vecs_mut(&mut result) {
             for row in vec.iter_mut() {
@@ -9236,6 +9288,7 @@ mod tests {
             project_open_tasks: None,
             task_complete: minimal_summary("already"),
             message: "Already Done · link only".to_string(),
+            dependents: None,
         });
         let value = to_value(&result).expect("serialize");
         assert!(value.get("relation_completes").is_none(), "{value}");

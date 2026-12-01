@@ -342,6 +342,7 @@ fn plan_source_cancel(
                 &recovered,
                 project_open_tasks,
             ),
+            dependents: None,
         };
         return Ok(Some(cancel));
     }
@@ -367,6 +368,7 @@ fn plan_source_cancel(
         pomodoro_links_removed: 0,
         recovered: Vec::new(),
         message: already_closed_message(previous_status),
+        dependents: None,
     }))
 }
 

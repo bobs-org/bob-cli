@@ -17,6 +17,7 @@ use crate::native::{
 
 /// One closing-label edge that names a configured cancel or complete
 /// label on an Added or Relabeled relation, in typed order.
+#[derive(Clone)]
 pub(super) struct ClosingEdge {
     pub(super) update_index: usize,
     pub(super) typed_index: usize,
@@ -311,7 +312,17 @@ pub(super) fn plan_relation_close_effects(
         &complete_edges,
         &merge_edges,
     )?;
-    let cancels = plan_relation_cancels(
+    let dependents =
+        super::relations_dependents::plan_relation_dependent_moves(
+            ctx,
+            planner,
+            request,
+            updates,
+            &cancel_edges,
+            &complete_edges,
+            warnings,
+        )?;
+    let mut cancels = plan_relation_cancels(
         ctx,
         planner,
         &request.bob_dir,
@@ -321,7 +332,11 @@ pub(super) fn plan_relation_close_effects(
         request.dry_run,
         warnings,
     )?;
-    let complete = plan_relation_completes(
+    super::relations_dependents::apply_dependents_to_cancels(
+        &mut cancels,
+        &dependents,
+    );
+    let mut complete = plan_relation_completes(
         ctx,
         planner,
         request,
@@ -331,6 +346,10 @@ pub(super) fn plan_relation_close_effects(
         now,
         warnings,
     )?;
+    super::relations_dependents::apply_dependents_to_completes(
+        &mut complete.completes,
+        &dependents,
+    );
     let merges = plan_relation_merges(
         ctx,
         planner,
