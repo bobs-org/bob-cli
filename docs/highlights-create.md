@@ -314,6 +314,9 @@ row names the missing files (`latex_packages: warn (missing …)`). The
 warnings section prints one combined `tlmgr install …` line for every missing
 package; run that command with the TeX Live installation that provides your
 `xelatex`. A later render failure can also hint at a single missing package.
+When `xelatex` is outside `PATH` but found in a well-known TeX directory, the
+doctor row says `xelatex: warn (not on PATH; found …)`; add that directory to
+the `PATH` bob runs with.
 
 Bob's headers require `fvextra`, `lineno`, `upquote`, `needspace`, and `pgf`
 (`tikz.sty`). The note snapshot print profile additionally requires

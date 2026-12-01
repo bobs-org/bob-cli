@@ -173,9 +173,11 @@ pub(crate) fn render_profile_pdf(
         )
     })?;
     let xelatex = xelatex_command().ok_or_else(|| {
-        CommandError::new(
-            "xelatex command not found; install a TeX distribution that provides xelatex (e.g. TinyTeX), then run `bob ref doctor`",
-        )
+        let off_path = super::super::render_tex::xelatex_off_path();
+        CommandError::new(format!(
+            "xelatex command not found; {}",
+            super::super::render_tex::xelatex_missing_hint(off_path.as_deref())
+        ))
     })?;
     // Resolve relative executable/filter/report paths before switching cwd
     // so cwd=scratch still finds them. Bare names stay for PATH lookup.

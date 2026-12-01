@@ -6,8 +6,50 @@
 //! that set, checks it from `bob ref doctor`, and explains render failures.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+const MISSING_XELATEX_HINT: &str =
+    "install a TeX distribution that provides xelatex (e.g. TinyTeX), then run `bob ref doctor`";
+
+/// Find a known TeX installation when `xelatex` is missing from this process's PATH.
+pub(super) fn xelatex_off_path() -> Option<PathBuf> {
+    if crate::native::env::find_on_path("xelatex").is_some() {
+        return None;
+    }
+
+    let home = crate::native::env::home_dir();
+    let candidates = [
+        PathBuf::from("/Library/TeX/texbin"),
+        home.join("Library/TinyTeX/bin/universal-darwin"),
+        home.join(".TinyTeX/bin/x86_64-linux"),
+        home.join(".TinyTeX/bin/aarch64-linux"),
+    ];
+    resolve_xelatex_candidate(&candidates)
+}
+
+/// Resolve the first executable `xelatex` under the supplied TeX bin directories.
+fn resolve_xelatex_candidate(candidates: &[PathBuf]) -> Option<PathBuf> {
+    candidates
+        .iter()
+        .map(|directory| directory.join("xelatex"))
+        .find(|candidate| crate::native::env::is_executable_file(candidate))
+}
+
+/// Build the shared explanation for an unavailable `xelatex` command.
+pub(super) fn xelatex_missing_hint(off_path: Option<&Path>) -> String {
+    let Some(xelatex_path) = off_path else {
+        return MISSING_XELATEX_HINT.to_string();
+    };
+    let directory = xelatex_path.parent().unwrap_or_else(|| Path::new("."));
+    format!(
+        "xelatex is installed at {} but {} is not on the PATH bob runs with; \
+         add {} to that PATH, then run `bob ref doctor` from the same environment",
+        xelatex_path.display(),
+        directory.display(),
+        directory.display()
+    )
+}
 
 /// One LaTeX file the render may load, and the TeX Live package that ships it.
 pub(crate) struct TexPackage {
@@ -186,11 +228,19 @@ fn install_command(missing: &[&TexPackage]) -> String {
 /// host, like the existing `pandoc` row.
 pub(super) fn append_tex_doctor_rows(warnings: &mut Vec<String>) {
     let Some(xelatex_path) = crate::native::env::find_on_path("xelatex") else {
-        println!("xelatex: warn (command not found)");
-        warnings.push(
-            "xelatex command not found; Markdown PDF creation is unavailable"
-                .to_string(),
-        );
+        if let Some(off_path) = xelatex_off_path() {
+            println!(
+                "xelatex: warn (not on PATH; found {})",
+                off_path.display()
+            );
+            warnings.push(xelatex_missing_hint(Some(&off_path)));
+        } else {
+            println!("xelatex: warn (command not found)");
+            warnings.push(
+                "xelatex command not found; Markdown PDF creation is unavailable"
+                    .to_string(),
+            );
+        }
         println!("latex_packages: skipped (no xelatex)");
         return;
     };
@@ -243,6 +293,18 @@ pub(super) fn append_tex_doctor_rows(warnings: &mut Vec<String>) {
 
 /// Actionable hint for a pandoc render failure, if one applies.
 pub(super) fn render_failure_hint(detail: &str) -> Option<String> {
+    let off_path = if detail.contains("xelatex not found") {
+        xelatex_off_path()
+    } else {
+        None
+    };
+    render_failure_hint_with_xelatex_path(detail, off_path.as_deref())
+}
+
+fn render_failure_hint_with_xelatex_path(
+    detail: &str,
+    off_path: Option<&Path>,
+) -> Option<String> {
     let folded = detail.to_ascii_lowercase();
     if folded.contains("svg.sty") || folded.contains("rsvg-convert") {
         return Some(
@@ -265,10 +327,7 @@ pub(super) fn render_failure_hint(detail: &str) -> Option<String> {
         ));
     }
     if detail.contains("xelatex not found") {
-        return Some(
-            "install a TeX distribution that provides xelatex (e.g. TinyTeX), then run `bob ref doctor`"
-                .to_string(),
-        );
+        return Some(xelatex_missing_hint(off_path));
     }
     None
 }
@@ -470,12 +529,95 @@ mod tests {
     fn render_failure_hint_for_missing_xelatex() {
         let detail = "pandoc: xelatex not found. Please select a different --pdf-engine or install xelatex";
         assert_eq!(
-            render_failure_hint(detail),
+            render_failure_hint_with_xelatex_path(detail, None),
             Some(
                 "install a TeX distribution that provides xelatex (e.g. TinyTeX), then run `bob ref doctor`"
                     .to_string()
             )
         );
+    }
+
+    #[test]
+    fn render_failure_hint_for_xelatex_installed_off_path() {
+        let detail = "pandoc: xelatex not found. Please select a different --pdf-engine or install xelatex";
+        let xelatex = Path::new("/Library/TeX/texbin/xelatex");
+        assert_eq!(
+            render_failure_hint_with_xelatex_path(detail, Some(xelatex)),
+            Some(
+                "xelatex is installed at /Library/TeX/texbin/xelatex but /Library/TeX/texbin is not on the PATH bob runs with; add /Library/TeX/texbin to that PATH, then run `bob ref doctor` from the same environment"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn xelatex_candidate_resolver_finds_the_first_executable() {
+        let temporary_directory =
+            tempfile::tempdir().expect("temporary directory");
+        let first = temporary_directory.path().join("first");
+        let second = temporary_directory.path().join("second");
+        std::fs::create_dir_all(&first).expect("first directory");
+        std::fs::create_dir_all(&second).expect("second directory");
+        let first_xelatex = first.join("xelatex");
+        let second_xelatex = second.join("xelatex");
+        write_test_executable(&first_xelatex);
+        write_test_executable(&second_xelatex);
+
+        assert_eq!(
+            resolve_xelatex_candidate(&[first, second]),
+            Some(first_xelatex)
+        );
+    }
+
+    #[test]
+    fn xelatex_candidate_resolver_returns_none_when_missing() {
+        let temporary_directory =
+            tempfile::tempdir().expect("temporary directory");
+        let missing = temporary_directory.path().join("missing");
+
+        assert_eq!(resolve_xelatex_candidate(&[missing]), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn xelatex_candidate_resolver_skips_non_executable_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temporary_directory =
+            tempfile::tempdir().expect("temporary directory");
+        let non_executable = temporary_directory.path().join("non-executable");
+        let executable = temporary_directory.path().join("executable");
+        std::fs::create_dir_all(&non_executable)
+            .expect("non-executable directory");
+        std::fs::create_dir_all(&executable).expect("executable directory");
+        let non_executable_xelatex = non_executable.join("xelatex");
+        let executable_xelatex = executable.join("xelatex");
+        std::fs::write(&non_executable_xelatex, "")
+            .expect("non-executable file");
+        std::fs::set_permissions(
+            &non_executable_xelatex,
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .expect("set non-executable permissions");
+        write_test_executable(&executable_xelatex);
+
+        assert_eq!(
+            resolve_xelatex_candidate(&[non_executable, executable]),
+            Some(executable_xelatex)
+        );
+    }
+
+    fn write_test_executable(path: &Path) {
+        std::fs::write(path, "").expect("write executable file");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                path,
+                std::fs::Permissions::from_mode(0o755),
+            )
+            .expect("set executable permissions");
+        }
     }
 
     #[test]
