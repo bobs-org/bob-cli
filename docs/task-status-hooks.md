@@ -1209,11 +1209,17 @@ single stderr warning and reports `plan_budget` as `null`.
 
 JSON mode prints one object on stdout with these stable fields:
 
+The additive `next_boundary` field is the earliest future instant when
+reconcile can change its result without file edits. It is the next Bob-local
+day boundary, or an earlier buffered end for an eligible open off-clock Event
+Task under an unstarted placeholder. The value is an RFC 3339 timestamp.
+
 ```json
 {
   "ok": true,
   "dry_run": true,
   "daily_file": "2026/20260710.md",
+  "next_boundary": "2026-07-11T00:00:00Z",
   "previous_daily_file": "2026/20260703.md",
   "open_pomodoros": 1,
   "references": 2,

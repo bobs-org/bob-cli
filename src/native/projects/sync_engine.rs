@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{json, Value};
 
 use super::{
@@ -93,6 +93,7 @@ impl ProjectCatalogRecord {
 pub(crate) struct SyncReport {
     pub(crate) dry_run: bool,
     pub(crate) project_count: usize,
+    pub(crate) next_boundary: Option<DateTime<Utc>>,
     pub(crate) lifecycle_events: Vec<SyncEvent>,
     pub(crate) catalog_events: Vec<CatalogSyncEvent>,
     pub(crate) catalogs: Vec<ProjectCatalogRecord>,
@@ -178,6 +179,7 @@ impl SyncReport {
         Self {
             dry_run,
             project_count,
+            next_boundary: None,
             lifecycle_events: Vec::new(),
             catalog_events: Vec::new(),
             catalogs,
@@ -262,6 +264,7 @@ impl SyncReport {
             "ok": self.ok(),
             "command": "sync",
             "dry_run": self.dry_run,
+            "next_boundary": self.next_boundary.as_ref(),
             "changed": self.changes.iter().map(|change| change.path.clone()).collect::<Vec<_>>(),
             "changes": self.changes.iter().map(|change| {
                 let mut entry = json!({"path": change.path, "action": "update"});
@@ -446,6 +449,7 @@ pub(crate) fn load_complete(vault: &Path) -> Result<VaultSnapshot, TxnFailure> {
 
 struct PurePlan {
     project_count: usize,
+    next_boundary: Option<DateTime<Utc>>,
     lifecycle_events: Vec<SyncEvent>,
     issues: Vec<ScanIssue>,
     catalogs: Vec<ProjectCatalogRecord>,
@@ -492,6 +496,24 @@ fn pure_plan(snapshot: &VaultSnapshot, today: NaiveDate) -> PurePlan {
         issues.extend(file_issues);
         files.push((path.clone(), contents.clone(), project, can_plan));
     }
+    let next_boundary = files
+        .iter()
+        .flat_map(|(_, _, project, _)| {
+            project
+                .scheduled
+                .iter()
+                .map(|schedule| schedule.date)
+                .chain(
+                    project
+                        .task_lines
+                        .iter()
+                        .filter_map(|task| task.scheduled_date),
+                )
+        })
+        .filter(|date| *date > today)
+        .min()
+        .and_then(|date| date.and_hms_opt(0, 0, 0))
+        .and_then(bob_env::local_datetime_to_utc);
 
     // First catalog pass over disk preimages: membership and open counts.
     let initial = plan_catalogs(&notes, &index, today);
@@ -685,6 +707,7 @@ fn pure_plan(snapshot: &VaultSnapshot, today: NaiveDate) -> PurePlan {
 
     PurePlan {
         project_count,
+        next_boundary,
         lifecycle_events,
         issues,
         catalogs,
@@ -701,6 +724,7 @@ fn subject(changed: usize) -> String {
 #[derive(Debug)]
 struct SyncContext {
     project_count: usize,
+    next_boundary: Option<DateTime<Utc>>,
     lifecycle_events: Vec<SyncEvent>,
     catalogs: Vec<ProjectCatalogRecord>,
     catalog_events: Vec<CatalogSyncEvent>,
@@ -725,6 +749,7 @@ fn planned_txn(
         verify: verify_projects_current(vault.to_path_buf(), hosts, today),
         context: SyncContext {
             project_count: plan.project_count,
+            next_boundary: plan.next_boundary,
             lifecycle_events: plan.lifecycle_events,
             catalogs: plan.catalogs,
             catalog_events: plan.catalog_events,
@@ -788,6 +813,7 @@ fn report_of(result: TxnResult<SyncContext>, dry_run: bool) -> SyncReport {
     SyncReport {
         dry_run,
         project_count: result.context.project_count,
+        next_boundary: result.context.next_boundary,
         lifecycle_events: result.context.lifecycle_events,
         catalog_events: result.context.catalog_events,
         catalogs,
@@ -803,7 +829,10 @@ fn report_of(result: TxnResult<SyncContext>, dry_run: bool) -> SyncReport {
 
 /// Read-only plan: what a sync would change.
 pub(crate) fn dry_run(vault: &Path) -> SyncReport {
-    let today = bob_env::current_datetime().date();
+    let today = bob_env::current_datetime_for_tick_boundary(
+        bob_env::TickBoundaryKind::ProjectsSyncDate,
+    )
+    .date();
     let snapshot = match load_complete(vault) {
         Ok(snapshot) => snapshot,
         Err(failure) => {
@@ -820,6 +849,7 @@ pub(crate) fn dry_run(vault: &Path) -> SyncReport {
     SyncReport {
         dry_run: true,
         project_count: plan.project_count,
+        next_boundary: plan.next_boundary,
         lifecycle_events: plan.lifecycle_events,
         catalog_events: plan.catalog_events,
         catalogs: plan.catalogs,
@@ -839,7 +869,10 @@ pub(crate) fn sync_with_existing_lock(
     vault: &Path,
     child_env: &ChildEnv,
 ) -> SyncReport {
-    let today = bob_env::current_datetime().date();
+    let today = bob_env::current_datetime_for_tick_boundary(
+        bob_env::TickBoundaryKind::ProjectsSyncDate,
+    )
+    .date();
     let snapshot = match load_complete(vault) {
         Ok(snapshot) => snapshot,
         Err(failure) => {
@@ -878,7 +911,10 @@ pub(crate) fn sync_with_existing_lock(
 /// one scoped commit, post-sync.
 pub(crate) fn run_standalone(vault: &Path, json_mode: bool) -> SyncReport {
     let child_env = ob::child_env();
-    let today = bob_env::current_datetime().date();
+    let today = bob_env::current_datetime_for_tick_boundary(
+        bob_env::TickBoundaryKind::ProjectsSyncDate,
+    )
+    .date();
     let result = crate::native::host_catalog::run_locked(
         vault,
         &child_env,

@@ -16,6 +16,7 @@ use crate::native::{
     spinner::Spinner,
     subprocess_runner::{self, RawRunSpec},
 };
+use chrono::{DateTime, Utc};
 use std::{
     fs,
     io::IsTerminal,
@@ -32,6 +33,14 @@ fn io_error(e: std::io::Error) -> Error {
         },
         e.to_string(),
     )
+}
+
+fn child_next_boundary(stdout: &[u8]) -> Option<DateTime<Utc>> {
+    let value: serde_json::Value = serde_json::from_slice(stdout).ok()?;
+    let boundary = value.get("next_boundary")?.as_str()?;
+    DateTime::parse_from_rfc3339(boundary)
+        .ok()
+        .map(|value| value.with_timezone(&Utc))
 }
 pub(super) fn execute(mut options: Options) -> Result<i32, Error> {
     let config = Config::load().map_err(|e| (2, e))?;
@@ -218,6 +227,16 @@ pub(super) fn execute(mut options: Options) -> Result<i32, Error> {
                 row.would_run = options.dry_run.then_some(false);
                 if !read_only {
                     record_result(&mut state, &row, at, false);
+                    if row.outcome == Outcome::Skipped
+                        && row.reason == "unchanged"
+                        && step.follows_intake
+                    {
+                        state
+                            .steps
+                            .entry(step.name.into())
+                            .or_default()
+                            .follow_up_pending = false;
+                    }
                 }
             } else if options.dry_run {
                 row.summary = info.detail.clone();
@@ -303,10 +322,15 @@ pub(super) fn execute(mut options: Options) -> Result<i32, Error> {
             continue;
         }
         if selection.run {
-            // Compute the refs fingerprint before the scan; only a success
-            // persists it, so a mid-scan change is never lost.
+            // Capture gate inputs before the child runs. A successful run
+            // persists the fingerprint only if the inputs stayed unchanged.
             let refs_pre = if step.name == "refs" {
                 gates::refs_fingerprint(&options.vault)
+            } else {
+                None
+            };
+            let tick_pre = if matches!(step.name, "projects" | "tasks") {
+                gates::tick_input_fingerprint(&options.vault, at)
             } else {
                 None
             };
@@ -439,6 +463,27 @@ pub(super) fn execute(mut options: Options) -> Result<i32, Error> {
                             let entry =
                                 state.steps.entry("refs".into()).or_default();
                             entry.fingerprint = Some(fp);
+                            entry.last_full_scan_at = Some(at);
+                        }
+                        if matches!(step.name, "projects" | "tasks") {
+                            let after = gates::tick_input_fingerprint(
+                                &options.vault,
+                                at,
+                            );
+                            let entry = state
+                                .steps
+                                .entry(step.name.into())
+                                .or_default();
+                            entry.fingerprint = match (tick_pre, after) {
+                                (Some(before), Some(after))
+                                    if before == after =>
+                                {
+                                    Some(before)
+                                }
+                                _ => None,
+                            };
+                            entry.next_boundary =
+                                child_next_boundary(&output.stdout);
                             entry.last_full_scan_at = Some(at);
                         }
                     }

@@ -16,7 +16,7 @@ use std::{
     path::Path,
 };
 
-use chrono::{NaiveDate, NaiveDateTime, Timelike};
+use chrono::{Duration, NaiveDate, NaiveDateTime, Timelike};
 
 use crate::native::{
     capture::{parse_adjustment_range, session_clock, SessionClock},
@@ -38,6 +38,7 @@ pub(crate) struct SettleOutcome {
     pub(crate) contents: String,
     pub(crate) settled: Vec<SettledEvent>,
     pub(crate) removed_empty: Vec<RemovedEmptyPomodoro>,
+    pub(crate) next_boundary: Option<NaiveDateTime>,
 }
 
 #[derive(Clone)]
@@ -63,6 +64,7 @@ pub(crate) fn plan_settle<S: HomeSource>(
         contents: daily_contents.to_string(),
         settled: Vec::new(),
         removed_empty: Vec::new(),
+        next_boundary: None,
     };
     // Settle only runs on today's ledger.
     if anchor != now.date() {
@@ -109,9 +111,6 @@ pub(crate) fn plan_settle<S: HomeSource>(
         let buffered = span.buffered(event.buffer);
         let start_min = i32::from(buffered.start_min);
         let end_min = buffered.end_on_timeline();
-        if end_min > now_min {
-            continue;
-        }
         let span_text = buffered.text();
         candidates.push(Candidate {
             line_index: event.line_index,
@@ -126,9 +125,31 @@ pub(crate) fn plan_settle<S: HomeSource>(
         return empty;
     }
 
+    // Report every open off-clock Event Task's buffered end, even when it
+    // cannot currently settle because its ledger link is missing or no
+    // placeholder is available. Input edits will change the fingerprint;
+    // the time boundary covers the unchanged-input case.
+    let next_boundary =
+        candidates
+            .iter()
+            .filter(|candidate| {
+                candidate.end_min > now_min && candidate.end_min < 24 * 60
+            })
+            .filter_map(|candidate| {
+                anchor.and_hms_opt(0, 0, 0)?.checked_add_signed(
+                    Duration::minutes(i64::from(candidate.end_min)),
+                )
+            })
+            .min();
+
     let lines = logical_lines(daily_contents);
     let Some(section) = native_pomodoro::pomodoros_section_range(&lines) else {
-        return empty;
+        return SettleOutcome {
+            contents: daily_contents.to_string(),
+            settled: Vec::new(),
+            removed_empty: Vec::new(),
+            next_boundary,
+        };
     };
     let model = scan_pomodoros(&lines, section.clone());
 
@@ -172,8 +193,28 @@ pub(crate) fn plan_settle<S: HomeSource>(
             placeable.push(candidate);
         }
     }
+    // The caller combines this buffered-event boundary with the next-day
+    // boundary used by the rest of the pass.
+    let unchanged = || SettleOutcome {
+        contents: daily_contents.to_string(),
+        settled: Vec::new(),
+        removed_empty: Vec::new(),
+        next_boundary,
+    };
     if placeable.is_empty() {
-        return empty;
+        return unchanged();
+    }
+    let mut placeable: Vec<Candidate> = placeable
+        .into_iter()
+        .filter(|candidate| candidate.end_min <= now_min)
+        .collect();
+    if placeable.is_empty() {
+        return SettleOutcome {
+            contents: daily_contents.to_string(),
+            settled: Vec::new(),
+            removed_empty: Vec::new(),
+            next_boundary,
+        };
     }
 
     // Cluster like sync's past clusters.
@@ -279,7 +320,7 @@ pub(crate) fn plan_settle<S: HomeSource>(
         cluster_pieces.push((cluster, pieces));
     }
     if cluster_pieces.is_empty() {
-        return empty;
+        return unchanged();
     }
 
     // Determine settling events: those overlapping at least one piece.
@@ -296,7 +337,7 @@ pub(crate) fn plan_settle<S: HomeSource>(
         }
     }
     if settling_ids.is_empty() {
-        return empty;
+        return unchanged();
     }
 
     // Work on owned lines (logical, without endings); rejoin with `\n`,
@@ -343,7 +384,7 @@ pub(crate) fn plan_settle<S: HomeSource>(
         let refs: Vec<&str> = working.iter().map(String::as_str).collect();
         let Some(section) = native_pomodoro::pomodoros_section_range(&refs)
         else {
-            return empty;
+            return unchanged();
         };
         let scan = scan_pomodoros(&refs, section);
         // Map each bullet to whether all its resolved links settle.
@@ -497,6 +538,7 @@ pub(crate) fn plan_settle<S: HomeSource>(
                 contents: join_lines(&working, final_newline),
                 settled: Vec::new(),
                 removed_empty: Vec::new(),
+                next_boundary,
             };
         };
         let scan = scan_pomodoros(&refs, section);
@@ -579,6 +621,7 @@ pub(crate) fn plan_settle<S: HomeSource>(
         contents: join_lines(&working, final_newline),
         settled,
         removed_empty,
+        next_boundary,
     }
 }
 

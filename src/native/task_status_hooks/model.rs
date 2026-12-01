@@ -269,6 +269,8 @@ pub(super) struct SyncResult {
     pub(super) ok: bool,
     pub(super) dry_run: bool,
     pub(super) daily_file: String,
+    /// Earliest future local time that can change this pass without file edits.
+    pub(super) next_boundary: Option<DateTime<Utc>>,
     pub(super) previous_daily_file: Option<String>,
     pub(super) open_pomodoros: usize,
     pub(super) references: usize,

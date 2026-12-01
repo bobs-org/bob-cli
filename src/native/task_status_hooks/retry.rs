@@ -606,6 +606,7 @@ mod tests {
             ok: true,
             dry_run: false,
             daily_file: daily_file.to_string(),
+            next_boundary: None,
             previous_daily_file: None,
             open_pomodoros: 0,
             references: 0,

@@ -417,7 +417,9 @@ pub(super) fn apply_pending_live(
     }
     if snapshot_inputs::planning_clock_stale(
         pending.planning_now,
-        bob_env::current_datetime(),
+        bob_env::current_datetime_for_tick_boundary(
+            bob_env::TickBoundaryKind::TaskReconcileDate,
+        ),
     ) {
         drop(lock);
         account_hold(timings);
@@ -506,7 +508,9 @@ pub(super) fn plan_pending(
     // Snapshot-inputs: one effective planning clock for the whole run.
     // A new attempt refreshes it; a plan is rejected across a relevant
     // clock boundary before writing.
-    let planning_now = bob_env::current_datetime();
+    let planning_now = bob_env::current_datetime_for_tick_boundary(
+        bob_env::TickBoundaryKind::TaskReconcileDate,
+    );
     // Configuration captured once, then parsed from those bytes for
     // every planning consumer (dependencies, relations, plan config,
     // type sources, resolver type rules). A controlled edit after the
@@ -734,6 +738,7 @@ pub(super) fn plan_pending(
     apply_phase_hooks::run_during_planning();
     let mut settled_events: Vec<SettledEvent> = Vec::new();
     let mut settle_removed_empty: Vec<RemovedEmptyPomodoro> = Vec::new();
+    let mut next_boundary = bob_env::next_day_boundary_utc(planning_now);
     if let Some(daily_rel) = daily_relative {
         let daily_rel_buf = daily_rel.to_path_buf();
         let daily_stem = daily_path
@@ -772,6 +777,14 @@ pub(super) fn plan_pending(
             &settings.global_filter,
             &mut home_resolver,
         );
+        if let Some(boundary) = settle
+            .next_boundary
+            .and_then(bob_env::local_datetime_to_utc)
+        {
+            next_boundary = Some(
+                next_boundary.map_or(boundary, |current| current.min(boundary)),
+            );
+        }
         if !settle.settled.is_empty() || settle.contents != normalized_daily {
             normalized_daily = settle.contents;
             settled_events = settle.settled;
@@ -1382,6 +1395,7 @@ pub(super) fn plan_pending(
             daily_file: daily_relative
                 .map(display_path)
                 .unwrap_or_else(|| daily_path.to_string_lossy().into_owned()),
+            next_boundary,
             previous_daily_file: previous_daily_relative
                 .as_deref()
                 .map(display_path),

@@ -100,6 +100,16 @@ pre-scan hook is configured, or six hours have passed since a full scan.
 Named `refs` and `--all` always scan. An unchanged scan gate is checked again
 on the next tick.
 
+Scheduled `projects` and `tasks` runs also use dirty-input gates. They compare
+the Markdown inventory, Tasks settings, `config.yml`, and today's date in Bob's
+day zone. A step skips with `outcome: "skipped"` and `reason: "unchanged"`
+only while those inputs are unchanged and its reported `next_boundary` has not
+passed. `projects sync` reports the next future scheduled project date;
+`task reconcile` reports the next local day boundary or an earlier eligible
+buffered off-clock event end. Both steps are forced to run at least every six
+hours. Naming either step and `--all` bypasses its change gate; readiness
+checks still apply.
+
 ## Results and recovery
 
 Each step reports `ok`, `failed`, `waiting`, or `skipped`, with a reason and a
@@ -160,9 +170,9 @@ Each step row carries `name`, `cadence`, `outcome`, `reason`, `detail`,
 `started_at`, `duration_ms`, `exit_code`, `summary`, `next_due_at`,
 `last_success_at`, and, for gated steps, a `gate` object with `kind`, `open`,
 `reason`, and `detail`. It also carries `last_finished_at`, `last_outcome`,
-and `last_summary`. Reference gates can add `fingerprint_changed`, `hook`,
-and `full_scan_due_at`. Summaries contain counts or scheduler status, never
-mail or calendar text.
+and `last_summary`. Change gates can add `fingerprint_changed` and
+`full_scan_due_at`; the refs gate may also add `hook`. Summaries contain counts
+or scheduler status, never mail or calendar text.
 
 Read-only views run no steps and leave scheduler state and `last.json` unchanged:
 

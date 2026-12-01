@@ -84,7 +84,16 @@ fn gcal_gate(
 fn tasks_gate(
     context: &StepContext<'_>,
 ) -> Option<(GateInfo, Option<GateResult>)> {
-    gcal_gate(context)
+    let readiness = gcal_gate(context)?;
+    if readiness.1.is_some() {
+        return Some(readiness);
+    }
+    Some(gates::tick_change_gate(context, "tasks_change"))
+}
+fn projects_gate(
+    context: &StepContext<'_>,
+) -> Option<(GateInfo, Option<GateResult>)> {
+    Some(gates::tick_change_gate(context, "projects_change"))
 }
 fn refs_gate(
     context: &StepContext<'_>,
@@ -173,7 +182,7 @@ pub(super) const STEPS: &[StepSpec] = &[
         Cadence::Interval(15),
         10,
         &["projects", "sync", "-f", "json"],
-        no_gate,
+        projects_gate,
         adapters::projects,
     ),
     step_with(

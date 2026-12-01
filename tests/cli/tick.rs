@@ -34,6 +34,7 @@ impl Fixture {
             &this.path("step.py"),
             r#"#!/usr/bin/env python3
 import json, os, pathlib, signal, subprocess, sys, time
+from datetime import datetime, timedelta
 name = {'ref':'refs'}.get(sys.argv[1], sys.argv[1])
 if sys.argv[1:3] == ['task', 'reconcile']:
     name = 'tasks'
@@ -66,6 +67,12 @@ if os.environ.get('FAKE_FAIL') == name:
 custom = os.environ.get('FAKE_JSON_' + name.upper())
 if custom:
     print(custom)
+elif name in ('projects', 'tasks'):
+    boundary = os.environ.get('FAKE_NEXT_BOUNDARY')
+    if boundary is None and name == 'tasks':
+        today = datetime.fromisoformat(os.environ['BOB_TICK_NOW'].replace('Z', '+00:00')).date()
+        boundary = (today + timedelta(days=1)).isoformat() + 'T00:00:00+00:00'
+    print(json.dumps({'next_boundary': boundary}))
 else:
     print('{}')
 exit_code = os.environ.get('FAKE_EXIT_' + name.upper())
@@ -172,11 +179,16 @@ fn five_minute_ticks_preserve_cadence_and_floor_jitter() {
         .unwrap();
         let r = f.json(&at, &[]);
         let expected = if minute % 60 == 0 {
-            vec![
-                "snooze", "gcal", "gmail", "refs", "projects", "tasks", "tidy",
-            ]
+            if minute == 0 {
+                vec![
+                    "snooze", "gcal", "gmail", "refs", "projects", "tasks",
+                    "tidy",
+                ]
+            } else {
+                vec!["snooze", "gcal", "gmail", "refs", "tidy"]
+            }
         } else if minute % 15 == 0 {
-            vec!["snooze", "refs", "projects", "tasks", "tidy"]
+            vec!["snooze", "refs", "tidy"]
         } else {
             vec!["snooze"]
         };
@@ -224,8 +236,10 @@ fn named_all_off_and_follow_up_are_explicit() {
     let state: Value = serde_json::from_slice(&f.saved("state")).unwrap();
     assert_eq!(state["steps"]["tasks"]["follow_up_pending"], true);
     let r = f.json("2026-11-18T10:06:00Z", &[]);
-    assert_eq!(ran(&r), ["snooze", "projects", "tasks"]);
-    assert_eq!(step(&r, "tasks")["reason"], "follow_up");
+    assert_eq!(ran(&r), ["snooze"]);
+    assert_eq!(step(&r, "tasks")["reason"], "unchanged");
+    let state: Value = serde_json::from_slice(&f.saved("state")).unwrap();
+    assert_eq!(state["steps"]["tasks"]["follow_up_pending"], false);
     assert!(ran(&f.json("2026-11-18T10:07:00Z", &["-a"])).contains(&"gkeep"));
     f.config("tick: {steps: {gcal: off}}");
     let before = fs::read(f.path("calls")).unwrap();
@@ -242,8 +256,8 @@ fn intake_pulls_derive_even_when_their_intervals_are_longer() {
     fs::create_dir_all(f.path("vault/lib")).unwrap();
     fs::write(f.path("vault/lib/tick-15.pdf"), "%PDF-1.4 tick 15").unwrap();
     let r = f.json("2026-11-18T10:15:00Z", &[]);
-    assert_eq!(ran(&r), ["snooze", "refs", "projects", "tasks"]);
-    assert_eq!(step(&r, "tasks")["reason"], "follows_intake");
+    assert_eq!(ran(&r), ["snooze", "refs"]);
+    assert_eq!(step(&r, "tasks")["reason"], "unchanged");
     assert!(!step(&r, "tidy")["follow_up_pending"]
         .as_bool()
         .unwrap_or(false));
@@ -412,8 +426,8 @@ fn abrupt_death_keeps_follow_up_intent() {
         libc::kill(-pids[0], libc::SIGTERM);
     }
     let r = f.json("2026-11-18T10:06:00Z", &[]);
-    assert_eq!(ran(&r), ["snooze", "projects", "tasks"]);
-    assert_eq!(step(&r, "tasks")["reason"], "follow_up");
+    assert_eq!(ran(&r), ["snooze"]);
+    assert_eq!(step(&r, "tasks")["reason"], "unchanged");
 }
 #[test]
 fn spawn_failure_has_no_interval_and_quiet_shows_only_errors() {
@@ -835,6 +849,107 @@ fn refs_change_gate_outcomes_and_prescan_fingerprint() {
 }
 
 #[test]
+fn projects_and_tasks_change_gates_skip_and_invalidate() {
+    let unchanged = Fixture::new();
+    unchanged.json(T0, &[]);
+    let r = unchanged.json("2026-11-18T10:15:00Z", &[]);
+    for name in ["projects", "tasks"] {
+        assert!(!ran(&r).contains(&name), "unchanged {name} should skip");
+        assert_eq!(step(&r, name)["outcome"], "skipped");
+        assert_eq!(step(&r, name)["reason"], "unchanged");
+    }
+    let named = unchanged.json("2026-11-18T10:20:00Z", &["projects"]);
+    assert_eq!(ran(&named), ["projects"]);
+    assert_eq!(step(&named, "projects")["gate"]["reason"], "named");
+
+    // Any Markdown inventory change invalidates both steps.
+    let markdown = Fixture::new();
+    markdown.json(T0, &[]);
+    fs::write(markdown.path("vault/notes.md"), "# changed\n").unwrap();
+    let r = markdown.json("2026-11-18T10:15:00Z", &[]);
+    for name in ["projects", "tasks"] {
+        assert!(ran(&r).contains(&name), "Markdown change runs {name}");
+        assert_eq!(step(&r, name)["gate"]["reason"], "changed");
+    }
+
+    // Tasks settings and config bytes are independent invalidators.
+    let settings = Fixture::new();
+    settings.json(T0, &[]);
+    let settings_path = settings
+        .path("vault/.obsidian/plugins/obsidian-tasks-plugin/data.json");
+    fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+    fs::write(&settings_path, "{\"globalFilter\": \"#task\"}").unwrap();
+    let r = settings.json("2026-11-18T10:15:00Z", &[]);
+    assert!(ran(&r).contains(&"projects"));
+    assert!(ran(&r).contains(&"tasks"));
+
+    let config = Fixture::new();
+    config.json(T0, &[]);
+    fs::write(config.path("config.yml"), "timezone: UTC\n# changed\n").unwrap();
+    let r = config.json("2026-11-18T10:15:00Z", &[]);
+    assert!(ran(&r).contains(&"projects"));
+    assert!(ran(&r).contains(&"tasks"));
+
+    // The Bob-local date is part of the fingerprint.
+    let date = Fixture::new();
+    date.json(T0, &[]);
+    fs::write(
+        date.path("vault/2026/20261119.md"),
+        "# 2026-11-19\n## Pomodoros\n- [ ] 0900-0930 Test\n",
+    )
+    .unwrap();
+    let r = date.json("2026-11-19T10:15:00Z", &[]);
+    for name in ["projects", "tasks"] {
+        assert!(ran(&r).contains(&name));
+        assert_eq!(step(&r, name)["gate"]["reason"], "changed");
+    }
+}
+
+#[test]
+fn projects_and_tasks_change_gates_honor_boundaries_and_six_hours() {
+    let boundary = Fixture::new();
+    let first = boundary
+        .command(T0)
+        .args(["-f", "json"])
+        .env("FAKE_NEXT_BOUNDARY", "2026-11-18T10:20:00Z")
+        .output()
+        .unwrap();
+    assert_success(&first);
+    let before = boundary
+        .command("2026-11-18T10:15:00Z")
+        .args(["-f", "json"])
+        .env("FAKE_NEXT_BOUNDARY", "2026-11-18T10:20:00Z")
+        .output()
+        .unwrap();
+    assert_success(&before);
+    let before: Value = serde_json::from_slice(&before.stdout).unwrap();
+    assert!(!ran(&before).contains(&"projects"));
+    assert!(!ran(&before).contains(&"tasks"));
+
+    let at_boundary = boundary
+        .command("2026-11-18T10:20:00Z")
+        .args(["-f", "json"])
+        .env("FAKE_NEXT_BOUNDARY", "2026-11-18T10:20:00Z")
+        .output()
+        .unwrap();
+    assert_success(&at_boundary);
+    let at_boundary: Value =
+        serde_json::from_slice(&at_boundary.stdout).unwrap();
+    for name in ["projects", "tasks"] {
+        assert!(ran(&at_boundary).contains(&name));
+        assert_eq!(step(&at_boundary, name)["gate"]["reason"], "boundary");
+    }
+
+    let six_hours = Fixture::new();
+    six_hours.json(T0, &[]);
+    let r = six_hours.json("2026-11-18T16:15:00Z", &[]);
+    for name in ["projects", "tasks"] {
+        assert!(ran(&r).contains(&name), "six-hour run includes {name}");
+        assert_eq!(step(&r, name)["gate"]["reason"], "full_scan");
+    }
+}
+
+#[test]
 fn per_step_summaries_come_from_real_json_shapes() {
     let f = Fixture::new();
     let gcal = serde_json::json!({
@@ -1152,6 +1267,7 @@ fn waiting_derive_keeps_follow_up_pending() {
     f.json(T0, &[]);
     fs::create_dir_all(f.path("vault/lib")).unwrap();
     fs::write(f.path("vault/lib/tick-15.pdf"), "%PDF-1.4 tick 15").unwrap();
+    fs::write(f.path("vault/new-input.md"), "# changed input\n").unwrap();
     let out = f
         .command("2026-11-18T10:15:00Z")
         .args(["-f", "json"])

@@ -358,7 +358,11 @@ fn projects_sync_json_envelope_reports_events_and_noop_reruns() {
     let vault = online_vault(&temp);
     write_file(
         &vault.join("Parent.md"),
-        &project_note("wip", None, "- [ ] #task Parent #hide ^prj\n"),
+        &project_note(
+            "wip",
+            None,
+            "- [ ] #task Parent [scheduled:: 2026-07-11] #hide ^prj\n",
+        ),
     );
     write_file(
         &vault.join("Kid.md"),
@@ -373,6 +377,7 @@ fn projects_sync_json_envelope_reports_events_and_noop_reruns() {
     assert_eq!(payload["command"], "sync");
     assert_eq!(payload["dry_run"], true);
     assert_eq!(payload["ok"], true);
+    assert_eq!(payload["next_boundary"], "2026-07-11T00:00:00Z");
     assert!(payload["commit"].is_null());
     assert!(payload["sync"].is_null());
     let changes = payload["changes"].as_array().unwrap();

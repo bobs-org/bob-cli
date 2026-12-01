@@ -8,7 +8,14 @@ use super::{
 use crate::native::{config as bob_config, env as bob_env, pomodoro};
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
-use std::{fs, path::Path, time::SystemTime};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const TASKS_SETTINGS: &str =
+    ".obsidian/plugins/obsidian-tasks-plugin/data.json";
 
 /// Shared readiness over gcal's `WaitingReason` rules.
 ///
@@ -260,9 +267,296 @@ pub(super) fn refs_gate(
     }
 }
 
+/// Fingerprint the stat-only Markdown inventory plus non-Markdown inputs
+/// used by project sync and task reconcile. Unreadable inputs return `None`,
+/// which conservatively opens the gate.
+pub(super) fn tick_input_fingerprint(
+    vault: &Path,
+    now: DateTime<Utc>,
+) -> Option<String> {
+    let mut entries = Vec::new();
+    collect_markdown_inventory(vault, vault, &mut entries).ok()?;
+    entries.sort();
+
+    let mut hasher = Sha256::new();
+    hasher.update(b"bob-tick-inputs-v1\n");
+    for entry in entries {
+        hasher.update(entry.as_bytes());
+        hasher.update(b"\n");
+    }
+
+    hash_file_bytes(&mut hasher, "config", &bob_config::config_path()).ok()?;
+    hash_file_bytes(&mut hasher, "tasks-settings", &vault.join(TASKS_SETTINGS))
+        .ok()?;
+    hash_file_bytes(&mut hasher, "day-file", &pomodoro::day_file_for(vault))
+        .ok()?;
+    hash_tree_contents(&mut hasher, vault, &vault.join(".bob")).ok()?;
+    hasher.update(gates_day_string(now).as_bytes());
+    Some(hex::encode(hasher.finalize()))
+}
+
+fn gates_day_string(now: DateTime<Utc>) -> String {
+    today_string_from(now)
+}
+
+fn collect_markdown_inventory(
+    vault: &Path,
+    directory: &Path,
+    entries: &mut Vec<String>,
+) -> io::Result<()> {
+    let mut paths: Vec<_> = fs::read_dir(directory)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<_, _>>()?;
+    paths.sort();
+    for path in paths {
+        let metadata = fs::symlink_metadata(&path)?;
+        if metadata.is_dir() {
+            if skip_note_directory(&path) {
+                continue;
+            }
+            collect_markdown_inventory(vault, &path, entries)?;
+        } else if metadata.is_file()
+            && path
+                .extension()
+                .and_then(|value| value.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+        {
+            let relative = path
+                .strip_prefix(vault)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            entries.push(metadata_fingerprint(&relative, &metadata));
+        }
+    }
+    Ok(())
+}
+
+fn skip_note_directory(directory: &Path) -> bool {
+    let Some(name) = directory.file_name() else {
+        return false;
+    };
+    name.to_str().is_some_and(|name| name.starts_with('.'))
+        || crate::native::is_always_excluded_note_directory_name(name)
+}
+
+fn metadata_fingerprint(relative: &str, metadata: &fs::Metadata) -> String {
+    let modified_ns = metadata
+        .modified()
+        .ok()
+        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    #[cfg(unix)]
+    let platform = {
+        use std::os::unix::fs::MetadataExt;
+        format!(
+            "{}:{}:{}:{}",
+            metadata.ino(),
+            metadata.ctime(),
+            metadata.ctime_nsec(),
+            metadata.mode()
+        )
+    };
+    #[cfg(not(unix))]
+    let platform = String::new();
+    format!("{relative}\0{}\0{modified_ns}\0{platform}", metadata.len())
+}
+
+fn hash_file_bytes(
+    hasher: &mut Sha256,
+    label: &str,
+    path: &Path,
+) -> io::Result<()> {
+    hasher.update(label.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(path.to_string_lossy().as_bytes());
+    hasher.update(b"\0");
+    match fs::read(path) {
+        Ok(bytes) => {
+            hasher.update(b"present\0");
+            hasher.update((bytes.len() as u64).to_le_bytes());
+            hasher.update(&bytes);
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            hasher.update(b"missing\0");
+        }
+        Err(error) => return Err(error),
+    }
+    Ok(())
+}
+
+fn hash_tree_contents(
+    hasher: &mut Sha256,
+    vault: &Path,
+    directory: &Path,
+) -> io::Result<()> {
+    let read = match fs::read_dir(directory) {
+        Ok(read) => read,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            hasher.update(b".bob-missing\n");
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
+    let mut paths: Vec<PathBuf> = read
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<_, _>>()?;
+    paths.sort();
+    for path in paths {
+        let metadata = fs::symlink_metadata(&path)?;
+        if metadata.is_dir() {
+            hash_tree_contents(hasher, vault, &path)?;
+        } else if metadata.is_file() {
+            let relative =
+                path.strip_prefix(vault).unwrap_or(&path).to_string_lossy();
+            hasher.update(relative.as_bytes());
+            hasher.update(b"\0");
+            let bytes = fs::read(&path)?;
+            hasher.update((bytes.len() as u64).to_le_bytes());
+            hasher.update(&bytes);
+        }
+    }
+    Ok(())
+}
+
+/// Scheduled-only dirty-input gate shared by the projects and tasks steps.
+pub(super) fn tick_change_gate(
+    context: &StepContext<'_>,
+    kind: &'static str,
+) -> (GateInfo, Option<GateResult>) {
+    let state = context.state;
+    let current = tick_input_fingerprint(context.vault, context.now);
+    let changed = current
+        .as_ref()
+        .zip(state.fingerprint.as_ref())
+        .is_none_or(|(current, previous)| current != previous);
+    let full_scan_due_at = state
+        .last_full_scan_at
+        .map(|last| last + chrono::TimeDelta::hours(6));
+    let full_due = state.last_full_scan_at.is_none_or(|last| {
+        context.now.signed_duration_since(last) >= chrono::TimeDelta::hours(6)
+    });
+    let boundary_due = state
+        .next_boundary
+        .is_some_and(|boundary| context.now >= boundary);
+
+    if context.trigger != Trigger::Scheduled {
+        let reason = match context.trigger {
+            Trigger::Named => "named",
+            Trigger::All => "all",
+            Trigger::Scheduled => unreachable!(),
+        };
+        return (
+            GateInfo {
+                kind: kind.into(),
+                open: true,
+                reason: reason.into(),
+                detail: format!("{reason} run"),
+                fingerprint_changed: Some(changed),
+                hook: None,
+                full_scan_due_at,
+            },
+            None,
+        );
+    }
+
+    let reason = if changed {
+        "changed"
+    } else if boundary_due {
+        "boundary"
+    } else if full_due {
+        "full_scan"
+    } else {
+        "unchanged"
+    };
+    let open = reason != "unchanged";
+    let detail = if changed && state.fingerprint.is_none() {
+        "first scan on this host".to_string()
+    } else if changed {
+        "vault, settings, or config changed".to_string()
+    } else if boundary_due {
+        format!(
+            "time boundary passed at {}",
+            state.next_boundary.expect("checked above")
+        )
+    } else if full_due {
+        format!(
+            "full run due · last full {}",
+            state
+                .last_full_scan_at
+                .map(format_clock)
+                .unwrap_or_else(|| "never".into())
+        )
+    } else {
+        let due = full_scan_due_at
+            .map(format_clock)
+            .unwrap_or_else(|| "never".into());
+        format!("unchanged · full run by {due}")
+    };
+    let info = GateInfo {
+        kind: kind.into(),
+        open,
+        reason: reason.into(),
+        detail: detail.clone(),
+        fingerprint_changed: Some(changed),
+        hook: None,
+        full_scan_due_at,
+    };
+    if open {
+        (info, None)
+    } else {
+        (
+            info,
+            Some(GateResult {
+                outcome: super::receipt::Outcome::Skipped,
+                reason: "unchanged".into(),
+                detail,
+            }),
+        )
+    }
+}
+
 fn format_clock(at: DateTime<Utc>) -> String {
     match bob_env::configured_timezone() {
         Some(tz) => at.with_timezone(&tz).format("%H:%M").to_string(),
         None => at.with_timezone(&chrono::Local).format("%H:%M").to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::collect_markdown_inventory;
+    use std::fs;
+
+    #[test]
+    fn tick_inventory_includes_done_and_nested_done_markdown() {
+        let temp = tempfile::tempdir().expect("vault");
+        let vault = temp.path();
+        fs::create_dir_all(vault.join("done")).expect("archive dir");
+        fs::create_dir_all(vault.join("projects/done"))
+            .expect("nested done dir");
+        fs::create_dir_all(vault.join("_generated")).expect("generated dir");
+        fs::write(vault.join("done/archive.md"), "# archived dependency\n")
+            .expect("archived note");
+        fs::write(
+            vault.join("projects/done/nested.md"),
+            "# nested dependency\n",
+        )
+        .expect("nested note");
+        fs::write(vault.join("_generated/ignored.md"), "# generated\n")
+            .expect("generated note");
+
+        let mut entries = Vec::new();
+        collect_markdown_inventory(vault, vault, &mut entries)
+            .expect("inventory");
+
+        assert!(entries
+            .iter()
+            .any(|entry| entry.starts_with("done/archive.md\0")));
+        assert!(entries
+            .iter()
+            .any(|entry| entry.starts_with("projects/done/nested.md\0")));
+        assert!(!entries.iter().any(|entry| entry.starts_with("_generated/")));
     }
 }

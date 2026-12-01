@@ -64,8 +64,11 @@ installs one combined postimage per changed note through the shared
 host-catalog transaction. It prints lifecycle and catalog events, one colored
 unified diff per changed path on dry runs, then a summary. `-f json` prints one
 JSON document (`schema_version: 1`, `ok`, `command: "sync"`, `dry_run`,
-`changed`, `changes` with dry-run diffs, `events`, `catalogs`, `findings`,
-`commit`, `sync`, `warnings`, plus `error` on failure). The `error` object
+`next_boundary`, `changed`, `changes` with dry-run diffs, `events`, `catalogs`,
+`findings`, `commit`, `sync`, `warnings`, plus `error` on failure).
+`next_boundary` is the earliest future Bob-local midnight when a project or
+task schedule can change the sync result, serialized as an RFC 3339 timestamp;
+it is `null` when no future schedule can change the result. The `error` object
 carries additive `kind: "network"` when the vault remote was unreachable (the
 hint then reads `the vault remote is unreachable; the next run retries`).
 Per-file errors are reported without stopping healthy hosts, and the command

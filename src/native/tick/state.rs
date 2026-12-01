@@ -22,6 +22,7 @@ pub(super) struct StepState {
     pub yesterday_synced_on: Option<String>,
     pub fingerprint: Option<String>,
     pub last_full_scan_at: Option<DateTime<Utc>>,
+    pub next_boundary: Option<DateTime<Utc>>,
     pub waiting_since: Option<DateTime<Utc>>,
 }
 

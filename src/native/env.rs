@@ -14,7 +14,8 @@ use std::fs;
 use std::{cell::RefCell, collections::HashMap};
 
 use chrono::{
-    DateTime, Datelike, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc,
+    DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime,
+    TimeZone, Utc,
 };
 use chrono_tz::Tz;
 
@@ -504,6 +505,61 @@ pub fn current_datetime() -> NaiveDateTime {
     localized_datetime(Utc::now(), configured_timezone())
 }
 
+/// The tick-gated command whose clock read must carry a matching boundary.
+/// Keep the sites explicit: the source guard below catches a raw
+/// `current_datetime()` added to either command without a boundary kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TickBoundaryKind {
+    ProjectsSyncDate,
+    TaskReconcileDate,
+}
+
+/// Read the live Bob-local clock for a tick-gated command while naming the
+/// time boundary its gate must observe.
+pub(crate) fn current_datetime_for_tick_boundary(
+    kind: TickBoundaryKind,
+) -> NaiveDateTime {
+    match kind {
+        TickBoundaryKind::ProjectsSyncDate
+        | TickBoundaryKind::TaskReconcileDate => current_datetime(),
+    }
+}
+
+/// Resolve a Bob-zone wall time to UTC. If a daylight-saving gap makes the
+/// requested wall time nonexistent, use the first valid minute after it; an
+/// ambiguous wall time uses its first occurrence. This keeps reported
+/// time-boundaries conservative for readers that compare local wall clocks.
+pub(crate) fn local_datetime_to_utc(
+    local: NaiveDateTime,
+) -> Option<DateTime<Utc>> {
+    let timezone = configured_timezone();
+    for minute in 0..=24 * 60 {
+        let candidate = local.checked_add_signed(Duration::minutes(minute))?;
+        let resolved = match timezone {
+            Some(timezone) => timezone
+                .from_local_datetime(&candidate)
+                .earliest()
+                .map(|value| value.with_timezone(&Utc)),
+            None => Local
+                .from_local_datetime(&candidate)
+                .earliest()
+                .map(|value| value.with_timezone(&Utc)),
+        };
+        if let Some(resolved) = resolved {
+            return Some(resolved);
+        }
+    }
+    None
+}
+
+/// First instant of the next Bob-local day, represented in UTC.
+pub(crate) fn next_day_boundary_utc(
+    now: NaiveDateTime,
+) -> Option<DateTime<Utc>> {
+    let midnight = now.date().succ_opt()?.and_hms_opt(0, 0, 0)?;
+    local_datetime_to_utc(midnight)
+}
+
 /// The config `timezone` that defines Bob's day, or `None` for the host
 /// zone. Startup validation already rejected an invalid name. The config
 /// path and its length/mtime fingerprint keep repeated clock reads from
@@ -758,6 +814,37 @@ mod tests {
 
     #[cfg(unix)]
     use super::ensure_owned_private_dir;
+
+    #[test]
+    fn tick_gated_clock_reads_declare_their_boundary_kind() {
+        for (name, source, boundary_kind) in [
+            (
+                "projects sync",
+                include_str!("projects/sync_engine.rs"),
+                "TickBoundaryKind::ProjectsSyncDate",
+            ),
+            (
+                "task reconcile",
+                include_str!("task_status_hooks/sync.rs"),
+                "TickBoundaryKind::TaskReconcileDate",
+            ),
+        ] {
+            let reads = source
+                .matches("current_datetime_for_tick_boundary(")
+                .count();
+            assert!(reads > 0, "{name} has no boundary-typed clock read");
+            assert_eq!(
+                source.matches("bob_env::current_datetime()").count(),
+                0,
+                "{name} has an untyped clock read",
+            );
+            assert_eq!(
+                source.matches(boundary_kind).count(),
+                reads,
+                "each {name} clock read must name {boundary_kind}",
+            );
+        }
+    }
 
     #[test]
     fn configured_timezone_keeps_the_eastern_day_through_utc_midnight() {
