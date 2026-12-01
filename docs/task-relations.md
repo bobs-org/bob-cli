@@ -3071,8 +3071,9 @@ S's BLOCKS line is removed by the move itself and only MOVED remains.
 
 ### MD6 Indication
 
-*Status: contract only. These strings are final; the `copy` vectors
-pin them.*
+*Status: Rust capture rows, summary, and `capture-complete` estimate suffix
+implemented; the `copy` vectors pin them. Nav, zsh, Mac, and plugin strings
+remain contract only.*
 
 Name the tasks, add one ⛓ clause to the existing ⊘/✓ sentence, and
 stay calm. ⛓ is already merge's dependency glyph, and colour never
@@ -3112,7 +3113,9 @@ BLOCKS line only, minus T when T is listed there.
 
 ### MD7 Contracts
 
-*Status: contract only.*
+*Status: Rust `capture`, `capture-parse`, and `capture-complete` contracts
+implemented. `bob relations list`, `bob task relate`, and enablement remain
+contract only.*
 
 All additions are additive, every `schema_version` stays 1, and every
 new field is omitted when it does not apply, so output with no moving
@@ -3155,7 +3158,9 @@ label stays byte-identical. Names below are final.
 
 ### MD8 Architecture and atomicity
 
-*Status: contract only.*
+*Status: Rust planner and capture composition implemented with staged,
+preimage-checked atomicity. `bob task relate`, Obsidian delegation, Mac,
+and plugin work remain contract only.*
 
 1. **One Rust planner** extracted from
    `src/native/task_merge/retirement.rs` into

@@ -187,6 +187,10 @@ pub(crate) struct StayedRow {
     pub(crate) block_id: Option<String>,
     pub(crate) text: String,
     pub(crate) reason: StayReason,
+    /// Ordinal among id-less rows with the same description, for final
+    /// relocation when several identical titles share a note. `None` for
+    /// rows with stable block IDs.
+    pub(crate) idless_ordinal: Option<usize>,
 }
 
 /// Structured warning for untouched dependents. Merge-style plain-string

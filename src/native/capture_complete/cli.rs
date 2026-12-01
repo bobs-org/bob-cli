@@ -254,8 +254,10 @@ inverse spelling adds `relation_successor` with the offer verdict, an already- \
 released caveat, or a `starts before` hint. \
 When configured, the response includes `relation_cancel` and/or \
 `relation_complete` with the source task, verdict, and consequence message, \
-and `relation_merge` with the source task, merge verdict, and consequence \
-message. \
+plus — for a moving label — `dependents_estimate` (S's BLOCKS line minus T, \
+present including zero only for an actionable close) with the message suffix \
+`· ⛓ moves {k} dependent(s) to “{T}”` when k ≥ 1, and `relation_merge` with \
+the source task, merge verdict, and consequence message. \
 A solo leading '^' token completes active tasks instead: the \
 `route:block-id` part offers In Progress and Next tasks with block IDs, \
 ordered by today's open-Pomodoro Task Links (queued first, then In \

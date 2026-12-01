@@ -14,6 +14,8 @@ pub(crate) struct CaptureBatchPlanner {
     item_consumed_links: Vec<ConsumedLinkJson>,
     pub(super) read_guards: BatchReadGuards,
     notebook_snapshot: Option<VaultSnapshot>,
+    pub(super) dependent_provenance:
+        BTreeMap<(PathBuf, String), BTreeSet<(PathBuf, String)>>,
 }
 
 /// Inputs consulted during planning even when the batch does not write them.
@@ -375,6 +377,18 @@ impl CaptureBatchPlanner {
     pub(super) fn record_move(&mut self, source: &Path, destination: &Path) {
         self.move_edges
             .push((source.to_path_buf(), destination.to_path_buf()));
+    }
+
+    pub(super) fn accumulate_dependent_provenance(
+        &mut self,
+        dep_sources: BTreeMap<(PathBuf, String), BTreeSet<(PathBuf, String)>>,
+    ) {
+        for (dependent, sources) in dep_sources {
+            self.dependent_provenance
+                .entry(dependent)
+                .or_default()
+                .extend(sources);
+        }
     }
 
     pub(super) fn moved_origin(

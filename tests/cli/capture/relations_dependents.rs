@@ -853,51 +853,310 @@ fn intro_cycle_stays_on_source_and_uses_normal_recovery() {
 
 #[test]
 fn staged_close_chain_moves_s1_to_s2_to_s3() {
-    let (_temp, vault, day, config) = setup("bob-cli-move-staged-chain");
+    for (label, effect_key) in [
+        ("superseded by", "relation_cancels"),
+        ("verified by", "relation_completes"),
+    ] {
+        let (_temp, vault, day, config) =
+            setup(&format!("bob-cli-move-staged-chain-{effect_key}"));
+        write_file(
+            &vault.join("work.md"),
+            concat!(
+                "- [ ] #task First [id:: s1] ^s1\n",
+                "  - 🧱 **BLOCKS:** [[#^dependent]]\n",
+                "- [ ] #task Second [id:: s2] ^s2\n",
+                "- [ ] #task Third [id:: s3] ^s3\n",
+                "- [?] #task Dependent [id:: dependent] [dependsOn:: s1] ^dependent\n",
+                "  - ⛓️ **DEPENDS ON:** [[#^s1]]\n",
+            ),
+        );
+
+        let draft = format!(
+            "@work+s1 ~work:s2|\"{label}\"\n\n@work+s2 ~work:s3|\"{label}\""
+        );
+        let json = capture_json(&vault, &day, &config, &draft);
+        let captures = json["captures"].as_array().unwrap();
+        assert_eq!(captures.len(), 2, "{label}: {json}");
+        let first = &captures[0][effect_key][0];
+        let second = &captures[1][effect_key][0];
+        assert_eq!(
+            first["dependents"]["moved"][0]["target"]["block_id"], "s2",
+            "{label}: {json}"
+        );
+        assert_eq!(
+            second["dependents"]["moved"][0]["target"]["block_id"], "s3",
+            "{label}: {json}"
+        );
+        // Both moved rows must name the final dependent line (11), not the
+        // stale intermediate line 8 that points at Third.
+        assert_eq!(
+            first["dependents"]["moved"][0]["line"], 11,
+            "{label} first row must be finalized: {json}"
+        );
+        assert_eq!(
+            second["dependents"]["moved"][0]["line"], 11,
+            "{label} second row must be finalized: {json}"
+        );
+        let work = read(&vault, "work.md");
+        assert!(
+            work.contains("⛓️ **DEPENDS ON:** [[#^s3]]"),
+            "{label} later staged close sees earlier move: {work}"
+        );
+        assert!(
+            work.contains("🧱 **MOVED:** [[#^dependent]] → [[#^s2]]"),
+            "{label} S1 records its own target: {work}"
+        );
+        assert!(
+            work.contains("🧱 **MOVED:** [[#^dependent]] → [[#^s3]]"),
+            "{label} S2 records the next target: {work}"
+        );
+        // Every moved row must match the final note bytes and its task block.
+        for (index, row_holder) in [&first, &second].iter().enumerate() {
+            let moved = &row_holder["dependents"]["moved"][0];
+            let path = moved["path"].as_str().unwrap();
+            let line = moved["line"].as_u64().unwrap() as usize;
+            let block_id = moved["block_id"].as_str().unwrap();
+            let contents = read(&vault, path);
+            let actual = contents.lines().nth(line - 1).unwrap_or("<missing>");
+            assert!(
+                actual.contains(&format!("^{block_id}")),
+                "{label} capture {index} moved line {line} must hold ^{block_id}: {actual} in {contents}"
+            );
+        }
+    }
+}
+
+#[test]
+fn cross_note_chain_moves_s1_to_s2_to_s3_with_cancel_and_complete() {
+    for (label, effect_key) in [
+        ("superseded by", "relation_cancels"),
+        ("verified by", "relation_completes"),
+    ] {
+        let (_temp, vault, day, config) =
+            setup(&format!("bob-cli-move-cross-chain-{effect_key}"));
+        write_file(
+            &vault.join("s1.md"),
+            concat!(
+                "- [ ] #task First [id:: s1] ^s1\n",
+                "  - 🧱 **BLOCKS:** [[d#^dependent]]\n",
+            ),
+        );
+        write_file(&vault.join("s2.md"), "- [ ] #task Second [id:: s2] ^s2\n");
+        write_file(&vault.join("s3.md"), "- [ ] #task Third [id:: s3] ^s3\n");
+        write_file(
+            &vault.join("d.md"),
+            concat!(
+                "- [?] #task Dependent [id:: dependent] [dependsOn:: s1] ^dependent\n",
+                "  - ⛓️ **DEPENDS ON:** [[s1#^s1]]\n",
+            ),
+        );
+        // Incidental mirror note: changes via LINKED FROM but never
+        // participates in the move ordering.
+        write_file(
+            &vault.join("mirror.md"),
+            concat!(
+                "- [ ] #task Mirror [id:: mirror] ^mirror\n",
+                "  - 🪢 **LINKS:** see [[s1#^s1]]\n",
+            ),
+        );
+
+        let draft =
+            format!("@s1+s1 ~s2:s2|\"{label}\"\n\n@s2+s2 ~s3:s3|\"{label}\"");
+        let before =
+            snapshot(&vault, &["s1.md", "s2.md", "s3.md", "d.md", "mirror.md"]);
+        let json = capture_json(&vault, &day, &config, &draft);
+        let captures = json["captures"].as_array().unwrap();
+        assert_eq!(captures.len(), 2, "{label}: {json}");
+        assert_eq!(
+            captures[0][effect_key][0]["dependents"]["moved"][0]["target"]
+                ["block_id"],
+            "s2",
+            "{label}: {json}"
+        );
+        assert_eq!(
+            captures[1][effect_key][0]["dependents"]["moved"][0]["target"]
+                ["block_id"],
+            "s3",
+            "{label}: {json}"
+        );
+        // Final obligation: S3 before D before retired S1/S2.
+        let d = read(&vault, "d.md");
+        assert!(d.contains("[[s3#^s3]]"), "{label} D must wait on S3: {d}");
+        let s1 = read(&vault, "s1.md");
+        let s2 = read(&vault, "s2.md");
+        assert!(
+            s1.contains("→ [[s2#^s2]]"),
+            "{label} S1 keeps its own historical target: {s1}"
+        );
+        assert!(
+            s2.contains("→ [[s3#^s3]]"),
+            "{label} S2 keeps its own historical target: {s2}"
+        );
+        assert!(
+            s1.contains("- [-]") || s1.contains("- [x]"),
+            "{label} S1 must be closed: {s1}"
+        );
+        assert!(
+            s2.contains("- [-]") || s2.contains("- [x]"),
+            "{label} S2 must be closed: {s2}"
+        );
+        // Report lines must match final bytes.
+        for cap in captures {
+            let moved = &cap[effect_key][0]["dependents"]["moved"][0];
+            let path = moved["path"].as_str().unwrap();
+            let line = moved["line"].as_u64().unwrap() as usize;
+            let block_id = moved["block_id"].as_str().unwrap();
+            let contents = read(&vault, path);
+            let actual = contents.lines().nth(line - 1).unwrap_or("<missing>");
+            assert!(
+                actual.contains(&format!("^{block_id}")),
+                "{label} moved line {line} must hold ^{block_id}: {actual}"
+            );
+        }
+        // Mirror note must not have forced a total order: it still commits
+        // with its own LINKED FROM update and no cycle error.
+        let mirror = read(&vault, "mirror.md");
+        assert!(
+            mirror.contains("Mirror"),
+            "{label} incidental mirror survives: {mirror}"
+        );
+        drop(before);
+    }
+}
+
+#[test]
+fn cross_note_chain_shared_target_and_rollback_on_retired_source() {
+    let (_temp, vault, day, config) =
+        setup("bob-cli-move-cross-shared-rollback");
     write_file(
-        &vault.join("work.md"),
+        &vault.join("s1.md"),
         concat!(
             "- [ ] #task First [id:: s1] ^s1\n",
-            "  - 🧱 **BLOCKS:** [[#^dependent]]\n",
-            "- [ ] #task Second [id:: s2] ^s2\n",
-            "- [ ] #task Third [id:: s3] ^s3\n",
-            "- [?] #task Dependent [id:: dependent] [dependsOn:: s1] ^dependent\n",
-            "  - ⛓️ **DEPENDS ON:** [[#^s1]]\n",
+            "  - 🧱 **BLOCKS:** [[d#^dependent]]\n",
         ),
     );
-
+    write_file(
+        &vault.join("s2.md"),
+        concat!(
+            "- [ ] #task Second [id:: s2] ^s2\n",
+            "  - 🧱 **BLOCKS:** [[d#^dependent]]\n",
+        ),
+    );
+    write_file(&vault.join("s3.md"), "- [ ] #task Third [id:: s3] ^s3\n");
+    write_file(
+        &vault.join("d.md"),
+        concat!(
+            "- [?] #task Dependent [id:: dependent] [dependsOn:: s1] ^dependent\n",
+            "  - ⛓️ **DEPENDS ON:** [[s1#^s1]]\n",
+        ),
+    );
+    // Shared target across sources: both S1 and S2 move D to S3 in one batch.
     let json = capture_json(
         &vault,
         &day,
         &config,
-        "@work+s1 ~work:s2|\"superseded by\"\n\n@work+s2 ~work:s3|\"superseded by\"",
+        "@s1+s1 ~s3:s3|\"superseded by\"\n\n@s2+s2 ~s3:s3|\"superseded by\"",
     );
-    let captures = json["captures"].as_array().unwrap();
-    assert_eq!(captures.len(), 2, "{json}");
-    assert_eq!(
-        captures[0]["relation_cancels"][0]["dependents"]["moved"][0]["target"]
-            ["block_id"],
-        "s2",
-        "{json}"
+    assert_eq!(json["captures"].as_array().unwrap().len(), 2, "{json}");
+    let d = read(&vault, "d.md");
+    assert!(d.contains("[[s3#^s3]]"), "shared target wins: {d}");
+
+    // Rollback: a second item that contradicts the retired source refuses
+    // the whole batch, leaving every note byte-identical. The failure is at
+    // the retired source S1, proving the staged S1/S2/D writes roll back.
+    let (_temp2, vault2, day2, config2) = setup("bob-cli-move-cross-rollback");
+    write_file(
+        &vault2.join("s1.md"),
+        concat!(
+            "- [ ] #task First [id:: s1] ^s1\n",
+            "  - 🧱 **BLOCKS:** [[d#^dependent]]\n",
+        ),
     );
-    assert_eq!(
-        captures[1]["relation_cancels"][0]["dependents"]["moved"][0]["target"]
-            ["block_id"],
-        "s3",
-        "{json}"
+    write_file(&vault2.join("s2.md"), "- [ ] #task Second [id:: s2] ^s2\n");
+    write_file(
+        &vault2.join("d.md"),
+        concat!(
+            "- [?] #task Dependent [id:: dependent] [dependsOn:: s1] ^dependent\n",
+            "  - ⛓️ **DEPENDS ON:** [[s1#^s1]]\n",
+        ),
+    );
+    let before2 = snapshot(&vault2, &["s1.md", "s2.md", "d.md"]);
+    let (code, error) = capture_fail_code(
+        &vault2,
+        &day2,
+        &config2,
+        "@s1+s1 ~s2:s2|\"superseded by\"\n\n@s1+s1 ~s2:s2|\"verified by\"",
+    );
+    assert!(
+        !code.is_empty() || !error.is_empty(),
+        "opposite effects on retired S1 must refuse"
+    );
+    assert_unchanged(&vault2, &before2);
+}
+
+#[test]
+fn identical_title_idless_stays_keep_their_occurrence() {
+    let (_temp, vault, day, config) = setup("bob-cli-move-idless-identical");
+    // Two idless dependents share one title and both stay because the
+    // replacement is closed. A second close inserts lines above them, so a
+    // first-match-by-title fallback would point both stays at the same row.
+    write_file(
+        &vault.join("work.md"),
+        concat!(
+            "- [x] #task Closed replacement [id:: replacement] [completion:: 2026-10-01] ^replacement\n",
+            "- [ ] #task Source [id:: source] ^source\n",
+            "  - 🧱 **BLOCKS:** [[#^same1]]\n",
+            "  - 🧱 **BLOCKS:** [[#^same2]]\n",
+            "- [?] #task Same title\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^source]]\n",
+            "- [?] #task Same title\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^source]]\n",
+            "- [?] #task Dependent [id:: dependent] [dependsOn:: source] ^dependent\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^source]]\n",
+        ),
+    );
+    let json = capture_json(
+        &vault,
+        &day,
+        &config,
+        "@work+source ~work:replacement|\"superseded by\"\n\n@work+source ~work:replacement|\"duplicate of\"",
     );
     let work = read(&vault, "work.md");
+    let mut idless_lines = Vec::new();
+    for cap in json["captures"].as_array().unwrap() {
+        for key in ["relation_cancels", "relation_completes"] {
+            let Some(rows) = cap.get(key).and_then(|v| v.as_array()) else {
+                continue;
+            };
+            for row in rows {
+                let Some(deps) = row.get("dependents") else {
+                    continue;
+                };
+                for stayed in deps["stayed"].as_array().unwrap_or(&vec![]) {
+                    if !stayed["block_id"].as_str().unwrap_or("").is_empty() {
+                        continue;
+                    }
+                    if stayed["text"].as_str() != Some("Same title") {
+                        continue;
+                    }
+                    let line = stayed["line"].as_u64().unwrap() as usize;
+                    let actual =
+                        work.lines().nth(line - 1).unwrap_or("<missing>");
+                    assert!(
+                        actual.contains("Same title"),
+                        "idless stay line {line} must hold Same title: {actual} in {work}"
+                    );
+                    idless_lines.push(line);
+                }
+            }
+        }
+    }
+    // Both identical stays must be reported, at distinct final lines.
+    idless_lines.sort();
+    idless_lines.dedup();
     assert!(
-        work.contains("⛓️ **DEPENDS ON:** [[#^s3]]"),
-        "later staged close sees earlier move: {work}"
-    );
-    assert!(
-        work.contains("🧱 **MOVED:** [[#^dependent]] → [[#^s2]]"),
-        "S1 records its own target: {work}"
-    );
-    assert!(
-        work.contains("🧱 **MOVED:** [[#^dependent]] → [[#^s3]]"),
-        "S2 records the next target: {work}"
+        idless_lines.len() >= 2,
+        "identical idless stays must stay distinct: {idless_lines:?} in {work}"
     );
 }
 

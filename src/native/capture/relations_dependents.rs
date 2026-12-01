@@ -58,6 +58,10 @@ pub(super) fn plan_relation_dependent_moves(
             .map(Path::to_path_buf)
     });
     let mut reports = BTreeMap::new();
+    let mut dep_sources: BTreeMap<
+        (PathBuf, String),
+        BTreeSet<(PathBuf, String)>,
+    > = BTreeMap::new();
     for group in groups {
         let Some(report) = plan_source_group(
             planner,
@@ -68,13 +72,76 @@ pub(super) fn plan_relation_dependent_moves(
             &settings,
             previous_daily.as_deref(),
             warnings,
+            &mut dep_sources,
         )?
         else {
             continue;
         };
         reports.insert(report.0, report.1);
     }
+    planner.accumulate_dependent_provenance(dep_sources);
     Ok(reports)
+}
+
+/// Derive the batch-final install order from all accumulated moving-close
+/// provenance. Call once after every item and settle, before the staged
+/// files freeze. Each final holding target goes before its dependent, and
+/// each dependent before the retired sources whose obligation it replaces.
+/// Intermediate targets that later closed disappear from the final
+/// snapshot, so their obsolete edges never materialize.
+pub(super) fn finalize_dependent_move_edges(
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    settings: &crate::native::note_tasks::NoteTaskSettings,
+) -> Result<(), CaptureError> {
+    if planner.dependent_provenance.is_empty() {
+        return Ok(());
+    }
+    let staged = planner.staged_snapshot();
+    let mut final_notes: BTreeMap<PathBuf, String> = BTreeMap::new();
+    for (absolute, contents) in staged {
+        let Some(text) = contents else { continue };
+        let Ok(relative) = absolute.strip_prefix(bob_dir) else {
+            continue;
+        };
+        final_notes.insert(relative.to_path_buf(), text);
+    }
+    if final_notes.is_empty() {
+        return Ok(());
+    }
+    let provenance = std::mem::take(&mut planner.dependent_provenance);
+    let mut file_edges: BTreeSet<(PathBuf, PathBuf)> = BTreeSet::new();
+    for ((dep_path, dep_block), sources) in &provenance {
+        let finals =
+            final_depends_targets(&final_notes, dep_path, dep_block, settings);
+        let final_files: BTreeSet<PathBuf> =
+            finals.iter().map(|(path, _)| path.clone()).collect();
+        for (target_path, _) in &finals {
+            if target_path != dep_path {
+                file_edges.insert((
+                    bob_dir.join(dep_path),
+                    bob_dir.join(target_path),
+                ));
+            }
+        }
+        for (source_path, _) in sources {
+            if source_path == dep_path {
+                continue;
+            }
+            if final_files.contains(source_path) {
+                continue;
+            }
+            file_edges
+                .insert((bob_dir.join(source_path), bob_dir.join(dep_path)));
+        }
+    }
+    for (source, destination) in file_edges {
+        if source == destination {
+            continue;
+        }
+        planner.record_move(&source, &destination);
+    }
+    Ok(())
 }
 
 /// Refresh moved/stayed line numbers to final staged positions after
@@ -132,6 +199,174 @@ pub(super) fn refresh_dependents_lines(
             }
         }
     }
+}
+
+/// Finalize every dependents line to the post-settle staged position.
+/// Block-ID rows relocate by ID; id-less stays relocate by their frozen
+/// occurrence ordinal among identical titles, never by first-match title.
+/// Historical target attribution, MOVED strings, order, counts, and roles
+/// are untouched; only 1-based lines move.
+pub(super) fn finalize_dependents_lines(
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+    ctx: &DependencyContext,
+    items: &mut [super::plan::PlannedCaptureItem],
+) {
+    for item in items.iter_mut() {
+        for cancel in item.result.relation_cancels.iter_mut() {
+            finalize_source_line(planner, bob_dir, ctx, &mut cancel.source);
+            if let Some(dependents) = cancel.dependents.as_mut() {
+                finalize_dependents_payload(planner, bob_dir, ctx, dependents);
+            }
+        }
+        for complete in item.result.relation_completes.iter_mut() {
+            finalize_complete_source_line(
+                planner,
+                bob_dir,
+                ctx,
+                &mut complete.source,
+            );
+            if let Some(dependents) = complete.dependents.as_mut() {
+                finalize_dependents_payload(planner, bob_dir, ctx, dependents);
+            }
+        }
+    }
+}
+
+fn finalize_source_line(
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+    ctx: &DependencyContext,
+    source: &mut super::output::RelationCancelSourceJson,
+) {
+    if source.block_id.is_empty() {
+        return;
+    }
+    let Some(line) = final_line_by_block_id(
+        planner,
+        bob_dir,
+        ctx,
+        &source.path,
+        &source.block_id,
+    ) else {
+        return;
+    };
+    source.line = line;
+}
+
+fn finalize_complete_source_line(
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+    ctx: &DependencyContext,
+    source: &mut super::output::RelationCompleteSourceJson,
+) {
+    if source.block_id.is_empty() {
+        return;
+    }
+    let Some(line) = final_line_by_block_id(
+        planner,
+        bob_dir,
+        ctx,
+        &source.path,
+        &source.block_id,
+    ) else {
+        return;
+    };
+    source.line = line;
+}
+
+fn finalize_dependents_payload(
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+    ctx: &DependencyContext,
+    dependents: &mut super::output::RelationDependentsJson,
+) {
+    for moved in dependents.moved.iter_mut() {
+        if moved.block_id.is_empty() {
+            continue;
+        }
+        if let Some(line) = final_line_by_block_id(
+            planner,
+            bob_dir,
+            ctx,
+            &moved.path,
+            &moved.block_id,
+        ) {
+            moved.line = line;
+        }
+    }
+    for stayed in dependents.stayed.iter_mut() {
+        if !stayed.block_id.is_empty() {
+            if let Some(line) = final_line_by_block_id(
+                planner,
+                bob_dir,
+                ctx,
+                &stayed.path,
+                &stayed.block_id,
+            ) {
+                stayed.line = line;
+            }
+            continue;
+        }
+        let Some(ordinal) = stayed.idless_ordinal else {
+            continue;
+        };
+        if let Some(line) = final_idless_line(
+            planner,
+            bob_dir,
+            ctx,
+            &stayed.path,
+            &stayed.text,
+            ordinal,
+        ) {
+            stayed.line = line;
+        }
+    }
+}
+
+fn final_line_by_block_id(
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+    ctx: &DependencyContext,
+    path: &str,
+    block_id: &str,
+) -> Option<usize> {
+    if block_id.is_empty() {
+        return None;
+    }
+    let relative = PathBuf::from(path);
+    let absolute = bob_dir.join(&relative);
+    let contents = planner.peek_text(&absolute)?;
+    let scan = crate::native::note_tasks::scan(&contents, ctx.settings());
+    super::dependencies::lookup_staged_task(&scan, path, block_id)
+        .ok()
+        .map(|task| task.line_index + 1)
+}
+
+fn final_idless_line(
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+    ctx: &DependencyContext,
+    path: &str,
+    description: &str,
+    ordinal: usize,
+) -> Option<usize> {
+    let relative = PathBuf::from(path);
+    let absolute = bob_dir.join(&relative);
+    let contents = planner.peek_text(&absolute)?;
+    let scan = crate::native::note_tasks::scan(&contents, ctx.settings());
+    let mut matches: Vec<_> = scan
+        .tasks()
+        .iter()
+        .filter(|task| {
+            task.block_id.is_none() && task.description == description
+        })
+        .collect();
+    matches.sort_by_key(|task| task.line_index);
+    matches
+        .into_iter()
+        .nth(ordinal)
+        .map(|task| task.line_index + 1)
 }
 
 /// Deduplicated `moved_dependent` task-block refs from final staged
@@ -354,6 +589,7 @@ fn plan_source_group(
     settings: &note_tasks::NoteTaskSettings,
     previous_daily: Option<&Path>,
     warnings: &mut Vec<CaptureWarning>,
+    dep_sources: &mut BTreeMap<(PathBuf, String), BTreeSet<(PathBuf, String)>>,
 ) -> Result<Option<((String, String), RelationDependentsJson)>, CaptureError> {
     let first = &updates[group[0].update_index];
     if first.source.block_id.is_empty() {
@@ -397,19 +633,15 @@ fn plan_source_group(
         MovePolicy::LABEL,
     )
     .map_err(|error| CaptureError::usage_code(error.message, error.code))?;
-    stage_changed_postimages(
-        planner,
-        &request.bob_dir,
-        &before,
-        staged,
-        &source,
-        &targets,
-        &plan
-            .moved
-            .iter()
-            .map(|row| row.path.clone())
-            .collect::<Vec<_>>(),
-    )?;
+    for row in &plan.moved {
+        if let Some(block) = row.block_id.clone() {
+            dep_sources
+                .entry((row.path.clone(), block))
+                .or_default()
+                .insert(source.clone());
+        }
+    }
+    stage_changed_postimages(planner, &request.bob_dir, &before, staged)?;
     for warning in &plan.warnings {
         warnings.push(CaptureWarning::Text(warning.clone()));
     }
@@ -484,6 +716,7 @@ fn dependents_json(
                 text: row.text.clone(),
                 reason: row.reason.code(),
                 message: stayed_row_message(row.reason, &row.text, target_text),
+                idless_ordinal: row.idless_ordinal,
             }
         })
         .collect();
@@ -502,44 +735,88 @@ fn stage_changed_postimages(
     bob_dir: &Path,
     before: &BTreeMap<PathBuf, String>,
     after: &BTreeMap<PathBuf, String>,
-    source: &(PathBuf, String),
-    targets: &[(PathBuf, String)],
-    moved_paths: &[PathBuf],
 ) -> Result<(), CaptureError> {
-    let target_paths: BTreeSet<&Path> =
-        targets.iter().map(|target| target.0.as_path()).collect();
-    let dependent_paths: BTreeSet<&Path> =
-        moved_paths.iter().map(PathBuf::as_path).collect();
-    let mut ranked: Vec<(u8, PathBuf)> = after
+    // Stage every changed note without imposing a file order. Ordering is
+    // derived once from the composed final obligation in
+    // `finalize_dependent_move_edges`, so intermediate targets that later
+    // close leave no obsolete target-before-dependent edge and incidental
+    // notes stay unordered.
+    let mut changed: Vec<PathBuf> = after
         .iter()
         .filter(|(path, contents)| before.get(*path) != Some(contents))
-        .map(|(path, _)| {
-            let rank = if target_paths.contains(path.as_path()) {
-                0
-            } else if dependent_paths.contains(path.as_path()) {
-                1
-            } else if path == &source.0 {
-                4
-            } else {
-                2
-            };
-            (rank, path.clone())
-        })
+        .map(|(path, _)| path.clone())
         .collect();
-    ranked.sort();
-    let order: Vec<PathBuf> =
-        ranked.into_iter().map(|(_, path)| path).collect();
-    for path in &order {
+    changed.sort();
+    for path in &changed {
         planner.stage_snapshot_postimage(
             &bob_dir.join(path),
             before.get(path).cloned(),
             after[path].clone(),
         )?;
     }
-    for pair in order.windows(2) {
-        planner.record_move(&bob_dir.join(&pair[1]), &bob_dir.join(&pair[0]));
-    }
     Ok(())
+}
+
+fn final_depends_targets(
+    final_notes: &BTreeMap<PathBuf, String>,
+    dep_path: &Path,
+    dep_block: &str,
+    settings: &crate::native::note_tasks::NoteTaskSettings,
+) -> Vec<(PathBuf, String)> {
+    if dep_block.is_empty() {
+        return Vec::new();
+    }
+    let Some(contents) = final_notes.get(dep_path) else {
+        return Vec::new();
+    };
+    let scan = crate::native::note_tasks::scan(contents, settings);
+    let Some(task) = scan
+        .tasks()
+        .iter()
+        .find(|task| task.block_id.as_deref() == Some(dep_block))
+    else {
+        return Vec::new();
+    };
+    let lines: Vec<&str> = contents.lines().collect();
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    let fenced =
+        crate::native::task_status_hooks::fenced_lines(&lines, 0..lines.len());
+    let Some(child) =
+        crate::native::task_dependencies::parse::dependency_child_of(
+            &lines,
+            &fenced,
+            task.line_index,
+        )
+    else {
+        return Vec::new();
+    };
+    let crate::native::task_dependencies::parse::DependencyLine::Accepted {
+        links,
+        ..
+    } = &child.parsed
+    else {
+        return Vec::new();
+    };
+    let index = crate::native::vault_links::NoteIndex::from_paths(
+        final_notes.keys().cloned(),
+    );
+    let mut out = Vec::new();
+    for link in links {
+        if let Some(identity) =
+            crate::native::dependent_moves::resolve_dependency_identity(
+                &index,
+                dep_path,
+                &link.target,
+                &link.block_id,
+            )
+            && !out.contains(&identity)
+        {
+            out.push(identity);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

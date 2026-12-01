@@ -1260,6 +1260,12 @@ pub(super) fn plan_capture_batch_with_config_path(
         &request.bob_dir,
         &dependency_ctx,
     )?;
+    super::relations_dependents::finalize_dependents_lines(
+        &planner,
+        &request.bob_dir,
+        &dependency_ctx,
+        &mut items,
+    );
     let final_day = planner.peek_text(&day_file);
     let successor_reasons = surviving_successor_link_reasons(&items);
     let pomodoro_blocks = block_tracker.finish_with_successor_reasons(
@@ -1374,6 +1380,11 @@ pub(super) fn plan_capture_batch_with_config_path(
     }
     album_files.sort_by(|left, right| left.path.cmp(&right.path));
     let mail_close = detect_mail_close(&planner, request, &task_settings);
+    super::relations_dependents::finalize_dependent_move_edges(
+        &mut planner,
+        &request.bob_dir,
+        &task_settings,
+    )?;
     Ok(PlannedCaptureBatch {
         items,
         read_guards: std::mem::take(&mut planner.read_guards),

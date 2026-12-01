@@ -2234,6 +2234,10 @@ pub(super) struct RelationDependentStayedJson {
     pub(super) text: String,
     pub(super) reason: &'static str,
     pub(super) message: String,
+    /// Ordinal among id-less rows with the same description, for final
+    /// relocation. Never serialized; block-ID rows use `None`.
+    #[serde(skip)]
+    pub(super) idless_ordinal: Option<usize>,
 }
 
 /// The completed source of one `relation_completes[]` row: where S sits

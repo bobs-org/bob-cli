@@ -1599,12 +1599,18 @@ fn push_stay(
     reason: StayReason,
     message: &str,
 ) {
+    let idless_ordinal = if located.block_id.is_none() {
+        Some(occurrence.idless_ordinal)
+    } else {
+        None
+    };
     stayed.push(StayedRow {
         path: path.to_path_buf(),
         line: located.line_index + 1,
         block_id: located.block_id.clone(),
         text: located.description.clone(),
         reason,
+        idless_ordinal,
     });
     stay_meta.push((source.clone(), occurrence.clone()));
     if matches!(reason, StayReason::MalformedLine | StayReason::ReadOnly) {
