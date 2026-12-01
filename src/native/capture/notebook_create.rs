@@ -132,6 +132,7 @@ pub(super) fn plan_notebook_create_item(
         &parsed.body,
         &parsed.body,
         Vec::new(),
+        Vec::new(),
         None,
         summary,
         "notebook_create",

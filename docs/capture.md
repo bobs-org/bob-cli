@@ -8572,7 +8572,7 @@ joined with single spaces, never newlines. Editor clients such as Bob Mac Captur
 call `bob capture --format json -- <text>` and parse the JSON object, whose
 stable fields include `ok`, `dry_run`, `routed`, `route`, `route_label`,
 `relative_target`, `target`, `text`, `task_line`, `kind`, `created`,
-`placement`, `open_notes`, `jump` (when `-j` is used), `pull_in`,
+`placement`, optional `preview_rows`, `open_notes`, `jump` (when `-j` is used), `pull_in`,
 `inbox_route`, `move_choice`
 (`supported: true` on every success; see [Routing inbox tasks out](#routing-inbox-tasks-out)
 and [Choosing parent tasks in](#choosing-parent-tasks-in)),
@@ -8580,6 +8580,17 @@ and `mail_close` when the plan would close a Gmail Task
 (see [Confirming email-task closes](#confirming-email-task-closes)).
 `open_notes` is a batch-level array on every success (dry-run and real run
 alike); see [Open notes](#open-notes). The
+item also has additive `preview_rows[]` when it writes one new contiguous
+block. Each row is `{text, depth, role}`: `text` is the exact line including
+indentation, `depth` is relative to the block's first line, and `role` is
+`parent`, `authored`, `clip`, `log`, or `managed`. Joining row text with `\n`
+reconstructs the exact inserted block. Clients should prefer these rows as
+the preview authority; they already include Bob's canonical requirement and
+Notes-drawer ordering. Items that only edit existing blocks omit
+`preview_rows` and use `task_blocks`, `pomodoro_blocks`, or `section_blocks`.
+Human output also prints the rows once, tinting `clip` rows.
+
+The
 template path additionally returns `template: {line, field_count, row_count}`
 and `template_row: {row, line}` on each expanded item, including the legacy
 top-level result for row 1. A successful real template capture also saves the
@@ -8620,11 +8631,12 @@ output equals the real run's apart from `dry_run` and `job`.
 A capture with authored sub-bullets additionally includes a `sub_bullets`
 array of the exact rendered child lines, including their target-selected
 indentation, in source order; it is omitted entirely for an ordinary
-capture with no authored children. A project-note capture always omits
+capture with no authored children. Where `preview_rows` is present, it is
+the complete ordered block and supersedes stitching `task_line`,
+`sub_bullets`, `clip.lines`, and `schedule_log.lines`. A project-note capture always omits
 `sub_bullets` — authored children are re-routed into the new note's
 `## Tasks` and `##` sections, and the `project_note` summary below replaces
-it. Human output prints those lines directly
-beneath `task_line`, before any clipboard children and schedule log.
+it.
 A capture item that wrote requirements adds `requirements`: one object per
 owner, `{owner, added,
 notes_filed, notes_created, summary}`, omitted when empty. `owner` is the

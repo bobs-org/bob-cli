@@ -794,6 +794,34 @@ fn plan_notebook_note(
     } else {
         block.first().cloned().unwrap_or_default()
     };
+    let mut preview_roles = Vec::new();
+    if is_bodyless_clip_only {
+        preview_roles.extend(
+            block
+                .iter()
+                .map(|_| crate::native::capture::output::PreviewRowRole::Clip),
+        );
+    } else {
+        preview_roles
+            .push(crate::native::capture::output::PreviewRowRole::Parent);
+        preview_roles.extend(
+            authored_children.iter().map(|_| {
+                crate::native::capture::output::PreviewRowRole::Authored
+            }),
+        );
+        if let Some(plan) = clip_plan.as_ref() {
+            preview_roles.extend(
+                plan.output.lines.iter().map(|_| {
+                    crate::native::capture::output::PreviewRowRole::Clip
+                }),
+            );
+        }
+    }
+    let preview_rows =
+        crate::native::capture::output::PreviewRowJson::from_block(
+            &block.join("\n"),
+            &preview_roles,
+        );
     let sub_bullets = authored_children.clone();
     Ok(PlannedCaptureItem {
         result: notebook_item_result(
@@ -803,6 +831,7 @@ fn plan_notebook_note(
             target,
             &parsed.body,
             &task_line,
+            preview_rows,
             sub_bullets,
             clip_output,
             summary,
@@ -969,6 +998,37 @@ fn plan_notebook_sub_note(
     } else {
         block.first().cloned().unwrap_or_default()
     };
+    let mut preview_roles = Vec::new();
+    if parsed.body.trim().is_empty()
+        && authored_children.is_empty()
+        && parsed.clip.is_some()
+    {
+        preview_roles.extend(
+            block
+                .iter()
+                .map(|_| crate::native::capture::output::PreviewRowRole::Clip),
+        );
+    } else {
+        preview_roles
+            .push(crate::native::capture::output::PreviewRowRole::Parent);
+        preview_roles.extend(
+            authored_children.iter().map(|_| {
+                crate::native::capture::output::PreviewRowRole::Authored
+            }),
+        );
+        if let Some(plan) = clip_plan.as_ref() {
+            preview_roles.extend(
+                plan.output.lines.iter().map(|_| {
+                    crate::native::capture::output::PreviewRowRole::Clip
+                }),
+            );
+        }
+    }
+    let preview_rows =
+        crate::native::capture::output::PreviewRowJson::from_block(
+            &block.join("\n"),
+            &preview_roles,
+        );
     let sub_bullets = authored_children.clone();
     Ok(PlannedCaptureItem {
         result: notebook_item_result(
@@ -978,6 +1038,7 @@ fn plan_notebook_sub_note(
             target,
             &parsed.body,
             &task_line,
+            preview_rows,
             sub_bullets,
             clip_output,
             summary,
@@ -999,6 +1060,7 @@ pub(super) fn notebook_item_result(
     target: &Path,
     body: &str,
     task_line: &str,
+    preview_rows: Vec<crate::native::capture::output::PreviewRowJson>,
     sub_bullets: Vec<String>,
     clip: Option<capture_clip::ClipOutput>,
     notebook: NotebookSummary,
@@ -1015,6 +1077,7 @@ pub(super) fn notebook_item_result(
         target: target.display().to_string(),
         text: body.to_string(),
         task_line: task_line.to_string(),
+        preview_rows,
         task_theme: None,
         type_relocation: None,
         kind,

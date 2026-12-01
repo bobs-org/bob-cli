@@ -847,6 +847,68 @@ fn notebook_child_bullet_strips_consumed_clip_marker() {
 }
 
 #[test]
+fn notebook_clip_preview_rows_match_the_inserted_block() {
+    for (draft, kind) in [
+        ("@dev_tools %c", "notebook_note"),
+        ("@dev_tools+existing %c", "notebook_sub_note"),
+    ] {
+        let temp = TempDir::new("bob-cli-notebook-clip-preview-rows");
+        let vault = vault_with_notebook(&temp);
+        let clipboard = temp.path().join("clipboard");
+        write_executable(
+            &clipboard,
+            "#!/bin/sh\nprintf 'COPIED EVIDENCE\\n'\n",
+        );
+        let run = |dry_run: bool| {
+            let mut command = bob_command();
+            command
+                .arg("capture")
+                .arg("-b")
+                .arg(&vault)
+                .arg("-f")
+                .arg("json");
+            if dry_run {
+                command.arg("--dry-run");
+            }
+            command
+                .arg("--")
+                .arg(draft)
+                .env("BOB_CLIPBOARD_CMD", &clipboard)
+                .env("BOB_NOW", NOW)
+                .env("TZ", "UTC0")
+                .output()
+                .expect("notebook clip preview capture")
+        };
+
+        let dry_run = run(true);
+        assert_success(&dry_run);
+        let dry_json: Value = serde_json::from_str(stdout(&dry_run).trim())
+            .expect("dry-run JSON");
+        assert_eq!(dry_json["kind"], kind);
+        let rows = dry_json["preview_rows"]
+            .as_array()
+            .expect("notebook preview rows");
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|row| row["role"] == "clip"));
+        let block = rows
+            .iter()
+            .map(|row| row["text"].as_str().expect("row text"))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let commit = run(false);
+        assert_success(&commit);
+        let commit_json: Value =
+            serde_json::from_str(stdout(&commit).trim()).expect("commit JSON");
+        assert_eq!(commit_json["preview_rows"], dry_json["preview_rows"]);
+        assert!(
+            read_notebook(&vault).contains(&block),
+            "preview rows must match the committed notebook block:\n{block}"
+        );
+    }
+}
+
+#[test]
 fn bodyless_notebook_clips_file_directly_without_wrapper() {
     // Regression for bob-cli-sp (2): bodyless notebook clips wrote an empty
     // `- ` wrapper bullet. They now file directly: stamped top-level notes

@@ -916,6 +916,7 @@ pub(super) fn plan_pomodoro_merge_item(
             parent_line: None,
             parent_text: None,
             drawer: None,
+            preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,
             toggle_direction: None,

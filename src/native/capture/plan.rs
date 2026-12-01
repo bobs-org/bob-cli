@@ -2,7 +2,7 @@
 use super::keep_moving_net::KeepMovingTrace;
 use super::*;
 use crate::native::task_log_stamp::task_log_stamp;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 pub(super) fn clip_plan_error(
     error: capture_clip::ClipPlanError,
@@ -2572,6 +2572,7 @@ fn plan_ref_item(
             parent_line: None,
             parent_text: None,
             drawer: None,
+            preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,
             toggle_direction: None,
@@ -3461,6 +3462,7 @@ fn plan_capture_item_inner(
                 parent_line: None,
                 parent_text: None,
                 drawer: None,
+                preview_rows: Vec::new(),
                 parent_status_symbol: None,
                 parent_status_name: None,
                 toggle_direction: (!link_consumed)
@@ -4045,10 +4047,13 @@ fn plan_capture_item_inner(
     // target inside `plan_multi_note_sub_bullet_item`; resolving them here
     // against an empty new-task drawer list would refuse `^prj` section
     // titles with the wrong scope's reason.
-    let sub_bullet_lines: Vec<String> = if parsed.sub_bullets.is_empty()
+    let (sub_bullet_lines, managed_sub_bullet_lines): (
+        Vec<String>,
+        std::collections::BTreeSet<String>,
+    ) = if parsed.sub_bullets.is_empty()
         || is_multi_note_capture(&parsed, request)
     {
-        Vec::new()
+        (Vec::new(), std::collections::BTreeSet::new())
     } else {
         let indent = child_indent.as_deref().unwrap_or("\t");
         let resolved = resolve_new_task_drawer_bullets(
@@ -4056,7 +4061,18 @@ fn plan_capture_item_inner(
             &request.bob_dir,
             warnings,
         )?;
-        render_authored_sub_bullets(&resolved, indent)
+        let managed = resolved
+            .iter()
+            .filter(|bullet| bullet.drawer.is_some())
+            .map(|bullet| {
+                format!(
+                    "{}- {}",
+                    indent.repeat(bullet.depth.indent_units()),
+                    bullet.body
+                )
+            })
+            .collect();
+        (render_authored_sub_bullets(&resolved, indent), managed)
     };
     // Clipboard notes render at the task's child level with no leading
     // indent unit (`- first line`), while a body-bearing note keeps
@@ -4230,15 +4246,36 @@ fn plan_capture_item_inner(
             }
             _ => capture_line.clone(),
         };
-    let (mut block_first_line, block_child_lines) = match &new_task_dependencies
-    {
-        Some((augmented, _)) => {
-            let mut children = vec![augmented.dep_child.clone()];
-            children.extend(sub_bullet_lines.iter().cloned());
-            (augmented.task_line.clone(), children)
-        }
-        None => (flipped_capture_line.clone(), sub_bullet_lines.clone()),
-    };
+    let (mut block_first_line, block_child_lines, block_child_roles) =
+        match &new_task_dependencies {
+            Some((augmented, _)) => {
+                let mut children = vec![augmented.dep_child.clone()];
+                children.extend(sub_bullet_lines.iter().cloned());
+                let mut roles = vec![output::PreviewRowRole::Managed];
+                roles.extend(sub_bullet_lines.iter().map(|line| {
+                    if managed_sub_bullet_lines.contains(line) {
+                        output::PreviewRowRole::Managed
+                    } else {
+                        output::PreviewRowRole::Authored
+                    }
+                }));
+                (augmented.task_line.clone(), children, roles)
+            }
+            None => (
+                flipped_capture_line.clone(),
+                sub_bullet_lines.clone(),
+                sub_bullet_lines
+                    .iter()
+                    .map(|line| {
+                        if managed_sub_bullet_lines.contains(line) {
+                            output::PreviewRowRole::Managed
+                        } else {
+                            output::PreviewRowRole::Authored
+                        }
+                    })
+                    .collect(),
+            ),
+        };
     // Fresh stamping is the final transformation of the newly created root
     // task line after its fields, identity, type/clock, dependencies,
     // merge-in, and derived status are settled.
@@ -4282,6 +4319,26 @@ fn plan_capture_item_inner(
         clip_plan.as_ref().map(|plan| plan.output.lines.as_slice()),
         schedule_log.as_ref().map(|log| log.lines.as_slice()),
     );
+    let mut capture_block_roles = vec![output::PreviewRowRole::Parent];
+    capture_block_roles.extend(block_child_roles);
+    if let Some(clip_plan) = clip_plan.as_ref() {
+        capture_block_roles.extend(
+            clip_plan
+                .output
+                .lines
+                .iter()
+                .map(|_| output::PreviewRowRole::Clip),
+        );
+    }
+    if let Some(schedule_log) = schedule_log.as_ref() {
+        capture_block_roles.extend(
+            schedule_log
+                .lines
+                .iter()
+                .map(|_| output::PreviewRowRole::Log),
+        );
+    }
+    let preview_block_before_canonicalization = capture_block.clone();
     let mut requirement_writes = Vec::new();
     if matches!(
         parsed.kind,
@@ -4301,6 +4358,22 @@ fn plan_capture_item_inner(
             capture_block = canonical.updated;
         }
     }
+    let preview_rows = if matches!(
+        &parsed.kind,
+        CaptureKind::Task
+            | CaptureKind::TaskWithBlockId { .. }
+            | CaptureKind::Bullet { .. }
+            | CaptureKind::PomodoroNote
+            | CaptureKind::Pomodoro { close: None, .. }
+    ) {
+        preview_rows_after_reorder(
+            &preview_block_before_canonicalization,
+            &capture_block,
+            &capture_block_roles,
+        )
+    } else {
+        Vec::new()
+    };
     if is_clip_note {
         // A dry run with `--no-clip` never stages: validate the parent and
         // drawer read-only below and return before any write.
@@ -4664,6 +4737,7 @@ fn plan_capture_item_inner(
                     parent_line: Some(details.parent_line),
                     parent_text: Some(details.parent_text.clone()),
                     drawer: details.drawer.clone(),
+                    preview_rows: Vec::new(),
                     parent_status_symbol: Some(details.parent_status_symbol),
                     parent_status_name: Some(
                         details.parent_status_name.clone(),
@@ -5653,6 +5727,7 @@ fn plan_capture_item_inner(
                     pomodoro_note.map(|note| note.pomodoro_text.clone())
                 }),
             drawer: sub_bullet.and_then(|edit| edit.drawer.clone()),
+            preview_rows,
             parent_status_symbol: sub_bullet
                 .map(|edit| edit.parent_status_symbol),
             parent_status_name: sub_bullet
@@ -5828,6 +5903,71 @@ pub(super) fn assemble_capture_block(
         lines.extend(schedule_log_lines.iter().map(String::as_str));
     }
     lines.join("\n")
+}
+
+/// Carry authored and clipboard provenance through the new-task
+/// canonicalization pass. Equal lines keep their original role; moved lines
+/// are matched by text without indentation so filing into a drawer preserves
+/// provenance. Canonicalization-only rows such as a new Notes header are
+/// managed.
+fn preview_rows_after_reorder(
+    before: &str,
+    after: &str,
+    source_roles: &[output::PreviewRowRole],
+) -> Vec<output::PreviewRowJson> {
+    let before_lines = before.split('\n').collect::<Vec<_>>();
+    let after_lines = after.split('\n').collect::<Vec<_>>();
+    if before_lines.len() != source_roles.len() {
+        return Vec::new();
+    }
+    let mut after_roles = vec![None; after_lines.len()];
+    let mut matched_before = vec![false; before_lines.len()];
+    for op in similar::capture_diff_slices(
+        similar::Algorithm::Myers,
+        &before_lines,
+        &after_lines,
+    ) {
+        if let similar::DiffOp::Equal {
+            old_index,
+            new_index,
+            len,
+        } = op
+        {
+            for offset in 0..len {
+                matched_before[old_index + offset] = true;
+                after_roles[new_index + offset] =
+                    Some(source_roles[old_index + offset]);
+            }
+        }
+    }
+    let mut moved_roles: HashMap<&str, VecDeque<output::PreviewRowRole>> =
+        HashMap::new();
+    for (index, line) in before_lines.iter().enumerate() {
+        if !matched_before[index] {
+            let key = line.trim_start();
+            if key.is_empty() {
+                continue;
+            }
+            moved_roles
+                .entry(key)
+                .or_default()
+                .push_back(source_roles[index]);
+        }
+    }
+    for (index, line) in after_lines.iter().enumerate() {
+        if after_roles[index].is_none() {
+            let key = line.trim_start();
+            after_roles[index] = moved_roles
+                .get_mut(key)
+                .and_then(VecDeque::pop_front)
+                .or(Some(output::PreviewRowRole::Managed));
+        }
+    }
+    let roles = after_roles
+        .into_iter()
+        .map(|role| role.unwrap_or(output::PreviewRowRole::Managed))
+        .collect::<Vec<_>>();
+    output::PreviewRowJson::from_block(after, &roles)
 }
 
 pub(super) fn resolve_new_task_drawer_bullets(
@@ -7085,6 +7225,7 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             parent_line,
             parent_text,
             drawer: item_drawer,
+            preview_rows: Vec::new(),
             parent_status_symbol: first_parent_status_symbol,
             parent_status_name: first_parent_status_name,
             toggle_direction: None,

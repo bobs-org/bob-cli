@@ -884,6 +884,7 @@ fn planned_item_from_pomodoro_link_plan(
             parent_line: None,
             parent_text: None,
             drawer: None,
+            preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,
             toggle_direction: None,

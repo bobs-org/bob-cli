@@ -850,6 +850,10 @@ pub(crate) struct CaptureItemResult {
     pub(super) target: String,
     pub(super) text: String,
     pub(super) task_line: String,
+    /// Exact rows of a newly written contiguous block. Existing-block
+    /// edits continue to use the batch block diffs instead.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) preview_rows: Vec<PreviewRowJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) task_theme: Option<CaptureTaskThemeChange>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1087,6 +1091,48 @@ pub(crate) struct CaptureItemResult {
     /// owner, omitted when empty so older output stays byte-identical.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) requirements: Vec<RequirementWriteJson>,
+}
+
+/// Provenance of one exact line in a newly written capture block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum PreviewRowRole {
+    Parent,
+    Authored,
+    Clip,
+    Log,
+    Managed,
+}
+
+/// One exact line in a newly written capture block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct PreviewRowJson {
+    pub(super) text: String,
+    pub(super) depth: usize,
+    pub(super) role: PreviewRowRole,
+}
+
+impl PreviewRowJson {
+    pub(super) fn from_block(
+        block: &str,
+        roles: &[PreviewRowRole],
+    ) -> Vec<Self> {
+        let lines = block.split('\n').collect::<Vec<_>>();
+        if lines.is_empty() || roles.len() != lines.len() {
+            return Vec::new();
+        }
+        let depths = super::block_diff::block_depths(&lines, 0, 0..lines.len());
+        lines
+            .into_iter()
+            .zip(depths)
+            .zip(roles.iter().copied())
+            .map(|((text, depth), role)| Self {
+                text: text.to_string(),
+                depth,
+                role,
+            })
+            .collect()
+    }
 }
 
 /// One owner's requirements written by a capture item.
@@ -4608,8 +4654,14 @@ pub(super) fn print_human_item_success(
             println!("  under {marker}{parent_text}{block_id}{drawer_suffix}");
         }
     }
+    let has_preview_rows = !result.preview_rows.is_empty();
     if !result.notes.is_empty() {
         print_human_multi_note_notes(result, &styler);
+    } else if has_preview_rows {
+        print_preview_rows(&result.preview_rows, &styler);
+        if let Some(suffix) = format_fresh_suffix(result) {
+            println!("  {}", styler.dim(&suffix));
+        }
     } else if !(result.kind == "sub_bullet" && result.task_line.is_empty()) {
         println!("  {}", styler.dim(&result.task_line));
         if let Some(suffix) = format_fresh_suffix(result) {
@@ -4665,8 +4717,10 @@ pub(super) fn print_human_item_success(
         );
         print_human_project_note_moves(note, result.dry_run, &styler);
     }
-    for line in &result.sub_bullets {
-        println!("  {}", styler.dim(line));
+    if !has_preview_rows {
+        for line in &result.sub_bullets {
+            println!("  {}", styler.dim(line));
+        }
     }
     print_human_dependency_updates(result, &styler);
     print_human_relation_updates(result, &styler, reqs.take());
@@ -4674,8 +4728,10 @@ pub(super) fn print_human_item_success(
         if let Some(history) = &clip.history {
             println!("  {}", styler.dim(&format_clip_history_summary(history)));
         }
-        for line in &clip.lines {
-            println!("  {}", styler.dim(line));
+        if !has_preview_rows {
+            for line in &clip.lines {
+                println!("  {}", styler.dim(line));
+            }
         }
         for (saved, reused, size_bytes) in clip.file_confirmations() {
             print_clip_file_confirmation(
@@ -4688,8 +4744,10 @@ pub(super) fn print_human_item_success(
         }
     }
     if let Some(schedule_log) = &result.schedule_log {
-        for line in &schedule_log.lines {
-            println!("  {}", styler.dim(line));
+        if !has_preview_rows {
+            for line in &schedule_log.lines {
+                println!("  {}", styler.dim(line));
+            }
         }
     }
     print_human_requirement_writes(result, &styler);
@@ -4790,6 +4848,16 @@ pub(super) fn print_human_item_success(
     }
     print_req_card(reqs.take(), result.dry_run, &styler);
     print_consumed_links(result, &styler);
+}
+
+fn print_preview_rows(rows: &[PreviewRowJson], styler: &Styler) {
+    for row in rows {
+        let line = match row.role {
+            PreviewRowRole::Clip => styler.metric_hue("violet", &row.text),
+            _ => styler.dim(&row.text),
+        };
+        println!("  {line}");
+    }
 }
 
 fn format_clip_history_summary(
@@ -8085,20 +8153,27 @@ fn print_human_notebook_success(
         notebook.title.clone()
     };
     println!("{prefix} 📓 Note → {ordinal}{detail}");
-    // Bodyless clips keep `task_line` empty (clipboard-notes precedent) so
-    // the clip prints once instead of as a duplicated wrapper plus clip.
-    if !result.task_line.is_empty() {
-        println!("  {}", styler.dim(&result.task_line));
-    }
-    for line in &result.sub_bullets {
-        println!("  {}", styler.dim(line));
+    let has_preview_rows = !result.preview_rows.is_empty();
+    if has_preview_rows {
+        print_preview_rows(&result.preview_rows, styler);
+    } else {
+        // Bodyless clips keep `task_line` empty (clipboard-notes precedent)
+        // so the clip prints once instead of as a duplicated wrapper.
+        if !result.task_line.is_empty() {
+            println!("  {}", styler.dim(&result.task_line));
+        }
+        for line in &result.sub_bullets {
+            println!("  {}", styler.dim(line));
+        }
     }
     if let Some(clip) = &result.clip {
         if let Some(history) = &clip.history {
             println!("  {}", styler.dim(&format_clip_history_summary(history)));
         }
-        for line in &clip.lines {
-            println!("  {}", styler.dim(line));
+        if !has_preview_rows {
+            for line in &clip.lines {
+                println!("  {}", styler.dim(line));
+            }
         }
     }
 }
@@ -9057,6 +9132,7 @@ mod tests {
             parent_line: None,
             parent_text: None,
             drawer: None,
+            preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,
             toggle_direction: None,
