@@ -3147,15 +3147,7 @@ mod tests {
     }
 
     fn bullet(body: &str, depth: AuthoredDepth) -> AuthoredSubBullet {
-        AuthoredSubBullet {
-            body: body.to_string(),
-            depth,
-            task_id: None,
-            move_task: None,
-            move_choice: None,
-            drawer: None,
-            req: None,
-        }
+        AuthoredSubBullet::new(body.to_string(), depth)
     }
 
     fn named_bullet(
@@ -3164,18 +3156,12 @@ mod tests {
         id: &str,
         link: bool,
     ) -> AuthoredSubBullet {
-        AuthoredSubBullet {
-            body: body.to_string(),
-            depth,
-            task_id: Some(ProjectTaskId {
-                block_id: id.to_string(),
-                link,
-            }),
-            move_task: None,
-            move_choice: None,
-            drawer: None,
-            req: None,
-        }
+        let mut bullet = AuthoredSubBullet::new(body.to_string(), depth);
+        bullet.task_id = Some(ProjectTaskId {
+            block_id: id.to_string(),
+            link,
+        });
+        bullet
     }
 
     fn offer_parsed(

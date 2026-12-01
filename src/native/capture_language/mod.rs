@@ -146,8 +146,12 @@ pub(crate) use self::directive::registry as directive_registry;
 pub(crate) use self::directive::{DirectiveKind, DirectiveOccurrence};
 pub(crate) use self::draft::detect_list_header;
 #[cfg(test)]
+pub(crate) use self::draft::parse_capture_draft_line_owned;
+#[cfg(test)]
 pub(crate) use self::draft::parse_capture_draft_with_options;
 pub(crate) use self::draft::parse_capture_draft_with_options_coded;
+#[cfg(test)]
+pub(crate) use self::draft::parse_capture_text_line_owned;
 #[cfg(test)]
 pub(crate) use self::draft::parse_capture_text_with_options;
 pub(crate) use self::draft::split_capture_draft;
@@ -181,6 +185,8 @@ pub(crate) use self::editor_model::SpanKind;
 pub(crate) use self::editor_parse::editor_item_at;
 pub(crate) use self::editor_parse::editor_item_at_with;
 pub(crate) use self::editor_parse::parse_for_editor;
+#[cfg(test)]
+pub(crate) use self::editor_parse::parse_for_editor_line_owned;
 pub(crate) use self::editor_parse::parse_for_editor_with;
 pub(crate) use self::editor_parse::tokenize_line_with_spans;
 pub(crate) use self::editor_pomodoro::cursor_in_close_log_text;
@@ -211,7 +217,13 @@ pub(crate) use self::model::AuthoredDepth;
 pub(crate) use self::model::AuthoredSubBullet;
 pub(crate) use self::model::CaptureKind;
 pub(crate) use self::model::CaptureParseOptions;
+#[cfg(test)]
+pub(crate) use self::model::ClipAnchor;
+#[cfg(test)]
+pub(crate) use self::model::ClipAnchorKind;
 pub(crate) use self::model::ClipRequest;
+#[cfg(test)]
+pub(crate) use self::model::ClipSourceIdentity;
 pub(crate) use self::model::CloseLogEntry;
 pub(crate) use self::model::CloseLogOrigin;
 pub(crate) use self::model::CloseSize;

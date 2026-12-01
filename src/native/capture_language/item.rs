@@ -638,13 +638,31 @@ pub(super) fn parse_capture_item<'a>(
     options: &CaptureParseOptions<'_>,
     target_run: Option<&TargetRunContext>,
 ) -> Result<ParsedCaptureItemOutcome<'a>, CaptureItemParseError> {
+    parse_capture_item_with_clip_mode(
+        item,
+        forced_route,
+        forced_section,
+        options,
+        target_run,
+        super::clip_placement::ClipOwnershipMode::Grammar40,
+    )
+}
+
+pub(super) fn parse_capture_item_with_clip_mode<'a>(
+    item: &CaptureItem<'a>,
+    forced_route: Option<&str>,
+    forced_section: Option<&str>,
+    options: &CaptureParseOptions<'_>,
+    target_run: Option<&TargetRunContext>,
+    clip_mode: super::clip_placement::ClipOwnershipMode,
+) -> Result<ParsedCaptureItemOutcome<'a>, CaptureItemParseError> {
     if let Some(outcome) = super::notebook::claim_strict_notebook(
         item,
         forced_route,
         forced_section,
         options,
     )? {
-        return Ok(outcome);
+        return finish_clip_ownership(outcome, item, &[], clip_mode, false);
     }
     // Record creation also claims here so list-context bullets and
     // template rows carrying a record route never parse as tasks. The
@@ -656,7 +674,7 @@ pub(super) fn parse_capture_item<'a>(
         forced_section,
         options,
     )? {
-        return Ok(outcome);
+        return finish_clip_ownership(outcome, item, &[], clip_mode, false);
     }
     let occurrences = super::type_marker::collect_item(item);
     let type_masked_source =
@@ -677,23 +695,52 @@ pub(super) fn parse_capture_item<'a>(
         .lines
         .retain(|line| !marker_only.contains(&(line.raw.start, line.raw.end)));
 
+    let line_owned =
+        clip_mode == super::clip_placement::ClipOwnershipMode::LineOwned;
+    let list_clip_slot = line_owned
+        && masked_item.list.is_some()
+        && masked_item.lines.first().is_some_and(|parent| {
+            super::clip_placement::clip_request_in_range(
+                &directive_occurrences,
+                parent.raw.start,
+                parent.raw.end,
+            )
+            .is_some()
+                && normalize_task_text(parent.raw.text).is_empty()
+        });
     if let Some(parent) = masked_item.lines.first()
         && normalize_task_text(parent.raw.text).is_empty()
         && occurrences.iter().any(|item| item.is_marker())
+        && !list_clip_slot
     {
         return Err(type_marker_only_error(&occurrences));
     }
     if let Some(parent) = masked_item.lines.first()
         && normalize_task_text(parent.raw.text).is_empty()
         && directive_occurrences.iter().any(|item| item.is_marker())
+        && !list_clip_slot
     {
         return Err(directive_only_error(&directive_occurrences));
     }
 
-    let resolved = super::directive::resolve(&directive_occurrences).ok();
-    let clip = resolved
-        .as_ref()
-        .and_then(|directives| directives.clip.clone());
+    let resolved = if line_owned {
+        super::directive::resolve_item_scoped(&directive_occurrences).ok()
+    } else {
+        super::directive::resolve(&directive_occurrences).ok()
+    };
+    let clip = if line_owned {
+        masked_item.lines.first().and_then(|parent| {
+            super::clip_placement::clip_request_in_range(
+                &directive_occurrences,
+                parent.raw.start,
+                parent.raw.end,
+            )
+        })
+    } else {
+        resolved
+            .as_ref()
+            .and_then(|directives| directives.clip.clone())
+    };
     let note = resolved.as_ref().is_some_and(|directives| directives.note);
     let listen = resolved
         .as_ref()
@@ -710,23 +757,30 @@ pub(super) fn parse_capture_item<'a>(
             template,
             options,
             &directive_occurrences,
+            line_owned,
         )?;
         // Re-slice borrowed declarations back to the original draft text;
         // masking preserves byte offsets, so only the slices change.
         let declarations =
             remap_type_marker_declarations(outcome.declarations, item.source);
-        return Ok(ParsedCaptureItemOutcome {
-            index: outcome.index,
-            start: outcome.start,
-            end: outcome.end,
-            line_start: outcome.line_start,
-            line_end: outcome.line_end,
-            parsed: outcome.parsed,
-            declarations,
-            local_destination_marker: outcome.local_destination_marker,
-            list: outcome.list,
-            fanout: outcome.fanout,
-        });
+        return finish_clip_ownership(
+            ParsedCaptureItemOutcome {
+                index: outcome.index,
+                start: outcome.start,
+                end: outcome.end,
+                line_start: outcome.line_start,
+                line_end: outcome.line_end,
+                parsed: outcome.parsed,
+                declarations,
+                local_destination_marker: outcome.local_destination_marker,
+                list: outcome.list,
+                fanout: outcome.fanout,
+            },
+            item,
+            &directive_occurrences,
+            clip_mode,
+            template,
+        );
     }
     if forced_route.is_none()
         && forced_section.is_none()
@@ -760,6 +814,7 @@ pub(super) fn parse_capture_item<'a>(
             // catch it on the success path instead.
             if outcome.list.is_none()
                 && forced_route.is_none()
+                && !(line_owned && parent_is_clip_list_header(item))
                 && let Some(marker_error) = list_header_marker_from_resolved(
                     item,
                     &occurrences,
@@ -787,6 +842,7 @@ pub(super) fn parse_capture_item<'a>(
                 ));
             }
             if error == missing_text_error()
+                && !(line_owned && parent_is_clip_list_header(item))
                 && let Some(marker_error) = list_header_marker_from_item(
                     item,
                     &occurrences,
@@ -879,9 +935,18 @@ pub(super) fn parse_capture_item<'a>(
         }
     };
 
-    apply_directives(&mut outcome.parsed, &directive_occurrences)?;
+    apply_directives(&mut outcome.parsed, &directive_occurrences, !line_owned)?;
     let parent_raw = item.lines.first().map(|line| line.raw.text).unwrap_or("");
-    refuse_clip_on_incompatible_kind(&outcome.parsed, parent_raw, template)?;
+    if line_owned {
+        // Line-owned refusals, including permanent context refusals, run
+        // in `finish_clip_ownership`.
+    } else {
+        refuse_clip_on_incompatible_kind(
+            &outcome.parsed,
+            parent_raw,
+            template,
+        )?;
+    }
 
     if super::type_marker::is_existing_task_action(&outcome.parsed)
         && super::type_marker::has_clock_tag_at_item_edge(item)
@@ -906,18 +971,24 @@ pub(super) fn parse_capture_item<'a>(
     let Some(occurrence) = markers.first() else {
         let declarations =
             remap_type_marker_declarations(outcome.declarations, item.source);
-        return Ok(ParsedCaptureItemOutcome {
-            index: outcome.index,
-            start: outcome.start,
-            end: outcome.end,
-            line_start: outcome.line_start,
-            line_end: outcome.line_end,
-            parsed: outcome.parsed,
-            declarations,
-            local_destination_marker: outcome.local_destination_marker,
-            list: outcome.list,
-            fanout: outcome.fanout,
-        });
+        return finish_clip_ownership(
+            ParsedCaptureItemOutcome {
+                index: outcome.index,
+                start: outcome.start,
+                end: outcome.end,
+                line_start: outcome.line_start,
+                line_end: outcome.line_end,
+                parsed: outcome.parsed,
+                declarations,
+                local_destination_marker: outcome.local_destination_marker,
+                list: outcome.list,
+                fanout: outcome.fanout,
+            },
+            item,
+            &directive_occurrences,
+            clip_mode,
+            template,
+        );
     };
     let marker = match occurrence {
         super::type_marker::TypeMarkerOccurrence::Complete(marker) => {
@@ -961,18 +1032,24 @@ pub(super) fn parse_capture_item<'a>(
     outcome.parsed.type_marker = Some(marker);
     let declarations =
         remap_type_marker_declarations(outcome.declarations, item.source);
-    Ok(ParsedCaptureItemOutcome {
-        index: outcome.index,
-        start: outcome.start,
-        end: outcome.end,
-        line_start: outcome.line_start,
-        line_end: outcome.line_end,
-        parsed: outcome.parsed,
-        declarations,
-        local_destination_marker: outcome.local_destination_marker,
-        list: outcome.list,
-        fanout: outcome.fanout,
-    })
+    finish_clip_ownership(
+        ParsedCaptureItemOutcome {
+            index: outcome.index,
+            start: outcome.start,
+            end: outcome.end,
+            line_start: outcome.line_start,
+            line_end: outcome.line_end,
+            parsed: outcome.parsed,
+            declarations,
+            local_destination_marker: outcome.local_destination_marker,
+            list: outcome.list,
+            fanout: outcome.fanout,
+        },
+        item,
+        &directive_occurrences,
+        clip_mode,
+        template,
+    )
 }
 
 /// Select an executable target run before the whole-item claims in
@@ -1350,6 +1427,7 @@ fn parse_list_bullet_item<'a>(
     template: bool,
     options: &CaptureParseOptions<'_>,
     directive_occurrences: &[super::directive::DirectiveOccurrence],
+    allow_empty_clip_slot: bool,
 ) -> Result<ParsedCaptureItemOutcome<'a>, CaptureItemParseError> {
     let coded = |code: &'static str, message: String| {
         CaptureItemParseError::coded(code, message)
@@ -1536,7 +1614,15 @@ fn parse_list_bullet_item<'a>(
                 empty_project_task_body_error(parent_line.line_number),
             ));
         }
-        return Err(CaptureItemParseError::generic(missing_text_error()));
+        let parent_has_clip = super::clip_placement::clip_request_in_range(
+            directive_occurrences,
+            parent_line.raw.start,
+            parent_line.raw.end,
+        )
+        .is_some();
+        if !(allow_empty_clip_slot && parent_has_clip) {
+            return Err(CaptureItemParseError::generic(missing_text_error()));
+        }
     }
     if let Some(marker_text) = parent_outcome
         .route
@@ -1599,6 +1685,25 @@ fn parse_list_bullet_item<'a>(
                     line_number,
                 )
                 .map_err(CaptureItemParseError::generic)?;
+                if let Some(depth) =
+                    super::clip_placement::placeholder_bullet_depth(
+                        line.raw.text,
+                    )
+                    && let Some(slot) = super::clip_placement::slot_bullet(
+                        depth.shallower(),
+                        directive_occurrences,
+                        line_number,
+                        line.raw.start,
+                        line.raw.end,
+                        sub_bullets.len() + 1,
+                    )
+                {
+                    let mark = leading_checkbox(line.raw.text);
+                    level_gate.push(slot.depth.level(), mark.is_some());
+                    sub_bullet_lines.push(line_number);
+                    sub_bullet_marks.push(mark);
+                    sub_bullets.push(slot);
+                }
                 continue;
             }
             AuthoredLineClass::Item(authored)
@@ -1762,15 +1867,25 @@ fn parse_list_bullet_item<'a>(
         level_gate.push(depth.level(), mark.is_some());
         sub_bullet_lines.push(line_number);
         sub_bullet_marks.push(mark);
-        sub_bullets.push(AuthoredSubBullet {
-            body,
-            depth,
-            task_id: None,
-            move_task: None,
-            move_choice: None,
-            drawer: None,
-            req: None,
-        });
+        sub_bullets.push(super::clip_placement::with_line_clip(
+            AuthoredSubBullet {
+                body,
+                depth,
+                task_id: None,
+                move_task: None,
+                move_choice: None,
+                drawer: None,
+                req: None,
+                clip: None,
+                source: None,
+                slot: false,
+            },
+            directive_occurrences,
+            line_number,
+            line.raw.start,
+            line.raw.end,
+            sub_bullets.len() + 1,
+        ));
     }
     let has_creation_modifiers = aggregate.clip.is_some()
         || aggregate.scheduled_offset.is_some()
@@ -2111,8 +2226,14 @@ fn remap_type_marker_declarations<'a>(
 fn apply_directives(
     parsed: &mut ParsedCaptureText,
     occurrences: &[super::directive::DirectiveOccurrence],
+    item_wide_clip: bool,
 ) -> Result<(), CaptureItemParseError> {
-    match super::directive::resolve(occurrences) {
+    let resolved = if item_wide_clip {
+        super::directive::resolve(occurrences)
+    } else {
+        super::directive::resolve_item_scoped(occurrences)
+    };
+    match resolved {
         Ok(directives) => {
             // Template drafts are framed before items are parsed, so a
             // `%t` that reaches an item is not on the draft's first item
@@ -2123,7 +2244,7 @@ fn apply_directives(
                     super::directive::template_directive_misplaced_error(),
                 ));
             }
-            if parsed.clip.is_none() {
+            if item_wide_clip && parsed.clip.is_none() {
                 parsed.clip = directives.clip;
             }
             Ok(())
@@ -2142,6 +2263,15 @@ fn refuse_clip_on_incompatible_kind(
     if parsed.clip.is_none() {
         return Ok(());
     }
+    let lines = super::clip_placement::collect_clip_line_sites(
+        1,
+        0,
+        parent_raw.len(),
+        &parsed.body,
+        parsed.clip.clone(),
+        false,
+        &parsed.sub_bullets,
+    );
     let descriptor = super::clip_placement::ClipDescriptor {
         kind: &parsed.kind,
         parent_body: &parsed.body,
@@ -2161,6 +2291,7 @@ fn refuse_clip_on_incompatible_kind(
         is_existing_snooze: parsed.snooze.is_some()
             && parsed.body.trim().is_empty(),
         is_relationship_only: false,
+        lines: &lines,
     };
     match super::clip_placement::resolve_clip(&descriptor) {
         Ok(_) => Ok(()),
@@ -2168,6 +2299,103 @@ fn refuse_clip_on_incompatible_kind(
             Err(CaptureItemParseError::coded(refusal.code, refusal.message))
         }
     }
+}
+
+fn parent_is_clip_list_header(item: &CaptureItem<'_>) -> bool {
+    if item.list.is_some() {
+        return false;
+    }
+    let Some((parent, children)) = item.lines.split_first() else {
+        return false;
+    };
+    if !children.iter().any(|line| {
+        matches!(
+            classify_authored_line(line.raw),
+            AuthoredLineClass::Item(authored) if authored.depth.is_first()
+        )
+    }) {
+        return false;
+    }
+    let tokens = tokenize_line_with_spans(&parent.raw);
+    let Some((first, rest)) = tokens.split_first() else {
+        return false;
+    };
+    let Some(route) = super::tokens::parse_terminal_route_token(first.text)
+        .ok()
+        .flatten()
+    else {
+        return false;
+    };
+    if !matches!(route.kind, CaptureKind::Task | CaptureKind::Bullet { .. }) {
+        return false;
+    }
+    !rest.is_empty()
+        && rest
+            .iter()
+            .all(|token| super::clip_placement::is_clip_token(token.text))
+}
+
+fn finish_clip_ownership<'a>(
+    mut outcome: ParsedCaptureItemOutcome<'a>,
+    item: &CaptureItem<'a>,
+    directive_occurrences: &[super::directive::DirectiveOccurrence],
+    clip_mode: super::clip_placement::ClipOwnershipMode,
+    is_template: bool,
+) -> Result<ParsedCaptureItemOutcome<'a>, CaptureItemParseError> {
+    match clip_mode {
+        super::clip_placement::ClipOwnershipMode::Grammar40 => {
+            super::clip_placement::adapt_grammar40_clip_ownership(
+                &mut outcome.parsed,
+            )
+            .map_err(|refusal| {
+                CaptureItemParseError::coded(refusal.code, refusal.message)
+            })?;
+        }
+        super::clip_placement::ClipOwnershipMode::LineOwned => {
+            for line in &item.lines {
+                super::directive::refuse_same_line_clip_duplicate(
+                    directive_occurrences,
+                    line.raw.start,
+                    line.raw.end,
+                )
+                .map_err(|(message, code, _)| {
+                    CaptureItemParseError::coded(code, message)
+                })?;
+            }
+            let parent = item.lines.first();
+            let parent_clip = parent.and_then(|line| {
+                super::clip_placement::clip_request_in_range(
+                    directive_occurrences,
+                    line.raw.start,
+                    line.raw.end,
+                )
+            });
+            let (line, start, end, raw) = parent
+                .map(|line| {
+                    (
+                        line.line_number,
+                        line.raw.start,
+                        line.raw.end,
+                        line.raw.text,
+                    )
+                })
+                .unwrap_or((1, 0, 0, ""));
+            super::clip_placement::finish_line_owned_clips(
+                &mut outcome.parsed,
+                line,
+                start,
+                end,
+                raw,
+                parent_clip,
+                parent_is_clip_list_header(item),
+                is_template,
+            )
+            .map_err(|refusal| {
+                CaptureItemParseError::coded(refusal.code, refusal.message)
+            })?;
+        }
+    }
+    Ok(outcome)
 }
 
 fn directive_only_error(
@@ -2998,6 +3226,33 @@ fn parse_capture_item_masked<'a>(
                     line.raw.end,
                     line_number,
                 )?;
+                if let Some(depth) =
+                    super::clip_placement::placeholder_bullet_depth(
+                        line.raw.text,
+                    )
+                    && let Some(slot) = super::clip_placement::slot_bullet(
+                        depth,
+                        directive_occurrences,
+                        line_number,
+                        line.raw.start,
+                        line.raw.end,
+                        sub_bullets.len() + 1,
+                    )
+                {
+                    if depth.is_nested() && !has_first_level_owner {
+                        return Err(orphaned_nested_bullet_error(line_number));
+                    }
+                    sub_bullets.push(slot);
+                    sub_bullet_lines.push(line_number);
+                    sub_bullet_stripped.push(None);
+                    sub_bullet_moves.push(None);
+                    let mark = leading_checkbox(line.raw.text);
+                    sub_bullet_marks.push(mark);
+                    level_gate.push(depth.level(), mark.is_some());
+                    if depth.is_first() {
+                        has_first_level_owner = true;
+                    }
+                }
                 continue;
             }
             AuthoredLineClass::Item(authored)
@@ -3187,15 +3442,25 @@ fn parse_capture_item_masked<'a>(
             }
             return Err(empty_child_after_markers_error(line_number));
         }
-        sub_bullets.push(AuthoredSubBullet {
-            body,
-            depth: authored.depth,
-            task_id: None,
-            move_task: None,
-            move_choice: None,
-            drawer,
-            req: None,
-        });
+        sub_bullets.push(super::clip_placement::with_line_clip(
+            AuthoredSubBullet {
+                body,
+                depth: authored.depth,
+                task_id: None,
+                move_task: None,
+                move_choice: None,
+                drawer,
+                req: None,
+                clip: None,
+                source: None,
+                slot: false,
+            },
+            directive_occurrences,
+            line_number,
+            line.raw.start,
+            line.raw.end,
+            sub_bullets.len() + 1,
+        ));
         sub_bullet_lines.push(line_number);
         sub_bullet_stripped.push(child_stripped);
         sub_bullet_moves.push(move_hit);

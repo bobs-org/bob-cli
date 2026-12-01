@@ -1246,38 +1246,68 @@ fn notebook_sub_bullets(
     item: &CaptureItem<'_>,
 ) -> Result<Vec<AuthoredSubBullet>, CaptureItemParseError> {
     let list = item.list.is_some();
+    let occurrences = super::directive::collect_item(item);
     let mut sub_bullets = Vec::new();
     for line in item.lines.iter().skip(1) {
         match super::draft::classify_authored_line_capped(
             line.raw,
             super::draft::TWO_LEVEL_CAP,
         ) {
-            super::draft::AuthoredLineClass::EmptyOrPlaceholder => continue,
+            super::draft::AuthoredLineClass::EmptyOrPlaceholder => {
+                if let Some(depth) =
+                    super::clip_placement::placeholder_bullet_depth(
+                        line.raw.text,
+                    )
+                    && let Some(slot) = super::clip_placement::slot_bullet(
+                        if list {
+                            super::model::AuthoredDepth::FIRST
+                        } else {
+                            depth
+                        },
+                        &occurrences,
+                        line.line_number,
+                        line.raw.start,
+                        line.raw.end,
+                        sub_bullets.len() + 1,
+                    )
+                {
+                    sub_bullets.push(slot);
+                }
+            }
             super::draft::AuthoredLineClass::Item(authored) => {
                 let raw = authored.body.trim().to_string();
-                // A consumed `%c` must not leak into the note body. The clip
-                // keeps today's item-wide filing until line-owned clips land.
+                // A consumed `%c` must not leak into the note body.
                 let body = if raw.contains("%c") {
                     strip_clip_tokens(&raw).trim().to_string()
                 } else {
                     raw
                 };
+                let depth = if list {
+                    super::model::AuthoredDepth::FIRST
+                } else {
+                    authored.depth
+                };
                 if body.is_empty() {
+                    if let Some(slot) = super::clip_placement::slot_bullet(
+                        depth,
+                        &occurrences,
+                        line.line_number,
+                        line.raw.start,
+                        line.raw.end,
+                        sub_bullets.len() + 1,
+                    ) {
+                        sub_bullets.push(slot);
+                    }
                     continue;
                 }
-                sub_bullets.push(AuthoredSubBullet {
-                    body,
-                    depth: if list {
-                        super::model::AuthoredDepth::FIRST
-                    } else {
-                        authored.depth
-                    },
-                    task_id: None,
-                    move_task: None,
-                    move_choice: None,
-                    drawer: None,
-                    req: None,
-                });
+                sub_bullets.push(super::clip_placement::with_line_clip(
+                    AuthoredSubBullet::new(body, depth),
+                    &occurrences,
+                    line.line_number,
+                    line.raw.start,
+                    line.raw.end,
+                    sub_bullets.len() + 1,
+                ));
             }
             super::draft::AuthoredLineClass::Invalid => {
                 return Err(CaptureItemParseError::coded(

@@ -474,6 +474,31 @@ pub(super) fn terminal_marker_label(kind: SpanKind) -> &'static str {
     }
 }
 
+fn retarget_line_owned_editor_clip_duplicates(
+    item: &CaptureItem<'_>,
+    parsed: &mut EditorItemParse,
+) {
+    parsed.diagnostics.retain(|diagnostic| {
+        diagnostic.code != "duplicate_capture_marker"
+            || !diagnostic.message.contains("directive (%c)")
+    });
+    let occurrences = super::directive::collect_item(item);
+    for line in &item.lines {
+        if let Err((message, _, span)) =
+            super::directive::refuse_same_line_clip_duplicate(
+                &occurrences,
+                line.raw.start,
+                line.raw.end,
+            )
+        {
+            parsed.diagnostics.push(duplicate_capture_marker_diagnostic(
+                message,
+                (span.start, span.end),
+            ));
+        }
+    }
+}
+
 pub(super) fn duplicate_capture_marker_diagnostic(
     message: String,
     range: (usize, usize),
@@ -511,6 +536,27 @@ pub(crate) fn parse_for_editor_with(
     raw_text: &str,
     options: &EditorParseOptions<'_>,
 ) -> EditorParse {
+    parse_for_editor_owned(
+        raw_text,
+        options,
+        super::clip_placement::ClipOwnershipMode::Grammar40,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn parse_for_editor_line_owned(raw_text: &str) -> EditorParse {
+    parse_for_editor_owned(
+        raw_text,
+        &EditorParseOptions::routing_off(),
+        super::clip_placement::ClipOwnershipMode::LineOwned,
+    )
+}
+
+fn parse_for_editor_owned(
+    raw_text: &str,
+    options: &EditorParseOptions<'_>,
+    clip_mode: super::clip_placement::ClipOwnershipMode,
+) -> EditorParse {
     // Template rows are never split by headers, and a header in the
     // template body is refused outright.
     let template_draft =
@@ -535,8 +581,25 @@ pub(crate) fn parse_for_editor_with(
     let mut item_outcomes = draft
         .items
         .iter()
-        .map(|item| parse_editor_item_with(item, &options))
+        .map(|item| match clip_mode {
+            super::clip_placement::ClipOwnershipMode::Grammar40 => {
+                parse_editor_item_with(item, &options)
+            }
+            super::clip_placement::ClipOwnershipMode::LineOwned => {
+                parse_editor_item_unadapted(item, &options)
+            }
+        })
         .collect::<Vec<_>>();
+    if clip_mode == super::clip_placement::ClipOwnershipMode::LineOwned {
+        for (raw_item, outcome) in
+            draft.items.iter().zip(item_outcomes.iter_mut())
+        {
+            retarget_line_owned_editor_clip_duplicates(
+                raw_item,
+                &mut outcome.item,
+            );
+        }
+    }
     if template_draft {
         for (raw_item, outcome) in
             draft.items.iter().zip(item_outcomes.iter_mut())
@@ -2061,6 +2124,17 @@ fn notebook_editor_outcome<'a>(
 }
 
 pub(super) fn parse_editor_item_with<'a>(
+    item: &CaptureItem<'a>,
+    options: &EditorParseOptions<'_>,
+) -> EditorItemOutcome<'a> {
+    let mut outcome = parse_editor_item_unadapted(item, options);
+    super::clip_placement::adapt_grammar40_editor_item(
+        &mut outcome.item.sub_bullets,
+    );
+    outcome
+}
+
+fn parse_editor_item_unadapted<'a>(
     item: &CaptureItem<'a>,
     options: &EditorParseOptions<'_>,
 ) -> EditorItemOutcome<'a> {
@@ -4806,6 +4880,35 @@ pub(super) fn parse_editor_list_item<'a>(
                     line_number,
                     &mut diagnostics,
                 );
+                if diagnostics.iter().any(|diagnostic| {
+                    diagnostic.range == Some((line.raw.start, line.raw.end))
+                }) {
+                    continue;
+                }
+                if let Some(depth) =
+                    super::clip_placement::placeholder_bullet_depth(
+                        line.raw.text,
+                    )
+                    && let Some(slot) = super::clip_placement::slot_bullet(
+                        depth.shallower(),
+                        directive_occurrences,
+                        line_number,
+                        line.raw.start,
+                        line.raw.end,
+                        sub_bullets.len() + 1,
+                    )
+                {
+                    let req_line = ReqLine::new(
+                        line_number,
+                        (line.raw.start, line.raw.end),
+                        line.raw.text,
+                        line.raw.start,
+                    );
+                    level_gate
+                        .push(slot.depth.level(), req_line.mark.is_some());
+                    req_lines.push(req_line);
+                    sub_bullets.push(slot);
+                }
                 continue;
             }
             AuthoredLineClass::Item(authored)
@@ -4966,15 +5069,25 @@ pub(super) fn parse_editor_list_item<'a>(
         // one level higher than their lexical depth, mirroring the execution
         // parser and the equivalence invariant.
         let depth = authored.depth.shallower();
-        sub_bullets.push(AuthoredSubBullet {
-            body: child_parse.body,
-            depth,
-            task_id: None,
-            move_task: None,
-            move_choice: None,
-            drawer: None,
-            req: None,
-        });
+        sub_bullets.push(super::clip_placement::with_line_clip(
+            AuthoredSubBullet {
+                body: child_parse.body,
+                depth,
+                task_id: None,
+                move_task: None,
+                move_choice: None,
+                drawer: None,
+                req: None,
+                clip: None,
+                source: None,
+                slot: false,
+            },
+            directive_occurrences,
+            line_number,
+            line.raw.start,
+            line.raw.end,
+            sub_bullets.len() + 1,
+        ));
         let req_line = ReqLine::new(
             line_number,
             (line.raw.start, line.raw.end),
@@ -5750,6 +5863,7 @@ pub(super) fn parse_editor_item_inner<'a>(
             && ReqHost::from_mode(mode, &body, section.as_deref()).nests_reqs();
         let authored = match classify_authored_line(raw) {
             AuthoredLineClass::EmptyOrPlaceholder => {
+                let before = diagnostics.len();
                 diagnose_empty_child_task_directives(
                     directive_occurrences,
                     raw.start,
@@ -5757,6 +5871,47 @@ pub(super) fn parse_editor_item_inner<'a>(
                     line_number,
                     &mut diagnostics,
                 );
+                if diagnostics.len() > before {
+                    continue;
+                }
+                if let Some(depth) =
+                    super::clip_placement::placeholder_bullet_depth(raw.text)
+                    && let Some(slot) = super::clip_placement::slot_bullet(
+                        depth,
+                        directive_occurrences,
+                        line_number,
+                        raw.start,
+                        raw.end,
+                        sub_bullets.len() + 1,
+                    )
+                {
+                    if depth.is_nested() && !has_first_level_owner {
+                        diagnostics.push(Diagnostic {
+                            severity: Severity::Error,
+                            code: "orphaned_nested_bullet",
+                            message: orphaned_nested_bullet_error(line_number),
+                            range: Some((raw.start, raw.end)),
+                            rewrite: None,
+                        });
+                        continue;
+                    }
+                    child_task_tokens.push(None);
+                    child_task_stripped.push(None);
+                    child_task_lines.push(line_number);
+                    child_move_hits.push(None);
+                    let req_line = ReqLine::new(
+                        line_number,
+                        (raw.start, raw.end),
+                        raw.text,
+                        raw.start,
+                    );
+                    level_gate.push(depth.level(), req_line.mark.is_some());
+                    req_lines.push(req_line);
+                    sub_bullets.push(slot);
+                    if depth.is_first() {
+                        has_first_level_owner = true;
+                    }
+                }
                 continue;
             }
             AuthoredLineClass::Item(authored)
@@ -5986,15 +6141,25 @@ pub(super) fn parse_editor_item_inner<'a>(
                 });
             }
             if !empty_bullet || id_pending {
-                sub_bullets.push(AuthoredSubBullet {
-                    body: child_body,
-                    depth: authored.depth,
-                    task_id: None,
-                    move_task: None,
-                    move_choice: None,
-                    drawer,
-                    req: None,
-                });
+                sub_bullets.push(super::clip_placement::with_line_clip(
+                    AuthoredSubBullet {
+                        body: child_body,
+                        depth: authored.depth,
+                        task_id: None,
+                        move_task: None,
+                        move_choice: None,
+                        drawer,
+                        req: None,
+                        clip: None,
+                        source: None,
+                        slot: false,
+                    },
+                    directive_occurrences,
+                    line_number,
+                    raw.start,
+                    raw.end,
+                    sub_bullets.len() + 1,
+                ));
                 let req_line = ReqLine::new(
                     line_number,
                     (raw.start, raw.end),

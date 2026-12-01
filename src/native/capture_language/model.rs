@@ -1103,6 +1103,79 @@ pub(crate) struct AuthoredSubBullet {
     /// Set on an admitted requirement bullet once the item's requirement
     /// positions resolve. The body keeps its leading checkbox.
     pub(crate) req: Option<ReqBulletInfo>,
+    /// Line-owned clip request on this physical line. `None` when the
+    /// bullet does not ask for the clipboard. Grammar 40's compatibility
+    /// adapter clears this after folding the request onto the parent.
+    pub(crate) clip: Option<ClipRequest>,
+    /// Source coordinates that distinguish siblings with identical text.
+    /// Distinct from final vault line numbers.
+    pub(crate) source: Option<ClipSourceIdentity>,
+    /// True when this bullet is a `%c` slot: the clipboard rows replace
+    /// the bullet. A slot is structural, not an empty note that later
+    /// filtering may drop.
+    pub(crate) slot: bool,
+}
+
+impl AuthoredSubBullet {
+    pub(crate) fn new(body: impl Into<String>, depth: AuthoredDepth) -> Self {
+        Self {
+            body: body.into(),
+            depth,
+            task_id: None,
+            move_task: None,
+            move_choice: None,
+            drawer: None,
+            req: None,
+            clip: None,
+            source: None,
+            slot: false,
+        }
+    }
+}
+
+/// Source coordinates of one clip site. `line` uses capture-parse's
+/// existing numbering; `start`/`end` are UTF-8 byte offsets in the draft;
+/// `ordinal` is the stable per-item index in draft order (parent is 0).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClipSourceIdentity {
+    pub(crate) line: usize,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) ordinal: usize,
+}
+
+/// Wire-stable source anchor `{line, kind, text}` shared by parse spans
+/// and capture output. `text` is the owner's display text with consumed
+/// markers removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClipAnchor {
+    pub(crate) line: usize,
+    pub(crate) kind: ClipAnchorKind,
+    pub(crate) text: String,
+}
+
+/// Semantic owner of a clip site for this phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClipAnchorKind {
+    Task,
+    Note,
+    Requirement,
+    Drawer,
+    ExistingTask,
+    Slot,
+}
+
+impl ClipAnchorKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Task => "task",
+            Self::Note => "note",
+            Self::Requirement => "requirement",
+            Self::Drawer => "drawer",
+            Self::ExistingTask => "existing_task",
+            Self::Slot => "slot",
+        }
+    }
 }
 
 /// An admitted requirement bullet's resolved position.

@@ -1396,8 +1396,23 @@ pub(crate) fn registry_index(token: &str) -> Option<usize> {
         .position(|spec| token_matches(spec, token))
 }
 
+/// Item-scoped `%n`/`%t`/`%l` plus invalid markers, allowing more than
+/// one `%c` so the line-owned parser can attach per-line requests.
+pub(crate) fn resolve_item_scoped(
+    occurrences: &[DirectiveOccurrence],
+) -> Result<Directives, (String, &'static str, Range<usize>)> {
+    resolve_inner(occurrences, false)
+}
+
 pub(crate) fn resolve(
     occurrences: &[DirectiveOccurrence],
+) -> Result<Directives, (String, &'static str, Range<usize>)> {
+    resolve_inner(occurrences, true)
+}
+
+fn resolve_inner(
+    occurrences: &[DirectiveOccurrence],
+    item_wide_clip_duplicate: bool,
 ) -> Result<Directives, (String, &'static str, Range<usize>)> {
     let markers = occurrences
         .iter()
@@ -1409,7 +1424,8 @@ pub(crate) fn resolve(
     let mut seen: Vec<u8> = Vec::new();
     for marker in &markers {
         if let Some(discriminant) = directive_discriminant(marker) {
-            if seen.contains(&discriminant) {
+            let skip_clip = !item_wide_clip_duplicate && discriminant == 0;
+            if !skip_clip && seen.contains(&discriminant) {
                 let span = marker.span().clone();
                 return Err((
                     super::line::duplicate_marker_error(duplicate_label(
@@ -1419,7 +1435,9 @@ pub(crate) fn resolve(
                     span,
                 ));
             }
-            seen.push(discriminant);
+            if !skip_clip {
+                seen.push(discriminant);
+            }
         }
     }
     if markers.len() > 1
@@ -1488,6 +1506,27 @@ pub(crate) fn resolve(
         }
     }
     Ok(directives)
+}
+
+/// Line-owned clip duplicate check: `%c` may appear once per physical
+/// line. `%n`/`%t`/`%l` stay item-scoped via [`resolve_item_scoped`].
+pub(crate) fn refuse_same_line_clip_duplicate(
+    occurrences: &[DirectiveOccurrence],
+    line_start: usize,
+    line_end: usize,
+) -> Result<(), (String, &'static str, Range<usize>)> {
+    if let Some(span) = super::clip_placement::same_line_clip_duplicate_span(
+        occurrences,
+        line_start,
+        line_end,
+    ) {
+        return Err((
+            super::clip_placement::same_line_clip_duplicate_error(),
+            "duplicate_capture_marker",
+            span,
+        ));
+    }
+    Ok(())
 }
 
 fn authored_body(line: &str, max_level: u8) -> (usize, &str) {

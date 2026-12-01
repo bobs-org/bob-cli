@@ -10,10 +10,15 @@
 //! `%c`). Grammar 41 will keep this entry shape and return per-site anchors;
 //! callers already build the descriptor instead of re-deriving the rule.
 
+use super::directive::DirectiveOccurrence;
 use super::editor_model::DiagnosticRewrite;
-use super::model::CaptureKind;
+use super::line::orphaned_nested_bullet_error;
 #[cfg(test)]
 use super::model::SubBulletTarget;
+use super::model::{
+    AuthoredSubBullet, CaptureKind, ClipAnchor, ClipAnchorKind, ClipRequest,
+    ClipSourceIdentity, ParsedCaptureText,
+};
 
 /// One accepted clip site. Grammar 40 keeps `%c` item-wide, so an accepted
 /// item carries exactly one site on its parent line. Grammar 41 will add
@@ -22,6 +27,49 @@ use super::model::SubBulletTarget;
 pub(crate) struct ClipSitePlacement {
     /// Where the clip lands, in Bob's display words.
     pub(crate) target_label: String,
+    /// The line's clip request. Grammar 40 leaves this `None` on the
+    /// parent-only effective site; line-owned resolution fills it.
+    pub(crate) request: Option<ClipRequest>,
+    /// Source coordinates for this site. Grammar 40 leaves this `None`.
+    pub(crate) source: Option<ClipSourceIdentity>,
+    /// Wire-stable `{line, kind, text}` owner. Grammar 40 leaves this `None`.
+    pub(crate) anchor: Option<ClipAnchor>,
+}
+
+impl ClipSitePlacement {
+    fn parent_only(target_label: String) -> Self {
+        Self {
+            target_label,
+            request: None,
+            source: None,
+            anchor: None,
+        }
+    }
+}
+
+/// Role of one physical line in the clip descriptor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClipLineRole {
+    Parent,
+    Note,
+    Requirement,
+    Drawer,
+    Nested,
+    Slot,
+    ListHeader,
+}
+
+/// One physical-line clip occurrence collected before resolution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClipLineSite {
+    pub(crate) role: ClipLineRole,
+    pub(crate) depth: u8,
+    pub(crate) source: ClipSourceIdentity,
+    pub(crate) request: Option<ClipRequest>,
+    pub(crate) text: String,
+    pub(crate) is_slot: bool,
+    pub(crate) is_checkbox: bool,
+    pub(crate) has_nested_children: bool,
 }
 
 /// A coded, optionally personalized `%c` refusal.
@@ -81,6 +129,9 @@ pub(crate) struct ClipDescriptor<'a> {
     pub(crate) is_existing_snooze: bool,
     /// Relationship-only owner without task text.
     pub(crate) is_relationship_only: bool,
+    /// Per-physical-line clip facts. Grammar 40's `resolve_clip` still
+    /// keys off `has_clip`; line-owned resolution reads these sites.
+    pub(crate) lines: &'a [ClipLineSite],
 }
 
 fn display_route(route: Option<&str>) -> &str {
@@ -345,9 +396,525 @@ pub(crate) fn resolve_clip(
     }
     // Notebook notes accept `%c` today (stripped and filed item-wide until
     // grammar 41); notebook creation already refused above.
-    Ok(vec![ClipSitePlacement {
-        target_label: clip_target_label(d.kind, d.route, d.parent_body),
-    }])
+    Ok(vec![ClipSitePlacement::parent_only(clip_target_label(
+        d.kind,
+        d.route,
+        d.parent_body,
+    ))])
+}
+
+/// Same-line `%c` duplicate copy for the line-owned parser.
+pub(crate) fn same_line_clip_duplicate_error() -> String {
+    "`%c` may appear once per line".to_string()
+}
+
+/// List-header `%c` teaching copy: the header stands alone.
+pub(crate) fn list_header_clip_error() -> String {
+    "put `%c` on each bullet that should clip".to_string()
+}
+
+/// A requirement whose only content is `%c`.
+pub(crate) fn textless_requirement_clip_error() -> String {
+    "a requirement needs its own text".to_string()
+}
+
+/// A slot (`- %c`) with nested children.
+pub(crate) fn slot_with_children_error() -> String {
+    "a `%c` slot takes no nested children; put `%c` on each line that should clip"
+        .to_string()
+}
+
+/// A first-level slot that would mint a task (`@dev` / `- %c`).
+pub(crate) fn task_minting_slot_error() -> String {
+    "`%c` cannot mint a task: put it on a note line, or write the task text"
+        .to_string()
+}
+
+/// Clip request whose token span sits inside `[start, end)`.
+pub(crate) fn clip_request_in_range(
+    occurrences: &[DirectiveOccurrence],
+    start: usize,
+    end: usize,
+) -> Option<ClipRequest> {
+    occurrences.iter().find_map(|occurrence| {
+        let span = occurrence.span();
+        if span.start >= start && span.end <= end {
+            occurrence.clip_request()
+        } else {
+            None
+        }
+    })
+}
+
+/// True when two complete `%c` tokens share one physical line.
+pub(crate) fn same_line_clip_duplicate_span(
+    occurrences: &[DirectiveOccurrence],
+    start: usize,
+    end: usize,
+) -> Option<std::ops::Range<usize>> {
+    let mut first = None;
+    for occurrence in occurrences {
+        let span = occurrence.span();
+        if span.start < start || span.end > end {
+            continue;
+        }
+        if occurrence.clip_request().is_none() {
+            continue;
+        }
+        if first.is_some() {
+            return Some(span.clone());
+        }
+        first = Some(span.clone());
+    }
+    None
+}
+
+/// Recover a `%c` slot from a masked EmptyOrPlaceholder bullet.
+pub(crate) fn slot_clip_on_placeholder_line(
+    occurrences: &[DirectiveOccurrence],
+    line_start: usize,
+    line_end: usize,
+) -> Option<ClipRequest> {
+    clip_request_in_range(occurrences, line_start, line_end)
+}
+
+/// Stamp source identity and the line's clip request onto a child bullet.
+pub(crate) fn with_line_clip(
+    mut bullet: AuthoredSubBullet,
+    occurrences: &[DirectiveOccurrence],
+    line_number: usize,
+    line_start: usize,
+    line_end: usize,
+    ordinal: usize,
+) -> AuthoredSubBullet {
+    if bullet.clip.is_none() {
+        bullet.clip = clip_request_in_range(occurrences, line_start, line_end);
+    }
+    bullet.source = Some(ClipSourceIdentity {
+        line: line_number,
+        start: line_start,
+        end: line_end,
+        ordinal,
+    });
+    bullet
+}
+
+/// Build a slot bullet recovered from a masked placeholder line.
+pub(crate) fn slot_bullet(
+    depth: super::model::AuthoredDepth,
+    occurrences: &[DirectiveOccurrence],
+    line_number: usize,
+    line_start: usize,
+    line_end: usize,
+    ordinal: usize,
+) -> Option<AuthoredSubBullet> {
+    let clip =
+        slot_clip_on_placeholder_line(occurrences, line_start, line_end)?;
+    Some(AuthoredSubBullet {
+        body: String::new(),
+        depth,
+        task_id: None,
+        move_task: None,
+        move_choice: None,
+        drawer: None,
+        req: None,
+        clip: Some(clip),
+        source: Some(ClipSourceIdentity {
+            line: line_number,
+            start: line_start,
+            end: line_end,
+            ordinal,
+        }),
+        slot: true,
+    })
+}
+
+/// Depth of a marker-only bullet that classified EmptyOrPlaceholder
+/// after `%c` was masked out.
+pub(crate) fn placeholder_bullet_depth(
+    line_text: &str,
+) -> Option<super::model::AuthoredDepth> {
+    let (depth, _, body) = super::draft::strip_authored_bullet(
+        line_text,
+        super::model::AuthoredDepth::MAX_LEVEL,
+    )?;
+    body.trim().is_empty().then_some(depth)
+}
+
+/// Public grammar-40 ownership versus the line-owned representation this
+/// phase tests directly. Production parsing always uses [`Self::Grammar40`]
+/// and the compatibility adapter; there is no user-facing flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClipOwnershipMode {
+    Grammar40,
+    LineOwned,
+}
+
+/// True when `token` is a complete `%c` / `%c<N>` clip directive.
+pub(crate) fn is_clip_token(token: &str) -> bool {
+    token == "%c"
+        || token.strip_prefix("%c").is_some_and(|rest| {
+            !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
+/// Grammar-40 compatibility adapter at the parsing boundary.
+///
+/// Lowers a line-owned parse to the old single effective parent clip:
+/// child clips fold onto `ParsedCaptureText.clip`, slots disappear as they
+/// did under EmptyOrPlaceholder, and a second `%c` anywhere in the item
+/// still refuses with the grammar-40 duplicate sentence. Production
+/// parsing always runs this; tests of the line-owned representation call
+/// the inner parser directly.
+pub(crate) fn adapt_grammar40_clip_ownership(
+    parsed: &mut ParsedCaptureText,
+) -> Result<(), ClipRefusal> {
+    if parsed.clip.is_none() {
+        parsed.clip = parsed
+            .sub_bullets
+            .iter()
+            .find_map(|bullet| bullet.clip.clone());
+    }
+    // Drop slots first; a leftover nested bullet without a first-level
+    // owner is the grammar-40 orphaned-nested refusal.
+    parsed.sub_bullets.retain(|bullet| !bullet.slot);
+    if parsed
+        .sub_bullets
+        .first()
+        .is_some_and(|bullet| bullet.depth.is_nested())
+    {
+        let line = parsed.sub_bullets[0]
+            .source
+            .as_ref()
+            .map(|source| source.line)
+            .unwrap_or(1);
+        return Err(ClipRefusal::new(
+            "orphaned_nested_bullet",
+            orphaned_nested_bullet_error(line),
+        ));
+    }
+    for bullet in &mut parsed.sub_bullets {
+        bullet.clip = None;
+        bullet.source = None;
+        bullet.slot = false;
+    }
+    Ok(())
+}
+
+/// Grammar-40 adapter for the editor parse. Drops slots and child clips
+/// so public diagnostics and sub-bullets match today's item-wide answers.
+pub(crate) fn adapt_grammar40_editor_item(
+    sub_bullets: &mut Vec<AuthoredSubBullet>,
+) {
+    sub_bullets.retain(|bullet| !bullet.slot);
+    for bullet in sub_bullets {
+        bullet.clip = None;
+        bullet.source = None;
+        bullet.slot = false;
+    }
+}
+
+/// Collect per-physical-line clip facts for the shared descriptor.
+pub(crate) fn collect_clip_line_sites(
+    parent_line: usize,
+    parent_start: usize,
+    parent_end: usize,
+    parent_text: &str,
+    parent_clip: Option<ClipRequest>,
+    is_list_header: bool,
+    sub_bullets: &[AuthoredSubBullet],
+) -> Vec<ClipLineSite> {
+    let mut sites = Vec::with_capacity(sub_bullets.len() + 1);
+    sites.push(ClipLineSite {
+        role: if is_list_header {
+            ClipLineRole::ListHeader
+        } else {
+            ClipLineRole::Parent
+        },
+        depth: 0,
+        source: ClipSourceIdentity {
+            line: parent_line,
+            start: parent_start,
+            end: parent_end,
+            ordinal: 0,
+        },
+        request: parent_clip.clone(),
+        text: parent_text.trim().to_string(),
+        is_slot: parent_clip.is_some() && parent_text.trim().is_empty(),
+        is_checkbox: false,
+        has_nested_children: sub_bullets
+            .first()
+            .is_some_and(|bullet| bullet.depth.is_nested()),
+    });
+    for (index, bullet) in sub_bullets.iter().enumerate() {
+        let has_nested_children = sub_bullets
+            .get(index + 1)
+            .is_some_and(|next| next.depth.level() > bullet.depth.level());
+        let role = if bullet.slot {
+            ClipLineRole::Slot
+        } else if bullet.req.is_some() {
+            ClipLineRole::Requirement
+        } else if bullet.drawer.is_some() {
+            ClipLineRole::Drawer
+        } else if bullet.depth.is_nested() {
+            ClipLineRole::Nested
+        } else {
+            ClipLineRole::Note
+        };
+        let source = bullet.source.clone().unwrap_or(ClipSourceIdentity {
+            line: parent_line.saturating_add(index + 1),
+            start: 0,
+            end: 0,
+            ordinal: index + 1,
+        });
+        sites.push(ClipLineSite {
+            role,
+            depth: bullet.depth.level(),
+            source,
+            request: bullet.clip.clone(),
+            text: bullet.body.clone(),
+            is_slot: bullet.slot,
+            is_checkbox: bullet.req.is_some()
+                || super::project_tasks::split_leading_checkbox(&bullet.body)
+                    .0
+                    .is_some(),
+            has_nested_children,
+        });
+    }
+    sites
+}
+
+/// Line-owned clip resolution: per-line sites, slots, and the new coded
+/// refusals. Permanent and not-yet-enabled-context refusals still come
+/// from [`resolve_clip`]. Tests exercise this directly; production still
+/// runs [`adapt_grammar40_clip_ownership`] after parsing.
+pub(crate) fn resolve_line_owned_clips(
+    descriptor: &ClipDescriptor<'_>,
+) -> Result<Vec<ClipSitePlacement>, ClipRefusal> {
+    let d = descriptor;
+    if d.lines.iter().all(|site| site.request.is_none()) && !d.forced_clip {
+        return Ok(Vec::new());
+    }
+    // Permanent and not-yet-enabled refusals stay in the grammar-40
+    // resolver so copy and codes cannot drift.
+    if d.is_template
+        || d.is_existing_snooze
+        || d.is_relationship_only
+        || matches!(
+            d.kind,
+            CaptureKind::RecordNote { .. }
+                | CaptureKind::RecordUpdate { .. }
+                | CaptureKind::ProjectNote { .. }
+                | CaptureKind::PomodoroLink { .. }
+                | CaptureKind::PomodoroAdjust { .. }
+                | CaptureKind::PomodoroShift { .. }
+                | CaptureKind::PomodoroSplit { .. }
+                | CaptureKind::PomodoroMerge { .. }
+                | CaptureKind::PomodoroClose { .. }
+                | CaptureKind::PomodoroPast { .. }
+                | CaptureKind::PomodoroStart { .. }
+                | CaptureKind::TaskComplete { .. }
+                | CaptureKind::TaskToggle { .. }
+                | CaptureKind::Transfer { .. }
+                | CaptureKind::NotePull { .. }
+                | CaptureKind::Ref { .. }
+        )
+    {
+        let _ = resolve_clip(d)?;
+    }
+    for site in d.lines {
+        if site.request.is_none() {
+            continue;
+        }
+        if site.role == ClipLineRole::ListHeader {
+            return Err(ClipRefusal::new(
+                "list_header_marker",
+                list_header_clip_error(),
+            ));
+        }
+        if site.is_checkbox
+            && site
+                .text
+                .trim()
+                .trim_start_matches(['[', ']', ' '])
+                .is_empty()
+        {
+            return Err(ClipRefusal::new(
+                "empty_requirement",
+                textless_requirement_clip_error(),
+            ));
+        }
+        if site.is_slot && site.has_nested_children {
+            return Err(ClipRefusal::new(
+                "slot_with_children",
+                slot_with_children_error(),
+            ));
+        }
+        if site.is_slot
+            && site.role == ClipLineRole::Slot
+            && site.depth <= 1
+            && matches!(
+                d.kind,
+                CaptureKind::ProjectNote { .. } | CaptureKind::Pomodoro { .. }
+            )
+        {
+            return Err(ClipRefusal::new(
+                "task_minting_slot",
+                task_minting_slot_error(),
+            ));
+        }
+        if site.request.is_some()
+            && site.text.trim().is_empty()
+            && matches!(
+                site.role,
+                ClipLineRole::Parent | ClipLineRole::ListHeader
+            )
+            && matches!(
+                d.kind,
+                CaptureKind::Task
+                    | CaptureKind::TaskWithBlockId { .. }
+                    | CaptureKind::ProjectNote { .. }
+                    | CaptureKind::Pomodoro { .. }
+                    | CaptureKind::Bullet { .. }
+            )
+        {
+            return Err(ClipRefusal::new(
+                "task_minting_slot",
+                task_minting_slot_error(),
+            ));
+        }
+    }
+    let mut placements = Vec::new();
+    for site in d.lines {
+        let Some(request) = site.request.clone() else {
+            continue;
+        };
+        let kind = match site.role {
+            ClipLineRole::Slot => ClipAnchorKind::Slot,
+            ClipLineRole::Requirement => ClipAnchorKind::Requirement,
+            ClipLineRole::Drawer => ClipAnchorKind::Drawer,
+            ClipLineRole::Parent
+                if matches!(d.kind, CaptureKind::SubBullet { .. }) =>
+            {
+                ClipAnchorKind::ExistingTask
+            }
+            ClipLineRole::Parent
+                if matches!(
+                    d.kind,
+                    CaptureKind::Task
+                        | CaptureKind::TaskWithBlockId { .. }
+                        | CaptureKind::Bullet { .. }
+                ) =>
+            {
+                ClipAnchorKind::Task
+            }
+            _ => ClipAnchorKind::Note,
+        };
+        placements.push(ClipSitePlacement {
+            target_label: clip_target_label(d.kind, d.route, &site.text),
+            request: Some(request),
+            source: Some(site.source.clone()),
+            anchor: Some(ClipAnchor {
+                line: site.source.line,
+                kind,
+                text: site.text.clone(),
+            }),
+        });
+    }
+    assert!(
+        placements.iter().all(placement_is_well_formed),
+        "line-owned clip placements must carry matching request, source, and wire kind"
+    );
+    Ok(placements)
+}
+
+/// True when a site's optional fields agree: grammar 40's parent-only
+/// site has no request/source/anchor; a line-owned site has all three
+/// and a non-empty wire kind.
+fn placement_is_well_formed(placement: &ClipSitePlacement) -> bool {
+    match (
+        &placement.request,
+        &placement.source,
+        &placement.anchor,
+        placement.target_label.as_str(),
+    ) {
+        (None, None, None, _) => true,
+        (Some(_), Some(_), Some(anchor), label) => {
+            !label.is_empty() && !anchor.kind.as_str().is_empty()
+        }
+        _ => false,
+    }
+}
+
+/// Finish a line-owned parse: parent-only `.clip` plus the new coded
+/// refusals. Callers skip [`adapt_grammar40_clip_ownership`].
+pub(crate) fn finish_line_owned_clips(
+    parsed: &mut ParsedCaptureText,
+    parent_line: usize,
+    parent_start: usize,
+    parent_end: usize,
+    parent_raw: &str,
+    parent_clip: Option<ClipRequest>,
+    is_list_header: bool,
+    is_template: bool,
+) -> Result<Vec<ClipSitePlacement>, ClipRefusal> {
+    let kind = parsed.kind.clone();
+    let body = parsed.body.clone();
+    let route = parsed.route.clone();
+    let scheduled_offset = parsed.scheduled_offset;
+    let priority_level = parsed.priority_level;
+    let fresh_present = parsed.fresh.is_some();
+    let off_clock_present = parsed.off_clock.is_some();
+    let is_existing_snooze =
+        parsed.snooze.is_some() && parsed.body.trim().is_empty();
+    let has_first_level_bullet = parsed
+        .sub_bullets
+        .iter()
+        .any(|bullet| bullet.depth.is_first());
+    let lines = collect_clip_line_sites(
+        parent_line,
+        parent_start,
+        parent_end,
+        &body,
+        parent_clip.clone(),
+        is_list_header,
+        &parsed.sub_bullets,
+    );
+    let has_clip = parent_clip.is_some()
+        || parsed.clip.is_some()
+        || parsed
+            .sub_bullets
+            .iter()
+            .any(|bullet| bullet.clip.is_some());
+    let descriptor = ClipDescriptor {
+        kind: &kind,
+        parent_body: &body,
+        route: route.as_deref(),
+        parent_raw,
+        has_clip,
+        has_first_level_bullet,
+        scheduled_offset,
+        priority_level,
+        fresh_present,
+        off_clock_present,
+        is_template,
+        forced_clip: false,
+        is_existing_snooze,
+        is_relationship_only: false,
+        lines: &lines,
+    };
+    let placements = resolve_line_owned_clips(&descriptor)?;
+    parsed.clip = placements
+        .iter()
+        .find(|placement| {
+            placement
+                .source
+                .as_ref()
+                .is_some_and(|source| source.ordinal == 0)
+        })
+        .and_then(|placement| placement.request.clone())
+        .or(parent_clip);
+    Ok(placements)
 }
 
 /// Deterministic split rewrite for `!route:block-id %c`: the clip becomes
@@ -398,6 +965,16 @@ pub(crate) fn code_for_clip_message(message: &str) -> Option<&'static str> {
         Some("record_marker_unsupported")
     } else if message == super::snooze::snooze_existing_clip_error() {
         Some("invalid_snooze")
+    } else if message == same_line_clip_duplicate_error() {
+        Some("duplicate_capture_marker")
+    } else if message == list_header_clip_error() {
+        Some("list_header_marker")
+    } else if message == textless_requirement_clip_error() {
+        Some("empty_requirement")
+    } else if message == slot_with_children_error() {
+        Some("slot_with_children")
+    } else if message == task_minting_slot_error() {
+        Some("task_minting_slot")
     } else {
         None
     }
@@ -447,6 +1024,7 @@ mod tests {
                 forced_clip: false,
                 is_existing_snooze: false,
                 is_relationship_only: false,
+                lines: &[],
             };
             let refusal = resolve_clip(&descriptor).expect_err("must refuse");
             assert_eq!(refusal.code, code);
@@ -475,6 +1053,7 @@ mod tests {
             forced_clip: false,
             is_existing_snooze: false,
             is_relationship_only: false,
+            lines: &[],
         };
         let refusal = resolve_clip(&descriptor).expect_err("must refuse");
         assert_eq!(refusal.code, "multi_note_marker");

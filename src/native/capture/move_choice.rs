@@ -1682,21 +1682,19 @@ fn mint_and_splice(
     > = Vec::new();
     for (row_idx, sigil) in picks {
         let (final_id, is_minted) = finals.remove(&row_idx).expect("final");
-        synthetics.push(crate::native::capture_language::AuthoredSubBullet {
-            body: String::new(),
-            depth: crate::native::capture_language::AuthoredDepth::FIRST,
-            task_id: None,
-            move_task: Some(crate::native::capture_language::MoveBullet {
-                sigil,
-                block_id: Some(final_id),
-                range: choice_range,
-                via: crate::native::capture_language::MoveVia::Choice,
-                minted: is_minted,
-            }),
-            move_choice: None,
-            drawer: None,
-            req: None,
+        let mut bullet =
+            crate::native::capture_language::AuthoredSubBullet::new(
+                String::new(),
+                crate::native::capture_language::AuthoredDepth::FIRST,
+            );
+        bullet.move_task = Some(crate::native::capture_language::MoveBullet {
+            sigil,
+            block_id: Some(final_id),
+            range: choice_range,
+            via: crate::native::capture_language::MoveVia::Choice,
+            minted: is_minted,
         });
+        synthetics.push(bullet);
     }
     target
         .parsed

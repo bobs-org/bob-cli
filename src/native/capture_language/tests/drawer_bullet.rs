@@ -560,15 +560,10 @@ fn bullet_query_decodes_a_partial_and_a_closed_literal() {
 }
 
 fn leveled(body: &str, level: u8) -> AuthoredSubBullet {
-    AuthoredSubBullet {
-        body: body.to_string(),
-        depth: AuthoredDepth::from_level(level).expect("valid level"),
-        task_id: None,
-        move_task: None,
-        move_choice: None,
-        drawer: None,
-        req: None,
-    }
+    AuthoredSubBullet::new(
+        body.to_string(),
+        AuthoredDepth::from_level(level).expect("valid level"),
+    )
 }
 
 #[test]

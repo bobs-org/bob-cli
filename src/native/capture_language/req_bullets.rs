@@ -642,7 +642,7 @@ pub(crate) fn apply_to_execution(
     }
     for index in (0..bullets.len()).rev() {
         if resolution.is_placeholder(&bullets, index) {
-            sub_bullets.remove(index);
+            keep_or_drop_clip_placeholder(sub_bullets, index);
         }
     }
     Ok(())
@@ -773,8 +773,21 @@ pub(crate) fn apply_to_editor(
     }
     for index in (0..bullets.len()).rev() {
         if resolution.is_placeholder(&bullets, index) {
-            sub_bullets.remove(index);
+            keep_or_drop_clip_placeholder(sub_bullets, index);
         }
     }
     markers
+}
+
+/// Keep a `%c` on an empty checkbox as a slot so line-owned resolution
+/// can refuse it; grammar 40's adapter still drops slots.
+fn keep_or_drop_clip_placeholder(
+    sub_bullets: &mut Vec<AuthoredSubBullet>,
+    index: usize,
+) {
+    if sub_bullets[index].clip.is_some() {
+        sub_bullets[index].slot = true;
+    } else {
+        sub_bullets.remove(index);
+    }
 }

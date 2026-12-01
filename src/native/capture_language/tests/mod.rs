@@ -127,6 +127,7 @@ mod alias_tip;
 mod bare_close;
 mod caret_goto;
 mod chain;
+mod clip_source_anchors;
 mod completion;
 mod draft;
 mod drawer_bullet;
