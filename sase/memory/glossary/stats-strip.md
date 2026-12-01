@@ -13,7 +13,7 @@ week, a 13- or 14-week quarter, an ISO year, or all time.
 
 Every member has the same tiers, all painted from bob's values:
 
-- five facts (Worked, Reviewed, Done, Created, Review closed), totalled over the
+- six facts (Worked, Reviewed, Done, Created, Review closed, Gaps), totalled over the
   period and marked `so far` while it is open. Each numeric fact sits over a quiet
   `typical` line: the median of the same-kind periods just before it, marked ▲/▼/=
   only once the period has closed;
@@ -23,9 +23,11 @@ Every member has the same tiers, all painted from bob's values:
 - a period-only Both/Roots/Types switch with its own memory, independent of the
   [[day-strip]] controls.
 
-Because periods are whole ISO weeks, the parts always add up to the whole. Worked
-counts closed on-clock [[pomodoro]]s; [[off-clock-pomodoro]] time stays a quiet
-separate hint.
+The Gaps fact reports Gap Time alongside tracked-time coverage. On weekly
+strips, a When chart weaves the seven daily spans and gaps; longer periods show
+tracked time over each child span. These values include both clocks and count
+overlapping sessions once. Worked still counts closed on-clock [[pomodoro]]s,
+and [[off-clock-pomodoro]] time stays outside Worked while occupying its span.
 
 The [[day-strip]] is the day member: it keeps its two lanes, has no parts row, and
 mounts itself in `bob-plan`. Facts and lanes open the [[stats-dash]] with the period

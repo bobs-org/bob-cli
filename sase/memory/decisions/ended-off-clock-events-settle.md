@@ -5,8 +5,9 @@ aliases:
   - off-clock event settlement
 summary: "Reconcile settles ended off-clock Event Tasks left under an unstarted placeholder into closed sessions and completes their task rows."
 metadata:
-  status: accepted
-  decided: 2026-11-02
+  status: superseded-in-part
+  superseded_by:
+    - decisions:settled-events-fill-their-buffers
 ---
 
 # Ended Off-Clock Events Settle Into Closed Sessions
@@ -45,3 +46,5 @@ running sessions.
 
 Evidence: `plan:202611/off_clock_pomodoros.md`; `docs/task-status-hooks.md`;
 `docs/gcal.md` § Off-clock events.
+
+Superseded in part: see [[decisions:settled-events-fill-their-buffers]] for the Gap Time behavior added after this record.

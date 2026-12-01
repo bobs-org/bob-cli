@@ -29,3 +29,9 @@ menu-bar item. It lives in the linked `chezmoi` repo under `home/dot_hammerspoon
 (`init.lua` runtime, `pomodoro_countdown.lua` presentation policy); that repo's README
 "Pomodoro menu bar" section is its spec, so coordinate `bob pomodoro` output changes
 with it.
+
+When no session is running, the menu also shows bob's Gap Time and coverage
+summary, with a live open-gap hint when one exists. Gap Time includes both
+on-clock and off-clock sessions in the day's tracked union; off-clock minutes
+occupy the timeline but stay out of Worked. Hammerspoon paints bob's supplied
+values and does not calculate the gaps.

@@ -13,7 +13,7 @@ metadata:
   status: superseded-in-part
   superseded_by:
     - decisions:idle-capture-mirrors-walk-attention
-  decided: 2026-10-09
+    - decisions:idle-capture-shows-day-ribbon
 ---
 
 **Applies to.** Bob Mac Capture (agenda cache, fit planner, panel layout) and bob-cli
@@ -83,3 +83,5 @@ cache must hold and what a row may do.
 Superseded in part: [[decisions:idle-capture-mirrors-walk-attention]] records the
 separate `bob walks` source for idle-agenda walk-attention marks; the ledger agenda
 facts and folding rules here remain in force.
+
+Superseded in part: see [[decisions:idle-capture-shows-day-ribbon]] for the Gap Time behavior added after this record.
