@@ -312,7 +312,7 @@ pub(super) fn plan_relation_close_effects(
         &complete_edges,
         &merge_edges,
     )?;
-    let dependents =
+    let mut dependents =
         super::relations_dependents::plan_relation_dependent_moves(
             ctx,
             planner,
@@ -332,10 +332,6 @@ pub(super) fn plan_relation_close_effects(
         request.dry_run,
         warnings,
     )?;
-    super::relations_dependents::apply_dependents_to_cancels(
-        &mut cancels,
-        &dependents,
-    );
     let mut complete = plan_relation_completes(
         ctx,
         planner,
@@ -346,10 +342,30 @@ pub(super) fn plan_relation_close_effects(
         now,
         warnings,
     )?;
+    // Refresh to final staged positions after close inserts logs or
+    // removes rows, then attach to both effects. Block tracking retains
+    // correct positions across later items via the refs below.
+    super::relations_dependents::refresh_dependents_lines(
+        planner,
+        &request.bob_dir,
+        ctx,
+        &mut dependents,
+    );
+    super::relations_dependents::apply_dependents_to_cancels(
+        &mut cancels,
+        &dependents,
+    );
     super::relations_dependents::apply_dependents_to_completes(
         &mut complete.completes,
         &dependents,
     );
+    let dependent_refs =
+        super::relations_dependents::dependents_task_block_refs(
+            planner,
+            &request.bob_dir,
+            ctx,
+            &dependents,
+        );
     let merges = plan_relation_merges(
         ctx,
         planner,
@@ -368,6 +384,7 @@ pub(super) fn plan_relation_close_effects(
         warnings,
     );
     let mut task_block_refs = complete.task_block_refs;
+    task_block_refs.extend(dependent_refs);
     task_block_refs.extend(merges.task_block_refs);
     Ok(RelationCloseReports {
         cancels,

@@ -2408,7 +2408,8 @@ pub(super) fn print_capture_warnings(result: &CaptureResult) {
         // matching structured warning stays JSON-only (§17 CL7).
         if let CaptureWarning::Structured(warning) = warning
             && (warning.code == "relation_cancelled_source"
-                || warning.code == "relation_completed_source")
+                || warning.code == "relation_completed_source"
+                || warning.code == "relation_dependent_not_moved")
         {
             continue;
         }
@@ -6112,6 +6113,33 @@ fn parent_previous_status(
     })
 }
 
+/// Amber target-unavailable caveat beneath a moving close whose
+/// target cannot hold dependents (MD6). Counts the stayed rows so the
+/// singular/plural matches the rendered stays.
+fn print_dependents_unavailable_caveat(
+    target_text: &str,
+    dependents: &RelationDependentsJson,
+) {
+    if dependents.target_verdict == "accepts" || dependents.stayed.is_empty() {
+        return;
+    }
+    let (status, is_event) = match dependents.target_verdict {
+        "closed" => ("Done", false),
+        "archived" => ("Archived", false),
+        "event_task" => ("", true),
+        "read_only" => ("read-only", false),
+        _ => return,
+    };
+    let count = dependents.stayed.len();
+    let line = super::relations_dependents::target_unavailable_caveat(
+        target_text,
+        status,
+        count,
+        is_event,
+    );
+    println!("    {line}");
+}
+
 fn print_human_relation_updates(
     result: &CaptureItemResult,
     styler: &Styler,
@@ -6122,16 +6150,43 @@ fn print_human_relation_updates(
     }
     // One bob-authored ⊘ row per cancel-label source (§17 CL6); the
     // matching `relation_cancelled_source` warning stays JSON-only so
-    // the human output never repeats it.
+    // the human output never repeats it. Each moved/stayed result
+    // renders once beneath its owning row (MD6); the matching
+    // `relation_dependent_not_moved` warning stays JSON-only.
     for cancel in &result.relation_cancels {
         println!("  {}", cancel.message);
+        if let Some(dependents) = cancel.dependents.as_ref() {
+            print_dependents_unavailable_caveat(
+                &cancel.target.text,
+                dependents,
+            );
+            for moved in &dependents.moved {
+                println!("    {}", moved.message);
+            }
+            for stayed in &dependents.stayed {
+                println!("    {}", stayed.message);
+            }
+        }
     }
     // One bob-authored ✓ row per complete-label source (§18 CP6); the
     // matching `relation_completed_source` warning stays JSON-only so
     // the human output never repeats it. Completed sources then print
-    // the shared `!` detail rows.
+    // the shared `!` detail rows. Moved/stayed rows render beneath the
+    // owning ✓ row before those details.
     for complete in &result.relation_completes {
         println!("  {}", complete.message);
+        if let Some(dependents) = complete.dependents.as_ref() {
+            print_dependents_unavailable_caveat(
+                &complete.target.text,
+                dependents,
+            );
+            for moved in &dependents.moved {
+                println!("    {}", moved.message);
+            }
+            for stayed in &dependents.stayed {
+                println!("    {}", stayed.message);
+            }
+        }
         if complete.effect == RelationCompleteEffect::Completed {
             print_task_complete_details(
                 &complete.task_complete,

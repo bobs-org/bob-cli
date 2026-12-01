@@ -600,3 +600,273 @@ fn zero_movers_still_publish_dependents() {
     assert_eq!(deps["stayed"].as_array().unwrap().len(), 0, "{deps}");
     assert_eq!(deps["message"], "", "{deps}");
 }
+
+fn capture_human(
+    vault: &Path,
+    day: &Path,
+    config: &Path,
+    draft: &str,
+    dry_run: bool,
+) -> std::process::Output {
+    let mut command = bob_command();
+    command.arg("capture").arg("-b").arg(vault);
+    if dry_run {
+        command.arg("--dry-run");
+    }
+    command.arg("--").arg(draft);
+    command
+        .env("BOB_NOW", NOW)
+        .env("BOB_DAY_FILE", day)
+        .env("BOB_CONFIG_FILE", config)
+        .env("NO_COLOR", "1");
+    command.output().expect("run bob capture human")
+}
+
+fn task_block_for(
+    json: &serde_json::Value,
+    block_id: &str,
+) -> Option<serde_json::Value> {
+    json["task_blocks"]
+        .as_array()
+        .unwrap_or(&Vec::new())
+        .iter()
+        .find(|block| block["block_id"] == block_id)
+        .cloned()
+}
+
+#[test]
+fn present_cancel_human_renders_moved_once() {
+    let (_temp, vault, day, config) = setup("bob-cli-present-cancel-human");
+    write_file(&vault.join("work.md"), work_note());
+
+    for dry in [true, false] {
+        // Reset the vault for the real run so dry and real see the same input.
+        write_file(&vault.join("work.md"), work_note());
+        let output = capture_human(
+            &vault,
+            &day,
+            &config,
+            "@work+rest ~work:graphql|\"superseded by\"",
+            dry,
+        );
+        assert_success(&output);
+        let text = stdout(&output);
+        let expected = if dry {
+            "⛓ “Load test REST” would wait on “GraphQL API”"
+        } else {
+            "⛓ “Load test REST” now waits on “GraphQL API”"
+        };
+        assert_eq!(
+            text.matches(expected).count(),
+            1,
+            "moved row renders once (dry={dry}):\n{text}"
+        );
+        assert!(
+            !text.contains("freed") && !text.contains("unblocked"),
+            "moved human never promises freed/unblocked (dry={dry}):\n{text}"
+        );
+    }
+}
+
+#[test]
+fn present_complete_human_renders_moved_once() {
+    let (_temp, vault, day, config) = setup("bob-cli-present-complete-human");
+    write_file(&vault.join("work.md"), work_note());
+
+    for dry in [true, false] {
+        write_file(&vault.join("work.md"), work_note());
+        let mut command = bob_command();
+        command.arg("capture").arg("-b").arg(&vault);
+        if dry {
+            command.arg("--dry-run");
+        }
+        command.arg("-p").arg("none");
+        command
+            .arg("--")
+            .arg("@work+rest ~work:graphql|\"verified by\"");
+        command
+            .env("BOB_NOW", NOW)
+            .env("BOB_DAY_FILE", &day)
+            .env("BOB_CONFIG_FILE", &config)
+            .env("NO_COLOR", "1");
+        let output = command.output().expect("run bob capture human");
+        assert_success(&output);
+        let text = stdout(&output);
+        let expected = if dry {
+            "⛓ “Load test REST” would wait on “GraphQL API”"
+        } else {
+            "⛓ “Load test REST” now waits on “GraphQL API”"
+        };
+        assert_eq!(
+            text.matches(expected).count(),
+            1,
+            "complete moved row renders once (dry={dry}):\n{text}"
+        );
+    }
+}
+
+#[test]
+fn present_malformed_stay_warns_once_in_json_only() {
+    let (_temp, vault, day, config) = setup("bob-cli-present-malformed-human");
+    write_file(
+        &vault.join("work.md"),
+        concat!(
+            "- [ ] #task GraphQL API [id:: graphql] ^graphql\n",
+            "- [ ] #task Ship v1 via REST [id:: rest] ^rest\n",
+            "  - 🧱 **BLOCKS:** [[#^load-test]]\n",
+            "- [?] #task Load test REST [id:: load-test] [dependsOn:: rest] ^load-test\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^rest]] until Friday\n",
+        ),
+    );
+
+    let mut command = bob_command();
+    command
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-f")
+        .arg("json")
+        .arg("--dry-run")
+        .arg("--")
+        .arg("@work+rest ~work:graphql|\"superseded by\"");
+    command
+        .env("BOB_NOW", NOW)
+        .env("BOB_DAY_FILE", &day)
+        .env("BOB_CONFIG_FILE", &config);
+    let output = command.output().expect("run capture json");
+    assert_success(&output);
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("capture JSON");
+    let warnings = json["warnings"].as_array().unwrap();
+    assert!(
+        warnings.iter().any(|warning|
+            warning["code"] == "relation_dependent_not_moved"
+                && warning["message"]
+                    == "⚠ “Load test REST” not moved · its DEPENDS ON line is malformed"
+        ),
+        "structured warning stays JSON-only: {warnings:?}"
+    );
+
+    write_file(
+        &vault.join("work.md"),
+        concat!(
+            "- [ ] #task GraphQL API [id:: graphql] ^graphql\n",
+            "- [ ] #task Ship v1 via REST [id:: rest] ^rest\n",
+            "  - 🧱 **BLOCKS:** [[#^load-test]]\n",
+            "- [?] #task Load test REST [id:: load-test] [dependsOn:: rest] ^load-test\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^rest]] until Friday\n",
+        ),
+    );
+    let human = capture_human(
+        &vault,
+        &day,
+        &config,
+        "@work+rest ~work:graphql|\"superseded by\"",
+        true,
+    );
+    assert_success(&human);
+    let text = stdout(&human);
+    assert_eq!(
+        text.matches("not moved · its DEPENDS ON line is malformed")
+            .count(),
+        1,
+        "stayed warning renders once in human:\n{text}"
+    );
+    assert!(
+        !stderr(&human).contains("relation_dependent_not_moved"),
+        "matching warning stays JSON-only:\n{}",
+        stderr(&human)
+    );
+}
+
+#[test]
+fn present_moved_dependent_task_blocks() {
+    let (_temp, vault, day, config) = setup("bob-cli-present-blocks");
+    write_file(&vault.join("work.md"), work_note());
+
+    let json = capture_json(
+        &vault,
+        &day,
+        &config,
+        "@work+rest ~work:graphql|\"superseded by\"",
+    );
+    let block =
+        task_block_for(&json, "load-test").expect("moved D has a block");
+    assert_eq!(
+        block["roles"],
+        serde_json::json!(["moved_dependent"]),
+        "{block}"
+    );
+    assert!(
+        !block["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|role| role == "moved"),
+        "never reuse transfer Moved: {block}"
+    );
+    // Final staged identity: the JSON line matches the file and the block.
+    let moved_line = json["relation_cancels"][0]["dependents"]["moved"][0]
+        ["line"]
+        .as_u64()
+        .expect("moved line") as usize;
+    let work = read(&vault, "work.md");
+    let actual = work
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("#task") && line.contains("^load-test"))
+        .map(|(index, _)| index + 1)
+        .expect("D in final file");
+    assert_eq!(moved_line, actual, "report line is final:\n{work}");
+    assert_eq!(
+        block["line"], moved_line,
+        "block tracks final line: {block}"
+    );
+    // Before-image shows the rewritten Depends-On line.
+    let lines = block["lines"].as_array().expect("block lines");
+    assert!(
+        lines.iter().any(|line| line["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("DEPENDS ON")
+            && line["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("graphql")),
+        "preview shows rewritten Depends-On: {block}"
+    );
+}
+
+#[test]
+fn present_fanout_task_block_is_deduplicated() {
+    let (_temp, vault, day, config) = setup("bob-cli-present-fanout-blocks");
+    write_file(
+        &vault.join("work.md"),
+        concat!(
+            "- [ ] #task GraphQL API [id:: graphql] ^graphql\n",
+            "- [ ] #task gRPC API [id:: grpc] ^grpc\n",
+            "- [ ] #task Ship v1 via REST [id:: rest] ^rest\n",
+            "  - 🧱 **BLOCKS:** [[#^load-test]]\n",
+            "- [?] #task Load test REST [id:: load-test] [dependsOn:: rest] ^load-test\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^rest]]\n",
+        ),
+    );
+
+    let json = capture_json(
+        &vault,
+        &day,
+        &config,
+        "@work+rest ~work:graphql|\"superseded by\" ~work:grpc|\"superseded by\"",
+    );
+    let deps = &json["relation_cancels"][0]["dependents"];
+    assert_eq!(deps["moved"].as_array().unwrap().len(), 2, "{deps}");
+    let count = json["task_blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|block| block["block_id"] == "load-test")
+        .count();
+    assert_eq!(count, 1, "one deduplicated moved_dependent block: {json}");
+    let block = task_block_for(&json, "load-test").expect("moved D block");
+    assert_eq!(block["roles"], serde_json::json!(["moved_dependent"]));
+}

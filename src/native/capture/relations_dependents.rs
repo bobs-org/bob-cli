@@ -77,6 +77,113 @@ pub(super) fn plan_relation_dependent_moves(
     Ok(reports)
 }
 
+/// Refresh moved/stayed line numbers to final staged positions after
+/// cancel and complete inserts (Cancel Logs, status rewrites). Rows with
+/// stable block IDs relocate by ID; untouched idless stays keep the
+/// occurrence-aware line from the planner and are never re-selected by
+/// title alone.
+pub(super) fn refresh_dependents_lines(
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    ctx: &DependencyContext,
+    reports: &mut DependentsBySource,
+) {
+    for payload in reports.values_mut() {
+        for moved in payload.moved.iter_mut() {
+            if moved.block_id.is_empty() {
+                continue;
+            }
+            let relative = PathBuf::from(&moved.path);
+            let absolute = bob_dir.join(&relative);
+            let Ok(contents) =
+                super::dependencies::current_note_text(planner, &absolute)
+            else {
+                continue;
+            };
+            let scan =
+                crate::native::note_tasks::scan(&contents, ctx.settings());
+            if let Ok(task) = super::dependencies::lookup_staged_task(
+                &scan,
+                &moved.path,
+                &moved.block_id,
+            ) {
+                moved.line = task.line_index + 1;
+            }
+        }
+        for stayed in payload.stayed.iter_mut() {
+            if stayed.block_id.is_empty() {
+                continue;
+            }
+            let relative = PathBuf::from(&stayed.path);
+            let absolute = bob_dir.join(&relative);
+            let Ok(contents) =
+                super::dependencies::current_note_text(planner, &absolute)
+            else {
+                continue;
+            };
+            let scan =
+                crate::native::note_tasks::scan(&contents, ctx.settings());
+            if let Ok(task) = super::dependencies::lookup_staged_task(
+                &scan,
+                &stayed.path,
+                &stayed.block_id,
+            ) {
+                stayed.line = task.line_index + 1;
+            }
+        }
+    }
+}
+
+/// Deduplicated `moved_dependent` task-block refs from final staged
+/// identities, for both cancel and complete. Never reuses `Moved`
+/// (task transfer). Only moved rows with stable IDs produce refs;
+/// idless rows keep their planner lines and never match by title.
+pub(super) fn dependents_task_block_refs(
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    ctx: &DependencyContext,
+    reports: &DependentsBySource,
+) -> Vec<TaskBlockRef> {
+    let mut seen = BTreeSet::new();
+    let mut refs = Vec::new();
+    for payload in reports.values() {
+        for moved in &payload.moved {
+            if moved.block_id.is_empty() {
+                continue;
+            }
+            let key = (moved.path.clone(), moved.block_id.clone());
+            if !seen.insert(key) {
+                continue;
+            }
+            let relative = PathBuf::from(&moved.path);
+            let absolute = bob_dir.join(&relative);
+            let Ok(contents) =
+                super::dependencies::current_note_text(planner, &absolute)
+            else {
+                continue;
+            };
+            let scan =
+                crate::native::note_tasks::scan(&contents, ctx.settings());
+            let Ok(task) = super::dependencies::lookup_staged_task(
+                &scan,
+                &moved.path,
+                &moved.block_id,
+            ) else {
+                continue;
+            };
+            refs.push(TaskBlockRef {
+                target: absolute,
+                relative_target: moved.path.clone(),
+                route: super::dependencies::route_without_extension(&relative),
+                line: task.line_index,
+                block_id: Some(moved.block_id.clone()),
+                role: TaskBlockRole::MovedDependent,
+            });
+        }
+    }
+    refs
+}
+
 /// Attach a moving-close payload to each cancel row that owns one, and
 /// append the MD6 summary clause to a real cancel sentence.
 pub(super) fn apply_dependents_to_cancels(
@@ -166,6 +273,27 @@ pub(super) fn stayed_row_message(
                 "⚠ “{dependent}” not moved · it is in the read-only previous daily note"
             )
         }
+    }
+}
+
+/// MD6 target-unavailable amber caveat (`docs/task-relations.md` MD6):
+/// `“{T}” is {Status} · nothing to wait on · {n} dependent(s) are freed`,
+/// with the calendar-event form for Event Tasks.
+pub(super) fn target_unavailable_caveat(
+    target: &str,
+    status: &str,
+    count: usize,
+    is_event: bool,
+) -> String {
+    let tail = if count == 1 {
+        format!("{count} dependent is freed")
+    } else {
+        format!("{count} dependents are freed")
+    };
+    if is_event {
+        format!("“{target}” is a calendar event · nothing to wait on · {tail}")
+    } else {
+        format!("“{target}” is {status} · nothing to wait on · {tail}")
     }
 }
 
@@ -473,6 +601,198 @@ mod tests {
             ),
             "⚠ “Yesterday leftover” not moved · it is in the read-only previous daily note"
         );
+    }
+
+    #[test]
+    fn target_unavailable_caveat_matches_md6() {
+        // MD-P16, MD-P17, MD-P18 (`docs/task-relations.md` MD6).
+        assert_eq!(
+            target_unavailable_caveat("GraphQL API", "Done", 1, false),
+            "“GraphQL API” is Done · nothing to wait on · 1 dependent is freed"
+        );
+        assert_eq!(
+            target_unavailable_caveat("GraphQL API", "Done", 2, false),
+            "“GraphQL API” is Done · nothing to wait on · 2 dependents are freed"
+        );
+        assert_eq!(
+            target_unavailable_caveat("Standup", "", 1, true),
+            "“Standup” is a calendar event · nothing to wait on · 1 dependent is freed"
+        );
+    }
+
+    #[test]
+    fn copy_vectors_match_md6_for_both_effects() {
+        // Every applicable `copy` vector (`tests/fixtures/dependent_moves/vectors.json`
+        // MD-P19..MD-P28): capture rows, untouched warnings, and summary
+        // clauses, for both cancel and complete (shared formatter).
+        // MD-P19 capture_row_moved.
+        assert_eq!(
+            moved_row_message(false, "Load test REST", "GraphQL API"),
+            "⛓ “Load test REST” now waits on “GraphQL API”"
+        );
+        // MD-P20 capture_row_moved_dry.
+        assert_eq!(
+            moved_row_message(true, "Load test REST", "GraphQL API"),
+            "⛓ “Load test REST” would wait on “GraphQL API”"
+        );
+        // MD-P21 capture_row_stayed_is_target.
+        assert_eq!(
+            stayed_row_message(
+                StayReason::IsTarget,
+                "Verify REST",
+                "Verify REST"
+            ),
+            "🔓 “Verify REST” freed · it is “Verify REST”"
+        );
+        // MD-P22 capture_row_stayed_cycle.
+        assert_eq!(
+            stayed_row_message(
+                StayReason::Cycle,
+                "Write introduction v1",
+                "Write introduction v1"
+            ),
+            "🔓 “Write introduction v1” freed · “Write introduction v1” waits on it"
+        );
+        // MD-P23 capture_row_stayed_project_internal.
+        assert_eq!(
+            stayed_row_message(
+                StayReason::ProjectInternal,
+                "Child feature",
+                "Parent project"
+            ),
+            "🔓 “Child feature” freed · it shares a project with “Parent project”"
+        );
+        // MD-P24 capture_row_untouched_malformed.
+        assert_eq!(
+            stayed_row_message(
+                StayReason::MalformedLine,
+                "Load test REST",
+                "GraphQL API"
+            ),
+            "⚠ “Load test REST” not moved · its DEPENDS ON line is malformed"
+        );
+        // MD-P25 capture_row_untouched_read_only.
+        assert_eq!(
+            stayed_row_message(
+                StayReason::ReadOnly,
+                "Yesterday leftover",
+                "GraphQL API"
+            ),
+            "⚠ “Yesterday leftover” not moved · it is in the read-only previous daily note"
+        );
+        // MD-P26, MD-P27 summary_clause.
+        let target = RelationDependentTargetJson {
+            path: "work.md".into(),
+            block_id: "graphql".into(),
+            text: "GraphQL API".into(),
+        };
+        let one = vec![RelationDependentMovedJson {
+            path: "work.md".into(),
+            line: 1,
+            block_id: "load-test".into(),
+            text: "Load test REST".into(),
+            target: target.clone(),
+            minted_block_id: false,
+            message: String::new(),
+        }];
+        assert_eq!(
+            summary_clause(
+                false,
+                &one,
+                &[("work.md".into(), "graphql".into())]
+            ),
+            "· moved 1 dependent to “GraphQL API”"
+        );
+        let two = vec![one[0].clone(), one[0].clone()];
+        assert_eq!(
+            summary_clause(
+                false,
+                &two,
+                &[("work.md".into(), "graphql".into())]
+            ),
+            "· moved 2 dependents to “GraphQL API”"
+        );
+        // MD-P28 summary_clause_dry.
+        assert_eq!(
+            summary_clause(true, &one, &[("work.md".into(), "graphql".into())]),
+            "· would move 1 dependent to “GraphQL API”"
+        );
+        // Zero movers publish an empty summary (compose preserves the
+        // payload even when nothing moved).
+        assert_eq!(
+            summary_clause(false, &[], &[("work.md".into(), "graphql".into())]),
+            ""
+        );
+    }
+
+    #[test]
+    fn moved_rows_never_promise_freed_or_unblocked() {
+        // Moved tasks stay Blocked and are never successor offers:
+        // their copy must never say freed or unblocked.
+        for dry in [false, true] {
+            let message =
+                moved_row_message(dry, "Load test REST", "GraphQL API");
+            assert!(
+                !message.contains("freed") && !message.contains("unblocked"),
+                "moved row must not free or unblock: {message}"
+            );
+        }
+        for dry in [false, true] {
+            let target = RelationDependentTargetJson {
+                path: "a.md".into(),
+                block_id: "one".into(),
+                text: "GraphQL API".into(),
+            };
+            let moved = vec![RelationDependentMovedJson {
+                path: "d.md".into(),
+                line: 1,
+                block_id: "d1".into(),
+                text: "D1".into(),
+                target,
+                minted_block_id: false,
+                message: String::new(),
+            }];
+            let summary =
+                summary_clause(dry, &moved, &[("a.md".into(), "one".into())]);
+            assert!(
+                !summary.contains("freed") && !summary.contains("unblocked"),
+                "summary must not free or unblock: {summary}"
+            );
+        }
+    }
+
+    #[test]
+    fn stayed_warnings_match_rendered_rows_without_duplicates() {
+        // Malformed/read-only stays render once as stayed rows; the
+        // matching structured warning stays JSON-only with the same
+        // message, so the human renderer suppresses the duplicate.
+        for (reason, dependent) in [
+            (StayReason::MalformedLine, "Load test REST"),
+            (StayReason::ReadOnly, "Yesterday leftover"),
+        ] {
+            let message = stayed_row_message(reason, dependent, "GraphQL API");
+            assert!(
+                message.contains("not moved"),
+                "untouched stay must warn: {message}"
+            );
+            // The composed structured warning carries this exact message
+            // (see `plan_source_group`), so stderr dedup is exact.
+            let warning = StructuredCaptureWarning {
+                code: NOT_MOVED_CODE,
+                label: None,
+                count: None,
+                message: message.clone(),
+            };
+            assert_eq!(warning.code, "relation_dependent_not_moved");
+            assert_eq!(warning.message, message);
+        }
+        // Target-unavailable stays are freed, never unblocked, and name
+        // both tasks.
+        let unavailable =
+            stayed_row_message(StayReason::TargetUnavailable, "D", "T");
+        assert!(unavailable.contains("freed"), "{unavailable}");
+        assert!(!unavailable.contains("unblocked"), "{unavailable}");
+        assert!(unavailable.contains("“D”") && unavailable.contains("“T”"));
     }
 
     #[test]

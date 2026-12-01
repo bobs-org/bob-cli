@@ -29,6 +29,7 @@ pub(super) enum TaskBlockRole {
     MergeTarget,
     MergeSource,
     Moved,
+    MovedDependent,
 }
 
 /// One sub-bullet touch of a parent task. `line` is the 0-based parent
