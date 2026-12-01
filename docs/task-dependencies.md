@@ -545,6 +545,13 @@ The hand edit is left for reconcile to fold.
 - a tooltip with the full text, note path, status name, and
   `scheduled` date.
 
+The row label `⛓ depends on` (BLOCKS rows: `🧱 blocks`,
+`🧱 was blocking`, `🧱 moved`) starts the row in Live Preview and
+Reading view, on the list marker's first line. With
+[task anatomy marks](task-anatomy.md) on, the slot glyph names the row
+and the label's emoji is hidden (`depends on`); it returns with that
+toggle off.
+
 ### 7.2 States
 
 | State | Look |

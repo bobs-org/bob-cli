@@ -416,6 +416,13 @@ Chips render a live relation index (§11), never the stored mirror.
     rule below), otherwise `(chip) · ‹label› → this`.
   - Rows with labels wrap one entry per visual row. Unlabelled rows
     wrap between chips. Chips never change line height.
+- **Row label.** `🪢 links to` / `🪢 linked from` starts the row in
+  Live Preview and Reading view and shares the list marker's first
+  line: a Live Preview row is bounded to the width left after the
+  marker, so a labelled row never wraps below a stranded bullet. With
+  [task anatomy marks](task-anatomy.md) on, the slot glyph (↗ / ↙)
+  names the row and the label's `🪢` is hidden (`linked from`); the
+  emoji returns with that toggle off.
 - **Stale and broken.** A stored LINKED FROM entry that is no longer
   live is dashed, with the tooltip `No longer links here · refreshes
   on the next reconcile`. A stored mention that is no longer live

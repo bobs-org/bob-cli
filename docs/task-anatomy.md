@@ -137,7 +137,11 @@ suppressed at rest once the slot glyph shows it:
 - Log headers: hide the leading emoji, its VS16, and the following space.
 - Wire bullets: hide the alias's leading `✉️ `.
 - Chip widgets on link lines: hide the label emoji (`🪢 linked from`
-  becomes `linked from`).
+  becomes `linked from`). Live Preview and Reading view draw the same
+  quiet label.
+- Raw managed link lines (no chip widget, for example legacy
+  Sub-projects or chips toggled off): hide the leading emoji, as on log
+  headers. A chip widget always wins the line, so the two never stack.
 
 Emoji show again on the caret line, in source mode, with the toggle off,
 and with the plugin unloaded.
@@ -148,8 +152,9 @@ appends ` · n` (its direct entries) in tabular numerals, exactly like a
 folded drawer.
 
 **Closed owners fade the whole gutter**, using the tray rule
-(`grayscale(1)`, opacity `0.58`). `done/` archives render faded and
-unmodified.
+(`grayscale(1)`, opacity `0.58`): a done or cancelled owner multiplies
+each glyph's tier opacity by `0.58`, so the hierarchy survives the fade.
+`done/` archives render faded and unmodified.
 
 **Honest everywhere.** The caret line reveals the native marker and source,
 as the tray does. Forced-colors uses `CanvasText`/`GrayText`. Reduced
@@ -170,24 +175,40 @@ to popouts). The existing req and drawer toggles stay untouched.
 
 Every new glyph uses the stroke family above. LINKS and LINKED FROM are
 bare mirror-image diagonal arrows (↗ out, ↙ in), with no frame. The log
-row mark is the vertical tick, drawn at about `0.55em`. Plugin phases fill
-the remaining path rows with the shipped SVG `d` values.
+row mark is the vertical tick, drawn at about `0.55em`. The table lists
+the shipped SVG `d` values (a circle is a `<circle>` element).
 
 | Mark | Path |
 | --- | --- |
 | Log-entry tick | `M8 4.6v6.8` |
-| LINKS ↗ | filled by the link-marks plugin phase |
-| LINKED FROM ↙ | filled by the link-marks plugin phase |
-| DEPENDS ON chain | filled by the link-marks plugin phase |
-| BLOCKS brick | filled by the link-marks plugin phase |
-| MOVED reroute | filled by the link-marks plugin phase |
-| Sub-projects fork | filled by the link-marks plugin phase |
-| Wire envelope | filled by the link-marks plugin phase |
+| LINKS ↗ | `M4 12 12 4 M6.2 4H12v5.8` |
+| LINKED FROM ↙ | `M12 4 4 12 M4 6.2V12h5.8` |
+| DEPENDS ON chain | `M6.5 9.5 9.5 6.5 M5.2 7.2 3.4 9a2.8 2.8 0 0 0 4 4l1.8-1.8 M10.8 8.8 12.6 7a2.8 2.8 0 0 0-4-4L6.8 4.8` |
+| BLOCKS brick | `M2 4h12v8H2Z M2 8h12 M6 4v4 M10 8v4` |
+| MOVED reroute | `M3 11.5V8a3 3 0 0 1 3-3h7 M10.2 2.3 13 5l-2.8 2.7` |
+| Sub-projects fork | `M3.5 2.5v9h4.7 M3.5 5.5h4.7 M12.4 5.5a2.1 2.1 0 1 1-4.2 0a2.1 2.1 0 1 1 4.2 0 M12.4 11.5a2.1 2.1 0 1 1-4.2 0a2.1 2.1 0 1 1 4.2 0` |
+| Wire envelope | `M2 4h12v8H2Z M2.3 4.3 8 8.7l5.7-4.4` |
 | Cancel circle-slash | `<circle cx="8" cy="8" r="5.9"/><path d="M3.83 3.83l8.34 8.34"/>` |
 | Schedule calendar | `M2.5 4.2h11v9.3h-11z M2.5 7.3h11 M5.3 2.2v3 M10.7 2.2v3` |
 | Work wrench | `M10.8 2.4a3.4 3.4 0 0 0-3.9 4.5L3 10.8a1.5 1.5 0 1 0 2.1 2.1l3.9-3.9a3.4 3.4 0 0 0 4.5-3.9l-2 2-1.8-1.8Z` |
 | Rotten wilted stem | `M8 13.8V7.2 M8 7.2C8 4.2 10.5 2.4 13.5 2.4c0 3.2-2.1 5.6-5.5 5.6 M8 8.8C5.4 8.8 3.2 7.2 2.5 4.8c2.4 0 4.5 1.2 5.5 4` |
 | Reopen loop | `M3.2 5.5A5.6 5.6 0 1 1 2.7 9.8 M3.2 2.3v3.4h3.4` |
+
+The ink tiers are CSS custom properties (`--bob-anatomy-ink-*` and
+`--bob-anatomy-opacity-*`). The look-e2e asserts their order through
+computed ink contrast against the pane, in light and dark themes:
+
+| Tier | Rows | Ink | Opacity |
+| --- | --- | --- | --- |
+| link-authored | DEPENDS ON, LINKS, wire | `--text-muted` | `1` |
+| log-header | every log header | `--text-muted` | `0.9` |
+| link-generated | BLOCKS, LINKED FROM | `--text-muted` | `0.76` |
+| link-frozen | MOVED, legacy Sub-projects | `--text-faint` | `0.9` |
+| log-entry | every row in a log subtree | `--text-faint` | `0.72` |
+
+In Reading view a chip-decorated link row keeps the list's own geometry
+(its chips stay at `0.8em`), so its glyph sits in the same slot as every
+other row.
 
 Requirement diamonds and drawer trays keep the paths in
 [task requirements §4](task-requirements.md#4-rendering) and
