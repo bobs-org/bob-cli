@@ -127,13 +127,7 @@ fn stats_cache_warm_bypass_and_cross_binary_parity() {
             ["created"],
         "2026-07-01"
     );
-    harness.poison_fact(
-        &cache,
-        "tasks.md",
-        0,
-        "tasks.0.created",
-        "2026-07-10",
-    );
+    harness.poison_fact(&cache, "tasks.md", 0, "tasks.0.created", "2026-07-10");
 
     let poisoned = harness.run(Path::new(BOB_BIN), &STATS_ARGS, false);
     assert!(poisoned.status.success());
