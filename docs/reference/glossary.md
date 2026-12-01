@@ -486,15 +486,18 @@ and mobile keep native rendering. See `docs/reference/plugins/intention-card.md`
 
 The [Stats Strip](#stats-strip) of a daily note: the read-only daily Stats summary at the top
 of the `bob-plan` block on canonical daily notes, above the badges, in Live
-Preview and Reading view, or wherever a `bob-day-stats` fence embeds it. Its contents: five
-LABEL-value facts, each numeric one over a quiet `typical` line (the median of
-the seven days before, with a ▲/▼/= mark once the day is finished), then a
-[Root Parent](#root-parent) lane and a [Task Type](#task-type) lane, each a legend over a
-full-width bar, shown together or one at a time by the bars switch on
-the top lane row beside `so far · HH:MM`; the last bar separates it from the badges. bob
-owns every value, and it never writes the note. `## Pomodoros` no longer
-repeats its total. Facts and the bars open the [Stats Dash](#stats-dash) with the day
-pinned. "Day stats" in UI copy (`Toggle Day stats`, `stats.day_strip`).
+Preview and Reading view, or wherever a `bob-day-stats` fence embeds it. Its contents: six
+facts (Worked, Reviewed, Done, Created, Review closed, and Gaps), each numeric
+one over a quiet `typical` line (the median of the seven days before, with a
+▲/▼/= mark once the day is finished). The Gap Time fact includes its open-gap
+hint while today is in progress. A day ribbon shows the span from the first
+timed session to the last, with on-clock and off-clock sessions as beads,
+closed gaps as bare thread, and a live open gap ending at the now tick. Then
+come a [Root Parent](#root-parent) lane and a [Task Type](#task-type) lane, each a legend over a
+full-width bar, shown together or one at a time by the bars switch; bob owns
+every value and it never writes the note. `## Pomodoros` no longer repeats its
+total. Facts, ribbon, and bars open the [Stats Dash](#stats-dash) with the day pinned.
+"Day stats" in UI copy (`Toggle Day stats`, `stats.day_strip`).
 Not the [Morning GTD Review Footer](#morning-gtd-review-footer).
 
 A [Bank Badge](#bank-badge) may follow this strip for the same day.
@@ -532,6 +535,29 @@ completion and parking do not select a not-started meeting. See
 
 An Event Task is a daily-note residence exception beside `^gtd`. See the
 [Area Note](#area-note), [Pomodoro](#pomodoro), [Task Link](#task-link), and [Root Parent](#root-parent).
+
+### Gap Time {#gap-time}
+
+*Aliases: untracked time.*
+
+The minutes inside a day's **span** that no timed [Pomodoro](#pomodoro) covers. The span
+runs from the first timed session's start to the last timed session's end,
+including on-clock and [Off-Clock Pomodoro](#off-clock-pomodoro) sessions. **Tracked time** is the
+union of those intervals, so overlaps count once. **Gap Time** is span minus
+tracked time; **coverage** is tracked time divided by span. These are computed
+from the ledger at read time and never written as gap rows or counters.
+
+While a session runs, it counts as tracked through now. Between sessions, the
+time after the last session is shown as a live open gap but enters the counted
+Gap Time only after a later session brackets it. If the day ends first, that
+open interval falls outside the span. A day with no timed session has no span
+and its values are missing, not zero.
+
+Gap Time is a neutral measure, not the existing Off-Clock meaning of
+"untracked session." Off-clock time occupies the day timeline and shrinks a
+gap without adding Worked time. The `x=` clock-pinned fill token can record a
+whole gap; see [Gap Fill Tokens Pin The Clock](../develop/decisions.md#gap-fill-tokens-pin-the-clock) and
+[Gap Time Is Read From The Ledger](../develop/decisions.md#gap-time-is-read-from-the-ledger).
 
 ### Gmail Task {#gmail-task}
 
@@ -674,6 +700,12 @@ menu-bar item. It lives in the linked `chezmoi` repo under `home/dot_hammerspoon
 "Pomodoro menu bar" section is its spec, so coordinate `bob pomodoro` output changes
 with it.
 
+When no session is running, the menu also shows bob's Gap Time and coverage
+summary, with a live open-gap hint when one exists. Gap Time includes both
+on-clock and off-clock sessions in the day's tracked union; off-clock minutes
+occupy the timeline but stay out of Worked. Hammerspoon paints bob's supplied
+values and does not calculate the gaps.
+
 ### Merged Pomodoro {#merged-pomodoro}
 
 *Aliases: merged pomodoro, composite pomodoro, base type.*
@@ -810,6 +842,13 @@ queue. See `docs/reference/plugins/notebook-card.md`.
 *Aliases: off-clock session, untracked pomodoro, untracked session.*
 
 A [Pomodoro](#pomodoro) whose time Bob records but keeps off the work clock — lunch, the gym, school pickup. Its timespan carries `[off:: Nm]` where a worked session carries `[t:: Nm]`: `- [x] (**1200-1300** [off:: 60m]) — MEET`. A session goes off the clock exactly when it keeps at least one [Task Link](#task-link) and every one resolves off-clock: `#off` (deprecated `#offclock`, `#off-clock`, `#untracked`), an inherited area/project `offclock: true`, or a matching `offclock_types` list on the nearest policy note; `#on` and `offclock: false` remain overrides; an unlinked session, an unresolved link, or one on-clock link keeps the whole session worked. Writers decide when they write the span (starts, closes, and `bob gcal sync` for an off-clock [Event Task](#event-task)); a closed row's key is history, and later tag, type, root, or note-policy edits are reported, never applied. An ended off-clock [Event Task](#event-task) nobody started — tagged or inherited — settles into one on the next `bob task reconcile`. Worked, Sessions, `bob pomodoro --worked`, and the [Day Strip](#day-strip) facts leave it out; its [Root Parent](#root-parent) still receives its minutes. The Off-clock and Total clocks of `bob stats -k` and the [Stats Dash](#stats-dash) count it, grouped by [Root Parent](#root-parent) like any session. Drawn dashed; `◌` in text. A bare closed `(**HHMM-HHMM**)` row is an older off-clock session counted by its span. Not a `()` placeholder, a Stats day before tracking began (`not_tracked`), or the tracked-task mark on a `#task` row. See [Off-Clock Note Defaults Filter By Task Type](../develop/decisions.md#off-clock-note-defaults-filter-by-task-type).
+
+Off-clock sessions occupy their full timed interval in the [Gap Time](#gap-time) ledger
+calculation, including a settled Event Task's buffered span; they reduce the
+visible gap without increasing Worked. Gap Time counts overlapping on-clock
+and off-clock intervals once. Reconcile settles ended off-clock Event Tasks
+under unstarted placeholders using the buffered span, trimmed to avoid an
+on-clock session overlap; see [Settled Events Fill Their Buffers](../develop/decisions.md#settled-events-fill-their-buffers).
 
 ### Period Note {#period-note}
 
@@ -1297,7 +1336,7 @@ week, a 13- or 14-week quarter, an ISO year, or all time.
 
 Every member has the same tiers, all painted from bob's values:
 
-- five facts (Worked, Reviewed, Done, Created, Review closed), totalled over the
+- six facts (Worked, Reviewed, Done, Created, Review closed, Gaps), totalled over the
   period and marked `so far` while it is open. Each numeric fact sits over a quiet
   `typical` line: the median of the same-kind periods just before it, marked ▲/▼/=
   only once the period has closed;
@@ -1307,9 +1346,11 @@ Every member has the same tiers, all painted from bob's values:
 - a period-only Both/Roots/Types switch with its own memory, independent of the
   [Day Strip](#day-strip) controls.
 
-Because periods are whole ISO weeks, the parts always add up to the whole. Worked
-counts closed on-clock [Pomodoro](#pomodoro)s; [Off-Clock Pomodoro](#off-clock-pomodoro) time stays a quiet
-separate hint.
+The Gaps fact reports Gap Time alongside tracked-time coverage. On weekly
+strips, a When chart weaves the seven daily spans and gaps; longer periods show
+tracked time over each child span. These values include both clocks and count
+overlapping sessions once. Worked still counts closed on-clock [Pomodoro](#pomodoro)s,
+and [Off-Clock Pomodoro](#off-clock-pomodoro) time stays outside Worked while occupying its span.
 
 The [Day Strip](#day-strip) is the day member: it keeps its two lanes, has no parts row, and
 mounts itself in `bob-plan`. Facts and lanes open the [Stats Dash](#stats-dash) with the period

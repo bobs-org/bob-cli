@@ -1016,7 +1016,7 @@ ALL-CAPS recognition) and `bob-cli-ph.8` (Mac rendering and typing). See
 
 ## Ended Off-Clock Events Settle Into Closed Sessions {#ended-off-clock-events-settle}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Settled Events Fill Their Buffers](#settled-events-fill-their-buffers)
 
 Reconcile settles ended off-clock Event Tasks left under an unstarted placeholder into closed sessions and completes their task rows.
 
@@ -1056,6 +1056,8 @@ running sessions.
 
 Evidence: `plan:202611/off_clock_pomodoros.md`; `docs/task-status-hooks.md`;
 `docs/gcal.md` § Off-clock events.
+
+Superseded in part: see [Settled Events Fill Their Buffers](#settled-events-fill-their-buffers) for the Gap Time behavior added after this record.
 
 ## ended-synced-meetings-are-born-done {#ended-synced-meetings-are-born-done}
 
@@ -1271,6 +1273,73 @@ Rejected alternatives: allowing `%f` with `%s` / `%p` / `%z` (reversible v1 cut;
 **Cost.** `GRAMMAR_REVISION` 36 (additive; `%f` was `unknown_directive` before), plus the `%f` / `%f0` refusal matrix on every parse surface.
 
 **Reopens when.** Bryan allows `%f` with another return answer, changes fresh lanes or upkeep counting, or makes capture fresh by default.
+
+## Gap Fill Tokens Pin The Clock {#gap-fill-tokens-pin-the-clock}
+
+**Status:** Accepted
+
+Clock-pinned x= fill tokens identify a whole gap without renumbering.
+
+**Applies to.** bob-cli capture's Pomodoro adjustment grammar and every Gap
+Time fill hint.
+
+**Claim.** A four-digit `x=` suffix is a clock pin. Bob emits a fill token for
+each closed gap and live open gap; `x=~HHMM` pins the fill to that gap's start,
+and an untyped fill covers the entire gap. A pin resolves against the same
+day-span engine that powers the display. Off-clock fills require linking an
+existing off-clock task, preserving the counted-links clock rule; there is no
+task-free off-clock marker. Clock-pinned fills never consume planned
+placeholders. The existing `~n` behavior remains unchanged.
+
+**Why.** A clock pin stays meaningful when gap numbering changes and makes
+filling one whole stretch a single gesture. Requiring an existing task keeps
+off-clock attribution intact.
+
+Rejected alternatives: an unstable ordinal-only fill, task-free off-clock
+markers, or consuming planned placeholders.
+
+**Cost.** Fill tokens are tied to the current ledger and day; Bob must resolve
+them at execution time and refuse stale or invalid ranges safely.
+
+**Reopens when.** The counted-links rule changes or Bob can no longer resolve
+a clock pin against the displayed gap.
+
+Evidence: epic `bob-cli-s8`, plan `plan:202611/gap_time.md`, and the landed
+capture resolver and conformance vectors.
+
+## Gap Time Is Read From The Ledger {#gap-time-is-read-from-the-ledger}
+
+**Status:** Accepted
+
+Bob computes span, tracked union, Gap Time, and coverage at read time.
+
+**Applies to.** bob-cli and every Gap Time renderer.
+
+**Claim.** Bob computes a day's span from the first timed session's start to
+the last timed session's end, on either clock. Tracked time is the union of
+all timed session intervals, with overlaps counted once. Gap Time is span
+minus tracked time; coverage is tracked time divided by span. A running
+session counts through now. After the last session, the open gap is shown live
+but is counted only once a later session brackets it; if the day ends first,
+it is outside the span. A day without a timed session has no span and emits
+missing values. Bob reads the ledger and writes no gap rows or counters.
+
+**Why.** One ledger-derived measure keeps all renderers in agreement and makes
+the value auditable from existing session records. Including off-clock
+sessions records real time without inflating Worked.
+
+Rejected alternatives: persist gap rows or counters, count an unbracketed
+evening gap, treat no-session days as zero, or count overlapping sessions
+twice.
+
+**Cost.** Every consumer needs Bob's day-span result; clients may advance only
+the live edge to now and may not recompute interval math.
+
+**Reopens when.** Bryan chooses a different day envelope, or the ledger can no
+longer represent timed sessions faithfully.
+
+Evidence: epic `bob-cli-s8`, plan `plan:202611/gap_time.md`, and the landed
+day-span implementation and conformance vectors.
 
 ## A Forced Sync Resets The Day {#gcal-force-resets-the-day}
 
@@ -1560,9 +1629,40 @@ Superseded in part: [Hidden Walk Marks Refresh On Show](#hidden-walk-marks-refre
 10-second hidden-debounce half of claim 4; hidden vault events only mark the
 marks dirty and the next show refreshes.
 
+## Idle Capture Shows The Day Ribbon {#idle-capture-shows-day-ribbon}
+
+**Status:** Accepted
+
+The empty capture panel paints Bob's live day ribbon from the agenda result.
+
+**Applies to.** bob-cli `capture-pomodoros --tasks` and Bob Mac Capture's idle
+agenda.
+
+**Claim.** The idle agenda includes Bob's current `day_span`; the panel paints
+one day ribbon beneath its title with session beads, bare gap thread, the now
+tick, tracked/span totals, and the live open-gap hint. Bob supplies the
+intervals and totals. The app may advance the live edge to now, but does not
+read the vault or recompute spans and gaps. The row is read-only and folds
+within the existing fixed eye-line budget.
+
+**Why.** The ribbon makes the uncovered part of today visible at the same
+instant as the agenda, while keeping all ledger interpretation in bob.
+
+Rejected alternatives: a Swift-side ledger parser, actionable ribbon segments,
+or a separate vault-reading refresh lane.
+
+**Cost.** The panel must support older bob output without `day_span` and keep
+its existing fit budget as the row updates.
+
+**Reopens when.** Bob moves interval interpretation to clients or the fixed
+eye-line layout can no longer fit the row.
+
+Evidence: epic `bob-cli-s8`, plan `plan:202611/gap_time.md`, and the landed
+capture agenda and Mac day-ribbon implementation.
+
 ## An Empty Capture Draft Shows Today's Ledger Agenda {#idle-capture-shows-ledger-agenda}
 
-**Status:** Superseded in part by [Idle Capture Mirrors Walk Attention](#idle-capture-mirrors-walk-attention)
+**Status:** Superseded in part by [Idle Capture Mirrors Walk Attention](#idle-capture-mirrors-walk-attention), [Idle Capture Shows The Day Ribbon](#idle-capture-shows-day-ribbon)
 
 An empty capture draft shows bob's `capture-pomodoros --tasks` agenda (Now, Next, Later), cached in app memory and revalidated on filtered vault events and show; folds go farthest-first (logs, one-line, one-row, name strip) below a fixed eye line; the app never reads the vault.
 
@@ -1633,6 +1733,8 @@ cache must hold and what a row may do.
 Superseded in part: [Idle Capture Mirrors Walk Attention](#idle-capture-mirrors-walk-attention) records the
 separate `bob walks` source for idle-agenda walk-attention marks; the ledger agenda
 facts and folding rules here remain in force.
+
+Superseded in part: see [Idle Capture Shows The Day Ribbon](#idle-capture-shows-day-ribbon) for the Gap Time behavior added after this record.
 
 ## Bob Mac Capture Is A Thin Client Of bob {#mac-capture-is-a-thin-client}
 
@@ -3480,6 +3582,37 @@ consent, the priority ladder, and the other card outcomes stand.
 Superseded in part: limit 3, Ready-only counting, Keep counting again, and the
 P-level Not now reusing the roll recommendation — see
 [Task Decay Is One Ladder](#task-decay-is-one-ladder).
+
+## Settled Events Fill Their Buffers {#settled-events-fill-their-buffers}
+
+**Status:** Accepted
+
+Reconcile settles ended off-clock Event Tasks over their buffered spans.
+
+**Applies to.** bob-cli reconcile and the day-span ledger.
+
+**Claim.** Reconcile settles an ended off-clock Event Task that nobody started
+as a closed off-clock session over its buffered span, not merely its meeting
+span. The settled interval is trimmed to avoid overlap with an on-clock
+session. The task is completed using the existing settlement behavior. This
+lets travel and preparation buffers occupy the timeline and reduces Gap Time
+without adding Worked minutes.
+
+**Why.** The event occupies its buffered span, and Gap Time measures the full
+interval already reserved for it. Leaving the buffer unoccupied would show a
+phantom gap around a settled event.
+
+Rejected alternatives: settling only the bold meeting span or changing the
+existing off-clock task completion behavior.
+
+**Cost.** The calendar is not proof of attendance; an event not cancelled
+before it ends is still counted. Overlap trimming remains necessary.
+
+**Reopens when.** Event attendance becomes knowable, or buffered intervals no
+longer define the occupied event span.
+
+Evidence: epic `bob-cli-s8`, plan `plan:202611/gap_time.md`, and the landed
+reconcile buffer settlement behavior.
 
 ## Similar Tasks Are A Settled Heads-Up {#similar-tasks-are-a-settled-heads-up}
 
