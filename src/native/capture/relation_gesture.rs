@@ -310,6 +310,7 @@ fn finish_prepared(
         extend_json_array(&item.result, "merges", &mut merges);
         render_item_human(&item.result, &mut human_lines);
     }
+    render_offer_human(&batch, &mut human_lines);
     let warnings = batch
         .warnings
         .iter()
@@ -341,6 +342,50 @@ fn finish_prepared(
         changed_paths,
         write_plan,
     })
+}
+
+fn render_offer_human(batch: &PlannedCaptureBatch, lines: &mut Vec<String>) {
+    let dry_run = batch.items.first().is_some_and(|item| item.result.dry_run);
+    let mut offers = batch
+        .items
+        .iter()
+        .flat_map(|item| super::all_offer_rows(&item.result))
+        .filter(|row| row.offer.is_some())
+        .collect::<Vec<_>>();
+    offers.sort_by_key(|row| {
+        row.offer
+            .as_ref()
+            .map(|offer| offer.n)
+            .unwrap_or(usize::MAX)
+    });
+    for row in offers {
+        let Some(offer) = row.offer.as_ref() else {
+            continue;
+        };
+        let action = if row.link.is_some() {
+            if dry_run {
+                "would link"
+            } else {
+                "linked"
+            }
+        } else {
+            "not linked"
+        };
+        let text = if row.text.is_empty() {
+            String::new()
+        } else {
+            format!(" “{}”", row.text)
+        };
+        let reason = row
+            .not_linked
+            .as_deref()
+            .map(|reason| format!(" · {reason}"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "  offer {}  {action}{text}  {}#^{}{}",
+            offer.n, row.note_path, row.block_id, reason
+        ));
+    }
 }
 
 fn extend_json_array(

@@ -154,6 +154,7 @@ mod task_fields;
 mod task_locator;
 mod task_merge;
 mod task_move;
+mod task_relate;
 pub(crate) mod task_relations;
 // Later epic phases (reader-hardening, block-layout, close-engine) build on
 // the requirement recognizer; tests are its only consumer until then.
@@ -239,6 +240,7 @@ pub(crate) enum NativeCommand {
     MoveDoneTasks,
     TaskMerge,
     TaskMove,
+    TaskRelate,
     TaskRenameDrawer,
     TaskRestore,
     TaskSplit,
@@ -369,6 +371,7 @@ pub(crate) fn run(command: NativeCommand, args: Vec<OsString>) -> i32 {
         NativeCommand::MoveDoneTasks => collect_done::run(args),
         NativeCommand::TaskMerge => task_merge::run(args),
         NativeCommand::TaskMove => task_move::run(args),
+        NativeCommand::TaskRelate => task_relate::run(args),
         NativeCommand::TaskRenameDrawer => task_drawer_rename::run(args),
         NativeCommand::TaskRestore => task_move::run_restore(args),
         NativeCommand::TaskSplit => task_split::run(args),

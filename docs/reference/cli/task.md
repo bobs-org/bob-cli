@@ -20,6 +20,7 @@ Commands:
   merge          Fold tasks into a task, drawer, or note section
   move           Move open tasks between notes and repair vault links
   reconcile      Reconcile statuses from the Pomodoro ledger and dependencies
+  relate         Add or relabel relations between tasks
   rename-drawer  Rename a task drawer and its project sections everywhere
   reroll         Re-roll due prioritized tasks within their priority windows
   restore        Restore archived tasks to their source notes
@@ -35,6 +36,7 @@ Examples:
   bob task move --dry-run          Preview moving tasks and repairing links
   bob task split --dry-run         Preview splitting task notes into tasks
   bob task reconcile --dry-run     Preview task status reconciliation
+  bob task relate --dry-run        Preview linking tasks by relation
   bob task rename-drawer OLD NEW   Preview renaming a drawer everywhere
   bob task reroll --dry-run        Preview re-rolling due prioritized tasks
   bob task restore --dry-run       Preview restoring archived tasks home
@@ -250,6 +252,60 @@ Environment:
   BOB_DAY_FILE  exact current daily ledger; its dated filename anchors earlier-note lookup and future schedules
   BOB_DIR       Bob vault root when --bob-dir is omitted
   BOB_NOW       current date/time fallback for current and earlier-note selection
+```
+
+## bob task relate
+
+Add or relabel relations between tasks
+
+```text title="bob task relate --help"
+Add or relabel task relations with the same planner and configured effects as bob capture. A live run uses the task maintenance lock, guarded writes, one scoped commit, and vault sync; --dry-run prints the same relation plan without changing the vault.
+
+Usage: bob task relate [OPTIONS] --to <TASK> <SOURCE>...
+
+Arguments:
+  <SOURCE>...
+          Source task locators in authored order
+
+Options:
+  -d, --dry-run
+          Plan and print only; never lock, sync, create, or write
+
+  -f, --format <FORMAT>
+          Output format: human or json
+
+          [default: human]
+          [possible values: human, json]
+
+  -h, --help
+          Show help
+
+  -l, --label <LABEL>
+          Relation label; omit for a plain link
+
+  -o, --offline
+          Skip both sync cycles; commit locally without pushing
+
+  -p, --pull-in <PICKS>
+          all, none, or a comma list of offer numbers and keys
+
+  -r, --retry-timeout <SECONDS>
+          Lock wait and re-plan budget after concurrent edits; 0 fails fast
+
+          [default: 60]
+
+  -t, --to <TASK>
+          Target task locator
+
+Examples:
+  bob task relate -t db:upgrade inbox:bench
+                                 Link Bench task to Upgrade Postgres
+  bob task relate -l \"starts after\" -t work:launch work:research
+                                 Add a configured successor relation
+  bob task relate -d -f json -t db:upgrade inbox:bench
+                                 Preview the relation as JSON
+
+A task locator is note:block-id or [[note#^block-id]].
 ```
 
 ## bob task rename-drawer

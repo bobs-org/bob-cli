@@ -650,6 +650,19 @@ pub(crate) const ENTRIES: &[Row] = &[
         )
     },
     Row {
+        slots: &[("SOURCE", "task"), ("sources", "task")],
+        invalidates: &["relations", "tasks"],
+        ..writes(
+            "task-relate",
+            &["task", "relate"],
+            "Relate tasks",
+            &["relate", "relation", "links", "tasks"],
+            Policy::PreviewFirst,
+            Some(DRY_RUN),
+            180,
+        )
+    },
+    Row {
         invalidates: &["tasks"],
         ..writes(
             "task-split",

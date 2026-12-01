@@ -205,6 +205,14 @@ const TASK_MEMBERS: &[Member] = &[
         },
     },
     Member {
+        name: "relate",
+        about: "Add or relabel relations between tasks",
+        leaf: Leaf {
+            native_command: NativeCommand::TaskRelate,
+            script_command: None,
+        },
+    },
+    Member {
         name: "rename-drawer",
         about: "Rename a task drawer and its project sections everywhere",
         leaf: Leaf {
@@ -327,6 +335,7 @@ Examples:
   bob task move --dry-run          Preview moving tasks and repairing links
   bob task split --dry-run         Preview splitting task notes into tasks
   bob task reconcile --dry-run     Preview task status reconciliation
+  bob task relate --dry-run        Preview linking tasks by relation
   bob task rename-drawer OLD NEW   Preview renaming a drawer everywhere
   bob task reroll --dry-run        Preview re-rolling due prioritized tasks
   bob task restore --dry-run       Preview restoring archived tasks home
@@ -2900,6 +2909,7 @@ mod tests {
             NativeCommand::MoveDoneTasks,
             NativeCommand::TaskMerge,
             NativeCommand::TaskMove,
+            NativeCommand::TaskRelate,
             NativeCommand::TaskRenameDrawer,
             NativeCommand::TaskRestore,
             NativeCommand::TaskSplit,

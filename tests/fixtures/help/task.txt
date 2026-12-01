@@ -9,6 +9,7 @@ Commands:
   merge          Fold tasks into a task, drawer, or note section
   move           Move open tasks between notes and repair vault links
   reconcile      Reconcile statuses from the Pomodoro ledger and dependencies
+  relate         Add or relabel relations between tasks
   rename-drawer  Rename a task drawer and its project sections everywhere
   reroll         Re-roll due prioritized tasks within their priority windows
   restore        Restore archived tasks to their source notes
@@ -24,6 +25,7 @@ Examples:
   bob task move --dry-run          Preview moving tasks and repairing links
   bob task split --dry-run         Preview splitting task notes into tasks
   bob task reconcile --dry-run     Preview task status reconciliation
+  bob task relate --dry-run        Preview linking tasks by relation
   bob task rename-drawer OLD NEW   Preview renaming a drawer everywhere
   bob task reroll --dry-run        Preview re-rolling due prioritized tasks
   bob task restore --dry-run       Preview restoring archived tasks home

@@ -1069,6 +1069,26 @@ const TABLE: &[Entry] = &[
         kind: Kind::FreeText,
     },
     Entry {
+        path: &["task", "relate"],
+        arg: "label",
+        kind: Kind::RelationLabel,
+    },
+    Entry {
+        path: &["task", "relate"],
+        arg: "pull-in",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["task", "relate"],
+        arg: "sources",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["task", "relate"],
+        arg: "to",
+        kind: Kind::FreeText,
+    },
+    Entry {
         path: &["task", "move"],
         arg: "to",
         kind: Kind::FreeText,

@@ -57,6 +57,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob task merge`](task.md#bob-task-merge) | Fold tasks into a task, drawer, or note section |
 | [`bob task move`](task.md#bob-task-move) | Move open tasks between notes and repair vault links |
 | [`bob task reconcile`](task.md#bob-task-reconcile) | Reconcile statuses from the Pomodoro ledger and dependencies |
+| [`bob task relate`](task.md#bob-task-relate) | Add or relabel relations between tasks |
 | [`bob task rename-drawer`](task.md#bob-task-rename-drawer) | Rename a task drawer and its project sections everywhere |
 | [`bob task reroll`](task.md#bob-task-reroll) | Re-roll due prioritized tasks within their priority windows |
 | [`bob task restore`](task.md#bob-task-restore) | Restore archived tasks to their source notes |

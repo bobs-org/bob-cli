@@ -248,6 +248,9 @@ impl NativeCommand {
             }
             NativeCommand::TaskMerge => crate::native::task_merge::build_cli(),
             NativeCommand::TaskMove => crate::native::task_move::build_cli(),
+            NativeCommand::TaskRelate => {
+                crate::native::task_relate::build_cli()
+            }
             NativeCommand::TaskRestore => {
                 crate::native::task_move::build_restore_cli()
             }

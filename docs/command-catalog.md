@@ -92,10 +92,12 @@ Each `entries[]` object:
 | `hosts` | `[]` means every host; otherwise e.g. `["macos"]` |
 | `invalidates` | `tasks` \| `themes` \| `relations` \| `stats` \| `references` \| `plugins` \| `gkeep` \| `bank` |
 
-`args[].slot` is one of `area-note`, `article-note` (the legacy slot for prose notes), `metric`, `pdf`,
-`ref`, `ref-query`, `ref-target`, `relation-label`, `text`, `theme`,
-`url`. The table authors only the slot; name, required, and repeat come
-from clap positionals, defaulting the slot to `text`.
+`args[].slot` is one of `album-root`, `area-note`, `article-note` (the
+legacy slot for prose notes), `metric`, `notebook-root`, `pdf`, `record-set`,
+`record-stem`, `record-type`, `ref`, `ref-query`, `ref-target`,
+`relation-label`, `snooze-when`, `task`, `text`, `theme`, or `url`. The table
+authors only the slot; name, required, and repeat come from clap positionals,
+defaulting the slot to `text`.
 
 ## Argv assembly
 

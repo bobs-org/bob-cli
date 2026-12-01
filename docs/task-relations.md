@@ -3227,7 +3227,7 @@ and plugin work remain contract only.*
 
 ### MD9 `bob task relate`
 
-*Status: contract only; the `relate` phase lands the command.*
+*Status: implemented.*
 
 `bob task relate` joins the [CL1](#cl1-the-rule) / [CP1](#cp1-the-rule)
 explicit-gesture list. It is registered in the `bob task` group
@@ -3249,17 +3249,21 @@ bob task relate [-d] [-f human|json] [-h] [-l LABEL] [-o] [-p PICKS] [-r SECONDS
 Semantics: each SOURCE gains (or is relabelled to) `LABEL → TARGET`
 on its LINKS line, and every configured label effect fires exactly as
 capture `@SOURCE ~TARGET|"LABEL"` would: cancel, complete, merge,
-moves, successor indications, mirrors, prune, recovery, and offers.
+moves, successor indications, mirrors, prune, recovery, and offers. A
+plain relation is used when `--label` is omitted. Sources are planned as
+one authored-order capture batch, so staged earlier items and numbered
+offers match the equivalent multi-item capture draft.
 
 **Hard constraint:** for any vault and edge set, relate's written
 bytes and relation JSON rows equal capture's for the equivalent
 draft.
 
-- **Shell:** the `TaskCommandShell` pattern from
+- **Shell:** `bob task relate` uses the `TaskCommandShell` pattern from
   `src/native/task_merge/command.rs`: maintenance lock, pre-sync,
-  the plan-retry loop, guarded staged writes, one commit
+  bounded re-planning, guarded staged writes, one commit
   (`bob task relate: “{S}” {label} “{T}”`, with `+N` for batches),
-  post-sync, and the `--offline` / `not_a_worktree` modes.
+  post-sync, and the `--offline` / `not_a_worktree` modes. A dry-run
+  bypasses the shell and writer.
 - **JSON:** `schema_version: 1`, `dry_run`, `relation_updates[]`,
   `relation_cancels[]`, `relation_completes[]`, `merges[]`,
   `pull_in` (offers, numbered as capture numbers them),
@@ -3268,9 +3272,7 @@ draft.
 - **Refusals:** id-less source or target (`relate_missing_block_id`,
   because nav prompts for ids first), and every capture refusal code
   unchanged.
-- **Capability probe:** `bob task relate --help` exits 0 once the
-  command ships. Plugins may also consult
-  `bob __catalog --protocol 1` when that is the established pattern.
+- **Capability probe:** `bob task relate --help` exits 0.
 
 ### MD vector index
 
