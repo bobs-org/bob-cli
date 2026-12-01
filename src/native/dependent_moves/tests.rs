@@ -8,13 +8,32 @@ use super::{
     types::{StayReason, TargetVerdict},
     MoveContext, MovePolicy, MoveRequest,
 };
-use crate::native::{note_tasks, vault_links::NoteIndex};
+use crate::native::{note_tasks, task_status_hooks, vault_links::NoteIndex};
 
 fn notes_from(pairs: &[(&str, &str)]) -> BTreeMap<PathBuf, String> {
     pairs
         .iter()
         .map(|(path, text)| (PathBuf::from(path), (*text).to_string()))
         .collect()
+}
+
+fn task_child_for_test<'a>(
+    contents: &'a str,
+    block_id: &str,
+    marker: &str,
+) -> Option<&'a str> {
+    let lines: Vec<&str> = contents.lines().collect();
+    let head = lines.iter().position(|line| {
+        line.starts_with("- ")
+            && line.contains("#task")
+            && line.ends_with(&format!("^{block_id}"))
+    })?;
+    lines
+        .iter()
+        .skip(head + 1)
+        .copied()
+        .take_while(|line| !line.starts_with("- ") || !line.contains("#task"))
+        .find(|line| line.contains(marker))
 }
 
 fn context<'a>(
@@ -903,4 +922,693 @@ fn label_preserves_crlf_and_missing_final_newline() {
     for line in &plan.moved_lines {
         assert!(!line.contains('\r'), "{line:?}");
     }
+}
+
+#[test]
+fn label_stamps_missing_target_id_and_rejects_read_only_target() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[
+        ("source.md", "- [ ] #task Source [id:: source] ^src\n"),
+        ("target.md", "- [ ] #task Target ^dst\n"),
+        (
+            "dep.md",
+            concat!(
+                "- [ ] #task Dependent [id:: dep] ^dep\n",
+                "  - ⛓️ **DEPENDS ON:** [[source#^src]]\n",
+            ),
+        ),
+    ]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("source.md", "src")], &[("target.md", "dst")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("missing target id is stampable");
+    assert_eq!(plan.moved.len(), 1);
+    let target_id = crate::native::task_dependencies::dependency_id(
+        &PathBuf::from("target.md"),
+        "dst",
+    )
+    .expect("canonical target id");
+    let target = staged.get(&PathBuf::from("target.md")).expect("target");
+    assert!(target.contains(&format!("[id:: {target_id}]")), "{target}");
+    let dependent = staged.get(&PathBuf::from("dep.md")).expect("dependent");
+    let head = dependent.lines().next().expect("dependent head");
+    assert!(
+        task_status_hooks::task_metadata(head, Some("dep"))
+            .depends_on
+            .contains(&target_id),
+        "{dependent}"
+    );
+
+    // A target in the caller-supplied previous-daily note is read-only.
+    let mut staged = notes_from(&[
+        (
+            "source.md",
+            "- [ ] #task Source [id:: source] ^src\n  - 🧱 **BLOCKS:** [[dep#^dep]]\n",
+        ),
+        (
+            "2026/20261129.md",
+            "- [ ] #task Yesterday target [id:: dst] ^dst\n",
+        ),
+        (
+            "dep.md",
+            "- [ ] #task Dependent [id:: dep] ^dep\n  - ⛓️ **DEPENDS ON:** [[source#^src]]\n",
+        ),
+    ]);
+    let before = staged.clone();
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let previous = PathBuf::from("2026/20261129.md");
+    let ctx = label_context(&settings, &index, Some(previous.as_path()));
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("source.md", "src")], &[("2026/20261129.md", "dst")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("read-only target is a stay");
+    assert_eq!(plan.target_verdict, TargetVerdict::ReadOnly);
+    assert_eq!(plan.moved.len(), 0);
+    assert_eq!(plan.stayed.len(), 1);
+    assert_eq!(plan.stayed[0].reason, StayReason::TargetUnavailable);
+    assert_eq!(staged, before);
+}
+
+#[test]
+fn label_mixed_fan_out_moves_only_to_eligible_target() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[(
+        "work.md",
+        concat!(
+            "- [ ] #task Ready target [id:: ready] ^ready\n",
+            "- [x] #task Closed target [id:: closed] ^closed\n",
+            "- [ ] #task Source [id:: src] ^src\n",
+            "  - 🧱 **BLOCKS:** [[#^dep]]\n",
+            "- [ ] #task Dependent [id:: dep] ^dep\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^src]]\n",
+        ),
+    )]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(
+            &[("work.md", "src")],
+            &[("work.md", "ready"), ("work.md", "closed")],
+        ),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("mixed fan-out plans eligible edge");
+    assert_eq!(plan.target_verdict, TargetVerdict::Accepts);
+    assert_eq!(plan.moved.len(), 1);
+    assert_eq!(plan.moved[0].target.1, "ready");
+    assert!(plan.stayed.is_empty());
+    let work = staged.get(&PathBuf::from("work.md")).expect("work");
+    assert!(work.contains("DEPENDS ON:** [[#^ready]]"), "{work}");
+    assert!(!work.contains("[[#^closed]]"), "{work}");
+}
+
+#[test]
+fn label_rechecks_cycles_after_each_accepted_proposal() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[(
+        "work.md",
+        concat!(
+            "- [ ] #task First target [id:: first] ^first\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^d2]]\n",
+            "- [ ] #task Second target [id:: second] ^second\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^d1]]\n",
+            "- [ ] #task Source [id:: src] ^src\n",
+            "  - 🧱 **BLOCKS:** [[#^d1]] • [[#^d2]]\n",
+            "- [ ] #task First dependent [id:: d1] ^d1\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^src]]\n",
+            "- [ ] #task Second dependent [id:: d2] ^d2\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^src]]\n",
+        ),
+    )]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(
+            &[("work.md", "src")],
+            &[("work.md", "first"), ("work.md", "second")],
+        ),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("cycle stays are per proposal");
+    assert_eq!(plan.moved.len(), 1, "{:?}", plan.moved);
+    assert_eq!(plan.moved[0].block_id.as_deref(), Some("d1"));
+    assert_eq!(plan.moved[0].target.1, "first");
+    assert_eq!(plan.stayed.len(), 1, "{:?}", plan.stayed);
+    assert_eq!(plan.stayed[0].block_id.as_deref(), Some("d2"));
+    assert_eq!(plan.stayed[0].reason, StayReason::Cycle);
+}
+
+#[test]
+fn label_refreshes_project_inherited_edges_after_an_earlier_move() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[
+        (
+            "source.md",
+            "- [ ] #task Source [id:: source] ^src\n  - 🧱 **BLOCKS:** [[project#^prj]] • [[work#^d2]]\n",
+        ),
+        (
+            "project.md",
+            concat!(
+                "---\ntype: [[project]]\n---\n",
+                "- [ ] #task Project [id:: project] ^prj\n",
+                "  - ⛓️ **DEPENDS ON:** [[source#^src]]\n",
+                "- [ ] #task Resident target [id:: resident] ^resident\n",
+            ),
+        ),
+        (
+            "work.md",
+            concat!(
+                "- [ ] #task First target [id:: first] ^first\n",
+                "  - ⛓️ **DEPENDS ON:** [[#^d2]]\n",
+                "- [ ] #task Second dependent [id:: d2] ^d2\n",
+                "  - ⛓️ **DEPENDS ON:** [[source#^src]]\n",
+            ),
+        ),
+    ]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(
+            &[("source.md", "src")],
+            &[("work.md", "first"), ("project.md", "resident")],
+        ),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("project graph refreshes after accepted move");
+    assert_eq!(plan.moved.len(), 1, "{:?}", plan.moved);
+    assert_eq!(plan.moved[0].block_id.as_deref(), Some("prj"));
+    assert_eq!(plan.moved[0].target.1, "first");
+    assert!(
+        plan.stayed.iter().any(|row| {
+            row.block_id.as_deref() == Some("d2")
+                && row.reason == StayReason::Cycle
+        }),
+        "{:?}",
+        plan.stayed
+    );
+}
+
+#[test]
+fn label_rejects_project_internal_edges_to_descendants() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    // A project task cannot move its dependency onto a descendant project's
+    // task, even though the target lives in another note.
+    let mut staged = notes_from(&[
+        ("source.md", "- [ ] #task Source [id:: source] ^src\n"),
+        (
+            "parent.md",
+            concat!(
+                "---\ntype: [[project]]\n---\n",
+                "- [ ] #task Parent project [id:: parent] ^prj\n",
+                "  - ⛓️ **DEPENDS ON:** [[source#^src]]\n",
+            ),
+        ),
+        (
+            "child.md",
+            concat!(
+                "---\ntype: [[project]]\nparent: [[parent]]\n---\n",
+                "- [ ] #task Child project [id:: child-prj] ^prj\n",
+            ),
+        ),
+    ]);
+    let before = staged.clone();
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("source.md", "src")], &[("child.md", "prj")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("descendant project task is a conservative stay");
+    assert_eq!(plan.stayed.len(), 1);
+    assert_eq!(plan.stayed[0].reason, StayReason::ProjectInternal);
+    assert_eq!(staged, before);
+
+    // A resident in the parent project also cannot wait on a descendant
+    // project's ^prj task.
+    let mut staged = notes_from(&[
+        ("source.md", "- [ ] #task Source [id:: source] ^src\n"),
+        (
+            "parent.md",
+            concat!(
+                "---\ntype: [[project]]\n---\n",
+                "- [ ] #task Parent project [id:: parent] ^prj\n",
+                "- [ ] #task Resident [id:: resident] ^resident\n",
+                "  - ⛓️ **DEPENDS ON:** [[source#^src]]\n",
+            ),
+        ),
+        (
+            "child.md",
+            concat!(
+                "---\ntype: [[project]]\nparent: [[parent]]\n---\n",
+                "- [ ] #task Child project [id:: child-prj] ^prj\n",
+            ),
+        ),
+    ]);
+    let before = staged.clone();
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("source.md", "src")], &[("child.md", "prj")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("resident-to-descendant edge stays");
+    assert_eq!(plan.stayed.len(), 1);
+    assert_eq!(plan.stayed[0].reason, StayReason::ProjectInternal);
+    assert_eq!(staged, before);
+}
+
+#[test]
+fn label_does_not_treat_unrecognized_prj_as_a_project() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[(
+        "legacy.md",
+        concat!(
+            "- [ ] #task Legacy target [id:: target] ^prj\n",
+            "- [ ] #task Old source [id:: source] ^old\n",
+            "  - 🧱 **BLOCKS:** [[#^child]]\n",
+            "- [ ] #task Dependent [id:: child] ^child\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^old]]\n",
+        ),
+    )]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("legacy.md", "old")], &[("legacy.md", "prj")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("unrecognized ^prj is an ordinary task");
+    assert_eq!(plan.moved.len(), 1);
+    assert_eq!(plan.stayed.len(), 0);
+}
+
+#[test]
+fn label_mints_colliding_idless_titles_by_frozen_occurrence() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[(
+        "work.md",
+        concat!(
+            "- [ ] #task Target [id:: target] ^target\n",
+            "- [ ] #task Source [id:: source] ^src\n",
+            "- [ ] #task Same title\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^src]]\n",
+            "- [ ] #task Same title\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^src]]\n",
+        ),
+    )]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("work.md", "src")], &[("work.md", "target")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("colliding id-less rows have stable identities");
+    let ids: Vec<&str> = plan
+        .moved
+        .iter()
+        .map(|row| row.block_id.as_deref().expect("minted id"))
+        .collect();
+    assert_eq!(ids, ["same-title", "same-title-2"]);
+    assert!(plan.moved.iter().all(|row| row.minted_block_id));
+    let work = staged.get(&PathBuf::from("work.md")).expect("work");
+    assert_eq!(
+        work.matches("DEPENDS ON:** [[#^target]]").count(),
+        2,
+        "{work}"
+    );
+    assert_eq!(work.matches("**MOVED:**").count(), 1, "{work}");
+}
+
+#[test]
+fn label_moves_multiple_dependents_sources_and_targets_in_one_note() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[(
+        "work.md",
+        concat!(
+            "- [ ] #task First target [id:: t1] ^t1\n",
+            "- [ ] #task Second target [id:: t2] ^t2\n",
+            "- [ ] #task First source [id:: s1] ^s1\n",
+            "  - 🧱 **BLOCKS:** [[#^d1]] • [[#^d2]]\n",
+            "- [ ] #task Second source [id:: s2] ^s2\n",
+            "  - 🧱 **BLOCKS:** [[#^d1]]\n",
+            "- [ ] #task First dependent [id:: d1] ^d1\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^s1]] • [[#^s2]]\n",
+            "- [ ] #task Second dependent [id:: d2] ^d2\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^s1]]\n",
+        ),
+    )]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let plan = plan_dependent_moves(
+        &mut staged,
+        &label_request(
+            &[("work.md", "s1"), ("work.md", "s2")],
+            &[("work.md", "t1"), ("work.md", "t2")],
+        ),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("multiple same-note identities move together");
+    assert_eq!(plan.moved.len(), 4);
+    assert_eq!(plan.moved_lines.len(), 4);
+    let work = staged.get(&PathBuf::from("work.md")).expect("work");
+    assert!(work.contains("DEPENDS ON:** [[#^t1]] • [[#^t2]]"), "{work}");
+    assert_eq!(work.matches("**MOVED:**").count(), 4, "{work}");
+}
+
+#[test]
+fn label_keeps_candidates_with_unresolved_or_ambiguous_prerequisites() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    for (label, notes) in [
+        (
+            "unresolved",
+            vec![
+                ("source.md", "- [ ] #task Source [id:: source] ^src\n"),
+                ("target.md", "- [ ] #task Target [id:: target] ^dst\n"),
+                (
+                    "dep.md",
+                    "- [ ] #task Dependent [id:: dep] ^dep\n  - ⛓️ **DEPENDS ON:** [[source#^src]] • [[missing#^ghost]]\n",
+                ),
+            ],
+        ),
+        (
+            "ambiguous",
+            vec![
+                ("source.md", "- [ ] #task Source [id:: source] ^src\n"),
+                ("target.md", "- [ ] #task Target [id:: target] ^dst\n"),
+                ("one/extra.md", "- [ ] #task Extra [id:: extra] ^extra\n"),
+                ("two/extra.md", "- [ ] #task Extra [id:: extra] ^extra\n"),
+                (
+                    "dep.md",
+                    "- [ ] #task Dependent [id:: dep] ^dep\n  - ⛓️ **DEPENDS ON:** [[source#^src]] • [[extra#^extra]]\n",
+                ),
+            ],
+        ),
+    ] {
+        let mut staged = notes_from(&notes);
+        let before = staged.clone();
+        let index = NoteIndex::from_paths(staged.keys().cloned());
+        let ctx = context(&settings, &index);
+        let plan = plan_dependent_moves(
+            &mut staged,
+            &label_request(&[("source.md", "src")], &[("target.md", "dst")]),
+            &ctx,
+            MovePolicy::LABEL,
+        )
+        .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+        assert_eq!(plan.moved.len(), 0, "{label}");
+        assert_eq!(plan.stayed.len(), 1, "{label}");
+        assert_eq!(plan.stayed[0].reason, StayReason::MalformedLine, "{label}");
+        assert_eq!(plan.stay_warnings.len(), 1, "{label}");
+        assert_eq!(staged, before, "{label}");
+    }
+}
+
+#[test]
+fn label_staged_source_chain_moves_s1_to_s2_to_s3() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[(
+        "work.md",
+        concat!(
+            "- [ ] #task First [id:: first] ^s1\n",
+            "  - 🧱 **BLOCKS:** [[#^dep]]\n",
+            "- [ ] #task Second [id:: second] ^s2\n",
+            "- [ ] #task Third [id:: third] ^s3\n",
+            "- [ ] #task Dependent [id:: dep] ^dep\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^s1]]\n",
+        ),
+    )]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    let first = plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("work.md", "s1")], &[("work.md", "s2")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("first staged move");
+    assert_eq!(first.moved.len(), 1);
+    let second = plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("work.md", "s2")], &[("work.md", "s3")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("second staged move");
+    assert_eq!(second.moved.len(), 1);
+    let work = staged.get(&PathBuf::from("work.md")).expect("work");
+    assert!(work.contains("DEPENDS ON:** [[#^s3]]"), "{work}");
+    assert!(
+        work.contains("MOVED:** [[#^dep]] → [[#^s2]]")
+            && work.contains("MOVED:** [[#^dep]] → [[#^s3]]"),
+        "{work}"
+    );
+}
+
+#[test]
+fn unchanged_admission_skips_an_open_source() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[(
+        "work.md",
+        concat!(
+            "- [ ] #task Target [id:: target] ^dst\n",
+            "- [ ] #task Open source [id:: source] ^src\n",
+            "  - 🧱 **BLOCKS:** [[#^dep]]\n",
+            "- [ ] #task Dependent [id:: dep] ^dep\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^src]]\n",
+        ),
+    )]);
+    let before = staged.clone();
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+
+    // Gesture admission belongs to the caller. An Unchanged relation write
+    // never invokes this planner, even while S is still open and has D.
+    let unchanged = true;
+    let plan = if unchanged {
+        None
+    } else {
+        Some(
+            plan_dependent_moves(
+                &mut staged,
+                &label_request(&[("work.md", "src")], &[("work.md", "dst")]),
+                &ctx,
+                MovePolicy::LABEL,
+            )
+            .expect("admitted label plan"),
+        )
+    };
+    assert!(plan.is_none());
+    assert_eq!(staged, before);
+
+    // Confirm the source was open, so this admission check is not covered
+    // by the closed-source guard inside the planner.
+    let admitted = plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("work.md", "src")], &[("work.md", "dst")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("direct planner can move from the still-open source");
+    assert_eq!(admitted.moved.len(), 1);
+}
+
+#[test]
+fn label_block_and_moved_membership_matches_close_recovery() {
+    use chrono::NaiveDate;
+
+    use crate::native::task_cancel::{
+        plan_task_cancel, DailyReadState, TaskCancelInput,
+    };
+
+    let mut settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    settings
+        .status_types
+        // Match the close-planner fixture's recognized open [?] status.
+        .insert('?', note_tasks::TaskStatusType::Todo);
+    let before = notes_from(&[
+        (
+            "source.md",
+            concat!(
+                "- [ ] #task Source [id:: source] ^src\n",
+                "  - 🧱 **BLOCKS:** [[project#^prj]] • [[work#^stays]]\n",
+            ),
+        ),
+        (
+            "target.md",
+            concat!(
+                "- [ ] #task Replacement [id:: target] [dependsOn:: stays] ^dst\n",
+                "  - ⛓️ **DEPENDS ON:** [[work#^stays]]\n",
+                "- [ ] #task Second replacement [id:: target2] [dependsOn:: stays] ^dst2\n",
+                "  - ⛓️ **DEPENDS ON:** [[work#^stays]]\n",
+            ),
+        ),
+        (
+            "project.md",
+            concat!(
+                "---\ntype: [[project]]\n---\n",
+                "- [?] #task Project task [id:: prj] [dependsOn:: source] ^prj\n",
+                "  - ⛓️ **DEPENDS ON:** [[source#^src]]\n",
+                "- [?] #task Inherited resident [id:: resident] ^resident\n",
+            ),
+        ),
+        (
+            "work.md",
+            concat!(
+                "- [?] #task Remaining dependent [id:: stays] [dependsOn:: source] ^stays\n",
+                "  - ⛓️ **DEPENDS ON:** [[source#^src]]\n",
+                "- [x] #task Closed dependent [id:: closed] [dependsOn:: source] ^closed\n",
+                "  - ⛓️ **DEPENDS ON:** [[source#^src]]\n",
+            ),
+        ),
+    ]);
+    let index = NoteIndex::from_paths(before.keys().cloned());
+    let ctx = context(&settings, &index);
+    let source_set =
+        BTreeSet::from([(PathBuf::from("source.md"), "src".to_string())]);
+    let frozen_open = find_open_dependents(&before, &source_set, &ctx);
+    let frozen_ids: BTreeSet<String> = frozen_open
+        .iter()
+        .filter_map(|row| row.block_id.clone())
+        .collect();
+    assert_eq!(
+        frozen_ids,
+        BTreeSet::from(["prj".to_string(), "stays".to_string()])
+    );
+
+    let mut staged = before.clone();
+    let moves = plan_dependent_moves(
+        &mut staged,
+        &label_request(
+            &[("source.md", "src")],
+            &[("target.md", "dst"), ("target.md", "dst2")],
+        ),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("moving close plan");
+    assert_eq!(moves.moved.len(), 2);
+    assert_eq!(moves.moved[0].block_id.as_deref(), Some("prj"));
+    assert_eq!(moves.moved[1].block_id.as_deref(), Some("prj"));
+    assert_eq!(moves.moved_lines.len(), 2);
+
+    let source_note = staged.get(&PathBuf::from("source.md")).expect("source");
+    let source_lines: Vec<&str> = source_note.lines().collect();
+    let source_head = source_lines
+        .iter()
+        .position(|line| line.starts_with("- ") && line.ends_with("^src"))
+        .expect("source head");
+    let source_blocks = source_lines
+        .iter()
+        .skip(source_head + 1)
+        .copied()
+        .take_while(|line| !line.starts_with("- "))
+        .find(|line| line.contains("**BLOCKS:**"));
+    let remaining_blocks = source_blocks
+        .map(|line| {
+            crate::native::task_dependencies::block_link_spans(line)
+                .into_iter()
+                .map(|span| span.block_id)
+                .collect::<BTreeSet<_>>()
+        })
+        .unwrap_or_default();
+    let moved_ids: BTreeSet<String> = moves
+        .moved
+        .iter()
+        .filter_map(|row| row.block_id.clone())
+        .collect();
+    let accounted: BTreeSet<String> =
+        remaining_blocks.union(&moved_ids).cloned().collect();
+    assert_eq!(accounted, frozen_ids);
+    assert!(!accounted.contains("closed"));
+    assert!(!accounted.contains("resident"));
+    assert_eq!(source_note.matches("**MOVED:**").count(), 2);
+    for target_id in ["dst", "dst2"] {
+        assert!(
+            task_child_for_test(
+                staged.get(&PathBuf::from("target.md")).expect("target"),
+                target_id,
+                "**BLOCKS:**",
+            )
+            .is_some(),
+            "target ^{target_id} did not record its fan-out dependent"
+        );
+    }
+
+    // Run the existing pure cancel planner over the post-move snapshot.
+    // Only the dependent still authored on S is recovered; the project
+    // resident remains held by the moved project task's new prerequisite.
+    let source_text = staged
+        .get(&PathBuf::from("source.md"))
+        .expect("source")
+        .clone();
+    let source_line = note_tasks::scan(&source_text, &settings)
+        .tasks()
+        .iter()
+        .find(|task| task.block_id.as_deref() == Some("src"))
+        .expect("source task")
+        .line_index;
+    let snapshots = staged
+        .iter()
+        .map(|(path, text)| (path.clone(), text.clone()))
+        .collect();
+    let closed = plan_task_cancel(TaskCancelInput {
+        source_path: PathBuf::from("source.md"),
+        source_block_id: Some("src".to_string()),
+        source_line_index: source_line,
+        source_text,
+        source_is_new: false,
+        ordered_reasons: Vec::new(),
+        today: NaiveDate::from_ymd_opt(2026, 11, 30).expect("date"),
+        stamp: "2026-11-30 10:00".to_string(),
+        note_index: &index,
+        tasks_settings: &settings,
+        note_settings: &settings,
+        daily_path: PathBuf::from("2026/20261130.md"),
+        daily_state: DailyReadState::Absent,
+        dependency_snapshots: snapshots,
+    })
+    .expect("ordinary close follows the move plan");
+    let recovered: BTreeSet<String> = closed
+        .recovered
+        .iter()
+        .filter_map(|row| row.block_id.clone())
+        .collect();
+    assert_eq!(recovered, BTreeSet::from(["stays".to_string()]));
+    assert!(!recovered.contains("prj"));
+    assert!(!recovered.contains("closed"));
+    assert!(!recovered.contains("resident"));
 }

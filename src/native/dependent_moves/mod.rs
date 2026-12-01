@@ -21,6 +21,8 @@ mod types;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vector_tests;
 
 pub(crate) use absorb::absorb_plain_links_between;
 pub(crate) use discovery::{

@@ -447,7 +447,7 @@
       "id": "MD-R5",
       "name": "project_internal stays",
       "notes": {
-        "proj.md": "- [ ] #task Parent project [id:: parent] ^prj\n- [?] #task Child feature [id:: child] ^child\n  - ⛓️ **DEPENDS ON:** [[#^old]]\n- [?] #task Old approach [id:: old] ^old\n  - 🧱 **BLOCKS:** [[#^child]]\n- [ ] #task New approach [id:: new] ^new\n"
+        "proj.md": "---\ntype: [[project]]\n---\n- [ ] #task Parent project [id:: parent] ^prj\n- [?] #task Child feature [id:: child] ^child\n  - ⛓️ **DEPENDS ON:** [[#^old]]\n- [?] #task Old approach [id:: old] ^old\n  - 🧱 **BLOCKS:** [[#^child]]\n- [ ] #task New approach [id:: new] ^new\n"
       },
       "gesture": {
         "source": "proj.md#^old",
@@ -544,7 +544,7 @@
       "id": "MD-R8",
       "name": "Event Task T target_unavailable",
       "notes": {
-        "2026/20261130.md": "- [ ] #task Standup [id:: standup] [start:: 2026-11-30T09:00] [end:: 2026-11-30T09:30] ^standup\n",
+        "2026/20261130.md": "## Events\n- [ ] #task **0900-0930** Standup [id:: standup] ^standup\n",
         "work.md": "- [?] #task Prep standup notes [id:: prep] ^prep\n  - 🧱 **BLOCKS:** [[#^follow]]\n- [?] #task Follow up [id:: follow] ^follow\n  - ⛓️ **DEPENDS ON:** [[#^prep]]\n"
       },
       "gesture": {
@@ -572,7 +572,7 @@
           "work.md#^prep": "  - 🧱 **BLOCKS:** [[#^follow]]"
         }
       },
-      "note": "Event Task detection reuses the existing gcal / Event Task predicate. This fixture uses start/end fields as a stand-in; the planner phase should swap in the project's real Event Task shape if that predicate needs more than those fields."
+      "note": "Event Task detection uses the canonical daily path, ## Events section, and leading time span required by the existing predicate."
     },
     {
       "id": "MD-R9",
@@ -656,7 +656,7 @@
       "id": "MD-R11",
       "name": "id-less D minted and moves",
       "notes": {
-        "work.md": "- [ ] #task GraphQL API [id:: graphql] ^graphql\n- [?] #task Ship v1 via REST [id:: rest] ^rest\n  - 🧱 **BLOCKS:**\n- [?] #task Load test REST [id:: load-test]\n  - ⛓️ **DEPENDS ON:** [[#^rest]]\n"
+        "work.md": "- [ ] #task GraphQL API [id:: graphql] ^graphql\n- [?] #task Ship v1 via REST [id:: rest] ^rest\n  - 🧱 **BLOCKS:**\n- [ ] #task Existing candidate collision ^load-test-rest\n- [?] #task Load test REST [id:: load-test]\n  - ⛓️ **DEPENDS ON:** [[#^rest]]\n"
       },
       "gesture": {
         "source": "work.md#^rest",
@@ -669,6 +669,7 @@
         "moved": [
           {
             "path": "work.md",
+            "block_id": "load-test-rest-2",
             "text": "Load test REST",
             "minted_block_id": true,
             "target": {
@@ -678,9 +679,19 @@
             }
           }
         ],
-        "stayed": []
+        "stayed": [],
+        "moved_lines": [
+          "  - 🧱 **MOVED:** [[#^load-test-rest-2]] → [[#^graphql]]"
+        ],
+        "depends_on": {
+          "work.md#^load-test-rest-2": "  - ⛓️ **DEPENDS ON:** [[#^graphql]]"
+        },
+        "blocks": {
+          "work.md#^graphql": "  - 🧱 **BLOCKS:** [[#^load-test-rest-2]]",
+          "work.md#^rest": null
+        }
       },
-      "blocker": "Exact minted ^id is mint_block_id(description, used) from task-dependencies.md §11.7. The planner phase pins the minted id, the Depends-On / BLOCKS / MOVED bytes, and the empty-BLOCKS preimage on S (this fixture's BLOCKS line is a label-only stub)."
+      "blocker": "The existing ^load-test-rest task forces mint_block_id(description, used) to select the deterministic collision fallback. The empty BLOCKS stub on S disappears after the move."
     },
     {
       "id": "MD-R12",
@@ -806,6 +817,10 @@
           }
         ],
         "stayed": [],
+        "moved_lines": [
+          "  - 🧱 **MOVED:** [[#^load-test]] → [[#^graphql]]",
+          "  - 🧱 **MOVED:** [[#^load-test]] → [[#^graphql]]"
+        ],
         "depends_on": {
           "work.md#^load-test": "  - ⛓️ **DEPENDS ON:** [[#^graphql]]"
         },
@@ -821,11 +836,12 @@
       "id": "MD-R15",
       "name": "^prj dependent moves once residents untouched",
       "notes": {
-        "roost.md": "- [?] #task Roost skill [id:: roost-skill] ^prj\n  - ⛓️ **DEPENDS ON:** [[#^old-impl]]\n- [ ] #task Roost resident [id:: resident] ^resident\n- [?] #task Old impl [id:: old-impl] ^old-impl\n  - 🧱 **BLOCKS:** [[#^prj]]\n- [ ] #task New impl [id:: new-impl] ^new-impl\n"
+        "roost.md": "---\ntype: [[project]]\n---\n- [?] #task Roost skill [id:: roost-skill] ^prj\n  - ⛓️ **DEPENDS ON:** [[#^old-impl]]\n- [ ] #task Roost resident [id:: resident] ^resident\n- [?] #task Old impl [id:: old-impl] ^old-impl\n  - 🧱 **BLOCKS:** [[#^prj]]\n",
+        "outside.md": "- [ ] #task New impl [id:: new-impl] ^new-impl\n"
       },
       "gesture": {
         "source": "roost.md#^old-impl",
-        "target": "roost.md#^new-impl",
+        "target": "outside.md#^new-impl",
         "label": "superseded by",
         "effect": "cancel"
       },
@@ -837,7 +853,7 @@
             "block_id": "prj",
             "text": "Roost skill",
             "target": {
-              "path": "roost.md",
+              "path": "outside.md",
               "block_id": "new-impl",
               "text": "New impl"
             }
@@ -845,13 +861,13 @@
         ],
         "stayed": [],
         "moved_lines": [
-          "  - 🧱 **MOVED:** [[#^prj]] → [[#^new-impl]]"
+          "  - 🧱 **MOVED:** [[#^prj]] → [[outside#^new-impl]]"
         ],
         "depends_on": {
-          "roost.md#^prj": "  - ⛓️ **DEPENDS ON:** [[#^new-impl]]"
+          "roost.md#^prj": "  - ⛓️ **DEPENDS ON:** [[outside#^new-impl]]"
         },
         "blocks": {
-          "roost.md#^new-impl": "  - 🧱 **BLOCKS:** [[#^prj]]",
+          "outside.md#^new-impl": "  - 🧱 **BLOCKS:** [[roost#^prj]]",
           "roost.md#^old-impl": null
         }
       }
@@ -860,11 +876,12 @@
       "id": "MD-R16",
       "name": "S is ^prj only authored incoming edges move",
       "notes": {
-        "roost.md": "- [?] #task Roost skill [id:: roost-skill] ^prj\n  - 🧱 **BLOCKS:** [[#^authored]]\n- [?] #task Authored waiter [id:: authored] ^authored\n  - ⛓️ **DEPENDS ON:** [[#^prj]]\n- [?] #task Resident waiter [id:: resident] ^resident\n- [ ] #task Replacement project [id:: replacement] ^replacement\n"
+        "roost.md": "---\ntype: [[project]]\n---\n- [?] #task Roost skill [id:: roost-skill] ^prj\n  - 🧱 **BLOCKS:** [[#^authored]]\n- [?] #task Authored waiter [id:: authored] ^authored\n  - ⛓️ **DEPENDS ON:** [[#^prj]]\n- [?] #task Resident waiter [id:: resident] ^resident\n",
+        "outside.md": "- [ ] #task Replacement project [id:: replacement] ^replacement\n"
       },
       "gesture": {
         "source": "roost.md#^prj",
-        "target": "roost.md#^replacement",
+        "target": "outside.md#^replacement",
         "label": "superseded by",
         "effect": "cancel"
       },
@@ -876,7 +893,7 @@
             "block_id": "authored",
             "text": "Authored waiter",
             "target": {
-              "path": "roost.md",
+              "path": "outside.md",
               "block_id": "replacement",
               "text": "Replacement project"
             }
@@ -884,13 +901,13 @@
         ],
         "stayed": [],
         "moved_lines": [
-          "  - 🧱 **MOVED:** [[#^authored]] → [[#^replacement]]"
+          "  - 🧱 **MOVED:** [[#^authored]] → [[outside#^replacement]]"
         ],
         "depends_on": {
-          "roost.md#^authored": "  - ⛓️ **DEPENDS ON:** [[#^replacement]]"
+          "roost.md#^authored": "  - ⛓️ **DEPENDS ON:** [[outside#^replacement]]"
         },
         "blocks": {
-          "roost.md#^replacement": "  - 🧱 **BLOCKS:** [[#^authored]]",
+          "outside.md#^replacement": "  - 🧱 **BLOCKS:** [[roost#^authored]]",
           "roost.md#^prj": null
         }
       },

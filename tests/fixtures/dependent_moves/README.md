@@ -35,15 +35,24 @@ Stay reasons are the MD3 codes: `is_target`, `cycle`,
 `project_internal`, `target_unavailable`, `malformed_line`,
 `read_only`. Closed dependents are omitted, not stayed.
 
-`MD-R11` leaves the minted `^id` and the rewritten lines to the
-planner phase (`mint_block_id` from `docs/task-dependencies.md`
-§11.7). `MD-R8` uses start/end fields as an Event Task stand-in.
+`MD-R11` pins the exact minted `^id`, collision handling, and complete
+Depends-On, BLOCKS, and MOVED postimages (`mint_block_id` from
+`docs/task-dependencies.md` §11.7). The empty BLOCKS stub on S disappears.
+`MD-R8` uses the canonical daily path, `## Events`, and a leading time
+span recognized by the existing Event Task predicate.
 `MD-R10` is the previous-daily fixture: run it with today =
 2026-11-30 so `2026/20261129.md` is the previous daily note.
 `MD-R-A`–`MD-R-E` are the vault research cases (Roost, WhisperFlow,
 Write introduction, Real ID, Video). Case C is `is_target` under
 MD3 (the only dependent of S is T); the true T-waits-on-D cycle is
-`MD-R4`.
+`MD-R4`. The project cases `MD-R5`, `MD-R15`, and `MD-R16` carry real
+project frontmatter. `MD-R15` places its replacement outside the
+project, and `MD-R16` separates authored incoming dependents from local
+inherited residents. Production recognition must still ignore an
+unrecognized `^prj` task.
+
+`MD-R14` asserts the one aggregate `(D,T)` move and both source-specific
+MOVED lines. Its Depends-On and BLOCKS postimages remain deduplicated.
 
 ## Copy
 

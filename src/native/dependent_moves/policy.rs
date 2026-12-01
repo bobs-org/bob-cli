@@ -113,6 +113,9 @@ struct FrozenOccurrence {
     path: PathBuf,
     block_id: Option<String>,
     description: String,
+    /// Ordinal among id-less rows with this title in the frozen note.
+    /// It survives line insertions and earlier row mutations.
+    idless_ordinal: usize,
 }
 
 /// Task facts relocated fresh from the current staged text.
@@ -129,18 +132,36 @@ enum LocateOutcome {
     Missing,
 }
 
+fn idless_title_ordinal(
+    staged: &BTreeMap<PathBuf, String>,
+    context: &MoveContext<'_>,
+    path: &Path,
+    line_index: usize,
+    description: &str,
+) -> usize {
+    let Some(contents) = staged.get(path) else {
+        return 0;
+    };
+    note_tasks::scan(contents, context.task_settings)
+        .tasks()
+        .iter()
+        .filter(|task| {
+            task.block_id.is_none()
+                && task.description == description
+                && task.line_index < line_index
+        })
+        .count()
+}
+
 /// Locate one occurrence in the current staged text. Dependents minted
-/// earlier in this invocation are found by their new block id and
-/// verified to still wait on `source`; otherwise id-less dependents are
-/// matched by description plus a live wait on `source`, taking the
-/// `ordinal`-th match so colliding titles stay distinct.
+/// earlier in this invocation are keyed by their frozen title ordinal,
+/// so colliding id-less titles stay distinct across writes and sources.
 fn locate_dependent(
     staged: &BTreeMap<PathBuf, String>,
     context: &MoveContext<'_>,
     occurrence: &FrozenOccurrence,
-    ordinal: usize,
     source: &(PathBuf, String),
-    minted: &BTreeMap<(PathBuf, String), String>,
+    minted: &BTreeMap<(PathBuf, String, usize), String>,
 ) -> LocateOutcome {
     let path = &occurrence.path;
     if let Some(known_block) = occurrence
@@ -149,7 +170,11 @@ fn locate_dependent(
         .map(str::to_string)
         .or_else(|| {
             minted
-                .get(&(path.clone(), occurrence.description.clone()))
+                .get(&(
+                    path.clone(),
+                    occurrence.description.clone(),
+                    occurrence.idless_ordinal,
+                ))
                 .cloned()
         })
     {
@@ -189,7 +214,7 @@ fn locate_dependent(
             // scan only when the frozen occurrence itself is id-less.
             if occurrence.block_id.is_none() {
                 return locate_idless(
-                    staged, context, occurrence, ordinal, source,
+                    staged, context, occurrence, source, minted,
                 );
             }
             return LocateOutcome::Missing;
@@ -201,46 +226,59 @@ fn locate_dependent(
             open: found.status_type.is_open(),
         });
     }
-    locate_idless(staged, context, occurrence, ordinal, source)
+    locate_idless(staged, context, occurrence, source, minted)
 }
 
 fn locate_idless(
     staged: &BTreeMap<PathBuf, String>,
     context: &MoveContext<'_>,
     occurrence: &FrozenOccurrence,
-    ordinal: usize,
     source: &(PathBuf, String),
+    minted: &BTreeMap<(PathBuf, String, usize), String>,
 ) -> LocateOutcome {
     let Some(contents) = staged.get(&occurrence.path) else {
         return LocateOutcome::Missing;
     };
     let scan = note_tasks::scan(contents, context.task_settings);
+    let minted_ids: BTreeSet<&str> = minted
+        .iter()
+        .filter_map(|((path, description, _), block_id)| {
+            (path == &occurrence.path && description == &occurrence.description)
+                .then_some(block_id.as_str())
+        })
+        .collect();
     let mut matches: Vec<_> = scan
         .tasks()
         .iter()
         .filter(|task| {
-            task.block_id.is_none()
-                && task.description == occurrence.description
-        })
-        .filter(|task| {
-            waits_on_source_live(
-                staged,
-                context,
-                &occurrence.path,
-                task.line_index,
-                None,
-                source,
-            )
+            task.description == occurrence.description
+                && (task.block_id.is_none()
+                    || task
+                        .block_id
+                        .as_deref()
+                        .is_some_and(|block| minted_ids.contains(block)))
         })
         .collect();
     matches.sort_by_key(|task| task.line_index);
-    match matches.into_iter().nth(ordinal) {
-        Some(found) => LocateOutcome::Found(LocatedTask {
-            line_index: found.line_index,
-            block_id: None,
-            description: found.description.clone(),
-            open: found.status_type.is_open(),
-        }),
+    match matches.into_iter().nth(occurrence.idless_ordinal) {
+        Some(found) => {
+            if !waits_on_source_live(
+                staged,
+                context,
+                &occurrence.path,
+                found.line_index,
+                found.block_id.as_deref(),
+                source,
+            ) {
+                return LocateOutcome::Missing;
+            }
+            LocateOutcome::Found(LocatedTask {
+                line_index: found.line_index,
+                block_id: found.block_id.clone(),
+                description: found.description.clone(),
+                open: found.status_type.is_open(),
+            })
+        }
         None => LocateOutcome::Missing,
     }
 }
@@ -583,6 +621,13 @@ pub(crate) fn plan_label_moves(
                     path: dependent.path.clone(),
                     block_id: dependent.block_id.clone(),
                     description: dependent.description.clone(),
+                    idless_ordinal: idless_title_ordinal(
+                        staged,
+                        context,
+                        &dependent.path,
+                        dependent.line_index,
+                        &dependent.description,
+                    ),
                 },
             );
             frozen_dependents.push(dependent);
@@ -608,7 +653,8 @@ pub(crate) fn plan_label_moves(
 
     let mut graph = build_label_graph(staged, context);
     let mut dirty = false;
-    let mut minted: BTreeMap<(PathBuf, String), String> = BTreeMap::new();
+    let mut minted: BTreeMap<(PathBuf, String, usize), String> =
+        BTreeMap::new();
     let mut minted_per_note: BTreeMap<PathBuf, HashSet<String>> =
         BTreeMap::new();
     let mut moved_pairs: BTreeSet<((PathBuf, String), (PathBuf, String))> =
@@ -624,13 +670,6 @@ pub(crate) fn plan_label_moves(
     let mut s_mirror_removals: Vec<((PathBuf, String), (PathBuf, String))> =
         Vec::new();
 
-    // Ordinal per (source, identity, note) so colliding id-less titles
-    // take distinct matches in frozen line order.
-    let mut ordinal_seen: BTreeMap<
-        ((PathBuf, String), String, PathBuf),
-        usize,
-    > = BTreeMap::new();
-
     for (source_index, source) in open_sources.iter().enumerate() {
         let occs = occurrences.get(source).cloned().unwrap_or_default();
         for occ in &occs {
@@ -638,32 +677,22 @@ pub(crate) fn plan_label_moves(
                 graph = build_label_graph(staged, context);
                 dirty = false;
             }
-            let ordinal_key = (
-                source.clone(),
-                occ.block_id.clone().unwrap_or_default()
-                    + "\u{0}"
-                    + &occ.description,
-                occ.path.clone(),
-            );
-            let ordinal = ordinal_seen.get(&ordinal_key).copied().unwrap_or(0);
-            ordinal_seen.insert(ordinal_key, ordinal + 1);
-            let located = match locate_dependent(
-                staged, context, occ, ordinal, source, &minted,
-            ) {
-                LocateOutcome::Found(task) => task,
-                LocateOutcome::Duplicate(task) => {
-                    push_stay(
-                        &mut stayed,
-                        &mut stay_warnings,
-                        &occ.path,
-                        &task,
-                        StayReason::MalformedLine,
-                        "duplicate block identity; left untouched",
-                    );
-                    continue;
-                }
-                LocateOutcome::Missing => continue,
-            };
+            let located =
+                match locate_dependent(staged, context, occ, source, &minted) {
+                    LocateOutcome::Found(task) => task,
+                    LocateOutcome::Duplicate(task) => {
+                        push_stay(
+                            &mut stayed,
+                            &mut stay_warnings,
+                            &occ.path,
+                            &task,
+                            StayReason::MalformedLine,
+                            "duplicate block identity; left untouched",
+                        );
+                        continue;
+                    }
+                    LocateOutcome::Missing => continue,
+                };
             if !located.open {
                 continue;
             }
@@ -780,7 +809,11 @@ pub(crate) fn plan_label_moves(
                         continue;
                     };
                     minted.insert(
-                        (occ.path.clone(), located.description.clone()),
+                        (
+                            occ.path.clone(),
+                            located.description.clone(),
+                            occ.idless_ordinal,
+                        ),
                         minted_id.clone(),
                     );
                     dirty = true;
@@ -799,8 +832,8 @@ pub(crate) fn plan_label_moves(
                     path: dependent.0.clone(),
                     block_id: Some(dependent.1.clone()),
                     description: located.description.clone(),
+                    idless_ordinal: occ.idless_ordinal,
                 },
-                0,
                 source,
                 &minted,
             );
@@ -846,9 +879,11 @@ pub(crate) fn plan_label_moves(
             moved_texts
                 .entry(dependent.clone())
                 .or_insert_with(|| located.description.clone());
-            if minted
-                .contains_key(&(occ.path.clone(), located.description.clone()))
-            {
+            if minted.contains_key(&(
+                occ.path.clone(),
+                located.description.clone(),
+                occ.idless_ordinal,
+            )) {
                 minted_moves.insert(dependent.clone());
             }
             for target_index in &accepted {
@@ -1254,7 +1289,7 @@ enum ChildShape {
 /// malformed, uncertain, empty, or absent.
 fn dependent_child_shape(
     staged: &BTreeMap<PathBuf, String>,
-    _context: &MoveContext<'_>,
+    context: &MoveContext<'_>,
     path: &Path,
     line_index: usize,
 ) -> ChildShape {
@@ -1281,6 +1316,33 @@ fn dependent_child_shape(
     };
     if block_link_spans(original).len() != links.len() {
         return ChildShape::Other;
+    }
+    // A label move is all-or-nothing for this candidate. Keep the whole
+    // Depends-On child untouched when any prerequisite is unresolved or
+    // ambiguous; merge retains its separate breadcrumb-preserving policy.
+    let index = context.note_index.with_additional(staged.keys().cloned());
+    for link in links {
+        let Some(identity) = resolve_dependency_identity(
+            &index,
+            path,
+            &link.target,
+            &link.block_id,
+        ) else {
+            return ChildShape::Other;
+        };
+        let Some(contents) = staged.get(&identity.0) else {
+            return ChildShape::Other;
+        };
+        let matching = note_tasks::scan(contents, context.task_settings)
+            .tasks()
+            .iter()
+            .filter(|task| {
+                task.block_id.as_deref() == Some(identity.1.as_str())
+            })
+            .count();
+        if matching != 1 {
+            return ChildShape::Other;
+        }
     }
     ChildShape::Accepted
 }
@@ -1367,6 +1429,13 @@ fn malformed_candidates(
                     path: path.clone(),
                     block_id: task.block_id.clone(),
                     description: task.description.clone(),
+                    idless_ordinal: idless_title_ordinal(
+                        staged,
+                        context,
+                        path,
+                        task.line_index,
+                        &task.description,
+                    ),
                 });
             }
         }
