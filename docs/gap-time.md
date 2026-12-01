@@ -298,10 +298,22 @@ separate plugin phase.
 
 ### Obsidian
 
-The Day Strip GAPS fact, the shared day-ribbon renderer, the period weave and
-When view, and the Stats Dash coverage/gaps tiles and Gap time panels land
-in `day-strip-ribbon`, `period-strip-when`, and `stats-dash-gap-time`. No
-plugin changes here.
+The Day Strip carries GAPS as its sixth fact with a today-only
+`┄ +<open> open` hint (its own keyboard stop opening Stats with D pinned and
+`gaps` focused), and the shared day ribbon above the lanes: sessions as beads
+in the lane hue (off-clock beads dashed), gaps as neutral hairlines labelled
+only where bob marks them `labelled`, the open gap as a dashed accent thread
+to a now tick, and the running bead ending at now. Hovering shows the exact
+copy-deck tooltips; clicking a gap (today only) copies its `x=~HHMM` fill
+verbatim, clicking a session opens its ledger line, and clicking blank track
+opens Stats with D pinned and `gaps` focused. The ribbon is one `role="img"`
+tab stop with bob's spoken summary; Left/Right walk segments and Enter acts.
+A 60-second clock advances only the live edge from bob's `as_of`; settled
+totals stay authoritative. `Toggle Day ribbon` and `stats.day_ribbon`
+(default `true`) hide or restore the ribbon while leaving GAPS available.
+See [Day strip](stats.md#day-strip) for the contract and budgets. The period
+weave and When view, and the Stats Dash coverage/gaps tiles and Gap time
+panels, land in `period-strip-when` and `stats-dash-gap-time`.
 
 ### Capture panel
 

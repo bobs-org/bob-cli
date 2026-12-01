@@ -1547,7 +1547,7 @@ fallback says `<ClockName> by area` (for example `Total by type`). The group sen
 ### Day strip
 
 The Day strip is the daily member of Bob's stats-strip family. Period notes
-use the same five facts, typical line, home/type lanes, and parts columns;
+use the same six facts, typical line, home/type lanes, and parts columns;
 `bob periods show <PERIOD> -f json` supplies their render-ready data. See
 [Period reports](periods.md#period-reports) for its JSON contract and the
 week, quarter, year, and all-time members.
@@ -1562,8 +1562,8 @@ the separator above the badges. A read-only Bank Badge follows the strip
 for the same day when it has counted money or waiting rows. `## Pomodoros` carries no total; the
 strip repeats it, so the heading stays bare.
 
-Line 1 holds five facts (`worked`, `reviewed`, `done`, `created`,
-`review_closed`, in that order). Each fact stacks three tiers: the
+Line 1 holds six facts (`worked`, `reviewed`, `done`, `created`,
+`review_closed`, `gaps`, in that order). Each fact stacks three tiers: the
 report's metric label (small, uppercased, muted), the D point value
 (large, tabular), and a quiet sentence-case typical-day line that keeps
 its space on every fact, boolean and skeleton included. Facts share the
@@ -1616,7 +1616,34 @@ a quiet `◌ +<Bob's off-clock display> off-clock` hint renders below WORKED bes
 when only the numeric share survives; missing, zero, invalid, and older reports show no hint). The hint is its
 own keyboard stop and opens Stats with D pinned and the Off-clock lens selected; ordinary WORKED facts and lane
 actions explicitly open Worked so a remembered Off-clock choice never changes their meaning. A metric hidden by
-`stats.hide` is omitted from the strip, not faked.
+`stats.hide` is omitted from the strip, not faked. The sixth fact is GAPS:
+settled uncovered minutes inside the day's span of timed Pomodoros, with
+bob's typical line unchanged; an older bob without `gaps` omits the fact.
+Today only, a quiet `┄ +<open display> open` hint renders below GAPS beside
+the typical line. It is its own keyboard stop and opens Stats with D pinned
+and `gaps` focused. Worked keeps its existing meaning while Gap Time counts
+off-clock sessions as tracked.
+
+Below the facts sits the shared day ribbon, painted from the report's
+`day_spans` block for D (supported `version: 1` only; absent blocks, unknown
+versions, and no-span days paint no ribbon, and a day covered by the metric
+series but omitted from `day_spans` degrades safely instead of borrowing
+another date). Its left legend reads `<start> → <end> · span <display>`;
+today's right side reads `<coverage> tracked · so far · HH:MM`, past days
+read `<coverage> tracked`. Sessions paint as beads in the lane hue (roots in
+Both/Roots, types in Types) with off-clock beads in the same identity at a
+light tint and dashed outline; gaps are neutral hairlines labelled only where
+bob marks them `labelled`; the open gap is a dashed accent thread to a now
+tick and the running bead ends at now. A 60-second clock advances only the
+live edge from bob's `as_of` while a live current-day ribbon is visible.
+Hovering shows the exact Gap Time tooltip; clicking a gap (today only) copies
+its `x=~HHMM` fill verbatim, clicking a session opens its ledger line, and
+clicking blank track opens Stats with D pinned and `gaps` focused. The ribbon
+is one `role="img"` tab stop labelled with bob's spoken summary; Left/Right
+walk segments, Enter acts, and doubtful days show a `◆` warning with an
+actionable row that jumps to the ledger line. `Toggle Day ribbon` and
+`stats.day_ribbon` (default `true`) hide or restore the ribbon while leaving
+GAPS and the other facts available.
 
 A quiet switch at the right of the top lane cycles both bars → root
 parents only → types only. It speaks the strip's own marks: a `●` dot for
@@ -1754,7 +1781,13 @@ row sits `~.35em` below the facts, its bar `~.45em` below that row, and a
 following lane row `~.6em` below the bar, with no card, border, background, shadow, or button.
 The `.6em` gap follows a bar. Height budget at a 16 px base: at most 132 px when the facts fit on one
 line (540 and 700 px), at most 198 px when they wrap once (410 px); single-lane
-views hold at most 100 px one-line and 166 px wrapped.
+views hold at most 100 px one-line and 166 px wrapped. A painted hint adds at
+most 10 px and the painted ribbon adds an explicit at most 46 px (24.5 px
+measured, 44.8 px with the doubtful-day warning row); ribbon-off, hint-less
+strips keep the lane budgets. Six facts share one line at 540 px: below a
+38 em container the facts tighten their side padding (0.5 em to 0.35 em) and
+the reference line its gaps so the sixth fact's reference fits without
+clipping; wider strips keep the roomier spacing.
 
 Data: the strip reuses the cached default Stats report when that report
 is day-grouped, its daily series covers every date D−7…D, and D is
@@ -1786,6 +1819,11 @@ Day stats bars` command set one view for every Day strip on the device; the
 view is remembered on this device. Period strips keep their own chart view
 and the `Cycle period stats charts` command, independent of the Day preference.
 `stats.day_strip` and `Toggle Day stats` still govern the automatic Day strip.
+`stats.day_ribbon` in `~/.config/bob/config.yml` (default `true`) gates the
+shared day ribbon; hiding it leaves GAPS and the other facts available, and a
+config or session change repaints from cache without writing settings or note
+content. The `Toggle Day ribbon` command toggles the ribbon for the current
+plugin session.
 `stats.bank_badge` (default `true`, with `stats.bank_chip` as an alias)
 controls the Bank Badge after every Day and period strip, including fences.
 `stats.bank_period` (default `true`) independently gates the Bank Period Charts

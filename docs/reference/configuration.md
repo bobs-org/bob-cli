@@ -383,13 +383,14 @@ keys, steps, and values. See [scheduler gates and results](../tick.md).
 | Key | Type and allowed values | Default | Effect |
 | --- | --- | --- | --- |
 | `stats.range` | Range string: `7d`, `4w`, `3m`, `1y`, `Nd/Nw/Nm/Ny`, `all`, or inclusive `YYYY-MM-DD..YYYY-MM-DD` | `4w` | Default report window. |
-| `stats.overview` | Sequence of nonempty metric IDs | `[worked, reviewed, done, created, net, review_closed]` | Metric IDs shown in the overview; repeated IDs are deduplicated. |
+| `stats.overview` | Sequence of nonempty metric IDs | `[worked, reviewed, done, created, net, review_closed]` | Metric IDs shown in the overview; repeats are deduplicated. |
 | `stats.hide` | Sequence of nonempty metric IDs | `[]` | Hides metrics from lists and selection, keeping evaluation. |
-| `stats.since` | ISO date `YYYY-MM-DD` | Unset | Lower bound for inferred metric start dates. |
-| `stats.metrics` | Mapping from ID to metric definition | `{}` | Adds or replaces a metric; kinds and fields follow the nested table. |
+| `stats.since` | ISO date `YYYY-MM-DD` | Unset | Lower bound for metric start dates. |
+| `stats.metrics` | Mapping from ID to metric definition | `{}` | Adds or replaces a metric; see the nested table. |
 | `stats.bank_badge` | Boolean | `true` | Badge gate. |
-| `stats.bank_chip` | Boolean | Unset | Alias when badge unset. |
+| `stats.bank_chip` | Boolean | Unset | Badge alias. |
 | `stats.bank_period` | Boolean | `true` | Period Charts gate. |
+| `stats.day_ribbon` | Boolean | `true` | Day ribbon gate. |
 
 Each `stats.metrics.<id>` entry uses `label` plus `kind`: `pomodoro`,
 `tasks`, `checklist`, `field`, `journal`, `formula`, or `span`.
