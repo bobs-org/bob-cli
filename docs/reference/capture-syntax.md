@@ -915,11 +915,10 @@ Contract: [Shifting the current Pomodoro](../capture.md#shifting-the-current-pom
 
 ### `=` / `=<X>` {#equals-start}
 
-Start today's next future Pomodoro now with `se<X>` timing (`=` is 25
-minutes, `=3` is 15, `=-2` is 25 minutes with a 10-minute earlier offset,
-`=+2` is 25 minutes with a 10-minute later offset), or
-restart the running session with that timing. A restart prints an override
-warning. The item must contain only the start token. An empty-suffix start of
+`=` starts or restarts today's next future Pomodoro with `se<X>` timing: it
+defaults to 25 minutes and fits before the next event; `=5` keeps 25 minutes,
+`=3` is 15, and `=-2`/`=+2` shift a 25-minute start 10 minutes earlier/later.
+Restarts warn. Use the start token alone. An empty-suffix start of
 a `MEET` session takes the span of its next back-to-back Event Tasks instead
 and writes `[off:: Nm]` when that run is off-clock: see [MEET starts follow
 the calendar](../capture.md#meet-starts-follow-the-calendar). Every other

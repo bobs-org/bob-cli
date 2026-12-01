@@ -139,7 +139,8 @@ The marker-only `@mac_inbox:outline` links the existing task and raises Ready
 to Next. A Task Link is the dedicated `[[mac_inbox#^outline]]` child bullet
 in the daily note; the task itself stays in `mac_inbox.md`. `=3` starts the
 queued session's timer and leaves the task Next; the close records its work
-outcome. Units are five minutes, and bare `=` means 25 minutes.
+outcome. Units are five minutes; a bare `=` defaults to 25 minutes and fits
+before the next event when needed. Type `=5` to keep the full 25 minutes.
 Quote session tokens in Zsh. Linking and starting can also
 be one transaction: `bob capture '@mac_inbox:outline=3'`.
 

@@ -927,6 +927,24 @@ pub(super) fn plan_capture_batch_with_config_path(
         for parsed_item in parsed_items[item_start..group_end].iter().cloned() {
             let fanout_context = parsed_item.fanout.clone();
             let warning_start = warnings.len();
+            let start_fit = match &parsed_item.parsed.kind {
+                capture_language::CaptureKind::Pomodoro {
+                    start: Some(spec),
+                    pomodoro_name,
+                    ..
+                }
+                | capture_language::CaptureKind::PomodoroLink {
+                    start: Some(spec),
+                    pomodoro_name,
+                    ..
+                } => Some((spec.clone(), pomodoro_name.clone())),
+                capture_language::CaptureKind::PomodoroStart {
+                    spec,
+                    pomodoro_name,
+                    ..
+                } => Some((spec.clone(), pomodoro_name.clone())),
+                _ => None,
+            };
             let item_number = parsed_item.index + 1;
             let error_context =
                 capture_error_context(item_number, &parsed_item);
@@ -996,6 +1014,35 @@ pub(super) fn plan_capture_batch_with_config_path(
                 error.message = format!("{error_context}: {}", error.message);
                 error
             })?;
+            if let Some((spec, typed_name)) = start_fit {
+                let before = pre_day.clone().or_else(|| {
+                    planner
+                        .loaded_texts(&day_file)
+                        .map(|(original, _)| original)
+                });
+                if let Some(before) = before {
+                    let after = planner.read_existing(&day_file)?;
+                    let vault = SnapshotCloseVault::from_planner(
+                        &planner,
+                        &request.bob_dir,
+                    );
+                    let day_relative =
+                        close_day_relative(&request.bob_dir, &day_file);
+                    if let Some(updated) = apply_default_fit_to_item(
+                        &mut planned,
+                        &spec,
+                        typed_name.as_deref(),
+                        &before,
+                        &after,
+                        today,
+                        now,
+                        Some(&vault),
+                        Some(Path::new(&day_relative)),
+                    )? {
+                        planner.stage(&day_file, updated)?;
+                    }
+                }
+            }
             planned.result.list = item_list;
             planned.result.fanout = fanout_context;
             planned.result.consumed_links = planner.take_consumed_links();

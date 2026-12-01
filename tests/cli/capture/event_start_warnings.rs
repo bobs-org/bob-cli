@@ -32,6 +32,37 @@ fn write_day(
     (temp, vault, day_file)
 }
 
+fn assert_fit_draft_same_day(
+    name: &str,
+    contents: &str,
+    now: &str,
+    uncounted: &str,
+    counted: &str,
+) {
+    let (_left_temp, left_vault, left_day) =
+        write_day(&format!("{name}-uncounted"), contents);
+    let (_right_temp, right_vault, right_day) =
+        write_day(&format!("{name}-counted"), contents);
+    let uncounted_json =
+        capture_json(&left_vault, &left_day, now, &[uncounted]);
+    let counted_json = capture_json(&right_vault, &right_day, now, &[counted]);
+    assert!(
+        uncounted_json["pomodoro_start"]
+            .get("default_fit")
+            .is_some(),
+        "{uncounted_json}"
+    );
+    assert!(
+        counted_json["pomodoro_start"].get("default_fit").is_none(),
+        "{counted_json}"
+    );
+    assert_eq!(
+        fs::read_to_string(&left_day).expect("uncounted day"),
+        fs::read_to_string(&right_day).expect("counted day"),
+        "{name}: `{uncounted}` must write the same ledger as `{counted}`"
+    );
+}
+
 fn capture_json(
     vault: &Path,
     day_file: &Path,
@@ -67,7 +98,7 @@ fn past_event_warning(json: &Value) -> &Value {
 fn start_warns_with_fit_draft_and_event_conflict() {
     let (_temp, vault, day_file) =
         write_day("bob-cli-event-warn-start", STANDUP_DAY);
-    let json = capture_json(&vault, &day_file, "2026-11-01 11:50:00", &["="]);
+    let json = capture_json(&vault, &day_file, "2026-11-01 11:50:00", &["=5"]);
     let start = &json["pomodoro_start"];
     assert_eq!(start["start"], "1150");
     assert_eq!(start["end"], "1215");
@@ -96,7 +127,7 @@ fn start_warns_with_fit_draft_and_event_conflict() {
 fn later_start_fit_draft_keeps_the_plus_offset() {
     let (_temp, vault, day_file) =
         write_day("bob-cli-event-warn-later-start", STANDUP_DAY);
-    let json = capture_json(&vault, &day_file, "2026-11-01 11:50:00", &["=+"]);
+    let json = capture_json(&vault, &day_file, "2026-11-01 11:50:00", &["=5+"]);
     let start = &json["pomodoro_start"];
     assert_eq!(start["start"], "1155");
     assert_eq!(start["end"], "1220");
@@ -108,7 +139,7 @@ fn later_start_fit_draft_keeps_the_plus_offset() {
 fn off_clock_event_warns_like_any_other_open_event() {
     let (_temp, vault, day_file) =
         write_day("bob-cli-event-warn-untracked", UNTRACKED_DAY);
-    let json = capture_json(&vault, &day_file, "2026-11-01 11:50:00", &["="]);
+    let json = capture_json(&vault, &day_file, "2026-11-01 11:50:00", &["=5"]);
     let conflict = &json["pomodoro_start"]["event_conflict"];
     assert_eq!(conflict["event"]["title"], "Lunch with Kelly");
     assert_eq!(conflict["event"]["off_clock"], true);
@@ -167,7 +198,7 @@ fn own_lineup_and_done_events_are_exempt() {
 }
 
 #[test]
-fn restart_does_not_rewarn_an_already_crossed_span() {
+fn bare_restart_fits_even_when_the_old_span_already_crossed_the_event() {
     let (_temp, vault, day_file) = write_day(
         "bob-cli-event-warn-restart",
         concat!(
@@ -181,6 +212,31 @@ fn restart_does_not_rewarn_an_already_crossed_span() {
     let json = capture_json(&vault, &day_file, "2026-11-01 11:50:00", &["="]);
     assert!(
         json["pomodoro_start"].get("event_conflict").is_none(),
+        "{json}"
+    );
+    assert_eq!(json["pomodoro_start"]["end"], "1200");
+    assert_eq!(json["pomodoro_start"]["default_fit"]["minutes"], 10);
+}
+
+#[test]
+fn counted_restart_keeps_the_old_no_rewarn_behavior() {
+    let (_temp, vault, day_file) = write_day(
+        "bob-cli-event-warn-counted-restart",
+        concat!(
+            "## Events\n",
+            "- [ ] #task **1200-1230** Standup ^standup\n",
+            "\n",
+            "## Pomodoros\n",
+            "- [ ] (**1150-1215** [t:: 25m]) — BOB\n",
+        ),
+    );
+    let json = capture_json(&vault, &day_file, "2026-11-01 11:50:00", &["=5"]);
+    assert!(
+        json["pomodoro_start"].get("event_conflict").is_none(),
+        "{json}"
+    );
+    assert!(
+        json["pomodoro_start"].get("default_fit").is_none(),
         "{json}"
     );
 }
@@ -206,11 +262,49 @@ fn swap_with_fresh_timing_warns_on_a_new_crossing() {
 }
 
 #[test]
+fn fresh_timing_swap_fits_but_kept_ledger_swap_does_not() {
+    let fresh = concat!(
+        "## Events\n",
+        "- [ ] #task **1200-1230** Standup ^standup\n",
+        "\n",
+        "## Pomodoros\n",
+        "- [ ] (**1100-1125** [t:: 25m]) — BOB\n",
+        "- [ ] () — BUGS\n",
+    );
+    let (_temp, vault, day_file) =
+        write_day("bob-cli-default-fit-fresh-swap", fresh);
+    let json =
+        capture_json(&vault, &day_file, "2026-11-01 11:50:00", &["=+bugs"]);
+    assert_eq!(json["pomodoro_start"]["override"]["ledger"], "fresh");
+    assert_eq!(json["pomodoro_start"]["end"], "1200");
+    assert_eq!(json["pomodoro_start"]["default_fit"]["minutes"], 5);
+
+    let kept = concat!(
+        "## Events\n",
+        "- [ ] #task **1200-1230** Standup ^standup\n",
+        "\n",
+        "## Pomodoros\n",
+        "- [ ] (**1150-1215** [t:: 25m]) — BOB\n",
+        "- [ ] () — BUGS\n",
+    );
+    let (_temp, vault, day_file) =
+        write_day("bob-cli-default-fit-kept-swap", kept);
+    let json =
+        capture_json(&vault, &day_file, "2026-11-01 11:50:00", &["=bugs"]);
+    assert_eq!(json["pomodoro_start"]["override"]["ledger"], "kept");
+    assert_eq!(json["pomodoro_start"]["end"], "1215");
+    assert!(
+        json["pomodoro_start"].get("default_fit").is_none(),
+        "{json}"
+    );
+}
+
+#[test]
 fn named_start_fit_uses_a_bare_name() {
     let (_temp, vault, day_file) =
         write_day("bob-cli-event-warn-named", STANDUP_DAY);
     let json =
-        capture_json(&vault, &day_file, "2026-11-01 11:50:00", &["=bob"]);
+        capture_json(&vault, &day_file, "2026-11-01 11:50:00", &["=bob5"]);
     // STANDUP_DAY already has a BOB placeholder; =bob starts it.
     let conflict = &json["pomodoro_start"]["event_conflict"];
     assert_eq!(conflict["fit"], "=bob2");
@@ -227,11 +321,73 @@ fn link_start_warns() {
         &vault,
         &day_file,
         "2026-11-01 11:50:00",
-        &["Work", "@sase:work-item="],
+        &["Work", "@sase:work-item=5"],
     );
     let conflict = &json["pomodoro_start"]["event_conflict"];
     assert_eq!(conflict["event"]["title"], "Standup");
     assert_eq!(conflict["fit"], "=2");
+}
+
+#[test]
+fn uncounted_start_and_fit_draft_write_identical_ledgers() {
+    assert_fit_draft_same_day(
+        "bob-cli-default-fit-identity",
+        STANDUP_DAY,
+        "2026-11-01 11:50:00",
+        "=",
+        "=2",
+    );
+    assert_fit_draft_same_day(
+        "bob-cli-default-fit-named-identity",
+        STANDUP_DAY,
+        "2026-11-01 11:50:00",
+        "=bob",
+        "=bob2",
+    );
+    assert_fit_draft_same_day(
+        "bob-cli-default-fit-offset-identity",
+        STANDUP_DAY,
+        "2026-11-01 11:52:00",
+        "=-2",
+        "=3-2",
+    );
+    let signed_day = concat!(
+        "## Events\n",
+        "- [ ] #task **0800-0830** Standup ^standup\n",
+        "\n",
+        "## Pomodoros\n",
+        "- [ ] () — BOB\n",
+    );
+    assert_fit_draft_same_day(
+        "bob-cli-default-fit-later-identity",
+        signed_day,
+        "2026-11-01 07:50:00",
+        "=+",
+        "=1+1",
+    );
+}
+
+#[test]
+fn link_start_fits_and_reports_the_full_length_token() {
+    let temp = TempDir::new("bob-cli-default-fit-link");
+    let vault = temp.path().join("vault");
+    let day_file = vault.join("2026/20261101.md");
+    write_file(
+        &vault.join("sase.md"),
+        "# S\n## Tasks\n- [ ] #task Work ^work-item\n",
+    );
+    write_file(&day_file, STANDUP_DAY);
+    let json = capture_json(
+        &vault,
+        &day_file,
+        "2026-11-01 11:50:00",
+        &["@sase:work-item="],
+    );
+    let start = &json["pomodoro_start"];
+    assert_eq!(start["end"], "1200");
+    assert_eq!(start["default_fit"]["minutes"], 10);
+    assert_eq!(start["default_fit"]["full"], "=5");
+    assert!(start.get("event_conflict").is_none(), "{start}");
 }
 
 #[test]
@@ -320,28 +476,81 @@ fn no_fit_when_the_session_starts_on_the_event() {
 }
 
 #[test]
-fn chain_warns_once_on_the_new_crossing() {
+fn chain_fits_the_start_then_warns_on_the_explicit_adjustment() {
     let (_temp, vault, day_file) =
         write_day("bob-cli-event-warn-chain", STANDUP_DAY);
     let json =
         capture_json(&vault, &day_file, "2026-11-01 11:50:00", &["=", "+2"]);
     let warnings = json["warnings"].as_array().expect("warnings");
+    let fits: Vec<_> = warnings
+        .iter()
+        .filter(|warning| warning["code"] == "pomodoro_fits_before_event")
+        .collect();
+    assert_eq!(fits.len(), 1, "{warnings:?}");
     let past: Vec<_> = warnings
         .iter()
         .filter(|warning| warning["code"] == "pomodoro_runs_past_event")
         .collect();
     assert_eq!(past.len(), 1, "{warnings:?}");
     let captures = json["captures"].as_array().expect("captures");
+    assert_eq!(captures[0]["pomodoro_start"]["end"], "1200");
+    assert!(captures[0]["pomodoro_start"].get("default_fit").is_some());
     assert!(captures[0]["pomodoro_start"]
         .get("event_conflict")
-        .is_some());
+        .is_none());
     assert!(captures[1]["pomodoro_adjust"]
         .get("event_conflict")
-        .is_none());
+        .is_some());
 }
 
 #[test]
-fn dry_run_reports_the_same_conflict_and_writes_nothing() {
+fn close_then_start_chain_fits_the_new_session() {
+    let (_temp, vault, day_file) = write_day(
+        "bob-cli-default-fit-close-start-chain",
+        concat!(
+            "## Events\n",
+            "- [ ] #task **1200-1230** Standup ^standup\n",
+            "\n",
+            "## Pomodoros\n",
+            "- [ ] (**1100-1125** [t:: 25m]) — BOB\n",
+            "- [ ] () — BUILD\n",
+        ),
+    );
+    let json = capture_json(&vault, &day_file, "2026-11-01 11:50:00", &["x ="]);
+    let captures = json["captures"].as_array().expect("captures");
+    assert_eq!(captures.len(), 2, "{json}");
+    assert_eq!(captures[1]["pomodoro_start"]["end"], "1200", "{json}");
+    assert_eq!(
+        captures[1]["pomodoro_start"]["default_fit"]["minutes"], 10,
+        "{json}"
+    );
+}
+
+#[test]
+fn mid_meeting_start_can_fit_before_a_later_event() {
+    let (_temp, vault, day_file) = write_day(
+        "bob-cli-default-fit-mid-meeting",
+        concat!(
+            "## Events\n",
+            "- [ ] #task **1200-1220** First ^first\n",
+            "- [ ] #task **1225-1230** Second ^second\n",
+            "\n",
+            "## Pomodoros\n",
+            "- [ ] () — BOB\n",
+        ),
+    );
+    let json = capture_json(&vault, &day_file, "2026-11-01 12:10:00", &["="]);
+    let start = &json["pomodoro_start"];
+    assert_eq!(start["end"], "1225", "{json}");
+    assert_eq!(start["default_fit"]["event"]["title"], "Second", "{json}");
+    assert_eq!(
+        start["event_in_progress"]["event"]["title"], "First",
+        "{json}"
+    );
+}
+
+#[test]
+fn dry_run_reports_the_same_fit_and_writes_nothing() {
     let (_temp, vault, day_file) =
         write_day("bob-cli-event-warn-dry", STANDUP_DAY);
     let output = bob_command()
@@ -360,12 +569,13 @@ fn dry_run_reports_the_same_conflict_and_writes_nothing() {
     assert_success(&output);
     let json: Value =
         serde_json::from_str(stdout(&output).trim()).expect("dry JSON");
-    assert_eq!(json["pomodoro_start"]["event_conflict"]["fit"], "=2");
+    assert_eq!(json["pomodoro_start"]["default_fit"]["minutes"], 10);
+    assert_eq!(json["pomodoro_start"]["default_fit"]["full"], "=5");
     assert_eq!(fs::read_to_string(&day_file).expect("day"), STANDUP_DAY);
 }
 
 #[test]
-fn human_start_prints_the_banner() {
+fn human_start_prints_the_fit_banner_once_on_stdout() {
     let (_temp, vault, day_file) =
         write_day("bob-cli-event-warn-human", STANDUP_DAY);
     let output = bob_command()
@@ -379,13 +589,12 @@ fn human_start_prints_the_banner() {
         .output()
         .expect("run human start");
     assert_success(&output);
-    let rendered = format!("{}{}", stdout(&output), stderr(&output));
+    let rendered = stdout(&output);
     assert!(
-        rendered.contains(
-            "⚠ BOB 1150-1215 runs 15m into Standup (1200-1230) · =2 ends at 1200"
-        ),
+        rendered.contains("⇥ BOB 1150-1200 fits before Standup (1200-1230) · 10m, not 25m · =5 for the full 25m"),
         "{rendered}"
     );
+    assert_eq!(rendered.matches("⇥ BOB 1150-1200").count(), 1, "{rendered}");
 }
 
 // --- Event buffers: warnings follow the occupied (buffered) span. ---
@@ -568,7 +777,7 @@ fn buffered_events_are_exempt_for_meet_and_the_own_lineup() {
 }
 
 #[test]
-fn restart_does_not_rewarn_an_already_conflicting_buffered_span() {
+fn bare_restart_fits_against_a_buffered_event_even_when_the_old_span_crossed() {
     let (_temp, vault, day_file) = write_day(
         "bob-cli-event-buffer-restart",
         concat!(
@@ -580,10 +789,8 @@ fn restart_does_not_rewarn_an_already_conflicting_buffered_span() {
         ),
     );
     let json = capture_json(&vault, &day_file, "2026-11-01 11:10:00", &["="]);
-    assert!(
-        json["pomodoro_start"].get("event_conflict").is_none(),
-        "{json}"
-    );
+    assert_eq!(json["pomodoro_start"]["end"], "1130");
+    assert_eq!(json["pomodoro_start"]["default_fit"]["minutes"], 20);
 }
 
 #[test]
@@ -664,7 +871,7 @@ fn overnight_buffered_events_warn_across_midnight() {
             "- [ ] () — BOB\n",
         ),
     );
-    let json = capture_json(&vault, &day_file, "2026-11-01 22:50:00", &["="]);
+    let json = capture_json(&vault, &day_file, "2026-11-01 22:50:00", &["=5"]);
     let conflict = &json["pomodoro_start"]["event_conflict"];
     assert_eq!(json["pomodoro_start"]["end"], "2315");
     assert_eq!(conflict["overlap_minutes"], 15);

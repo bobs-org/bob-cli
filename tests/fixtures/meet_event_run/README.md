@@ -1,7 +1,10 @@
-# MEET event-run vectors
+# MEET event-run and default-fit vectors
 
 `vectors.json` is the shared Rust/Obsidian contract for how a MEET start follows
-its event run and which sessions are off-clock. A non-MEET start whose counted
+its event run, how an uncounted start fits before the next event, and which
+sessions are off-clock. `expected_default_fit_minutes` records the fitted
+length, and those cases expect the `pomodoro_fits_before_event` warning. Other
+cases must omit `pomodoro_start.default_fit`. A non-MEET start whose counted
 lineup is all `#offclock` (or an alias) writes `[off::]` too; only a MEET with
 a non-empty event run classifies from the run instead of the whole lineup. The Rust test
 (`tests/cli/capture/meet_event_run.rs`) runs every case through
@@ -24,10 +27,10 @@ spans carry `[off:: Nm]`; worked spans carry `[t:: Nm]`.
 kept ledger set it, absent when the MEET has no run). `expected_warning` is a
 structured warning `code` the start raises.
 
-Pin: copy this file from the bob-cli commit that adds the inherited-root
-frontmatter case and the signed-later start cases. Earlier buffered cases
-(ids containing `buffer` or `lead-out`) remain; a bob-plugins copy that
-predates either addition is stale. A buffered event runs on its buffered span
+Pin: copy this file from the bob-cli commit that adds the default-fit cases.
+Earlier buffered cases (ids containing `buffer` or `lead-out`) and the
+inherited-root and signed-later cases remain. A bob-plugins copy that predates
+the default-fit cases is stale. A buffered event runs on its buffered span
 (`start - before` through `end + after`): candidates, sorting, clustering,
 the written span, the early start, and the far-run warning all use it,
 while a run never bridges trackedness.

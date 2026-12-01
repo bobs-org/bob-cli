@@ -51,6 +51,7 @@ workflow guide.
   - [Which clock a session is on](#which-clock-a-session-is-on)
   - [Adjusting the current Pomodoro](#adjusting-the-current-pomodoro)
   - [Shifting the current Pomodoro](#shifting-the-current-pomodoro)
+  - [A start you did not size fits before the next event](#a-start-you-did-not-size-fits-before-the-next-event)
   - [Running into an event](#running-into-an-event)
   - [Closing the running Pomodoro](#closing-the-running-pomodoro)
     - [Closing at a size](#closing-at-a-size)
@@ -129,7 +130,7 @@ anything is written, and any failure rolls the whole batch back.
 | `@route:block-id` | Next-status (`[*]`) task plus a Pomodoro task link; a future schedule (`%s<N>`, N ≥ 1) starts Blocked (`[?]`) and unlinked; the bare link lands in the Pomodoro the new task's type places |
 | `text @route %z<when>` or `text %z<when> @route` | Create a Next task and place its Task Link in today's `## Snoozed`; a missing block ID is minted through the normal capture ID helper |
 | `@route:block-id#pomodoro` | Same, linked under a matching named open Pomodoro or a new named future Pomodoro |
-| `@route:block-id=<X>` | Same, and atomically start the selected session; `<X>` mirrors the `se<X>` snippet (empty is 25 minutes); the bare start lands in the Pomodoro the new task's type places, creating a started `— T` entry when none fits |
+| `@route:block-id=<X>` | Same, and atomically start the selected session; `<X>` mirrors the `se<X>` snippet (empty is 25 minutes, or fits before the next event when it would run into one); a typed length keeps its duration; the bare start lands in the Pomodoro the new task's type places, creating a started `— T` entry when none fits |
 | `@route:block-id#pomodoro=<X>` / `@route:block-id=name` | Same under the named Pomodoro, starting that session (`@sase:deep-fix=bugs` links under `BUGS` and starts it, exactly like `@sase:deep-fix#bugs=`); under the shared suffix rule a link takes every spelling a lone start takes except drop lists (`=bugs3`, `=3bugs`, `=#deep-work`) |
 | `@route:block-id[#pomodoro][=<X>]` with no other text, optionally followed by note bullets | Link the existing `^block-id` task in `route.md` into today's ledger (no new task); a task Blocked only by its own prerequisites drops them first; `=<X>` starts the resolved session atomically; child bullets file as notes under that task |
 | `^route:block-id[#pomodoro][=<X>]` with no other text, optionally followed by note bullets | Identical execution; `^` is the active-task spelling and completes In Progress and Next tasks; child bullets file as notes under that task |
@@ -165,8 +166,8 @@ anything is written, and any failure rolls the whole batch back.
 | `!note:block-id` plus anything extra | Claimed and invalid (`invalid_task_complete`); a completion must be the whole capture item, never a junk inbox task |
 | `+[N]` / `-[N]` | Adjust today's current timed Pomodoro by N five-minute units (`+5` extends by 25 minutes, `-` shortens by 5 minutes; the count defaults to 1); the item must contain only the signed count |
 | `++[N]` / `--[N]` | Shift today's running timed Pomodoro N five-minute units later/earlier, keeping its duration (`++3` moves 15 minutes later, `--` moves 5 minutes earlier; the count defaults to 1); the item must contain only the operator |
-| `=` / `=<X>` | Start today's next future Pomodoro now with `se<X>` timing (`=` is 25 minutes, `=3` is 15 minutes, `=-2` is 25 minutes with a 10-minute earlier offset, `=+2` is 25 minutes with a 10-minute later offset), or restart the running session with that timing; a restart prints an override warning; the item must contain only the start token |
-| `=name`, `=<X>name`, `=name<X>`, or `=<X>#non-bare-name` | Start the named Pomodoro now (`=bugs` is 25 minutes, `=3bugs` and `=bugs3` are 15 minutes); timing can precede or follow a bare name, while `#` is for names a bare start cannot spell (`=3#deep-work`, `=#2fa`, `=#x2`, or a quoted literal); an open match (whole slug, else prefix) starts in place, a completed match starts a new session with that name ("again"), otherwise a new named session is created and started; while another session runs, a different named target swaps in (an empty timing keeps the running ledger); the item must contain only the start token |
+| `=` / `=<X>` | Start today's next future Pomodoro now with `se<X>` timing (`=` is 25 minutes unless it would run into the next event, when it fits before it; a typed length such as `=5` keeps 25 minutes; `=3` is 15 minutes; `=-2` is 25 minutes with a 10-minute earlier offset; `=+2` is 25 minutes with a 10-minute later offset), or restart the running session with that timing; a restart prints an override warning; the item must contain only the start token |
+| `=name`, `=<X>name`, `=name<X>`, or `=<X>#non-bare-name` | Start the named Pomodoro now (`=bugs` defaults to 25 minutes and fits before the next event when needed; `=3bugs` and `=bugs3` are 15 minutes); timing can precede or follow a bare name, while `#` is for names a bare start cannot spell (`=3#deep-work`, `=#2fa`, `=#x2`, or a quoted literal); an open match (whole slug, else prefix) starts in place, a completed match starts a new session with that name ("again"), otherwise a new named session is created and started; while another session runs, a different named target swaps in (an empty timing keeps the running ledger); the item must contain only the start token |
 | `=name~<K>`, `=<X>name~<K>`, `=name<X>~<K>`, or `=<X>#non-bare-name~<K>` | Start without the queued Task Links in `<K>` (`=~2`, `=3~2,4`, `=bugs~2`, `=3bugs~1,3`); `~` drops, the drop part always comes last, and the item must contain only the start token |
 | `==` / `==<X>` / `==[<X>]#name` | Retired. For example, `` `==` is retired: `=` restarts or swaps the running Pomodoro by itself; write `=` ``; `==3` gives the same message and teaches `=3`; other claimed forms teach their one-`=` rewrite |
 | `x[<N>][*<P>][!<M>][~<K>][@<N>]` | Close today's running timed Pomodoro (lowercase `x` only, with `*`, `!`, `~`, and `@` in any order; `<N>` may instead be typed last as `@<N>`, so `x!1@2` means `x2!1`); any numbered list makes the close explicit, so only listed links are included and other plain links defer; `<N>` keeps listed links in progress, `*<P>` parks those links (normal work without carrying forward), `!<M>` completes those links, `~<K>` drops those links (removed, not carried, not started), and a lone `0` means none; a present-but-empty `*` or `!` selects every remaining numbered Task Link after explicit assignments and is represented by `park_all`/`complete_all` with an empty lexical list; `x*1`/`x!1` act only on task 1; one Work Log entry may sit on the close line (the one entry may be a star: `x * <text>` logs it to every worked task), several use child bullets |
@@ -4221,7 +4222,7 @@ Pomodoro sessions form a lifecycle, taught in this order:
 
 | Item | Operator | Effect | Obsidian |
 | --- | --- | --- | --- |
-| `=` / `=<X>` | start / restart | Start the next future Pomodoro, or restart today's running Pomodoro with fresh `se<X>` timing (`=` is 25 minutes, except a MEET, which follows its [event run](#meet-starts-follow-the-calendar), buffers included). While an open MEET's event run occupies the start block, an unnamed start [joins that meeting](#an-unnamed-start-joins-the-meeting-in-progress). An override shows a warning before the write | `se<X>` + Tab inside `()` or on the running line |
+| `=` / `=<X>` | start / restart | Start the next future Pomodoro, or restart today's running Pomodoro with fresh `se<X>` timing (an uncounted `=` defaults to 25 minutes, then fits before the next event if needed; a typed length keeps its duration; MEET follows its [event run](#meet-starts-follow-the-calendar), buffers included). While an open MEET's event run occupies the start block, an unnamed start [joins that meeting](#an-unnamed-start-joins-the-meeting-in-progress). An override shows a warning before the write | `se<X>` + Tab inside `()` or on the running line |
 | `=<X>#<pomodoro>` | start named / swap | Start that named Pomodoro (open match in place, completed match again, else created); while another session runs, swap in a different name, keeping its clock with an empty `<X>` or using fresh timing when `<X>` is given | `se<X>` + Tab inside `() — NAME` or on the running line after picking the name |
 | `+[N]` / `-[N]` | resize | Move the running session's end N × 5 min later / earlier | `N\p` / `N\P` |
 | `++[N]` / `--[N]` | shift | Move the running session's start and end N × 5 min later / earlier | `N\o` / `N\O` |
@@ -4245,7 +4246,7 @@ The whole-item close is recognized first, as a bare lowercase `x` token
 (plain `x`, selection-shaped `x…`, or the `x#…` near miss), so a start token
 never consumes a close. An exact start (`t` is exactly one start token and the item has
 exactly one physical line) goes through the existing `se<X>` timing, so `=`
-is 25 minutes, `=3` is 15 minutes, `=-` is 25 minutes 5 minutes earlier,
+defaults to 25 minutes and can fit before the next event, `=3` is 15 minutes, `=-` is 25 minutes 5 minutes earlier,
 `=+` is 25 minutes 5 minutes later, `=2-1` is 10 minutes 5 minutes earlier,
 `=2+1` is 10 minutes 5 minutes later, `0` and leading zeros are valid,
 `+0` and a suffix with two signs are refused, and an oversized value fails
@@ -4732,9 +4733,9 @@ bob capture '=bugs'
 bob capture '=3bugs'
 ```
 
-For a restart, `=` means 25 minutes, `=3` is 15 minutes, `=-2` is 25
-minutes with a 10-minute earlier offset, and `=+2` is 25 minutes with a
-10-minute later offset; a MEET restart with an empty suffix re-derives
+For a restart, `=` defaults to 25 minutes and fits before the next event when
+needed; `=3` is 15 minutes, `=-2` is 25 minutes with a 10-minute earlier
+offset, and `=+2` is 25 minutes with a 10-minute later offset; a MEET restart with an empty suffix re-derives
 its [event run](#meet-starts-follow-the-calendar) instead. The running session stays the same; Bob
 replaces its parenthesized time ledger and moves it to the current slot. A
 trailing `~<K>` drops Task Links from the session that remains running,
@@ -5083,12 +5084,68 @@ to 0915-0940 (25m), 15m later at line 5`); dry-run says what would shift.
 `++N`/`--N` that newly run past an open Event Task raise a structured
 warning; see [Running into an event](#running-into-an-event).
 
+### A start you did not size fits before the next event
+
+When a fresh start has no duration digits, Bob uses the next open Event Task
+as its end if the default 25 minutes would run into that event. Type a length
+to keep it: `=` fits, while `=5` runs the full 25 minutes and keeps the
+run-past warning. Offsets still apply before the fit is calculated, and the
+result keeps the same five-minute clock rounding and `[t::]` or `[off::]`
+key it would otherwise use.
+
+| Fits when length is omitted | Keeps the full default or does not fit |
+| --- | --- |
+| `=`, `=-`, `=+`, `=-2`, `=+2`, `=~2` | Counted lengths such as `=5`, `=3`, `=2-1`, and `=fix5` |
+| Named starts such as `=fix`, `=#deep-work`, and `=fix+2` | MEET starts, which follow their event run |
+| Fresh restarts and fresh-timing swaps | Kept-ledger swaps, which reuse the running span |
+| Task and link starts such as `@route:id=` | `x=` past records and duration adjustments |
+
+The fit uses the earliest open event not already in that session's lineup.
+Unbuffered events fit at their meeting start; buffered events fit at the
+buffered start. If a start falls inside the lead-in or lead-out, no fit target
+is available and the ordinary run-past warning remains. A fitted start ends
+at the target, so it does not also report `event_conflict`. A mid-meeting
+start can still report `event_in_progress` for a different event.
+
+| Draft | Result |
+| --- | --- |
+| `=` at 11:50 before Standup at 12:00 | `1150-1200` (10m); `=5` keeps `1150-1215` and warns |
+| `=+` at 07:50 before an 08:00 event | `0755-0800` (5m); the full-length spelling is `=5+1` |
+| `=-2` at 11:52 before Standup at 12:00 | `1145-1200` (15m); the full-length spelling is `=5-2` |
+| `=` at 11:10 before Lunch's 11:30 lead-in | `1110-1130` (20m), ending at the buffered start |
+
+The JSON fit is additive and appears only when Bob changes the default length.
+Its `event` uses the `event_in_progress.event` shape, with an optional
+`buffer`; it omits the deprecated `untracked` key. A fitted start omits
+`event_conflict`:
+
+```json
+"default_fit": {
+  "default_minutes": 25,
+  "minutes": 10,
+  "full": "=5",
+  "event": {"title": "Standup", "time_range": "1200-1230", "line": 2,
+            "off_clock": false}
+}
+```
+
+Bob emits the structured warning `pomodoro_fits_before_event` and this calm
+line under the session in human output:
+
+```text
+⇥ BOB 1150-1200 fits before Standup (1200-1230) · 10m, not 25m · =5 for the full 25m
+```
+
+The companion Obsidian ledger-tools `se<X>` + Tab start follows the same rule
+and shared `meet_event_run` vectors; type `se5` to keep the full 25 minutes.
+
 ### Running into an event
 
-Starting, restarting, swapping in, link-starting, extending (`+N`), or
-shifting (`++N`/`--N`) a **non-MEET** session warns when its new span newly
-conflicts with an open Event Task on today's note. The warning never blocks
-the write. `-N` and closes never warn.
+Counted starts, extending (`+N`), and shifting (`++N`/`--N`) a **non-MEET**
+session warn when their new span newly conflicts with an open Event Task on
+today's note. An uncounted fresh start first fits its default length before
+the next event; it warns with `pomodoro_runs_past_event` only when no positive
+fit exists. Warnings never block the write. `-N` and closes never warn.
 
 An open Event Task conflicts with a new span `[S, E)` when it overlaps the
 event's _occupied_ span (the meeting plus its `[buffer::]` lead-in and
@@ -5124,7 +5181,7 @@ ends at or before the event's occupied start (`=2`, `=bugs2`, `=2-1`, `+K`,
 starting inside a lead-in has none, and when no positive count fits it is
 omitted. `--K` instead keeps the session inside the meeting, so it measures
 from the meeting start. Chains warn per item and only for new conflicts, so
-`= +2` warns once on the start.
+`= +2` fits the start first and warns if the explicit `+2` then runs into an event.
 
 The message names where the overlap sits. When it lies wholly inside one
 buffer it says so, with that buffer's size; when it runs into the meeting the

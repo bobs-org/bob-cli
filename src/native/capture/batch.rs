@@ -813,6 +813,9 @@ pub(super) struct PomodoroStartSummary {
     /// session is not a MEET with open lineup Event Tasks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) event_run: Option<EventRunJson>,
+    /// Default-length non-MEET start fitted before its next event.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) default_fit: Option<DefaultFitJson>,
     /// Non-MEET start that newly crosses an open Event Task. Omitted when
     /// the session is MEET or the span does not newly cross an event.
     #[serde(skip_serializing_if = "Option::is_none")]

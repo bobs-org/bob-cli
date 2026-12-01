@@ -612,6 +612,15 @@ pub(crate) struct PomodoroStartSpec {
     pub(crate) drop: Vec<u32>,
 }
 
+impl PomodoroStartSpec {
+    /// Whether the duration digits were omitted from the typed start.
+    /// Keep this derived from `raw` so capture-parse's serialized contract
+    /// stays unchanged.
+    pub(crate) fn length_is_default(&self) -> bool {
+        !self.raw.as_bytes().first().is_some_and(u8::is_ascii_digit)
+    }
+}
+
 fn is_zero(value: &u64) -> bool {
     *value == 0
 }

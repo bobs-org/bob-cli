@@ -160,6 +160,20 @@ pub(super) struct EventInProgressJson {
     pub(super) more: u64,
 }
 
+/// A default-length start fitted to the first event it would occupy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct DefaultFitJson {
+    pub(super) default_minutes: u64,
+    pub(super) minutes: u64,
+    pub(super) full: String,
+    pub(super) event: EventInProgressEventJson,
+}
+
+pub(super) struct DefaultFitPlan {
+    pub(super) spec: PomodoroStartSpec,
+    pub(super) summary: DefaultFitJson,
+}
+
 /// Parse an `HHMM` clock into minutes past midnight.
 pub(super) fn parse_clock(value: &str) -> Option<u16> {
     if value.len() != 4 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -243,6 +257,9 @@ fn start_fit_token(
 }
 
 fn lineup_exclude_ids(contents: &str, entry_index: usize) -> HashSet<String> {
+    if entry_index == usize::MAX {
+        return HashSet::new();
+    }
     capture_pomodoro_start::list_queued_links(contents, entry_index)
         .into_iter()
         .map(|link| link.block_id)
@@ -280,6 +297,183 @@ fn fit_target(
         return Some(span.start_min);
     }
     conflict.fit_start_min
+}
+
+/// Fit an uncounted fresh start to the earliest event its default span
+/// would occupy. Passing `old = None` is deliberate: restarting a span
+/// that already crossed an event still fits its new default timing.
+pub(super) fn default_fit_start_with<V: CloseVault + ?Sized>(
+    contents: &str,
+    date: NaiveDate,
+    spec: &PomodoroStartSpec,
+    session_name: Option<&str>,
+    token_name: Option<&str>,
+    entry_index: usize,
+    now: chrono::NaiveDateTime,
+    vault: Option<&V>,
+    day_relative: Option<&Path>,
+) -> Option<DefaultFitPlan> {
+    if !spec.length_is_default() || is_meet_name(session_name) {
+        return None;
+    }
+    let (start, end, _, _) =
+        super::pomodoro_start::compute_pomodoro_start_range(now, spec).ok()?;
+    let (start, end) = clock_span(&start, &end)?;
+    let events = events_for_clock(contents, date, vault, day_relative);
+    let exclude = lineup_exclude_ids(contents, entry_index);
+    let crossed = event_span_conflicts(start, end, None, &events, &exclude);
+    let (event, conflict) = crossed.first().copied()?;
+    let target = fit_target(
+        &FitKind::Start {
+            spec: spec.clone(),
+            name: token_name.map(str::to_owned),
+        },
+        event,
+        &conflict,
+    )?;
+    let units = minutes_ahead(start, target) / 5;
+    if units <= 0 {
+        return None;
+    }
+    let units = u64::try_from(units).ok()?;
+    let span = event.span?;
+    let mut fitted_spec = spec.clone();
+    fitted_spec.duration_units = units;
+    Some(DefaultFitPlan {
+        summary: DefaultFitJson {
+            default_minutes: 25,
+            minutes: units.checked_mul(5)?,
+            full: start_fit_token(5, spec, token_name),
+            event: EventInProgressEventJson {
+                title: event.title.clone(),
+                time_range: span.text(),
+                line: event.line_index + 1,
+                off_clock: event.off_clock,
+                buffer: EventBufferJson::new(span, event.buffer),
+            },
+        },
+        spec: fitted_spec,
+    })
+}
+
+/// Apply a fitted span to the staged item before warnings and Pomodoro
+/// block tracking consume its post-image. The event search uses the item's
+/// pre-image and the original target index carried by its start ref.
+pub(super) fn apply_default_fit_to_item<V: CloseVault + ?Sized>(
+    item: &mut PlannedCaptureItem,
+    spec: &PomodoroStartSpec,
+    typed_name: Option<&str>,
+    before: &str,
+    after: &str,
+    date: NaiveDate,
+    now: chrono::NaiveDateTime,
+    vault: Option<&V>,
+    day_relative: Option<&Path>,
+) -> Result<Option<String>, CaptureError> {
+    let Some(summary) = item.result.pomodoro_start.as_ref() else {
+        return Ok(None);
+    };
+    if summary
+        .r#override
+        .as_ref()
+        .is_some_and(|override_| override_.ledger == "kept")
+    {
+        return Ok(None);
+    }
+    let entry_index = item
+        .pomodoro_refs
+        .iter()
+        .find(|reference| reference.role == PomodoroBlockRole::Started)
+        .map(|reference| match reference.before {
+            PomodoroBlockBefore::At(index)
+            | PomodoroBlockBefore::Removed(index) => index,
+            PomodoroBlockBefore::Created => usize::MAX,
+            PomodoroBlockBefore::Resolve => {
+                summary.pomodoro_line.saturating_sub(1)
+            }
+        })
+        .unwrap_or_else(|| {
+            if summary.created_pomodoro {
+                usize::MAX
+            } else {
+                summary.pomodoro_line.saturating_sub(1)
+            }
+        });
+    let Some(fit_plan) = default_fit_start_with(
+        before,
+        date,
+        spec,
+        summary.pomodoro_name.as_deref(),
+        typed_name,
+        entry_index,
+        now,
+        vault,
+        day_relative,
+    ) else {
+        return Ok(None);
+    };
+    let (start, end, duration_minutes, _) =
+        super::pomodoro_start::compute_pomodoro_start_range(
+            now,
+            &fit_plan.spec,
+        )?;
+    let old_time_range = summary.time_range.clone();
+    let old_clock_range = format!("{}-{}", summary.start, summary.end);
+    let new_clock_range = format!("{start}-{end}");
+    let key = if old_time_range.contains("[off::") {
+        format!(" [off:: {duration_minutes}m]")
+    } else if old_time_range.contains("[t::") {
+        format!(" [t:: {duration_minutes}m]")
+    } else {
+        String::new()
+    };
+    let fitted_time_range = format!("(**{new_clock_range}**{key})");
+
+    let line_index = summary.pomodoro_line.saturating_sub(1);
+    let lines = line_spans(after);
+    let Some(line) = lines.get(line_index) else {
+        return Err(CaptureError::io(
+            "Pomodoro capture invariant failed: fitted entry is out of range",
+        ));
+    };
+    let segment_start = if line_index == 0 {
+        0
+    } else {
+        lines[line_index - 1].end
+    };
+    let segment = &after[segment_start..line.end];
+    let updated_segment =
+        segment.replacen(&old_time_range, &fitted_time_range, 1);
+    if updated_segment == segment {
+        return Err(CaptureError::io(
+            "Pomodoro capture invariant failed: could not replace fitted entry span",
+        ));
+    }
+    let mut updated = String::with_capacity(
+        after.len() - segment.len() + updated_segment.len(),
+    );
+    updated.push_str(&after[..segment_start]);
+    updated.push_str(&updated_segment);
+    updated.push_str(&after[line.end..]);
+
+    let summary = item.result.pomodoro_start.as_mut().unwrap();
+    summary.start = start;
+    summary.end = end;
+    summary.duration_minutes = duration_minutes;
+    summary.time_range = fitted_time_range.clone();
+    summary.default_fit = Some(fit_plan.summary);
+    // A fitted span ends before the first candidate event by construction.
+    summary.event_conflict = None;
+    item.result.task_line =
+        item.result
+            .task_line
+            .replacen(&old_time_range, &fitted_time_range, 1);
+    if let Some(destination) = item.result.pomodoro_link_destination.as_mut()
+        && destination.time_range.as_deref() == Some(old_clock_range.as_str())
+    {
+        destination.time_range = Some(new_clock_range);
+    }
+    Ok(Some(updated))
 }
 
 /// Conflict for a non-MEET session whose new span newly conflicts with an
@@ -580,12 +774,67 @@ pub(super) fn event_in_progress_warning(
     })
 }
 
+pub(super) fn default_fit_message(
+    session_name: Option<&str>,
+    start: &str,
+    end: &str,
+    fit: &DefaultFitJson,
+) -> String {
+    let name = session_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("session");
+    let event = &fit.event;
+    let target = match event.buffer.as_ref() {
+        Some(buffer) if buffer.before_minutes > 0 => format!(
+            "{}'s {} buffer ({})",
+            event.title,
+            buffer.part_label(BufferPart::Before),
+            event.time_range,
+        ),
+        buffer => {
+            event_with_buffer_label(&event.title, &event.time_range, buffer)
+        }
+    };
+    format!(
+        "⇥ {name} {start}-{end} fits before {target} · {}m, not {}m · {} for the full {}m",
+        fit.minutes,
+        fit.default_minutes,
+        fit.full,
+        fit.default_minutes,
+    )
+}
+
+pub(super) fn default_fit_warning(
+    session_name: Option<&str>,
+    start: &str,
+    end: &str,
+    fit: &DefaultFitJson,
+) -> CaptureWarning {
+    CaptureWarning::Structured(StructuredCaptureWarning {
+        code: "pomodoro_fits_before_event",
+        label: None,
+        count: None,
+        message: default_fit_message(session_name, start, end, fit),
+    })
+}
+
 /// Harvest the run-past-event warning from a planned item's start,
 /// adjust, or shift JSON. One warning of this kind per item, so `= +2`
 /// warns once on the start when the adjust does not newly cross anything.
 pub(super) fn warning_from_item(
     item: &CaptureItemResult,
 ) -> Option<CaptureWarning> {
+    if let Some(start) = item.pomodoro_start.as_ref()
+        && let Some(fit) = start.default_fit.as_ref()
+    {
+        return Some(default_fit_warning(
+            start.pomodoro_name.as_deref(),
+            &start.start,
+            &start.end,
+            fit,
+        ));
+    }
     if let Some(start) = item.pomodoro_start.as_ref()
         && let Some(conflict) = start.event_conflict.as_ref()
     {
@@ -1109,5 +1358,98 @@ mod tests {
             8 * 60 + 5,
         )
         .is_none());
+    }
+
+    fn fit_for_message(
+        title: &str,
+        time_range: &str,
+        buffer: Option<EventBufferJson>,
+        full: &str,
+    ) -> DefaultFitJson {
+        DefaultFitJson {
+            default_minutes: 25,
+            minutes: 10,
+            full: full.to_string(),
+            event: EventInProgressEventJson {
+                title: title.to_string(),
+                time_range: time_range.to_string(),
+                line: 2,
+                off_clock: false,
+                buffer,
+            },
+        }
+    }
+
+    #[test]
+    fn default_fit_message_uses_named_and_unnamed_session_labels() {
+        assert_eq!(
+            default_fit_message(
+                Some("BOB"),
+                "1150",
+                "1200",
+                &fit_for_message("Standup", "1200-1230", None, "=5"),
+            ),
+            "⇥ BOB 1150-1200 fits before Standup (1200-1230) · 10m, not 25m · =5 for the full 25m"
+        );
+        assert_eq!(
+            default_fit_message(
+                None,
+                "1150",
+                "1200",
+                &fit_for_message("Standup", "1200-1230", None, "=5"),
+            ),
+            "⇥ session 1150-1200 fits before Standup (1200-1230) · 10m, not 25m · =5 for the full 25m"
+        );
+        assert_eq!(
+            default_fit_message(
+                Some("FIX"),
+                "1150",
+                "1200",
+                &fit_for_message("Standup", "1200-1230", None, "=fix5"),
+            ),
+            "⇥ FIX 1150-1200 fits before Standup (1200-1230) · 10m, not 25m · =fix5 for the full 25m"
+        );
+    }
+
+    #[test]
+    fn default_fit_message_names_buffer_targets() {
+        let before = EventBufferJson {
+            before_minutes: 30,
+            after_minutes: 15,
+            time_range: "1130-1315".to_string(),
+        };
+        assert_eq!(
+            default_fit_message(
+                Some("BOB"),
+                "1110",
+                "1130",
+                &fit_for_message(
+                    "Lunch",
+                    "1200-1300",
+                    Some(before),
+                    "=5",
+                ),
+            ),
+            "⇥ BOB 1110-1130 fits before Lunch's −30m buffer (1200-1300) · 10m, not 25m · =5 for the full 25m"
+        );
+        let after = EventBufferJson {
+            before_minutes: 0,
+            after_minutes: 15,
+            time_range: "1200-1315".to_string(),
+        };
+        assert_eq!(
+            default_fit_message(
+                Some("BOB"),
+                "1150",
+                "1200",
+                &fit_for_message(
+                    "Lunch",
+                    "1200-1300",
+                    Some(after),
+                    "=5",
+                ),
+            ),
+            "⇥ BOB 1150-1200 fits before Lunch (1200-1300 +15m) · 10m, not 25m · =5 for the full 25m"
+        );
     }
 }

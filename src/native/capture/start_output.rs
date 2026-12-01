@@ -160,6 +160,17 @@ pub(super) fn print_human_pomodoro_start_success(
             ))
         );
     }
+    if let Some(fit) = start.default_fit.as_ref() {
+        println!(
+            "  {}",
+            styler.cyan(&default_fit_message(
+                start.pomodoro_name.as_deref(),
+                &start.start,
+                &start.end,
+                fit,
+            ))
+        );
+    }
     if let Some(conflict) = start.event_conflict.as_ref() {
         println!(
             "  {}",

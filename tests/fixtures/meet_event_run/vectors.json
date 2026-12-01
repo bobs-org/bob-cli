@@ -268,13 +268,101 @@
     {
       "id": "signed-later-fit-draft-keeps-plus",
       "now": "2026-11-01 07:50:00",
-      "token": "=+",
+      "token": "=5+",
       "day": "## Events\n- [ ] #task **0800-0830** Standup ^standup\n\n## Pomodoros\n- [ ] () — BOB\n",
       "expected_day": "## Events\n- [ ] #task **0800-0830** Standup ^standup\n\n## Pomodoros\n- [ ] (**0755-0820** [t:: 25m]) — BOB\n",
       "expected_span": "0755-0820",
       "expected_warning": "pomodoro_runs_past_event",
       "expected_fit": "=1+1",
       "expected_off_clock": false
+    },
+    {
+      "id": "default-fits-before-the-next-event",
+      "now": "2026-11-01 11:50:00",
+      "token": "=",
+      "day": "## Events\n- [ ] #task **1200-1230** Standup ^standup\n\n## Pomodoros\n- [ ] () — BOB\n",
+      "expected_day": "## Events\n- [ ] #task **1200-1230** Standup ^standup\n\n## Pomodoros\n- [ ] (**1150-1200** [t:: 10m]) — BOB\n",
+      "expected_span": "1150-1200",
+      "expected_warning": "pomodoro_fits_before_event",
+      "expected_default_fit_minutes": 10,
+      "expected_off_clock": false
+    },
+    {
+      "id": "counted-length-runs-into-the-event",
+      "now": "2026-11-01 11:50:00",
+      "token": "=5",
+      "day": "## Events\n- [ ] #task **1200-1230** Standup ^standup\n\n## Pomodoros\n- [ ] () — BOB\n",
+      "expected_day": "## Events\n- [ ] #task **1200-1230** Standup ^standup\n\n## Pomodoros\n- [ ] (**1150-1215** [t:: 25m]) — BOB\n",
+      "expected_span": "1150-1215",
+      "expected_warning": "pomodoro_runs_past_event",
+      "expected_fit": "=2",
+      "expected_off_clock": false
+    },
+    {
+      "id": "signed-later-default-fits-before-the-event",
+      "now": "2026-11-01 07:50:00",
+      "token": "=+",
+      "day": "## Events\n- [ ] #task **0800-0830** Standup ^standup\n\n## Pomodoros\n- [ ] () — BOB\n",
+      "expected_day": "## Events\n- [ ] #task **0800-0830** Standup ^standup\n\n## Pomodoros\n- [ ] (**0755-0800** [t:: 5m]) — BOB\n",
+      "expected_span": "0755-0800",
+      "expected_warning": "pomodoro_fits_before_event",
+      "expected_default_fit_minutes": 5,
+      "expected_default_fit_full": "=5+1",
+      "expected_off_clock": false
+    },
+    {
+      "id": "earlier-offset-default-fits",
+      "now": "2026-11-01 11:52:00",
+      "token": "=-2",
+      "day": "## Events\n- [ ] #task **1200-1230** Standup ^standup\n\n## Pomodoros\n- [ ] () — BOB\n",
+      "expected_day": "## Events\n- [ ] #task **1200-1230** Standup ^standup\n\n## Pomodoros\n- [ ] (**1145-1200** [t:: 15m]) — BOB\n",
+      "expected_span": "1145-1200",
+      "expected_warning": "pomodoro_fits_before_event",
+      "expected_default_fit_minutes": 15,
+      "expected_off_clock": false
+    },
+    {
+      "id": "named-default-fits",
+      "now": "2026-11-01 11:50:00",
+      "token": "=bob",
+      "day": "## Events\n- [ ] #task **1200-1230** Standup ^standup\n\n## Pomodoros\n- [ ] () — BOB\n",
+      "expected_day": "## Events\n- [ ] #task **1200-1230** Standup ^standup\n\n## Pomodoros\n- [ ] (**1150-1200** [t:: 10m]) — BOB\n",
+      "expected_span": "1150-1200",
+      "expected_warning": "pomodoro_fits_before_event",
+      "expected_default_fit_minutes": 10,
+      "expected_off_clock": false
+    },
+    {
+      "id": "default-fits-before-a-lead-in",
+      "now": "2026-11-01 11:10:00",
+      "token": "=",
+      "day": "## Events\n- [ ] #task **1200-1300** Lunch [buffer:: -30m +15m] ^lunch\n\n## Pomodoros\n- [ ] () — BOB\n",
+      "expected_day": "## Events\n- [ ] #task **1200-1300** Lunch [buffer:: -30m +15m] ^lunch\n\n## Pomodoros\n- [ ] (**1110-1130** [t:: 20m]) — BOB\n",
+      "expected_span": "1110-1130",
+      "expected_warning": "pomodoro_fits_before_event",
+      "expected_default_fit_minutes": 20,
+      "expected_off_clock": false
+    },
+    {
+      "id": "default-inside-a-lead-in-keeps-its-length",
+      "now": "2026-11-01 11:40:00",
+      "token": "=",
+      "day": "## Events\n- [ ] #task **1200-1300** Lunch [buffer:: -30m +15m] ^lunch\n\n## Pomodoros\n- [ ] () — BOB\n",
+      "expected_day": "## Events\n- [ ] #task **1200-1300** Lunch [buffer:: -30m +15m] ^lunch\n\n## Pomodoros\n- [ ] (**1140-1205** [t:: 25m]) — BOB\n",
+      "expected_span": "1140-1205",
+      "expected_warning": "pomodoro_runs_past_event",
+      "expected_off_clock": false
+    },
+    {
+      "id": "default-fit-keeps-the-off-clock-key",
+      "now": "2026-11-01 11:02:00",
+      "token": "=",
+      "day": "## Events\n- [ ] #task **1120-1130** Standup ^standup\n- [ ] #task **1200-1300** Lunch #untracked ^lunch\n\n## Pomodoros\n- [ ] () — BOB\n  - [[#^lunch]]\n",
+      "expected_day": "## Events\n- [ ] #task **1120-1130** Standup ^standup\n- [ ] #task **1200-1300** Lunch #untracked ^lunch\n\n## Pomodoros\n- [ ] (**1105-1120** [off:: 15m]) — BOB\n  - [[#^lunch]]\n",
+      "expected_span": "1105-1120",
+      "expected_warning": "pomodoro_fits_before_event",
+      "expected_default_fit_minutes": 15,
+      "expected_off_clock": true
     }
   ]
 }

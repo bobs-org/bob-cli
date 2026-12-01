@@ -214,7 +214,8 @@ creation fail \
 without a partial capture. Append '=<X>[#<pomodoro>]' to start the session atomically, as in \
 '@<route>:<block-id>=3' or '@<route>:<block-id>=-2#deep-work': '<X>' mirrors the \
 'se<X>' snippet (empty, digits, '-', '-digits', or 'digits-' with optional digits; \
-empty duration means 25 minutes, bare '-' means 5-minute offset, no '-' means zero \
+empty duration defaults to 25 minutes and fits before the next event when needed; \
+a typed length keeps it; bare '-' means 5-minute offset, no '-' means zero \
 offset). The start replaces the selected untimed '()' placeholder with \
 '(**HHMM-HHMM** [t:: Nm])' computed from BOB_NOW at 5-minute rounding, then links \
 the new task beneath it; any open timed entry fails with 'finish the current \
@@ -339,7 +340,8 @@ config skips the budget with one plain warning. \
 See `docs/capture.md` (`Plan budget`) and `docs/plan.md`.\n\n\
 Capture a whole item `=`/`=<X>` (for example `=`, `=3`, `=-2`, `=2-1`) to \
 start today's next future Pomodoro now with the same timing as the `se<X>` \
-snippet: empty is 25 minutes, `3` is 15 minutes, `-` is 25 minutes with a \
+snippet: empty defaults to 25 minutes and fits before the next event when \
+needed; type a length to keep it; `3` is 15 minutes, `-` is 25 minutes with a \
 5-minute offset, `2-1` is 10 minutes with a 5-minute offset. While an open \
 MEET's event run occupies the start block, an unnamed start takes that MEET \
 instead (an empty suffix writes the run's span). A named start uses a bare \

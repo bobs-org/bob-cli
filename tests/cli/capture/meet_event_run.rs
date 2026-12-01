@@ -87,6 +87,31 @@ fn capture_start_matches_shared_meet_event_run_vectors() {
         if let Some(fit) = case.get("expected_fit").and_then(Value::as_str) {
             assert_eq!(start["event_conflict"]["fit"], fit, "{id}: {start}");
         }
+        match case
+            .get("expected_default_fit_minutes")
+            .and_then(Value::as_u64)
+        {
+            Some(minutes) => {
+                assert_eq!(
+                    start["default_fit"]["minutes"], minutes,
+                    "{id}: {start}"
+                );
+                assert!(
+                    start.get("event_conflict").is_none(),
+                    "{id} fitted start still conflicts: {start}"
+                );
+            }
+            None => assert!(
+                start.get("default_fit").is_none(),
+                "{id} unexpectedly reports a default fit: {start}"
+            ),
+        }
+        if let Some(full) = case
+            .get("expected_default_fit_full")
+            .and_then(Value::as_str)
+        {
+            assert_eq!(start["default_fit"]["full"], full, "{id}: {start}");
+        }
         let warnings = json["warnings"].as_array().cloned().unwrap_or_default();
         match case.get("expected_warning").and_then(Value::as_str) {
             Some(code) => assert!(

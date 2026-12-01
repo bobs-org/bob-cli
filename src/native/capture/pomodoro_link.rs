@@ -1287,6 +1287,7 @@ pub(super) fn plan_pomodoro_link_with_start(
                         off_clock: false,
                         clock_note: None,
                         event_run: None,
+                        default_fit: None,
                         event_conflict: None,
                         event_in_progress: None,
                     };
@@ -1447,6 +1448,7 @@ pub(super) fn plan_pomodoro_link_with_start(
                     off_clock: false,
                     clock_note: None,
                     event_run: None,
+                    default_fit: None,
                     event_conflict: None,
                     event_in_progress: None,
                 };
@@ -1619,6 +1621,7 @@ pub(super) fn plan_pomodoro_link_with_start(
                     off_clock: false,
                     clock_note: None,
                     event_run: None,
+                    default_fit: None,
                     event_conflict: None,
                     event_in_progress: None,
                 };
@@ -1745,6 +1748,7 @@ pub(super) fn plan_pomodoro_link_with_start(
         off_clock: false,
         clock_note: None,
         event_run: None,
+        default_fit: None,
         event_conflict: None,
         event_in_progress: None,
     };
