@@ -18,6 +18,7 @@ use super::{
         self, map_close_plan_error, plan_close_successors, stage_close_plan,
         SnapshotCloseVault,
     },
+    pomodoro_start::refuse_unmintable_pomodoro_name,
     pomodoro_timeline::{
         collect_timed_rows, LayoutError, LimitKind, MemberLength, Pin,
         SegmentQuery, TimedRow, Timeline, TimelineError,
@@ -40,6 +41,22 @@ pub(super) enum PastTargetSource {
     Placeholder,
     Again,
     Created,
+}
+
+fn past_placeholder_error(
+    error: capture_task_toggle::LinkRelocationError,
+) -> CaptureError {
+    match error {
+        capture_task_toggle::LinkRelocationError::PomodoroNameNotConfigured {
+            message,
+        } => CaptureError::usage_code(
+            message,
+            crate::native::pomodoro_themes::POMODORO_NAME_NOT_CONFIGURED,
+        ),
+        _ => CaptureError::io(
+            "cannot record past Pomodoro: no place for a new session",
+        ),
+    }
 }
 
 impl PastTargetSource {
@@ -1446,17 +1463,20 @@ pub(super) fn resolve_member_target(
                         .unwrap_or_else(|| name.to_string())
                 };
                 // Fresh "again" row: insert placeholder, caller replaces.
+                refuse_unmintable_pomodoro_name(
+                    &canonical,
+                    name,
+                    spec.name_is_literal,
+                    "x=",
+                )?;
                 let (with_placeholder, created_line, _) =
-                    capture_task_toggle::insert_named_placeholder(
+                    capture_task_toggle::insert_user_named_placeholder(
                         staged,
                         &canonical,
                         spec.name_is_literal,
+                        "x=",
                     )
-                    .map_err(|_| {
-                        CaptureError::io(
-                            "cannot record past Pomodoro: no place for a new session",
-                        )
-                    })?;
+                    .map_err(past_placeholder_error)?;
                 // Stage the insertion immediately so replace sees it; the
                 // caller stages the full postimage. Return staged text via
                 // side channel? Instead return created line and let caller
@@ -1486,6 +1506,12 @@ pub(super) fn resolve_member_target(
                             ))
                         })?
                 };
+                refuse_unmintable_pomodoro_name(
+                    &canonical,
+                    name,
+                    spec.name_is_literal,
+                    "x=",
+                )?;
                 let warning = suggestion.map(|entry| {
                     let suggestion_name = entry
                         .name
@@ -1693,18 +1719,22 @@ pub(super) fn record_one_member(
                     })?;
             (content, line)
         } else {
-            let insert = if preflight.clock_pinned {
-                capture_task_toggle::insert_named_placeholder_allowing_multiple_open
-            } else {
-                capture_task_toggle::insert_named_placeholder
-            };
-            let (content, line, name) =
-                insert(&staged, &resolved_name, member.spec.name_is_literal)
-                    .map_err(|_| {
-                        CaptureError::io(
-                    "cannot record past Pomodoro: no place for a new session",
+            let (content, line, name) = if preflight.clock_pinned {
+                capture_task_toggle::insert_user_named_placeholder_allowing_multiple_open(
+                    &staged,
+                    &resolved_name,
+                    member.spec.name_is_literal,
+                    "x=",
                 )
-                    })?;
+            } else {
+                capture_task_toggle::insert_user_named_placeholder(
+                    &staged,
+                    &resolved_name,
+                    member.spec.name_is_literal,
+                    "x=",
+                )
+            }
+            .map_err(past_placeholder_error)?;
             let _ = name;
             (content, line)
         };

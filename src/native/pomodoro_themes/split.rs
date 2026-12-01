@@ -33,7 +33,7 @@ use super::{
         print_failure, raw_lines_preserving, replace_name_tail, rewrite_name,
         verify_raw_tail_splice, OutputFormat, RenameFailure,
     },
-    scan, theme_not_configured_message, Catalog,
+    scan, Catalog,
 };
 
 const COMMAND_NAME: &str = "bob types split";
@@ -89,7 +89,7 @@ BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}
 Exit codes:\n  \
 0  split (or dry-run planned, or template printed)\n  \
 1  unknown type, invalid name, unchanged, stale entry, lock busy, dirty paths, not a worktree, sync failed, verify failed, stale note, or I/O failure\n  \
-2  usage error or invalid map\n\n\
+2  usage error, invalid map, or pomodoro_name_not_configured (a mapped TYPE is not a configured type)\n\n\
 See docs/task-types.md for the split contract, map format, refusal table, and revert runbook.",
         )
         .disable_help_flag(true)
@@ -917,13 +917,21 @@ fn plan_split(
         .collect();
     targets.sort_by(|left, right| left.name.cmp(&right.name));
     let mut warnings = Vec::new();
-    let mut warned = BTreeSet::new();
     for target in &targets {
-        if !target.not_configured || !warned.insert(target.key.clone()) {
-            continue;
-        }
-        let similar = catalog.similar_to(&target.name);
-        warnings.push(theme_not_configured_message(&target.name, &similar));
+        super::require_mintable_name(
+            Some(&catalog),
+            &target.name,
+            &target.name,
+            "",
+            false,
+        )
+        .map_err(|message| {
+            SplitFailure::new(
+                super::POMODORO_NAME_NOT_CONFIGURED,
+                message,
+                None::<String>,
+            )
+        })?;
     }
     let leftover = coverage::leftover_theme_uses(vault, old_key);
     if let Some(warning) = coverage::leftover_warning(&old_name, &leftover) {

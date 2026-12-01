@@ -173,7 +173,10 @@ so the whole vocabulary can show). Hidden \
 themes still work when typed and still appear in Today. An exact Today or \
 Recent match suppresses a separate create row; a prefix match does not. \
 A create row sets creates_pomodoro and replaces the query with the canonical selector; \
-accepting it edits only the draft, and `bob capture` creates the named placeholder later.\n\n\
+accepting it edits only the draft, and `bob capture` creates the named placeholder later. \
+When a `types:` vocabulary is configured, create rows, Recent rows, and start-name `again` \
+rows appear only for names whose every + component is a configured type; inventory labels \
+do not mint.\n\n\
 Recent rows set origin=history, last_used, days_used, and creates_pomodoro. \
 Named rows expose their component themes and hues. A create row may set \
 hidden or similar_to to explain an existing preference or nearby name. \

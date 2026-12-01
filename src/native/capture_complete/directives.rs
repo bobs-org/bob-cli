@@ -282,9 +282,7 @@ fn stage_one_candidates(
             );
         }
         if token == "%c" && has_other_clip_on_line(request) {
-            disabled = Some(
-                "`%c` may appear once per line.".to_string(),
-            );
+            disabled = Some("`%c` may appear once per line.".to_string());
         }
         let mut replacement = if disabled.is_some() {
             String::new()
@@ -1256,14 +1254,15 @@ fn has_other_clip_on_line(request: &DirectiveRequest<'_>) -> bool {
             && span.start >= line.start
             && span.end <= line.end
             && (span.start, span.end) != request.field.replacement
-            && request
-                .raw_text
-                .get(span.start..span.end)
-                .is_some_and(|existing| {
+            && request.raw_text.get(span.start..span.end).is_some_and(
+                |existing| {
                     existing == "%c"
                         || (existing.starts_with("%c")
-                            && existing[2..].chars().all(|c| c.is_ascii_digit()))
-                })
+                            && existing[2..]
+                                .chars()
+                                .all(|c| c.is_ascii_digit()))
+                },
+            )
     })
 }
 

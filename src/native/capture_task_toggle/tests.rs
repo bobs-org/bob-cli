@@ -455,6 +455,20 @@ fn relocated_named(
         .expect("relocate")
 }
 
+/// Mechanical create tests pin an empty `types:` so they do not depend
+/// on the developer's ambient config.
+fn open_mint_config() -> (tempfile::TempDir, crate::native::env::TestEnvGuard) {
+    use std::ffi::OsStr;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let config = temp.path().join("config.yml");
+    std::fs::write(&config, "plan:\n").unwrap();
+    let guard = crate::native::env::TestEnvGuard::set(&[(
+        "BOB_CONFIG_FILE",
+        Some(config.as_os_str() as &OsStr),
+    )]);
+    (temp, guard)
+}
+
 #[test]
 fn relocation_moves_a_later_link_into_the_timed_current_pomodoro() {
     let contents = concat!(
@@ -758,6 +772,7 @@ fn named_relocation_is_a_noop_when_already_at_the_named_destination() {
 
 #[test]
 fn named_relocation_creates_on_completed_only_and_missing_names() {
+    let (_temp, _guard) = open_mint_config();
     let completed_only = concat!(
         "## Pomodoros\n",
         "- [x] () — BUGS\n",
@@ -809,6 +824,7 @@ fn named_relocation_creates_on_completed_only_and_missing_names() {
 
 #[test]
 fn named_relocation_inserts_before_the_first_future_entry() {
+    let (_temp, _guard) = open_mint_config();
     let contents = concat!(
         "## Pomodoros\n",
         "- [ ] () — ALPHA\n",
@@ -914,6 +930,7 @@ fn named_relocation_preserves_descendants_and_destination_indent() {
 
 #[test]
 fn named_relocation_preserves_crlf_when_creating() {
+    let (_temp, _guard) = open_mint_config();
     let contents = "## Pomodoros\r\n- [x] Done\r\n\t- old child\r\n- [ ] (**0900-0930**) — CURRENT\r\n  - [[cash#^id]]\r\n";
     let plan = relocated_named(contents, "[[cash#^id]]", "crlf-name");
     assert!(plan.creates_pomodoro);
@@ -933,6 +950,7 @@ fn named_relocation_same_location_noop_does_not_edit_bytes() {
 
 #[test]
 fn ledger_exact_name_creates_when_only_a_prefix_matches() {
+    let (_temp, _guard) = open_mint_config();
     let contents = concat!(
         "## Pomodoros\n",
         "- [ ] (**0900-0930**) — CURRENT\n",
@@ -1226,4 +1244,83 @@ fn ledger_entry_completed_ref_is_pomodoro_closed() {
         .unwrap_err(),
         LinkRelocationError::PomodoroClosed
     );
+}
+
+#[test]
+fn meet_placeholder_stays_ungated_when_types_are_configured() {
+    use std::ffi::OsStr;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let config = temp.path().join("config.yml");
+    std::fs::write(&config, "plan:\nthemes:\n  BUILD: yellow\n").unwrap();
+    let _guard = crate::native::env::TestEnvGuard::set(&[(
+        "BOB_CONFIG_FILE",
+        Some(config.as_os_str() as &OsStr),
+    )]);
+    let contents = "## Pomodoros\n- [ ] (**0900-0930**) — BUILD\n";
+    let (updated, _, name) =
+        insert_named_placeholder_after_last_open(contents, "MEET").unwrap();
+    assert_eq!(name, "MEET");
+    assert!(updated.contains("— MEET"), "{updated}");
+
+    let error = insert_user_named_placeholder(contents, "MEET", false, "=")
+        .unwrap_err();
+    assert!(
+        matches!(error, LinkRelocationError::PomodoroNameNotConfigured { .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn named_relocation_refuses_unconfigured_create_when_types_are_configured() {
+    use std::ffi::OsStr;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let config = temp.path().join("config.yml");
+    std::fs::write(&config, "plan:\nthemes:\n  BUILD: yellow\n").unwrap();
+    let _guard = crate::native::env::TestEnvGuard::set(&[(
+        "BOB_CONFIG_FILE",
+        Some(config.as_os_str() as &OsStr),
+    )]);
+    let contents = concat!(
+        "## Pomodoros\n",
+        "- [ ] (**0900-0930**) — BUILD\n",
+        "  - [[cash#^id]]\n",
+    );
+    let error = plan_link_relocation(
+        contents,
+        "[[cash#^id]]",
+        Some("snack"),
+        false,
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, LinkRelocationError::PomodoroNameNotConfigured { .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn typed_ledger_create_stays_ungated_when_types_are_configured() {
+    use std::ffi::OsStr;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let config = temp.path().join("config.yml");
+    std::fs::write(&config, "plan:\nthemes:\n  BUILD: yellow\n").unwrap();
+    let _guard = crate::native::env::TestEnvGuard::set(&[(
+        "BOB_CONFIG_FILE",
+        Some(config.as_os_str() as &OsStr),
+    )]);
+    let contents = "## Pomodoros\n- [ ] (**0900-0930**) — BUILD\n";
+    let chore = typed("chore", "CHORE");
+    let ledger = plan_pomodoro_link_ledger(
+        contents,
+        "[[sase#^ref-x]]",
+        PomodoroLinkTarget::Implicit,
+        Some(&chore),
+    )
+    .expect("typed implicit create stays ungated");
+    assert!(ledger.creates_pomodoro);
+    assert_eq!(ledger.destination.name.as_deref(), Some("CHORE"));
 }

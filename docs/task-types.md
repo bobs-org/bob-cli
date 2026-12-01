@@ -212,11 +212,11 @@ A create row carries `hidden: true` when its exact key is hidden, and
 needs at least three characters. Similarity means equality ignoring spaces
 and punctuation, a singular/plural pair (`s` or `es`), or edit distance one
 when both keys have at least five characters. This badge never changes
-ranking or Return. When types are configured, an unconfigured create row's
-`themes` refs carry `configured: false`. Zsh descriptions show
-  `recent · Oct 21 · 3 days` for used Recent rows, `your type · never used`
-  for never-used configured Recent rows, and `new · not one of your types` on
-unconfigured create rows.
+ranking or Return. When types are configured, create rows, Recent rows, and start-name `again`
+rows appear only for mintable names: every `+` component is a configured
+type, and inventory labels do not mint. Zsh descriptions show
+  `recent · Oct 21 · 3 days` for used Recent rows and `your type · never used`
+  for never-used configured Recent rows.
 
 Fetching, filtering, and accepting suggestions never touch the journal.
 
@@ -305,10 +305,10 @@ task fields (including `done/`), modeled on `bob ref rename`.
   and `stale_note`.
 - **Color and state:** the color follows the new name, and the preview says
   so. Hidden state and pins move with the rename per PT4.
-- **Unconfigured NEW:** a NEW outside the vocabulary adds a `warnings`
-  entry (`theme_not_configured` message) to the preview and result; human
-  output marks it `◌ NEW not one of your types`. A `--merge` of two configured
-  types notes that OLD stays in `themes:` until you remove it.
+- **Unconfigured NEW:** a NEW outside the vocabulary (including inventory
+  labels) refuses with `pomodoro_name_not_configured` instead of writing.
+  A `--merge` of two configured types notes that OLD stays in `themes:`
+  until you remove it.
 - **Reappearance:** if OLD's spelling reappears after a rename event (an
   offline host, muscle memory), `bob types list` reports it in
   `renamed_reappeared`. It only reports; it never rewrites on its own. The
@@ -399,7 +399,8 @@ map from stdin. OLD must be a known type.
   no row are left alone and counted as `unmapped`. If every row is a keep,
   refuse with `unchanged`. TYPE may not exist yet (`new` in the preview).
   Targets in normalized `plan.exempt` are `exempt`. An unconfigured TYPE
-  adds a `warnings` entry and human output marks it `◌ not one of your types`.
+  (including inventory labels) refuses the whole split with
+  `pomodoro_name_not_configured`.
 - **Writing:** `-d` prints the plan and changes nothing. A write runs
   through the shared vault-rewrite transaction (`command_name` `bob types
   split`, worktree subject "type splits"). Split writes **no journal
@@ -474,17 +475,19 @@ types:
 - **Warning code.** One code everywhere: `theme_not_configured`
   (`SNACK isn't one of your types`, plus `; did you mean
   CHORE?` when the similarity rule matches a configured type). Warnings
-  never block anything; there is no strict mode. The capture `#<type>`
-  marker has one stated exception: it refuses unconfigured names with
+  never block anything; there is no strict mode. User-authored minting and
+  renaming refuse instead: `pomodoro_name_not_configured` when a new
+  Pomodoro name's `+` components are not all configured types, and the
+  capture `#<type>` marker refuses unconfigured names with
   `type_not_configured` ([Typed captures](capture.md#typing-tasks-with-type)).
   Surfaces: type-name
   menus scope Recent rows to configured types (never-used configured
   types rank after used ones in config order, the empty-query cap rises
   from 5 to 12, `similar_to` draws only from visible configured types,
-  create rows warn), `bob capture` (structured top-level warnings),
-  `capture-pomodoro-name` (Name-it), Obsidian pickers that write names,
-  `bob types rename`/`split`, `bob plan` (`theme_not_configured` lint),
-  pills and swatches everywhere, and `bob types list` hints.
+  create and `again` rows appear only for mintable names), `bob capture`
+  (structured top-level warnings on existing unconfigured names),
+  Obsidian pickers that write names, `bob plan` (`theme_not_configured`
+  lint), pills and swatches everywhere, and `bob types list` hints.
 - **`bob types list`.** The default view always includes visible configured
   types, even never-used ones (`first_used: null`, `last_used: null`,
   `days_used: 0`, `entries: 0`, no `today`; human output shows `never`
@@ -666,7 +669,10 @@ Pomodoro name D, then applies the landing rule:
    in catalog spelling. No task field is written. Several links landing
    at once append each missing type once, in link order, deduped by key.
 
-Forms: a new Pomodoro-linked task (`<text> @route:id#NAME`), a
+Creating a destination whose components are not all configured types
+refuses with `pomodoro_name_not_configured`. Selecting an already-open
+legacy name still lands. Forms: a new Pomodoro-linked task (`<text>
+@route:id#NAME`), a
 whole-item existing-task link (`@route:id#NAME` or `^route:id#NAME`),
 the equivalent `=name` shorthands,
 project-note ` :<id>` bullets (and picked project offers) under a `#NAME`
@@ -805,8 +811,9 @@ Exact entries contain only S after removing exempt keys other than S.
 Prefer a running exact entry, else the first exact entry in ledger
 order, else the first containing entry; keep Today order. Otherwise a
 known S may create a top `New S Pomodoro` row when a Pomodoros section
-exists and at most one timed open entry exists; remove its Recent
-duplicate. Otherwise preserve today's
+exists, at most one timed open entry exists, and S is mintable (every
+`+` component is a configured type, or no `types:` vocabulary is set);
+remove its Recent duplicate. Otherwise preserve today's
 default and report `unknown_theme` or
 `creation_blocked`; ref-today additionally uses `already_queued`. A nonempty
 query keeps PT7 ranking and first-row behavior while annotating at most

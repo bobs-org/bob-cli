@@ -1,7 +1,7 @@
 use crate::native::{
     capture::{leading_spaces_or_tabs_len, line_spans},
     capture_pomodoros::{self, PomodoroEntry, PomodoroState},
-    pomodoro,
+    pomodoro, pomodoro_themes,
 };
 
 use super::{
@@ -24,6 +24,7 @@ pub(crate) enum LinkRelocationError {
     NoEligibleOpenEntry,
     MultipleOpenTimedEntries,
     InvalidPomodoroName,
+    PomodoroNameNotConfigured { message: String },
     NoMovableLink,
     MultipleMovableLinks,
     StalePomodoro,
@@ -227,11 +228,13 @@ fn resolve_relocation_destination(
             }
             capture_pomodoros::NamedSelection::CompletedOnly(_)
             | capture_pomodoros::NamedSelection::Missing { .. } => {
-                let (content, created_line, name) = insert_named_placeholder(
-                    day_contents,
-                    selector,
-                    is_literal,
-                )?;
+                let (content, created_line, name) =
+                    insert_user_named_placeholder(
+                        day_contents,
+                        selector,
+                        is_literal,
+                        "#",
+                    )?;
                 Ok(ResolvedRelocationDestination {
                     dest_entry_index: created_line,
                     destination: PomodoroEndpoint {
@@ -482,7 +485,24 @@ pub(crate) fn insert_named_placeholder(
     selector: &str,
     is_literal: bool,
 ) -> Result<(String, usize, String), LinkRelocationError> {
-    insert_named_placeholder_inner(contents, selector, is_literal, false)
+    insert_named_placeholder_inner(contents, selector, is_literal, false, None)
+}
+
+/// User-authored mint: same insertion as [`insert_named_placeholder`],
+/// plus the configured-vocabulary name gate.
+pub(crate) fn insert_user_named_placeholder(
+    contents: &str,
+    selector: &str,
+    is_literal: bool,
+    form_prefix: &str,
+) -> Result<(String, usize, String), LinkRelocationError> {
+    insert_named_placeholder_inner(
+        contents,
+        selector,
+        is_literal,
+        false,
+        Some(form_prefix),
+    )
 }
 
 /// Clock-pinned past recordings create a fresh named row even when more
@@ -492,7 +512,23 @@ pub(crate) fn insert_named_placeholder_allowing_multiple_open(
     selector: &str,
     is_literal: bool,
 ) -> Result<(String, usize, String), LinkRelocationError> {
-    insert_named_placeholder_inner(contents, selector, is_literal, true)
+    insert_named_placeholder_inner(contents, selector, is_literal, true, None)
+}
+
+/// User-authored clock-pinned past mint.
+pub(crate) fn insert_user_named_placeholder_allowing_multiple_open(
+    contents: &str,
+    selector: &str,
+    is_literal: bool,
+    form_prefix: &str,
+) -> Result<(String, usize, String), LinkRelocationError> {
+    insert_named_placeholder_inner(
+        contents,
+        selector,
+        is_literal,
+        true,
+        Some(form_prefix),
+    )
 }
 
 fn insert_named_placeholder_inner(
@@ -500,6 +536,7 @@ fn insert_named_placeholder_inner(
     selector: &str,
     is_literal: bool,
     allow_multiple_open: bool,
+    user_form: Option<&str>,
 ) -> Result<(String, usize, String), LinkRelocationError> {
     let scan = capture_pomodoros::scan(contents);
     if !scan.has_section {
@@ -534,6 +571,23 @@ fn insert_named_placeholder_inner(
             .or_else(|| capture_pomodoros::canonicalize_pomodoro_name(selector))
             .ok_or(LinkRelocationError::InvalidPomodoroName)?
     };
+    if let Some(form_prefix) = user_form {
+        let authored = pomodoro_themes::authored_pomodoro_token(
+            form_prefix,
+            selector,
+            is_literal,
+        );
+        pomodoro_themes::require_mintable_name(
+            None,
+            &name,
+            &authored,
+            form_prefix,
+            is_literal,
+        )
+        .map_err(|message| {
+            LinkRelocationError::PomodoroNameNotConfigured { message }
+        })?;
+    }
     let placeholder = capture_pomodoros::format_named_placeholder_line(&name);
     let (content, created_line) =
         insert_placeholder_at_next_up(contents, &scan, &placeholder)?;
@@ -671,6 +725,9 @@ pub(super) fn relocation_from_link_plan_error(
         }
         LinkPlanError::InvalidPomodoroName => {
             LinkRelocationError::InvalidPomodoroName
+        }
+        LinkPlanError::PomodoroNameNotConfigured { message } => {
+            LinkRelocationError::PomodoroNameNotConfigured { message }
         }
     }
 }

@@ -140,8 +140,8 @@ fn theme_menu_vectors() {
                         .as_array()
                         .unwrap()
                         .iter()
-                        .any(|theme| theme["configured"] == false),
-                    "{} create row should be unconfigured: {row}",
+                        .all(|theme| theme["configured"] == true),
+                    "{} create row should be mintable: {row}",
                     case["name"]
                 );
             }
@@ -330,7 +330,11 @@ fn configured_shell_describes_never_used_and_unconfigured_create() {
     assert_success(&create);
     let create_text = stdout(&create);
     assert!(
-        create_text.contains("new · not one of your types"),
+        !create_text.to_ascii_lowercase().contains("snack"),
+        "{create_text}"
+    );
+    assert!(
+        !create_text.contains("new · not one of your types"),
         "{create_text}"
     );
 }

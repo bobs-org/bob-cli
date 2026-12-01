@@ -286,7 +286,7 @@ Arguments:
           Current type name as it appears in a Pomodoro name
 
   <NEW>
-          New single type name (must not contain +)
+          New single type name (must not contain +; must be a configured type when types: is set)
 
 Options:
   -b, --bob-dir <DIR>
@@ -326,7 +326,7 @@ Environment:
 Exit codes:
   0  renamed (or dry-run planned)
   1  unknown type, invalid name, unchanged, type exists, config reference, lock busy, dirty paths, not a worktree, sync failed, verify failed, stale note, or I/O failure
-  2  usage error
+  2  usage error or pomodoro_name_not_configured (NEW is not a configured type)
 
 See docs/task-types.md for the rename contract, refusal table, and revert runbook.
 ```
@@ -398,7 +398,7 @@ Environment:
 Exit codes:
   0  split (or dry-run planned, or template printed)
   1  unknown type, invalid name, unchanged, stale entry, lock busy, dirty paths, not a worktree, sync failed, verify failed, stale note, or I/O failure
-  2  usage error or invalid map
+  2  usage error, invalid map, or pomodoro_name_not_configured (a mapped TYPE is not a configured type)
 
 See docs/task-types.md for the split contract, map format, refusal table, and revert runbook.
 ```

@@ -149,6 +149,11 @@ pub(super) fn compose(
     let creation = (!exact_today && !exact_recent && can_place)
         .then(|| canonicalize_pomodoro_name(query))
         .flatten()
+        .filter(|name| {
+            catalog.is_none_or(|catalog| {
+                !catalog.has_configured() || catalog.mintable_name(name)
+            })
+        })
         .map(|name| {
             let mut row = creation_candidate(scan, name.clone());
             if let Some(catalog) = catalog {
@@ -164,6 +169,21 @@ pub(super) fn compose(
         .chain(substring)
         .chain(utilities)
         .collect();
+    if let Some(catalog) = catalog.filter(|catalog| catalog.has_configured()) {
+        rows.retain(|row| {
+            if row.requires_name {
+                return true;
+            }
+            let Some(name) = row.name.as_deref() else {
+                return true;
+            };
+            if row.creates_pomodoro || row.origin == Some("history") {
+                catalog.mintable_name(name)
+            } else {
+                true
+            }
+        });
+    }
     for row in &mut rows {
         if let Some(name) = row.name.as_deref() {
             let selects_other = matches!(select_named(scan, &row.replacement),
@@ -263,6 +283,12 @@ pub(super) fn compose_task_aware(
                 .as_deref()
                 .is_some_and(|name| normalize_component(name) == key)
     });
+    if catalog.is_some_and(|catalog| {
+        catalog.has_configured()
+            && !catalog.mintable_name(&suggestion.theme.name)
+    }) {
+        return rows;
+    }
     let mut create = creation_candidate(scan, suggestion.theme.name.clone());
     create.origin = Some("history");
     if let Some(record) = catalog.and_then(|catalog| catalog.get(key)) {

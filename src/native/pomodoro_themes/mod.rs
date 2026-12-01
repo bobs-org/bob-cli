@@ -9,6 +9,7 @@ use chrono::NaiveDate;
 use serde::Serialize;
 
 use crate::native::{
+    capture_language::selector_slug,
     config,
     plan_budget::{normalize_component, split_components},
     pomodoro_homes::Hue,
@@ -52,6 +53,8 @@ pub(crate) use write::{run_color, run_hide, run_unhide};
 
 pub(crate) const THEME_NOT_CONFIGURED: &str = "theme_not_configured";
 pub(crate) const THEMES_CONFIG_INVALID: &str = "themes_config_invalid";
+pub(crate) const POMODORO_NAME_NOT_CONFIGURED: &str =
+    "pomodoro_name_not_configured";
 
 /// `SNACK isn't one of your types`, plus `; did you mean
 /// CHORE?` when PT7 similarity matches a configured theme.
@@ -65,6 +68,131 @@ pub(crate) fn theme_not_configured_message(
         ),
         None => format!("{name} isn't one of your types"),
     }
+}
+
+/// Authored capture token for a Pomodoro-name mint: `=snack`,
+/// `=#"SNACK"`, `x=later`, `#snack`. With no form prefix the selector
+/// itself is the token (`capture-pomodoro-name`, `types rename`).
+pub(crate) fn authored_pomodoro_token(
+    form_prefix: &str,
+    selector: &str,
+    is_literal: bool,
+) -> String {
+    if form_prefix.is_empty() {
+        selector.to_string()
+    } else if is_literal {
+        format!("{form_prefix}#\"{selector}\"")
+    } else {
+        format!("{form_prefix}{selector}")
+    }
+}
+
+/// `true` when `types:` is missing/invalid, or every `+` component of
+/// `name` is a configured type key. Inventory labels do not pass.
+pub(crate) fn mintable_name_in(
+    themes: Option<&config::ThemesConfig>,
+    name: &str,
+) -> bool {
+    let Some(themes) = themes else {
+        return true;
+    };
+    let components = split_components(name);
+    if components.is_empty() {
+        return true;
+    }
+    components
+        .iter()
+        .all(|component| themes.contains(&normalize_component(component)))
+}
+
+fn similar_from_themes(
+    themes: Option<&config::ThemesConfig>,
+    query: &str,
+) -> Vec<String> {
+    let Some(themes) = themes else {
+        return Vec::new();
+    };
+    let never_used = NaiveDate::MIN;
+    let candidates: Vec<similar::SimilarTheme<'_>> = themes
+        .entries
+        .iter()
+        .map(|entry| similar::SimilarTheme {
+            key: entry.key.as_str(),
+            name: entry.name.as_str(),
+            last_used: never_used,
+            hidden: false,
+        })
+        .collect();
+    similar::similar_to(query, &candidates)
+}
+
+/// Teaching copy for a refused mint: name the authored token, suggest up
+/// to two similar types in the user's form, and point at `types:`.
+pub(crate) fn pomodoro_name_not_configured_message(
+    authored: &str,
+    canonical: &str,
+    similar: &[String],
+    form_prefix: &str,
+    is_literal: bool,
+) -> String {
+    let path = config::display_config_path();
+    let suggestions: Vec<String> = similar
+        .iter()
+        .take(2)
+        .map(|name| {
+            if form_prefix.is_empty() {
+                format!("`{name}`")
+            } else if is_literal {
+                format!("`{form_prefix}#\"{name}\"`")
+            } else {
+                format!("`{form_prefix}{}`", selector_slug(name))
+            }
+        })
+        .collect();
+    let add = if suggestions.is_empty() { "add" } else { "Add" };
+    let separator = if suggestions.is_empty() { ";" } else { "" };
+    let suggestion = if suggestions.is_empty() {
+        String::new()
+    } else {
+        format!("; did you mean {}?", suggestions.join(" or "))
+    };
+    format!(
+        "`{authored}` is not one of your types{suggestion}{separator} {add} {canonical} under `types:` in {path} to use it"
+    )
+}
+
+/// Shared mint gate. Off when `types:` is missing or invalid.
+pub(crate) fn require_mintable_name(
+    catalog: Option<&Catalog>,
+    canonical: &str,
+    authored: &str,
+    form_prefix: &str,
+    is_literal: bool,
+) -> Result<(), String> {
+    let mintable = match catalog {
+        Some(catalog) => catalog.mintable_name(canonical),
+        None => mintable_name_in(
+            config::load_theme_sources().themes.as_ref(),
+            canonical,
+        ),
+    };
+    if mintable {
+        return Ok(());
+    }
+    let similar = match catalog {
+        Some(catalog) => catalog.similar_to(canonical),
+        None => similar_from_themes(
+            config::load_theme_sources().themes.as_ref(),
+            canonical,
+        ),
+    };
+    Err(pomodoro_name_not_configured_message(
+        authored,
+        canonical,
+        &similar,
+        form_prefix,
+        is_literal,
+    ))
 }
 
 /// List-hint rendering: add it under `themes:` or fold it into a
@@ -375,6 +503,12 @@ impl Catalog {
             return self.themes.as_ref().map(|_| true);
         }
         self.themes.as_ref().map(|themes| themes.contains(key))
+    }
+
+    /// Whether a user-authored write may mint or rename to `name`.
+    /// Inventory labels fail; composites of configured types pass.
+    pub(crate) fn mintable_name(&self, name: &str) -> bool {
+        mintable_name_in(self.themes.as_ref(), name)
     }
 
     pub(crate) fn config_color(&self, key: &str) -> Option<Hue> {

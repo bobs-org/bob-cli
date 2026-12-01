@@ -22,6 +22,7 @@ pub(crate) enum LinkPlanError {
     NoEligibleOpenEntry,
     MultipleOpenTimedEntries,
     InvalidPomodoroName,
+    PomodoroNameNotConfigured { message: String },
 }
 
 /// Resolved effective type for a bare link-creating capture. Callers
@@ -335,6 +336,9 @@ fn plan_typed_link_insertion(
                     }
                     super::relocation::LinkRelocationError::InvalidPomodoroName => {
                         LinkPlanError::InvalidPomodoroName
+                    }
+                    super::relocation::LinkRelocationError::PomodoroNameNotConfigured { message } => {
+                        LinkPlanError::PomodoroNameNotConfigured { message }
                     }
                     _ => LinkPlanError::NoEligibleOpenEntry,
                 })?;

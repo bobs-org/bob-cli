@@ -9,11 +9,7 @@ use super::assert_four_surfaces;
 fn child_note_clip_files_under_the_parent_today() {
     // A child-line `%c` under a new task lands under the parent today;
     // grammar 41 nests it under the child note instead.
-    assert_four_surfaces(
-        "misplaced-child",
-        "Fix thing\n- child note %c",
-        true,
-    );
+    assert_four_surfaces("misplaced-child", "Fix thing\n- child note %c", true);
 }
 
 #[test]

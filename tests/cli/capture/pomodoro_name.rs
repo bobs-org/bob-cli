@@ -1289,7 +1289,7 @@ fn capture_pomodoro_link_solo_grammar_and_atomic_execution() {
 }
 
 #[test]
-fn capture_pomodoro_name_warns_when_name_is_unconfigured() {
+fn capture_pomodoro_name_refuses_when_name_is_unconfigured() {
     let temp = TempDir::new("bob-cli-capture-pomodoro-name-unconfigured");
     let vault = temp.path().join("vault");
     let day_file = vault.join("2026/20261024.md");
@@ -1314,12 +1314,11 @@ fn capture_pomodoro_name_warns_when_name_is_unconfigured() {
         .env("XDG_CACHE_HOME", temp.path().join("cache"))
         .output()
         .expect("dry-run capture-pomodoro-name");
-    assert_success(&output);
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
     let json: serde_json::Value =
         serde_json::from_str(stdout(&output).trim()).expect("json");
-    assert_eq!(json["ok"], true);
-    assert_eq!(json["warnings"][0]["code"], "theme_not_configured");
-    assert_eq!(json["warnings"][0]["label"], "SNACK");
+    assert_eq!(json["ok"], false);
+    assert_eq!(json["code"], "pomodoro_name_not_configured");
 
     let build = bob_command()
         .arg("capture-pomodoro-name")

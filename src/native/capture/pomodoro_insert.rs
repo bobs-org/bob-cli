@@ -519,6 +519,9 @@ pub(super) fn insert_named_pomodoro_child_block(
     .ok_or_else(|| {
         CaptureError::usage(capture_pomodoros::POMODORO_NAME_USAGE)
     })?;
+    super::pomodoro_start::refuse_unmintable_pomodoro_name(
+        &name, selector, is_literal, "#",
+    )?;
     let anchor = timed
         .first()
         .or_else(|| completed.last())

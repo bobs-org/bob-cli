@@ -3,6 +3,32 @@ use super::*;
 
 /// Composed start token for a suggested existing Pomodoro, with timing
 /// glued to bare names and before `#` names.
+pub(super) fn refuse_unmintable_pomodoro_name(
+    canonical: &str,
+    selector: &str,
+    is_literal: bool,
+    form_prefix: &str,
+) -> Result<(), CaptureError> {
+    let authored = crate::native::pomodoro_themes::authored_pomodoro_token(
+        form_prefix,
+        selector,
+        is_literal,
+    );
+    crate::native::pomodoro_themes::require_mintable_name(
+        None,
+        canonical,
+        &authored,
+        form_prefix,
+        is_literal,
+    )
+    .map_err(|message| {
+        CaptureError::usage_code(
+            message,
+            crate::native::pomodoro_themes::POMODORO_NAME_NOT_CONFIGURED,
+        )
+    })
+}
+
 fn named_start_suggestion(raw: &str, slug: &str) -> String {
     if raw.is_empty() {
         crate::native::capture_language::named_start_token(slug)
@@ -267,6 +293,12 @@ fn plan_pomodoro_start_unruled(
                 .ok_or_else(|| {
                     CaptureError::usage(capture_pomodoros::POMODORO_NAME_USAGE)
                 })?;
+                refuse_unmintable_pomodoro_name(
+                    &canonical,
+                    selector,
+                    pomodoro_name_is_literal,
+                    "=",
+                )?;
                 let (updated_day, placement, created_line) =
                     create_started_pomodoro_entry(
                         original_day,
@@ -313,6 +345,12 @@ fn plan_pomodoro_start_unruled(
                 .ok_or_else(|| {
                     CaptureError::usage(capture_pomodoros::POMODORO_NAME_USAGE)
                 })?;
+                refuse_unmintable_pomodoro_name(
+                    &canonical,
+                    selector,
+                    pomodoro_name_is_literal,
+                    "=",
+                )?;
                 let (updated_day, placement, created_line) =
                     create_started_pomodoro_entry(
                         original_day,
@@ -1802,10 +1840,11 @@ fn plan_override_swap_item(
                     ))
                 })?;
             let (with_placeholder, created_line, _) =
-                capture_task_toggle::insert_named_placeholder(
+                capture_task_toggle::insert_user_named_placeholder(
                     &contents,
                     &name,
                     selector_is_literal,
+                    "=",
                 )
                 .map_err(named_relocation_error)?;
             if created_line <= running_final {
@@ -1846,10 +1885,11 @@ fn plan_override_swap_item(
                 )
             });
             let (with_placeholder, created_line, _) =
-                capture_task_toggle::insert_named_placeholder(
+                capture_task_toggle::insert_user_named_placeholder(
                     &contents,
                     &name,
                     selector_is_literal,
+                    "=",
                 )
                 .map_err(named_relocation_error)?;
             if created_line <= running_final {
@@ -2507,6 +2547,12 @@ fn named_relocation_error(
         capture_task_toggle::LinkRelocationError::InvalidPomodoroName => {
             CaptureError::usage(capture_pomodoros::POMODORO_NAME_USAGE)
         }
+        capture_task_toggle::LinkRelocationError::PomodoroNameNotConfigured {
+            message,
+        } => CaptureError::usage_code(
+            message,
+            crate::native::pomodoro_themes::POMODORO_NAME_NOT_CONFIGURED,
+        ),
         capture_task_toggle::LinkRelocationError::NoMovableLink
         | capture_task_toggle::LinkRelocationError::MultipleMovableLinks
         | capture_task_toggle::LinkRelocationError::StalePomodoro
@@ -2683,10 +2729,11 @@ fn plan_named_pomodoro_start_item(
                         ))
                     })?;
                 let (with_placeholder, created_line, _) =
-                    capture_task_toggle::insert_named_placeholder(
+                    capture_task_toggle::insert_user_named_placeholder(
                         &staged,
                         &name,
                         selector_is_literal,
+                        "=",
                     )
                     .map_err(named_relocation_error)?;
                 let (updated, moved_index) = start_existing_pomodoro_entry(
@@ -2717,10 +2764,11 @@ fn plan_named_pomodoro_start_item(
                     )
                 });
                 let (with_placeholder, created_line, _) =
-                    capture_task_toggle::insert_named_placeholder(
+                    capture_task_toggle::insert_user_named_placeholder(
                         &staged,
                         &name,
                         selector_is_literal,
+                        "=",
                     )
                     .map_err(named_relocation_error)?;
                 let (updated, moved_index) = start_existing_pomodoro_entry(

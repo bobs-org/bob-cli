@@ -13,8 +13,9 @@ use super::{
     },
     relocation::{
         destination_endpoint_after_move, endpoint_from_entry,
-        insert_named_placeholder, move_subtree_to_entry,
-        relocation_from_link_plan_error, LinkRelocationError, PomodoroEndpoint,
+        insert_named_placeholder, insert_user_named_placeholder,
+        move_subtree_to_entry, relocation_from_link_plan_error,
+        LinkRelocationError, PomodoroEndpoint,
     },
     text::child_block_end_line,
 };
@@ -156,6 +157,7 @@ pub(crate) fn plan_pomodoro_link_ledger(
                         queue,
                         selector,
                         false,
+                        Some("#"),
                     )
                 }
             }
@@ -179,6 +181,7 @@ pub(crate) fn plan_pomodoro_link_ledger(
                     queue,
                     canonical,
                     true,
+                    Some("#"),
                 ),
             }
         }
@@ -207,6 +210,7 @@ pub(crate) fn plan_pomodoro_link_ledger(
                     queue,
                     selector,
                     false,
+                    Some("#"),
                 ),
             }
         }
@@ -354,6 +358,7 @@ fn plan_typed_implicit_ledger(
             None,
             &name,
             true,
+            None,
         ),
     }
 }
@@ -453,9 +458,17 @@ fn plan_created_named_entry(
     queue: Option<&super::links::MovableLink<'_>>,
     selector: &str,
     is_literal: bool,
+    user_form: Option<&str>,
 ) -> Result<PomodoroLinkLedgerPlan, LinkRelocationError> {
-    let (with_placeholder, created_line, name) =
-        insert_named_placeholder(day_contents, selector, is_literal)?;
+    let (with_placeholder, created_line, name) = match user_form {
+        Some(form_prefix) => insert_user_named_placeholder(
+            day_contents,
+            selector,
+            is_literal,
+            form_prefix,
+        )?,
+        None => insert_named_placeholder(day_contents, selector, is_literal)?,
+    };
     if let Some(q) = queue {
         let source_endpoint = endpoint_from_entry(q.owner);
         let working_scan = capture_pomodoros::scan(&with_placeholder);

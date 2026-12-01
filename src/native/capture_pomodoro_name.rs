@@ -98,10 +98,11 @@ trimming that line's trailing spaces, preserves that line's ending and every \
 unrelated byte, and replaces the note with one same-directory temporary file \
 rename. The written contents are re-scanned and must parse with the expected \
 name and slug before success is reported. Dry-run plans the same mutation \
-and returns the same success shape without writing, including any \
-theme_not_configured warnings when the name is outside the configured \
-vocabulary. Stale, ambiguous, completed, already-named, missing, or \
-unreadable Pomodoros fail without touching the note.",
+and returns the same success shape without writing. When `types:` is \
+configured, every + component of NAME must be a configured type or the \
+command refuses with pomodoro_name_not_configured. Stale, ambiguous, \
+completed, already-named, missing, or unreadable Pomodoros fail without \
+touching the note.",
         )
         .after_help(
             "Examples:\n  bob capture-pomodoro-name -p 38:0b1c2d3e -n 'deep work'\n  bob capture-pomodoro-name --pomodoro-ref 12:abcd1234 --name 'AFTER TUI FIX' -f json\n  bob capture-pomodoro-name -p 38:0b1c2d3e -n 'deep work' --dry-run\n  bob capture-pomodoro-name -b ~/bob -p 8:deadbeef -n MEMORY\n\nEnvironment:\n  BOB_DAY_FILE              Daily note override; otherwise <bob-dir>/YYYY/YYYYMMDD.md\n  BOB_DIR                   Bob vault root when --bob-dir is omitted\n  BOB_NOW                   Local datetime override for default daily-note selection",
@@ -393,6 +394,20 @@ fn plan_assignment(
             entry.line, entry.slug
         )));
     }
+
+    pomodoro_themes::require_mintable_name(
+        None,
+        &request.name,
+        &request.name,
+        "",
+        false,
+    )
+    .map_err(|message| {
+        CapturePomodoroNameError::usage_code(
+            message,
+            pomodoro_themes::POMODORO_NAME_NOT_CONFIGURED,
+        )
+    })?;
 
     let slug = capture_language::selector_slug(&request.name);
     let line_index = entry.line - 1;
@@ -893,7 +908,11 @@ fn print_error(
     match output_format {
         OutputFormat::Human => eprintln!("{COMMAND_NAME}: {}", error.message),
         OutputFormat::Json => {
-            println!("{}", json!({ "ok": false, "error": error.message }))
+            let mut value = json!({ "ok": false, "error": error.message });
+            if let Some(code) = error.code {
+                value["code"] = json!(code);
+            }
+            println!("{value}");
         }
     }
     error.kind.exit_code()
@@ -903,6 +922,7 @@ fn print_error(
 struct CapturePomodoroNameError {
     kind: CapturePomodoroNameErrorKind,
     message: String,
+    code: Option<&'static str>,
 }
 
 impl CapturePomodoroNameError {
@@ -910,6 +930,15 @@ impl CapturePomodoroNameError {
         Self {
             kind: CapturePomodoroNameErrorKind::Usage,
             message: message.into(),
+            code: None,
+        }
+    }
+
+    fn usage_code(message: impl Into<String>, code: &'static str) -> Self {
+        Self {
+            kind: CapturePomodoroNameErrorKind::Usage,
+            message: message.into(),
+            code: Some(code),
         }
     }
 
@@ -917,6 +946,7 @@ impl CapturePomodoroNameError {
         Self {
             kind: CapturePomodoroNameErrorKind::Io,
             message: message.into(),
+            code: None,
         }
     }
 }

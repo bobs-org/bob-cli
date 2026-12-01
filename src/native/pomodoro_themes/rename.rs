@@ -33,7 +33,7 @@ use super::{
     cache,
     coverage::{self, LineEdit},
     journal::{self, EventPayload},
-    scan, theme_not_configured_message, Catalog,
+    scan, Catalog,
 };
 
 const COMMAND_NAME: &str = "bob types rename";
@@ -97,7 +97,7 @@ BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}
 Exit codes:\n  \
 0  renamed (or dry-run planned)\n  \
 1  unknown type, invalid name, unchanged, type exists, config reference, lock busy, dirty paths, not a worktree, sync failed, verify failed, stale note, or I/O failure\n  \
-2  usage error\n\n\
+2  usage error or pomodoro_name_not_configured (NEW is not a configured type)\n\n\
 See docs/task-types.md for the rename contract, refusal table, and revert runbook.",
         )
         .disable_help_flag(true)
@@ -182,7 +182,7 @@ fn new_arg() -> Arg {
     Arg::new("new")
         .value_name("NEW")
         .required(true)
-        .help("New single type name (must not contain +)")
+        .help("New single type name (must not contain +; must be a configured type when types: is set)")
 }
 
 pub(crate) fn run_rename(args: Vec<OsString>) -> i32 {
@@ -783,11 +783,21 @@ fn plan_rename(
         .unwrap_or_else(|| old_raw.trim().to_string());
     let hidden_before = catalog.is_hidden(&old_key);
     let new_name = new_raw.trim().to_string();
+    super::require_mintable_name(
+        Some(&catalog),
+        &new_name,
+        &new_name,
+        "",
+        false,
+    )
+    .map_err(|message| {
+        RenameFailure::new(
+            super::POMODORO_NAME_NOT_CONFIGURED,
+            message,
+            None::<String>,
+        )
+    })?;
     let mut warnings = Vec::new();
-    if catalog.unconfigured(&new_key) {
-        let similar = catalog.similar_to(&new_name);
-        warnings.push(theme_not_configured_message(&new_name, &similar));
-    }
     if merge
         && catalog.configured(&old_key) == Some(true)
         && catalog.configured(&new_key) == Some(true)
@@ -1700,7 +1710,7 @@ pub(super) fn print_failure(
     failure: RenameFailure,
 ) -> i32 {
     let exit = match failure.code {
-        "usage" | "invalid_map" => 2,
+        "usage" | "invalid_map" | "pomodoro_name_not_configured" => 2,
         _ => 1,
     };
     match format {

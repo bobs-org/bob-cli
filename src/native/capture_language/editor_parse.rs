@@ -4264,15 +4264,17 @@ fn attach_clip_incompatible_kind(parsed: &mut EditorItemParse) {
     // planner backstop, and the shared resolver owns the copy.
     if parsed.mode == EditorMode::SubBullet
         && parsed.body.trim().is_empty()
-        && parsed.sub_bullets.iter().any(|bullet| bullet.depth.is_first())
+        && parsed
+            .sub_bullets
+            .iter()
+            .any(|bullet| bullet.depth.is_first())
     {
         let message = super::clip_placement::multi_note_clip_message(
             parsed.route.as_deref(),
             &parsed.body,
         );
         let range = parsed.spans.iter().find_map(|span| {
-            (span.kind == SpanKind::Directive)
-                .then_some((span.start, span.end))
+            (span.kind == SpanKind::Directive).then_some((span.start, span.end))
         });
         parsed.diagnostics.push(Diagnostic {
             severity: Severity::Error,
@@ -7528,12 +7530,12 @@ pub(super) fn parse_editor_item_inner<'a>(
             .iter()
             .any(|diagnostic| diagnostic.code == "multi_note_marker")
     {
-        let schedule_span = spans.iter().find(|span| {
-            matches!(span.kind, SpanKind::Schedule)
-        });
-        let priority_span = spans.iter().find(|span| {
-            matches!(span.kind, SpanKind::Priority)
-        });
+        let schedule_span = spans
+            .iter()
+            .find(|span| matches!(span.kind, SpanKind::Schedule));
+        let priority_span = spans
+            .iter()
+            .find(|span| matches!(span.kind, SpanKind::Priority));
         let refusal = if seen.schedule {
             let offset = schedule_span
                 .and_then(|span| item.source.get(span.start..span.end))

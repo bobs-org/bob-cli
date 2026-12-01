@@ -1512,10 +1512,11 @@ pub(super) fn plan_pomodoro_link_with_start(
             capture_pomodoros::NamedSelection::CompletedOnly(_)
             | capture_pomodoros::NamedSelection::Missing { .. } => {
                 let (with_placeholder, created_line, name) =
-                    capture_task_toggle::insert_named_placeholder(
+                    capture_task_toggle::insert_user_named_placeholder(
                         day_contents,
                         selector,
                         pomodoro_name_is_literal,
+                        "#",
                     )
                     .map_err(|error| {
                         relocation_plan_error(
@@ -1838,6 +1839,12 @@ pub(super) fn relocation_plan_error(
         capture_task_toggle::LinkRelocationError::InvalidPomodoroName => {
             link_plan_error(capture_task_toggle::LinkPlanError::InvalidPomodoroName)
         }
+        capture_task_toggle::LinkRelocationError::PomodoroNameNotConfigured {
+            message,
+        } => CaptureError::usage_code(
+            message,
+            crate::native::pomodoro_themes::POMODORO_NAME_NOT_CONFIGURED,
+        ),
         capture_task_toggle::LinkRelocationError::NoMovableLink => CaptureError::io(format!(
             "no movable open Pomodoro Task Link for {block_link}; use @{route}+{block_id}! to run the explicit toggle and add one"
         )).with_typed(CaptureFailureKind::LedgerInvariant),
@@ -1893,6 +1900,12 @@ pub(super) fn link_plan_error(
             CaptureError::usage(capture_pomodoros::POMODORO_NAME_USAGE)
                 .with_typed(CaptureFailureKind::InvalidPomodoroName)
         }
+        capture_task_toggle::LinkPlanError::PomodoroNameNotConfigured {
+            message,
+        } => CaptureError::usage_code(
+            message,
+            crate::native::pomodoro_themes::POMODORO_NAME_NOT_CONFIGURED,
+        ),
     }
 }
 

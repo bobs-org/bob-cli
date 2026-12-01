@@ -1034,3 +1034,66 @@ fn next_planned_below_skips_ineligible_meet_and_named_rows() {
         NextPlanned::Missing { passed_meet: false }
     );
 }
+
+#[test]
+fn mintable_name_requires_every_component_in_types() {
+    let themes = crate::native::config::ThemesConfig {
+        entries: vec![
+            crate::native::config::ConfiguredTheme {
+                key: "build".to_string(),
+                name: "BUILD".to_string(),
+                color: None,
+            },
+            crate::native::config::ConfiguredTheme {
+                key: "read".to_string(),
+                name: "READ".to_string(),
+                color: None,
+            },
+        ],
+    };
+    assert!(super::mintable_name_in(None, "SNACK"));
+    assert!(super::mintable_name_in(Some(&themes), "BUILD"));
+    assert!(super::mintable_name_in(Some(&themes), "build + read"));
+    assert!(super::mintable_name_in(Some(&themes), "BUILD+READ"));
+    assert!(!super::mintable_name_in(Some(&themes), "SNACK"));
+    assert!(!super::mintable_name_in(Some(&themes), "LATER"));
+    assert!(!super::mintable_name_in(Some(&themes), "BUILD + SNACK"));
+    let catalog = Catalog::for_suggest(
+        &[],
+        &[
+            ("build".to_string(), "BUILD".to_string()),
+            ("read".to_string(), "READ".to_string()),
+        ],
+        &[],
+        BTreeMap::new(),
+        &[],
+        &[],
+    );
+    assert!(catalog.mintable_name("BUILD + READ"));
+    assert!(!catalog.mintable_name("LATER"));
+    assert!(!catalog.has_configured() || catalog.mintable_name("BUILD"));
+}
+
+#[test]
+fn pomodoro_name_not_configured_message_uses_user_form() {
+    let message = super::pomodoro_name_not_configured_message(
+        "=snack",
+        "SNACK",
+        &["CHORE".to_string()],
+        "=",
+        false,
+    );
+    assert!(message.contains("`=snack` is not one of your types"));
+    assert!(message.contains("did you mean `=chore`?"));
+    assert!(message.contains("Add SNACK under `types:`"));
+    let literal = super::pomodoro_name_not_configured_message(
+        "=#\"SNACK\"",
+        "SNACK",
+        &[],
+        "=",
+        true,
+    );
+    assert!(
+        literal.contains("`=#\"SNACK\"` is not one of your types; add SNACK")
+    );
+}

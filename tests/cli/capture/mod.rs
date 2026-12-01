@@ -53,6 +53,7 @@ mod meet_event_run;
 mod mentions;
 mod merge_in;
 mod multi_target;
+mod name_closure;
 mod note_bullets;
 mod note_bullets_compose;
 mod note_goto;

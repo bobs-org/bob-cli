@@ -129,7 +129,7 @@ anything is written, and any failure rolls the whole batch back.
 | `@route^block-id` | Ordinary open task with a user-authored block ID |
 | `@route:block-id` | Next-status (`[*]`) task plus a Pomodoro task link; a future schedule (`%s<N>`, N ≥ 1) starts Blocked (`[?]`) and unlinked; the bare link lands in the Pomodoro the new task's type places |
 | `text @route %z<when>` or `text %z<when> @route` | Create a Next task and place its Task Link in today's `## Snoozed`; a missing block ID is minted through the normal capture ID helper |
-| `@route:block-id#pomodoro` | Same, linked under a matching named open Pomodoro or a new named future Pomodoro |
+| `@route:block-id#pomodoro` | Same, linked under a matching named open Pomodoro or a new named future Pomodoro whose every `+` component is a configured type when `types:` is set |
 | `@route:block-id=<X>` | Same, and atomically start the selected session; `<X>` mirrors the `se<X>` snippet (empty is 25 minutes, or fits before the next event when it would run into one); a typed length keeps its duration; the bare start lands in the Pomodoro the new task's type places, creating a started `— T` entry when none fits |
 | `@route:block-id#pomodoro=<X>` / `@route:block-id=name` | Same under the named Pomodoro, starting that session (`@sase:deep-fix=bugs` links under `BUGS` and starts it, exactly like `@sase:deep-fix#bugs=`); under the shared suffix rule a link takes every spelling a lone start takes except drop lists (`=bugs3`, `=3bugs`, `=#deep-work`) |
 | `@route:block-id[#pomodoro][=<X>]` with no other text, optionally followed by note bullets | Link the existing `^block-id` task in `route.md` into today's ledger (no new task); a task Blocked only by its own prerequisites drops them first; `=<X>` starts the resolved session atomically; child bullets file as notes under that task |
@@ -167,7 +167,7 @@ anything is written, and any failure rolls the whole batch back.
 | `+[N]` / `-[N]` | Adjust today's current timed Pomodoro by N five-minute units (`+5` extends by 25 minutes, `-` shortens by 5 minutes; the count defaults to 1); the item must contain only the signed count |
 | `++[N]` / `--[N]` | Shift today's running timed Pomodoro N five-minute units later/earlier, keeping its duration (`++3` moves 15 minutes later, `--` moves 5 minutes earlier; the count defaults to 1); the item must contain only the operator |
 | `=` / `=<X>` | Start today's next future Pomodoro now with `se<X>` timing (`=` is 25 minutes unless it would run into the next event, when it fits before it; a typed length such as `=5` keeps 25 minutes; `=3` is 15 minutes; `=-2` is 25 minutes with a 10-minute earlier offset; `=+2` is 25 minutes with a 10-minute later offset), or restart the running session with that timing; a restart prints an override warning; the item must contain only the start token |
-| `=name`, `=<X>name`, `=name<X>`, or `=<X>#non-bare-name` | Start the named Pomodoro now (`=bugs` defaults to 25 minutes and fits before the next event when needed; `=3bugs` and `=bugs3` are 15 minutes); timing can precede or follow a bare name, while `#` is for names a bare start cannot spell (`=3#deep-work`, `=#2fa`, `=#x2`, or a quoted literal); an open match (whole slug, else prefix) starts in place, a completed match starts a new session with that name ("again"), otherwise a new named session is created and started; while another session runs, a different named target swaps in (an empty timing keeps the running ledger); the item must contain only the start token |
+| `=name`, `=<X>name`, `=name<X>`, or `=<X>#non-bare-name` | Start the named Pomodoro now (`=bugs` defaults to 25 minutes and fits before the next event when needed; `=3bugs` and `=bugs3` are 15 minutes); timing can precede or follow a bare name, while `#` is for names a bare start cannot spell (`=3#deep-work`, `=#2fa`, `=#x2`, or a quoted literal); an open match (whole slug, else prefix) starts in place, a completed match starts a new session with that name ("again"), otherwise a new named session is created and started; when `types:` is configured, creating or again-minting requires every `+` component to be a configured type (quoted literals included; inventory labels such as `LATER` do not mint); while another session runs, a different named target swaps in (an empty timing keeps the running ledger); the item must contain only the start token |
 | `=name~<K>`, `=<X>name~<K>`, `=name<X>~<K>`, or `=<X>#non-bare-name~<K>` | Start without the queued Task Links in `<K>` (`=~2`, `=3~2,4`, `=bugs~2`, `=3bugs~1,3`); `~` drops, the drop part always comes last, and the item must contain only the start token |
 | `==` / `==<X>` / `==[<X>]#name` | Retired. For example, `` `==` is retired: `=` restarts or swaps the running Pomodoro by itself; write `=` ``; `==3` gives the same message and teaches `=3`; other claimed forms teach their one-`=` rewrite |
 | `x[<N>][*<P>][!<M>][~<K>][@<N>]` | Close today's running timed Pomodoro (lowercase `x` only, with `*`, `!`, `~`, and `@` in any order; `<N>` may instead be typed last as `@<N>`, so `x!1@2` means `x2!1`); any numbered list makes the close explicit, so only listed links are included and other plain links defer; `<N>` keeps listed links in progress, `*<P>` parks those links (normal work without carrying forward), `!<M>` completes those links, `~<K>` drops those links (removed, not carried, not started), and a lone `0` means none; a present-but-empty `*` or `!` selects every remaining numbered Task Link after explicit assignments and is represented by `park_all`/`complete_all` with an empty lexical list; `x*1`/`x!1` act only on task 1; one Work Log entry may sit on the close line (the one entry may be a star: `x * <text>` logs it to every worked task), several use child bullets |
@@ -4573,7 +4573,10 @@ Worked example (`BOB_NOW=2026-09-30 09:42:00`, TAB indentation;
 
 ### Starting a named Pomodoro
 
-Capture a whole item `=name` to start one named Pomodoro now:
+Capture a whole item `=name` to start one named Pomodoro now. When
+`types:` is configured, creating a new named session (including "again"
+from a completed name, and quoted literals) requires every `+` component
+to be a configured type; selecting an already-open name still works:
 
 ```bash
 bob capture '=bugs'
@@ -4602,7 +4605,8 @@ spaces exactly, quote it after `#`:
 `=#"DEEP WORK"` (or `=#“DEEP WORK”` with curly quotes) names `DEEP WORK`
 verbatim, matched by key equality instead of the whole-slug/else-prefix
 rule, so `SASE V18` and `SASE-V18` stay distinct and `=#"BOB"` creates `BOB`
-even with `BOB BUILD` open. Bob always emits straight quotes; `\"` and `\\`
+even with `BOB BUILD` open. A quoted literal still refuses to mint a name
+that is not composed of configured types. Bob always emits straight quotes; `\"` and `\\`
 are the only escapes inside the quotes. The token runs through the closing
 quote, and a literal without its closing quote (`=#"DEEP`) is an incomplete
 editing state, never a mistake. The bare `=name` spelling never takes quotes:

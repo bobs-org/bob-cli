@@ -76,7 +76,7 @@ pub(crate) fn today_command() -> ClapCommand {
                 .short('p')
                 .value_name("NAME")
                 .conflicts_with("pomodoro-ref")
-                .help("Named destination: whole-slug, then prefix, else create"),
+                .help("Named destination: whole-slug, then prefix, else create from configured types"),
         )
         .arg(
             Arg::new("pomodoro-ref")
@@ -89,8 +89,8 @@ pub(crate) fn today_command() -> ClapCommand {
         .after_help(
             "Selectors:\n  \
 (none)              Stay on the task's open Pomodoro (Q), else the implicit current/next entry\n  \
--p NAME             Capture's #name rule: whole-slug, then prefix, else create\n  \
--p NAME -e          Whole-slug among open entries only, else create\n  \
+-p NAME             Capture's #name rule: whole-slug, then prefix, else create from configured types\n  \
+-p NAME -e          Whole-slug among open entries only, else create from configured types\n  \
 -P LINE:DIGEST      Exactly that entry; stale or ambiguous is stale_pomodoro\n\n\
 The vault mutation matches `bob capture '^route:block-id[#name]'`. This command never starts a Pomodoro and never commits or syncs; vault-sync picks the change up, as with capture.\n\n\
 With no destination, Bob places the reading task by its effective type and preserves an existing queue. An explicit destination retypes the task to agree with that entry. JSON reports the suggested type and any field edit additively.\n\n\

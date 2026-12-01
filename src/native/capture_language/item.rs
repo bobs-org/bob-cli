@@ -880,11 +880,7 @@ pub(super) fn parse_capture_item<'a>(
     };
 
     apply_directives(&mut outcome.parsed, &directive_occurrences)?;
-    let parent_raw = item
-        .lines
-        .first()
-        .map(|line| line.raw.text)
-        .unwrap_or("");
+    let parent_raw = item.lines.first().map(|line| line.raw.text).unwrap_or("");
     refuse_clip_on_incompatible_kind(&outcome.parsed, parent_raw, template)?;
 
     if super::type_marker::is_existing_task_action(&outcome.parsed)
@@ -2169,10 +2165,9 @@ fn refuse_clip_on_incompatible_kind(
     };
     match super::clip_placement::resolve_clip(&descriptor) {
         Ok(_) => Ok(()),
-        Err(refusal) => Err(CaptureItemParseError::coded(
-            refusal.code,
-            refusal.message,
-        )),
+        Err(refusal) => {
+            Err(CaptureItemParseError::coded(refusal.code, refusal.message))
+        }
     }
 }
 

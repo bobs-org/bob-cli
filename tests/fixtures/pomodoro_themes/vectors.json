@@ -1223,10 +1223,50 @@
           "color": "yellow"
         }
       ],
+      "expected": []
+    },
+    {
+      "name": "configured-inventory-label-create-row",
+      "draft": "=later",
+      "today": [],
+      "history": {
+        "2026-10-23": [
+          "BUILD"
+        ]
+      },
+      "hidden": [],
+      "configured": [
+        {
+          "name": "BUILD",
+          "color": "yellow"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "name": "configured-composite-create-row",
+      "draft": "=build+read",
+      "today": [],
+      "history": {
+        "2026-10-23": [
+          "BUILD"
+        ]
+      },
+      "hidden": [],
+      "configured": [
+        {
+          "name": "BUILD",
+          "color": "yellow"
+        },
+        {
+          "name": "READ",
+          "color": "blue"
+        }
+      ],
       "expected": [
         {
-          "name": "SNACK",
-          "replacement": "snack",
+          "name": "BUILD+READ",
+          "replacement": "build+read",
           "creates_pomodoro": true
         }
       ]

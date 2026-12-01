@@ -61,7 +61,8 @@ fn gk_multi_note_markers_report_in_capture_parse() {
         assert_success(&output);
         let json: serde_json::Value =
             serde_json::from_str(stdout(&output).trim()).expect("parse JSON");
-        let diagnostics = json["diagnostics"].as_array().cloned().unwrap_or_default();
+        let diagnostics =
+            json["diagnostics"].as_array().cloned().unwrap_or_default();
         let errors: Vec<serde_json::Value> = diagnostics
             .into_iter()
             .filter(|d| d["severity"] == "error")
@@ -74,10 +75,7 @@ fn gk_multi_note_markers_report_in_capture_parse() {
         );
         let disabled = menu_clip_disabled(&vault, draft);
         if draft.contains("%c") {
-            assert!(
-                disabled.is_some(),
-                "menu refuses {draft:?}"
-            );
+            assert!(disabled.is_some(), "menu refuses {draft:?}");
         }
     }
     let _ = fs::remove_file(vault.join("unused"));

@@ -31,11 +31,12 @@ pub(crate) struct ClipRefusal {
 }
 
 impl ClipRefusal {
-    pub(crate) fn new(
-        code: &'static str,
-        message: String,
-    ) -> Self {
-        Self { code, message, rewrite: None }
+    pub(crate) fn new(code: &'static str, message: String) -> Self {
+        Self {
+            code,
+            message,
+            rewrite: None,
+        }
     }
 
     pub(crate) fn with_rewrite(
@@ -43,7 +44,11 @@ impl ClipRefusal {
         message: String,
         rewrite: DiagnosticRewrite,
     ) -> Self {
-        Self { code, message, rewrite: Some(rewrite) }
+        Self {
+            code,
+            message,
+            rewrite: Some(rewrite),
+        }
     }
 }
 
@@ -412,7 +417,9 @@ pub(crate) fn is_plain_block_target(kind: &CaptureKind) -> bool {
 mod tests {
     use super::*;
 
-    fn descriptor_for(kind: CaptureKind) -> (CaptureKind, ClipDescriptor<'static>) {
+    fn descriptor_for(
+        kind: CaptureKind,
+    ) -> (CaptureKind, ClipDescriptor<'static>) {
         // Helper is unused directly; tests build descriptors inline to
         // keep lifetimes explicit.
         unreachable!()
@@ -492,7 +499,15 @@ mod tests {
         };
         let refusal = resolve_clip(&descriptor).expect_err("must refuse");
         assert_eq!(refusal.code, "multi_note_marker");
-        assert!(refusal.message.contains("cash"), "message: {}", refusal.message);
-        assert!(!refusal.message.contains("@foo+bar"), "message: {}", refusal.message);
+        assert!(
+            refusal.message.contains("cash"),
+            "message: {}",
+            refusal.message
+        );
+        assert!(
+            !refusal.message.contains("@foo+bar"),
+            "message: {}",
+            refusal.message
+        );
     }
 }
