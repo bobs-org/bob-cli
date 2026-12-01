@@ -424,7 +424,7 @@ pub(super) fn plan_transfer_item(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plan: None,
+        clip_plans: Vec::new(),
         pomodoro_refs: Vec::new(),
         task_block_refs,
         project_move_landings: Vec::new(),

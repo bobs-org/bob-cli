@@ -1255,3 +1255,84 @@ fn transfer_merge_same_note_stages_one_file() {
         "T receives a copy: {result}"
     );
 }
+
+#[test]
+fn plural_clip_plans_share_one_path_and_staged_failure_rolls_back() {
+    use crate::native::capture_clip::{
+        plan_with_reservations, ClipPlan, ClipReservations,
+    };
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let vault = dir.path().join("vault");
+    let sources = dir.path().join("sources");
+    fs::create_dir_all(&vault).expect("vault");
+    fs::create_dir_all(&sources).expect("sources");
+    let source = sources.join("shared.png");
+    fs::write(&source, b"shared bytes").expect("source");
+    // Unrelated external edit that the rollback must preserve.
+    let external = vault.join("keep.md");
+    fs::write(&external, b"external\n").expect("external");
+
+    let now = chrono::NaiveDateTime::parse_from_str(
+        "2026-07-15 13:14:15",
+        "%Y-%m-%d %H:%M:%S",
+    )
+    .expect("time");
+    let mut reservations = ClipReservations::default();
+    let first = plan_with_reservations(
+        &vault,
+        &source.display().to_string(),
+        now,
+        "  ",
+        &mut reservations,
+    )
+    .expect("first plan");
+    let second = plan_with_reservations(
+        &vault,
+        &source.display().to_string(),
+        now,
+        "  ",
+        &mut reservations,
+    )
+    .expect("second plan");
+    assert_eq!(
+        second.output.attachments[0].saved, first.output.attachments[0].saved,
+        "two plans share one attachment path"
+    );
+
+    // Commit order: clips first, then staged notes. A staged-note failure
+    // removes every clip file this capture created.
+    let created =
+        ClipPlan::save_all_refs([&first, &second]).expect("save clips");
+    assert_eq!(created.len(), 1, "shared path writes one file");
+    assert!(vault.join("img/shared.png").exists());
+
+    let note = vault.join("note.md");
+    let mut planner = CaptureBatchPlanner::default();
+    planner
+        .stage(&note, "hello\n".to_string())
+        .expect("stage note");
+    let staged = planner.into_staged_files().expect("staged files");
+    RENAME_FAIL_TARGET.with(|target| *target.borrow_mut() = Some(note.clone()));
+    let error = write_staged_files(&staged).expect_err("staged write fails");
+    RENAME_FAIL_TARGET.with(|target| *target.borrow_mut() = None);
+    assert!(
+        error.message.contains("rolled back earlier note writes"),
+        "staged failure rolls back: {}",
+        error.message
+    );
+    assert!(
+        crate::native::capture_clip::cleanup_created(&created).is_empty(),
+        "clip cleanup after staged failure"
+    );
+    assert!(
+        !vault.join("img/shared.png").exists(),
+        "staged failure cleans up the shared clip file"
+    );
+    assert_eq!(
+        fs::read(&external).expect("external file"),
+        b"external\n",
+        "unrelated external edit is retained"
+    );
+    no_capture_litter(dir.path());
+}

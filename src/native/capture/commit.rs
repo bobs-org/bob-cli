@@ -146,26 +146,10 @@ fn append_ref_job_cleanup_message(message: &mut String, failures: &[String]) {
 pub(super) fn save_clip_plans(
     items: &[PlannedCaptureItem],
 ) -> Result<Vec<PathBuf>, CaptureError> {
-    let mut created = Vec::new();
-    for item in items {
-        let Some(plan) = &item.clip_plan else {
-            continue;
-        };
-        match plan.save() {
-            Ok(paths) => created.extend(paths),
-            Err(mut message) => {
-                if !created.is_empty() {
-                    let cleanup = capture_clip::cleanup_created(&created);
-                    capture_clip::append_cleanup_message(
-                        &mut message,
-                        &cleanup,
-                    );
-                }
-                return Err(CaptureError::io(message));
-            }
-        }
-    }
-    Ok(created)
+    capture_clip::ClipPlan::save_all_refs(
+        items.iter().flat_map(|item| item.clip_plans.iter()),
+    )
+    .map_err(CaptureError::io)
 }
 
 pub(super) struct PendingTextFile<'a> {

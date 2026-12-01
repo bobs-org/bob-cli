@@ -2273,7 +2273,7 @@ pub(super) fn record_one_member(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plan: None,
+        clip_plans: Vec::new(),
         pomodoro_refs,
         task_block_refs,
         project_move_landings: Vec::new(),

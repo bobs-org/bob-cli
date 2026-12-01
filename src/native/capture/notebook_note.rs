@@ -382,64 +382,25 @@ fn render_notebook_children(
 
 fn clip_lines_for_note(
     request: &CaptureRequest,
-    parsed_clip: Option<&ClipRequest>,
+    parsed: &ParsedCaptureText,
     clip_snapshot: &mut plan::ClipSnapshot,
     clip_reservations: &mut capture_clip::ClipReservations,
     now: chrono::NaiveDateTime,
     indent: &str,
     warnings: &mut Vec<CaptureWarning>,
-) -> Result<Option<capture_clip::ClipPlan>, CaptureError> {
-    let effective = parsed_clip.or(request.forced_clip.as_ref());
-    let Some(clip) = effective else {
-        return Ok(None);
-    };
-    if request.no_clip {
-        if request.dry_run {
-            return Ok(Some(capture_clip::ClipPlan::not_read(clip.count())));
-        }
-        return Err(CaptureError::usage_code(
-            capture_language::clip_not_read_error(),
-            "clip_not_read",
-        ));
-    }
-    match clip {
-        ClipRequest::Current => {
-            let read = plan::read_capture_clipboard(clip_snapshot, clip)?;
-            let plan::FanoutClipboardRead::Current(clipboard) = read else {
-                return Err(CaptureError::io(
-                    "clipboard capture invariant failed: current clipboard read expected",
-                ));
-            };
-            let plan = capture_clip::plan_with_reservations(
-                &request.bob_dir,
-                &clipboard,
-                now,
-                indent,
-                clip_reservations,
-            )
-            .map_err(plan::clip_plan_error)?;
-            plan::append_clip_plan_warnings(&plan, warnings);
-            Ok(Some(plan))
-        }
-        ClipRequest::History { .. } => {
-            let read = plan::read_capture_clipboard(clip_snapshot, clip)?;
-            let plan::FanoutClipboardRead::History(clipboards) = read else {
-                return Err(CaptureError::io(
-                    "clipboard capture invariant failed: history clipboard read expected",
-                ));
-            };
-            let plan = capture_clip::plan_history_with_reservations(
-                &request.bob_dir,
-                &clipboards,
-                now,
-                indent,
-                clip_reservations,
-            )
-            .map_err(plan::clip_plan_error)?;
-            plan::append_clip_plan_warnings(&plan, warnings);
-            Ok(Some(plan))
-        }
-    }
+) -> Result<Vec<capture_clip::ClipPlan>, CaptureError> {
+    let effective = plan::effective_clip_requests(parsed, request);
+    plan::plan_clip_plans(
+        &effective,
+        clip_snapshot,
+        clip_reservations,
+        &request.bob_dir,
+        now,
+        indent,
+        request.no_clip,
+        request.dry_run,
+        warnings,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -661,9 +622,9 @@ fn plan_notebook_note(
     } else {
         child_indent.clone()
     };
-    let clip_plan = clip_lines_for_note(
+    let clip_plans = clip_lines_for_note(
         request,
-        parsed.clip.as_ref(),
+        &parsed,
         clip_snapshot,
         clip_reservations,
         now,
@@ -672,7 +633,7 @@ fn plan_notebook_note(
     )?;
     let mut block: Vec<String> = Vec::new();
     if is_bodyless_clip_only {
-        if let Some(plan) = clip_plan.as_ref() {
+        if let Some(plan) = clip_plans.first() {
             for (index, line) in plan.output.lines.iter().enumerate() {
                 let mut stamped =
                     format!("{} [created::{}]", line.trim_end(), created);
@@ -694,7 +655,7 @@ fn plan_notebook_note(
         for rendered in &authored_children {
             block.push(rendered.clone());
         }
-        if let Some(plan) = clip_plan.as_ref() {
+        if let Some(plan) = clip_plans.first() {
             for line in &plan.output.lines {
                 block.push(line.clone());
             }
@@ -704,7 +665,7 @@ fn plan_notebook_note(
     // following the task-route clipboard-notes precedent where `task_line`
     // stays empty and the clip carries the content.
     let mut clip_output = None;
-    if let Some(plan) = clip_plan.as_ref() {
+    if let Some(plan) = clip_plans.first() {
         if is_bodyless_clip_only {
             let mut stamped_output = plan.output.clone();
             stamped_output.lines = block.clone();
@@ -809,7 +770,7 @@ fn plan_notebook_note(
                 crate::native::capture::output::PreviewRowRole::Authored
             }),
         );
-        if let Some(plan) = clip_plan.as_ref() {
+        if let Some(plan) = clip_plans.first() {
             preview_roles.extend(
                 plan.output.lines.iter().map(|_| {
                     crate::native::capture::output::PreviewRowRole::Clip
@@ -837,7 +798,7 @@ fn plan_notebook_note(
             summary,
             "notebook_note",
         ),
-        clip_plan,
+        clip_plans,
         pomodoro_refs: Vec::new(),
         task_block_refs: Vec::new(),
         project_move_landings: Vec::new(),
@@ -896,9 +857,9 @@ fn plan_notebook_sub_note(
     } else {
         detail_indent.clone()
     };
-    let clip_plan = clip_lines_for_note(
+    let clip_plans = clip_lines_for_note(
         request,
-        parsed.clip.as_ref(),
+        &parsed,
         clip_snapshot,
         clip_reservations,
         now,
@@ -906,12 +867,12 @@ fn plan_notebook_sub_note(
         warnings,
     )?;
     let mut clip_output = None;
-    if let Some(plan) = clip_plan.as_ref() {
+    if let Some(plan) = clip_plans.first() {
         clip_output = Some(plan.output.clone());
     }
     let mut block: Vec<String> = Vec::new();
     if is_bodyless_clip_only {
-        if let Some(plan) = clip_plan.as_ref() {
+        if let Some(plan) = clip_plans.first() {
             for line in &plan.output.lines {
                 block.push(line.clone());
             }
@@ -924,7 +885,7 @@ fn plan_notebook_sub_note(
         for rendered in &authored_children {
             block.push(rendered.clone());
         }
-        if let Some(plan) = clip_plan.as_ref() {
+        if let Some(plan) = clip_plans.first() {
             for line in &plan.output.lines {
                 // Clipboard lines already carry the requested indent; nest
                 // them under the parent when they do not.
@@ -1016,7 +977,7 @@ fn plan_notebook_sub_note(
                 crate::native::capture::output::PreviewRowRole::Authored
             }),
         );
-        if let Some(plan) = clip_plan.as_ref() {
+        if let Some(plan) = clip_plans.first() {
             preview_roles.extend(
                 plan.output.lines.iter().map(|_| {
                     crate::native::capture::output::PreviewRowRole::Clip
@@ -1044,7 +1005,7 @@ fn plan_notebook_sub_note(
             summary,
             "notebook_sub_note",
         ),
-        clip_plan,
+        clip_plans,
         pomodoro_refs: Vec::new(),
         task_block_refs: Vec::new(),
         project_move_landings: Vec::new(),

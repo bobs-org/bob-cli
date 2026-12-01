@@ -504,7 +504,7 @@ pub(super) fn plan_pomodoro_adjust_item(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plan: None,
+        clip_plans: Vec::new(),
         pomodoro_refs: vec![PomodoroBlockRef::at(
             PomodoroBlockRole::Adjusted,
             target_line.saturating_sub(1),
@@ -730,7 +730,7 @@ pub(super) fn plan_pomodoro_shift_item(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plan: None,
+        clip_plans: Vec::new(),
         pomodoro_refs: vec![PomodoroBlockRef::at(
             PomodoroBlockRole::Shifted,
             target_line.saturating_sub(1),

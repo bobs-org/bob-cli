@@ -1230,7 +1230,7 @@ pub(super) fn plan_pomodoro_start_item(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plan: None,
+        clip_plans: Vec::new(),
         pomodoro_refs: vec![PomodoroBlockRef::at(
             PomodoroBlockRole::Started,
             index,
@@ -1497,7 +1497,7 @@ fn plan_override_restart_item(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plan: None,
+        clip_plans: Vec::new(),
         pomodoro_refs: vec![PomodoroBlockRef::at(
             PomodoroBlockRole::Started,
             running_index,
@@ -2123,7 +2123,7 @@ fn plan_override_swap_item(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plan: None,
+        clip_plans: Vec::new(),
         pomodoro_refs: vec![
             started_ref,
             PomodoroBlockRef::at(
@@ -2929,7 +2929,7 @@ fn plan_named_pomodoro_start_item(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plan: None,
+        clip_plans: Vec::new(),
         pomodoro_refs: vec![PomodoroBlockRef {
             role: PomodoroBlockRole::Started,
             before: start_before,

@@ -2169,7 +2169,7 @@ pub(super) fn plan_project_note_item(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plan: None,
+        clip_plans: Vec::new(),
         pomodoro_refs: {
             let mut refs: Vec<super::PomodoroBlockRef> = project_merges
                 .iter()

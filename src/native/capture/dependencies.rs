@@ -3899,7 +3899,7 @@ pub(super) fn plan_dependency_only_item(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plan: None,
+        clip_plans: Vec::new(),
         pomodoro_refs,
         task_block_refs,
         project_move_landings: Vec::new(),

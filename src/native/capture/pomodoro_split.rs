@@ -865,7 +865,7 @@ pub(super) fn plan_pomodoro_split_item(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plan: None,
+        clip_plans: Vec::new(),
         pomodoro_refs: refs,
         task_block_refs: Vec::new(),
         project_move_landings: Vec::new(),

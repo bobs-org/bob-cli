@@ -1374,6 +1374,184 @@ fn aggregate_save_cleans_up_files_after_a_later_failure() {
 }
 
 #[test]
+fn plural_plans_with_shared_reservations_reuse_destinations() {
+    let root = test_root("plural-reuse");
+    let vault = root.join("vault");
+    let source_dir = root.join("sources");
+    fs::create_dir_all(&vault).expect("vault");
+    fs::create_dir_all(&source_dir).expect("source dir");
+    let source = source_dir.join("report.txt");
+    fs::write(&source, b"same bytes").expect("source");
+    let now = test_now();
+
+    let mut reservations = ClipReservations::default();
+    let first = super::plan_with_reservations(
+        &vault,
+        &source.display().to_string(),
+        now,
+        "  ",
+        &mut reservations,
+    )
+    .expect("first attachment");
+    let second = super::plan_with_reservations(
+        &vault,
+        &source.display().to_string(),
+        now,
+        "  ",
+        &mut reservations,
+    )
+    .expect("second attachment");
+    assert_eq!(
+        first.output.attachments[0].saved, "file/report.txt",
+        "first attachment destination"
+    );
+    assert_eq!(
+        second.output.attachments[0].saved, first.output.attachments[0].saved,
+        "shared attachment reserves one vault path"
+    );
+    assert_eq!(first.files.len(), 1, "first plan owns the file");
+    assert!(
+        second.files.is_empty(),
+        "reused plan carries no new file: {:?}",
+        second.files.len()
+    );
+
+    let text = "# Shared heading\n\nbody text here";
+    let third = super::plan_with_reservations(
+        &vault,
+        text,
+        now,
+        "  ",
+        &mut reservations,
+    )
+    .expect("first snippet");
+    let fourth = super::plan_with_reservations(
+        &vault,
+        text,
+        now,
+        "  ",
+        &mut reservations,
+    )
+    .expect("second snippet");
+    assert_eq!(
+        third.output.snippet.as_deref(),
+        Some("file/clip-20260715-131415-shared-heading.md"),
+        "snippet destination"
+    );
+    assert_eq!(
+        fourth.output.snippet, third.output.snippet,
+        "shared snippet reserves one vault path"
+    );
+    assert!(
+        fourth.files.is_empty(),
+        "reused snippet carries no new file"
+    );
+
+    let created = ClipPlan::save_all_refs([&first, &second, &third, &fourth])
+        .expect("plural save");
+    assert_eq!(created.len(), 2, "one attachment plus one snippet");
+    assert!(vault.join("file/report.txt").exists());
+    assert!(vault
+        .join("file/clip-20260715-131415-shared-heading.md")
+        .exists());
+    fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
+fn plural_save_rolls_back_earlier_files_and_keeps_reused() {
+    let root = test_root("plural-rollback");
+    let vault = root.join("vault");
+    let source_dir = root.join("sources");
+    fs::create_dir_all(&vault).expect("vault");
+    fs::create_dir_all(&source_dir).expect("source dir");
+
+    // Pre-existing reused destination plus an unrelated external file.
+    let reused_source = source_dir.join("keep.png");
+    fs::write(&reused_source, b"kept bytes").expect("reused source");
+    fs::create_dir_all(vault.join("img")).expect("img dir");
+    fs::write(vault.join("img/keep.png"), b"kept bytes")
+        .expect("pre-existing reused file");
+    let external = vault.join("notes.md");
+    fs::write(&external, b"external edit\n").expect("external file");
+
+    // The snippet directory is blocked so the last plan fails at install.
+    fs::write(vault.join("file"), b"blocks snippet directory")
+        .expect("blocking file");
+
+    let new_source = source_dir.join("fresh.png");
+    fs::write(&new_source, b"fresh bytes").expect("new source");
+    let now = test_now();
+    let mut reservations = ClipReservations::default();
+    let reused = super::plan_with_reservations(
+        &vault,
+        &reused_source.display().to_string(),
+        now,
+        "  ",
+        &mut reservations,
+    )
+    .expect("reused plan");
+    assert!(
+        reused.output.attachments[0].reused,
+        "pre-existing destination is reused"
+    );
+    let first = super::plan_with_reservations(
+        &vault,
+        &new_source.display().to_string(),
+        now,
+        "  ",
+        &mut reservations,
+    )
+    .expect("new plan");
+    let shared = super::plan_with_reservations(
+        &vault,
+        &new_source.display().to_string(),
+        now,
+        "  ",
+        &mut reservations,
+    )
+    .expect("shared plan");
+    assert_eq!(
+        shared.output.attachments[0].saved, first.output.attachments[0].saved,
+        "two plans share one attachment path"
+    );
+    assert!(shared.files.is_empty(), "shared plan carries no new file");
+    let failing = super::plan_with_reservations(
+        &vault,
+        "# Structured\n\ncontent",
+        now,
+        "  ",
+        &mut reservations,
+    )
+    .expect("failing snippet plans before save");
+
+    let error = ClipPlan::save_all_refs([&reused, &first, &shared, &failing])
+        .expect_err("later save must fail");
+    assert!(error.contains("removed clipboard files"), "{error}");
+    assert!(
+        !vault.join("img/fresh.png").exists(),
+        "earlier created file is rolled back"
+    );
+    assert_eq!(
+        fs::read(vault.join("img/keep.png")).expect("reused file"),
+        b"kept bytes",
+        "pre-existing reused file is retained"
+    );
+    assert_eq!(
+        fs::read(&external).expect("external file"),
+        b"external edit\n",
+        "unrelated external edit is retained"
+    );
+    assert!(
+        !vault
+            .join("file/clip-20260715-131415-structured.md")
+            .exists()
+            || vault.join("file").is_file(),
+        "failed snippet leaves no artifact"
+    );
+    fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
 fn aggregate_planner_does_not_alias_snippets_and_attachments() {
     let root = test_root("aggregate-cross-kind");
     let vault = root.join("vault");

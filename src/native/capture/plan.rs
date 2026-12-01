@@ -35,14 +35,125 @@ pub(super) fn append_clip_plan_warnings(
     plan: &capture_clip::ClipPlan,
     warnings: &mut Vec<CaptureWarning>,
 ) {
-    warnings.extend(plan.warnings.iter().map(|warning| {
-        CaptureWarning::Structured(StructuredCaptureWarning {
-            code: warning.code,
-            label: None,
-            count: None,
-            message: warning.message.clone(),
-        })
-    }));
+    append_clip_plans_warnings(std::slice::from_ref(plan), warnings);
+}
+
+pub(super) fn append_clip_plans_warnings(
+    plans: &[capture_clip::ClipPlan],
+    warnings: &mut Vec<CaptureWarning>,
+) {
+    for plan in plans {
+        warnings.extend(plan.warnings.iter().map(|warning| {
+            CaptureWarning::Structured(StructuredCaptureWarning {
+                code: warning.code,
+                label: None,
+                count: None,
+                message: warning.message.clone(),
+            })
+        }));
+    }
+}
+
+/// Ordered effective clip requests for one item, in draft order. Grammar 40
+/// admits at most the single parent-line request (plus `--clip` injection,
+/// which the caller applies before this when needed), so this yields zero
+/// or one element. Later phases extend this iterator to per-line sites
+/// without touching planners.
+pub(super) fn effective_clip_requests(
+    parsed: &ParsedCaptureText,
+    request: &CaptureRequest,
+) -> Vec<ClipRequest> {
+    parsed
+        .clip
+        .clone()
+        .or_else(|| request.forced_clip.clone())
+        .into_iter()
+        .collect()
+}
+
+/// Legacy single-site output, preserved byte-identical: the first (only)
+/// plan's output, or `None` when the item carries no clip.
+pub(super) fn clip_output_for_plans(
+    plans: &[capture_clip::ClipPlan],
+) -> Option<capture_clip::ClipOutput> {
+    plans.first().map(|plan| plan.output.clone())
+}
+
+/// Legacy single-site clip lines, preserved byte-identical.
+pub(super) fn clip_lines_for_plans(
+    plans: &[capture_clip::ClipPlan],
+) -> Option<&[String]> {
+    plans.first().map(|plan| plan.output.lines.as_slice())
+}
+
+/// Plan every effective request with the shared snapshot and reservations.
+/// One live read and at most one history read serve the whole batch; each
+/// site's files reserve into the shared `clip_reservations` so identical
+/// attachment/snippet destinations collapse to one vault path.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn plan_clip_plans(
+    requests: &[ClipRequest],
+    clip_snapshot: &mut ClipSnapshot,
+    clip_reservations: &mut capture_clip::ClipReservations,
+    bob_dir: &Path,
+    now: chrono::NaiveDateTime,
+    indent: &str,
+    no_clip: bool,
+    dry_run: bool,
+    warnings: &mut Vec<CaptureWarning>,
+) -> Result<Vec<capture_clip::ClipPlan>, CaptureError> {
+    let mut plans = Vec::with_capacity(requests.len());
+    for clip in requests {
+        if no_clip {
+            if dry_run {
+                plans.push(capture_clip::ClipPlan::not_read(clip.count()));
+                continue;
+            }
+            return Err(CaptureError::usage_code(
+                capture_language::clip_not_read_error(),
+                "clip_not_read",
+            ));
+        }
+        match clip {
+            ClipRequest::Current => {
+                let read = read_capture_clipboard(clip_snapshot, clip)?;
+                let FanoutClipboardRead::Current(clipboard) = read else {
+                    return Err(CaptureError::io(
+                        "clipboard capture invariant failed: current clipboard read expected",
+                    ));
+                };
+                let plan = capture_clip::plan_with_reservations(
+                    bob_dir,
+                    &clipboard,
+                    now,
+                    indent,
+                    clip_reservations,
+                )
+                .map_err(clip_plan_error)?;
+                append_clip_plan_warnings(&plan, warnings);
+                plans.push(plan);
+            }
+            ClipRequest::History { .. } => {
+                let read = read_capture_clipboard(clip_snapshot, clip)?;
+                let FanoutClipboardRead::History(clipboards) = read else {
+                    return Err(CaptureError::io(
+                        "clipboard capture invariant failed: history clipboard read expected",
+                    ));
+                };
+                let plan = capture_clip::plan_history_with_reservations(
+                    bob_dir,
+                    &clipboards,
+                    now,
+                    indent,
+                    clip_reservations,
+                )
+                .map_err(clip_plan_error)?;
+                append_clip_plan_warnings(&plan, warnings);
+                plans.push(plan);
+            }
+        }
+    }
+    Ok(plans)
 }
 
 pub(super) struct PlannedCaptureBatch {
@@ -118,7 +229,10 @@ pub(super) struct StagedRefJob {
 
 pub(super) struct PlannedCaptureItem {
     pub(super) result: CaptureItemResult,
-    pub(super) clip_plan: Option<capture_clip::ClipPlan>,
+    /// Ordered clip plans for this item, in draft order. Grammar 40 admits
+    /// at most one site, so this holds zero or one element; later phases
+    /// extend the effective-site iterator without touching planners.
+    pub(super) clip_plans: Vec<capture_clip::ClipPlan>,
     /// Pomodoro block touches this item reported. The batch loop feeds
     /// them to the block tracker; this field is never serialized.
     pub(super) pomodoro_refs: Vec<PomodoroBlockRef>,
@@ -178,9 +292,7 @@ impl ClipSnapshot {
         } else {
             parsed_items
                 .iter()
-                .filter_map(|item| {
-                    item.parsed.clip.as_ref().or(request.forced_clip.as_ref())
-                })
+                .flat_map(|item| effective_clip_requests(&item.parsed, request))
                 .filter_map(|clip| match clip {
                     ClipRequest::History { count } => Some(count.get()),
                     ClipRequest::Current => None,
@@ -2646,7 +2758,7 @@ fn plan_ref_item(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plan: None,
+        clip_plans: Vec::new(),
         pomodoro_refs: Vec::new(),
         task_block_refs: Vec::new(),
         project_move_landings: Vec::new(),
@@ -3524,7 +3636,7 @@ fn plan_capture_item_inner(
                 relation_check: toggle.relation.check,
                 relation_groups: toggle.relation.groups.clone(),
             },
-            clip_plan: None,
+            clip_plans: Vec::new(),
             pomodoro_refs,
             task_block_refs: toggle
                 .task_block_ref
@@ -4082,56 +4194,19 @@ fn plan_capture_item_inner(
     } else {
         child_indent.as_deref().unwrap_or("\t")
     };
-    let clip_plan = match parsed.clip.as_ref() {
-        Some(clip) if request.no_clip => {
-            if request.dry_run {
-                Some(capture_clip::ClipPlan::not_read(clip.count()))
-            } else {
-                return Err(CaptureError::usage_code(
-                    capture_language::clip_not_read_error(),
-                    "clip_not_read",
-                ));
-            }
-        }
-        Some(clip @ ClipRequest::Current) => {
-            let read = read_capture_clipboard(clip_snapshot, clip)?;
-            let FanoutClipboardRead::Current(clipboard) = read else {
-                return Err(CaptureError::io(
-                    "clipboard capture invariant failed: current clipboard read expected",
-                ));
-            };
-            let plan = capture_clip::plan_with_reservations(
-                &request.bob_dir,
-                &clipboard,
-                now,
-                clip_indent,
-                clip_reservations,
-            )
-            .map_err(clip_plan_error)?;
-            append_clip_plan_warnings(&plan, warnings);
-            Some(plan)
-        }
-        Some(clip @ ClipRequest::History { .. }) => {
-            let read = read_capture_clipboard(clip_snapshot, clip)?;
-            let FanoutClipboardRead::History(clipboards) = read else {
-                return Err(CaptureError::io(
-                    "clipboard capture invariant failed: history clipboard read expected",
-                ));
-            };
-            let plan = capture_clip::plan_history_with_reservations(
-                &request.bob_dir,
-                &clipboards,
-                now,
-                clip_indent,
-                clip_reservations,
-            )
-            .map_err(clip_plan_error)?;
-            append_clip_plan_warnings(&plan, warnings);
-            Some(plan)
-        }
-        None => None,
-    };
-    let clip_output = clip_plan.as_ref().map(|plan| plan.output.clone());
+    let effective_requests = effective_clip_requests(&parsed, request);
+    let clip_plans = plan_clip_plans(
+        &effective_requests,
+        clip_snapshot,
+        clip_reservations,
+        &request.bob_dir,
+        now,
+        clip_indent,
+        request.no_clip,
+        request.dry_run,
+        warnings,
+    )?;
+    let clip_output = clip_output_for_plans(&clip_plans);
     let schedule_log = schedule_log_reason.and_then(|reason| {
         scheduled.as_deref().map(|scheduled| {
             capture_schedule_log::plan(
@@ -4316,19 +4391,14 @@ fn plan_capture_item_inner(
     let mut capture_block = assemble_capture_block(
         &block_first_line,
         (!block_child_lines.is_empty()).then_some(block_child_lines.as_slice()),
-        clip_plan.as_ref().map(|plan| plan.output.lines.as_slice()),
+        clip_lines_for_plans(&clip_plans),
         schedule_log.as_ref().map(|log| log.lines.as_slice()),
     );
     let mut capture_block_roles = vec![output::PreviewRowRole::Parent];
     capture_block_roles.extend(block_child_roles);
-    if let Some(clip_plan) = clip_plan.as_ref() {
-        capture_block_roles.extend(
-            clip_plan
-                .output
-                .lines
-                .iter()
-                .map(|_| output::PreviewRowRole::Clip),
-        );
+    if let Some(clip_lines) = clip_lines_for_plans(&clip_plans) {
+        capture_block_roles
+            .extend(clip_lines.iter().map(|_| output::PreviewRowRole::Clip));
     }
     if let Some(schedule_log) = schedule_log.as_ref() {
         capture_block_roles.extend(
@@ -4676,8 +4746,7 @@ fn plan_capture_item_inner(
             };
             let kind_label = capture_kind_label(&parsed.kind);
             let created = date_string(today);
-            let clip_output =
-                clip_plan.as_ref().map(|plan| plan.output.clone());
+            let clip_output = clip_output_for_plans(&clip_plans);
             let route_label_str =
                 parsed.route.as_deref().map(route_label).unwrap_or_default();
             let relative_str = relative.to_string_lossy().into_owned();
@@ -4795,7 +4864,7 @@ fn plan_capture_item_inner(
                     relation_check: None,
                     relation_groups: Vec::new(),
                 },
-                clip_plan,
+                clip_plans,
                 pomodoro_refs: Vec::new(),
                 task_block_refs: vec![task_ref],
                 project_move_landings: Vec::new(),
@@ -4807,10 +4876,7 @@ fn plan_capture_item_inner(
         // clip lines already carry no leading indent unit, and the existing
         // sub-bullet writer prefixes the task's child indentation.
         block_first_line = String::new();
-        let clip_lines = clip_plan
-            .as_ref()
-            .map(|plan| plan.output.lines.as_slice())
-            .unwrap_or(&[]);
+        let clip_lines = clip_lines_for_plans(&clip_plans).unwrap_or(&[]);
         capture_block = clip_lines.join("\n");
     }
     // Set when a `:` task is created unlinked below (PDG4/PDG5).
@@ -4996,7 +5062,7 @@ fn plan_capture_item_inner(
                 let block = render_same_line_req_block(
                     &parsed.body,
                     &parsed.sub_bullets,
-                    clip_plan.as_ref().map(|plan| plan.output.lines.as_slice()),
+                    clip_lines_for_plans(&clip_plans),
                     &indent,
                 );
                 let (plan, report) = plan_insert_reqs_capture(
@@ -5798,7 +5864,7 @@ fn plan_capture_item_inner(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plan,
+        clip_plans,
         pomodoro_refs,
         task_block_refs: {
             let mut refs = task_block_refs;
@@ -7286,7 +7352,7 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plan: None,
+        clip_plans: Vec::new(),
         pomodoro_refs,
         task_block_refs: {
             let mut refs = task_block_refs;

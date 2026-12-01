@@ -141,7 +141,7 @@ pub(super) fn plan_notebook_create_item(
     result.created = created;
     Ok(PlannedCaptureItem {
         result,
-        clip_plan: None,
+        clip_plans: Vec::new(),
         pomodoro_refs: Vec::new(),
         task_block_refs: Vec::new(),
         project_move_landings: Vec::new(),

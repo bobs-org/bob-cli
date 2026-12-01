@@ -160,7 +160,7 @@ pub(super) fn plan_task_complete_item(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plan: None,
+        clip_plans: Vec::new(),
         pomodoro_refs: outcome.pomodoro_refs.clone(),
         task_block_refs: outcome.task_block_refs.clone(),
         project_move_landings: Vec::new(),

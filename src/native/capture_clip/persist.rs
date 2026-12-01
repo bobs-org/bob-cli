@@ -16,44 +16,66 @@ pub(super) static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl ClipPlan {
     pub(crate) fn save(&self) -> Result<Vec<PathBuf>, String> {
+        Self::save_all_refs(std::iter::once(self))
+    }
+
+    /// Save every plan in order with one shared `written` set, so several
+    /// plans that reserve the same vault path write it once. A later
+    /// failure removes every file this call created, retaining pre-existing
+    /// reused files and unrelated external edits.
+    pub(crate) fn save_all_refs<'a>(
+        plans: impl IntoIterator<Item = &'a ClipPlan>,
+    ) -> Result<Vec<PathBuf>, String> {
+        let plans: Vec<&'a ClipPlan> = plans.into_iter().collect();
         let mut created = Vec::new();
         let mut written = HashSet::new();
+        let mut verified_sources = HashSet::new();
 
-        for source in &self.attachment_source_checks {
-            verify_attachment_source(
-                &source.path,
-                source.size,
-                &source.sha256,
-            )?;
+        for plan in &plans {
+            for source in &plan.attachment_source_checks {
+                if verified_sources.insert((
+                    source.path.clone(),
+                    source.size,
+                    source.sha256.clone(),
+                )) {
+                    verify_attachment_source(
+                        &source.path,
+                        source.size,
+                        &source.sha256,
+                    )?;
+                }
+            }
         }
 
-        for file in &self.files {
-            if !written.insert(file.destination.clone()) {
-                continue;
-            }
-            if file.reused {
-                continue;
-            }
-            let result = match &file.source {
-                PlannedFileSource::Inline(contents) => {
-                    write_new_file_atomically(&file.destination, contents)
+        for plan in &plans {
+            for file in &plan.files {
+                if !written.insert(file.destination.clone()) {
+                    continue;
                 }
-                PlannedFileSource::Path(source) => write_source_atomically(
-                    &file.destination,
-                    source,
-                    file.size,
-                    &file.sha256,
-                ),
-            };
-            if let Err(error) = result {
-                let mut message = error;
-                if !created.is_empty() {
-                    let cleanup = cleanup_created(&created);
-                    append_cleanup_message(&mut message, &cleanup);
+                if file.reused {
+                    continue;
                 }
-                return Err(message);
+                let result = match &file.source {
+                    PlannedFileSource::Inline(contents) => {
+                        write_new_file_atomically(&file.destination, contents)
+                    }
+                    PlannedFileSource::Path(source) => write_source_atomically(
+                        &file.destination,
+                        source,
+                        file.size,
+                        &file.sha256,
+                    ),
+                };
+                if let Err(error) = result {
+                    let mut message = error;
+                    if !created.is_empty() {
+                        let cleanup = cleanup_created(&created);
+                        append_cleanup_message(&mut message, &cleanup);
+                    }
+                    return Err(message);
+                }
+                created.push(file.destination.clone());
             }
-            created.push(file.destination.clone());
         }
 
         Ok(created)

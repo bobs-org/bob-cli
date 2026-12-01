@@ -392,7 +392,7 @@ pub(super) fn plan_existing(
         }
         let mut item = PlannedCaptureItem {
             result,
-            clip_plan: None,
+            clip_plans: Vec::new(),
             pomodoro_refs: Vec::new(),
             task_block_refs: Vec::new(),
             project_move_landings: Vec::new(),
@@ -429,7 +429,7 @@ pub(super) fn plan_existing(
         result.day_file = Some(day_path.display().to_string());
         Ok(PlannedCaptureItem {
             result,
-            clip_plan: None,
+            clip_plans: Vec::new(),
             pomodoro_refs: Vec::new(),
             task_block_refs: Vec::new(),
             project_move_landings: Vec::new(),
