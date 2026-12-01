@@ -126,7 +126,7 @@ first-non-blank motion. `=` opens Bank Setup, and `+` opens the generic
 Property Editor.
 The `bank` row hands off to `=`; the card has no Area Settings, including when
 older Bob reports the former hybrid contract. The shared foot is the only
-Properties drawer, toggled with `_`. Painting never writes; mobile remains
+Properties drawer, toggled with `-0`. Painting never writes; mobile remains
 read-only. Not the [Bank Badge](#bank-badge), Bank Period Charts, or a Stats fact. See
 `docs/bank.md` and [Bank Hub Is Path Canonical Never Area](../develop/decisions.md#bank-hub-is-path-canonical-never-area).
 
