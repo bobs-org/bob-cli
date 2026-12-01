@@ -1058,3 +1058,203 @@ fn human_report_distinguishes_preview_success_unchanged_and_refusal() {
         format_output(&refused)
     );
 }
+
+fn assert_write_images(json: &serde_json::Value) {
+    let planned = json["planned_paths"].as_array().expect("planned_paths");
+    let images = json["write_images"].as_array().expect("write_images");
+    assert_eq!(
+        images.len(),
+        planned.len(),
+        "write_images must cover planned_paths: {json}"
+    );
+    for image in images {
+        let path = image["path"].as_str().expect("write image path");
+        assert!(
+            planned.iter().any(|value| value == path),
+            "write image {path} missing from planned_paths: {json}"
+        );
+        for key in ["before_sha256", "after_sha256"] {
+            if image[key].is_null() {
+                continue;
+            }
+            let digest = image[key].as_str().unwrap_or("");
+            assert_eq!(digest.len(), 64, "{key} {image}");
+            assert!(
+                digest
+                    .chars()
+                    .all(|ch| matches!(ch, '0'..='9' | 'a'..='f')),
+                "{key} must be lowercase hex: {image}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dry_run_and_no_op_emit_planned_write_scope() {
+    let temp = TempDir::new("bob-task-relate-write-scope-dry");
+    let (vault, _) = setup(&temp, "vault");
+    let dry = run_relate(
+        &temp,
+        &vault,
+        &["--dry-run", "-f", "json", "-t", "target:tgt", "source:src1"],
+    );
+    assert_success(&dry);
+    let dry_json = parse_json(&dry);
+    assert_eq!(dry_json["applied"], serde_json::json!([]));
+    assert!(
+        dry_json["planned_paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|path| path == "source.md"),
+        "{dry_json}"
+    );
+    assert_write_images(&dry_json);
+
+    let live = run_relate(
+        &temp,
+        &vault,
+        &[
+            "--offline",
+            "-f",
+            "json",
+            "-t",
+            "target:tgt",
+            "source:src1",
+        ],
+    );
+    assert_success(&live);
+    let live_json = parse_json(&live);
+    assert_write_images(&live_json);
+    let applied = live_json["applied"].as_array().expect("applied");
+    let planned = live_json["planned_paths"].as_array().expect("planned");
+    for path in applied {
+        assert!(
+            planned.contains(path),
+            "applied {path} missing from planned_paths: {live_json}"
+        );
+    }
+
+    let noop = run_relate(
+        &temp,
+        &vault,
+        &[
+            "--offline",
+            "-f",
+            "json",
+            "-t",
+            "target:tgt",
+            "source:src1",
+        ],
+    );
+    assert_success(&noop);
+    let noop_json = parse_json(&noop);
+    assert_eq!(noop_json["planned_paths"], serde_json::json!([]));
+    assert_eq!(noop_json["write_images"], serde_json::json!([]));
+    assert_eq!(noop_json["applied"], serde_json::json!([]));
+}
+
+#[test]
+fn plan_failure_emits_empty_write_scope() {
+    let temp = TempDir::new("bob-task-relate-write-scope-fail");
+    let (vault, _) = setup(&temp, "vault");
+    let output = run_relate(
+        &temp,
+        &vault,
+        &["--dry-run", "-f", "json", "-t", "target", "source:src1"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", format_output(&output));
+    let json = parse_json(&output);
+    assert_eq!(json["planned_paths"], serde_json::json!([]));
+    assert_eq!(json["write_images"], serde_json::json!([]));
+}
+
+#[test]
+fn moving_cancel_planned_paths_include_cross_note_dependents() {
+    let temp = TempDir::new("bob-task-relate-write-scope-move");
+    let (vault, _) = moving_fixture(
+        &temp,
+        "vault",
+        "relations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n",
+    );
+    let output = run_relate(
+        &temp,
+        &vault,
+        &[
+            "--offline",
+            "-f",
+            "json",
+            "-l",
+            "superseded by",
+            "-t",
+            "target:tgt",
+            "source:src1",
+        ],
+    );
+    assert_success(&output);
+    let json = parse_json(&output);
+    assert_write_images(&json);
+    let planned = json["planned_paths"].as_array().expect("planned_paths");
+    for path in ["source.md", "target.md", "dependent.md"] {
+        assert!(
+            planned.iter().any(|value| value == path),
+            "moving cancel should plan {path}: {json}"
+        );
+    }
+    let applied = json["applied"].as_array().expect("applied");
+    for path in applied {
+        assert!(
+            planned.contains(path),
+            "applied {path} missing from planned_paths: {json}"
+        );
+    }
+}
+
+#[test]
+fn selected_offer_paths_keep_write_images() {
+    let temp = TempDir::new("bob-task-relate-write-scope-offers");
+    let (vault, _) = setup(&temp, "vault");
+    write_file(
+        &vault.join("config.yml"),
+        "relations:\n  complete_labels:\n    - implemented by\n",
+    );
+    write_file(
+        &vault.join("source.md"),
+        concat!(
+            "---\ntype: [[area]]\n---\n\n## Tasks\n\n",
+            "- [ ] #task Source one [id:: src1] ^src1\n",
+            "- [?] #task Waiting [dependsOn:: src1] [id:: dep] ^dep\n",
+            "  - ⛓️ **DEPENDS ON:** [[source#^src1]]\n",
+        ),
+    );
+    for picks in ["none", "all"] {
+        let output = run_relate(
+            &temp,
+            &vault,
+            &[
+                "--dry-run",
+                "-f",
+                "json",
+                "-l",
+                "implemented by",
+                "-p",
+                picks,
+                "-t",
+                "target:tgt",
+                "source:src1",
+            ],
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{picks}: {}",
+            format_output(&output)
+        );
+        let json = parse_json(&output);
+        assert_write_images(&json);
+        assert!(
+            !json["planned_paths"].as_array().unwrap().is_empty(),
+            "{picks}: {json}"
+        );
+    }
+}

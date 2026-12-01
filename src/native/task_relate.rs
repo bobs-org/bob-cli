@@ -9,6 +9,7 @@ use std::{
 
 use clap::{Arg, ArgAction, Command as ClapCommand};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::native::{
     capture::{
@@ -20,7 +21,7 @@ use crate::native::{
     style::Styler,
     task_command_shell::{self, TaskCommandShell},
     task_status_hooks_write::{
-        apply_plan, ApplyOutcome, ApplySession, ReasonCode,
+        apply_plan, ApplyOutcome, ApplySession, PlannedWrite, ReasonCode,
     },
 };
 
@@ -404,6 +405,57 @@ fn display_paths(vault: &Path, paths: &[PathBuf]) -> Vec<String> {
         .collect()
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+fn planned_paths(report: &Report) -> Vec<String> {
+    report
+        .prepared
+        .as_ref()
+        .map(|prepared| display_paths(&report.vault, &prepared.changed_paths))
+        .unwrap_or_default()
+}
+
+fn write_image_value(vault: &Path, output: &PlannedWrite) -> Value {
+    let path = display_paths(vault, std::slice::from_ref(&output.path))
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    let before_sha256 = if output.is_create() {
+        Value::Null
+    } else {
+        Value::String(sha256_hex(output.original_bytes()))
+    };
+    let after_sha256 = match output.proposed_bytes.as_ref() {
+        Some(bytes) => Value::String(sha256_hex(bytes)),
+        None => Value::Null,
+    };
+    json!({
+        "path": path,
+        "before_sha256": before_sha256,
+        "after_sha256": after_sha256,
+    })
+}
+
+fn write_images(report: &Report) -> Vec<Value> {
+    let Some(prepared) = report.prepared.as_ref() else {
+        return Vec::new();
+    };
+    prepared
+        .changed_paths
+        .iter()
+        .filter_map(|path| {
+            prepared
+                .write_plan
+                .outputs
+                .iter()
+                .find(|output| output.path == *path)
+                .map(|output| write_image_value(&report.vault, output))
+        })
+        .collect()
+}
+
 fn print_clap_error(error: clap::Error) -> i32 {
     let code = error.exit_code();
     let _ = error.print();
@@ -450,13 +502,14 @@ fn print_report(report: &Report) {
                 report.target
             ))
         );
-        if let Some(prepared) = &report.prepared
-            && !partial
-        {
-            if !prepared.human.is_empty() {
-                println!("{}", prepared.human);
+        match report.prepared.as_ref() {
+            Some(prepared) if !partial => {
+                if !prepared.human.is_empty() {
+                    println!("{}", prepared.human);
+                }
+                print_human_warnings(&prepared.warnings);
             }
-            print_human_warnings(&prepared.warnings);
+            _ => {}
         }
     }
     if let Some(commit) = &report.commit {
@@ -482,10 +535,13 @@ fn print_report(report: &Report) {
             report.deferred.join(", ")
         );
     }
-    if let Some(recovery) = &report.recovery
-        && (report.error.is_some() || !report.deferred.is_empty())
-    {
-        println!("  Recovery: {recovery}");
+    match report.recovery.as_ref() {
+        Some(recovery)
+            if report.error.is_some() || !report.deferred.is_empty() =>
+        {
+            println!("  Recovery: {recovery}");
+        }
+        _ => {}
     }
     if let Some(error) = &report.error {
         eprintln!("{} {}: {}", styler.red("✗"), error.stage, error.message);
@@ -565,6 +621,8 @@ fn json_document(report: &Report) -> Value {
         "post_sync": report.post_sync,
         "applied": report.applied,
         "deferred": report.deferred,
+        "planned_paths": planned_paths(report),
+        "write_images": write_images(report),
         "recovery": report.recovery,
         "error": error,
     })
@@ -747,6 +805,19 @@ mod tests {
             fs::read_to_string(fixture.vault.join("scratch.md")).unwrap(),
             "concurrent note\n"
         );
+        let doc = json_document(&report);
+        let planned = doc["planned_paths"].as_array().expect("planned_paths");
+        assert!(
+            planned.iter().any(|path| path == "source.md"),
+            "retry must report the final plan: {doc}"
+        );
+        assert!(
+            planned.iter().all(|path| path != "scratch.md"),
+            "a concurrent membership note is not a planned write: {doc}"
+        );
+        for image in doc["write_images"].as_array().expect("write_images") {
+            assert_write_image_shape(image);
+        }
     }
 
     #[test]
@@ -940,5 +1011,147 @@ mod tests {
             .unwrap()
             .contains("concurrent edit"));
         assert!(interrupted.load(Ordering::SeqCst));
+    }
+
+    fn assert_write_image_shape(image: &Value) {
+        let path = image["path"].as_str().expect("write image path");
+        assert!(!path.is_empty(), "{image}");
+        for key in ["before_sha256", "after_sha256"] {
+            match &image[key] {
+                Value::Null => {}
+                Value::String(digest) => {
+                    assert_eq!(digest.len(), 64, "{key} {image}");
+                    assert!(
+                        digest
+                            .chars()
+                            .all(|ch| matches!(ch, '0'..='9' | 'a'..='f')),
+                        "{key} must be lowercase hex: {image}"
+                    );
+                }
+                other => panic!(
+                    "{key} must be a lowercase hex digest or null: {other}"
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn json_report_without_a_plan_emits_empty_write_scope() {
+        let fixture = Fixture::new();
+        let doc = json_document(&fixture.report());
+        assert_eq!(doc["planned_paths"], json!([]));
+        assert_eq!(doc["write_images"], json!([]));
+    }
+
+    #[test]
+    fn write_images_hash_exact_plan_bytes_including_crlf() {
+        let fixture = Fixture::new();
+        let crlf = b"---\r\ntype: [[area]]\r\n---\r\n\r\n## Tasks\r\n\r\n- [ ] #task Source one ^src1\r\n";
+        fs::write(fixture.vault.join("source.md"), crlf)
+            .expect("write crlf source");
+        let mut report = fixture.report();
+        report.dry_run = true;
+        let prepared = prepare(&report, None, true).expect("plan");
+        report.prepared = Some(prepared);
+        let doc = json_document(&report);
+        let images = doc["write_images"].as_array().expect("write_images");
+        assert!(!images.is_empty(), "{doc}");
+        for image in images {
+            assert_write_image_shape(image);
+        }
+        let source = images
+            .iter()
+            .find(|image| image["path"] == "source.md")
+            .expect("source write image");
+        assert_eq!(
+            source["before_sha256"],
+            json!(sha256_hex(crlf)),
+            "hashes come from the WritePlan snapshot, including CR bytes"
+        );
+        let after = source["after_sha256"].as_str().expect("after digest");
+        assert_ne!(after, source["before_sha256"].as_str().unwrap());
+        assert_eq!(
+            doc["planned_paths"],
+            json!(display_paths(
+                &report.vault,
+                &report.prepared.as_ref().unwrap().changed_paths
+            ))
+        );
+        assert_eq!(
+            images.len(),
+            report.prepared.as_ref().unwrap().changed_paths.len()
+        );
+    }
+
+    #[test]
+    fn no_op_relate_emits_empty_planned_paths_and_write_images() {
+        let fixture = Fixture::new();
+        fs::write(
+            fixture.vault.join("source.md"),
+            "---\ntype: [[area]]\n---\n\n## Tasks\n\n- [ ] #task Source one ^src1\n  - 🪢 **LINKS:** [[target#^tgt]]\n",
+        )
+        .expect("write unchanged source");
+        let mut report = fixture.report();
+        let prepared = prepare(&report, None, true).expect("plan");
+        assert!(prepared.changed_paths.is_empty());
+        report.prepared = Some(prepared);
+        let doc = json_document(&report);
+        assert_eq!(doc["planned_paths"], json!([]));
+        assert_eq!(doc["write_images"], json!([]));
+    }
+
+    #[test]
+    fn successful_apply_write_images_describe_the_final_plan() {
+        let fixture = Fixture::new();
+        let mut factory = {
+            let fixture_state = fixture.state.clone();
+            move |root: &Path| {
+                let mut session = ApplySession::production({
+                    let rescan_root = root.to_path_buf();
+                    Box::new(move || link_repair_markdown_files(&rescan_root))
+                });
+                session.tool = TOOL_NAME;
+                session.state_home = fixture_state.clone();
+                session.quiet_period = Duration::ZERO;
+                session
+            }
+        };
+        let mut report = fixture.report();
+        let (applied, partial) = plan_and_apply_with_session_factory(
+            &mut report,
+            None,
+            Duration::from_secs(5),
+            &mut factory,
+        );
+        assert!(!partial);
+        assert!(report.error.is_none());
+        let doc = json_document(&report);
+        let planned = doc["planned_paths"].as_array().expect("planned_paths");
+        assert!(!planned.is_empty(), "{doc}");
+        for path in &applied {
+            let relative = path
+                .strip_prefix(&report.vault)
+                .unwrap_or(path)
+                .display()
+                .to_string();
+            assert!(
+                planned.iter().any(|value| value == relative.as_str()),
+                "applied {relative} missing from planned_paths: {doc}"
+            );
+        }
+        let images = doc["write_images"].as_array().expect("write_images");
+        assert_eq!(images.len(), planned.len());
+        for image in images {
+            assert_write_image_shape(image);
+            let relative = image["path"].as_str().unwrap();
+            let after = image["after_sha256"].as_str().expect("after digest");
+            let bytes = fs::read(report.vault.join(relative))
+                .expect("read applied file");
+            assert_eq!(
+                after,
+                sha256_hex(&bytes),
+                "final plan after-image must match the written bytes for {relative}"
+            );
+        }
     }
 }

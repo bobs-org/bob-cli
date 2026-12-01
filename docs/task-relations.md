@@ -3274,8 +3274,14 @@ draft.
 - **JSON:** `schema_version: 1`, `dry_run`, `relation_updates[]`,
   `relation_cancels[]`, `relation_completes[]`, `merges[]`,
   `pull_in` (offers, numbered as capture numbers them),
-  `warnings[]`, `commit`, `pre_sync`, `post_sync`, and
-  `error {stage, code, message}`.
+  `warnings[]`, `commit`, `pre_sync`, `post_sync`,
+  `applied` (files actually written), `planned_paths` (vault-relative
+  paths from the prepared write plan; `[]` when there is no plan),
+  `write_images` (`{path, before_sha256, after_sha256}` for each
+  planned path, lowercase SHA-256 of the exact planned bytes, `null`
+  for a missing file), and `error {stage, code, message}`. The images
+  come from the `WritePlan` snapshots, never from a post-write disk
+  reread. A retried apply reports the final successful plan.
 - **Refusals:** id-less source or target (`relate_missing_block_id`,
   because nav prompts for ids first), and every capture refusal code
   unchanged.
