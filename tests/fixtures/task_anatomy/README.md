@@ -1,0 +1,44 @@
+# Task anatomy vectors
+
+`vectors.json` is the single source of truth for the task-anatomy role model
+in bob-cli (`src/native/task_anatomy.rs`, contract `docs/task-anatomy.md`).
+Its cases are `TA1`–`TA24`, covering:
+
+- every role in the anatomy table (`subtask`, `req`, `drawer`, `note`,
+  `checklist`, `link` kinds, `wire`, `log-header` kinds, `log-entry`);
+- the screenshot task (`TA1`);
+- a zero-req task with loose notes interleaved with drawers;
+- a req-owning task with a drifted top-level note;
+- a nested `#task` with its own children;
+- a dropped req's Cancel Log with nested entries;
+- REOPEN LOG;
+- legacy emoji-less and Title Case log headers;
+- a malformed log header (no bold);
+- all six link kinds plus the legacy `LINKS TO` and `BACKLINKS` spellings;
+- a wire, a split stub, a cross-note stub, a non-mail link-only bullet;
+- a checklist under a note and inside a drawer;
+- an ordered list under a note;
+- a fence and a quote under a task;
+- a `^prj` note with a `## Notes` section;
+- an Event Task with description bullets;
+- nested log rows;
+- done and cancelled owners;
+- CRLF;
+- `__Title__`, ALL-CAPS prose, and a bold bullet deeper than a direct child;
+- children of a managed link line and of a wire;
+- mixed tab and space indentation;
+- frontmatter.
+
+Bob-cli owns this file; the Obsidian twins copy it byte for byte. A behavior
+change edits the contract and this fixture together.
+
+## Shape
+
+- `schema_version`: currently `1`.
+- `contract`: the contract page this file pins.
+- `cases[]`: `id`, `title`, `source_lines` (joined with `\n` plus a trailing
+  newline), and `expect`. Optional `eol: "crlf"` joins with `\r\n`. Optional
+  `global_filter` (default `#task`) and `gmail_folder` (default `mail`).
+- `expect.rows[]` (document order): `line`, `owner` (both 1-based),
+  `owner_state` (`open`, `done`, `cancelled`), `role`, `kind` (or `null`),
+  `origin` (or `null`), `depth` (1 for a direct child of the owner).

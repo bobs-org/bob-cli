@@ -1,0 +1,217 @@
+---
+title: Task anatomy
+description: Reader contract for task-block roles, zones, note homes, and marks.
+---
+
+# Task anatomy
+
+This page is the reader contract for every list line inside a `#task` block.
+bob-cli owns the role model (`src/native/task_anatomy.rs`) and the
+authoritative [TA vectors](#vectors). Plugin readers copy those vectors byte
+for byte. If an implementation disagrees with a vector, fix this page first
+in the same change.
+
+Inside a task block, a row wears Obsidian's default dot if and only if Bob's
+classifier calls it a note bullet. Every other row wears a purpose mark from
+the same stroke family as the requirement diamond and the drawer tray. The
+marks are display-only: bytes never change.
+
+## Roles
+
+A task block is a `#task` line plus every list line under it, down to the
+next task boundary. A nested `#task` starts its own block. Every list line
+in the block (outside fences, quotes, and frontmatter) gets exactly one
+role. The vector strings are `role` / `kind`:
+
+| Role / kind | Example bytes | Mark | Ink tier |
+| --- | --- | --- | --- |
+| `subtask` | `- [ ] … #task` | native checkbox (unchanged) | lane styling |
+| `req` | `- [ ] text` (task or req child) | diamond family (unchanged) | owner hue |
+| `drawer` | `- **Notes**` | tray, dashed when empty (unchanged) | owner hue, muted |
+| `note` | `- prose`, `- [[#^id\|stub]]`, `1. item` | **native dot (or number); the only dot** | native, untinted |
+| `checklist` | a checkbox under a note or inside a drawer | native checkbox | native |
+| `link`/`depends-on` | `⛓️ **DEPENDS ON:** …` | chain link | link-authored |
+| `link`/`links` | `🪢 **LINKS:** …` (legacy `LINKS TO`) | outgoing diagonal arrow ↗ | link-authored |
+| `link`/`blocks` | `🧱 **BLOCKS:** …` | two-course brick wall | link-generated |
+| `link`/`linked-from` | `🪢 **LINKED FROM:** …` (legacy `BACKLINKS`) | incoming diagonal arrow ↙ | link-generated |
+| `link`/`moved` | `🧱 **MOVED:** …` | reroute arrow ↪ | link-frozen |
+| `link`/`subprojects` | `🧩 **Sub-projects:** …` (legacy) | two-branch fork | link-frozen |
+| `wire` | direct `- [[mail/…\|✉️ …]]` | outline envelope | link-authored |
+| `log-header`/`cancel` | `❌ **CANCEL LOG**` (task or dropped req) | circle-slash ⊘ | log-header |
+| `log-header`/`schedule` | `🗓️ **SCHEDULE LOG**` | calendar | log-header |
+| `log-header`/`work` | `🛠️ **WORK LOG**` | wrench | log-header |
+| `log-header`/`rotten` | `🥀 **ROTTEN LOG**` (also emoji-less, legacy case) | wilted stem | log-header |
+| `log-header`/`reopen` | `📬 **REOPEN LOG**` | reopen loop ↺ | log-header |
+| `log-entry`/`<log kind>` | every row anywhere in a log subtree | one vertical timeline tick | log-entry (faintest) |
+
+`link` rows also carry `origin`: `authored` (DEPENDS ON, LINKS), `generated`
+(BLOCKS, LINKED FROM), `frozen` (MOVED), or `legacy` (Sub-projects). Every
+row carries its `owner` (the nearest task line) and that owner's state
+(`open`, `done`, `cancelled`). Depth is 1 for a direct child of the owner,
+plus 1 per list-item ancestor.
+
+Classification rules:
+
+- A note bullet sits under a drawer, under a req (a req's notes stay with
+  it; a req never gets its own Notes drawer), under another note, or
+  directly under the task. On a req-owning task, a direct note that tidy has
+  not filed yet is still a `note` and keeps the plain dot: no repair ink.
+  Placement is a writer rule plus `bob task tidy`, never a typing-time
+  validity nag.
+- Nested `#task` subtasks may sit at the top level on any task. The
+  "top-level only without reqs" rule applies to notes only.
+- A split stub, a cross-note stub, and any note that merely contains a link
+  stay `note`. The inline Task Link ring is unchanged, and no second ring is
+  added.
+- `wire` is the Gmail watch's direct link-only child. Pure classifiers
+  cannot resolve notes, so they recognize the canonical writer form: one
+  wikilink whose path sits under the Gmail folder (`gmail.folder`, default
+  `mail`). A hand-written link the pure rule cannot see stays an honest
+  `note`.
+- A child of a managed link line or of a wire is classified as if it sat
+  under a note.
+- `__Title__`, ALL-CAPS prose, bold bullets deeper than a direct child, and
+  malformed managed rows (for example `- 🗓️ SCHEDULE LOG` with no bold) are
+  `note`.
+- Column-zero bullets in a `^prj` note's `## Notes` section are not task
+  children. They get no row and keep their native dot.
+- Google-owned Event Task description bullets (buffer reasons, private-note
+  prose, copied description) are `note`.
+
+The registry is closed. A row the classifier does not recognize is a note,
+so its dot stays honest. A new managed row needs a registry entry, shared
+vectors, and a mark before any writer emits it.
+
+## Zones and note homes
+
+Direct children sit in six writer zones. Zone order is a writer rule plus
+`bob task tidy`, never a validity rule; authored order inside a zone
+survives. The layout contract in [task requirements §3](task-requirements.md#3-task-block-layout-and-the-notes-drawer)
+is authoritative. Summarized:
+
+1. **Cancel Log.** First wherever a Cancel Log exists.
+2. **Managed links.** DEPENDS ON, BLOCKS, MOVED, LINKS, LINKED FROM, legacy
+   Sub-projects.
+3. **Requirements.** Each req moves with its whole subtree.
+4. **Authored.** Loose notes, nested `#task` subtasks, and direct Gmail
+   wires, in authored order.
+5. **Drawers.** Notes first on a req-owning task, then the other drawers in
+   authored order.
+6. **Logs.** SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative
+   order.
+
+Notes have one home per task shape ([task requirements §3](task-requirements.md#3-task-block-layout-and-the-notes-drawer)):
+
+- A non-project task with no reqs keeps loose notes as implicit Notes.
+  Drawers may interleave; no Notes header is forced.
+- A task that owns a req files direct notes into a `- **Notes**` drawer,
+  born only when a note lands in it. The first-req scoop files existing
+  loose notes in the same write. A drifted top-level note is still a
+  `note`.
+- A `^prj` task always uses the project note's `## Notes` section.
+- A req's own notes stay under that req.
+
+## Marker grammar
+
+**One stroke family.** Every new glyph is a `16×16` viewBox with
+`fill="none"`, `stroke="black"`, `stroke-width="1.75"`, and round caps and
+joins. It is drawn as a CSS mask in the same `0.95em` marker slot the tray
+uses, so the rendered stroke is about `0.10em`. The look-e2e pins each
+glyph's stroke within 5% of the diamond's.
+
+**Identity by shape, never by color.** All new glyphs are monochrome. The
+emoji they translate stay the only color in the block. The mark comes from
+the classified kind, never from the line's bytes, so emoji-less legacy
+headers still get their glyph.
+
+**Hierarchy = actionability.** Loudness follows this order, asserted through
+computed ink contrast: note dot ≈ req diamond > drawer tray > link-authored
+> log-header > link-generated > link-frozen > log-entry. New glyphs use
+`--text-muted` or `--text-faint` plus an opacity tier, defined once as CSS
+custom properties (`--bob-anatomy-ink-*`). They are never owner-hued: hue
+stays reserved for structure (reqs, drawers).
+
+**One identity per row.** On a non-caret line, the inline identity emoji is
+suppressed at rest once the slot glyph shows it:
+
+- Log headers: hide the leading emoji, its VS16, and the following space.
+- Wire bullets: hide the alias's leading `✉️ `.
+- Chip widgets on link lines: hide the label emoji (`🪢 linked from`
+  becomes `linked from`).
+
+Emoji show again on the caret line, in source mode, with the toggle off,
+and with the plugin unloaded.
+
+**Log headers read as archive labels.** The label text keeps its verbatim
+bytes and semibold weight in `--text-muted` ink. A folded log header
+appends ` · n` (its direct entries) in tabular numerals, exactly like a
+folded drawer.
+
+**Closed owners fade the whole gutter**, using the tray rule
+(`grayscale(1)`, opacity `0.58`). `done/` archives render faded and
+unmodified.
+
+**Honest everywhere.** The caret line reveals the native marker and source,
+as the tray does. Forced-colors uses `CanvasText`/`GrayText`. Reduced
+motion is respected. There are no new focus stops. Glyphs are decorative:
+the row text already names the row, so screen readers hear it once. Wrapped
+text hangs under the text column, not under the glyph.
+
+**One marker owner per row.** Req marks keep reqs and drawer marks keep
+drawers. Anatomy marks own only `link`, `wire`, `log-header`, and
+`log-entry` rows, and never paint `note`, `checklist`, `subtask`, `req`, or
+`drawer` rows.
+
+**Toggle.** `Toggle task anatomy marks` (body class
+`bob-task-anatomy-marks`, data key `taskAnatomyMarks`, default on, synced
+to popouts). The existing req and drawer toggles stay untouched.
+
+### Geometry
+
+Every new glyph uses the stroke family above. LINKS and LINKED FROM are
+bare mirror-image diagonal arrows (↗ out, ↙ in), with no frame. The log
+row mark is the vertical tick, drawn at about `0.55em`. Plugin phases fill
+the remaining path rows with the shipped SVG `d` values.
+
+| Mark | Path |
+| --- | --- |
+| Log-entry tick | `M8 4.6v6.8` |
+| LINKS ↗ | filled by the link-marks plugin phase |
+| LINKED FROM ↙ | filled by the link-marks plugin phase |
+| DEPENDS ON chain | filled by the link-marks plugin phase |
+| BLOCKS brick | filled by the link-marks plugin phase |
+| MOVED reroute | filled by the link-marks plugin phase |
+| Sub-projects fork | filled by the link-marks plugin phase |
+| Wire envelope | filled by the link-marks plugin phase |
+| Cancel circle-slash | filled by the log-marks plugin phase |
+| Schedule calendar | filled by the log-marks plugin phase |
+| Work wrench | filled by the log-marks plugin phase |
+| Rotten wilted stem | filled by the log-marks plugin phase |
+| Reopen loop | filled by the log-marks plugin phase |
+
+Requirement diamonds and drawer trays keep the paths in
+[task requirements §4](task-requirements.md#4-rendering) and
+[task drawers](task-drawers.md).
+
+## The dot guarantee
+
+Inside a task block, Obsidian's default dot belongs to note bullets alone.
+The edges of that guarantee:
+
+- **Caret line.** The native marker and source return, as they do for trays.
+- **Source mode.** Ordinary Markdown list markers.
+- **Toggle off.** `Toggle task anatomy marks` restores native Markdown.
+- **Plugins off.** A note bullet is an ordinary Markdown list item; managed
+  rows show their source emoji and a native dot.
+- **Unrecognized rows.** A row the classifier does not know keeps the
+  native dot, so the gutter stays truthful.
+
+## Vectors
+
+`tests/fixtures/task_anatomy/vectors.json` (`TA1`–`TA24`) is the
+authoritative role-model contract. bob-cli owns the file; plugins copy it
+byte for byte. A Rust test runs every case. Cases cover the screenshot
+task, every role in the table above, nested `#task` boundaries, fences,
+quotes, frontmatter, CRLF, mixed indentation, done and cancelled owners,
+and the note-home edges (`^prj` `## Notes`, drifted top-level notes, Event
+Task description bullets).

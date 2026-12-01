@@ -141,6 +141,10 @@ mod task_cancel;
 // until then.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod task_block_layout;
+// Pure role model for task-block list lines. Nothing consumes it in
+// production yet (Mac parity is the follow-up); tests are the only caller.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod task_anatomy;
 mod task_children;
 mod task_command_shell;
 mod task_complete;

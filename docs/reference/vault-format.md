@@ -82,8 +82,9 @@ Contract: [Getting started](../getting-started.md#vault-requirements),
 [Task Status Hooks](../task-status-hooks.md),
 [Next and Pending are sticky](../develop/decisions.md#task-lanes-are-sticky).
 
-A checkbox child without `#task` under a task or another such child is not a
-lane: it is a [task requirement](../task-requirements.md).
+Nested checkboxes without `#task` are [requirements](../task-requirements.md),
+not lanes. `#task` list lines have one [anatomy](../task-anatomy.md) role;
+only notes wear the default dot.
 
 ## Authored and derived fields
 

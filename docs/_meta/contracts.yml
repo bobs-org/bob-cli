@@ -128,6 +128,9 @@ groups:
       - stem: task-drawers
         summary: "Task drawer headers: dual recognition, identity, Notes home, Obsidian trays and typing, limited title round-trip, source ranges, and marker JSON"
         order: 58
+      - stem: task-anatomy
+        summary: "Task anatomy: closed role model for every list line under a #task, TA vectors, marker grammar, and the guarantee that only note bullets wear the default dot"
+        order: 63
       - stem: snooze
         summary: "Snoozed tasks: later-today Task Links, the ## Snoozed row grammar, the injected zoned time grammar, resolved-state classification, live_targets, and conformance vectors"
         order: 61

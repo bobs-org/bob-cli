@@ -9,6 +9,9 @@ This page defines the bob-cli and Obsidian plugin reader contract. The four
 plugin readers share one JavaScript twin and the Rust-owned vectors below. A
 task drawer groups ordinary notes below a direct child of a `#task` row.
 Drawers hold notes; they do not hold requirements or define task status.
+Drawer entries are note bullets; the task-block role table and the
+guarantee that only those bullets wear Obsidian's default dot live in
+[Task anatomy](task-anatomy.md).
 
 ## Recognized headers
 

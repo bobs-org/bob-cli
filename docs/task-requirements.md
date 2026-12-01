@@ -427,7 +427,9 @@ state.
 
 **Shape grammar.** Identity by shape, state by fill: a square for a task,
 a ring for a Task Link, a **diamond** for a requirement, a tray for a
-drawer, a dot for a note.
+drawer, a dot for a note. The full role table, marker grammar, and the
+guarantee that only note bullets wear the dot live in
+[Task anatomy](task-anatomy.md).
 
 **Geometry.** Every mark uses a 16×16 viewBox, `fill="none"` unless
 stated, `stroke="black"`, `stroke-width="1.75"`, and round caps and joins,

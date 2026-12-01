@@ -1,0 +1,471 @@
+{
+  "schema_version": 1,
+  "contract": "docs/task-anatomy.md",
+  "cases": [
+    {
+      "id": "TA1",
+      "title": "screenshot task: linked-from, req note, Notes, schedule and rotten logs",
+      "source_lines": [
+        "- [ ] #task Rank each task link with a number starting at 1! ^ranked-task-links",
+        "\t- 🪢 **LINKED FROM:** [[bob_done#^current-intentions]] (SUPERSEDES) • [[bob_done#^forever-checklist]] (SUPERSEDES)",
+        "\t- [ ] Every next task should be required to have a rank too?!",
+        "\t\t- WIP task ranks should be optional (only when rolled) and removed when refreshed!",
+        "\t- **Notes**",
+        "\t\t- This should work well with [[bob#^numbered-capture-refs]]!",
+        "\t- 🗓️ **SCHEDULE LOG**",
+        "\t\t- *2026-11-26 → 2026-11-21* — 🍅 pulled into today's Pomodoro",
+        "\t\t- *2026-11-26* — 🎲 P0 → P1 · in 6 (3–8) days",
+        "\t- 🥀 **ROTTEN LOG**",
+        "\t\t- *2026-11-29 10:11* — 🤷 no reason given · kept 1× at P1",
+        "\t\t- *2026-11-26* — 🍂 Next → Ready · after 2 keeps",
+        "\t\t- *2026-11-25* — 🤷 no reason given · kept 2× in Next",
+        "\t\t- *2026-11-23* — 🤷 no reason given · kept 1× in Next"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "link", "kind": "linked-from", "origin": "generated", "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1},
+          {"line": 4, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2},
+          {"line": 5, "owner": 1, "owner_state": "open", "role": "drawer", "kind": null, "origin": null, "depth": 1},
+          {"line": 6, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2},
+          {"line": 7, "owner": 1, "owner_state": "open", "role": "log-header", "kind": "schedule", "origin": null, "depth": 1},
+          {"line": 8, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "schedule", "origin": null, "depth": 2},
+          {"line": 9, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "schedule", "origin": null, "depth": 2},
+          {"line": 10, "owner": 1, "owner_state": "open", "role": "log-header", "kind": "rotten", "origin": null, "depth": 1},
+          {"line": 11, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "rotten", "origin": null, "depth": 2},
+          {"line": 12, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "rotten", "origin": null, "depth": 2},
+          {"line": 13, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "rotten", "origin": null, "depth": 2},
+          {"line": 14, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "rotten", "origin": null, "depth": 2}
+        ]
+      }
+    },
+    {
+      "id": "TA2",
+      "title": "zero-req task with loose notes interleaved with drawers",
+      "source_lines": [
+        "- [ ] #task Zero reqs ^zero",
+        "\t- first loose note",
+        "\t- **Later**",
+        "\t\t- drawer note",
+        "\t- second loose note"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "drawer", "kind": null, "origin": null, "depth": 1},
+          {"line": 4, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2},
+          {"line": 5, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1}
+        ]
+      }
+    },
+    {
+      "id": "TA3",
+      "title": "req-owning task with a drifted top-level note",
+      "source_lines": [
+        "- [ ] #task Has a req ^has",
+        "\t- [ ] a requirement",
+        "\t- drifted top-level note",
+        "\t- **Notes**",
+        "\t\t- filed note"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
+          {"line": 4, "owner": 1, "owner_state": "open", "role": "drawer", "kind": null, "origin": null, "depth": 1},
+          {"line": 5, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2}
+        ]
+      }
+    },
+    {
+      "id": "TA4",
+      "title": "nested #task with its own children",
+      "source_lines": [
+        "- [ ] #task Parent ^parent",
+        "\t- parent note",
+        "\t- [ ] #task Child ^child",
+        "\t\t- child note",
+        "\t\t- [ ] child req",
+        "\t- after child"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "subtask", "kind": null, "origin": null, "depth": 1},
+          {"line": 4, "owner": 3, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
+          {"line": 5, "owner": 3, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1},
+          {"line": 6, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1}
+        ]
+      }
+    },
+    {
+      "id": "TA5",
+      "title": "dropped req Cancel Log with nested entries",
+      "source_lines": [
+        "- [ ] #task Drop ^drop",
+        "\t- [-] dropped req",
+        "\t\t- ❌ **CANCEL LOG**",
+        "\t\t\t- *2026-11-21 14:32* — v1 is gone",
+        "\t\t\t\t- nested cancel detail",
+        "\t- [ ] live req"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "log-header", "kind": "cancel", "origin": null, "depth": 2},
+          {"line": 4, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "cancel", "origin": null, "depth": 3},
+          {"line": 5, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "cancel", "origin": null, "depth": 4},
+          {"line": 6, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1}
+        ]
+      }
+    },
+    {
+      "id": "TA6",
+      "title": "REOPEN LOG on a req-owning task",
+      "source_lines": [
+        "- [ ] #task Reopen ^reopen",
+        "\t- [ ] a requirement",
+        "\t- 📬 **REOPEN LOG**",
+        "\t\t- *2026-12-01 09:15* — reply arrived"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "log-header", "kind": "reopen", "origin": null, "depth": 1},
+          {"line": 4, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "reopen", "origin": null, "depth": 2}
+        ]
+      }
+    },
+    {
+      "id": "TA7",
+      "title": "legacy emoji-less and Title Case log headers",
+      "source_lines": [
+        "- [ ] #task Legacy logs ^legacy",
+        "\t- **SCHEDULE LOG**",
+        "\t\t- *2026-11-01* — emoji-less",
+        "\t- **Work log**",
+        "\t\t- *2026-11-02 10:00* — title case"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "log-header", "kind": "schedule", "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "schedule", "origin": null, "depth": 2},
+          {"line": 4, "owner": 1, "owner_state": "open", "role": "log-header", "kind": "work", "origin": null, "depth": 1},
+          {"line": 5, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "work", "origin": null, "depth": 2}
+        ]
+      }
+    },
+    {
+      "id": "TA8",
+      "title": "malformed log header without bold is a note",
+      "source_lines": [
+        "- [ ] #task Malformed ^malformed",
+        "\t- 🗓️ SCHEDULE LOG",
+        "\t\t- looks like a log row"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2}
+        ]
+      }
+    },
+    {
+      "id": "TA9",
+      "title": "all six link kinds plus legacy LINKS TO and BACKLINKS",
+      "source_lines": [
+        "- [ ] #task Links ^links",
+        "\t- ⛓️ **DEPENDS ON:** [[#^prep]]",
+        "\t- 🧱 **BLOCKS:** [[#^blocked]]",
+        "\t- 🧱 **MOVED:** [[#^from]] → [[#^to]]",
+        "\t- 🪢 **LINKS:** [[#^related]]",
+        "\t- 🪢 **LINKED FROM:** [[#^source]]",
+        "\t- 🧩 **Sub-projects:** [[Child]]",
+        "- [ ] #task Legacy spellings ^legacy-links",
+        "\t- 🪢 **LINKS TO:** [[#^a]]",
+        "\t- **BACKLINKS:** [[#^b]]"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "link", "kind": "depends-on", "origin": "authored", "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "link", "kind": "blocks", "origin": "generated", "depth": 1},
+          {"line": 4, "owner": 1, "owner_state": "open", "role": "link", "kind": "moved", "origin": "frozen", "depth": 1},
+          {"line": 5, "owner": 1, "owner_state": "open", "role": "link", "kind": "links", "origin": "authored", "depth": 1},
+          {"line": 6, "owner": 1, "owner_state": "open", "role": "link", "kind": "linked-from", "origin": "generated", "depth": 1},
+          {"line": 7, "owner": 1, "owner_state": "open", "role": "link", "kind": "subprojects", "origin": "legacy", "depth": 1},
+          {"line": 9, "owner": 8, "owner_state": "open", "role": "link", "kind": "links", "origin": "authored", "depth": 1},
+          {"line": 10, "owner": 8, "owner_state": "open", "role": "link", "kind": "linked-from", "origin": "generated", "depth": 1}
+        ]
+      }
+    },
+    {
+      "id": "TA10",
+      "title": "wire, split stub, cross-note stub, and non-mail link-only bullet",
+      "source_lines": [
+        "- [ ] #task Wires ^wires",
+        "\t- [[mail/2026/thread.md|✉️ Reply thread]]",
+        "\t- [[#^split-id|Split stub]]",
+        "\t- [[other#^cross|Cross-note stub]]",
+        "\t- [[notes/plain]]"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "wire", "kind": null, "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
+          {"line": 4, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
+          {"line": 5, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1}
+        ]
+      }
+    },
+    {
+      "id": "TA11",
+      "title": "checklist under a note and inside a drawer",
+      "source_lines": [
+        "- [ ] #task Checks ^checks",
+        "\t- a note",
+        "\t\t- [ ] checklist under note",
+        "\t- **Notes**",
+        "\t\t- [ ] checklist in drawer",
+        "\t- [ ] a real req"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "checklist", "kind": null, "origin": null, "depth": 2},
+          {"line": 4, "owner": 1, "owner_state": "open", "role": "drawer", "kind": null, "origin": null, "depth": 1},
+          {"line": 5, "owner": 1, "owner_state": "open", "role": "checklist", "kind": null, "origin": null, "depth": 2},
+          {"line": 6, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1}
+        ]
+      }
+    },
+    {
+      "id": "TA12",
+      "title": "ordered list under a note",
+      "source_lines": [
+        "- [ ] #task Ordered ^ord",
+        "\t- a note",
+        "\t\t1. first",
+        "\t\t2. second"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2},
+          {"line": 4, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2}
+        ]
+      }
+    },
+    {
+      "id": "TA13",
+      "title": "fence and quote under a task are not rows",
+      "source_lines": [
+        "- [ ] #task Fences ^fences",
+        "\t- ```markdown",
+        "\t- [ ] looks direct but fenced",
+        "\t- ```",
+        "\t- real note",
+        "\t- > quoted as a list body",
+        "\t- [ ] real req"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 5, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
+          {"line": 7, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1}
+        ]
+      }
+    },
+    {
+      "id": "TA14",
+      "title": "^prj note with a ## Notes section",
+      "source_lines": [
+        "- [ ] #task Project ^prj",
+        "\t- [ ] a requirement",
+        "",
+        "## Notes",
+        "",
+        "- column-zero project note"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1}
+        ]
+      }
+    },
+    {
+      "id": "TA15",
+      "title": "Event Task description bullets are notes",
+      "source_lines": [
+        "- [ ] #task **1200-1300** Lunch [📅](https://calendar.google.com/calendar) #off ^lunch",
+        "\t- ↤ *30m before* · Drive to Kelly's",
+        "\t- Bring the gift card"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1}
+        ]
+      }
+    },
+    {
+      "id": "TA16",
+      "title": "nested log rows under WORK LOG",
+      "source_lines": [
+        "- [ ] #task Nested logs ^nested-logs",
+        "\t- 🛠️ **WORK LOG**",
+        "\t\t- *2026-12-01 10:00* — did a thing",
+        "\t\t\t- extra context under the entry"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "log-header", "kind": "work", "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "work", "origin": null, "depth": 2},
+          {"line": 4, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "work", "origin": null, "depth": 3}
+        ]
+      }
+    },
+    {
+      "id": "TA17",
+      "title": "done owner fades every row's owner_state",
+      "source_lines": [
+        "- [x] #task Done ^done",
+        "\t- [ ] still a req",
+        "\t- a note"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "done", "role": "req", "kind": null, "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "done", "role": "note", "kind": null, "origin": null, "depth": 1}
+        ]
+      }
+    },
+    {
+      "id": "TA18",
+      "title": "cancelled owner",
+      "source_lines": [
+        "- [-] #task Cancelled ^cx",
+        "\t- a note",
+        "\t- 🛠️ **WORK LOG**",
+        "\t\t- *2026-11-01 12:00* — wrapped up"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "cancelled", "role": "note", "kind": null, "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "cancelled", "role": "log-header", "kind": "work", "origin": null, "depth": 1},
+          {"line": 4, "owner": 1, "owner_state": "cancelled", "role": "log-entry", "kind": "work", "origin": null, "depth": 2}
+        ]
+      }
+    },
+    {
+      "id": "TA19",
+      "title": "CRLF line endings",
+      "eol": "crlf",
+      "source_lines": [
+        "- [ ] #task CRLF ^crlf",
+        "\t- a note",
+        "\t- [ ] a req"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1}
+        ]
+      }
+    },
+    {
+      "id": "TA20",
+      "title": "__Title__, ALL-CAPS prose, and deep bold are notes",
+      "source_lines": [
+        "- [ ] #task Escapes ^esc",
+        "\t- __Title__",
+        "\t- NOTES",
+        "\t- **Notes**",
+        "\t\t- **Deep bold**"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
+          {"line": 4, "owner": 1, "owner_state": "open", "role": "drawer", "kind": null, "origin": null, "depth": 1},
+          {"line": 5, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2}
+        ]
+      }
+    },
+    {
+      "id": "TA21",
+      "title": "children of a managed link and of a wire classify as if under a note",
+      "source_lines": [
+        "- [ ] #task Under ^under",
+        "\t- ⛓️ **DEPENDS ON:** [[#^prep]]",
+        "\t\t- child of link",
+        "\t\t- [ ] checkbox under link",
+        "\t- [[mail/2026/thread.md|✉️ Reply thread]]",
+        "\t\t- child of wire"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "link", "kind": "depends-on", "origin": "authored", "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2},
+          {"line": 4, "owner": 1, "owner_state": "open", "role": "checklist", "kind": null, "origin": null, "depth": 2},
+          {"line": 5, "owner": 1, "owner_state": "open", "role": "wire", "kind": null, "origin": null, "depth": 1},
+          {"line": 6, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2}
+        ]
+      }
+    },
+    {
+      "id": "TA22",
+      "title": "mixed tab and space indentation",
+      "source_lines": [
+        "- [ ] #task Mixed indents ^mixed",
+        "\t- [ ] Tab req",
+        "\t  - [ ] Space-augmented child",
+        "\t  - space-augmented note"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 2},
+          {"line": 4, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2}
+        ]
+      }
+    },
+    {
+      "id": "TA23",
+      "title": "frontmatter is ignored",
+      "source_lines": [
+        "---",
+        "title: Front",
+        "tags:",
+        "  - not a task child",
+        "---",
+        "- [ ] #task After frontmatter ^after",
+        "\t- a note"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 7, "owner": 6, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1}
+        ]
+      }
+    },
+    {
+      "id": "TA24",
+      "title": "Work log and Rotten log plus a wire on a req-owning task",
+      "source_lines": [
+        "- [ ] #task All roles leftover ^left",
+        "\t- [[mail/2026/a.md|✉️ A]]",
+        "\t- [ ] #task Nested leftover ^nested",
+        "\t\t- nested leftover note",
+        "\t- 🛠️ **WORK LOG**",
+        "\t\t- *2026-12-01 11:00* — session"
+      ],
+      "expect": {
+        "rows": [
+          {"line": 2, "owner": 1, "owner_state": "open", "role": "wire", "kind": null, "origin": null, "depth": 1},
+          {"line": 3, "owner": 1, "owner_state": "open", "role": "subtask", "kind": null, "origin": null, "depth": 1},
+          {"line": 4, "owner": 3, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
+          {"line": 5, "owner": 1, "owner_state": "open", "role": "log-header", "kind": "work", "origin": null, "depth": 1},
+          {"line": 6, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "work", "origin": null, "depth": 2}
+        ]
+      }
+    }
+  ]
+}
