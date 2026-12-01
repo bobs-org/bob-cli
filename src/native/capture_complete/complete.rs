@@ -1,10 +1,12 @@
 //! Complete-label cue for `capture-complete` relation labels
-//! (`docs/task-relations.md` §18 CP5–CP7).
+//! (`docs/task-relations.md` §18 CP5–CP7). A moving complete label adds
+//! the note-local `dependents_estimate` (§23 MD6–MD7).
 
 use std::path::Path;
 
 use super::{
     cancel::{resolve_source, resolve_target_text},
+    dependents_estimate,
     model::{RelationComplete, RelationCompleteSource},
 };
 use crate::native::{
@@ -49,7 +51,7 @@ pub(super) fn plan_relation_complete(
         direction,
         editor_item,
     );
-    let (verdict_name, message) = match verdict {
+    let (verdict_name, mut message) = match verdict {
         CompleteSourceVerdict::Completes {
             previous_status,
             project,
@@ -92,6 +94,24 @@ pub(super) fn plan_relation_complete(
             ),
         ),
     };
+    let dependents_estimate = dependents_estimate::apply_estimate(
+        &mut message,
+        matches!(verdict, CompleteSourceVerdict::Completes { .. })
+            && dependents_estimate::typed_label_moves(
+                query,
+                policy,
+                CloseEffect::Complete,
+            ),
+        &source.blocks_dependents,
+        dependents_estimate::target_identity(
+            raw_text,
+            separator,
+            direction,
+            editor_item,
+        )
+        .as_ref(),
+        target_text.as_deref(),
+    );
     let hint = inverse_hint(query, target_text.as_deref(), policy);
     let row_disable = matches!(
         verdict,
@@ -110,6 +130,7 @@ pub(super) fn plan_relation_complete(
             },
             verdict: verdict_name,
             message,
+            dependents_estimate,
             hint,
         },
         row_disable,

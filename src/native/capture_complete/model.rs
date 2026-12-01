@@ -616,6 +616,11 @@ pub(super) struct RelationCancel {
     /// `cancels` | `already_closed` | `recurring` | `new_task`.
     pub(super) verdict: &'static str,
     pub(super) message: String,
+    /// Note-local count of dependents a moving cancel label would move
+    /// (§23 MD7): S's BLOCKS line minus T. Present, including zero, only
+    /// for a `cancels` verdict through a typed moving label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) dependents_estimate: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) hint: Option<String>,
 }
@@ -628,6 +633,11 @@ pub(super) struct RelationComplete {
     /// `completes` | `already_closed` | `recurring` | `new_task`.
     pub(super) verdict: &'static str,
     pub(super) message: String,
+    /// Note-local count of dependents a moving complete label would move
+    /// (§23 MD7). Present, including zero, only for a `completes`
+    /// verdict through a typed moving label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) dependents_estimate: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) hint: Option<String>,
 }

@@ -116,6 +116,7 @@ fn resolve_target(
                         project_open_tasks: None,
                         raw_line: String::new(),
                         is_new: true,
+                        blocks_dependents: Vec::new(),
                     })
                 }
                 capture_language::DependencyTargetKind::ExistingTask => {

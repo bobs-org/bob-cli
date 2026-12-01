@@ -1215,3 +1215,265 @@ fn cancel_hidden_overlay_stays_out_but_typed_match_shows_state() {
     assert_eq!(typed["hidden"], true);
     assert_eq!(typed["cancels_source"], true);
 }
+
+/// Moving-close estimate vault (§23 MD6–MD7). `^rest`'s BLOCKS line lists
+/// a same-note dependent, one qualified dependent twice, and the GraphQL
+/// task; `^ghost` lists dependents whose notes do not exist, while the
+/// real `^unlisted` dependent of `^ghost` is missing from its stale line.
+fn estimate_fixture() -> TempDir {
+    let temp = TempDir::new("bob-cli-capture-complete-estimate");
+    write_settings(temp.path());
+    write_file(
+        &temp.path().join("api.md"),
+        "- [ ] #task Ship v1 via REST ^rest\n  - 🧱 **BLOCKS:** [[#^docs]] • [[#^graphql]] • [[client#^sdk]] • [[client.md#^sdk|SDK]]\n- [ ] #task GraphQL API ^graphql\n- [ ] #task Write docs ^docs\n  - ⛓️ **DEPENDS ON:** [[#^rest]]\n- [ ] #task Single blocker ^single\n  - 🧱 **BLOCKS:** [[#^docs]]\n- [ ] #task Lonely ^lonely\n- [ ] #task Broken projection ^broken\n  - 🧱 **BLOCKS:** [[#^docs]] stray words\n- [ ] #task Ghost blocker ^ghost\n  - 🧱 **BLOCKS:** [[missing#^m1]] • [[elsewhere/missing#^m2]]\n- [ ] #task Unlisted ^unlisted\n  - ⛓️ **DEPENDS ON:** [[#^ghost]]\n- [x] #task Old plan ^old\n  - 🧱 **BLOCKS:** [[#^docs]]\n- [ ] #task Weekly sync 🔁 every week ^weekly\n  - 🧱 **BLOCKS:** [[#^docs]]\n",
+    );
+    write_file(
+        &temp.path().join("client.md"),
+        "- [ ] #task Build SDK ^sdk\n  - ⛓️ **DEPENDS ON:** [[api#^rest]]\n",
+    );
+    temp
+}
+
+/// One free and one moving label per close effect.
+fn write_moving_config(path: &Path) {
+    write_file(
+        path,
+        "relations:\n  cancel_labels:\n    - duplicate of\n    - label: superseded by\n      dependents: move\n  complete_labels:\n    - implemented by\n    - label: verified by\n      dependents: move\n",
+    );
+}
+
+/// `(relation_cancel, relation_complete)` JSON for a draft.
+fn close_cues(
+    temp: &TempDir,
+    config: &Path,
+    cache: &Path,
+    raw: &str,
+) -> (serde_json::Value, serde_json::Value) {
+    let value = cancel_result(temp.path(), config, cache, raw);
+    let json = cancel_json(&value);
+    (
+        json["relation_cancel"].clone(),
+        json["relation_complete"].clone(),
+    )
+}
+
+#[test]
+fn moving_labels_estimate_dependents_from_the_source_blocks_line() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let temp = estimate_fixture();
+    let config = temp.path().join("config.yml");
+    write_moving_config(&config);
+
+    // (draft tail after the owner, expected k, target text). The source
+    // is the owner for `~` and the `~~` token's task for `~~`.
+    let cases = [
+        // T (same-note `[[#^graphql]]`) is listed and subtracted; the two
+        // `client` spellings of ^sdk count once.
+        ("Use this @api+rest ~api:graphql|", 2, "GraphQL API"),
+        // `~~`: S is the token's task, T the existing owner.
+        ("Use this @api+graphql ~~api:rest|", 2, "GraphQL API"),
+        // `~~` onto new-target text: nothing is subtracted.
+        ("GraphQL API v2 ~~api:rest|", 3, "GraphQL API v2"),
+        // A qualified T matches the qualified BLOCKS links.
+        ("Use this @api+rest ~client:sdk|", 2, "Build SDK"),
+        ("Use this @api+single ~api:graphql|", 1, "GraphQL API"),
+        // The BLOCKS projection is read as-is: dependents in notes that
+        // do not exist still count, and an unlisted real dependent does
+        // not, because no dependent note is ever loaded.
+        ("Use this @api+ghost ~api:graphql|", 2, "GraphQL API"),
+    ];
+    for (draft, k, target) in cases {
+        for (label, effect, transition) in [
+            ("superseded by", "relation_cancel", "⊘ Cancels"),
+            ("verified by", "relation_complete", "✓ Completes"),
+        ] {
+            let raw = format!("{draft}\"{label}\"");
+            let (cancel, complete) =
+                close_cues(&temp, &config, cache_home.path(), &raw);
+            let cue = if effect == "relation_cancel" {
+                &cancel
+            } else {
+                &complete
+            };
+            assert_eq!(cue["dependents_estimate"], k, "{raw}: {cue}");
+            let message = cue["message"].as_str().unwrap();
+            assert!(message.starts_with(transition), "{raw}: {message}");
+            let noun = if k == 1 { "dependent" } else { "dependents" };
+            assert!(
+                message
+                    .ends_with(&format!(" · ⛓ moves {k} {noun} to “{target}”")),
+                "{raw}: {message}"
+            );
+            // The other effect's cue never borrows this label's policy.
+            let other = if effect == "relation_cancel" {
+                &complete
+            } else {
+                &cancel
+            };
+            assert!(other.get("dependents_estimate").is_none(), "{raw}");
+            assert!(!other["message"].as_str().unwrap().contains('⛓'));
+        }
+    }
+
+    let raw = "Use this @api+rest ~api:graphql|\"superseded by\"";
+    let (cancel, _) = close_cues(&temp, &config, cache_home.path(), raw);
+    assert_eq!(
+        cancel["message"],
+        "⊘ Cancels “Ship v1 via REST” · Todo → Cancelled · ⛓ moves 2 dependents to “GraphQL API”"
+    );
+    let raw = "Use this @api+single ~api:graphql|\"verified by\"";
+    let (_, complete) = close_cues(&temp, &config, cache_home.path(), raw);
+    assert_eq!(
+        complete["message"],
+        "✓ Completes “Single blocker” · Todo → Done · ⛓ moves 1 dependent to “GraphQL API”"
+    );
+}
+
+#[test]
+fn moving_estimate_reports_zero_without_promising_a_move() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let temp = estimate_fixture();
+    let config = temp.path().join("config.yml");
+    write_moving_config(&config);
+
+    // No BLOCKS line, or a malformed one: zero, field still present.
+    for (owner, name) in [("lonely", "Lonely"), ("broken", "Broken projection")]
+    {
+        let raw =
+            format!("Use this @api+{owner} ~api:graphql|\"superseded by\"");
+        let (cancel, _) = close_cues(&temp, &config, cache_home.path(), &raw);
+        assert_eq!(cancel["dependents_estimate"], 0, "{raw}");
+        assert_eq!(
+            cancel["message"],
+            format!("⊘ Cancels “{name}” · Todo → Cancelled")
+        );
+        let raw = format!("Use this @api+{owner} ~api:graphql|\"verified by\"");
+        let (_, complete) = close_cues(&temp, &config, cache_home.path(), &raw);
+        assert_eq!(complete["dependents_estimate"], 0, "{raw}");
+        assert_eq!(
+            complete["message"],
+            format!("✓ Completes “{name}” · Todo → Done")
+        );
+    }
+
+    // T is the only listed dependent: zero after subtraction.
+    let raw = "Use this @api+single ~api:docs|\"superseded by\"";
+    let (cancel, _) = close_cues(&temp, &config, cache_home.path(), raw);
+    assert_eq!(cancel["dependents_estimate"], 0);
+    assert_eq!(
+        cancel["message"],
+        "⊘ Cancels “Single blocker” · Todo → Cancelled"
+    );
+}
+
+#[test]
+fn moving_estimate_skips_refused_closed_and_nonmoving_cues() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let temp = estimate_fixture();
+    let config = temp.path().join("config.yml");
+    write_moving_config(&config);
+
+    // Free labels, partial labels, and inverse spellings never estimate,
+    // even though a moving label of the same effect is configured.
+    for (tail, hint) in [
+        ("\"duplicate of\"", None),
+        ("\"implemented by\"", None),
+        ("supers", None),
+        (
+            "supersedes",
+            Some("“supersedes” never cancels · to retire “GraphQL API”, use ~~ with “superseded by”"),
+        ),
+    ] {
+        let raw = format!("Use this @api+rest ~api:graphql|{tail}");
+        let (cancel, complete) =
+            close_cues(&temp, &config, cache_home.path(), &raw);
+        for cue in [&cancel, &complete] {
+            assert!(cue.get("dependents_estimate").is_none(), "{raw}: {cue}");
+            assert!(!cue["message"].as_str().unwrap().contains('⛓'), "{raw}");
+        }
+        assert_eq!(cancel["verdict"], "cancels");
+        if let Some(hint) = hint {
+            assert_eq!(cancel["hint"], hint);
+        }
+    }
+    let raw = "Use this @api+rest ~api:graphql|verifies";
+    let (_, complete) = close_cues(&temp, &config, cache_home.path(), raw);
+    assert!(complete.get("dependents_estimate").is_none());
+    assert!(complete["hint"]
+        .as_str()
+        .unwrap()
+        .contains("use ~~ with “verified by”"));
+
+    // Non-actionable verdicts keep their link-only or refusal copy.
+    for (raw, verdict, cancel_message) in [
+        (
+            "Use this @api+old ~api:graphql|\"superseded by\"",
+            "already_closed",
+            "Stays Done · link only",
+        ),
+        (
+            "Use this @api+weekly ~api:graphql|\"superseded by\"",
+            "recurring",
+            "“Weekly sync 🔁 every week” repeats — cancel it with Obsidian Tasks first",
+        ),
+        (
+            "Fresh idea ~api:graphql|\"superseded by\"",
+            "new_task",
+            "“Fresh idea” is new — it would be born cancelled · to retire “GraphQL API”, use ~~",
+        ),
+    ] {
+        let (cancel, _) = close_cues(&temp, &config, cache_home.path(), raw);
+        assert_eq!(cancel["verdict"], verdict, "{raw}");
+        assert_eq!(cancel["message"], cancel_message, "{raw}");
+        assert!(cancel.get("dependents_estimate").is_none(), "{raw}");
+        let complete_raw = raw.replace("superseded by", "verified by");
+        let (_, complete) =
+            close_cues(&temp, &config, cache_home.path(), &complete_raw);
+        assert!(complete.get("dependents_estimate").is_none(), "{raw}");
+        assert!(!complete["message"].as_str().unwrap().contains('⛓'));
+    }
+}
+
+#[test]
+fn hidden_moving_label_still_estimates_when_typed() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let temp = estimate_fixture();
+    let config = temp.path().join("config.yml");
+    write_moving_config(&config);
+    write_file(
+        &temp.path().join(".bob/relations/test.jsonl"),
+        "{\"v\":1,\"ts\":\"2026-10-24T09:41:07Z\",\"host\":\"test\",\"kind\":\"relation_label.hide\",\"key\":\"superseded by\",\"name\":\"superseded by\",\"via\":\"test\"}\n",
+    );
+    crate::native::relation_labels::invalidate_scan(temp.path());
+    let raw = "Use this @api+rest ~api:graphql|\"superseded by\"";
+    let value = cancel_result(temp.path(), &config, cache_home.path(), raw);
+    let json = cancel_json(&value);
+    assert_eq!(json["candidates"][0]["hidden"], true);
+    assert_eq!(json["candidates"][0]["moves_dependents"], true);
+    assert_eq!(json["relation_cancel"]["dependents_estimate"], 2);
+}
+
+#[test]
+fn moving_estimate_reads_no_notes_beyond_the_cue_endpoints() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let temp = estimate_fixture();
+    let free = temp.path().join("free.yml");
+    write_file(&free, "relations:\n  cancel_labels:\n    - superseded by\n");
+    let moving = temp.path().join("moving.yml");
+    write_file(
+        &moving,
+        "relations:\n  cancel_labels:\n    - label: superseded by\n      dependents: move\n",
+    );
+    let raw = "Use this @api+rest ~client:sdk|\"superseded by\"";
+    let mut reads = Vec::new();
+    for config in [&free, &moving] {
+        super::super::cancel::take_cue_note_reads();
+        let value = cancel_result(temp.path(), config, cache_home.path(), raw);
+        reads.push(super::super::cancel::take_cue_note_reads());
+        let json = cancel_json(&value);
+        assert_eq!(json["relation_cancel"]["verdict"], "cancels");
+    }
+    // One read for S's note and one for T's display text; the estimate
+    // reuses S's bytes and never opens a dependent's note.
+    assert_eq!(reads, vec![2, 2]);
+}

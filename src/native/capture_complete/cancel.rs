@@ -5,13 +5,19 @@
 //! `relation_cancel` when at least one cancel label is configured. The
 //! source resolves only from the token under the cursor — the item
 //! owner for `~`, the `~~` token's task for `~~` — with one note file
-//! read per side and no vault scan.
+//! read per side and no vault scan. A moving cancel label adds the
+//! note-local `dependents_estimate` (§23 MD6–MD7) from the source bytes
+//! already read.
 
 use std::path::Path;
 
-use super::model::{RelationCancel, RelationCancelSource};
+use super::{
+    dependents_estimate::{self, DependentIdentity},
+    model::{RelationCancel, RelationCancelSource},
+};
 use crate::native::{
     capture, capture_language, config,
+    config::relations::CloseEffect,
     note_tasks::{self, NoteTask, TaskStatusType},
     relation_labels::relation_label_key,
     task_cancel::verdicts::{cancel_verdict, CancelSourceVerdict},
@@ -72,7 +78,7 @@ pub(super) fn plan_relation_cancel(
         direction,
         editor_item,
     );
-    let (verdict_str, message) = match verdict {
+    let (verdict_str, mut message) = match verdict {
         CancelSourceVerdict::Cancels { previous_status, project } => {
             let mut message = format!(
                 "⊘ Cancels “{}” · {} → Cancelled",
@@ -117,6 +123,24 @@ pub(super) fn plan_relation_cancel(
             ),
         ),
     };
+    let dependents_estimate = dependents_estimate::apply_estimate(
+        &mut message,
+        matches!(verdict, CancelSourceVerdict::Cancels { .. })
+            && dependents_estimate::typed_label_moves(
+                query,
+                policy,
+                CloseEffect::Cancel,
+            ),
+        &source.blocks_dependents,
+        dependents_estimate::target_identity(
+            raw_text,
+            separator,
+            direction,
+            editor_item,
+        )
+        .as_ref(),
+        target_text.as_deref(),
+    );
     let hint = inverse_hint(query, target_text.as_deref(), policy);
     let row_disable = match verdict {
         CancelSourceVerdict::Recurring | CancelSourceVerdict::NewTask => {
@@ -136,6 +160,7 @@ pub(super) fn plan_relation_cancel(
             },
             verdict: verdict_str,
             message,
+            dependents_estimate,
             hint,
         },
         row_disable,
@@ -176,6 +201,9 @@ pub(super) struct ResolvedSource {
     pub(super) project_open_tasks: Option<usize>,
     pub(super) raw_line: String,
     pub(super) is_new: bool,
+    /// Distinct dependents on the source's own accepted BLOCKS line,
+    /// parsed from the note bytes already read. Empty for new sources.
+    pub(super) blocks_dependents: Vec<DependentIdentity>,
 }
 
 /// The `~` / `~~` token behind the label separator: its direction
@@ -250,6 +278,7 @@ pub(super) fn resolve_source(
                         project_open_tasks: None,
                         raw_line: String::new(),
                         is_new: true,
+                        blocks_dependents: Vec::new(),
                     })
                 }
                 capture_language::DependencyTargetKind::ExistingTask => {
@@ -296,6 +325,26 @@ pub(super) fn resolve_target_text(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static CUE_NOTE_READS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Note reads made by relation-label cue resolution on this thread, so
+/// tests can prove the cues (and the moving estimate) never scan.
+#[cfg(test)]
+pub(super) fn take_cue_note_reads() -> usize {
+    CUE_NOTE_READS.replace(0)
+}
+
+/// The single note read behind each resolved cue endpoint.
+fn read_cue_note(bob_dir: &Path, relative: &Path) -> Option<String> {
+    #[cfg(test)]
+    CUE_NOTE_READS.set(CUE_NOTE_READS.get() + 1);
+    std::fs::read_to_string(bob_dir.join(relative)).ok()
+}
+
 pub(super) fn read_task_source(
     bob_dir: &Path,
     route_or_note: &str,
@@ -303,7 +352,7 @@ pub(super) fn read_task_source(
     is_new: bool,
 ) -> Option<ResolvedSource> {
     let relative = note_relative(route_or_note)?;
-    let contents = std::fs::read_to_string(bob_dir.join(&relative)).ok()?;
+    let contents = read_cue_note(bob_dir, &relative)?;
     let settings = note_tasks::read_settings(bob_dir);
     let scan = note_tasks::scan(&contents, &settings);
     let task = task_by_block_id(&scan, block_id)?;
@@ -315,8 +364,14 @@ pub(super) fn read_task_source(
     let project = is_project_source(&raw_line, block_id);
     let project_open_tasks =
         project.then(|| scan.open_tasks().count().saturating_sub(1));
+    let path = display_relative(&relative);
+    let blocks_dependents = dependents_estimate::blocks_dependents(
+        &contents,
+        task.line_index,
+        &path,
+    );
     Some(ResolvedSource {
-        path: display_relative(&relative),
+        path,
         block_id: Some(block_id.to_string()),
         text: task.description.clone(),
         status_symbol: task.status_symbol,
@@ -325,6 +380,7 @@ pub(super) fn read_task_source(
         project_open_tasks,
         raw_line,
         is_new,
+        blocks_dependents,
     })
 }
 
@@ -334,7 +390,7 @@ fn read_task_text(
     block_id: &str,
 ) -> Option<String> {
     let relative = note_relative(route_or_note)?;
-    let contents = std::fs::read_to_string(bob_dir.join(&relative)).ok()?;
+    let contents = read_cue_note(bob_dir, &relative)?;
     let settings = note_tasks::read_settings(bob_dir);
     let scan = note_tasks::scan(&contents, &settings);
     task_by_block_id(&scan, block_id).map(|task| task.description.clone())
