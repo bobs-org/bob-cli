@@ -10,21 +10,47 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    fs, io,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicUsize, Ordering},
 };
+
+use serde::{Deserialize, Serialize};
 
 use crate::native::{
     albums::{parse_album_declaration, AlbumDeclaration},
     projects::{
-        frontmatter_is_album, frontmatter_is_area, frontmatter_is_notebook,
-        frontmatter_is_project, frontmatter_value, is_excluded_directory,
-        is_markdown_file, parse_frontmatter,
+        frontmatter_has_type, frontmatter_type_names, frontmatter_value,
+        is_excluded_directory, is_markdown_file, parse_frontmatter,
     },
     records::schema::RecordDiagnostic,
+    vault_cache::{self, CacheError},
     vault_links::NoteIndex,
 };
+
+pub(crate) const SNAPSHOT_NAMESPACE: &str = "snapshot-facts";
+const SNAPSHOT_SCHEMA: u32 = 1;
+const SNAPSHOT_INPUT: &[u8] = b"snapshot-facts-v1";
+
+/// Note-local facts cached per file. Cross-note classification (the
+/// whole-vault `record_ids` set) is rebuilt after loading, so an album noun
+/// change reclassifies unchanged record notes without re-reading them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct SnapshotFileFact {
+    pub(crate) header: String,
+    pub(crate) retained_body: Option<String>,
+    pub(crate) parent_raw: Option<String>,
+    pub(crate) parent_line: Option<usize>,
+    pub(crate) parent_count: usize,
+    pub(crate) summary_raw: Option<String>,
+    pub(crate) aliases_first: Option<String>,
+    pub(crate) type_names: Vec<String>,
+    pub(crate) has_album: bool,
+    pub(crate) has_area: bool,
+    pub(crate) has_project: bool,
+    pub(crate) project_terminal: bool,
+    pub(crate) has_notebook: bool,
+    pub(crate) has_record: bool,
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct NoteFactsLite {
@@ -79,7 +105,13 @@ pub(crate) struct VaultSnapshot {
 }
 
 impl VaultSnapshot {
-    /// One sorted vault walk plus one read per included note.
+    /// One sorted vault walk plus cached per-note facts.
+    ///
+    /// Discovery stays fresh on every load; per-file frontmatter facts and
+    /// retained bodies come from the shared vault cache when the file is
+    /// unchanged. Album declarations and role classification are rebuilt
+    /// from current inputs after loading, so an album-only edit
+    /// reclassifies unchanged record notes.
     pub(crate) fn load(bob_dir: &Path) -> Self {
         let mut relative_paths: Vec<PathBuf> = Vec::new();
         let mut io_errors = Vec::new();
@@ -87,66 +119,55 @@ impl VaultSnapshot {
         relative_paths.sort();
         relative_paths.dedup();
 
-        // Record kinds and their schemas now live only in album notes. A
-        // legacy `records:` config key is unknown configuration and ignored.
-        let worker_count = crate::native::worker_threads::available(4)
-            .min(relative_paths.len())
-            .max(1);
-        let mut reads = if worker_count == 1 {
-            relative_paths
-                .iter()
-                .enumerate()
-                .map(|(index, relative)| {
-                    (
-                        index,
-                        relative.clone(),
-                        fs::read_to_string(bob_dir.join(relative)),
-                    )
-                })
-                .collect::<Vec<_>>()
-        } else {
-            let next = AtomicUsize::new(0);
-            std::thread::scope(|scope| {
-                let handles: Vec<_> = (0..worker_count)
-                    .map(|_| {
-                        scope.spawn(|| {
-                            let mut local = Vec::new();
-                            loop {
-                                let index =
-                                    next.fetch_add(1, Ordering::Relaxed);
-                                let Some(relative) = relative_paths.get(index)
-                                else {
-                                    break;
-                                };
-                                local.push((
-                                    index,
-                                    relative.clone(),
-                                    fs::read_to_string(bob_dir.join(relative)),
-                                ));
-                            }
-                            local
-                        })
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .flat_map(|handle| {
-                        handle.join().expect("snapshot worker panicked")
-                    })
-                    .collect::<Vec<_>>()
-            })
-        };
-        reads.sort_by_key(|(index, _, _)| *index);
-        let mut contents_by_path = BTreeMap::new();
-        for (_, relative, result) in reads {
-            match result {
-                Ok(contents) => {
-                    contents_by_path.insert(relative, contents);
-                }
-                Err(error) => io_errors.push(format!(
-                    "{}: failed to read file: {error}",
-                    display_slash(&relative)
-                )),
+        let absolute_paths: Vec<PathBuf> = relative_paths
+            .iter()
+            .map(|relative| bob_dir.join(relative))
+            .collect();
+        let (facts_by_path, cache_errors) =
+            vault_cache::load_namespace_lenient(
+                bob_dir,
+                &absolute_paths,
+                SNAPSHOT_NAMESPACE,
+                SNAPSHOT_SCHEMA,
+                SNAPSHOT_INPUT,
+                |path, relative, bytes| {
+                    let contents =
+                        std::str::from_utf8(bytes).map_err(|error| {
+                            CacheError::new(
+                                path,
+                                io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    error,
+                                ),
+                            )
+                        })?;
+                    Ok(vec![parse_local_fact(Path::new(relative), contents)])
+                },
+            )
+            .unwrap_or_else(|error| {
+                // Only the hardcoded namespace validation can fail here.
+                // Fall back to an empty fact set and surface the diagnostic
+                // as an I/O error rather than aborting the snapshot.
+                (BTreeMap::new(), vec![error])
+            });
+        for error in cache_errors {
+            let slash = error
+                .path
+                .strip_prefix(bob_dir)
+                .map(display_slash)
+                .unwrap_or_else(|_| {
+                    error.path.to_string_lossy().replace('\\', "/")
+                });
+            io_errors
+                .push(format!("{slash}: failed to read file: {}", error.error));
+        }
+
+        let mut facts: BTreeMap<PathBuf, SnapshotFileFact> = BTreeMap::new();
+        for (relative_slash, mut fact_vec) in facts_by_path {
+            if fact_vec.len() == 1
+                && let Some(fact) = fact_vec.pop()
+            {
+                facts.insert(PathBuf::from(relative_slash), fact);
             }
         }
         let mut snapshot = Self {
@@ -157,7 +178,7 @@ impl VaultSnapshot {
             album_schema_diagnostics: Vec::new(),
             io_errors,
         };
-        snapshot.rebuild_classification(contents_by_path);
+        snapshot.rebuild_from_facts(facts);
         snapshot
     }
 
@@ -237,10 +258,33 @@ impl VaultSnapshot {
         &mut self,
         contents_by_path: BTreeMap<PathBuf, String>,
     ) {
+        let mut facts = BTreeMap::new();
+        for (relative, contents) in &contents_by_path {
+            facts
+                .insert(relative.clone(), parse_local_fact(relative, contents));
+        }
+        self.rebuild_from_facts(facts);
+    }
+
+    /// Rebuild album claims and role classification from cached or freshly
+    /// parsed note-local facts. Album declarations are reparsed from the
+    /// retained bodies of album notes (their full contents are part of the
+    /// cached facts), so the whole-vault `record_ids` set is always current.
+    /// Overlays never publish: they build an in-memory snapshot only.
+    fn rebuild_from_facts(
+        &mut self,
+        facts: BTreeMap<PathBuf, SnapshotFileFact>,
+    ) {
         let mut declarations = BTreeMap::new();
         let mut schema_diagnostics = Vec::new();
-        for (path, contents) in &contents_by_path {
-            if let Some(declaration) = parse_album_declaration(path, contents) {
+        for (path, fact) in &facts {
+            if !fact.has_album {
+                continue;
+            }
+            let Some(body) = fact.retained_body.as_deref() else {
+                continue;
+            };
+            if let Some(declaration) = parse_album_declaration(path, body) {
                 if let Some(diagnostic) = declaration.schema_diagnostic.clone()
                 {
                     schema_diagnostics.push(diagnostic);
@@ -258,18 +302,19 @@ impl VaultSnapshot {
         self.album_schema_diagnostics = schema_diagnostics;
 
         // Preserve unreadable paths in `discovered`; every readable file is
-        // reconstructed from its header or full retained body with the new
-        // album claims. This also removes stale classifications on overlays.
+        // reconstructed from its cached header or full retained body with
+        // the new album claims. This also removes stale classifications on
+        // overlays.
         let mut files = BTreeMap::new();
         for relative in &self.discovered {
-            let Some(contents) = contents_by_path.get(relative) else {
+            let Some(fact) = facts.get(relative) else {
                 continue;
             };
             files.insert(
                 relative.clone(),
-                SnapshotFile::from_contents(
+                SnapshotFile::from_fact(
                     relative,
-                    contents.clone(),
+                    fact.clone(),
                     &self.record_ids,
                 ),
             );
@@ -278,61 +323,128 @@ impl VaultSnapshot {
     }
 }
 
+/// Parse note-local facts from one file's bytes. No cross-note inputs are
+/// consulted: classification waits for the whole-vault `record_ids` set.
+pub(crate) fn parse_local_fact(
+    relative: &Path,
+    contents: &str,
+) -> SnapshotFileFact {
+    let stem = stem_of(relative);
+    let is_area_root_name = stem.eq_ignore_ascii_case("area");
+    let Some(frontmatter) = parse_frontmatter(contents) else {
+        return SnapshotFileFact {
+            header: "---\n---\n".to_string(),
+            retained_body: is_area_root_name.then(|| contents.to_string()),
+            parent_raw: None,
+            parent_line: None,
+            parent_count: 0,
+            summary_raw: None,
+            aliases_first: None,
+            type_names: Vec::new(),
+            has_album: false,
+            has_area: false,
+            has_project: false,
+            project_terminal: false,
+            has_notebook: false,
+            has_record: false,
+        };
+    };
+    let has_album = frontmatter_has_type(&frontmatter, "[[album]]");
+    let has_area = frontmatter_has_type(&frontmatter, "[[area]]");
+    let has_project = frontmatter_has_type(&frontmatter, "[[project]]");
+    let has_notebook = frontmatter_has_type(&frontmatter, "[[notebook]]");
+    let has_record = frontmatter_has_type(&frontmatter, "[[record]]");
+    let type_names = frontmatter_type_names(&frontmatter);
+    let project_terminal = crate::native::projects::ProjectStatus::parse(
+        frontmatter_value(&frontmatter, "status"),
+    )
+    .is_terminal();
+    let (parent_raw, parent_line, parent_count) = parent_info(&frontmatter);
+    let summary_raw =
+        frontmatter_value(&frontmatter, "summary").map(str::to_string);
+    let aliases_first = first_alias(contents);
+    let header = reconstruct_header(&frontmatter);
+    let retain = is_area_root_name
+        || (!has_album && has_area)
+        || (!has_album && has_project)
+        || has_album
+        || (!has_album && has_notebook);
+    SnapshotFileFact {
+        header,
+        retained_body: retain.then(|| contents.to_string()),
+        parent_raw,
+        parent_line,
+        parent_count,
+        summary_raw,
+        aliases_first,
+        type_names,
+        has_album,
+        has_area,
+        has_project,
+        project_terminal,
+        has_notebook,
+        has_record,
+    }
+}
+
+/// Rebuild one note's role classification from cached facts and the current
+/// whole-vault `record_ids` set, without reparsing frontmatter, so
+/// album-only edits reclassify unchanged notes.
+pub(crate) fn kind_from_fact(
+    fact: &SnapshotFileFact,
+    record_ids: &BTreeSet<String>,
+) -> LiteKind {
+    if !fact.has_album && fact.has_area {
+        return LiteKind::Area;
+    }
+    if !fact.has_album && fact.has_project {
+        return LiteKind::Project {
+            terminal: fact.project_terminal,
+        };
+    }
+    if fact.has_album {
+        return LiteKind::Album;
+    }
+    if !fact.has_album && fact.has_notebook {
+        return LiteKind::Notebook;
+    }
+    if fact.type_names.iter().any(|name| name == "ref") {
+        return LiteKind::Ref;
+    }
+    if fact.has_record
+        || fact.type_names.iter().any(|name| record_ids.contains(name))
+    {
+        return LiteKind::RecordInstance;
+    }
+    if fact.type_names.is_empty() {
+        return LiteKind::Untyped;
+    }
+    LiteKind::Other
+}
+
 impl SnapshotFile {
-    pub(super) fn from_contents(
+    fn from_fact(
         relative: &Path,
-        contents: String,
+        fact: SnapshotFileFact,
         record_ids: &BTreeSet<String>,
     ) -> Self {
         let slash = display_slash(relative);
         let stem = stem_of(relative);
-        let is_area_root_name = stem.eq_ignore_ascii_case("area");
-        let Some(frontmatter) = parse_frontmatter(&contents) else {
-            // No frontmatter: an untyped note without facts, still indexed.
-            return Self {
-                lite: NoteFactsLite {
-                    relative: relative.to_path_buf(),
-                    relative_slash: slash,
-                    stem,
-                    kind: LiteKind::Untyped,
-                    parent_raw: None,
-                    parent_line: None,
-                    parent_count: 0,
-                    summary_raw: None,
-                    aliases_first: None,
-                },
-                header: "---\n---\n".to_string(),
-                contents: is_area_root_name.then_some(contents),
-            };
-        };
-        let kind = classify_kind(&frontmatter, record_ids);
-        let (parent_raw, parent_line, parent_count) = parent_info(&frontmatter);
-        let summary_raw =
-            frontmatter_value(&frontmatter, "summary").map(str::to_string);
-        let aliases_first = first_alias(&contents);
-        let header = reconstruct_header(&frontmatter);
-        let retain = is_area_root_name
-            || matches!(
-                kind,
-                LiteKind::Notebook
-                    | LiteKind::Album
-                    | LiteKind::Area
-                    | LiteKind::Project { .. }
-            );
+        let kind = kind_from_fact(&fact, record_ids);
         Self {
             lite: NoteFactsLite {
                 relative: relative.to_path_buf(),
                 relative_slash: slash,
                 stem,
                 kind,
-                parent_raw,
-                parent_line,
-                parent_count,
-                summary_raw,
-                aliases_first,
+                parent_raw: fact.parent_raw,
+                parent_line: fact.parent_line,
+                parent_count: fact.parent_count,
+                summary_raw: fact.summary_raw,
+                aliases_first: fact.aliases_first,
             },
-            header,
-            contents: retain.then_some(contents),
+            header: fact.header,
+            contents: fact.retained_body,
         }
     }
 }
@@ -423,42 +535,6 @@ pub(super) fn stem_of_path_str(value: &str) -> String {
         .and_then(|stem| stem.to_str())
         .map(str::to_string)
         .unwrap_or_else(|| without_suffix.to_string())
-}
-
-pub(super) fn classify_kind(
-    frontmatter: &crate::native::projects::Frontmatter<'_>,
-    record_ids: &BTreeSet<String>,
-) -> LiteKind {
-    if frontmatter_is_area(frontmatter) {
-        return LiteKind::Area;
-    }
-    if frontmatter_is_project(frontmatter) {
-        let status = crate::native::projects::ProjectStatus::parse(
-            frontmatter_value(frontmatter, "status"),
-        );
-        return LiteKind::Project {
-            terminal: status.is_terminal(),
-        };
-    }
-    if frontmatter_is_album(frontmatter) {
-        return LiteKind::Album;
-    }
-    if frontmatter_is_notebook(frontmatter) {
-        return LiteKind::Notebook;
-    }
-    let names = crate::native::projects::frontmatter_type_names(frontmatter);
-    if names.iter().any(|name| name == "ref") {
-        return LiteKind::Ref;
-    }
-    if crate::native::projects::frontmatter_is_record(frontmatter)
-        || names.iter().any(|name| record_ids.contains(name))
-    {
-        return LiteKind::RecordInstance;
-    }
-    if names.is_empty() {
-        return LiteKind::Untyped;
-    }
-    LiteKind::Other
 }
 
 pub(super) fn parent_info(

@@ -107,6 +107,204 @@ where
     )
 }
 
+/// Lenient variant for scanners with partial-snapshot error policies.
+///
+/// Per-file open, read, and parse failures are collected as [`CacheError`]
+/// values in path order instead of aborting the whole scan. Only the
+/// namespace itself is still fatal. Unreadable files leave no cache entry
+/// so the next load retries the read and reproduces the diagnostic.
+pub(crate) fn load_namespace_lenient<T>(
+    vault: &Path,
+    paths: &[PathBuf],
+    namespace: &str,
+    namespace_schema: u32,
+    input_fingerprint: &[u8],
+    parse: impl FnMut(&Path, &str, &[u8]) -> Result<Vec<T>, CacheError>,
+) -> Result<(BTreeMap<String, Vec<T>>, Vec<CacheError>), CacheError>
+where
+    T: Serialize + DeserializeOwned + Clone,
+{
+    load_namespace_lenient_at(
+        vault,
+        paths,
+        namespace,
+        namespace_schema,
+        input_fingerprint,
+        SystemTime::now,
+        ob::try_admit_cache_write,
+        parse,
+    )
+}
+
+fn load_namespace_lenient_at<T, Admission>(
+    vault: &Path,
+    paths: &[PathBuf],
+    namespace: &str,
+    namespace_schema: u32,
+    input_fingerprint: &[u8],
+    mut clock: impl FnMut() -> SystemTime,
+    mut admit_cache_write: impl FnMut() -> Option<Admission>,
+    mut parse: impl FnMut(&Path, &str, &[u8]) -> Result<Vec<T>, CacheError>,
+) -> Result<(BTreeMap<String, Vec<T>>, Vec<CacheError>), CacheError>
+where
+    T: Serialize + DeserializeOwned + Clone,
+{
+    if namespace.is_empty()
+        || !namespace
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+    {
+        return Err(CacheError::new(
+            vault,
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid cache namespace",
+            ),
+        ));
+    }
+
+    let bypass = bob_env::var("BOB_NO_CACHE").is_ok_and(|value| value == "1");
+    if bypass {
+        return Ok(parse_inventory_lenient(vault, paths, &mut parse));
+    }
+
+    let canonical_vault = fs::canonicalize(vault).ok();
+    let build = BuildIdentity::current();
+    let (Some(canonical_vault), Some(build)) = (canonical_vault, build) else {
+        return Ok(parse_inventory_lenient(vault, paths, &mut parse));
+    };
+    let vault_identity = canonical_vault.to_string_lossy().into_owned();
+    let input_sha256 = digest(input_fingerprint);
+    let vault_key = digest(vault_identity.as_bytes());
+    let cache_root = bob_env::bob_cli_cache_dir()
+        .join("vault-cache")
+        .join(vault_key);
+    let cache_path = cache_root.join(format!("{namespace}.json"));
+
+    let old_bytes = fs::read(&cache_path).ok();
+    let old_envelope = old_bytes
+        .as_deref()
+        .and_then(|bytes| {
+            serde_json::from_slice::<Envelope<Vec<T>>>(bytes).ok()
+        })
+        .filter(|envelope| {
+            envelope.schema == ENVELOPE_SCHEMA
+                && envelope.namespace == namespace
+                && envelope.namespace_schema == namespace_schema
+                && envelope.vault_identity == vault_identity
+                && envelope.input_sha256 == input_sha256
+                && envelope.package_version == env!("CARGO_PKG_VERSION")
+                && envelope.build == build
+        });
+
+    let mut entries = BTreeMap::new();
+    let mut output = BTreeMap::new();
+    let mut errors = Vec::new();
+    for path in paths {
+        let relative_path = match path.strip_prefix(vault) {
+            Ok(relative) => relative,
+            Err(error) => {
+                errors.push(CacheError::new(
+                    path,
+                    io::Error::new(io::ErrorKind::InvalidInput, error),
+                ));
+                continue;
+            }
+        };
+        let relative = relative_path.to_string_lossy().replace('\\', "/");
+        let before = Fingerprint::from_path(path);
+        let cached = old_envelope
+            .as_ref()
+            .and_then(|envelope| envelope.files.get(&relative));
+
+        if let (Some(fingerprint), Some(cached)) = (before.as_ref(), cached)
+            && fingerprint.is_trustworthy()
+            && !cached.racy
+            && &cached.fingerprint == fingerprint
+        {
+            output.insert(relative.clone(), cached.facts.clone());
+            entries.insert(relative, cached.clone());
+            continue;
+        }
+
+        let read_started = clock();
+        let contents = (|| -> Result<Vec<u8>, CacheError> {
+            let mut file = File::open(path)
+                .map_err(|error| CacheError::new(path, error))?;
+            let mut contents = Vec::new();
+            file.read_to_end(&mut contents)
+                .map_err(|error| CacheError::new(path, error))?;
+            Ok(contents)
+        })();
+        let contents = match contents {
+            Ok(contents) => contents,
+            Err(error) => {
+                errors.push(error);
+                continue;
+            }
+        };
+        let content_sha256 = digest(&contents);
+        let after = Fingerprint::from_path(path);
+
+        let facts = if let Some(cached) = cached
+            && cached.content_sha256 == content_sha256
+        {
+            cached.facts.clone()
+        } else {
+            match parse(path, &relative, &contents) {
+                Ok(facts) => facts,
+                Err(error) => {
+                    errors.push(error);
+                    continue;
+                }
+            }
+        };
+        output.insert(relative.clone(), facts.clone());
+
+        if let (Some(before), Some(after)) = (before, after)
+            && before.is_trustworthy()
+            && after.is_trustworthy()
+            && before == after
+        {
+            let racy = is_racy(after.mtime_ns, read_started);
+            entries.insert(
+                relative,
+                CacheEntry {
+                    fingerprint: after,
+                    content_sha256,
+                    racy,
+                    facts,
+                },
+            );
+        }
+    }
+
+    let envelope = Envelope {
+        schema: ENVELOPE_SCHEMA,
+        namespace: namespace.to_string(),
+        namespace_schema,
+        vault_identity,
+        input_sha256,
+        package_version: env!("CARGO_PKG_VERSION").to_string(),
+        build,
+        files: entries,
+    };
+    if let (Ok(new_bytes), Some(old_bytes)) =
+        (serde_json::to_vec(&envelope), old_bytes.as_deref())
+        && new_bytes == old_bytes
+    {
+        return Ok((output, errors));
+    }
+
+    if let Ok(bytes) = serde_json::to_vec(&envelope)
+        && let Some(admission) = admit_cache_write()
+    {
+        let _admission = admission;
+        persist(&cache_root, &cache_path, namespace, &bytes);
+    }
+    Ok((output, errors))
+}
+
 fn load_namespace_at<T, Admission>(
     vault: &Path,
     paths: &[PathBuf],
@@ -275,6 +473,42 @@ fn parse_inventory<T>(
         output.insert(relative, facts);
     }
     Ok(output)
+}
+
+fn parse_inventory_lenient<T>(
+    vault: &Path,
+    paths: &[PathBuf],
+    parse: &mut impl FnMut(&Path, &str, &[u8]) -> Result<Vec<T>, CacheError>,
+) -> (BTreeMap<String, Vec<T>>, Vec<CacheError>) {
+    let mut output = BTreeMap::new();
+    let mut errors = Vec::new();
+    for path in paths {
+        let relative_path = match path.strip_prefix(vault) {
+            Ok(relative) => relative,
+            Err(error) => {
+                errors.push(CacheError::new(
+                    path,
+                    io::Error::new(io::ErrorKind::InvalidInput, error),
+                ));
+                continue;
+            }
+        };
+        let relative = relative_path.to_string_lossy().replace('\\', "/");
+        let contents = match fs::read(path) {
+            Ok(contents) => contents,
+            Err(error) => {
+                errors.push(CacheError::new(path, error));
+                continue;
+            }
+        };
+        match parse(path, &relative, &contents) {
+            Ok(facts) => {
+                output.insert(relative, facts);
+            }
+            Err(error) => errors.push(error),
+        }
+    }
+    (output, errors)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
