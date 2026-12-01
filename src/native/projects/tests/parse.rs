@@ -438,6 +438,25 @@ fn project_parser_reports_invalid_and_duplicate_inline_prj_scheduled() {
 }
 
 #[test]
+fn dash_visible_count_follows_today_without_reparsing() {
+    let contents = "---\ntype: [[project]]\n---\n\
+- [ ] #task #prj Ship #hide ^prj\n\
+- [ ] #task future helper [scheduled::2026-07-11]\n";
+    let mut issues = Vec::new();
+    let core = parse_project_core(Path::new("Alpha.md"), contents, &mut issues)
+        .expect("project core");
+    assert!(issues.is_empty());
+    let before = core
+        .clone()
+        .into_project(chrono::NaiveDate::from_ymd_opt(2026, 7, 10).unwrap());
+    let after = core
+        .into_project(chrono::NaiveDate::from_ymd_opt(2026, 7, 11).unwrap());
+    assert_eq!(before.dash_visible_count, 0, "future date hides the helper");
+    assert_eq!(after.dash_visible_count, 1, "the same facts become shown");
+    assert_eq!(before.open_task_count, after.open_task_count);
+}
+
+#[test]
 fn frontmatter_scalar_trims_quotes_and_classifies_value_blocks() {
     let padded_off =
         parse_frontmatter("---\ntheme: \" off \"\n---\n").expect("frontmatter");

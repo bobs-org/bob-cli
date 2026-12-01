@@ -13,146 +13,7 @@ use super::*;
 pub(super) fn scan_projects_and_typed_notes(
     bob_dir: &Path,
 ) -> (ScanReport, Vec<TypedNote>, BTreeMap<PathBuf, String>) {
-    let mut projects = Vec::new();
-    let mut issues = Vec::new();
-    let mut notes = Vec::new();
-    let mut contents_by_path = BTreeMap::new();
-    let today = bob_env::current_datetime().date();
-    scan_combined_directory(
-        bob_dir,
-        bob_dir,
-        today,
-        &mut projects,
-        &mut issues,
-        &mut notes,
-        &mut contents_by_path,
-    );
-    projects.sort_by(|left, right| {
-        left.status
-            .sort_rank()
-            .cmp(&right.status.sort_rank())
-            .then_with(|| left.name.cmp(&right.name))
-            .then_with(|| left.relative_path.cmp(&right.relative_path))
-    });
-    notes.sort_by(|a: &TypedNote, b: &TypedNote| a.path.cmp(&b.path));
-    (ScanReport { projects, issues }, notes, contents_by_path)
-}
-
-fn scan_combined_directory(
-    root: &Path,
-    directory: &Path,
-    today: NaiveDate,
-    projects: &mut Vec<Project>,
-    issues: &mut Vec<ScanIssue>,
-    notes: &mut Vec<TypedNote>,
-    contents_by_path: &mut BTreeMap<PathBuf, String>,
-) {
-    let entries = match read_sorted_directory(directory) {
-        Ok(entries) => entries,
-        Err(error) => {
-            issues.push(ScanIssue::path(
-                relative_or_original(root, directory),
-                format!("failed to read directory: {error}"),
-            ));
-            return;
-        }
-    };
-
-    for entry in entries {
-        let path = entry.path();
-        let file_type = match entry.file_type() {
-            Ok(file_type) => file_type,
-            Err(error) => {
-                issues.push(ScanIssue::path(
-                    relative_or_original(root, &path),
-                    format!("failed to inspect path: {error}"),
-                ));
-                continue;
-            }
-        };
-
-        if file_type.is_dir() {
-            if is_excluded_directory(&path)
-                || crate::native::done_archive::skip_archive_directory(
-                    root, &path,
-                )
-            {
-                continue;
-            }
-            scan_combined_directory(
-                root,
-                &path,
-                today,
-                projects,
-                issues,
-                notes,
-                contents_by_path,
-            );
-            continue;
-        }
-
-        if !file_type.is_file() || !is_markdown_file(&path) {
-            continue;
-        }
-        let relative_path = relative_or_original(root, &path);
-        let contents = match fs::read_to_string(&path) {
-            Ok(contents) => contents,
-            Err(error) => {
-                issues.push(ScanIssue::path(
-                    relative_path,
-                    format!("failed to read file: {error}"),
-                ));
-                continue;
-            }
-        };
-
-        if let Some(project) =
-            parse_project_at(&relative_path, &contents, today, issues)
-        {
-            projects.push(project);
-        }
-
-        let relative_slash = relative_path.to_string_lossy().replace('\\', "/");
-        // Contract exclusions beyond directories: `done/` and daily
-        // paths are never per-note entries; `dash.md` never is either.
-        if crate::native::done_archive::is_archive_path(&relative_path)
-            || relative_slash == "dash.md"
-        {
-            continue;
-        }
-        let Some(frontmatter) = parse_frontmatter(&contents) else {
-            continue;
-        };
-        let kind = if frontmatter_is_area(&frontmatter) {
-            "area"
-        } else if frontmatter_is_project(&frontmatter) {
-            "project"
-        } else {
-            continue;
-        };
-        let status = crate::native::projects::ProjectStatus::parse(
-            frontmatter_value(&frontmatter, "status"),
-        );
-        let parent =
-            frontmatter_value(&frontmatter, "parent").and_then(wikilink_target);
-        let ready_cap_raw = frontmatter_value(&frontmatter, "ready_cap")
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty());
-        let stem = relative_path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or("")
-            .to_string();
-        contents_by_path.insert(PathBuf::from(&relative_slash), contents);
-        notes.push(TypedNote {
-            path: relative_slash,
-            stem,
-            kind: kind.to_string(),
-            status,
-            parent,
-            ready_cap_raw,
-        });
-    }
+    super::facts::load_projects_and_typed_notes(bob_dir, true)
 }
 
 pub(super) fn read_sorted_directory(
@@ -204,6 +65,15 @@ pub(super) fn parse_project_at(
     today: NaiveDate,
     issues: &mut Vec<ScanIssue>,
 ) -> Option<Project> {
+    parse_project_core(relative_path, contents, issues)
+        .map(|core| core.into_project(today))
+}
+
+pub(super) fn parse_project_core(
+    relative_path: &Path,
+    contents: &str,
+    issues: &mut Vec<ScanIssue>,
+) -> Option<super::facts::ProjectCore> {
     let frontmatter = parse_frontmatter(contents)?;
     if !frontmatter_is_project(&frontmatter) {
         return None;
@@ -216,7 +86,7 @@ pub(super) fn parse_project_at(
     let scheduled = parse_project_schedule(relative_path, &frontmatter, issues);
     let mut open_task_count = 0;
     let mut open_unhidden_count = 0;
-    let mut dash_visible_count = 0;
+    let mut dash_candidates = Vec::new();
     let mut task_lines = Vec::new();
     let mut prj_candidates = Vec::new();
     let lines = line_spans(contents);
@@ -276,15 +146,18 @@ pub(super) fn parse_project_at(
         open_task_count += 1;
         if !has_prj_anchor && !contains_hide_tag(task.text) {
             open_unhidden_count += 1;
-            let future_scheduled = scheduled_fields.iter().any(|field| {
-                parse_inline_schedule_date(
-                    task.text[field.value_start..field.value_end].trim(),
-                )
-                .is_some_and(|date| date > today)
+            let max_schedule_date = scheduled_fields
+                .iter()
+                .filter_map(|field| {
+                    parse_inline_schedule_date(
+                        task.text[field.value_start..field.value_end].trim(),
+                    )
+                })
+                .max();
+            dash_candidates.push(super::facts::DashCandidate {
+                mark: task.mark,
+                max_schedule_date,
             });
-            if task.mark != '?' && !future_scheduled {
-                dash_visible_count += 1;
-            }
         }
     }
 
@@ -299,7 +172,7 @@ pub(super) fn parse_project_at(
         task.is_prj && task.line_number == frontmatter.body_start_line + 1
     });
 
-    Some(Project {
+    Some(super::facts::ProjectCore {
         relative_path: relative_path.to_path_buf(),
         name: project_name(relative_path),
         link_name: project_link_name(relative_path),
@@ -309,10 +182,10 @@ pub(super) fn parse_project_at(
         status,
         open_task_count,
         open_unhidden_count,
-        dash_visible_count,
         task_lines,
         prj_task,
         prj_flush_with_frontmatter,
+        dash_candidates,
     })
 }
 
@@ -1119,7 +992,7 @@ fn is_offclock_blank_item(value: &str) -> bool {
 }
 
 /// One typed area/project note for the per-note Ready cap.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct TypedNote {
     /// Vault-relative path with forward slashes.
     pub(crate) path: String,
@@ -1138,82 +1011,9 @@ pub(crate) struct TypedNote {
 /// directory exclusions. Returns path, stem, kind, status, parent
 /// stem, and the raw `ready_cap` value.
 pub(crate) fn walk_typed_notes(bob_dir: &Path) -> Vec<TypedNote> {
-    let mut notes = Vec::new();
-    walk_typed_directory(bob_dir, bob_dir, &mut notes);
-    notes.sort_by(|a: &TypedNote, b: &TypedNote| a.path.cmp(&b.path));
+    let (_, notes, _) =
+        super::facts::load_projects_and_typed_notes(bob_dir, false);
     notes
-}
-
-fn walk_typed_directory(root: &Path, dir: &Path, notes: &mut Vec<TypedNote>) {
-    let entries = match read_sorted_directory(dir) {
-        Ok(entries) => entries,
-        Err(_) => return,
-    };
-    for entry in entries {
-        let path = entry.path();
-        let file_type = match entry.file_type() {
-            Ok(file_type) => file_type,
-            Err(_) => continue,
-        };
-        if file_type.is_dir() {
-            if is_excluded_directory(&path)
-                || crate::native::done_archive::skip_archive_directory(
-                    root, &path,
-                )
-            {
-                continue;
-            }
-            walk_typed_directory(root, &path, notes);
-            continue;
-        }
-        if !file_type.is_file() || !is_markdown_file(&path) {
-            continue;
-        }
-        let relative = relative_or_original(root, &path);
-        let relative_slash = relative.to_string_lossy().replace('\\', "/");
-        // Contract exclusions beyond directories: `done/` and daily
-        // paths are never per-note entries; `dash.md` never is either.
-        if crate::native::done_archive::is_archive_path(&relative)
-            || relative_slash == "dash.md"
-        {
-            continue;
-        }
-        let contents = match std::fs::read_to_string(&path) {
-            Ok(contents) => contents,
-            Err(_) => continue,
-        };
-        let Some(frontmatter) = parse_frontmatter(&contents) else {
-            continue;
-        };
-        let kind = if frontmatter_is_area(&frontmatter) {
-            "area"
-        } else if frontmatter_is_project(&frontmatter) {
-            "project"
-        } else {
-            continue;
-        };
-        let status = crate::native::projects::ProjectStatus::parse(
-            frontmatter_value(&frontmatter, "status"),
-        );
-        let parent =
-            frontmatter_value(&frontmatter, "parent").and_then(wikilink_target);
-        let ready_cap_raw = frontmatter_value(&frontmatter, "ready_cap")
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty());
-        let stem = relative
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or("")
-            .to_string();
-        notes.push(TypedNote {
-            path: relative_slash,
-            stem,
-            kind: kind.to_string(),
-            status,
-            parent,
-            ready_cap_raw,
-        });
-    }
 }
 
 pub(super) fn wikilink_target(value: &str) -> Option<String> {

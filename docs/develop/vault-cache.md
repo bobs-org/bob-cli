@@ -19,12 +19,15 @@ JSON envelope, schema version, and input fingerprint. The envelope repeats the f
 canonical vault identity so a hash collision or copied file cannot make another vault
 reuse these facts.
 
-The Tasks namespace fingerprints the effective Tasks settings. Every namespace also
-includes the Bob package version and running executable identity: its canonical path,
-size, modification time, and available Unix device, inode, and change time. If Bob
-cannot identify the vault or executable reliably, it scans normally without reusing or
-writing cache data. A copied binary at another path therefore rebuilds its namespace,
-even when both binaries have the same package version.
+The Tasks namespace fingerprints the effective Tasks settings. The `snapshot-facts`
+namespace stores per-note frontmatter and retained bodies for vault snapshots. The
+`project-facts` namespace stores per-file project parsing, typed-note membership, and
+raw schedules; dash visibility and parent resolution are recomputed after load. Every
+namespace also includes the Bob package version and running executable identity: its
+canonical path, size, modification time, and available Unix device, inode, and change
+time. If Bob cannot identify the vault or executable reliably, it scans normally without
+reusing or writing cache data. A copied binary at another path therefore rebuilds its
+namespace, even when both binaries have the same package version.
 
 Each file entry includes its relative path, size, nanosecond modification time, and,
 on Unix, device, inode, and nanosecond change time. When a file must be read, Bob hashes

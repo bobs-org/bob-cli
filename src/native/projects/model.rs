@@ -1,5 +1,6 @@
 //! Scan and project models, status types, and frontmatter types.
 use super::*;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ScanReport {
@@ -69,13 +70,13 @@ pub(super) struct Project {
     pub(super) prj_flush_with_frontmatter: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct ProjectSchedule {
     pub(super) raw: String,
     pub(super) date: NaiveDate,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct ProjectTaskLine {
     pub(super) line_number: usize,
     pub(super) mark: char,
@@ -130,7 +131,7 @@ impl TaskSchedulePolicy {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum ProjectStatus {
     Wip,
     Waiting,
@@ -232,7 +233,7 @@ impl TargetProjectStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct PrjTask {
     pub(super) state: PrjTaskState,
     pub(super) scheduled: Option<String>,
@@ -287,7 +288,7 @@ impl PrjTask {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum PrjTaskState {
     Missing,
     Open,
@@ -297,7 +298,7 @@ pub(super) enum PrjTaskState {
     Multiple,
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct PrjSubBlock {
     pub(super) prj_indent: String,
     pub(super) lines: Vec<PrjSubBlockLine>,
@@ -309,7 +310,7 @@ impl PrjSubBlock {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct PrjSubBlockLine {
     pub(super) line_number: usize,
     pub(super) indentation: String,
@@ -318,7 +319,7 @@ pub(super) struct PrjSubBlockLine {
     pub(super) links: Vec<WikilinkRef>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct WikilinkRef {
     pub(crate) link_name: String,
     pub(crate) stem: String,

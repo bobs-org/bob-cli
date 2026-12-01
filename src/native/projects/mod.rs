@@ -389,6 +389,7 @@ pub(crate) use catalog_rows::{
     CANCELED_GLYPH, DONE_GLYPH, SCHEDULED_GLYPH, WARNING_GLYPH,
 };
 pub(crate) mod edits;
+mod facts;
 mod model;
 mod output;
 mod scan;
