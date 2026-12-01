@@ -1924,6 +1924,86 @@ fn report_rows(
             ),
         });
     }
+    for departed in &plan.rows_departed {
+        // `block_id` is empty for context rows, non-empty for task rows.
+        // Task removals carry the removed line's time and title; context
+        // removals report the reason, like the ordinary context path.
+        let is_task = !departed.block_id.is_empty();
+        if is_task {
+            rows.push(ReportRow {
+                action: "removed",
+                kind: "task",
+                time: departed.time_label.clone(),
+                title: departed.title.clone(),
+                calendar: report_calendar(snapshot, &departed.calendar_id),
+                title_from_note: false,
+                root: None,
+                source: None,
+                off_clock: false,
+                untracked: false,
+                buffer: crate::native::event_task::EventBuffer::default(),
+                description_lines: 0,
+                skip: Some(SkipReason::removed_in_google(&departed.reason)),
+                detail: None,
+                completion: None,
+                note: listed_note(
+                    snapshot,
+                    &departed.calendar_id,
+                    &departed.event_id,
+                ),
+                unacked: false,
+                ack: row_ack(
+                    acks,
+                    notes,
+                    &account,
+                    ack_on,
+                    true,
+                    snapshot,
+                    &departed.calendar_id,
+                    &departed.event_id,
+                ),
+                ack_stale: row_ack_stale(
+                    acks,
+                    &account,
+                    snapshot,
+                    &departed.calendar_id,
+                    &departed.event_id,
+                ),
+            });
+        } else {
+            rows.push(ReportRow {
+                action: "removed",
+                kind: "context",
+                time: String::new(),
+                title: departed.reason.clone(),
+                calendar: report_calendar(snapshot, &departed.calendar_id),
+                title_from_note: true,
+                root: None,
+                source: None,
+                off_clock: false,
+                untracked: false,
+                buffer: crate::native::event_task::EventBuffer::default(),
+                description_lines: 0,
+                skip: Some(SkipReason::removed_in_google(&departed.reason)),
+                detail: None,
+                completion: None,
+                note: listed_note(
+                    snapshot,
+                    &departed.calendar_id,
+                    &departed.event_id,
+                ),
+                unacked: false,
+                ack: journal::AckStatus::not_required().json(),
+                ack_stale: row_ack_stale(
+                    acks,
+                    &account,
+                    snapshot,
+                    &departed.calendar_id,
+                    &departed.event_id,
+                ),
+            });
+        }
+    }
     for upgraded in &plan.rows_upgraded {
         rows.push(ReportRow {
             action: "upgraded",
@@ -2747,6 +2827,9 @@ fn print_human(report: &SyncReport) {
             let updated =
                 count("updated", "task") + count("updated", "context");
             let added = count("added", "task") + count("added", "context");
+            let removed =
+                count("removed", "task") + count("removed", "context");
+            let cancelled = count("cancelled", "task");
             let mut changes = Vec::new();
             if restored > 0 {
                 changes.push(format!("↺{restored} restored"));
@@ -2756,6 +2839,12 @@ fn print_human(report: &SyncReport) {
             }
             if added > 0 {
                 changes.push(format!("+{added} added"));
+            }
+            if removed > 0 {
+                changes.push(format!("-{removed} removed"));
+            }
+            if cancelled > 0 {
+                changes.push(format!("-{cancelled} cancelled"));
             }
             if changes.is_empty() {
                 changes.push("rows reconciled".to_string());

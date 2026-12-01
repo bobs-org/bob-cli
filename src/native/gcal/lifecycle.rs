@@ -8,7 +8,7 @@
 //! current text still matches what Bob last wrote (the journal hash).
 //! Anything else is left alone and reported once.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, ops::RangeInclusive};
 
 use chrono::NaiveDate;
 
@@ -19,9 +19,11 @@ use crate::native::{
     clock_tags::strip_trailing_clock_tag,
     pomodoro::pomodoros_section_range,
     task_cancel::line::{edit_source_create_log, CancelLogOutcome},
+    task_dependencies::blocks::is_cancel_log,
 };
 
-use super::journal;
+use super::journal::DescriptionState;
+use super::{bullet_block, journal};
 
 /// One journaled occurrence whose event no longer has an included row:
 /// declined, deleted, moved, or otherwise gone from the snapshot.
@@ -451,6 +453,246 @@ pub(crate) fn row_untouched(
     true
 }
 
+/// Whether a child block is clean: no 🍅 history and no completed
+/// Pomodoro link, regardless of checkbox. Shared by `row_untouched` and the
+/// departed-row removal predicate.
+fn block_clean(contents: &str, line_index: usize, block_id: &str) -> bool {
+    let lines: Vec<&str> = contents.lines().collect();
+    let spans = line_spans(contents);
+    if line_index >= spans.len() {
+        return false;
+    }
+    let end = child_block_end_line(&spans, line_index).min(lines.len());
+    if lines
+        .get(line_index..=end)
+        .is_none_or(|block| block.iter().any(|line| line.contains('🍅')))
+    {
+        return false;
+    }
+    let link = format!("[[#^{block_id}]]");
+    let scan = capture_pomodoros::scan(contents);
+    for entry in scan
+        .entries
+        .iter()
+        .filter(|entry| entry.state == PomodoroState::Completed)
+    {
+        let start = entry.line.saturating_sub(1);
+        let end = child_block_end_line(&spans, start)
+            .min(lines.len().saturating_sub(1));
+        let from = start.min(end);
+        if lines
+            .get(from..=end)
+            .is_some_and(|scope| scope.iter().any(|line| line.contains(&link)))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether every CANCEL LOG entry under `line_index` is Bob's lifecycle
+/// reason. Returns the excluded CANCEL LOG line indices when at least one
+/// Bob-owned CANCEL LOG exists and all its entries match; otherwise `None`.
+fn bob_cancel_log_exclusion(
+    contents: &str,
+    line_index: usize,
+) -> Option<Vec<usize>> {
+    let lines: Vec<&str> = contents.lines().collect();
+    let spans = line_spans(contents);
+    if line_index >= spans.len() {
+        return None;
+    }
+    let end = child_block_end_line(&spans, line_index).min(lines.len());
+    if end <= line_index {
+        return None;
+    }
+    let mut excluded = Vec::new();
+    let mut entry_count = 0usize;
+    for header in (line_index + 1)..=end {
+        let Some(text) = lines.get(header) else {
+            continue;
+        };
+        if !is_cancel_log(text) {
+            continue;
+        }
+        let header_end = child_block_end_line(&spans, header).min(end);
+        if header_end <= header {
+            return None;
+        }
+        for entry_index in (header + 1)..=header_end {
+            let entry = lines.get(entry_index)?;
+            if !is_bob_cancel_entry(entry) {
+                return None;
+            }
+            entry_count += 1;
+        }
+        excluded.extend(header..=header_end);
+    }
+    if excluded.is_empty() || entry_count == 0 {
+        return None;
+    }
+    excluded.sort();
+    excluded.dedup();
+    Some(excluded)
+}
+
+/// Whether one CANCEL LOG child line is Bob's: `*YYYY-MM-DD HH:MM* — `
+/// followed by one of the three lifecycle reasons.
+fn is_bob_cancel_entry(line: &str) -> bool {
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    let Some(body) = trimmed.strip_prefix("- ") else {
+        return false;
+    };
+    let body = body.trim_start_matches([' ', '\t']);
+    if !body.starts_with('*') {
+        return false;
+    }
+    let Some(close) = body[1..].find('*').map(|at| at + 1) else {
+        return false;
+    };
+    let stamp = &body[1..close];
+    if !is_minute_stamp(stamp) {
+        return false;
+    }
+    let rest = body[close + 1..].trim_start();
+    let Some(reason) = rest.strip_prefix('—').map(|tail| tail.trim()) else {
+        return false;
+    };
+    reason == "Deleted in Google Calendar"
+        || reason == "Declined in Google Calendar"
+        || (reason.starts_with("Moved to ")
+            && reason.ends_with(" in Google Calendar")
+            && reason.len() > "Moved to  in Google Calendar".len())
+}
+
+fn is_minute_stamp(stamp: &str) -> bool {
+    if stamp.len() != 16 {
+        return false;
+    }
+    let bytes = stamp.as_bytes();
+    for (index, byte) in bytes.iter().enumerate() {
+        let expected = match index {
+            4 | 7 => b'-',
+            10 => b' ',
+            13 => b':',
+            _ => b'0',
+        };
+        if expected == b'0' {
+            if !byte.is_ascii_digit() {
+                return false;
+            }
+        } else if *byte != expected {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether a departed Event Task row is Bob-shaped and removable under a
+/// forced reset: open untouched rows, plus Bob-cancelled `[-]` rows when
+/// allowed, with every other child belonging to the journaled
+/// description-bullet window. Returns the row-plus-child-block range when
+/// removable.
+pub(crate) fn departed_row_removable(
+    contents: &str,
+    line_index: usize,
+    block_id: &str,
+    description: &DescriptionState,
+    allow_bob_cancelled: bool,
+) -> Option<RangeInclusive<usize>> {
+    let lines: Vec<&str> = contents.lines().collect();
+    let line = lines.get(line_index)?;
+    let parsed = split_row_spans(line)?;
+    if !parsed.task {
+        return None;
+    }
+    let status = status_char(line)?;
+    let cancel_exclusion = if matches!(status, ' ' | '*') {
+        if !row_untouched(contents, line_index, block_id) {
+            return None;
+        }
+        // An open row with any CANCEL LOG is not Bob-shaped.
+        let spans = line_spans(contents);
+        let end = child_block_end_line(&spans, line_index).min(lines.len());
+        for index in (line_index + 1)..=end {
+            if lines.get(index).is_some_and(|text| is_cancel_log(text)) {
+                return None;
+            }
+        }
+        Vec::new()
+    } else if status == '-' && allow_bob_cancelled {
+        if !block_clean(contents, line_index, block_id) {
+            return None;
+        }
+        bob_cancel_log_exclusion(contents, line_index)?
+    } else {
+        return None;
+    };
+
+    let spans = line_spans(contents);
+    if line_index >= spans.len() {
+        return None;
+    }
+    let end = child_block_end_line(&spans, line_index).min(lines.len());
+    if end < line_index {
+        return None;
+    }
+    if end == line_index {
+        return match description {
+            DescriptionState::Absent | DescriptionState::HandsOff => {
+                Some(line_index..=end)
+            }
+            DescriptionState::Tracked { lines: 0, .. } => {
+                Some(line_index..=end)
+            }
+            DescriptionState::Tracked { .. } => None,
+        };
+    }
+
+    let excluded_set: std::collections::HashSet<usize> =
+        cancel_exclusion.into_iter().collect();
+    let mut remaining: Vec<usize> = Vec::new();
+    for index in (line_index + 1)..=end {
+        if excluded_set.contains(&index) {
+            continue;
+        }
+        let text = lines.get(index)?;
+        if text.trim().is_empty() {
+            return None;
+        }
+        remaining.push(index);
+    }
+
+    match description {
+        DescriptionState::Absent
+        | DescriptionState::HandsOff
+        | DescriptionState::Tracked { lines: 0, .. } => {
+            if remaining.is_empty() {
+                Some(line_index..=end)
+            } else {
+                None
+            }
+        }
+        DescriptionState::Tracked { hash, lines } => {
+            if remaining.is_empty() {
+                return None;
+            }
+            let owned: Vec<String> =
+                contents.lines().map(str::to_string).collect();
+            let window =
+                bullet_block::find_block(&owned, line_index, hash, *lines)?;
+            if window.start == remaining[0]
+                && window.end == remaining[remaining.len() - 1] + 1
+                && window.end - window.start == remaining.len()
+            {
+                Some(line_index..=end)
+            } else {
+                None
+            }
+        }
+    }
+}
+
 /// Drop one MEET link from the Pomodoros section. A dedicated link
 /// bullet loses its line; a shared bullet loses just the token.
 /// Returns the updated note and whether anything was removed.
@@ -472,8 +714,7 @@ pub(crate) fn remove_meet_link(
         }
         removed = true;
         let stripped = line.replacen(token.as_str(), "", 1);
-        let body = stripped.trim_start_matches([' ', '\t']);
-        if body == "-" || body == "-\n" {
+        if stripped.trim() == "-" {
             continue;
         }
         kept.push(stripped.trim_end().to_string());
@@ -813,5 +1054,160 @@ mod tests {
                 "\t- And retainers!\n",
             )
         );
+    }
+
+    #[test]
+    fn dedicated_tab_link_bullet_is_dropped() {
+        let note =
+            "# Day\n\n## Pomodoros\n\n- [ ] () — MEET\n\t- [[#^dentist]]\n";
+        let (without, removed) = remove_meet_link(note, "dentist");
+        assert!(removed);
+        assert!(!without.contains("[[#^dentist]]"));
+        assert!(
+            !without.lines().any(|line| line.trim() == "-"),
+            "no empty bullet remains:\n{without}"
+        );
+    }
+
+    #[test]
+    fn dedicated_space_link_bullet_is_dropped() {
+        let note =
+            "# Day\n\n## Pomodoros\n\n- [ ] () — MEET\n  - [[#^dentist]]\n";
+        let (without, removed) = remove_meet_link(note, "dentist");
+        assert!(removed);
+        assert!(!without.contains("[[#^dentist]]"));
+        assert!(
+            !without.lines().any(|line| line.trim() == "-"),
+            "no empty bullet remains:\n{without}"
+        );
+    }
+
+    #[test]
+    fn shared_link_bullet_keeps_other_tokens() {
+        let note = "# Day\n\n## Pomodoros\n\n- [ ] () — MEET\n\t- [[#^dentist]] [[#^other]]\n";
+        let (without, removed) = remove_meet_link(note, "dentist");
+        assert!(removed);
+        assert!(!without.contains("[[#^dentist]]"));
+        assert!(without.contains("[[#^other]]"));
+    }
+
+    fn tracked(lines: &[&str]) -> DescriptionState {
+        use super::super::description::bullets::bullets_hash;
+        DescriptionState::Tracked {
+            hash: bullets_hash(lines.iter().map(|body| (1u8, *body))),
+            lines: lines.len(),
+        }
+    }
+
+    fn removable_range(
+        note: &str,
+        row: usize,
+        desc: &DescriptionState,
+    ) -> Option<RangeInclusive<usize>> {
+        let block = note
+            .lines()
+            .nth(row)
+            .and_then(split_row_spans)
+            .and_then(|_| {
+                let id = plan_block_id(note.lines().nth(row)?);
+                Some(id)
+            })
+            .unwrap_or_default();
+        departed_row_removable(note, row, &block, desc, true)
+    }
+
+    fn plan_block_id(line: &str) -> String {
+        line.split('^')
+            .next_back()
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    }
+
+    #[test]
+    fn open_childless_absent_is_removable() {
+        let note = "- [*] #task **1830-1900** Dentist ^dentist\n";
+        let desc = DescriptionState::Absent;
+        assert_eq!(removable_range(note, 0, &desc), Some(0..=0));
+    }
+
+    #[test]
+    fn open_with_matching_bullets_is_removable() {
+        let note = concat!(
+            "- [*] #task **1830-1900** Dentist ^dentist\n",
+            "\t- Bring insurance card\n",
+        );
+        let desc = tracked(&["- Bring insurance card"]);
+        assert_eq!(removable_range(note, 0, &desc), Some(0..=1));
+    }
+
+    #[test]
+    fn open_with_your_note_is_not_removable() {
+        let note = concat!(
+            "- [*] #task **1830-1900** Dentist ^dentist\n",
+            "\t- Bring insurance card\n",
+            "\t- My hand note\n",
+        );
+        let desc = tracked(&["- Bring insurance card"]);
+        assert_eq!(removable_range(note, 0, &desc), None);
+    }
+
+    #[test]
+    fn open_absent_with_bullets_is_not_removable() {
+        let note = concat!(
+            "- [*] #task **1830-1900** Dentist ^dentist\n",
+            "\t- Bring insurance card\n",
+        );
+        assert_eq!(removable_range(note, 0, &DescriptionState::Absent), None);
+    }
+
+    #[test]
+    fn bob_cancelled_row_is_removable() {
+        let note = concat!(
+            "- [-] #task **1830-1900** Dentist [cancelled:: 2026-10-30] ^dentist\n",
+            "\t- ❌ **CANCEL LOG**\n",
+            "\t\t- *2026-10-30 14:32* — Moved to Sat 2026-10-31 in Google Calendar\n",
+        );
+        let desc = DescriptionState::Absent;
+        assert_eq!(removable_range(note, 0, &desc), Some(0..=2));
+    }
+
+    #[test]
+    fn bob_cancelled_with_hand_entry_is_kept() {
+        let note = concat!(
+            "- [-] #task **1830-1900** Dentist [cancelled:: 2026-10-30] ^dentist\n",
+            "\t- ❌ **CANCEL LOG**\n",
+            "\t\t- *2026-10-30 14:32* — Moved to Sat 2026-10-31 in Google Calendar\n",
+            "\t\t- *2026-10-30 15:00* — my own note\n",
+        );
+        let desc = DescriptionState::Absent;
+        assert_eq!(removable_range(note, 0, &desc), None);
+    }
+
+    #[test]
+    fn worked_row_is_not_removable() {
+        let note = "- [x] #task **1830-1900** Dentist ^dentist\n";
+        let desc = DescriptionState::Absent;
+        assert_eq!(removable_range(note, 0, &desc), None);
+    }
+
+    #[test]
+    fn pom_history_blocks_removal() {
+        let note = concat!(
+            "- [*] #task **1830-1900** Dentist ^dentist\n",
+            "\t- 🍅 done\n",
+        );
+        let desc = tracked(&["- 🍅 done"]);
+        assert_eq!(removable_range(note, 0, &desc), None);
+    }
+
+    #[test]
+    fn edited_bullets_block_removal() {
+        let note = concat!(
+            "- [*] #task **1830-1900** Dentist ^dentist\n",
+            "\t- My edit\n",
+        );
+        let desc = tracked(&["- Bring insurance card"]);
+        assert_eq!(removable_range(note, 0, &desc), None);
     }
 }

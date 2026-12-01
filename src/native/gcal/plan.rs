@@ -45,7 +45,7 @@ use super::{
         OccurrenceState,
     },
     lifecycle::{
-        add_unacked_tag, cancel_task_row, line_root,
+        add_unacked_tag, cancel_task_row, departed_row_removable, line_root,
         remove_childless_untimed_meet, remove_meet_link, row_has_unacked,
         row_untouched, split_row_spans, status_char, strip_unacked_tag,
         AbsentVerdict, KeptNotice, LearnedSeries, LifecycleItem,
@@ -342,6 +342,11 @@ pub(crate) struct SyncPlan {
     pub rows_closed: Vec<ClosedRow>,
     /// Untouched context rows removed for declined or deleted events.
     pub rows_removed: Vec<GoneRow>,
+    /// Departed-event rows removed by a forced reset (`-F`): Bob-shaped
+    /// task rows and childless context rows whose events left the day.
+    /// Report-only: no `gcal.gone` and no row record, since the reset
+    /// already forgot the day.
+    pub rows_departed: Vec<GoneRow>,
     /// Context rows upgraded in place to Event Tasks (Maybe went Yes).
     pub rows_upgraded: Vec<PlannedRow>,
     /// Unchanged rows that need a current `gcal.row` after reset clears
@@ -737,6 +742,7 @@ pub(crate) fn plan_with_clock<C: ClockLookup + ?Sized>(
         plan.rows_adopted.clear();
         plan.rows_gone.clear();
         plan.rows_removed.clear();
+        plan.rows_departed.clear();
         plan.links_added.clear();
         plan.links_refiled.clear();
         plan.links_closed.clear();
@@ -856,6 +862,93 @@ fn reset_refreshes(
             off_clock: occurrence.off_clock,
             note: occurrence.note.clone(),
             buffer: buffer_for_row(occurrence),
+            description: old_row.description.clone(),
+            wrote_description_lines: 0,
+            detail: None,
+            unacked,
+        });
+    }
+    // Retained departed rows: no occurrence, but the line survived (cancelled,
+    // worked, left alone, or kept context). Carry identity forward so later
+    // ordinary syncs keep recognizing the row instead of orphaning it.
+    // Removed rows (`rows_departed`) get no refresh: the reset already forgot
+    // the day, and a return is added fresh.
+    for ((key, _), state) in &reset.previous {
+        let Some(old_row) = state.row.as_ref() else {
+            continue;
+        };
+        let Some((calendar_id, event_id)) = key.split_once('\u{1f}') else {
+            continue;
+        };
+        if input.occurrences.iter().any(|occurrence| {
+            occurrence.calendar_id == calendar_id
+                && occurrence.event_id == event_id
+        }) {
+            continue;
+        }
+        if plan.rows_departed.iter().any(|row| {
+            row.calendar_id == calendar_id && row.event_id == event_id
+        }) {
+            continue;
+        }
+        let already_recorded =
+            plan.rows_added
+                .iter()
+                .chain(&plan.rows_restored)
+                .any(|row| {
+                    row.calendar_id == calendar_id && row.event_id == event_id
+                })
+                || plan.rows_adopted.iter().any(|row| {
+                    row.calendar_id == calendar_id && row.event_id == event_id
+                })
+                || plan.rows_updated.iter().chain(&plan.rows_upgraded).any(
+                    |row| {
+                        row.calendar_id == calendar_id
+                            && row.event_id == event_id
+                    },
+                );
+        if already_recorded {
+            continue;
+        }
+        let is_task = old_row.row_kind == "task";
+        let Some(line_index) = find_row_line(
+            &lines,
+            events.clone(),
+            &old_row.block_id,
+            old_row.url.as_deref(),
+            is_task,
+            None,
+        ) else {
+            continue;
+        };
+        let line = &lines[line_index];
+        let Some(spans) = split_row_spans(line) else {
+            continue;
+        };
+        let block_id = trailing_block_id(line);
+        let root = line_root(line);
+        let present = row_has_unacked(line);
+        let unacked = present && old_row.unacked;
+        refreshed.push(PlannedRow {
+            calendar_id: calendar_id.to_string(),
+            event_id: event_id.to_string(),
+            ical_uid: None,
+            series_id: old_row.series_id.clone(),
+            block_id: if block_id.is_empty() {
+                old_row.block_id.clone()
+            } else {
+                block_id
+            },
+            url: old_row.url.clone(),
+            row_kind: old_row.row_kind.clone(),
+            spans: spans.hashes(),
+            root,
+            source: old_row.source.clone(),
+            time_label: spans.time.clone(),
+            title: spans.title.clone(),
+            off_clock: false,
+            note: old_row.note.clone(),
+            buffer: crate::native::event_task::EventBuffer::default(),
             description: old_row.description.clone(),
             wrote_description_lines: 0,
             detail: None,
@@ -1880,6 +1973,90 @@ pub(super) fn lift_unacked_on_close(
     });
 }
 
+/// Try to remove one departed-event row under a forced reset (`-F`).
+/// Task rows use the Bob-shaped predicate (with `bob_cancelled = remove`);
+/// context rows go when childless, since `-F` already forgets span edits.
+/// Records the removal in `rows_departed` and returns true when removed.
+#[allow(clippy::too_many_arguments)]
+fn try_remove_departed_row(
+    working: &mut WorkingNote,
+    plan: &mut SyncPlan,
+    calendar_id: &str,
+    event_id: &str,
+    journaled: &super::journal::RowRecord,
+    line_index: usize,
+    current_line: &str,
+    reason: &str,
+    links_removed: &mut bool,
+) -> bool {
+    let is_task = journaled.row_kind == "task";
+    if is_task {
+        let Some(range) = departed_row_removable(
+            &working.as_string(),
+            line_index,
+            &journaled.block_id,
+            &journaled.description,
+            true,
+        ) else {
+            return false;
+        };
+        let (time_label, title) = split_row_spans(current_line)
+            .map(|spans| (spans.time, spans.title))
+            .unwrap_or_default();
+        // Fall back to the journaled title when the line no longer parses.
+        let title = if title.is_empty() {
+            journaled_title(current_line)
+        } else {
+            title
+        };
+        working.lines.drain(range);
+        let (contents, removed) =
+            remove_meet_link(&working.as_string(), &journaled.block_id);
+        if removed {
+            working.replace(&contents);
+            *links_removed = true;
+        }
+        plan.rows_departed.push(GoneRow {
+            calendar_id: calendar_id.to_string(),
+            event_id: event_id.to_string(),
+            block_id: journaled.block_id.clone(),
+            reason: reason.to_string(),
+            time_label,
+            title,
+        });
+        return true;
+    }
+
+    // Context row: childless-only. Span edits never block under `-F`
+    // because the reset already rebased them.
+    let text = working.as_string();
+    let spans = line_spans(&text);
+    if line_index >= spans.len() {
+        return false;
+    }
+    if child_block_end_line(&spans, line_index) != line_index {
+        return false;
+    }
+    let (time_label, title) = split_row_spans(current_line)
+        .map(|spans| (spans.time, spans.title))
+        .unwrap_or_default();
+    let title = if title.is_empty() {
+        journaled_title(current_line)
+    } else {
+        title
+    };
+    working.lines.remove(line_index);
+    plan.rows_departed.push(GoneRow {
+        calendar_id: calendar_id.to_string(),
+        event_id: event_id.to_string(),
+        block_id: journaled.block_id.clone(),
+        reason: reason.to_string(),
+        time_label,
+        title,
+    });
+    true
+}
+
 /// Reconcile journaled occurrences that have no included snapshot row:
 /// cancel untouched tasks for declined, deleted, or moved events (with
 /// a created CANCEL LOG), remove untouched context rows, and report
@@ -1954,6 +2131,24 @@ fn apply_lifecycle(
                     item.verdict.cancel_reason().unwrap_or_else(|| {
                         "Deleted in Google Calendar".to_string()
                     });
+                // Under `-F`, try removal first so the day matches a first
+                // sync. Bob-shaped task rows and childless context rows go;
+                // anything else falls back to the ordinary lifecycle.
+                if input.reset.is_some()
+                    && try_remove_departed_row(
+                        working,
+                        plan,
+                        &item.calendar_id,
+                        &item.event_id,
+                        journaled,
+                        line_index,
+                        &current_line,
+                        &reason,
+                        &mut links_removed,
+                    )
+                {
+                    continue;
+                }
                 if is_task {
                     cancel_lifecycle_task(
                         input,

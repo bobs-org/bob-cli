@@ -96,6 +96,59 @@ fn simple_event(id: &str, title: &str, start: &str, end: &str) -> Value {
     })
 }
 
+fn base_events() -> Vec<Value> {
+    let base: Value =
+        serde_json::from_str(include_str!("fixtures/gcal/events.json"))
+            .expect("base fixture");
+    base["events"].as_array().expect("events").clone()
+}
+
+fn dentist_event(patch: &serde_json::Map<String, Value>) -> Value {
+    let base: Value =
+        serde_json::from_str(include_str!("fixtures/gcal/events.json"))
+            .expect("base fixture");
+    let mut dentist = base["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .find(|event| event["id"] == "dentist")
+        .cloned()
+        .expect("dentist event");
+    let object = dentist.as_object_mut().expect("event object");
+    for (key, value) in patch {
+        object.insert(key.clone(), value.clone());
+    }
+    dentist
+}
+
+fn move_dentist_to_31(fake: &FakeGog) {
+    let mut events = base_events();
+    events.retain(|event| event["id"] != "dentist");
+    fake.events_json(&events_envelope(events));
+    let mut moved = dentist_event(&serde_json::Map::new());
+    let object = moved.as_object_mut().expect("event object");
+    object.insert(
+        "start".to_string(),
+        serde_json::json!({"dateTime": "2026-10-31T09:00:00-04:00"}),
+    );
+    object.insert(
+        "end".to_string(),
+        serde_json::json!({"dateTime": "2026-10-31T09:30:00-04:00"}),
+    );
+    fake.event_lookup(
+        "dentist",
+        &serde_json::to_string(&serde_json::json!({"event": moved}))
+            .expect("lookup body"),
+    );
+}
+
+fn no_empty_dash_bullet(note: &str) {
+    assert!(
+        !note.lines().any(|line| line.trim() == "-"),
+        "no empty '-' bullet remains:\n{note}"
+    );
+}
+
 fn write_daily_note(env: &GcalEnv, date: &str, contents: &str) {
     let compact = date.replace('-', "");
     let path = env.vault().join(&date[..4]).join(format!("{compact}.md"));
@@ -6107,4 +6160,345 @@ fn trailing_snoozed_section_survives_events_and_meet_filing() {
             < note.find("## Pomodoros").expect("Pomodoros kept"),
         "{note}"
     );
+}
+
+#[test]
+fn force_reset_removes_a_moved_untouched_row_and_its_link() {
+    let env = GcalEnv::new("bob-cli-gcal-sync-force-remove-moved");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(include_str!("fixtures/gcal/events.json"));
+    assert_eq!(sync_output(&env, &fake, &[]).status.code(), Some(0));
+
+    move_dentist_to_31(&fake);
+    let reset = sync_output(&env, &fake, &["-F", "-f", "json"]);
+    assert_eq!(reset.status.code(), Some(0), "{}", stderr(&reset));
+    let report: Value = serde_json::from_slice(&reset.stdout).expect("JSON");
+    let removed = report["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|row| {
+            row["action"] == "removed"
+                && row["kind"] == "task"
+                && row["title"] == "Dentist"
+        })
+        .expect("removed dentist");
+    assert!(
+        removed["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("Moved to Sat 2026-10-31")),
+        "{removed}"
+    );
+
+    let note = today_note(&env);
+    assert!(!note.contains("^dentist"), "{note}");
+    assert!(!note.contains("Bring insurance card"), "{note}");
+    assert!(!note.contains("[[#^dentist]]"), "{note}");
+    no_empty_dash_bullet(&note);
+    assert!(note.contains("— MEET"), "placeholder survives:\n{note}");
+    assert!(note.contains("[[#^"), "other links survive:\n{note}");
+
+    let journal = journal_lines(&env);
+    let reset_at = journal
+        .iter()
+        .position(|row| row["kind"] == "gcal.reset")
+        .expect("reset record");
+    assert!(
+        !journal.iter().skip(reset_at + 1).any(|row| {
+            (row["kind"] == "gcal.row" || row["kind"] == "gcal.gone")
+                && row["key"]["event_id"] == "dentist"
+        }),
+        "no dentist row or tombstone after reset"
+    );
+
+    let count_after_reset = journal.len();
+    let rerun = sync_output(&env, &fake, &[]);
+    assert_eq!(rerun.status.code(), Some(0), "{}", stderr(&rerun));
+    assert!(stdout(&rerun).contains("unchanged"), "{}", stdout(&rerun));
+    assert_eq!(journal_lines(&env).len(), count_after_reset);
+
+    fake.events_json(include_str!("fixtures/gcal/events.json"));
+    let back = sync_output(&env, &fake, &[]);
+    assert_eq!(back.status.code(), Some(0), "{}", stderr(&back));
+    let note = today_note(&env);
+    assert!(note.contains("^dentist"), "event back adds fresh:\n{note}");
+    assert!(note.contains("[[#^dentist]]"), "{note}");
+}
+
+#[test]
+fn force_reset_removes_a_deleted_event() {
+    let env = GcalEnv::new("bob-cli-gcal-sync-force-remove-deleted");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(include_str!("fixtures/gcal/events.json"));
+    assert_eq!(sync_output(&env, &fake, &[]).status.code(), Some(0));
+
+    let mut events = base_events();
+    events.retain(|event| event["id"] != "dentist");
+    fake.events_json(&events_envelope(events));
+    fake.event_lookup(
+        "dentist",
+        r#"{"_fail": {"stderr": "Not Found: no such event", "code": 1}}"#,
+    );
+
+    let reset = sync_output(&env, &fake, &["-F", "-f", "json"]);
+    assert_eq!(reset.status.code(), Some(0), "{}", stderr(&reset));
+    let report: Value = serde_json::from_slice(&reset.stdout).expect("JSON");
+    assert!(
+        report["rows"].as_array().is_some_and(|rows| {
+            rows.iter().any(|row| {
+                row["action"] == "removed"
+                    && row["kind"] == "task"
+                    && row["title"] == "Dentist"
+                    && row["detail"]
+                        .as_str()
+                        .is_some_and(|detail| detail.contains("Deleted"))
+            })
+        }),
+        "{report}"
+    );
+    let note = today_note(&env);
+    assert!(!note.contains("^dentist"), "{note}");
+    no_empty_dash_bullet(&note);
+}
+
+#[test]
+fn force_reset_removes_a_declined_event() {
+    let env = GcalEnv::new("bob-cli-gcal-sync-force-remove-declined");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(include_str!("fixtures/gcal/events.json"));
+    assert_eq!(sync_output(&env, &fake, &[]).status.code(), Some(0));
+
+    let mut patch = serde_json::Map::new();
+    patch.insert(
+        "attendees".to_string(),
+        serde_json::json!([{"self": true, "responseStatus": "declined"}]),
+    );
+    let mut events = base_events();
+    events.retain(|event| event["id"] != "dentist");
+    events.push(dentist_event(&patch));
+    fake.events_json(&events_envelope(events));
+
+    let reset = sync_output(&env, &fake, &["-F", "-f", "json"]);
+    assert_eq!(reset.status.code(), Some(0), "{}", stderr(&reset));
+    let report: Value = serde_json::from_slice(&reset.stdout).expect("JSON");
+    assert!(
+        report["rows"].as_array().is_some_and(|rows| {
+            rows.iter().any(|row| {
+                row["action"] == "removed"
+                    && row["kind"] == "task"
+                    && row["title"] == "Dentist"
+                    && row["detail"]
+                        .as_str()
+                        .is_some_and(|detail| detail.contains("Declined"))
+            })
+        }),
+        "{report}"
+    );
+    let note = today_note(&env);
+    assert!(!note.contains("^dentist"), "{note}");
+    no_empty_dash_bullet(&note);
+}
+
+#[test]
+fn force_reset_cancels_a_moved_row_with_your_notes() {
+    let env = GcalEnv::new("bob-cli-gcal-sync-force-cancel-notes");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(include_str!("fixtures/gcal/events.json"));
+    assert_eq!(sync_output(&env, &fake, &[]).status.code(), Some(0));
+
+    let mut lines: Vec<String> =
+        today_note(&env).lines().map(str::to_string).collect();
+    let index = lines
+        .iter()
+        .position(|line| line.contains("^dentist"))
+        .expect("dentist row");
+    lines.insert(index + 1, "\t- Keep this note".to_string());
+    fs::write(
+        env.vault().join("2026/20261030.md"),
+        lines.join("\n") + "\n",
+    )
+    .expect("add hand note");
+
+    move_dentist_to_31(&fake);
+    let reset = sync_output(&env, &fake, &["-F", "-f", "json"]);
+    assert_eq!(reset.status.code(), Some(0), "{}", stderr(&reset));
+    let note = today_note(&env);
+    let row = note
+        .lines()
+        .find(|line| line.contains("^dentist"))
+        .expect("cancelled row stays");
+    assert!(row.starts_with("- [-] #task"), "{row}");
+    assert!(note.contains("\t- Keep this note"), "{note}");
+    assert!(!note.contains("[[#^dentist]]"), "{note}");
+    no_empty_dash_bullet(&note);
+
+    let journal = journal_lines(&env);
+    let reset_at = journal
+        .iter()
+        .position(|row| row["kind"] == "gcal.reset")
+        .expect("reset record");
+    assert!(
+        journal.iter().skip(reset_at + 1).any(|row| {
+            row["kind"] == "gcal.row" && row["key"]["event_id"] == "dentist"
+        }),
+        "cancelled row keeps identity after reset"
+    );
+
+    let count = journal.len();
+    let rerun = sync_output(&env, &fake, &[]);
+    assert_eq!(rerun.status.code(), Some(0), "{}", stderr(&rerun));
+    assert!(stdout(&rerun).contains("unchanged"), "{}", stdout(&rerun));
+    assert_eq!(journal_lines(&env).len(), count);
+}
+
+#[test]
+fn force_reset_keeps_a_worked_moved_row() {
+    let env = GcalEnv::new("bob-cli-gcal-sync-force-keep-worked");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(include_str!("fixtures/gcal/events.json"));
+    assert_eq!(sync_output(&env, &fake, &[]).status.code(), Some(0));
+
+    let note = today_note(&env).replace(
+        "- [*] #task **1830-1900** Dentist",
+        "- [x] #task **1830-1900** Dentist",
+    );
+    fs::write(env.vault().join("2026/20261030.md"), note).expect("work row");
+
+    move_dentist_to_31(&fake);
+    let reset = sync_output(&env, &fake, &["-F"]);
+    assert_eq!(reset.status.code(), Some(0), "{}", stderr(&reset));
+    let combined = format!("{}{}", stdout(&reset), stderr(&reset));
+    assert!(
+        combined.contains("left your worked task alone"),
+        "{combined}"
+    );
+    let after = today_note(&env);
+    assert!(
+        after.contains("- [x] #task **1830-1900** Dentist"),
+        "{after}"
+    );
+    assert!(!after.contains("CANCEL LOG"), "{after}");
+
+    let journal = journal_lines(&env);
+    let reset_at = journal
+        .iter()
+        .position(|row| row["kind"] == "gcal.reset")
+        .expect("reset record");
+    assert!(
+        journal.iter().skip(reset_at + 1).any(|row| {
+            row["kind"] == "gcal.row" && row["key"]["event_id"] == "dentist"
+        }),
+        "worked row keeps identity after reset"
+    );
+
+    let again = sync_output(&env, &fake, &[]);
+    assert_eq!(again.status.code(), Some(0), "{}", stderr(&again));
+    assert!(
+        stdout(&again).contains("unchanged"),
+        "kept notice is once: {}",
+        stdout(&again)
+    );
+}
+
+#[test]
+fn force_reset_after_ordinary_cancel_removes_bob_cancelled() {
+    let env = GcalEnv::new("bob-cli-gcal-sync-force-after-cancel");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(include_str!("fixtures/gcal/events.json"));
+    assert_eq!(sync_output(&env, &fake, &[]).status.code(), Some(0));
+
+    move_dentist_to_31(&fake);
+    let cancelled = sync_output(&env, &fake, &[]);
+    assert_eq!(cancelled.status.code(), Some(0), "{}", stderr(&cancelled));
+    assert!(today_note(&env).contains("- [-] #task"), "cancelled");
+
+    let reset = sync_output(&env, &fake, &["-F", "-f", "json"]);
+    assert_eq!(reset.status.code(), Some(0), "{}", stderr(&reset));
+    let note = today_note(&env);
+    assert!(!note.contains("^dentist"), "{note}");
+    assert!(!note.contains("CANCEL LOG"), "{note}");
+    assert!(!note.contains("[[#^dentist]]"), "{note}");
+    no_empty_dash_bullet(&note);
+
+    let journal = journal_lines(&env);
+    let reset_at = journal
+        .iter()
+        .position(|row| row["kind"] == "gcal.reset")
+        .expect("reset record");
+    assert!(
+        !journal.iter().skip(reset_at + 1).any(|row| {
+            (row["kind"] == "gcal.row" || row["kind"] == "gcal.gone")
+                && row["key"]["event_id"] == "dentist"
+        }),
+        "no row or tombstone after removal"
+    );
+}
+
+#[test]
+fn force_reset_after_ordinary_cancel_keeps_hand_edited_log() {
+    let env = GcalEnv::new("bob-cli-gcal-sync-force-hand-log");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(include_str!("fixtures/gcal/events.json"));
+    assert_eq!(sync_output(&env, &fake, &[]).status.code(), Some(0));
+
+    move_dentist_to_31(&fake);
+    assert_eq!(sync_output(&env, &fake, &[]).status.code(), Some(0));
+    let mut lines: Vec<String> =
+        today_note(&env).lines().map(str::to_string).collect();
+    let log = lines
+        .iter()
+        .position(|line| line.contains("CANCEL LOG"))
+        .expect("cancel log");
+    lines.insert(
+        log + 1,
+        "\t\t- *2026-10-30 15:00* — my own note".to_string(),
+    );
+    fs::write(
+        env.vault().join("2026/20261030.md"),
+        lines.join("\n") + "\n",
+    )
+    .expect("hand edit log");
+
+    let reset = sync_output(&env, &fake, &["-F"]);
+    assert_eq!(reset.status.code(), Some(0), "{}", stderr(&reset));
+    let note = today_note(&env);
+    assert!(note.contains("^dentist"), "hand-edited stay:\n{note}");
+    assert!(note.contains("my own note"), "{note}");
+
+    let journal = journal_lines(&env);
+    let reset_at = journal
+        .iter()
+        .position(|row| row["kind"] == "gcal.reset")
+        .expect("reset record");
+    assert!(
+        journal.iter().skip(reset_at + 1).any(|row| {
+            row["kind"] == "gcal.row" && row["key"]["event_id"] == "dentist"
+        }),
+        "hand-edited row keeps identity"
+    );
+}
+
+#[test]
+fn force_dry_run_previews_departed_removal() {
+    let env = GcalEnv::new("bob-cli-gcal-sync-force-dry-remove");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(include_str!("fixtures/gcal/events.json"));
+    assert_eq!(sync_output(&env, &fake, &[]).status.code(), Some(0));
+    let before_note = today_note(&env);
+    let before_journal = journal_lines(&env);
+
+    move_dentist_to_31(&fake);
+    let dry = sync_output(&env, &fake, &["-F", "-d"]);
+    assert_eq!(dry.status.code(), Some(0), "{}", stderr(&dry));
+    assert!(stdout(&dry).contains("dentist"), "{}", stdout(&dry));
+    assert_eq!(today_note(&env), before_note);
+    assert_eq!(journal_lines(&env).len(), before_journal.len());
 }

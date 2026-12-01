@@ -465,6 +465,10 @@ fn moved_event_names_the_new_day() {
         note.contains("Moved to Sat 2026-10-31 in Google Calendar"),
         "{note}"
     );
+    assert!(
+        !note.lines().any(|line| line.trim() == "-"),
+        "no empty '-' bullet remains:\n{note}"
+    );
 }
 
 #[test]
@@ -582,6 +586,10 @@ fn emptied_meet_entry_is_removed_with_the_cancel() {
     assert!(!note.contains("— MEET"), "{note}");
     assert!(!note.contains("[[#^dentist]]"), "{note}");
     assert!(note.contains("❌ **CANCEL LOG**"), "{note}");
+    assert!(
+        !note.lines().any(|line| line.trim() == "-"),
+        "no empty '-' bullet remains:\n{note}"
+    );
 }
 
 fn evening_class(answer: &str) -> Value {

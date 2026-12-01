@@ -534,6 +534,8 @@ same reset without changing the note or journal.
 | Your edits to the time, title, badges, and `[root::]` on present rows; Google values are applied again | The day note and its other content, including the task drawer and completion history |
 | Missing rows are restored from Google, with their old block IDs when those IDs are unused | Learned series roots and journal state for every other day |
 
+When an event moved off the day, was deleted, or was declined, `-F` removes its Bob-shaped row and MEET link, as a first sync would. Rows you worked or annotated are cancelled or kept exactly as an ordinary sync would treat them. Removals leave no tombstone: if the event returns, the next ordinary sync adds it fresh.
+
 Description bullets continue through their usual ownership rule: untouched
 bullets follow Google, while edited bullets and nested notes stay yours. A
 restored past event is born done for the note's date. Existing Pomodoro links
@@ -1111,7 +1113,7 @@ render of its event:
   incomplete: nothing is written. Cancel reasons read `Declined in Google
   Calendar`, `Deleted in Google Calendar`, or `Moved to Fri 2026-10-31 in
   Google Calendar`. A cancel that empties an untimed MEET entry removes
-  the entry.
+  the entry. Under `bob gcal sync -F`, a Bob-shaped row for such an event is removed with its MEET link instead, with no tombstone; worked or annotated rows are cancelled or kept as above.
 - A journaled row whose calendar is no longer in `gcal.calendars` is
   frozen: the row stays in the note, the notice `calendar no longer
   synced` fires once, and Bob never looks the event up. That is how a
