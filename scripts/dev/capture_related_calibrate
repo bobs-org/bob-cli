@@ -93,8 +93,10 @@ summary="$out_dir/summary.md"
 targets_json=$("$bob_bin" capture-targets --bob-dir "$bob_dir" --format json) || fail "capture-targets failed"
 route_count=$(printf '%s' "$targets_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])') || fail "cannot parse capture-targets output"
 
-# Enumerate the live catalog with the same discovery inputs capture-related uses:
-# routable routes via capture-targets, then open tasks per route.
+# Enumerate the live task catalog with the same discovery inputs capture-related
+# uses: routable inbox/area/project notes via capture-targets, then open tasks per
+# route. Record collections and notebooks are routable capture targets but are
+# deliberately excluded from capture-related's task corpus.
 while IFS=$'\t' read -r route relative_path; do
     [[ -n $route ]] || continue
     tasks_json=$("$bob_bin" capture-tasks --bob-dir "$bob_dir" --route "$route" --format json) || fail "capture-tasks failed for route: $route"
@@ -111,6 +113,8 @@ with open(sys.argv[1], "a", encoding="utf-8") as handle:
 done < <(printf '%s' "$targets_json" | python3 -c '
 import json, sys
 for target in json.load(sys.stdin).get("targets", []):
+    if target.get("kind") in {"record", "notebook"}:
+        continue
     print(target["route"] + "\t" + target["relative_path"])
 ') || fail "catalog enumeration failed"
 

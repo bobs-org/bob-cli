@@ -45,10 +45,11 @@ while (( $# )); do
 done
 case ${mode-} in
     targets)
-        printf '%s' '{"ok":true,"count":2,"targets":[{"route":"dev","relative_path":"dev.md"},{"route":"cash","relative_path":"cash.md"}]}'
+        printf '%s' '{"ok":true,"count":4,"targets":[{"route":"dev","relative_path":"dev.md","kind":"area"},{"route":"cash","relative_path":"cash.md","kind":"project"},{"route":"adventures/","relative_path":"adventures/","kind":"record"},{"route":"notes","relative_path":"notes.md","kind":"notebook"}]}'
         ;;
     tasks)
         # Route is consumed above; serve two tasks per route from $FAKE_ROUTE.
+        [[ ${FAKE_ROUTE-} == dev || ${FAKE_ROUTE-} == cash ]] || { echo "unexpected capture-tasks route: ${FAKE_ROUTE-}" >&2; exit 9; }
         if [[ ${FAKE_ROUTE-} == dev ]]; then
             printf '%s' '{"ok":true,"tasks":[{"ref":"10:aaaa","line":10,"text":"Install new UPS battery"},{"ref":"20:bbbb","line":20,"text":"Water the plants"}]}'
         else
