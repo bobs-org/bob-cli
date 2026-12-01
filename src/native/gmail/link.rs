@@ -1478,6 +1478,7 @@ fn print_json_report(outcome: &LinkOutcome) {
     ui::flush_stdout();
 }
 
+#[allow(dead_code)]
 pub(super) fn add_waiting_gone_counts(
     text: &str,
     dead: &BTreeSet<String>,

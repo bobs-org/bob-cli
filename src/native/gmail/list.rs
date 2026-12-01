@@ -20,11 +20,12 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
 use chrono::{DateTime, FixedOffset};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
@@ -32,7 +33,7 @@ use super::{
     config::GmailConfig,
     gog::Gog,
     ids,
-    note::index::{MailIndex, MailIndexBuilder, MailIndexEntry},
+    note::index::{frontmatter_from_bytes, MailIndex, MailIndexEntry},
     search_peek,
     sync::{
         archive_projection::{self, ArchiveReceiptView, ListReceiptProjection},
@@ -41,7 +42,9 @@ use super::{
     ui, GmailError,
 };
 use crate::native::{
-    done_archive, is_always_excluded_note_directory_name, style, style::Styler,
+    done_archive, is_always_excluded_note_directory_name, style,
+    style::Styler,
+    vault_cache::{self, CacheError},
 };
 
 /// Newest rows shown unless `--all` passes.
@@ -180,6 +183,55 @@ fn report(args: &ListArgs) -> Result<ListReport, GmailError> {
     })
 }
 
+pub(crate) const GMAIL_LIST_NAMESPACE: &str = "gmail-list-facts";
+const GMAIL_LIST_SCHEMA: u32 = 1;
+
+/// Note-local facts cached for `gmail list`.
+///
+/// `mail` keeps the saved-mail frontmatter inputs for index members only;
+/// general-only notes never contribute mail entries even when their
+/// frontmatter looks like mail. `targets` holds normalized wikilink targets
+/// for backlink counting, `urls` holds filtered Gmail URL digests for the
+/// waiting/gone footer, and `is_zorg` preserves the zorg-generated exclusion.
+/// Archive residence, folder membership, and the dead-link journal stay live
+/// inputs: they are re-applied from current paths and the current journal on
+/// every load, so journal-only edits change the result without invalidating
+/// facts. The configured link template is also applied post-load when labels
+/// are rendered.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct GmailListFact {
+    pub(crate) mail: MailFact,
+    pub(crate) targets: Vec<String>,
+    pub(crate) urls: Vec<UrlFact>,
+    pub(crate) is_zorg: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) enum MailFact {
+    NotMail,
+    Malformed,
+    Entry(MailEntryFact),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct MailEntryFact {
+    pub(crate) account: String,
+    pub(crate) thread_id: String,
+    pub(crate) title: String,
+    pub(crate) who: String,
+    pub(crate) started: String,
+    pub(crate) updated: String,
+    pub(crate) messages: u64,
+    pub(crate) turn: Option<String>,
+    pub(crate) turn_since: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct UrlFact {
+    pub(crate) digest: String,
+    pub(crate) resolvable: bool,
+}
+
 fn scan_list_notes(
     vault: &Path,
     folder: &Path,
@@ -193,32 +245,273 @@ fn scan_list_notes(
         )
     })?;
     let dead = super::link::dead_digests(vault);
-    let mut builder = MailIndexBuilder::new(link_template);
-    let mut backlink_sources = Vec::new();
-    let mut footer_counts = (0usize, 0usize);
-    scan_list_directory(
+    let paths = collect_list_paths(vault, folder)?;
+    let folder_fingerprint = folder.to_string_lossy().into_owned().into_bytes();
+    let (facts_by_path, cache_errors) = vault_cache::load_namespace_lenient(
         vault,
-        vault,
-        folder,
-        &dead,
-        &mut builder,
-        &mut backlink_sources,
-        &mut footer_counts,
-    )?;
-    let index = builder.finish();
-    let backlinks = count_backlinks_from_targets(&index, backlink_sources);
-    let footer = super::link::waiting_gone_footer_from_counts(footer_counts);
+        &paths,
+        GMAIL_LIST_NAMESPACE,
+        GMAIL_LIST_SCHEMA,
+        &folder_fingerprint,
+        |path, relative, bytes| {
+            parse_list_fact(path, relative, bytes, folder)
+                .map(|fact| vec![fact])
+        },
+    )
+    .map_err(|_| mail_index_io_error())?;
+    for error in &cache_errors {
+        if is_index_member_path(vault, folder, &error.path) {
+            return Err(mail_index_io_error());
+        }
+    }
+    let (index, backlinks, footer) =
+        rebuild_from_facts(folder, link_template, facts_by_path, &dead);
     Ok((index, backlinks, footer))
 }
 
-fn scan_list_directory(
+fn is_index_member_path(vault: &Path, folder: &Path, path: &Path) -> bool {
+    let relative = path.strip_prefix(vault).unwrap_or(path);
+    let inside = super::vault_walk::path_in_folder(relative, folder);
+    inside && path.extension().is_some_and(|extension| extension == "md")
+}
+
+fn parse_list_fact(
+    path: &Path,
+    relative_slash: &str,
+    bytes: &[u8],
+    folder: &Path,
+) -> Result<GmailListFact, CacheError> {
+    let relative = Path::new(relative_slash);
+    let inside_folder = super::vault_walk::path_in_folder(relative, folder);
+    let extension = path.extension();
+    let is_markdown =
+        extension.is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
+    let index_member =
+        inside_folder && extension.is_some_and(|extension| extension == "md");
+    let general_note = is_markdown
+        && relative.parent().is_none_or(|parent| {
+            parent.components().all(|component| {
+                let name = component.as_os_str();
+                !name.to_string_lossy().starts_with('.')
+                    && !is_always_excluded_note_directory_name(name)
+            })
+        });
+    let mail = if index_member {
+        let frontmatter = frontmatter_from_bytes(bytes).map_err(|_| {
+            CacheError::new(
+                path,
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "mail frontmatter is unreadable",
+                ),
+            )
+        })?;
+        parse_mail_fact(frontmatter)
+    } else {
+        MailFact::NotMail
+    };
+    let (targets, urls, is_zorg) = if general_note {
+        let Ok(contents) = std::str::from_utf8(bytes) else {
+            return Ok(GmailListFact {
+                mail,
+                targets: Vec::new(),
+                urls: Vec::new(),
+                is_zorg: false,
+            });
+        };
+        let targets = wikilink_targets(contents);
+        let is_zorg = super::vault_walk::is_zorg_generated(contents);
+        let mut urls = Vec::new();
+        for found in ids::find_gmail_urls(contents) {
+            if super::link::inline_link_destination(contents, &found) {
+                continue;
+            }
+            urls.push(UrlFact {
+                digest: super::save::sha256(found.url.as_bytes()),
+                resolvable: matches!(
+                    found.verdict,
+                    ids::GmailVerdict::Resolvable(_)
+                ),
+            });
+        }
+        (targets, urls, is_zorg)
+    } else {
+        (Vec::new(), Vec::new(), false)
+    };
+    Ok(GmailListFact {
+        mail,
+        targets,
+        urls,
+        is_zorg,
+    })
+}
+
+fn mail_field(frontmatter: &serde_yaml::Value, key: &str) -> Option<String> {
+    let value = frontmatter
+        .as_mapping()?
+        .get(serde_yaml::Value::String(key.to_string()))?;
+    match value {
+        serde_yaml::Value::String(value) => Some(value.clone()),
+        serde_yaml::Value::Number(value) => Some(value.to_string()),
+        _ => None,
+    }
+}
+
+fn parse_mail_fact(frontmatter: Option<serde_yaml::Value>) -> MailFact {
+    let Some(frontmatter) = frontmatter else {
+        return MailFact::NotMail;
+    };
+    if mail_field(&frontmatter, "content").as_deref() != Some("untrusted-email")
+        || mail_field(&frontmatter, "type").as_deref() != Some("[[mail]]")
+    {
+        return MailFact::NotMail;
+    }
+    let (Some(account), Some(thread_id), Some(title), Some(who)) = (
+        mail_field(&frontmatter, "gmail_account"),
+        mail_field(&frontmatter, "gmail_thread_id"),
+        mail_field(&frontmatter, "title"),
+        mail_field(&frontmatter, "who"),
+    ) else {
+        return MailFact::Malformed;
+    };
+    if account.is_empty()
+        || thread_id.is_empty()
+        || !thread_id.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return MailFact::Malformed;
+    }
+    MailFact::Entry(MailEntryFact {
+        account: account.clone(),
+        thread_id: thread_id.to_ascii_lowercase(),
+        title: title.clone(),
+        who: who.clone(),
+        started: mail_field(&frontmatter, "started").unwrap_or_default(),
+        updated: mail_field(&frontmatter, "updated").unwrap_or_default(),
+        messages: mail_field(&frontmatter, "messages")
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0),
+        turn: mail_field(&frontmatter, "turn")
+            .filter(|turn| matches!(turn.as_str(), "yours" | "theirs")),
+        turn_since: mail_field(&frontmatter, "turn_since"),
+    })
+}
+
+fn rebuild_from_facts(
+    folder: &Path,
+    link_template: &str,
+    facts_by_path: BTreeMap<String, Vec<GmailListFact>>,
+    dead: &BTreeSet<String>,
+) -> (MailIndex, BTreeMap<String, usize>, Option<String>) {
+    let mut found: BTreeMap<(String, String), Vec<MailIndexEntry>> =
+        BTreeMap::new();
+    let mut skipped_malformed = 0usize;
+    let mut backlink_sources = Vec::new();
+    let mut footer_counts = (0usize, 0usize);
+    for (relative_slash, mut fact_vec) in facts_by_path {
+        if fact_vec.len() != 1 {
+            continue;
+        }
+        let Some(fact) = fact_vec.pop() else {
+            continue;
+        };
+        match fact.mail {
+            MailFact::NotMail => {}
+            MailFact::Malformed => {
+                skipped_malformed += 1;
+            }
+            MailFact::Entry(entry) => {
+                let relative = Path::new(&relative_slash);
+                let inside =
+                    super::vault_walk::path_in_folder(relative, folder);
+                let is_member = inside
+                    && relative
+                        .extension()
+                        .is_some_and(|extension| extension == "md");
+                if !is_member {
+                    continue;
+                }
+                let label = super::note::label::render_saved(
+                    link_template,
+                    &entry.title,
+                    &entry.who,
+                );
+                let key = (
+                    entry.account.to_ascii_lowercase(),
+                    entry.thread_id.to_ascii_lowercase(),
+                );
+                found.entry(key).or_default().push(MailIndexEntry {
+                    account: entry.account,
+                    thread_id: entry.thread_id,
+                    path: relative_slash.clone(),
+                    title: entry.title,
+                    who: entry.who,
+                    label,
+                    started: entry.started,
+                    updated: entry.updated,
+                    messages: entry.messages,
+                    turn: entry.turn,
+                    turn_since: entry.turn_since,
+                });
+            }
+        }
+        if !fact.targets.is_empty() {
+            backlink_sources.push((relative_slash.clone(), fact.targets));
+        } else if !fact.urls.is_empty() || fact.is_zorg {
+            // Keep sources with no link targets out of the backlink pass;
+            // footer-only facts never affect backlink counts.
+        }
+        if !fact.urls.is_empty() {
+            let relative = Path::new(&relative_slash);
+            let inside = super::vault_walk::path_in_folder(relative, folder);
+            if !inside
+                && !done_archive::is_archive_path(relative)
+                && !fact.is_zorg
+            {
+                for url in &fact.urls {
+                    if dead.contains(&url.digest) {
+                        footer_counts.1 += 1;
+                    } else if url.resolvable {
+                        footer_counts.0 += 1;
+                    }
+                }
+            }
+        }
+    }
+    let mut index = MailIndex::default();
+    index.skipped_malformed = skipped_malformed;
+    for (identity, mut entries) in found {
+        entries.sort_by(|left, right| left.path.cmp(&right.path));
+        if entries.len() == 1 {
+            index.by_identity.insert(identity, entries.remove(0));
+        } else {
+            index.duplicates.push((
+                identity.0,
+                identity.1,
+                entries.into_iter().map(|entry| entry.path).collect(),
+            ));
+        }
+    }
+    let backlinks = count_backlinks_from_targets(&index, backlink_sources);
+    let footer = super::link::waiting_gone_footer_from_counts(footer_counts);
+    (index, backlinks, footer)
+}
+
+fn collect_list_paths(
+    vault: &Path,
+    folder: &Path,
+) -> Result<Vec<PathBuf>, GmailError> {
+    let mut paths = Vec::new();
+    collect_list_directory(vault, vault, folder, &mut paths)?;
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
+fn collect_list_directory(
     vault: &Path,
     directory: &Path,
     folder: &Path,
-    dead: &BTreeSet<String>,
-    builder: &mut MailIndexBuilder,
-    backlink_sources: &mut Vec<(String, Vec<String>)>,
-    footer_counts: &mut (usize, usize),
+    paths: &mut Vec<PathBuf>,
 ) -> Result<(), GmailError> {
     let relative_dir = directory.strip_prefix(vault).unwrap_or(directory);
     let inside_folder = super::vault_walk::path_in_folder(relative_dir, folder);
@@ -265,15 +558,7 @@ fn scan_list_directory(
                     && !is_always_excluded_note_directory_name(name)
             });
             if inside_folder || folder_below || general_dir {
-                scan_list_directory(
-                    vault,
-                    &path,
-                    folder,
-                    dead,
-                    builder,
-                    backlink_sources,
-                    footer_counts,
-                )?;
+                collect_list_directory(vault, &path, folder, paths)?;
             }
             continue;
         }
@@ -296,38 +581,7 @@ fn scan_list_directory(
         if !index_member && !general_note {
             continue;
         }
-        if index_member && !general_note {
-            let frontmatter = super::note::index::read_frontmatter(&path)
-                .map_err(|_| mail_index_io_error())?;
-            builder
-                .push_frontmatter(vault, &path, frontmatter)
-                .map_err(|_| mail_index_io_error())?;
-            continue;
-        }
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(_) if index_member => return Err(mail_index_io_error()),
-            Err(_) => continue,
-        };
-        if index_member {
-            builder
-                .push_bytes(vault, &path, &bytes)
-                .map_err(|_| mail_index_io_error())?;
-        }
-        let Ok(contents) = std::str::from_utf8(&bytes) else {
-            continue;
-        };
-        if general_note {
-            backlink_sources
-                .push((path_to_slashes(relative), wikilink_targets(contents)));
-        }
-        if general_note
-            && !inside_folder
-            && !done_archive::is_archive_path(relative)
-            && !super::vault_walk::is_zorg_generated(contents)
-        {
-            super::link::add_waiting_gone_counts(contents, dead, footer_counts);
-        }
+        paths.push(path);
     }
     Ok(())
 }
@@ -674,6 +928,7 @@ fn note_stem(path: &str) -> &str {
     strip_markdown_extension(path.rsplit('/').next().unwrap_or(path))
 }
 
+#[allow(dead_code)]
 fn path_to_slashes(path: &Path) -> String {
     path.components()
         .map(|component| component.as_os_str().to_string_lossy())

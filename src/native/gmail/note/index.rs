@@ -108,6 +108,7 @@ impl MailIndexBuilder {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub(crate) fn push_bytes(
         &mut self,
         vault: &Path,
