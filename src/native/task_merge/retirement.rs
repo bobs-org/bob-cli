@@ -19,25 +19,25 @@ use std::{
 use super::{
     super::{
         capture_pomodoros,
+        dependent_moves::{
+            absorb_plain_links_between, dependent_waits_on,
+            find_open_dependents, plan_dependent_moves, remove_blocks_entry,
+            resolve_dependency_identity, MoveContext, MovePolicy, MoveRequest,
+        },
         note_tasks::{self, NoteTaskSettings},
         pomodoro,
         relation_labels::relation_label_key,
         task_cancel,
         task_dependencies::{
-            self, block_link_spans, blocks as blocks_mod,
-            format as dependency_format, parse as dependency_parse,
+            blocks as blocks_mod, format as dependency_format,
+            parse as dependency_parse,
         },
         task_locator::TaskLocator,
         task_move::VaultSnapshot,
         task_relations::{
             self as task_relations, format as relation_format,
-            label::normalize_relation_label,
-            parse as relation_parse, plan as relation_plan,
-            resolve::resolve_relation_target_path,
-            ties::{
-                drop_plain_link_entries, AbsorbedPlainLink, DropOutcome,
-                TaskRelationEndpoint,
-            },
+            label::normalize_relation_label, parse as relation_parse,
+            plan as relation_plan, ties::AbsorbedPlainLink,
         },
         task_status_hooks::{self, scan_pomodoros},
         vault_links::{LinkResolution, NoteIndex},
@@ -48,13 +48,11 @@ use super::{
     },
 };
 
-/// One open task that waits on a merge source.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct OpenDependent {
-    pub(crate) path: PathBuf,
-    pub(crate) block_id: Option<String>,
-    pub(crate) description: String,
-    pub(crate) line_index: usize,
+fn move_context<'a>(context: &MergeContext<'a>) -> MoveContext<'a> {
+    MoveContext {
+        task_settings: context.task_settings,
+        note_index: context.note_index,
+    }
 }
 
 /// How a source resolves against already-retired state.
@@ -99,570 +97,6 @@ pub(crate) fn normalize_merge_label(raw: &str) -> Result<String, MergeError> {
 /// Canonical section provenance reason for a note plus heading.
 pub(crate) fn section_provenance_reason(note: &str, heading: &str) -> String {
     format!("📥 merged into [[{note}#{heading}]]")
-}
-
-/// Resolve a Depends-On link `(target, block)` to a vault identity.
-/// Empty targets resolve to the dependent's own note; missing or
-/// ambiguous notes return `None` so callers preserve them
-/// conservatively.
-fn resolve_dependency_identity(
-    index: &NoteIndex,
-    dependent_path: &Path,
-    target: &str,
-    block_id: &str,
-) -> Option<(PathBuf, String)> {
-    let trimmed = target.trim();
-    if trimmed.is_empty() {
-        return Some((dependent_path.to_path_buf(), block_id.to_string()));
-    }
-    match index.resolve_detailed(Some(dependent_path), trimmed) {
-        LinkResolution::Found(path) => Some((path, block_id.to_string())),
-        LinkResolution::Ambiguous | LinkResolution::Missing => None,
-    }
-}
-
-/// Scan every note for open tasks whose accepted Depends-On line names
-/// one of `sources`. Malformed lines, code spans, and unresolvable
-/// targets are skipped conservatively.
-pub(crate) fn find_open_dependents(
-    notes: &BTreeMap<PathBuf, String>,
-    sources: &BTreeSet<(PathBuf, String)>,
-    context: &MergeContext<'_>,
-) -> Vec<OpenDependent> {
-    let index = context.note_index.with_additional(notes.keys().cloned());
-    let mut dependents = Vec::new();
-    for (path, contents) in notes {
-        let lines: Vec<&str> = contents.lines().collect();
-        if lines.is_empty() {
-            continue;
-        }
-        let fenced = task_status_hooks::fenced_lines(&lines, 0..lines.len());
-        let scan = note_tasks::scan(contents, context.task_settings);
-        for task in scan.tasks() {
-            if !task.status_type.is_open() {
-                continue;
-            }
-            let Some(child) = dependency_parse::dependency_child_of(
-                &lines,
-                &fenced,
-                task.line_index,
-            ) else {
-                continue;
-            };
-            let dependency_parse::DependencyLine::Accepted { links, .. } =
-                &child.parsed
-            else {
-                continue;
-            };
-            let mut waits_on_source = false;
-            for link in links {
-                let Some(identity) = resolve_dependency_identity(
-                    &index,
-                    path,
-                    &link.target,
-                    &link.block_id,
-                ) else {
-                    continue;
-                };
-                if sources.contains(&identity) {
-                    waits_on_source = true;
-                    break;
-                }
-            }
-            if waits_on_source {
-                dependents.push(OpenDependent {
-                    path: path.clone(),
-                    block_id: task.block_id.clone(),
-                    description: task.description.clone(),
-                    line_index: task.line_index,
-                });
-            }
-        }
-    }
-    dependents.sort();
-    dependents.dedup();
-    dependents
-}
-
-/// Whether `from` reaches `to` following `edges`.
-fn reaches(
-    edges: &BTreeMap<(PathBuf, String), BTreeSet<(PathBuf, String)>>,
-    from: &(PathBuf, String),
-    to: &(PathBuf, String),
-) -> bool {
-    let mut visited: BTreeSet<(PathBuf, String)> = BTreeSet::new();
-    let mut stack = vec![from.clone()];
-    while let Some(node) = stack.pop() {
-        if node == *to && node != *from {
-            return true;
-        }
-        if !visited.insert(node.clone()) {
-            continue;
-        }
-        if let Some(next) = edges.get(&node) {
-            for target in next {
-                if target == to {
-                    return true;
-                }
-                if !visited.contains(target) {
-                    stack.push(target.clone());
-                }
-            }
-        }
-    }
-    false
-}
-
-/// Validate the proposed batch graph: every `D -> T` repoint must not
-/// let `T` reach `D`. Existing unrelated cycles never refuse an
-/// unchanged repeat because only proposed edges are tested.
-pub(crate) fn validate_repoint_cycles(
-    notes: &BTreeMap<PathBuf, String>,
-    repoints: &[((PathBuf, String), (PathBuf, String))],
-    sources: &BTreeSet<(PathBuf, String)>,
-    context: &MergeContext<'_>,
-) -> Result<(), MergeError> {
-    let mut edges =
-        task_status_hooks::merge_dependency_edges(notes, context.task_settings);
-    for (dependent, target) in repoints {
-        let targets = edges.entry(dependent.clone()).or_default();
-        targets.retain(|current| !sources.contains(current));
-        targets.insert(target.clone());
-    }
-    for (dependent, target) in repoints {
-        if reaches(&edges, target, dependent) {
-            return Err(MergeError::new(
-                "merge_dependency_cycle",
-                format!(
-                    "“{}” would wait on “{}”, which already waits on it",
-                    display_identity(dependent),
-                    display_identity(target),
-                ),
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn display_identity(identity: &(PathBuf, String)) -> String {
-    format!("{}#^{}", identity.0.display(), identity.1)
-}
-
-/// Repoint every open dependent of `sources` (except `target`) to
-/// `target` inside `staged`. Depends-On links are deduplicated by
-/// resolved identity while preserving order; canonical child lines,
-/// `[dependsOn::]`/`[id::]` fields, and both BLOCKS mirrors are
-/// updated. Malformed dependency content is preserved untouched.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn repoint_dependents(
-    staged: &mut BTreeMap<PathBuf, String>,
-    dependents: &[OpenDependent],
-    sources: &BTreeSet<(PathBuf, String)>,
-    target: &(PathBuf, String),
-    context: &MergeContext<'_>,
-) -> Result<(Vec<String>, Vec<String>), MergeError> {
-    let mut repointed = Vec::new();
-    let mut warnings = Vec::new();
-    // Snapshot the index once; staged paths never change, only bytes.
-    let index = context.note_index.with_additional(staged.keys().cloned());
-    for dependent in dependents {
-        let Some(block_id) = dependent.block_id.as_deref() else {
-            return Err(MergeError::new(
-                "merge_dependent_missing_id",
-                format!(
-                    "“{}” in {}:{} depends on a merge source but has no block id; add an id before merging",
-                    dependent.description,
-                    dependent.path.display(),
-                    dependent.line_index + 1,
-                ),
-            ));
-        };
-        let identity = (dependent.path.clone(), block_id.to_string());
-        if identity == *target {
-            continue;
-        }
-        let Some(contents) = staged.get(&dependent.path).cloned() else {
-            continue;
-        };
-        let lines: Vec<&str> = contents.lines().collect();
-        let fenced = task_status_hooks::fenced_lines(&lines, 0..lines.len());
-        let scan = note_tasks::scan(&contents, context.task_settings);
-        let Some(task) = scan
-            .tasks()
-            .iter()
-            .find(|task| task.block_id.as_deref() == Some(block_id))
-        else {
-            continue;
-        };
-        if !task.status_type.is_open() {
-            continue;
-        }
-        let Some(child) = dependency_parse::dependency_child_of(
-            &lines,
-            &fenced,
-            task.line_index,
-        ) else {
-            continue;
-        };
-        let dependency_parse::DependencyLine::Accepted { links, .. } =
-            &child.parsed
-        else {
-            // Preserve malformed/uncertain content conservatively.
-            continue;
-        };
-        let original_child =
-            lines.get(child.line_index).unwrap_or(&"").to_string();
-        let spans = block_link_spans(&original_child);
-        if spans.len() != links.len() {
-            return Err(MergeError::new(
-                "merge_dependency_uncertain",
-                format!(
-                    "cannot safely repoint dependencies for ^{} in {}: parsed link spans do not match",
-                    block_id,
-                    dependent.path.display(),
-                ),
-            ));
-        }
-        let mut ordered: Vec<(PathBuf, String)> = Vec::new();
-        let mut seen: BTreeSet<(PathBuf, String)> = BTreeSet::new();
-        let mut link_texts = Vec::new();
-        let mut has_unresolved = false;
-        for (link, span) in links.iter().zip(&spans) {
-            let Some(resolved) = resolve_dependency_identity(
-                &index,
-                &dependent.path,
-                &link.target,
-                &link.block_id,
-            ) else {
-                has_unresolved = true;
-                link_texts.push(
-                    original_child[span.full_start..span.full_end].to_string(),
-                );
-                warnings.push(format!(
-                    "kept unresolved or ambiguous dependency [[{}#^{}]] on {}#^{}",
-                    link.target,
-                    link.block_id,
-                    dependent.path.display(),
-                    block_id,
-                ));
-                continue;
-            };
-            let mapped = if sources.contains(&resolved) {
-                target.clone()
-            } else {
-                resolved
-            };
-            if seen.insert(mapped.clone()) {
-                link_texts.push(dependency_format::canonical_link(
-                    &mapped.0,
-                    &mapped.1,
-                    &dependent.path,
-                    &index,
-                ));
-                ordered.push(mapped);
-            }
-        }
-        // Drop the dependent's own identity if a self-edge would form;
-        // the cycle validator refuses the batch first, so reaching here
-        // means the self reference came from deduplication order.
-        let mut note_lines: Vec<String> =
-            contents.lines().map(str::to_string).collect();
-        if link_texts.is_empty() {
-            note_lines.remove(child.line_index);
-        } else {
-            note_lines[child.line_index] =
-                task_status_hooks::rebuild_child_line(
-                    &original_child,
-                    &link_texts,
-                );
-        }
-        // Rebuild derived fields from the kept dependency ids.
-        let task_line =
-            note_lines.get(task.line_index).cloned().unwrap_or_default();
-        let metadata =
-            task_status_hooks::task_metadata(&task_line, Some(block_id));
-        let mut kept_field_ids: Vec<String> = Vec::new();
-        let mut seen_fields = BTreeSet::new();
-        for (path, block) in &ordered {
-            let Ok(id) = task_dependencies::dependency_id(path, block) else {
-                continue;
-            };
-            if seen_fields.insert(id.clone()) {
-                kept_field_ids.push(id);
-            }
-        }
-        // R4 keeps unaccounted [dependsOn::] values as healing breadcrumbs
-        // while any accepted line target remains unresolved. Mirror that
-        // production policy instead of erasing metadata whose identity is
-        // still uncertain.
-        if has_unresolved {
-            for id in &metadata.depends_on {
-                if seen_fields.insert(id.clone()) {
-                    kept_field_ids.push(id.clone());
-                }
-            }
-        }
-        // Preserve the existing task id; only the dependsOn list
-        // changes. The child-line edit never touches the task line's
-        // own fields, so the pre-edit metadata still holds the id.
-        let updated_task_line = task_status_hooks::set_task_fields(
-            &task_line,
-            metadata.task_id.as_deref(),
-            &kept_field_ids,
-        );
-        note_lines[task.line_index] = updated_task_line;
-        let ending = dependency_format::note_line_ending(&contents);
-        let final_newline = dependency_format::has_final_newline(&contents);
-        let mut updated = note_lines.join(ending);
-        if final_newline && !note_lines.is_empty() {
-            updated.push_str(ending);
-        }
-        staged.insert(dependent.path.clone(), updated);
-        // BLOCKS mirrors: detach from every source, attach to target.
-        for source in sources {
-            remove_blocks_entry(staged, source, &identity, context);
-        }
-        add_blocks_entry(staged, target, &identity, context)?;
-        repointed.push(format!("{}#^{}", dependent.path.display(), block_id));
-    }
-    repointed.sort();
-    repointed.dedup();
-    warnings.sort();
-    warnings.dedup();
-    Ok((repointed, warnings))
-}
-
-/// Read the `[id::]` of the task at `line_index` by re-scanning the
-/// Remove `dependent` from `owner`'s BLOCKS line, dropping the line when
-/// it becomes empty. Malformed BLOCKS lines are left alone.
-fn remove_blocks_entry(
-    staged: &mut BTreeMap<PathBuf, String>,
-    owner: &(PathBuf, String),
-    dependent: &(PathBuf, String),
-    context: &MergeContext<'_>,
-) {
-    let Some(contents) = staged.get(&owner.0).cloned() else {
-        return;
-    };
-    let lines: Vec<&str> = contents.lines().collect();
-    if lines.is_empty() {
-        return;
-    }
-    let fenced = task_status_hooks::fenced_lines(&lines, 0..lines.len());
-    let scan = note_tasks::scan(&contents, context.task_settings);
-    let Some(task) = scan
-        .tasks()
-        .iter()
-        .find(|task| task.block_id.as_deref() == Some(owner.1.as_str()))
-    else {
-        return;
-    };
-    let children =
-        blocks_mod::blocks_children_of(&lines, &fenced, task.line_index);
-    let Some(child) = children.first() else {
-        return;
-    };
-    let blocks_mod::BlocksLine::Accepted { links, .. } = &child.parsed else {
-        return;
-    };
-    let index = context.note_index.with_additional(staged.keys().cloned());
-    let mut kept: Vec<String> = Vec::new();
-    let mut removed = false;
-    for link in links {
-        let resolved = resolve_dependency_identity(
-            &index,
-            &owner.0,
-            &link.target,
-            &link.block_id,
-        );
-        if resolved.as_ref() == Some(dependent) {
-            removed = true;
-            continue;
-        }
-        kept.push(if link.target.is_empty() {
-            format!("[[#^{}]]", link.block_id)
-        } else {
-            format!("[[{}#^{}]]", link.target, link.block_id)
-        });
-    }
-    if !removed {
-        return;
-    }
-    let mut note_lines: Vec<String> =
-        contents.lines().map(str::to_string).collect();
-    if kept.is_empty() {
-        note_lines.remove(child.line_index);
-    } else {
-        let original = lines.get(child.line_index).unwrap_or(&"").to_string();
-        let indent_len = original
-            .bytes()
-            .take_while(|byte| matches!(byte, b' ' | b'\t'))
-            .count();
-        let indent = original[..indent_len].to_string();
-        note_lines[child.line_index] =
-            blocks_mod::format_blocks_line(&indent, &kept);
-    }
-    let ending = dependency_format::note_line_ending(&contents);
-    let final_newline = dependency_format::has_final_newline(&contents);
-    let mut updated = note_lines.join(ending);
-    if final_newline && !note_lines.is_empty() {
-        updated.push_str(ending);
-    }
-    staged.insert(owner.0.clone(), updated);
-}
-
-/// Remove generated prerequisite mirrors for a dependent once it is
-/// cancelled. Its Depends-On child remains on the tombstone as history;
-/// reconciliation no longer projects a closed dependent into BLOCKS.
-fn remove_cancelled_prerequisite_mirrors(
-    staged: &mut BTreeMap<PathBuf, String>,
-    dependent: &(PathBuf, String),
-    context: &MergeContext<'_>,
-) {
-    let Some(contents) = staged.get(&dependent.0).cloned() else {
-        return;
-    };
-    let lines: Vec<&str> = contents.lines().collect();
-    if lines.is_empty() {
-        return;
-    }
-    let fenced = task_status_hooks::fenced_lines(&lines, 0..lines.len());
-    let scan = note_tasks::scan(&contents, context.task_settings);
-    let Some(task) = scan
-        .tasks()
-        .iter()
-        .find(|task| task.block_id.as_deref() == Some(dependent.1.as_str()))
-    else {
-        return;
-    };
-    let Some(child) =
-        dependency_parse::dependency_child_of(&lines, &fenced, task.line_index)
-    else {
-        return;
-    };
-    let dependency_parse::DependencyLine::Accepted { links, .. } =
-        &child.parsed
-    else {
-        return;
-    };
-    let index = context.note_index.with_additional(staged.keys().cloned());
-    let prerequisites = links
-        .iter()
-        .filter_map(|link| {
-            resolve_dependency_identity(
-                &index,
-                &dependent.0,
-                &link.target,
-                &link.block_id,
-            )
-        })
-        .collect::<BTreeSet<_>>();
-    for prerequisite in prerequisites {
-        remove_blocks_entry(staged, &prerequisite, dependent, context);
-    }
-}
-
-/// Add `dependent` to `owner`'s BLOCKS line, creating the line when
-/// absent. Entries are deduplicated by resolved identity.
-fn add_blocks_entry(
-    staged: &mut BTreeMap<PathBuf, String>,
-    owner: &(PathBuf, String),
-    dependent: &(PathBuf, String),
-    context: &MergeContext<'_>,
-) -> Result<(), MergeError> {
-    let Some(contents) = staged.get(&owner.0).cloned() else {
-        return Ok(());
-    };
-    let lines: Vec<&str> = contents.lines().collect();
-    if lines.is_empty() {
-        return Ok(());
-    }
-    let fenced = task_status_hooks::fenced_lines(&lines, 0..lines.len());
-    let scan = note_tasks::scan(&contents, context.task_settings);
-    let Some(task) = scan
-        .tasks()
-        .iter()
-        .find(|task| task.block_id.as_deref() == Some(owner.1.as_str()))
-    else {
-        return Ok(());
-    };
-    let index = context.note_index.with_additional(staged.keys().cloned());
-    let children =
-        blocks_mod::blocks_children_of(&lines, &fenced, task.line_index);
-    if let Some(child) = children.first() {
-        let blocks_mod::BlocksLine::Accepted { links, .. } = &child.parsed
-        else {
-            return Ok(());
-        };
-        for link in links {
-            let resolved = resolve_dependency_identity(
-                &index,
-                &owner.0,
-                &link.target,
-                &link.block_id,
-            );
-            if resolved.as_ref() == Some(dependent) {
-                return Ok(());
-            }
-        }
-        let mut kept: Vec<String> = links
-            .iter()
-            .map(|link| {
-                if link.target.is_empty() {
-                    format!("[[#^{}]]", link.block_id)
-                } else {
-                    format!("[[{}#^{}]]", link.target, link.block_id)
-                }
-            })
-            .collect();
-        kept.push(dependency_format::canonical_link(
-            &dependent.0,
-            &dependent.1,
-            &owner.0,
-            &index,
-        ));
-        blocks_mod::sort_blocks_links(&mut kept);
-        kept.dedup();
-        let original = lines.get(child.line_index).unwrap_or(&"").to_string();
-        let indent_len = original
-            .bytes()
-            .take_while(|byte| matches!(byte, b' ' | b'\t'))
-            .count();
-        let indent = original[..indent_len].to_string();
-        let mut note_lines: Vec<String> =
-            contents.lines().map(str::to_string).collect();
-        note_lines[child.line_index] =
-            blocks_mod::format_blocks_line(&indent, &kept);
-        let ending = dependency_format::note_line_ending(&contents);
-        let final_newline = dependency_format::has_final_newline(&contents);
-        let mut updated = note_lines.join(ending);
-        if final_newline && !note_lines.is_empty() {
-            updated.push_str(ending);
-        }
-        staged.insert(owner.0.clone(), updated);
-        return Ok(());
-    }
-    // No BLOCKS line: insert one at the canonical slot.
-    let slot = blocks_mod::blocks_insert_slot(&lines, &fenced, task.line_index);
-    let link = dependency_format::canonical_link(
-        &dependent.0,
-        &dependent.1,
-        &owner.0,
-        &index,
-    );
-    let text = blocks_mod::format_blocks_line(&slot.indent, &[link]);
-    let mut note_lines: Vec<String> =
-        contents.lines().map(str::to_string).collect();
-    let at = slot.line_index.min(note_lines.len());
-    note_lines.insert(at, text);
-    let ending = dependency_format::note_line_ending(&contents);
-    let final_newline = dependency_format::has_final_newline(&contents);
-    let mut updated = note_lines.join(ending);
-    if final_newline && !note_lines.is_empty() {
-        updated.push_str(ending);
-    }
-    staged.insert(owner.0.clone(), updated);
-    Ok(())
 }
 
 /// Collect a source's own open prerequisites (retained, not
@@ -1603,162 +1037,56 @@ pub(crate) fn cancel_source(
     })
 }
 
-/// Remove plain LINKS entries between one repointed dependent and the
-/// merge target. `owner` is the task whose LINKS child is being examined;
-/// `other` is the paired task. The dependency direction is from the owner's
-/// point of view and is copied into each additive report row.
-fn absorb_plain_links_between(
+/// Remove generated prerequisite mirrors for a dependent once it is
+/// cancelled. Its Depends-On child remains on the tombstone as history;
+/// reconciliation no longer projects a closed dependent into BLOCKS.
+fn remove_cancelled_prerequisite_mirrors(
     staged: &mut BTreeMap<PathBuf, String>,
-    owner: &(PathBuf, String),
-    other: &(PathBuf, String),
-    dependency: &'static str,
+    dependent: &(PathBuf, String),
     context: &MergeContext<'_>,
-) -> Vec<AbsorbedPlainLink> {
-    if owner == other {
-        return Vec::new();
+) {
+    let Some(contents) = staged.get(&dependent.0).cloned() else {
+        return;
+    };
+    let lines: Vec<&str> = contents.lines().collect();
+    if lines.is_empty() {
+        return;
     }
-    let Some(owner_contents) = staged.get(&owner.0).cloned() else {
-        return Vec::new();
-    };
-    let Some(other_contents) = staged.get(&other.0) else {
-        return Vec::new();
-    };
-    let owner_scan = note_tasks::scan(&owner_contents, context.task_settings);
-    let mut owner_tasks = owner_scan
+    let fenced = task_status_hooks::fenced_lines(&lines, 0..lines.len());
+    let scan = note_tasks::scan(&contents, context.task_settings);
+    let Some(task) = scan
         .tasks()
         .iter()
-        .filter(|task| task.block_id.as_deref() == Some(owner.1.as_str()));
-    let Some(owner_task) = owner_tasks.next() else {
-        return Vec::new();
+        .find(|task| task.block_id.as_deref() == Some(dependent.1.as_str()))
+    else {
+        return;
     };
-    if owner_tasks.next().is_some() {
-        return Vec::new();
-    }
-    let other_scan = note_tasks::scan(other_contents, context.task_settings);
-    let mut other_tasks = other_scan
-        .tasks()
+    let Some(child) =
+        dependency_parse::dependency_child_of(&lines, &fenced, task.line_index)
+    else {
+        return;
+    };
+    let dependency_parse::DependencyLine::Accepted { links, .. } =
+        &child.parsed
+    else {
+        return;
+    };
+    let index = context.note_index.with_additional(staged.keys().cloned());
+    let prerequisites = links
         .iter()
-        .filter(|task| task.block_id.as_deref() == Some(other.1.as_str()));
-    let Some(other_task) = other_tasks.next() else {
-        return Vec::new();
-    };
-    if other_tasks.next().is_some() {
-        return Vec::new();
+        .filter_map(|link| {
+            resolve_dependency_identity(
+                &index,
+                &dependent.0,
+                &link.target,
+                &link.block_id,
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    let move_ctx = move_context(context);
+    for prerequisite in prerequisites {
+        remove_blocks_entry(staged, &prerequisite, dependent, &move_ctx);
     }
-
-    let lines = task_status_hooks::logical_lines(&owner_contents);
-    let line_refs: Vec<&str> = lines.to_vec();
-    let fenced =
-        task_status_hooks::fenced_lines(&line_refs, 0..line_refs.len());
-    let children = relation_parse::links_children_of(
-        &line_refs,
-        &fenced,
-        owner_task.line_index,
-    );
-    if children.is_empty() {
-        return Vec::new();
-    }
-    let note_index = context.note_index.with_additional(staged.keys().cloned());
-    let source_endpoint = TaskRelationEndpoint {
-        path: owner.0.to_string_lossy().replace('\\', "/"),
-        line: owner_task.line_index + 1,
-        block_id: Some(owner.1.clone()),
-        text: owner_task.description.clone(),
-    };
-    let target_endpoint = TaskRelationEndpoint {
-        path: other.0.to_string_lossy().replace('\\', "/"),
-        line: other_task.line_index + 1,
-        block_id: Some(other.1.clone()),
-        text: other_task.description.clone(),
-    };
-    let mut edits = Vec::<(usize, Option<String>)>::new();
-    let mut reports = Vec::new();
-    for child in children {
-        let Some(line) = line_refs.get(child.line_index) else {
-            continue;
-        };
-        let child_reports = match &child.parsed {
-            task_relations::LinksLine::Accepted { entries, .. } => entries
-                .iter()
-                .filter(|entry| entry.label.is_none())
-                .filter(|entry| {
-                    resolve_relation_target_path(
-                        &owner.0,
-                        &entry.target,
-                        &note_index,
-                        |path| staged.contains_key(path),
-                    )
-                    .is_some_and(|path| {
-                        path == other.0 && entry.block_id == other.1
-                    })
-                })
-                .map(|_| AbsorbedPlainLink {
-                    path: owner.0.to_string_lossy().replace('\\', "/"),
-                    line: child.line_index + 1,
-                    source: source_endpoint.clone(),
-                    target: target_endpoint.clone(),
-                    dependency: dependency.to_string(),
-                })
-                .collect::<Vec<_>>(),
-            task_relations::LinksLine::Empty
-            | task_relations::LinksLine::Malformed
-            | task_relations::LinksLine::NotALine => Vec::new(),
-        };
-        if child_reports.is_empty() {
-            continue;
-        }
-        let outcome = drop_plain_link_entries(line, |entry| {
-            entry.label.is_none()
-                && resolve_relation_target_path(
-                    &owner.0,
-                    &entry.target,
-                    &note_index,
-                    |path| staged.contains_key(path),
-                )
-                .is_some_and(|path| {
-                    path == other.0 && entry.block_id == other.1
-                })
-        });
-        match outcome {
-            DropOutcome::Rewritten { line, .. } => {
-                edits.push((child.line_index, Some(line)));
-                reports.extend(child_reports);
-            }
-            DropOutcome::DeleteLine { .. } => {
-                edits.push((child.line_index, None));
-                reports.extend(child_reports);
-            }
-            DropOutcome::Unchanged | DropOutcome::Malformed => {}
-        }
-    }
-    if edits.is_empty() {
-        return Vec::new();
-    }
-    let ending = dependency_format::note_line_ending(&owner_contents);
-    let final_newline = dependency_format::has_final_newline(&owner_contents);
-    let mut rewritten: Vec<String> =
-        lines.iter().map(|line| line.to_string()).collect();
-    edits.sort_by(|left, right| right.0.cmp(&left.0));
-    for (line_index, replacement) in edits {
-        if line_index >= rewritten.len() {
-            continue;
-        }
-        if let Some(line) = replacement {
-            rewritten[line_index] = line;
-        } else {
-            rewritten.remove(line_index);
-        }
-    }
-    let joined = rewritten.join(ending);
-    staged.insert(
-        owner.0.clone(),
-        if final_newline {
-            format!("{joined}{ending}")
-        } else {
-            joined
-        },
-    );
-    reports
 }
 
 /// Full retirement step used by the integration phase and covered by
@@ -1792,7 +1120,8 @@ pub(crate) fn apply_retirement(
 
     // Section destinations refuse any open dependent: there is no task
     // endpoint for them to wait on.
-    let dependents = find_open_dependents(&staged, &sources, context);
+    let move_ctx = move_context(context);
+    let dependents = find_open_dependents(&staged, &sources, &move_ctx);
     let section_heading = match &request.target {
         MergeContainer::Section {
             note: _,
@@ -1831,33 +1160,27 @@ pub(crate) fn apply_retirement(
         return Err(MergeError::new("merge_section_has_dependents", message));
     }
 
-    // Cycle validation over the complete proposed batch graph.
+    // Shared refusing planner: complete-batch cycle validation, missing
+    // ids, Depends-On rewrites, BLOCKS mirrors, and target id stamping.
     let mut graph_warnings = Vec::new();
     if let Some(target) = &target_identity {
-        let repoints: Vec<((PathBuf, String), (PathBuf, String))> = dependents
+        let source_order = prepared
+            .sources
             .iter()
-            .filter_map(|dependent| {
-                let block_id = dependent.block_id.as_ref()?;
-                Some((
-                    (dependent.path.clone(), block_id.clone()),
-                    target.clone(),
-                ))
-            })
-            .filter(|(dependent, _)| dependent != target)
+            .filter(|source| source.disposition == SourceDisposition::Open)
+            .map(|source| (source.path.clone(), source.block_id.clone()))
             .collect();
-        validate_repoint_cycles(&staged, &repoints, &sources, context)?;
-        // Stage graph changes before cancellation recovery.
-        let (repointed, warnings) = repoint_dependents(
+        let move_plan = plan_dependent_moves(
             &mut staged,
-            &dependents,
-            &sources,
-            target,
-            context,
-        )?;
-        graph_warnings = warnings;
-        if !repointed.is_empty() {
-            stamp_target_dependency_id(&mut staged, target, context);
-        }
+            &MoveRequest {
+                sources: source_order,
+                targets: vec![target.clone()],
+            },
+            &move_ctx,
+            MovePolicy::MERGE,
+        )
+        .map_err(|error| MergeError::new(error.code, error.message))?;
+        graph_warnings = move_plan.warnings;
     }
 
     // Provenance + cancellation per open source, in typed order.
@@ -1888,12 +1211,12 @@ pub(crate) fn apply_retirement(
                 let dependent_identity =
                     (dependent.path.clone(), block_id.to_string());
                 if dependent_identity == *target
-                    || !pre_repoint_waited_on(
-                        snapshot,
+                    || !dependent_waits_on(
+                        &snapshot.notes,
                         &dependent.path,
                         block_id,
                         &identity,
-                        context,
+                        &move_ctx,
                     )
                 {
                     continue;
@@ -1903,14 +1226,14 @@ pub(crate) fn apply_retirement(
                     &dependent_identity,
                     target,
                     "source_waits_on_target",
-                    context,
+                    &move_ctx,
                 ));
                 absorbed_plain_links.extend(absorb_plain_links_between(
                     &mut staged,
                     target,
                     &dependent_identity,
                     "target_waits_on_source",
-                    context,
+                    &move_ctx,
                 ));
             }
             let reason = format!(
@@ -1981,12 +1304,12 @@ pub(crate) fn apply_retirement(
                 };
                 // Attribute dependents to the source they waited on by
                 // re-resolving the pre-repoint snapshot.
-                pre_repoint_waited_on(
-                    snapshot,
+                dependent_waits_on(
+                    &snapshot.notes,
                     &dependent.path,
                     block_id,
                     &identity,
-                    context,
+                    &move_ctx,
                 )
             })
             .map(|dependent| {
@@ -2024,108 +1347,6 @@ pub(crate) fn apply_retirement(
         }
     }
     Ok((staged, reports))
-}
-
-/// Reconciliation assigns an encodable canonical id to a task the first
-/// time another task depends on it. Keep that projection in the merge
-/// postimage so the production dependency reconciler is already a no-op.
-fn stamp_target_dependency_id(
-    staged: &mut BTreeMap<PathBuf, String>,
-    target: &(PathBuf, String),
-    context: &MergeContext<'_>,
-) {
-    let Some(contents) = staged.get(&target.0).cloned() else {
-        return;
-    };
-    let Some(line_index) = note_tasks::scan(&contents, context.task_settings)
-        .tasks()
-        .iter()
-        .find(|task| task.block_id.as_deref() == Some(target.1.as_str()))
-        .map(|task| task.line_index)
-    else {
-        return;
-    };
-    let Some(line) = contents.lines().nth(line_index) else {
-        return;
-    };
-    let metadata = task_status_hooks::task_metadata(line, Some(&target.1));
-    if metadata.task_id.is_some() {
-        return;
-    }
-    let Ok(canonical) = task_dependencies::dependency_id(&target.0, &target.1)
-    else {
-        return;
-    };
-    let mut lines = contents
-        .split_inclusive('\n')
-        .map(str::to_string)
-        .collect::<Vec<_>>();
-    let Some(line) = lines.get_mut(line_index) else {
-        return;
-    };
-    let ending = if line.ends_with("\r\n") {
-        "\r\n"
-    } else if line.ends_with('\n') {
-        "\n"
-    } else {
-        ""
-    };
-    let body = line.strip_suffix(ending).unwrap_or(line);
-    let updated = task_status_hooks::set_task_fields(
-        body,
-        Some(&canonical),
-        &metadata.depends_on,
-    );
-    *line = format!("{updated}{ending}");
-    staged.insert(target.0.clone(), lines.concat());
-}
-
-fn pre_repoint_waited_on(
-    snapshot: &VaultSnapshot,
-    dependent_path: &Path,
-    dependent_block: &str,
-    source: &(PathBuf, String),
-    context: &MergeContext<'_>,
-) -> bool {
-    let Some(contents) = snapshot.notes.get(dependent_path) else {
-        return false;
-    };
-    let lines: Vec<&str> = contents.lines().collect();
-    if lines.is_empty() {
-        return false;
-    }
-    let fenced = task_status_hooks::fenced_lines(&lines, 0..lines.len());
-    let scan = note_tasks::scan(contents, context.task_settings);
-    let Some(task) = scan
-        .tasks()
-        .iter()
-        .find(|task| task.block_id.as_deref() == Some(dependent_block))
-    else {
-        return false;
-    };
-    let Some(child) =
-        dependency_parse::dependency_child_of(&lines, &fenced, task.line_index)
-    else {
-        return false;
-    };
-    let dependency_parse::DependencyLine::Accepted { links, .. } =
-        &child.parsed
-    else {
-        return false;
-    };
-    let index = context
-        .note_index
-        .with_additional(snapshot.notes.keys().cloned());
-    links.iter().any(|link| {
-        resolve_dependency_identity(
-            &index,
-            dependent_path,
-            &link.target,
-            &link.block_id,
-        )
-        .as_ref()
-            == Some(source)
-    })
 }
 
 /// The shared overlap-removal rule for MG19, operating on named

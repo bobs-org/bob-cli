@@ -66,6 +66,7 @@ mod dataview;
 // phases; tests are the only caller until then.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod day_span;
+mod dependent_moves;
 pub(crate) mod desktop_notify;
 pub(crate) mod done_archive;
 pub(crate) mod env;

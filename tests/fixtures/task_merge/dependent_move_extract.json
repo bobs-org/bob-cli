@@ -1,0 +1,175 @@
+{
+  "postimages": {
+    "dep.md": "- [ ] #task Dependent [dependsOn:: dest__dst, pre__pre] ^dep\n\t- ⛓️ **DEPENDS ON:** [[dest#^dst]] • [[pre#^pre]]\n\t- 🪢 **LINKS:** related to [[older#^older]]\n",
+    "dest.md": "- [ ] #task Target [id:: dest__dst] ^dst\n\t- 🧱 **BLOCKS:** [[dep#^dep]] • [[extra#^extra]]\n\t- 🪢 **LINKED FROM:** [[first#^first]] (merged into) • [[older#^older]] (💬 mentions) • [[second#^second]] (merged into)\n\t- [ ] First\n\t- [ ] Second\n",
+    "extra.md": "- [ ] #task Extra [dependsOn:: dest__dst] ^extra\n\t- ⛓️ **DEPENDS ON:** [[dest#^dst]]\n",
+    "first.md": "- [-] #task First [cancelled:: 2026-11-03] ^first\n\t- ⛓️ **DEPENDS ON:** [[pre#^pre]]\n\t- 🪢 **LINKS:** merged into [[dest#^dst]]\n",
+    "second.md": "- [-] #task Second [cancelled:: 2026-11-03] ^second\n\t- 🪢 **LINKS:** merged into [[dest#^dst]]\n"
+  },
+  "writeOrder": [
+    "dest.md",
+    "dep.md",
+    "extra.md",
+    "first.md",
+    "second.md"
+  ],
+  "records": [
+    {
+      "source": {
+        "path": "first.md",
+        "block_id": "first",
+        "line": 1,
+        "title": "First"
+      },
+      "target": {
+        "path": "dest.md",
+        "block_id": "dst",
+        "title": "Target",
+        "kind": "task",
+        "line": 1,
+        "created": false,
+        "status_symbol": " ",
+        "status_name": "Unknown"
+      },
+      "label": "merged into",
+      "outcome": "merged",
+      "previous_status": " ",
+      "previous_status_name": "Unknown",
+      "status_symbol": "-",
+      "status_name": "Cancelled",
+      "moved_lines": 0,
+      "moved_notes": 0,
+      "dependents_repointed": [
+        "dep.md#^dep",
+        "extra.md#^extra"
+      ],
+      "prerequisites_left": [
+        "pre.md#^pre"
+      ],
+      "successors_orphaned": [],
+      "links_pruned": 0,
+      "absorbed_plain_links": [
+        {
+          "path": "dep.md",
+          "line": 3,
+          "source": {
+            "path": "dep.md",
+            "line": 1,
+            "block_id": "dep",
+            "text": "Dependent"
+          },
+          "target": {
+            "path": "dest.md",
+            "line": 1,
+            "block_id": "dst",
+            "text": "Target"
+          },
+          "dependency": "source_waits_on_target"
+        },
+        {
+          "path": "dest.md",
+          "line": 3,
+          "source": {
+            "path": "dest.md",
+            "line": 1,
+            "block_id": "dst",
+            "text": "Target"
+          },
+          "target": {
+            "path": "dep.md",
+            "line": 1,
+            "block_id": "dep",
+            "text": "Dependent"
+          },
+          "dependency": "target_waits_on_source"
+        }
+      ],
+      "consequences": [
+        {
+          "kind": "dependent",
+          "tone": "info",
+          "text": "“Dependent” now waits on “Target”",
+          "keys": [
+            "dep.md#^dep"
+          ]
+        },
+        {
+          "kind": "dependent",
+          "tone": "info",
+          "text": "“Extra” now waits on “Target”",
+          "keys": [
+            "extra.md#^extra"
+          ]
+        },
+        {
+          "kind": "prerequisite_left",
+          "tone": "warning",
+          "text": "“First” waited on “Prerequisite”; “Target” does not · add &pre:pre",
+          "keys": [
+            "pre.md#^pre"
+          ]
+        }
+      ],
+      "offers": [],
+      "message": "⊘ First  first.md:1 · Unknown → Cancelled · title only"
+    },
+    {
+      "source": {
+        "path": "second.md",
+        "block_id": "second",
+        "line": 1,
+        "title": "Second"
+      },
+      "target": {
+        "path": "dest.md",
+        "block_id": "dst",
+        "title": "Target",
+        "kind": "task",
+        "line": 1,
+        "created": false,
+        "status_symbol": " ",
+        "status_name": "Unknown"
+      },
+      "label": "merged into",
+      "outcome": "merged",
+      "previous_status": " ",
+      "previous_status_name": "Unknown",
+      "status_symbol": "-",
+      "status_name": "Cancelled",
+      "moved_lines": 0,
+      "moved_notes": 0,
+      "dependents_repointed": [
+        "dep.md#^dep"
+      ],
+      "prerequisites_left": [],
+      "successors_orphaned": [],
+      "links_pruned": 0,
+      "absorbed_plain_links": [],
+      "consequences": [
+        {
+          "kind": "dependent",
+          "tone": "info",
+          "text": "“Dependent” now waits on “Target”",
+          "keys": [
+            "dep.md#^dep"
+          ]
+        }
+      ],
+      "offers": [],
+      "message": "⊘ Second  second.md:1 · Unknown → Cancelled · title only"
+    }
+  ],
+  "renamedBlockIds": [],
+  "repairedFiles": [],
+  "warnings": [],
+  "readPaths": [
+    "daily/2026-11-03.md",
+    "dep.md",
+    "dest.md",
+    "extra.md",
+    "first.md",
+    "older.md",
+    "pre.md",
+    "second.md"
+  ]
+}

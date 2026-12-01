@@ -3606,3 +3606,137 @@ fn command_settle_leaves_merge_with_nothing_note_local() {
         .expect("dest postimage");
     assert!(settled_dest.contains("Source work"), "{settled_dest}");
 }
+
+/// Byte-exact merge regression for the shared dependent-move extract.
+/// Captured from the pre-extract planner: two sources sharing D, a
+/// cross-note extra dependent, source prerequisites, a plain LINKS tie,
+/// and a labelled relation that must survive absorption.
+#[test]
+fn dependent_move_extract_preserves_merge_bytes_and_refusals() {
+    let vault = snapshot(&[
+        (
+            "first.md",
+            concat!(
+                "- [ ] #task First ^first\n",
+                "\t- ⛓️ **DEPENDS ON:** [[pre#^pre]]\n",
+                "\t- 🧱 **BLOCKS:** [[dep#^dep]] • [[extra#^extra]]\n",
+            ),
+        ),
+        (
+            "second.md",
+            concat!(
+                "- [ ] #task Second ^second\n",
+                "\t- 🧱 **BLOCKS:** [[dep#^dep]]\n",
+            ),
+        ),
+        ("pre.md", "- [ ] #task Prerequisite ^pre\n"),
+        (
+            "dest.md",
+            concat!(
+                "- [ ] #task Target ^dst\n",
+                "\t- 🪢 **LINKS:** [[dep#^dep]]\n",
+                "\t- 🪢 **LINKED FROM:** [[older#^older]] (💬 mentions)\n",
+            ),
+        ),
+        (
+            "dep.md",
+            concat!(
+                "- [ ] #task Dependent ^dep\n",
+                "\t- ⛓️ **DEPENDS ON:** [[first#^first]] • [[second#^second]] • [[pre#^pre]]\n",
+                "\t- 🪢 **LINKS:** [[dest#^dst]] • related to [[older#^older]]\n",
+            ),
+        ),
+        (
+            "extra.md",
+            concat!(
+                "- [ ] #task Extra ^extra\n",
+                "\t- ⛓️ **DEPENDS ON:** [[first#^first]]\n",
+            ),
+        ),
+        ("older.md", "- [ ] #task Older ^older\n"),
+    ]);
+    let merge_request = request(
+        &["first:first", "second:second"],
+        MergeContainer::Task(locator("dest:dst")),
+    );
+    let merge_plan =
+        plan(&vault, &merge_request).expect("representative merge");
+    for text in merge_plan.postimages.values() {
+        assert!(!text.contains("**MOVED:**"), "{text}");
+    }
+    let expected: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/task_merge/dependent_move_extract.json"
+    ))
+    .expect("fixture JSON");
+    let actual = serde_json::to_value(&merge_plan).expect("plan JSON");
+    assert_eq!(actual, expected);
+
+    let cycle_error = plan(
+        &snapshot(&[
+            ("src.md", "- [ ] #task Source ^src\n"),
+            (
+                "dest.md",
+                "- [ ] #task Target ^dst\n\t- ⛓️ **DEPENDS ON:** [[dep#^dep]]\n",
+            ),
+            (
+                "dep.md",
+                "- [ ] #task Dependent ^dep\n\t- ⛓️ **DEPENDS ON:** [[src#^src]]\n",
+            ),
+        ]),
+        &request(&["src:src"], MergeContainer::Task(locator("dest:dst"))),
+    )
+    .expect_err("cycle");
+    assert_eq!(cycle_error.code, "merge_dependency_cycle");
+    assert_eq!(
+        cycle_error.message,
+        "“dep.md#^dep” would wait on “dest.md#^dst”, which already waits on it"
+    );
+
+    let idless_error = plan(
+        &snapshot(&[
+            ("src.md", "- [ ] #task Source ^src\n"),
+            ("dest.md", "- [ ] #task Target ^dst\n"),
+            (
+                "dep.md",
+                "- [ ] #task No id\n\t- ⛓️ **DEPENDS ON:** [[src#^src]]\n",
+            ),
+        ]),
+        &request(&["src:src"], MergeContainer::Task(locator("dest:dst"))),
+    )
+    .expect_err("idless");
+    assert_eq!(idless_error.code, "merge_dependent_missing_id");
+    assert_eq!(
+        idless_error.message,
+        "“No id” in dep.md:1 depends on a merge source but has no block id; add an id before merging"
+    );
+
+    let section_error = plan(
+        &snapshot(&[
+            ("src.md", "- [ ] #task Source ^src\n"),
+            (
+                "areas/work.md",
+                "---\ntype: [[area]]\n---\n## Future Work\n- Existing\n",
+            ),
+            (
+                "dep.md",
+                "- [ ] #task Dependent ^dep\n\t- ⛓️ **DEPENDS ON:** [[src#^src]]\n",
+            ),
+        ]),
+        &request(
+            &["src:src"],
+            MergeContainer::Section {
+                note: "areas/work".to_string(),
+                selector: DrawerSelector {
+                    text: "future-work".to_string(),
+                    exact: false,
+                },
+            },
+        ),
+    )
+    .expect_err("section");
+    assert_eq!(section_error.code, "merge_section_has_dependents");
+    assert_eq!(
+        section_error.message,
+        "“Dependent” waits on ^dep; merge into a task so it can wait there"
+    );
+}

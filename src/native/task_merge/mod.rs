@@ -30,9 +30,8 @@ pub(crate) use plan::{
 #[allow(unused_imports)]
 pub(crate) use retirement::{
     apply_retirement, classify_source, closed_source_refusal,
-    find_open_dependents, normalize_merge_label, overlapping_effect_keys,
-    repoint_dependents, section_provenance_reason, validate_repoint_cycles,
-    OpenDependent, RetirementReports, SourceOutcome,
+    normalize_merge_label, overlapping_effect_keys, section_provenance_reason,
+    RetirementReports, SourceOutcome,
 };
 #[allow(unused_imports)]
 pub(crate) use types::{
