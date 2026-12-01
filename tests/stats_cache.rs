@@ -1,8 +1,9 @@
 use std::{fs, path::Path};
 
+use serde_json::Value;
+
 mod support;
 
-use serde_json::Value;
 use support::vault_cache::{assert_same_output, Harness};
 
 const BOB_BIN: &str = env!("CARGO_BIN_EXE_bob");
@@ -54,7 +55,37 @@ fn run(
     args: &[&str],
     bypass: bool,
 ) -> std::process::Output {
-    harness.run(binary, args, bypass)
+    harness
+        .command(binary, args, bypass)
+        .output()
+        .expect("run stats cache consumer")
+}
+
+fn poison_fact(
+    cache_file: &Path,
+    relative_path: &str,
+    index: usize,
+    field: &str,
+    value: &str,
+) {
+    let mut envelope: Value =
+        serde_json::from_slice(&fs::read(cache_file).expect("read cache"))
+            .expect("valid cache envelope");
+    let facts = envelope["files"][relative_path]["facts"]
+        .as_array_mut()
+        .expect("cached facts");
+    assert!(index < facts.len(), "requested cache fact exists");
+    let mut target = &mut facts[index];
+    for segment in field.split('.') {
+        if let Ok(array_index) = segment.parse::<usize>() {
+            target = &mut target[array_index];
+        } else {
+            target = &mut target[segment];
+        }
+    }
+    *target = Value::String(value.to_string());
+    fs::write(cache_file, serde_json::to_vec(&envelope).unwrap())
+        .expect("write cache sentinel");
 }
 
 fn run_at(
@@ -135,7 +166,7 @@ fn stats_cache_warm_bypass_and_cross_binary_parity() {
             ["created"],
         "2026-07-01"
     );
-    harness.poison_fact(&cache, "tasks.md", 0, "tasks.0.created", "2026-07-10");
+    poison_fact(&cache, "tasks.md", 0, "tasks.0.created", "2026-07-10");
 
     let poisoned = run(&harness, Path::new(BOB_BIN), &STATS_ARGS, false);
     assert!(poisoned.status.success());
