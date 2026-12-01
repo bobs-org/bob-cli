@@ -8,7 +8,7 @@ use support::vault_cache::{assert_same_output, Harness};
 
 const BOB_BIN: &str = env!("CARGO_BIN_EXE_bob");
 
-fn target_args<'a>(vault: &'a str) -> [&'a str; 5] {
+fn target_args(vault: &str) -> [&str; 5] {
     ["capture-targets", "--bob-dir", vault, "--format", "json"]
 }
 
@@ -277,4 +277,353 @@ fn route_completion_and_related_capture_match_warm_and_bypass_outputs() {
     let bypass_related = harness.run(binary, &related_args, true);
     assert!(bypass_related.status.success());
     assert_same_output(&cold_related, &bypass_related);
+}
+
+const TASK_SETTINGS: &str = r##"{
+  "globalFilter": "#task",
+  "statusSettings": {
+    "coreStatuses": [
+      {"symbol":" ","name":"Todo","type":"TODO"},
+      {"symbol":"x","name":"Done","type":"DONE"},
+      {"symbol":"-","name":"Canceled","type":"CANCELLED"}
+    ],
+    "customStatuses": []
+  }
+}"##;
+
+fn write_task_settings(harness: &Harness) {
+    let settings = harness.write(
+        ".obsidian/plugins/obsidian-tasks-plugin/data.json",
+        TASK_SETTINGS,
+    );
+    harness.age_file(&settings);
+}
+
+fn age_all(harness: &Harness, paths: &[&str]) {
+    for path in paths {
+        harness.age_file(&harness.vault().join(path));
+    }
+}
+
+/// Warm and bypass runs of one invocation must agree byte for byte.
+fn warm_matches_bypass(
+    harness: &Harness,
+    args: &[&str],
+    now: Option<&str>,
+) -> std::process::Output {
+    let binary = Path::new(BOB_BIN);
+    let run = |bypass: bool| {
+        let mut command = harness.command(binary, args, bypass);
+        if let Some(now) = now {
+            command.env("BOB_NOW", now);
+        }
+        command.output().expect("run capture consumer")
+    };
+    let warm = run(false);
+    let bypass = run(true);
+    assert_same_output(&warm, &bypass);
+    warm
+}
+
+fn related_titles(stdout: &[u8]) -> Vec<(String, String)> {
+    let value: Value =
+        serde_json::from_slice(stdout).expect("capture-related JSON");
+    value["items"]
+        .as_array()
+        .expect("related items")
+        .iter()
+        .flat_map(|item| {
+            item["matches"]
+                .as_array()
+                .expect("related matches")
+                .iter()
+                .map(|row| {
+                    (
+                        row["title"].as_str().unwrap_or_default().to_string(),
+                        row["band"].as_str().unwrap_or_default().to_string(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn capture_targets_alias_conflicts_follow_current_aggregate_on_warm_input() {
+    let harness = Harness::new();
+    harness.write("dev.md", "---\ntype: [[area]]\n---\n# Dev\n");
+    harness.write(
+        "ship.md",
+        "---\ntype: [[project]]\nstatus: wip\nproject_name_aliases: [\"shipit\"]\n---\n# Ship\n",
+    );
+    harness.write(
+        "tools.md",
+        "---\ntype: [[project]]\nstatus: wip\nproject_name_aliases: [\"kit\"]\n---\n# Tools\n",
+    );
+    age_all(&harness, &["dev.md", "ship.md", "tools.md"]);
+    let vault = harness.vault().to_str().expect("UTF-8 vault path");
+    let args = [
+        "capture-targets",
+        "--bob-dir",
+        vault,
+        "--format",
+        "json",
+        "--verbose",
+    ];
+
+    let cold = harness.run(Path::new(BOB_BIN), &args, false);
+    assert!(cold.status.success());
+    assert!(cold.stderr.is_empty(), "no alias conflicts yet");
+    let cache = harness.cache_file("snapshot-facts");
+    let warm_bytes = fs::read(&cache).expect("snapshot cache after cold run");
+
+    // Only tools.md changes. ship.md and dev.md stay cached, yet the
+    // conflict and shadowing warnings come from the current aggregate.
+    harness.write(
+        "tools.md",
+        "---\ntype: [[project]]\nstatus: wip\nproject_name_aliases: [\"shipit\", \"dev\"]\n---\n# Tools\n",
+    );
+    harness.age_file(&harness.vault().join("tools.md"));
+    let changed = warm_matches_bypass(&harness, &args, None);
+    assert!(changed.status.success());
+    let stderr = String::from_utf8_lossy(&changed.stderr);
+    assert!(
+        stderr.contains(
+            "project_name_aliases 'shipit' is claimed by more than one note (ship.md, tools.md)"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "tools.md: project_name_aliases 'dev' is shadowed by the dev stem"
+        ),
+        "{stderr}"
+    );
+    assert_ne!(
+        fs::read(&cache).expect("snapshot cache after edit"),
+        warm_bytes,
+        "the edited note's facts are refreshed"
+    );
+
+    // Removing the conflicting alias clears both warnings again.
+    harness.write(
+        "tools.md",
+        "---\ntype: [[project]]\nstatus: wip\nproject_name_aliases: [\"kit\"]\n---\n# Tools\n",
+    );
+    harness.age_file(&harness.vault().join("tools.md"));
+    let cleared = warm_matches_bypass(&harness, &args, None);
+    assert!(cleared.status.success());
+    assert!(cleared.stderr.is_empty(), "{:?}", cleared.stderr);
+}
+
+#[test]
+fn capture_targets_partial_registry_on_warm_input_hides_record_targets() {
+    let harness = Harness::new();
+    harness.write("cash.md", "---\ntype: [[area]]\n---\n# Cash\n");
+    harness.write(
+        "eat.md",
+        "---\ntype: [[album]]\nparent: \"[[cash]]\"\nrecord: {noun: restaurant, label: Restaurant}\n---\n# Eat\n",
+    );
+    harness.write(
+        "eat/ninja.md",
+        "---\ntype: [[record]]\nparent: \"[[eat]]\"\n---\n",
+    );
+    let locked = harness.write("locked.md", "---\ntype: [[area]]\n---\n");
+    age_all(
+        &harness,
+        &["cash.md", "eat.md", "eat/ninja.md", "locked.md"],
+    );
+    let vault = harness.vault().to_str().expect("UTF-8 vault path");
+    let args = ["capture-targets", "--bob-dir", vault];
+
+    // Warm every file's facts, including the note that later turns
+    // unreadable, so the warm run cannot rely on a cache miss.
+    let cold = harness.run(Path::new(BOB_BIN), &args, false);
+    assert!(cold.status.success());
+    let cold_stdout = String::from_utf8_lossy(&cold.stdout);
+    assert!(cold_stdout.contains("eat/"), "{cold_stdout}");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000))
+            .expect("remove read permission");
+    }
+    if fs::read(&locked).is_ok() {
+        // Privileges that ignore file permissions cannot produce a partial
+        // registry walk, so the drop-all policy cannot fire.
+        return;
+    }
+    let partial = warm_matches_bypass(&harness, &args, None);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o644))
+            .expect("restore read permission");
+    }
+    assert_eq!(partial.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&partial.stdout);
+    let stderr = String::from_utf8_lossy(&partial.stderr);
+    assert!(stderr.contains("locked.md"), "{stderr}");
+    assert!(!stdout.contains("eat/"), "records stay hidden: {stdout}");
+    assert!(stdout.contains("cash"), "task routes remain: {stdout}");
+
+    // Restored access makes the registry complete again.
+    let restored = warm_matches_bypass(&harness, &args, None);
+    assert!(restored.status.success());
+    assert_same_output(&cold, &restored);
+}
+
+#[test]
+fn related_capture_task_only_edit_on_warm_input_matches_bypass() {
+    let harness = Harness::new();
+    write_task_settings(&harness);
+    harness.write(
+        "dev.md",
+        "---\ntype: [[area]]\n---\n# Dev\n\n- [ ] #task Install UPS battery ^ups\n",
+    );
+    harness.write(
+        "ship.md",
+        "---\ntype: [[project]]\nstatus: wip\n---\n# Ship\n\n- [ ] #task Label the rack shelves ^rack\n",
+    );
+    age_all(&harness, &["dev.md", "ship.md"]);
+    let vault = harness.vault().to_str().expect("UTF-8 vault path");
+    let args = [
+        "capture-related",
+        "--bob-dir",
+        vault,
+        "--format",
+        "json",
+        "--",
+        "Replace server rack fans @dev",
+    ];
+    let cold = harness.run(Path::new(BOB_BIN), &args, false);
+    assert!(cold.status.success());
+    assert!(
+        !related_titles(&cold.stdout)
+            .iter()
+            .any(|(title, _)| title.contains("rack fans")),
+        "{:?}",
+        related_titles(&cold.stdout)
+    );
+
+    // Edit only the project's task line; the route catalog is unchanged.
+    harness.write(
+        "ship.md",
+        "---\ntype: [[project]]\nstatus: wip\n---\n# Ship\n\n- [ ] #task Replace server rack fans ^rack\n",
+    );
+    harness.age_file(&harness.vault().join("ship.md"));
+    let edited = warm_matches_bypass(&harness, &args, None);
+    assert!(edited.status.success());
+    let titles = related_titles(&edited.stdout);
+    assert!(
+        titles
+            .iter()
+            .any(|(title, _)| title == "Replace server rack fans"),
+        "{titles:?}"
+    );
+}
+
+#[test]
+fn related_capture_clock_change_on_warm_input_matches_bypass() {
+    let harness = Harness::new();
+    write_task_settings(&harness);
+    harness.write(
+        "dev.md",
+        "---\ntype: [[area]]\n---\n# Dev\n\n- [ ] #task Install UPS battery ^ups\n- [x] #task File passport renewal forms [completion:: 2026-07-05] ^passport\n",
+    );
+    age_all(&harness, &["dev.md"]);
+    let vault = harness.vault().to_str().expect("UTF-8 vault path");
+    let args = [
+        "capture-related",
+        "--bob-dir",
+        vault,
+        "--format",
+        "json",
+        "--",
+        "File passport renewal forms @dev",
+    ];
+
+    let inside = warm_matches_bypass(&harness, &args, None);
+    assert!(inside.status.success());
+    assert_eq!(
+        related_titles(&inside.stdout),
+        [(
+            "File passport renewal forms".to_string(),
+            "closed_duplicate".to_string()
+        )]
+    );
+    let cache = harness.cache_file("snapshot-facts");
+    let warm_bytes = fs::read(&cache).expect("warm snapshot cache");
+
+    // Same cached facts, later clock: the closed window is judged at load.
+    let later =
+        warm_matches_bypass(&harness, &args, Some("2026-08-20 12:00:00"));
+    assert!(later.status.success());
+    assert!(
+        related_titles(&later.stdout).is_empty(),
+        "{:?}",
+        related_titles(&later.stdout)
+    );
+    assert_eq!(fs::read(&cache).unwrap(), warm_bytes);
+}
+
+#[test]
+fn pomodoro_agenda_ledger_only_edit_stays_current_with_warm_caches() {
+    let harness = Harness::new();
+    write_task_settings(&harness);
+    harness.write(
+        "dev.md",
+        "---\ntype: [[area]]\n---\n# Dev\n\n- [ ] #task Install UPS battery ^ups\n- [ ] #task Label the rack shelves ^rack\n",
+    );
+    let day_file = harness.write(
+        "2026/20260710.md",
+        "# Day\n## Pomodoros\n- [ ] () — DEV\n\t- [[dev#^ups]]\n",
+    );
+    age_all(&harness, &["dev.md", "2026/20260710.md"]);
+    let vault = harness.vault().to_str().expect("UTF-8 vault path");
+    let day = day_file.to_str().expect("UTF-8 day file");
+
+    // Warm the shared snapshot namespace through a cached capture reader.
+    let targets = harness.run(
+        Path::new(BOB_BIN),
+        &["capture-targets", "--bob-dir", vault, "--format", "json"],
+        false,
+    );
+    assert!(targets.status.success());
+    assert!(harness.cache_file("snapshot-facts").exists());
+
+    let agenda = |harness: &Harness| {
+        let binary = Path::new(BOB_BIN);
+        let args = ["capture-pomodoros", "-b", vault, "-t", "-f", "json"];
+        let run = |bypass: bool| {
+            harness
+                .command(binary, &args, bypass)
+                .env("BOB_DAY_FILE", day)
+                .env("TZ", "UTC")
+                .output()
+                .expect("run capture-pomodoros --tasks")
+        };
+        let warm = run(false);
+        let bypass = run(true);
+        assert_same_output(&warm, &bypass);
+        assert!(
+            warm.status.success(),
+            "{}",
+            String::from_utf8_lossy(&warm.stderr)
+        );
+        String::from_utf8(warm.stdout).expect("UTF-8 agenda JSON")
+    };
+    let before = agenda(&harness);
+    assert!(before.contains("Install UPS battery"), "{before}");
+    assert!(!before.contains("Label the rack shelves"), "{before}");
+
+    // Only today's ledger changes; the task note stays untouched.
+    harness.write(
+        "2026/20260710.md",
+        "# Day\n## Pomodoros\n- [ ] () — DEV\n\t- [[dev#^rack]]\n",
+    );
+    let after = agenda(&harness);
+    assert!(after.contains("Label the rack shelves"), "{after}");
+    assert!(!after.contains("Install UPS battery"), "{after}");
 }

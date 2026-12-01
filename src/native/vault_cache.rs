@@ -163,12 +163,16 @@ where
         input_fingerprint,
         SystemTime::now,
         ob::try_admit_cache_write,
+        false,
         parse,
     )
 }
 
 /// Load cached facts for a read-only caller. Existing entries may be used,
 /// but parsing a changed or uncached file never persists a replacement.
+/// Because nothing is persisted, a file without a usable cached entry is
+/// read and parsed exactly as under `BOB_NO_CACHE=1`: no content digest,
+/// replacement entry, or envelope serialization is computed for it.
 pub(crate) fn load_namespace_lenient_read_only<T>(
     vault: &Path,
     paths: &[PathBuf],
@@ -188,10 +192,12 @@ where
         input_fingerprint,
         SystemTime::now,
         || None,
+        true,
         parse,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn load_namespace_lenient_at<T, Admission>(
     vault: &Path,
     paths: &[PathBuf],
@@ -200,6 +206,7 @@ fn load_namespace_lenient_at<T, Admission>(
     input_fingerprint: &[u8],
     mut clock: impl FnMut() -> SystemTime,
     mut admit_cache_write: impl FnMut() -> Option<Admission>,
+    read_only: bool,
     mut parse: impl FnMut(&Path, &str, &[u8]) -> Result<Vec<T>, CacheError>,
 ) -> Result<(BTreeMap<String, Vec<T>>, Vec<CacheError>), CacheError>
 where
@@ -268,10 +275,23 @@ where
             }
         };
         let relative = relative_path.to_string_lossy().replace('\\', "/");
-        let before = Fingerprint::from_path(path);
         let cached = old_envelope
             .as_ref()
             .and_then(|envelope| envelope.files.get(&relative));
+        if read_only && cached.is_none() {
+            // Nothing can be reused or persisted: parse exactly as bypass.
+            match fs::read(path) {
+                Ok(contents) => match parse(path, &relative, &contents) {
+                    Ok(facts) => {
+                        output.insert(relative, facts);
+                    }
+                    Err(error) => errors.push(error),
+                },
+                Err(error) => errors.push(CacheError::new(path, error)),
+            }
+            continue;
+        }
+        let before = Fingerprint::from_path(path);
 
         if let (Some(fingerprint), Some(cached)) = (before.as_ref(), cached)
             && fingerprint.is_trustworthy()
@@ -279,7 +299,9 @@ where
             && &cached.fingerprint == fingerprint
         {
             output.insert(relative.clone(), cached.facts.clone());
-            entries.insert(relative, cached.clone());
+            if !read_only {
+                entries.insert(relative, cached.clone());
+            }
             continue;
         }
 
@@ -300,7 +322,6 @@ where
             }
         };
         let content_sha256 = digest(&contents);
-        let after = Fingerprint::from_path(path);
 
         let facts = if let Some(cached) = cached
             && cached.content_sha256 == content_sha256
@@ -315,6 +336,11 @@ where
                 }
             }
         };
+        if read_only {
+            output.insert(relative, facts);
+            continue;
+        }
+        let after = Fingerprint::from_path(path);
         output.insert(relative.clone(), facts.clone());
 
         if let (Some(before), Some(after)) = (before, after)
@@ -335,6 +361,10 @@ where
         }
     }
 
+    if read_only {
+        return Ok((output, errors));
+    }
+
     let envelope = Envelope {
         schema: ENVELOPE_SCHEMA,
         namespace: namespace.to_string(),
@@ -345,18 +375,16 @@ where
         build,
         files: entries,
     };
-    if let (Ok(new_bytes), Some(old_bytes)) =
-        (serde_json::to_vec(&envelope), old_bytes.as_deref())
-        && new_bytes == old_bytes
-    {
+    // Serialize once: the same bytes decide "unchanged" and are persisted.
+    let Ok(new_bytes) = serde_json::to_vec(&envelope) else {
+        return Ok((output, errors));
+    };
+    if old_bytes.as_deref() == Some(new_bytes.as_slice()) {
         return Ok((output, errors));
     }
-
-    if let Ok(bytes) = serde_json::to_vec(&envelope)
-        && let Some(admission) = admit_cache_write()
-    {
+    if let Some(admission) = admit_cache_write() {
         let _admission = admission;
-        persist(&cache_root, &cache_path, namespace, &bytes);
+        persist(&cache_root, &cache_path, namespace, &new_bytes);
     }
     Ok((output, errors))
 }
@@ -1499,6 +1527,96 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert!(!cache_home.join("bob-cli/vault-cache").exists());
         assert!(ob::try_admit_cache_write().is_none());
+    }
+
+    fn load_lenient_strings(
+        vault: &Path,
+        paths: &[PathBuf],
+        parser_calls: &AtomicUsize,
+        clock: SystemTime,
+        read_only: bool,
+    ) -> (BTreeMap<String, Vec<String>>, Vec<CacheError>) {
+        load_namespace_lenient_at(
+            vault,
+            paths,
+            "lenient",
+            1,
+            b"settings",
+            || clock,
+            || Some(()),
+            read_only,
+            |path, _, bytes| {
+                parser_calls.fetch_add(1, Ordering::SeqCst);
+                let text = std::str::from_utf8(bytes).map_err(|error| {
+                    CacheError::new(
+                        path,
+                        io::Error::new(io::ErrorKind::InvalidData, error),
+                    )
+                })?;
+                Ok(vec![text.to_string()])
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn lenient_read_only_reuses_valid_entries_and_never_persists() {
+        let _serial = serial_cache_test();
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let cache_home = temp.path().join("cache");
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("A.md"), "alpha").unwrap();
+        fs::write(vault.join("B.md"), "beta").unwrap();
+        let _env = scoped_cache_env(&cache_home);
+        let calls = AtomicUsize::new(0);
+        let later = SystemTime::now() + Duration::from_secs(5);
+
+        // No envelope: parse every file as bypass would, and create nothing.
+        let paths = markdown_paths(&vault);
+        let (cold, errors) =
+            load_lenient_strings(&vault, &paths, &calls, later, true);
+        assert!(errors.is_empty());
+        assert_eq!(cold["A.md"], ["alpha"]);
+        assert_eq!(cold["B.md"], ["beta"]);
+        assert_eq!(calls.swap(0, Ordering::SeqCst), 2);
+        assert!(!cache_home.join("bob-cli/vault-cache").exists());
+
+        // A writable load persists; a read-only load then hits every entry.
+        let (written, _) =
+            load_lenient_strings(&vault, &paths, &calls, later, false);
+        assert_eq!(written, cold);
+        assert_eq!(calls.swap(0, Ordering::SeqCst), 2);
+        let cache = cache_file(&cache_home, &vault, "lenient");
+        let persisted = fs::read(&cache).unwrap();
+        let (warm, _) =
+            load_lenient_strings(&vault, &paths, &calls, later, true);
+        assert_eq!(warm, cold);
+        assert_eq!(calls.swap(0, Ordering::SeqCst), 0);
+
+        // A changed file and a new file parse fresh without a rewrite.
+        fs::write(vault.join("B.md"), "beta, edited").unwrap();
+        fs::write(vault.join("C.md"), "gamma").unwrap();
+        let paths = markdown_paths(&vault);
+        let later = SystemTime::now() + Duration::from_secs(5);
+        let (changed, errors) =
+            load_lenient_strings(&vault, &paths, &calls, later, true);
+        assert!(errors.is_empty());
+        assert_eq!(changed["A.md"], ["alpha"]);
+        assert_eq!(changed["B.md"], ["beta, edited"]);
+        assert_eq!(changed["C.md"], ["gamma"]);
+        assert_eq!(calls.swap(0, Ordering::SeqCst), 2);
+        assert_eq!(fs::read(&cache).unwrap(), persisted);
+
+        // An unreadable path is reported, never cached, in both modes.
+        let missing = vault.join("Missing.md");
+        let mut with_missing = paths.clone();
+        with_missing.push(missing.clone());
+        let (_, errors) =
+            load_lenient_strings(&vault, &with_missing, &calls, later, true);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, missing);
+        assert_eq!(fs::read(&cache).unwrap(), persisted);
     }
 
     fn cache_file(cache_home: &Path, vault: &Path, namespace: &str) -> PathBuf {
