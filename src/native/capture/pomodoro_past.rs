@@ -1326,11 +1326,19 @@ pub(super) fn stage_trim_plans(
     Ok(())
 }
 
-/// Clock-pinned members always create a fresh row: they never consume a
-/// placeholder, refuse an open timed namesake, or reuse a completed name.
+/// Resolve a clock-pinned member against open untimed named placeholders.
+/// Running or completed namesakes do not shadow a later placeholder and fall
+/// back to a fresh row, matching clock pins' non-refusing behavior.
 pub(super) fn resolve_clock_member_target(
+    staged: &str,
     spec: &PomodoroPastSpec,
 ) -> Result<(usize, String, PastTargetSource, Option<String>), CaptureError> {
+    let mut scan = capture_pomodoros::scan(staged);
+    if !scan.has_section {
+        return Err(CaptureError::io(
+            "Bob daily note has no Pomodoros section",
+        ));
+    }
     if let Some(name) = spec.name.as_deref() {
         let canonical = if spec.name_is_literal {
             capture_pomodoros::canonicalize_exact_name(name).ok_or_else(
@@ -1349,10 +1357,40 @@ pub(super) fn resolve_clock_member_target(
                 },
             )?
         };
-        Ok((usize::MAX, canonical, PastTargetSource::Created, None))
+        // Clock pins may reuse an untimed open placeholder, but an open
+        // timed namesake must neither refuse nor shadow a later placeholder.
+        scan.entries.retain(|entry| {
+            entry.state == PomodoroState::Open && entry.time_range.is_none()
+        });
+        match capture_pomodoros::select_capture_name(
+            &scan,
+            name,
+            spec.name_is_literal,
+        ) {
+            capture_pomodoros::NamedSelection::Found(entry) => {
+                placeholder_target(entry, &canonical)
+            }
+            _ => Ok((usize::MAX, canonical, PastTargetSource::Created, None)),
+        }
     } else {
         Ok((usize::MAX, String::new(), PastTargetSource::Created, None))
     }
+}
+
+fn placeholder_target(
+    entry: &capture_pomodoros::PomodoroEntry,
+    fallback_name: &str,
+) -> Result<(usize, String, PastTargetSource, Option<String>), CaptureError> {
+    let idx = entry.line.checked_sub(1).ok_or_else(|| {
+        CaptureError::io(
+            "Pomodoro capture invariant failed: placeholder out of range",
+        )
+    })?;
+    let resolved_name = entry
+        .name
+        .clone()
+        .unwrap_or_else(|| fallback_name.to_string());
+    Ok((idx, resolved_name, PastTargetSource::Placeholder, None))
 }
 
 /// Resolve one member's target against staged contents.
@@ -1386,16 +1424,10 @@ pub(super) fn resolve_member_target(
                     )));
                 }
                 // Open untimed placeholder in place.
-                let idx = entry.line.checked_sub(1).ok_or_else(|| {
-                    CaptureError::io(
-                        "Pomodoro capture invariant failed: placeholder out of range",
-                    )
-                })?;
-                let resolved_name = entry.name.clone().unwrap_or_else(|| {
+                let fallback =
                     capture_pomodoros::canonicalize_pomodoro_name(name)
-                        .unwrap_or_else(|| name.to_string())
-                });
-                Ok((idx, resolved_name, PastTargetSource::Placeholder, None))
+                        .unwrap_or_else(|| name.to_string());
+                placeholder_target(entry, &fallback)
             }
             capture_pomodoros::NamedSelection::CompletedOnly(entry) => {
                 let canonical = if spec.name_is_literal {

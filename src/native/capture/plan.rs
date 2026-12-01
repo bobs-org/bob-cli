@@ -765,6 +765,7 @@ pub(super) fn plan_capture_batch_with_config_path(
                 });
                 let target = if clock_pinned {
                     super::pomodoro_past::resolve_clock_member_target(
+                        &staged,
                         &member.spec,
                     )
                 } else {

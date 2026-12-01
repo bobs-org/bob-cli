@@ -258,24 +258,166 @@ fn clock_eighty_five_and_seventeen_minute_gaps() {
 }
 
 #[test]
-fn clock_named_and_unnamed_leave_placeholders_and_children_intact() {
+fn clock_named_pin_reuses_its_placeholder_and_keeps_its_links() {
     let (_t, vault, day) = clock_vault("bob-cli-clock-named", example_day());
     let value = run_json(&vault, &day, NOW, &["x=chore~0800"]);
-    assert_eq!(past_of(&value)["target"]["source"], "created");
+    assert_eq!(past_of(&value)["target"]["source"], "placeholder");
     assert_eq!(past_of(&value)["name"], "CHORE");
     let after = fs::read_to_string(&day).expect("after");
-    let chore_placeholders = after.matches("- [ ] () — CHORE").count();
-    assert_eq!(chore_placeholders, 1, "{after}");
-    assert!(after.contains("\t- [[bob#^t1]]"), "{after}");
     assert!(
-        after.contains("(**0800-0830** [t:: 30m]) — CHORE"),
+        after.contains(
+            "- [x] (**0800-0830** [t:: 30m]) — CHORE\n\t- 🍅 [[bob#^t1]]"
+        ),
         "{after}"
     );
+    assert!(
+        after.contains("- [ ] () — CHORE\n\t- [[bob#^t1]]"),
+        "the carried continuation keeps its open link:\n{after}"
+    );
+    assert_eq!(after.matches("— CHORE").count(), 2, "{after}");
+
     let quoted = {
         let (_t2, v2, d2) = clock_vault("bob-cli-clock-quoted", example_day());
         run_json(&v2, &d2, NOW, &["x=#\"DEEP WORK\"~0800"])
     };
+    assert_eq!(past_of(&quoted)["target"]["source"], "created");
     assert_eq!(past_of(&quoted)["name"], "DEEP WORK");
+}
+
+#[test]
+fn named_clock_screencast_reuses_build_and_matches_tail_suffix() {
+    let day_body = concat!(
+        "## Pomodoros\n",
+        "- [x] (**0805-0830** [t:: 25m]) — PLAN\n",
+        "- [ ] () — BUILD\n",
+        "\t- [[bob#^t1]]\n",
+        "\t- [[bob#^t2]]\n",
+        "- [ ] () — READ\n",
+        "\t- [[bob#^t3]]\n",
+    );
+    let (_t, vault, day) = clock_vault("bob-cli-clock-screencast", day_body);
+    write_file(
+        &vault.join("bob.md"),
+        concat!(
+            "## Tasks\n",
+            "- [ ] #task First [created::2026-11-01] ^t1\n",
+            "- [ ] #task Second [created::2026-11-01] ^t2\n",
+            "- [ ] #task Reading [created::2026-11-01] ^t3\n",
+        ),
+    );
+    let before = fs::read_to_string(&day).expect("before");
+    let dry =
+        run_dry_json(&vault, &day, "2026-11-04 08:40:00", &["x=build1~0755"]);
+    assert_eq!(past_of(&dry)["target"]["source"], "placeholder", "{dry}");
+    assert_eq!(past_of(&dry)["name"], "BUILD", "{dry}");
+    assert_eq!(
+        past_of(&dry)["window"],
+        serde_json::json!({"start": "0755", "end": "0800", "minutes": 5}),
+        "{dry}"
+    );
+    assert_eq!(fs::read_to_string(&day).expect("dry-run day"), before);
+
+    let value =
+        run_json(&vault, &day, "2026-11-04 08:40:00", &["x=build1~0755"]);
+    assert_eq!(
+        past_of(&value)["target"]["source"],
+        "placeholder",
+        "{value}"
+    );
+    let after = fs::read_to_string(&day).expect("after");
+    assert!(
+        after.contains(
+            "- [x] (**0755-0800** [t:: 5m]) — BUILD\n\t- 🍅 [[bob#^t1]]\n\t- 🍅 [[bob#^t2]]"
+        ),
+        "the selected BUILD lineup is recorded:\n{after}"
+    );
+    assert!(
+        after.contains("- [ ] () — BUILD\n\t- [[bob#^t1]]\n\t- [[bob#^t2]]"),
+        "the active links carry to a BUILD continuation:\n{after}"
+    );
+    assert_eq!(after.matches("— BUILD").count(), 2, "{after}");
+    assert!(
+        after.contains("- [ ] () — READ\n\t- [[bob#^t3]]"),
+        "the unrelated READ placeholder stays byte-identical:\n{after}"
+    );
+
+    let (_tail_temp, tail_vault, tail_day) =
+        clock_vault("bob-cli-clock-screencast-tail", day_body);
+    let (_pin_temp, pin_vault, pin_day) =
+        clock_vault("bob-cli-clock-screencast-pin", day_body);
+    for vault in [&tail_vault, &pin_vault] {
+        write_file(
+            &vault.join("bob.md"),
+            concat!(
+                "## Tasks\n",
+                "- [ ] #task First [created::2026-11-01] ^t1\n",
+                "- [ ] #task Second [created::2026-11-01] ^t2\n",
+                "- [ ] #task Reading [created::2026-11-01] ^t3\n",
+            ),
+        );
+    }
+    let tail = run_json(
+        &tail_vault,
+        &tail_day,
+        "2026-11-04 08:40:00",
+        &["x=build1~"],
+    );
+    let pin = run_json(
+        &pin_vault,
+        &pin_day,
+        "2026-11-04 08:40:00",
+        &["x=build1~0830"],
+    );
+    assert_eq!(past_of(&tail)["window"], past_of(&pin)["window"]);
+    assert_eq!(
+        fs::read(&tail_day).expect("tail result"),
+        fs::read(&pin_day).expect("clock pin result"),
+        "the tail suffix and clock pin should write identical bytes"
+    );
+}
+
+#[test]
+fn clock_named_pin_skips_running_namesake_and_falls_back_when_unmatched() {
+    let day_body = concat!(
+        "## Pomodoros\n",
+        "- [x] (**0730-0800** [t:: 30m]) — PLAN\n",
+        "- [ ] (**0900-0930** [t:: 30m]) — BUILD\n",
+        "- [ ] () — BUILD\n",
+    );
+    let (_t, vault, day) = clock_vault("bob-cli-clock-running-name", day_body);
+    let value = run_json(&vault, &day, NOW, &["x=build~0800"]);
+    assert_eq!(
+        past_of(&value)["target"]["source"],
+        "placeholder",
+        "{value}"
+    );
+    let after = fs::read_to_string(&day).expect("after");
+    assert!(
+        after.contains("- [ ] (**0900-0930** [t:: 30m]) — BUILD"),
+        "the running namesake stays untouched:\n{after}"
+    );
+
+    let (_t2, v2, d2) = clock_vault(
+        "bob-cli-clock-running-only-name",
+        concat!(
+            "## Pomodoros\n",
+            "- [x] (**0730-0800** [t:: 30m]) — PLAN\n",
+            "- [ ] (**0900-0930** [t:: 30m]) — BUILD\n",
+        ),
+    );
+    let value = run_json(&v2, &d2, NOW, &["x=build~0800"]);
+    assert_eq!(past_of(&value)["target"]["source"], "created", "{value}");
+}
+
+#[test]
+fn clock_named_pin_with_completed_only_match_creates_a_fresh_row() {
+    let (_t, vault, day) = clock_vault(
+        "bob-cli-clock-completed-name",
+        "## Pomodoros\n- [x] (**0730-0800** [t:: 30m]) — PLAN\n",
+    );
+    let value = run_json(&vault, &day, NOW, &["x=plan~0800"]);
+    assert_eq!(past_of(&value)["target"]["source"], "created", "{value}");
+    assert_eq!(past_of(&value)["name"], "PLAN", "{value}");
 }
 
 #[test]
@@ -317,7 +459,7 @@ fn clock_stacks_are_all_or_nothing_and_lay_out_in_both_directions() {
         serde_json::json!({"start": "0810", "end": "0830", "minutes": 20})
     );
     assert_eq!(items[0]["pomodoro_past"]["target"]["source"], "created");
-    assert_eq!(items[1]["pomodoro_past"]["target"]["source"], "created");
+    assert_eq!(items[1]["pomodoro_past"]["target"]["source"], "placeholder");
     let after = fs::read_to_string(&d2).expect("after");
     assert!(
         after.contains("- [ ] () — CHORE\n\t- [[bob#^t1]]"),
@@ -335,6 +477,8 @@ fn clock_stacks_are_all_or_nothing_and_lay_out_in_both_directions() {
         items[1]["pomodoro_past"]["window"],
         serde_json::json!({"start": "0820", "end": "0830", "minutes": 10})
     );
+    assert_eq!(items[0]["pomodoro_past"]["target"]["source"], "created");
+    assert_eq!(items[1]["pomodoro_past"]["target"]["source"], "placeholder");
 }
 
 #[test]

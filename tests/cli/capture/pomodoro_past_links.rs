@@ -347,6 +347,63 @@ fn legacy_past_targets_keep_their_lineup_and_apply_close_indices_after_append()
 }
 
 #[test]
+fn named_clock_past_appends_links_after_reused_placeholder_lineup() {
+    let work_note = concat!(
+        "---\ntype: [[area]]\n---\n",
+        "## Tasks\n",
+        "- [ ] #task Existing task ^existing\n",
+        "- [ ] #task New task ^new\n",
+        "- [ ] #task Other placeholder task ^other\n",
+    );
+    let day_text = concat!(
+        "## Pomodoros\n",
+        "- [x] (**0730-0800** [t:: 30m]) — PLAN\n",
+        "- [x] (**0830-0900** [t:: 30m]) — BUILD\n",
+        "- [ ] () — MEAL\n",
+        "\t- [[work#^existing]]\n",
+        "- [ ] () — LATER\n",
+        "\t- [[work#^other]]\n",
+    );
+    let (_temp, vault, day) = fixture_with_day(
+        "bob-cli-past-clock-append-lineup",
+        work_note,
+        day_text,
+    );
+    let before = fs::read_to_string(&day).expect("read original day");
+    let draft = "x=meal~0800 @work:new";
+    let dry = capture_json(&vault, &day, draft, true);
+    assert_eq!(dry["pomodoro_past"]["target"]["source"], "placeholder");
+    assert_eq!(fs::read_to_string(&day).expect("dry-run day"), before);
+
+    let result = capture_json(&vault, &day, draft, false);
+    assert_eq!(result["pomodoro_past"]["target"]["source"], "placeholder");
+    let links = result["pomodoro_past"]["close"]["task_links"]
+        .as_array()
+        .expect("recorded lineup");
+    assert_eq!(links.len(), 2, "{result}");
+    assert_eq!(links[0]["block_id"], "existing");
+    assert_eq!(links[1]["block_id"], "new");
+
+    let after = fs::read_to_string(&day).expect("read resulting day");
+    assert!(
+        after.contains(
+            "- [x] (**0800-0830** [t:: 30m]) — MEAL\n\t- 🍅 [[work#^existing]]\n\t- 🍅 [[work#^new]]"
+        ),
+        "existing and appended links record in order:\n{after}"
+    );
+    assert!(
+        after.contains(
+            "- [ ] () — MEAL\n\t- [[work#^existing]]\n\t- [[work#^new]]"
+        ),
+        "the same lineup carries to the continuation:\n{after}"
+    );
+    assert!(
+        after.contains("- [ ] () — LATER\n\t- [[work#^other]]"),
+        "another placeholder's link stays in place:\n{after}"
+    );
+}
+
+#[test]
 fn dropping_an_off_clock_link_stamps_from_the_retained_lineup() {
     let (_temp, vault, day) = fixture_with_day(
         "bob-cli-past-drop-offclock-link",

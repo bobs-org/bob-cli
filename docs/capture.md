@@ -6267,9 +6267,9 @@ At `BOB_NOW=2026-11-04 09:13`:
 | `x=~0830+` | unnamed 0800–0830 from the end pin |
 | `x=~0900` | unnamed 0900–0913 (13m to exact now) |
 | `x=~0000` | unnamed 0000–0730 (450m) |
-| `x=chore~0800` | CHORE 0800–0830 on a fresh row; the CHORE placeholder stays |
-| `x=2email~0800 x=read` | EMAIL 0800–0810; READ 0810–0830, both created |
-| `x=email x=2read~0830+` | EMAIL 0800–0820; READ 0820–0830, both created |
+| `x=chore~0800` | CHORE 0800–0830 from its placeholder; its Task Links are recorded and carried |
+| `x=2email~0800 x=read` | EMAIL 0800–0810 created; READ 0810–0830 from its placeholder |
+| `x=email x=2read~0830+` | EMAIL 0800–0820 created; READ 0820–0830 from its placeholder |
 | `x=8~0800` | refuses: takes 10m from BUILD; `add ! to take it: x=8~0800!` |
 | `x=8~0800!` | 0800–0840; BUILD → 0840–0900 |
 | `x=~0830` | refuses: inside BUILD; fill `x=~0800` or `x=~0900` |
@@ -6322,14 +6322,17 @@ An unnamed token uses the first open untimed placeholder. It does not use a
 MEET placeholder. If none is available, name the session. A named token
 resolves like `=name`: it reuses an open untimed placeholder, creates a new
 row for a completed match or an unknown name, and refuses to target an open
-timed row. Every member of a clock-pinned run instead creates a fresh row:
-an unnamed clock member writes an unnamed closed row even with no planned
-placeholder, and a named clock member creates its own row even when the name
-matches a planned or running session. Neither target selection nor recording
-borrows a placeholder's children. An all-link parent tail attaches tasks to
-the recording's explicit row; it never relocates a matching Task Link from
-another placeholder. On legacy targets new links append after their existing
-lineup. `=*` parks the recorded tasks without creating a carried continuation.
+timed row. In a clock-pinned run, a named member also reuses the open untimed
+placeholder selected by its name (whole slug, then prefix). It records that
+placeholder's Task Links and close outcomes in place and carries the remaining
+links to its continuation. If only a running or completed namesake exists, or
+there is no match, the named member creates a fresh row; a running namesake
+does not refuse the clock pin or shadow a later placeholder. An unnamed clock
+member remains a fresh unnamed row, even when a planned placeholder exists.
+An all-link parent tail appends requested links after the reused placeholder's
+lineup; it never relocates a matching Task Link from another placeholder. On
+new rows, links attach to that recording's explicit row. `=*` parks the
+recorded tasks without creating a carried continuation.
 Resolve, link guards, schedule changes, close outcomes, logs, and ledger writes
 share one transaction, so a missing or ineligible task leaves every file
 unchanged. After close outcomes, the recording is stamped from the links it
@@ -6406,7 +6409,8 @@ target, window (plus `requested_minutes`/`cut`/`wall`/`fit` when cut), segment (
 suffix carrier), close time, line, trims, stack position (plus `pin` for pinned runs),
 and existing close summary. A clock-pinned segment reports `kind: "clock"`, `raw`
 (`~HHMM` or `~HHMM+`), `edge`, and the whole stretch's `start`/`end`/`minutes`; its
-target `source` is always `created`. The batch `pomodoro_blocks` marks `recorded` and `trimmed` rows;
+target `source` is `placeholder` when a named member reuses an open untimed match,
+and `created` otherwise. The batch `pomodoro_blocks` marks `recorded` and `trimmed` rows;
 each trim also has warning code `pomodoro_past_trim`. A past record has no
 top-level `pomodoro_close`, because it is not a close of the running row.
 See [Capture JSON](reference/json-outputs.md#capture-and-protocol-helpers).
@@ -6462,7 +6466,8 @@ x=lunch~1130=* @love:lunch
 ```
 
 This records LUNCH from 11:30 to the end of that uncovered stretch on a
-fresh row and attaches the standing task. `=*` parks it, so the task stays
+fresh row, or in the open LUNCH placeholder with the standing task appended
+after its lineup. `=*` parks it, so the task stays
 open for the next meal and no continuation is carried. Because every kept
 link is off-clock, the row is stamped `[off::]` and reported as
 `◌ off-clock`: it covers the gap without adding Worked minutes. Put a Work

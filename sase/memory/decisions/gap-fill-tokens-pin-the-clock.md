@@ -2,7 +2,8 @@
 keyword: Gap Fill Tokens Pin The Clock
 summary: Clock-pinned x= fill tokens identify a whole gap without renumbering.
 metadata:
-  status: accepted
+  status: superseded-in-part
+  superseded_by: decisions:named-clock-pins-record-their-placeholder
 ---
 
 **Applies to.** bob-cli capture's Pomodoro adjustment grammar and every Gap
@@ -31,3 +32,5 @@ a clock pin against the displayed gap.
 
 Evidence: epic `bob-cli-s8`, plan `plan:202611/gap_time.md`, and the landed
 capture resolver and conformance vectors.
+
+Superseded in part: named clock pins now record their same-named open placeholder; see [[decisions:named-clock-pins-record-their-placeholder]].

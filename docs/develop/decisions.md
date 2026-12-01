@@ -1276,7 +1276,7 @@ Rejected alternatives: allowing `%f` with `%s` / `%p` / `%z` (reversible v1 cut;
 
 ## Gap Fill Tokens Pin The Clock {#gap-fill-tokens-pin-the-clock}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Named Clock Pins Record Their Placeholder](#named-clock-pins-record-their-placeholder)
 
 Clock-pinned x= fill tokens identify a whole gap without renumbering.
 
@@ -1306,6 +1306,8 @@ a clock pin against the displayed gap.
 
 Evidence: epic `bob-cli-s8`, plan `plan:202611/gap_time.md`, and the landed
 capture resolver and conformance vectors.
+
+Superseded in part: named clock pins now record their same-named open placeholder; see [Named Clock Pins Record Their Placeholder](#named-clock-pins-record-their-placeholder).
 
 ## Gap Time Is Read From The Ledger {#gap-time-is-read-from-the-ledger}
 
@@ -1848,6 +1850,40 @@ and § Reconciling Google-side changes; `tests/gcal_sync.rs`; the 2026-11-05
 Superseded in part: the clause that the clock passing without a Google
 change never triggers re-filing is retired for past note days. See
 [Past-Day Sync Closes Bob-Filed Meetings](#past-day-sync-closes-bob-filed-meetings).
+
+## Named Clock Pins Record Their Placeholder {#named-clock-pins-record-their-placeholder}
+
+**Status:** Accepted
+
+Named clock pins reuse matching open untimed Pomodoro placeholders.
+
+**Applies to.** bob-cli capture's named clock-pinned past Pomodoro members.
+
+**Claim.** A named clock-pinned `x=NAME~HHMM` member records the open untimed
+placeholder selected by that name, with its Task Links, close outcomes, and
+carried continuation, just as `x=NAME~` does. It creates its own row only when
+no open untimed placeholder matches; a running or completed namesake does not
+refuse the pin or shadow a later placeholder. An unnamed `x=~HHMM` member
+always records a fresh unnamed row, even when a planned placeholder exists.
+
+**Why.** The placement suffix says when, not what. Bryan's 2026-12-01 report
+said a clock pin could "create a new pomodoro instead of using the existing
+one (and the task links it contains)."
+
+Rejected alternative: always creating a fresh row for a named clock pin drops
+the planned lineup and leaves a stale placeholder behind.
+
+**Cost.** Target selection uses the staged day contents for each stack member.
+Bob must keep clock placement and placeholder selection aligned as earlier
+members change the ledger, and stale or occupied clock pins still refuse.
+
+**Reopens when.** The named-token placeholder selection changes, or the
+counted-links rule changes.
+
+Evidence: `plan:202612/clock_pin_reuses_named_placeholder.md` and the
+`fix(capture): reuse named clock-pin placeholders` landing commit.
+
+[Gap Fill Tokens Pin The Clock](#gap-fill-tokens-pin-the-clock)
 
 ## Next Keeps Ask For An Optional Rotten Log Reason {#next-keeps-ask-an-optional-rotten-reason}
 
