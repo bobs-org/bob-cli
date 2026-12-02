@@ -707,6 +707,40 @@ fn clip_directive_is_recorded_on_the_note() {
 }
 
 #[test]
+fn child_only_clip_stays_on_the_child() {
+    // Grammar 41: a child-line `%c` never folds onto the parent site.
+    let parsed = strict("Note title @dev\n- child note %c")
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert!(matches!(parsed.kind, CaptureKind::NotebookNote { .. }));
+    assert_eq!(parsed.clip, None, "parent owns no site");
+    assert_eq!(parsed.sub_bullets.len(), 1);
+    assert_eq!(parsed.sub_bullets[0].body, "child note");
+    assert_eq!(
+        parsed.sub_bullets[0].clip,
+        Some(ClipRequest::Current),
+        "child owns the site"
+    );
+    assert!(
+        parsed.sub_bullets[0].source.is_some(),
+        "child site keeps its anchor"
+    );
+}
+
+#[test]
+fn child_only_editor_reports_no_notebook_note_need() {
+    // A bodyless note whose only content is a child site or slot still
+    // reports no `notebook_note` need with a parent-only clip.
+    for raw in ["Note title @dev\n- child note %c", "Note title @dev\n- %c"] {
+        let editor = editor_parse(raw);
+        assert!(editor.diagnostics.is_empty(), "{raw}: {editor:?}");
+        assert!(
+            !editor.needs.contains(&Need::NotebookNote),
+            "{raw}: {editor:?}"
+        );
+    }
+}
+
+#[test]
 fn template_expansion_sees_instance_notebook_routes() {
     assert_eq!(
         candidate_notebook_routes("Note {0} %t\n\n@dev hello\n"),

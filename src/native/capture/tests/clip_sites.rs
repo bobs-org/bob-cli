@@ -798,6 +798,38 @@ fn notebook_child_sites_land_under_their_anchors() {
 }
 
 #[test]
+fn notebook_child_only_clip_plans_a_single_child_site() {
+    // Grammar 41: a child-only notebook `%c` owns one site on the child.
+    let fixture = ClipFixture::new("pasted", &[]);
+    fixture.write_note(
+        "notes.md",
+        "---\ntype: \"[[notebook]]\"\n---\n\n# Notes\n",
+    );
+    let mut request = fixture.request();
+    request.raw_text = "jot idea @notes\n- angle %c".to_string();
+    let batch =
+        plan_capture_batch(&request, None).expect("plan notebook child clip");
+    assert_eq!(batch.items.len(), 1);
+    let item = &batch.items[0];
+    assert_eq!(item.result.clips.len(), 1, "only the child site plans");
+    assert_eq!(item.result.clips[0].site, 1);
+    assert_eq!(
+        item.result.clips[0].anchor.kind,
+        capture_language::ClipAnchorKind::Note
+    );
+    assert_eq!(item.result.clips[0].anchor.text, "angle");
+    assert_eq!(preview_roles(item), ["parent", "authored", "clip"]);
+    assert_eq!(
+        preview_text(item),
+        block(&[
+            &format!("- jot idea {CREATED}"),
+            "\t- angle",
+            "\t\t- pasted",
+        ])
+    );
+}
+
+#[test]
 fn fanout_clones_keep_child_clip_sites() {
     let fixture = ClipFixture::new("pasted", &[]);
     fixture.write_note("alpha.md", "# Alpha\n");

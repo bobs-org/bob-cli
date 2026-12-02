@@ -1860,7 +1860,13 @@ fn refuse_notebook_item_markers(
             }
         }
     }
-    Ok(directives.clip)
+    Ok(item.lines.first().and_then(|parent| {
+        super::clip_placement::clip_request_in_range(
+            &occurrences,
+            parent.raw.start,
+            parent.raw.end,
+        )
+    }))
 }
 
 fn finish_notebook_claim<'a>(
@@ -3674,11 +3680,15 @@ pub(crate) fn editor_view_for_item(
         if clip.is_some() {
             body = strip_clip_tokens(&body);
         }
+        let sub_bullets = notebook_sub_bullets(item).unwrap_or_default();
         let mut needs = Vec::new();
-        if body.trim().is_empty() && trailing.is_none() {
+        if body.trim().is_empty()
+            && trailing.is_none()
+            && sub_bullets.is_empty()
+            && clip.is_none()
+        {
             needs.push(Need::NotebookNote);
         }
-        let sub_bullets = notebook_sub_bullets(item).unwrap_or_default();
         if notebook_authored_block_has_checkbox(&body, &sub_bullets) {
             return Some(notebook_editor_error(
                 list.route.clone(),

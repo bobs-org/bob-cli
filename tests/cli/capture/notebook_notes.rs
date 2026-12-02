@@ -809,18 +809,49 @@ fn dry_json_captures(vault: &std::path::Path, draft: &str) -> Value {
 
 #[test]
 fn notebook_child_bullet_strips_consumed_clip_marker() {
-    // Regression for bob-cli-sp (1): a child `%c` leaked literally into the
-    // note body while the clip also filed as a sibling.
+    // Grammar 41: a child-line `%c` files beneath its own line, never the
+    // parent. The pre-landing bug duplicated it onto the parent site.
     let temp = TempDir::new("bob-cli-notebook-child-clip");
     let vault = vault_with_notebook(&temp);
     let clipboard = temp.path().join("clipboard");
     write_executable(&clipboard, "#!/bin/sh\nprintf 'COPIED EVIDENCE\\n'\n");
 
     let draft = "@dev_tools Note title\n- child note %c\n";
+    let expected =
+        format!("- Note title [created::{DATE}]\n\t- child note\n\t\t- COPIED EVIDENCE\n");
+
+    let dry = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-f")
+        .arg("json")
+        .arg("--dry-run")
+        .arg("--")
+        .arg(draft)
+        .env("BOB_CLIPBOARD_CMD", &clipboard)
+        .env("BOB_NOW", NOW)
+        .env("TZ", "UTC0")
+        .output()
+        .expect("notebook child clip dry run");
+    assert_success(&dry);
+    let dry_json: Value =
+        serde_json::from_str(stdout(&dry).trim()).expect("dry-run JSON");
+    let preview = dry_json["preview_rows"]
+        .as_array()
+        .expect("preview rows")
+        .iter()
+        .map(|row| row["text"].as_str().expect("row text"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(preview, expected.trim_end(), "preview rows pin the block");
+
     let output = bob_command()
         .arg("capture")
         .arg("-b")
         .arg(&vault)
+        .arg("-f")
+        .arg("json")
         .arg("--")
         .arg(draft)
         .env("BOB_CLIPBOARD_CMD", &clipboard)
@@ -831,18 +862,145 @@ fn notebook_child_bullet_strips_consumed_clip_marker() {
     assert_success(&output);
     let after = read_notebook(&vault);
     assert!(
-        after.contains(&format!(
-            "- Note title [created::{DATE}]\n\t- child note\n"
-        )),
-        "child body should not leak %c: {after}"
+        after.contains(&expected),
+        "grammar-41 child site block: {after}"
     );
     assert!(
         !after.contains("%c"),
         "no literal %c should remain in the vault: {after}"
     );
-    assert!(
-        after.contains("\t- COPIED EVIDENCE\n"),
-        "clip should file as a sibling until line-owned clips: {after}"
+    assert_eq!(
+        after.matches("COPIED EVIDENCE").count(),
+        1,
+        "exactly one copy of the clip: {after}"
+    );
+}
+
+#[test]
+fn notebook_slot_row_replaces_the_slot_in_place() {
+    // Grammar 41 slot: `- %c` takes the clipboard lines in place.
+    let temp = TempDir::new("bob-cli-notebook-slot-clip");
+    let vault = vault_with_notebook(&temp);
+    let clipboard = temp.path().join("clipboard");
+    write_executable(&clipboard, "#!/bin/sh\nprintf 'COPIED EVIDENCE\\n'\n");
+
+    let draft = "@dev_tools Note title\n- %c\n- b\n";
+    let expected =
+        format!("- Note title [created::{DATE}]\n\t- COPIED EVIDENCE\n\t- b\n");
+
+    let dry = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-f")
+        .arg("json")
+        .arg("--dry-run")
+        .arg("--")
+        .arg(draft)
+        .env("BOB_CLIPBOARD_CMD", &clipboard)
+        .env("BOB_NOW", NOW)
+        .env("TZ", "UTC0")
+        .output()
+        .expect("notebook slot dry run");
+    assert_success(&dry);
+    let dry_json: Value =
+        serde_json::from_str(stdout(&dry).trim()).expect("dry-run JSON");
+    let preview = dry_json["preview_rows"]
+        .as_array()
+        .expect("preview rows")
+        .iter()
+        .map(|row| row["text"].as_str().expect("row text"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(preview, expected.trim_end(), "preview rows pin the block");
+
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg(draft)
+        .env("BOB_CLIPBOARD_CMD", &clipboard)
+        .env("BOB_NOW", NOW)
+        .env("TZ", "UTC0")
+        .output()
+        .expect("notebook slot capture");
+    assert_success(&output);
+    let after = read_notebook(&vault);
+    assert!(after.contains(&expected), "slot block: {after}");
+    assert_eq!(
+        after.matches("COPIED EVIDENCE").count(),
+        1,
+        "exactly one copy of the clip: {after}"
+    );
+}
+
+#[test]
+fn notebook_list_nested_child_clip_lands_once() {
+    // Grammar 41 notebook list: a nested `b %c` files only under `b`.
+    let temp = TempDir::new("bob-cli-notebook-list-child-clip");
+    let vault = vault_with_notebook(&temp);
+    let clipboard = temp.path().join("clipboard");
+    write_executable(&clipboard, "#!/bin/sh\nprintf 'COPIED EVIDENCE\\n'\n");
+
+    let draft = "@dev_tools\n- a\n  - b %c\n";
+    let expected =
+        format!("- a [created::{DATE}]\n\t- b\n\t\t- COPIED EVIDENCE\n");
+
+    let dry = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-f")
+        .arg("json")
+        .arg("--dry-run")
+        .arg("--")
+        .arg(draft)
+        .env("BOB_CLIPBOARD_CMD", &clipboard)
+        .env("BOB_NOW", NOW)
+        .env("TZ", "UTC0")
+        .output()
+        .expect("notebook list dry run");
+    assert_success(&dry);
+    let dry_json: Value =
+        serde_json::from_str(stdout(&dry).trim()).expect("dry-run JSON");
+    let preview = dry_json["preview_rows"]
+        .as_array()
+        .expect("preview rows")
+        .iter()
+        .map(|row| row["text"].as_str().expect("row text"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(preview, expected.trim_end(), "preview rows pin the block");
+
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg(draft)
+        .env("BOB_CLIPBOARD_CMD", &clipboard)
+        .env("BOB_NOW", NOW)
+        .env("TZ", "UTC0")
+        .output()
+        .expect("notebook list capture");
+    assert_success(&output);
+    let commit_json: Value =
+        serde_json::from_str(stdout(&output).trim()).expect("commit JSON");
+    assert_eq!(
+        commit_json["preview_rows"], dry_json["preview_rows"],
+        "dry-run preview must match the commit"
+    );
+    let after = read_notebook(&vault);
+    assert!(after.contains(&expected), "nested list block: {after}");
+    assert_eq!(
+        after.matches("COPIED EVIDENCE").count(),
+        1,
+        "exactly one copy of the clip: {after}"
     );
 }
 
