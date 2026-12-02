@@ -28,8 +28,6 @@ impl WriteRefusal {
         }
     }
 
-    // CLI phase (bob-cli-t2.4) surfaces refusal copy; the writer stays quiet.
-    #[allow(dead_code)]
     pub(crate) fn message(&self) -> &'static str {
         match self {
             Self::Empty => "a gap note needs one line of text",

@@ -252,6 +252,7 @@ nav:
           - "Daily workflow":
               - "bob capture": reference/cli/capture.md
               - "bob freshness": reference/cli/freshness.md
+              - "bob gaps": reference/cli/gaps.md
               - "bob plan": reference/cli/plan.md
               - "bob pomodoro": reference/cli/pomodoro.md
               - "bob ready": reference/cli/ready.md

@@ -412,8 +412,10 @@ defines actions, eligibility, and errors.
 | `bob ready` | `-f json` | Per-note Ready lane against `max_ready_per_note` | `schema_version: 1` | [Plan](../plan.md) |
 | `bob freshness` and `bob freshness list` | `-f json` | Review queue (`config` stages/limits; per-row `keeps`/`decide`/`stage`/`stage_rank`/`stage_total`) | `schema_version: 16` | [Freshness](../freshness.md) |
 | `bob freshness seed` | `-f json` | Seed dry-run: stamped counts, buckets, skipped | `schema_version: 16` | [Freshness](../freshness.md) |
+| `bob gaps list` | `-f json` | Shared `day_span`, gap rows with note slices and `noteworthy`, covered/outside pins, warnings, optional range `by_note` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
+| `bob gaps note` | `-f json` | Note receipt with pin, owned slice, replacement/clear state, and dry-run state | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
 | `bob walks` | `-f json` | `s`/`w`/`b` attention (`available`, `attention`, `tier`, `label`; family extras) | `schema_version: 1` | [Walk attention](../walks.md) |
-| `bob stats overview` | `-f json` | Glance plus `gap_time` (additive `top_gaps[].notes`) | `schema_version: 1` | [Stats](../stats.md) |
+| `bob stats overview` | `-f json` | Glance plus `gap_time` (`top_gaps[].notes`, `by_note`) | `schema_version: 1` | [Stats](../stats.md) |
 | `bob stats show` | `-f json` | Metric details plus `day_spans` (additive Gap Notes on the shared block) | `schema_version: 1` | [Stats](../stats.md), [Gap Time](../gap-time.md) |
 | `bob stats metrics` | `-f json` | Catalog with `gaps`/`coverage` | `schema_version: 1` | [Stats](../stats.md) |
 

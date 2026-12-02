@@ -55,6 +55,8 @@ pub(crate) enum Kind {
     VaultNote,
     /// A prose note, completed with its current section count.
     ProseNote,
+    /// A phrase from the read-only Log Recall Gap catalog.
+    GapPhrase,
     /// A configured Record Note schema id.
     RecordType,
     /// An existing Record Note stem in the retained TYPE folder.
@@ -292,6 +294,11 @@ const TABLE: &[Entry] = &[
         kind: Kind::Task,
     },
     // A choice here ...
+    Entry {
+        path: &["gaps", "note"],
+        arg: "text",
+        kind: Kind::GapPhrase,
+    },
     Entry {
         path: &["gkeep", "list"],
         arg: "source",

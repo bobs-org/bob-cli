@@ -793,6 +793,39 @@ const LOGS_MEMBERS: &[Member] = &[Member {
     },
 }];
 
+const GAPS_MEMBERS: &[Member] = &[
+    Member {
+        name: "list",
+        about: "List Gap Time and notes for one day (default)",
+        leaf: Leaf {
+            native_command: NativeCommand::GapsList,
+            script_command: None,
+        },
+    },
+    Member {
+        name: "note",
+        about: "Write, replace, or clear one Gap Note",
+        leaf: Leaf {
+            native_command: NativeCommand::GapsNote,
+            script_command: None,
+        },
+    },
+];
+
+const GAPS_AFTER_HELP: &str = "\
+Bare `bob gaps` lists today's gaps and notes.
+
+Examples:
+  bob gaps                         Show today's Gap Time ribbon
+  bob gaps list -D yesterday       Inspect another day
+  bob gaps list -u                 Show unnoted gaps worth a note
+  bob gaps list -r 30d             Summarize where gap time went
+  bob gaps note -- lunch and pickup
+  bob gaps note -a 1415 -- Slack rabbit hole
+
+See docs/gap-notes.md for the pin, writer, and JSON contracts.
+Run 'bob gaps <command> --help' for more information on a command.";
+
 const LOGS_AFTER_HELP: &str = "\
 Bare `bob logs` runs the read-only list.\n\n\
 Examples:\n  \\
@@ -1127,6 +1160,20 @@ const SUBCOMMANDS: &[Subcommand] = &[
         target: Target::Leaf(Leaf {
             native_command: NativeCommand::Freshness,
             script_command: None,
+        }),
+    },
+    Subcommand {
+        name: "gaps",
+        about: "List Gap Time and write short notes about what filled gaps",
+        section: Section::DailyWorkflow,
+        target: Target::Group(Group {
+            members: GAPS_MEMBERS,
+            default: Some("list"),
+            extra_about: Some(
+                "Bare `bob gaps` runs the read-only list for today.",
+            ),
+            after_help: GAPS_AFTER_HELP,
+            usage: "bob gaps [COMMAND]",
         }),
     },
     Subcommand {

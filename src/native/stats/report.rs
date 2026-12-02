@@ -472,6 +472,7 @@ pub(crate) struct GapTimeReport {
     pub(crate) by_hour: Vec<GapHourBucket>,
     pub(crate) by_size: Vec<GapSizeBucket>,
     pub(crate) top_gaps: Vec<TopGap>,
+    pub(crate) by_note: Vec<crate::native::gap_notes::insight::GapNoteInsight>,
 }
 
 /// Gap-size part keys and labels, longest-first bucket order.
@@ -511,6 +512,11 @@ impl GapTimeReport {
             by_hour: (0..24).map(GapHourBucket::empty).collect(),
             by_size: GapSizeBucket::all_empty(),
             top_gaps: Vec::new(),
+            by_note: vec![crate::native::gap_notes::insight::GapNoteInsight {
+                phrase: "unnoted".to_string(),
+                count: 0,
+                minutes: 0,
+            }],
         }
     }
 }

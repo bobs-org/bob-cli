@@ -149,6 +149,56 @@ fn notes_join_every_day_span_producer() {
     let token = stdout(&pomodoro);
     assert!(token.contains("[GAPS 60m"), "{token}");
 
+    let gaps = json(
+        vault.path(),
+        &config,
+        &["gaps", "list", "-D", "2026-12-01", "-f", "json"],
+    );
+    assert_eq!(gaps["ok"], true);
+    assert_eq!(gaps["day_span"]["gaps"]["minutes"], 60);
+    assert_eq!(gaps["gaps"][0]["notes"][0]["text"], "coffee with Sam");
+    assert_eq!(gaps["gaps"][0]["noteworthy"], true);
+
+    let added = json(
+        vault.path(),
+        &config,
+        &[
+            "gaps",
+            "note",
+            "-D",
+            "2026-12-01",
+            "-a",
+            "0930",
+            "-f",
+            "json",
+            "--",
+            "school pickup",
+        ],
+    );
+    assert_eq!(added["note"]["at"], "09:30");
+    assert_eq!(added["note"]["start"], "09:30");
+    assert_eq!(added["note"]["end"], "10:00");
+    assert_eq!(added["note"]["minutes"], 30);
+    assert_eq!(added["replaced"], false);
+
+    let cleared = json(
+        vault.path(),
+        &config,
+        &[
+            "gaps",
+            "note",
+            "-D",
+            "2026-12-01",
+            "-a",
+            "0930",
+            "-c",
+            "-f",
+            "json",
+        ],
+    );
+    assert_eq!(cleared["cleared"], true);
+    assert!(cleared["note"].is_null());
+
     let stats = json(
         vault.path(),
         &config,
@@ -166,6 +216,10 @@ fn notes_join_every_day_span_producer() {
         stats["gap_time"]["top_gaps"][0]["notes"][0]["text"],
         "coffee with Sam"
     );
+    assert_eq!(stats["gap_time"]["by_note"][0]["phrase"], "coffee with sam");
+    assert_eq!(stats["gap_time"]["by_note"][0]["count"], 1);
+    assert_eq!(stats["gap_time"]["by_note"][0]["minutes"], 60);
+    assert_eq!(stats["gap_time"]["by_note"][1]["phrase"], "unnoted");
     let stats_span = stats["day_spans"]
         .as_array()
         .unwrap()

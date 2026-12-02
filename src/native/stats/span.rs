@@ -490,6 +490,8 @@ fn gap_time_report(
     let mut size_minutes = [0_i64; 4];
     let mut size_count = [0_u32; 4];
     let mut top = Vec::new();
+    let mut by_note =
+        crate::native::gap_notes::insight::GapNoteInsightBuilder::default();
     let Some(span) = complete else {
         return GapTimeReport::empty();
     };
@@ -501,6 +503,7 @@ fn gap_time_report(
         let day = cache.get(date);
         if day.span.is_some() {
             let notes = cache.join_for(date, &day);
+            by_note.add_day(&day, notes.as_ref());
             accumulate_window_day(
                 &day,
                 notes.as_ref(),
@@ -542,6 +545,7 @@ fn gap_time_report(
             })
             .collect(),
         top_gaps: top,
+        by_note: by_note.finish(Some(10)),
     }
 }
 

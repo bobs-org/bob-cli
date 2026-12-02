@@ -53,8 +53,31 @@ pub(crate) fn vault_lines(
         Kind::AlbumRoot => Some(album_roots(&context.bob_dir)),
         Kind::AlbumParent => Some(album_parents(&context.bob_dir)),
         Kind::AlbumStem => Some(album_stems(&context.bob_dir)),
+        Kind::GapPhrase => Some(gap_phrases(&context.bob_dir)),
         Kind::Choices | Kind::Dirs | Kind::Files(_) | Kind::FreeText => None,
     }
+}
+
+/// Gap Note phrases in the Log Recall frecency order.
+fn gap_phrases(bob_dir: &Path) -> Vec<String> {
+    let Ok(catalog) = crate::native::log_history::load(bob_dir, None) else {
+        return Vec::new();
+    };
+    crate::native::log_history::rank_phrases(
+        &catalog,
+        crate::native::log_history::LogKind::Gap,
+        None,
+    )
+    .into_iter()
+    .filter_map(|row| {
+        protocol::candidate_line(
+            OsStr::new(&row.phrase.text),
+            &format!("{} uses · {}", row.phrase.uses, row.phrase.last_used),
+            "Gap Notes",
+            false,
+        )
+    })
+    .collect()
 }
 
 /// Root album stems for `bob albums update`. Read-only scan of the album

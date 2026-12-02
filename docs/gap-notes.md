@@ -17,14 +17,15 @@ note card offers both. A pin that a later session covers is _covered_:
 kept, shown muted, never moved.
 
 This page is the contract. The Rust side is `src/native/gap_notes/`
-(`parse.rs`, `write.rs`, `join.rs`, `vectors.rs`). The grammar owns the
-section grammar and the row writer; the read-time join attaches pins to
-the day's `DaySpan` and publishes notes on every `day_span` producer.
-The `bob gaps` commands, the Log Recall `gap` kind, and the remaining
-painted surfaces land in later phases. The machine-readable parity
-vectors live in `tests/fixtures/gap_notes/vectors.json`: Rust runs
-`rows`, `write`, and `join`; the JavaScript twin in bob-ledger-tools
-runs `rows` and `write` verbatim.
+(`parse.rs`, `write.rs`, `join.rs`, `insight.rs`, `cli.rs`, and
+`vectors.rs`). The grammar owns the section grammar and row writer; the
+read-time join attaches pins to the day's `DaySpan` and publishes notes on
+every `day_span` producer. `bob gaps` lists and writes notes, and Log Recall
+indexes their phrases in the `gap` kind. Remaining painted surfaces land in
+later phases. The machine-readable parity vectors live in
+`tests/fixtures/gap_notes/vectors.json`: Rust runs `rows`, `write`, and
+`join`; the JavaScript twin in bob-ledger-tools runs `rows` and `write`
+verbatim.
 
 ## Row grammar
 
@@ -86,6 +87,48 @@ A new `gaps:` namespace takes `note_prompt: 15` (whole minutes 1–240, or
 to the five-minute numbering rule. Invalid values exit 2 before mutation,
 naming `gaps.note_prompt` like other config errors. See [Bob
 configuration](reference/configuration.md#gaps).
+
+## CLI
+
+`bob gaps` and `bob gaps list` show the selected daily note's colored
+timeline ribbon and one row per settled gap, plus today's live open tail.
+`-D/--date DAY` accepts `today`, `yesterday`, `YYYY-MM-DD`, `YYYYMMDD`,
+or a canonical daily-note path. `-u/--unnoted` keeps only unnoted gaps at
+or above `gaps.note_prompt` (or five minutes when offers are off). Noted
+rows carry their text; covered and outside pins remain under **Not on a gap**
+with their reason. Only the first unnoted row shows the `bob gaps note`
+teaching hint.
+
+`-r/--range RANGE` adds **Where the gaps went** phrase totals. It uses Stats
+range syntax and includes complete displayed days only. Phrases share Log
+Recall's normalized key, rank by attributed minutes, and show the number of
+note slices and minutes. The `unnoted` row is last. Stats JSON exposes the
+same aggregation as `gap_time.by_note`, with the top ten phrases followed
+by `unnoted`.
+
+`-f/--format json` returns schema version 1 with the shared `day_span`
+block, `gaps[]` entries and their note slices, `covered`, `outside`, and
+`warnings`. Each gap includes `noteworthy`; the separate live tail is
+marked `open`.
+
+`bob gaps note [OPTIONS] -- TEXT` writes one phrase to the selected day.
+Without `-a/--at HHMM`, Bob chooses the day's latest unnoted gap, including
+the open tail. An explicit pin must be inside a gap. Repeating an exact pin
+replaces its text and keeps its children. `-c/--clear -a/--at HHMM` removes
+the note slice holding that pin; an exact-pin row can also be cleared after
+a later session covers it or moves it outside the span. `-d/--dry-run`
+previews without writing. `-D/--date DAY` enables past-day notes.
+
+The writer reports `gap_note_pin_covered`, `gap_note_outside_span`,
+`gap_note_future`, `gap_note_empty`, `gap_note_multiline`,
+`gap_note_too_long`, `gap_note_no_gap`, and `no_daily_note`. Pin refusals
+include the nearest gaps when any exist. JSON success has `schema_version`,
+`ok`, `date`, `note` (`at`, `text`, `line`, `start`, `end`, `minutes`, and
+`open`), `replaced`, `cleared`, and `dry_run`.
+
+After `--`, the TEXT completion offers phrases from the Log Recall `gap`
+catalog in frecency order. Completing a phrase never writes it into the
+note; Enter submits the exact text to `bob gaps note`.
 
 ## Conformance vectors
 

@@ -14,6 +14,9 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | --- | --- |
 | [`bob capture`](capture.md) | Capture tasks, bullets, record notes, notebook notes, and Pomodoro commands into the vault |
 | [`bob freshness`](freshness.md) | Walk the tiered freshness review queue |
+| [`bob gaps`](gaps.md) | List Gap Time and write short notes about what filled gaps |
+| [`bob gaps list`](gaps.md#bob-gaps-list) | List Gap Time and notes for one day (default) |
+| [`bob gaps note`](gaps.md#bob-gaps-note) | Write, replace, or clear one Gap Note |
 | [`bob plan`](plan.md) | Show today's plan budget, Today's tasks, and NEXT/PENDING lanes |
 | [`bob pomodoro`](pomodoro.md) | Show Pomodoro status, print the tmux line, or notify on completion |
 | [`bob pomodoro notify`](pomodoro.md#bob-pomodoro-notify) | Notify when the current Pomodoro is complete |
@@ -174,6 +177,7 @@ Daily workflow:
   capture      Capture tasks, bullets, record notes, notebook notes, and
                Pomodoro commands into the vault
   freshness    Walk the tiered freshness review queue
+  gaps         List Gap Time and write short notes about what filled gaps
   plan         Show today's plan budget, Today's tasks, and NEXT/PENDING lanes
   pomodoro     Show Pomodoro status, print the tmux line, or notify on
                completion

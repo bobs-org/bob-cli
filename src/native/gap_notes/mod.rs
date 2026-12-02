@@ -4,13 +4,14 @@
 //! grammar ([`parse`]), the row writer ([`write`]), the read-time join
 //! ([`join`]), and the shared conformance-vector loader ([`vectors`]).
 
+pub(crate) mod insight;
 pub(crate) mod join;
 pub(crate) mod parse;
-// Writer and shared fixture loader stay test-only until later phases
-// wire `bob gaps` and the JavaScript twin's join group.
+// Shared fixture loader stays test-only until the JavaScript twin wires
+// the join group.
+pub(crate) mod cli;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod vectors;
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod write;
 
 use join::Join;

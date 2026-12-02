@@ -125,6 +125,12 @@ impl NativeCommand {
             NativeCommand::Freshness => {
                 crate::native::freshness::cli::completion_command()
             }
+            NativeCommand::GapsList => {
+                crate::native::gap_notes::cli::list_command()
+            }
+            NativeCommand::GapsNote => {
+                crate::native::gap_notes::cli::note_command()
+            }
             NativeCommand::Gcal => crate::native::gcal::cli::build_cli(),
             NativeCommand::Gkeep => crate::native::gkeep::cli::build_cli(),
             NativeCommand::Gmail => crate::native::gmail::cli::build_cli(),

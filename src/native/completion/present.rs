@@ -526,7 +526,8 @@ impl<'a> Walk<'a> {
             | Kind::AlbumRoot
             | Kind::AlbumParent
             | Kind::AlbumStem
-            | Kind::ProseNote => {
+            | Kind::ProseNote
+            | Kind::GapPhrase => {
                 // Vault slots read the words before the cursor for
                 // `--bob-dir`, `--route`, `--task`, and `--repo`, so
                 // short clusters and `--opt=value` behave as at
@@ -768,7 +769,8 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
-    use std::ffi::OsString;
+    use crate::native::env::TestEnvGuard;
+    use std::ffi::{OsStr, OsString};
 
     fn request(words: &[&str]) -> Request {
         protocol::parse_request(
@@ -880,6 +882,27 @@ mod tests {
         // nothing (no options per rule 7, no interim message).
         let output = lines(&["bob", "capture", "fix", "-"]);
         assert!(output.is_empty(), "{output:?}");
+    }
+
+    #[test]
+    fn gaps_note_text_completes_from_the_gap_recall_catalog() {
+        let vault = tempfile::tempdir().expect("vault");
+        let daily = vault.path().join("2026/20261202.md");
+        std::fs::create_dir_all(daily.parent().unwrap()).unwrap();
+        std::fs::write(
+            &daily,
+            "## Gaps\n\n- **0845** lunch with Sam\n- **1115** school pickup\n",
+        )
+        .unwrap();
+        let vault_path = vault.path().to_string_lossy().into_owned();
+        let _env = TestEnvGuard::set(&[
+            ("BOB_DIR", Some(OsStr::new(&vault_path))),
+            ("BOB_NOW", Some(OsStr::new("2026-12-02 14:00:00"))),
+        ]);
+        let output = lines(&["bob", "gaps", "note", "--", "l"]);
+        let values = values_of(&output);
+        assert!(values.contains(&"lunch with Sam"), "{output:?}");
+        assert!(groups_of(&output).contains(&"Gap Notes"), "{output:?}");
     }
 
     #[test]

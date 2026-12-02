@@ -627,7 +627,8 @@ entries; additive `hue_source`, and every referenced root
 present even when only a leaf carries minutes),
 and a top-level `sessions` array when the
 report includes at least one pomodoro metric. Every report also carries
-`gap_time` (complete-window hour, size, and top-gap breakdowns) and may
+`gap_time` (complete-window hour, size, top-gap, and Gap Note phrase
+breakdowns) and may
 carry bounded `day_spans` plus `day_spans_truncated`. `homes.<key>.hue_source`
 says where the entry's `hue` came from ([pomodoro-homes.md R8](pomodoro-homes.md#r8-area-hues)):
 `color` (the nearest area or project `color:` slot), `muted` (that slot is
@@ -685,6 +686,13 @@ overview does not select `gaps`. It covers complete displayed days only
   edges. Settled interior gaps only. When a gap has attached Gap Notes,
   `notes` repeats `segments[].notes` (`{at, text, line, start, end,
   minutes}`); the field is omitted when empty.
+- `by_note`: the ten phrases with the most attributed minutes, followed by
+  `{phrase: "unnoted", count, minutes}`. Phrase keys use Log Recall's NFC,
+  lowercase, whitespace-collapsed normalization. `count` is the number of
+  note slices for a phrase; `minutes` is the sum of each pin's owned slice.
+  `unnoted` counts gaps with minutes that no note slice owns. Today's live
+  tail and other partial days are excluded with the rest of the complete
+  window summary.
 
 `day_spans` uses the shared day-span writer. Day grouping includes days
 with a span and includes today even in `not_started` when it lies in the
