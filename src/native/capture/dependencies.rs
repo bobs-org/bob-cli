@@ -3828,6 +3828,7 @@ pub(super) fn plan_dependency_only_item(
             notes: Vec::new(),
             drawers: Vec::new(),
             clip: None,
+            clips: Vec::new(),
             schedule_log: None,
             block_id: Some(block_id.clone()),
             day_file: close_day_file,

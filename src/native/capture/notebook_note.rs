@@ -367,52 +367,49 @@ fn last_note_block_end_in_region(
 
 /// Render authored child bullets verbatim beneath a note, without task or
 /// drawer interpretation.
-fn render_notebook_children(
-    sub_bullets: &[AuthoredSubBullet],
-    indent_unit: &str,
-) -> Vec<String> {
-    sub_bullets
-        .iter()
-        .map(|item| {
-            let indentation = indent_unit.repeat(item.depth.indent_units());
-            format!("{indentation}- {}", item.body)
-        })
-        .collect()
-}
-
-fn clip_lines_for_note(
+#[allow(clippy::too_many_arguments)]
+fn plan_notebook_clip_sites(
     request: &CaptureRequest,
-    parsed: &ParsedCaptureText,
+    parsed: &mut ParsedCaptureText,
+    parent_line: usize,
+    parent_start: usize,
+    parent_end: usize,
+    parent_indent: &str,
+    indent_unit: &str,
+    child_prefix: &str,
     clip_snapshot: &mut plan::ClipSnapshot,
     clip_reservations: &mut capture_clip::ClipReservations,
     now: chrono::NaiveDateTime,
-    indent: &str,
     warnings: &mut Vec<CaptureWarning>,
-) -> Result<Vec<capture_clip::ClipPlan>, CaptureError> {
-    // Notebook notes place only their own line's `%c` until their writer
-    // adopts the shared site assembler; a child site here must never be
-    // dropped silently.
-    if parsed
-        .sub_bullets
-        .iter()
-        .any(|bullet| bullet.clip.is_some() || bullet.slot)
-    {
-        return Err(CaptureError::io(
-            "clip placement invariant failed: a notebook note places only its own line's `%c`",
-        ));
-    }
-    let effective = plan::effective_clip_requests(parsed, request);
-    plan::plan_clip_plans(
-        &effective,
+) -> Result<Vec<PlannedClipSite>, CaptureError> {
+    stamp_child_site_sources(&mut parsed.sub_bullets);
+    let mut sites = plan_clip_sites(
+        &effective_clip_sites(parsed, request.forced_clip.as_ref()),
+        parent_indent,
+        indent_unit,
+        child_prefix,
         clip_snapshot,
         clip_reservations,
         &request.bob_dir,
         now,
-        indent,
         request.no_clip,
         request.dry_run,
         warnings,
-    )
+    )?;
+    attach_clip_site_wires(
+        &mut sites,
+        parsed,
+        parent_line,
+        parent_start,
+        parent_end,
+    );
+    Ok(sites)
+}
+
+fn notebook_bodyless_parent_clip(parsed: &ParsedCaptureText) -> bool {
+    parsed.body.trim().is_empty()
+        && parsed.sub_bullets.iter().all(|bullet| bullet.slot)
+        && parsed.clip.is_some()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -427,6 +424,9 @@ pub(super) fn plan_notebook_note_item(
     clip_snapshot: &mut plan::ClipSnapshot,
     warnings: &mut Vec<CaptureWarning>,
 ) -> Result<PlannedCaptureItem, CaptureError> {
+    let clip_parent_line = parsed_item.line_start;
+    let clip_parent_start = parsed_item.start;
+    let clip_parent_end = parsed_item.end;
     let parsed = parsed_item.parsed;
     let route = parsed.route.clone().ok_or_else(|| {
         CaptureError::io("notebook capture invariant failed: route is missing")
@@ -475,6 +475,9 @@ pub(super) fn plan_notebook_note_item(
         } => plan_notebook_note(
             request,
             parsed,
+            clip_parent_line,
+            clip_parent_start,
+            clip_parent_end,
             route,
             info,
             section,
@@ -495,6 +498,9 @@ pub(super) fn plan_notebook_note_item(
             plan_notebook_sub_note(
                 request,
                 parsed,
+                clip_parent_line,
+                clip_parent_start,
+                clip_parent_end,
                 route,
                 info,
                 parent_block_id,
@@ -518,7 +524,10 @@ pub(super) fn plan_notebook_note_item(
 #[allow(clippy::too_many_arguments)]
 fn plan_notebook_note(
     request: &CaptureRequest,
-    parsed: ParsedCaptureText,
+    mut parsed: ParsedCaptureText,
+    clip_parent_line: usize,
+    clip_parent_start: usize,
+    clip_parent_end: usize,
     route: String,
     info: &NotebookRouteInfo,
     section: Option<String>,
@@ -622,69 +631,72 @@ fn plan_notebook_note(
     }
     let child_indent = super::sub_bullet::child_indent_unit(planner, target)
         .unwrap_or_else(|_| "\t".to_string());
-    let authored_children =
-        render_notebook_children(&parsed.sub_bullets, &child_indent);
-    // Bodyless clips file directly with no empty wrapper, matching the
-    // task-route clipboard-notes form. Top-level clips become stamped notes.
-    let is_bodyless_clip_only = parsed.body.trim().is_empty()
-        && authored_children.is_empty()
-        && parsed.clip.is_some();
-    let clip_indent = if is_bodyless_clip_only {
+    // Bodyless parent clips file directly with no empty wrapper. Slots are
+    // not authored children, so they do not keep the wrapper around.
+    let is_bodyless = notebook_bodyless_parent_clip(&parsed);
+    let clip_parent_indent = if is_bodyless {
         String::new()
     } else {
         child_indent.clone()
     };
-    let clip_plans = clip_lines_for_note(
+    let clip_sites = plan_notebook_clip_sites(
         request,
-        &parsed,
+        &mut parsed,
+        clip_parent_line,
+        clip_parent_start,
+        clip_parent_end,
+        &clip_parent_indent,
+        &child_indent,
+        "",
         clip_snapshot,
         clip_reservations,
         now,
-        &clip_indent,
         warnings,
     )?;
-    let mut block: Vec<String> = Vec::new();
-    if is_bodyless_clip_only {
-        if let Some(plan) = clip_plans.first() {
-            for (index, line) in plan.output.lines.iter().enumerate() {
-                let mut stamped =
-                    format!("{} [created::{}]", line.trim_end(), created);
-                if index == 0
-                    && let Some(block_id) = block_id.as_deref()
-                {
-                    plan::append_block_id(&mut stamped, block_id);
-                }
-                block.push(stamped);
+    let child_rows =
+        assemble_child_rows(&parsed.sub_bullets, &clip_sites, |bullet| {
+            format!(
+                "{}- {}",
+                child_indent.repeat(bullet.depth.indent_units()),
+                bullet.body
+            )
+        })?;
+    let mut parent_clip_rows = rows_with_role(
+        parent_site_lines(&clip_sites),
+        output::PreviewRowRole::Clip,
+    );
+    if is_bodyless {
+        for (index, row) in parent_clip_rows.iter_mut().enumerate() {
+            let mut stamped =
+                format!("{} [created::{created}]", row.text.trim_end());
+            if index == 0
+                && let Some(block_id) = block_id.as_deref()
+            {
+                plan::append_block_id(&mut stamped, block_id);
             }
-        }
-        // Keep the planned note line for the result header when the clip
-        // produced no lines (should not happen when clip is present).
-        if block.is_empty() {
-            block.push(note_line.clone());
-        }
-    } else {
-        block.push(note_line.clone());
-        for rendered in &authored_children {
-            block.push(rendered.clone());
-        }
-        if let Some(plan) = clip_plans.first() {
-            for line in &plan.output.lines {
-                block.push(line.clone());
-            }
+            row.text = stamped;
         }
     }
-    // Bodyless clips report stamped lines so JSON matches the vault bytes,
-    // following the task-route clipboard-notes precedent where `task_line`
-    // stays empty and the clip carries the content.
-    let mut clip_output = None;
-    if let Some(plan) = clip_plans.first() {
-        if is_bodyless_clip_only {
-            let mut stamped_output = plan.output.clone();
-            stamped_output.lines = block.clone();
-            clip_output = Some(stamped_output);
-        } else {
-            clip_output = Some(plan.output.clone());
-        }
+    let mut rows = Vec::new();
+    if !is_bodyless {
+        rows.push(BlockRow::new(
+            note_line.clone(),
+            output::PreviewRowRole::Parent,
+        ));
+    }
+    rows.extend(child_rows.iter().cloned());
+    rows.extend(parent_clip_rows);
+    if rows.is_empty() {
+        rows.push(BlockRow::new(
+            note_line.clone(),
+            output::PreviewRowRole::Parent,
+        ));
+    }
+    let (mut clip_output, clips) = clip_site_outputs(&clip_sites);
+    let clip_plans = into_clip_plans(clip_sites);
+    let block: Vec<String> = rows.iter().map(|row| row.text.clone()).collect();
+    if is_bodyless && let Some(output) = clip_output.as_mut() {
+        output.lines = block.clone();
     }
     let block_text = block.join("\n");
     if crate::native::notebooks::rules::contains_checkbox_rows(&block_text) {
@@ -762,40 +774,22 @@ fn plan_notebook_note(
     };
     // Bodyless clips follow the clipboard-notes precedent: `task_line` stays
     // empty and the clip carries the content, so human output prints once.
-    let task_line = if is_bodyless_clip_only {
+    let task_line = if is_bodyless {
         String::new()
     } else {
         block.first().cloned().unwrap_or_default()
     };
-    let mut preview_roles = Vec::new();
-    if is_bodyless_clip_only {
-        preview_roles.extend(
-            block
-                .iter()
-                .map(|_| crate::native::capture::output::PreviewRowRole::Clip),
-        );
-    } else {
-        preview_roles
-            .push(crate::native::capture::output::PreviewRowRole::Parent);
-        preview_roles.extend(
-            authored_children.iter().map(|_| {
-                crate::native::capture::output::PreviewRowRole::Authored
-            }),
-        );
-        if let Some(plan) = clip_plans.first() {
-            preview_roles.extend(
-                plan.output.lines.iter().map(|_| {
-                    crate::native::capture::output::PreviewRowRole::Clip
-                }),
-            );
-        }
-    }
+    let preview_roles: Vec<_> = rows.iter().map(|row| row.role).collect();
     let preview_rows =
         crate::native::capture::output::PreviewRowJson::from_block(
             &block.join("\n"),
             &preview_roles,
         );
-    let sub_bullets = authored_children.clone();
+    let sub_bullets: Vec<String> = child_rows
+        .iter()
+        .filter(|row| row.role != output::PreviewRowRole::Clip)
+        .map(|row| row.text.clone())
+        .collect();
     Ok(PlannedCaptureItem {
         result: notebook_item_result(
             request,
@@ -807,6 +801,7 @@ fn plan_notebook_note(
             preview_rows,
             sub_bullets,
             clip_output,
+            clips,
             summary,
             "notebook_note",
         ),
@@ -822,7 +817,10 @@ fn plan_notebook_note(
 #[allow(clippy::too_many_arguments)]
 fn plan_notebook_sub_note(
     request: &CaptureRequest,
-    parsed: ParsedCaptureText,
+    mut parsed: ParsedCaptureText,
+    clip_parent_line: usize,
+    clip_parent_start: usize,
+    clip_parent_end: usize,
     route: String,
     info: &NotebookRouteInfo,
     parent_block_id: String,
@@ -853,62 +851,55 @@ fn plan_notebook_sub_note(
     let unit = super::sub_bullet::child_indent_unit(planner, target)
         .unwrap_or_else(|_| "\t".to_string());
     let child_indent = format!("{parent_indent}{unit}");
-    let detail_indent = format!("{child_indent}{unit}");
-    let authored_children: Vec<String> =
-        render_notebook_children(&parsed.sub_bullets, &unit)
-            .into_iter()
-            .map(|line| format!("{child_indent}{line}"))
-            .collect();
-    // Bodyless clips file directly with no empty wrapper, matching the
-    // task-route clipboard-notes form: unstamped sub-note bullets.
-    let is_bodyless_clip_only = parsed.body.trim().is_empty()
-        && authored_children.is_empty()
-        && parsed.clip.is_some();
-    let clip_indent = if is_bodyless_clip_only {
+    let is_bodyless = notebook_bodyless_parent_clip(&parsed);
+    let clip_parent_indent = if is_bodyless {
         child_indent.clone()
     } else {
-        detail_indent.clone()
+        format!("{child_indent}{unit}")
     };
-    let clip_plans = clip_lines_for_note(
+    let clip_sites = plan_notebook_clip_sites(
         request,
-        &parsed,
+        &mut parsed,
+        clip_parent_line,
+        clip_parent_start,
+        clip_parent_end,
+        &clip_parent_indent,
+        &unit,
+        &child_indent,
         clip_snapshot,
         clip_reservations,
         now,
-        &clip_indent,
         warnings,
     )?;
-    let mut clip_output = None;
-    if let Some(plan) = clip_plans.first() {
-        clip_output = Some(plan.output.clone());
+    let child_rows =
+        assemble_child_rows(&parsed.sub_bullets, &clip_sites, |bullet| {
+            format!(
+                "{}{}- {}",
+                child_indent,
+                unit.repeat(bullet.depth.indent_units()),
+                bullet.body
+            )
+        })?;
+    let parent_clip_rows = rows_with_role(
+        parent_site_lines(&clip_sites),
+        output::PreviewRowRole::Clip,
+    );
+    let note_line = format!("{child_indent}- {}", parsed.body);
+    let mut rows = Vec::new();
+    if !is_bodyless {
+        rows.push(BlockRow::new(
+            note_line.clone(),
+            output::PreviewRowRole::Parent,
+        ));
     }
-    let mut block: Vec<String> = Vec::new();
-    if is_bodyless_clip_only {
-        if let Some(plan) = clip_plans.first() {
-            for line in &plan.output.lines {
-                block.push(line.clone());
-            }
-        }
-        if block.is_empty() {
-            block.push(format!("{child_indent}- {}", parsed.body));
-        }
-    } else {
-        block.push(format!("{child_indent}- {}", parsed.body));
-        for rendered in &authored_children {
-            block.push(rendered.clone());
-        }
-        if let Some(plan) = clip_plans.first() {
-            for line in &plan.output.lines {
-                // Clipboard lines already carry the requested indent; nest
-                // them under the parent when they do not.
-                if line.starts_with(&child_indent) {
-                    block.push(line.clone());
-                } else {
-                    block.push(format!("{detail_indent}{}", line.trim_start()));
-                }
-            }
-        }
+    rows.extend(child_rows.iter().cloned());
+    rows.extend(parent_clip_rows);
+    if rows.is_empty() {
+        rows.push(BlockRow::new(note_line, output::PreviewRowRole::Parent));
     }
+    let (clip_output, clips) = clip_site_outputs(&clip_sites);
+    let clip_plans = into_clip_plans(clip_sites);
+    let block: Vec<String> = rows.iter().map(|row| row.text.clone()).collect();
     let block_text = block.join("\n");
     if crate::native::notebooks::rules::contains_checkbox_rows(&block_text) {
         return Err(CaptureError::usage_code(
@@ -962,47 +953,22 @@ fn plan_notebook_sub_note(
     };
     // Bodyless clips follow the clipboard-notes precedent: `task_line` stays
     // empty and the clip carries the content, so human output prints once.
-    // `is_bodyless_clip_only` is defined above alongside `block`.
-    let task_line = if parsed.body.trim().is_empty()
-        && authored_children.is_empty()
-        && parsed.clip.is_some()
-    {
+    let task_line = if is_bodyless {
         String::new()
     } else {
         block.first().cloned().unwrap_or_default()
     };
-    let mut preview_roles = Vec::new();
-    if parsed.body.trim().is_empty()
-        && authored_children.is_empty()
-        && parsed.clip.is_some()
-    {
-        preview_roles.extend(
-            block
-                .iter()
-                .map(|_| crate::native::capture::output::PreviewRowRole::Clip),
-        );
-    } else {
-        preview_roles
-            .push(crate::native::capture::output::PreviewRowRole::Parent);
-        preview_roles.extend(
-            authored_children.iter().map(|_| {
-                crate::native::capture::output::PreviewRowRole::Authored
-            }),
-        );
-        if let Some(plan) = clip_plans.first() {
-            preview_roles.extend(
-                plan.output.lines.iter().map(|_| {
-                    crate::native::capture::output::PreviewRowRole::Clip
-                }),
-            );
-        }
-    }
+    let preview_roles: Vec<_> = rows.iter().map(|row| row.role).collect();
     let preview_rows =
         crate::native::capture::output::PreviewRowJson::from_block(
             &block.join("\n"),
             &preview_roles,
         );
-    let sub_bullets = authored_children.clone();
+    let sub_bullets: Vec<String> = child_rows
+        .iter()
+        .filter(|row| row.role != output::PreviewRowRole::Clip)
+        .map(|row| row.text.clone())
+        .collect();
     Ok(PlannedCaptureItem {
         result: notebook_item_result(
             request,
@@ -1014,6 +980,7 @@ fn plan_notebook_sub_note(
             preview_rows,
             sub_bullets,
             clip_output,
+            clips,
             summary,
             "notebook_sub_note",
         ),
@@ -1036,6 +1003,7 @@ pub(super) fn notebook_item_result(
     preview_rows: Vec<crate::native::capture::output::PreviewRowJson>,
     sub_bullets: Vec<String>,
     clip: Option<capture_clip::ClipOutput>,
+    clips: Vec<crate::native::capture::output::ClipSiteJson>,
     notebook: NotebookSummary,
     kind: &'static str,
 ) -> crate::native::capture::output::CaptureItemResult {
@@ -1066,6 +1034,7 @@ pub(super) fn notebook_item_result(
         notes: Vec::new(),
         drawers: Vec::new(),
         clip,
+        clips,
         schedule_log: None,
         block_id: notebook
             .block_id

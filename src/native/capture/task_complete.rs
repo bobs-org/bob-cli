@@ -96,6 +96,7 @@ pub(super) fn plan_task_complete_item(
             notes: Vec::new(),
             drawers: Vec::new(),
             clip: None,
+            clips: Vec::new(),
             schedule_log: None,
             block_id: Some(block_id.to_string()),
             day_file: outcome.top_day_file.clone(),

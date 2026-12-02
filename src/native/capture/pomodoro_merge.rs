@@ -908,6 +908,7 @@ pub(super) fn plan_pomodoro_merge_item(
             notes: Vec::new(),
             drawers: Vec::new(),
             clip: None,
+            clips: Vec::new(),
             schedule_log: None,
             block_id: None,
             day_file: None,

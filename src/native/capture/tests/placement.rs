@@ -327,6 +327,7 @@ fn json_success_shape_is_stable() {
             notes: Vec::new(),
             drawers: Vec::new(),
             clip: None,
+            clips: Vec::new(),
             schedule_log: None,
             block_id: None,
             day_file: None,

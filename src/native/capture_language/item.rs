@@ -662,7 +662,14 @@ pub(super) fn parse_capture_item_with_clip_mode<'a>(
         forced_section,
         options,
     )? {
-        return finish_clip_ownership(outcome, item, &[], clip_mode, false);
+        let occurrences = super::directive::collect_item(item);
+        return finish_clip_ownership(
+            outcome,
+            item,
+            &occurrences,
+            clip_mode,
+            false,
+        );
     }
     // Record creation also claims here so list-context bullets and
     // template rows carrying a record route never parse as tasks. The
@@ -2260,7 +2267,7 @@ fn refuse_clip_on_incompatible_kind(
     parent_raw: &str,
     is_template: bool,
 ) -> Result<(), CaptureItemParseError> {
-    if parsed.clip.is_none() {
+    if !parsed.has_clip_site() {
         return Ok(());
     }
     let lines = super::clip_placement::collect_clip_line_sites(
@@ -2277,7 +2284,7 @@ fn refuse_clip_on_incompatible_kind(
         parent_body: &parsed.body,
         route: parsed.route.as_deref(),
         parent_raw,
-        has_clip: parsed.clip.is_some(),
+        has_clip: parsed.has_clip_site(),
         has_first_level_bullet: parsed
             .sub_bullets
             .iter()

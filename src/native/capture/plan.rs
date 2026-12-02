@@ -68,43 +68,6 @@ pub(super) fn effective_clip_requests(
         .collect()
 }
 
-/// Plan parent-line requests that all share one indent, with the shared
-/// snapshot and reservations. One live read and at most one history read
-/// serve the whole batch; each site's files reserve into the shared
-/// `clip_reservations` so identical attachment/snippet destinations
-/// collapse to one vault path. Line-owned sites go through
-/// [`plan_clip_sites`] instead.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn plan_clip_plans(
-    requests: &[ClipRequest],
-    clip_snapshot: &mut ClipSnapshot,
-    clip_reservations: &mut capture_clip::ClipReservations,
-    bob_dir: &Path,
-    now: chrono::NaiveDateTime,
-    indent: &str,
-    no_clip: bool,
-    dry_run: bool,
-    warnings: &mut Vec<CaptureWarning>,
-) -> Result<Vec<capture_clip::ClipPlan>, CaptureError> {
-    requests
-        .iter()
-        .map(|clip| {
-            plan_one_clip(
-                clip,
-                indent,
-                capture_clip::ClipRowStyle::ParentLine,
-                clip_snapshot,
-                clip_reservations,
-                bob_dir,
-                now,
-                no_clip,
-                dry_run,
-                warnings,
-            )
-        })
-        .collect()
-}
-
 pub(super) struct PlannedCaptureBatch {
     pub(super) items: Vec<PlannedCaptureItem>,
     pub(super) text_files: Vec<StagedTextFile>,
@@ -2652,6 +2615,7 @@ fn plan_ref_item(
             notes: Vec::new(),
             drawers: Vec::new(),
             clip: None,
+            clips: Vec::new(),
             schedule_log: None,
             block_id: None,
             day_file: None,
@@ -3159,6 +3123,9 @@ fn plan_capture_item_inner(
         planner,
         dependency_ctx,
     )?;
+    let clip_parent_line = parsed_item.line_start;
+    let clip_parent_start = parsed_item.start;
+    let clip_parent_end = parsed_item.end;
     let mut parsed = parsed_item.parsed;
     let merge_in = parsed.merge_in.clone();
     let is_new_task_capture = matches!(
@@ -3549,6 +3516,7 @@ fn plan_capture_item_inner(
                 notes: Vec::new(),
                 drawers: Vec::new(),
                 clip: None,
+                clips: Vec::new(),
                 schedule_log: toggle.schedule_log.clone(),
                 block_id: Some(toggle.block_id.clone()),
                 day_file: (!link_consumed || toggle.removed_pomodoro_links > 0)
@@ -4165,10 +4133,11 @@ fn plan_capture_item_inner(
     // indent unit (`- first line`), while a body-bearing note keeps
     // today's indent (`\t- first line`).
     let clip_indent: &str = if is_clip_note { "" } else { &indent_unit };
-    let clip_sites = plan_clip_sites(
+    let mut clip_sites = plan_clip_sites(
         &effective_clip_sites(&parsed, request.forced_clip.as_ref()),
         clip_indent,
         &indent_unit,
+        "",
         clip_snapshot,
         clip_reservations,
         &request.bob_dir,
@@ -4177,6 +4146,13 @@ fn plan_capture_item_inner(
         request.dry_run,
         warnings,
     )?;
+    attach_clip_site_wires(
+        &mut clip_sites,
+        &parsed,
+        clip_parent_line,
+        clip_parent_start,
+        clip_parent_end,
+    );
     // Authored children with every line-owned site spliced after its
     // anchor's subtree (or in its slot). The parent site follows them all.
     let child_rows =
@@ -4197,7 +4173,7 @@ fn plan_capture_item_inner(
         .filter(|row| row.role != output::PreviewRowRole::Clip)
         .map(|row| row.text.clone())
         .collect();
-    let clip_output = legacy_clip_output(&clip_sites);
+    let (clip_output, clips) = clip_site_outputs(&clip_sites);
     let schedule_log = schedule_log_reason.and_then(|reason| {
         scheduled.as_deref().map(|scheduled| {
             capture_schedule_log::plan(
@@ -4711,7 +4687,6 @@ fn plan_capture_item_inner(
             };
             let kind_label = capture_kind_label(&parsed.kind);
             let created = date_string(today);
-            let clip_output = legacy_clip_output(&clip_sites);
             let route_label_str =
                 parsed.route.as_deref().map(route_label).unwrap_or_default();
             let relative_str = relative.to_string_lossy().into_owned();
@@ -4763,6 +4738,7 @@ fn plan_capture_item_inner(
                     notes: Vec::new(),
                     drawers: Vec::new(),
                     clip: clip_output,
+                    clips,
                     schedule_log: None,
                     block_id: parent_block.clone(),
                     day_file: None,
@@ -5731,6 +5707,7 @@ fn plan_capture_item_inner(
             notes: Vec::new(),
             drawers: Vec::new(),
             clip: clip_output,
+            clips,
             schedule_log,
             block_id: task_block_id
                 .or_else(|| {
@@ -7222,6 +7199,7 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             notes,
             drawers: drawers.clone(),
             clip: None,
+            clips: Vec::new(),
             schedule_log: None,
             block_id: first_block_id,
             day_file: close_day_file,

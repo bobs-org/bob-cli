@@ -8702,6 +8702,18 @@ one provider line with the newest and oldest known ages. `%c1` uses the
 single-capture shape. `task_line` remains the parent line only, and
 non-clipboard JSON omits `clip`.
 
+When several `%c` sites land on one item, `clip` is the aggregate of those
+sites: concatenated `lines` in draft order, attachments deduped by saved
+path (first wins), `snippet` / `history` only when every site shares that
+value, and empty `entries` so the aggregate never impersonates a history
+clip. Mixed modes fall back to `"lines"`. Additive `clips[]` lists each
+site as `{site, anchor, target, clip}` in draft order. `site` is the
+source ordinal (the parent line is `0`). `anchor` is `{line, kind, text}`
+with `kind` one of `task`, `note`, `requirement`, `drawer`,
+`existing_task`, or `slot`. A single site keeps `clip` byte-identical to
+that site and still emits the one-element `clips[]`. Items without `%c`
+omit both.
+
 ID-only task results use kind `"task"` and additionally include `block_id`.
 They omit `day_file`, `block_link`, and `pomodoro_link_placement`.
 
@@ -9864,7 +9876,9 @@ with a trailing marker. A whole-item bare link reports mode `ref` with one
 reference, exact `URL %l` adds
 `ref_listen: true` and a `directive` span over `%l`; `-R` keeps it a
 `task` so parse and capture always agree. A complete `%c` / `%c<N>` span has
-kind `directive` with `directive: "clip"` (and `count` when N > 1). A bare
+kind `directive` with `directive: "clip"` (and `count` when N > 1) plus an
+additive `anchor: {line, kind, text}` naming the item that owns the site.
+Grammar 40 stamps the parent-line site on every clip span of the item. A bare
 `%` span is kind `directive` with need `directive`. A solo `@route:block-id…` item reports
 `pomodoro_link` with the `pomodoro_route` / `pomodoro_block_id` /
 `pomodoro_name` / `pomodoro_start` spans (or `pomodoro_close` plus the two

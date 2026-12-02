@@ -1825,6 +1825,7 @@ pub(super) fn plan_project_note_item(
             notes: Vec::new(),
             drawers: Vec::new(),
             clip: None,
+            clips: Vec::new(),
             schedule_log,
             block_id: Some("prj".to_string()),
             day_file,

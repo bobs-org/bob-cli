@@ -148,6 +148,8 @@ pub(crate) use self::draft::detect_list_header;
 #[cfg(test)]
 pub(crate) use self::draft::parse_capture_draft_line_owned;
 #[cfg(test)]
+pub(crate) use self::draft::parse_capture_draft_line_owned_with;
+#[cfg(test)]
 pub(crate) use self::draft::parse_capture_draft_with_options;
 pub(crate) use self::draft::parse_capture_draft_with_options_coded;
 #[cfg(test)]
@@ -217,9 +219,7 @@ pub(crate) use self::model::AuthoredDepth;
 pub(crate) use self::model::AuthoredSubBullet;
 pub(crate) use self::model::CaptureKind;
 pub(crate) use self::model::CaptureParseOptions;
-#[cfg(test)]
 pub(crate) use self::model::ClipAnchor;
-#[cfg(test)]
 pub(crate) use self::model::ClipAnchorKind;
 pub(crate) use self::model::ClipRequest;
 pub(crate) use self::model::ClipSourceIdentity;

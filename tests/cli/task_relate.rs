@@ -1080,9 +1080,7 @@ fn assert_write_images(json: &serde_json::Value) {
             let digest = image[key].as_str().unwrap_or("");
             assert_eq!(digest.len(), 64, "{key} {image}");
             assert!(
-                digest
-                    .chars()
-                    .all(|ch| matches!(ch, '0'..='9' | 'a'..='f')),
+                digest.chars().all(|ch| matches!(ch, '0'..='9' | 'a'..='f')),
                 "{key} must be lowercase hex: {image}"
             );
         }
@@ -1114,14 +1112,7 @@ fn dry_run_and_no_op_emit_planned_write_scope() {
     let live = run_relate(
         &temp,
         &vault,
-        &[
-            "--offline",
-            "-f",
-            "json",
-            "-t",
-            "target:tgt",
-            "source:src1",
-        ],
+        &["--offline", "-f", "json", "-t", "target:tgt", "source:src1"],
     );
     assert_success(&live);
     let live_json = parse_json(&live);
@@ -1138,14 +1129,7 @@ fn dry_run_and_no_op_emit_planned_write_scope() {
     let noop = run_relate(
         &temp,
         &vault,
-        &[
-            "--offline",
-            "-f",
-            "json",
-            "-t",
-            "target:tgt",
-            "source:src1",
-        ],
+        &["--offline", "-f", "json", "-t", "target:tgt", "source:src1"],
     );
     assert_success(&noop);
     let noop_json = parse_json(&noop);

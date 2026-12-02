@@ -134,6 +134,7 @@ pub(super) fn plan_notebook_create_item(
         Vec::new(),
         Vec::new(),
         None,
+        Vec::new(),
         summary,
         "notebook_create",
     );

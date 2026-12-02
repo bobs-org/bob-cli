@@ -234,9 +234,12 @@ fn line_owned_blank_lines_keep_per_item_clips() {
     let items = parse_capture_draft_line_owned("Fix thing %c\n\nOther %c3")
         .expect("draft");
     assert_eq!(items.len(), 2);
-    assert_eq!(items[0].clip, Some(ClipRequest::Current));
+    assert_eq!(items[0].line_start, 1);
+    assert_eq!(items[1].line_start, 3);
+    assert!(items[0].end > items[0].start);
+    assert_eq!(items[0].parsed.clip, Some(ClipRequest::Current));
     assert_eq!(
-        items[1].clip,
+        items[1].parsed.clip,
         Some(ClipRequest::History {
             count: std::num::NonZeroUsize::new(3).expect("3"),
         })
@@ -248,18 +251,20 @@ fn line_owned_list_expansion_keeps_per_bullet_clips() {
     let items =
         parse_capture_draft_line_owned("@dev\n- a %c\n- b %c3").expect("draft");
     assert_eq!(items.len(), 2);
-    assert_eq!(items[0].clip, Some(ClipRequest::Current));
+    assert_eq!(items[0].parsed.clip, Some(ClipRequest::Current));
     assert_eq!(
-        items[1].clip,
+        items[1].parsed.clip,
         Some(ClipRequest::History {
             count: std::num::NonZeroUsize::new(3).expect("3"),
         })
     );
     assert!(items[0]
+        .parsed
         .sub_bullets
         .iter()
         .all(|bullet| bullet.clip.is_none()));
     assert!(items[1]
+        .parsed
         .sub_bullets
         .iter()
         .all(|bullet| bullet.clip.is_none()));

@@ -580,6 +580,7 @@ fn existing_result(
         notes: Vec::new(),
         drawers: Vec::new(),
         clip: None,
+        clips: Vec::new(),
         schedule_log: None,
         block_id: task.block_id.clone(),
         day_file: None,

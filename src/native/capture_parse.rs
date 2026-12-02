@@ -84,6 +84,7 @@ pub(crate) fn parse_template_protocol(text: &str) -> TemplateProtocolParse {
             count: span.count,
             gmail: None,
             depth: span.depth,
+            anchor: span.anchor,
         })
         .collect();
     TemplateProtocolParse { route, spans }
@@ -1194,6 +1195,10 @@ pub(crate) struct CaptureParseSpan {
     /// the owning task). Omitted on every other span.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) depth: Option<u8>,
+    /// Parent-site wire anchor on a complete `%c` / `%c<N>` span. Grammar
+    /// 40 stamps the item's own line on every clip span of that item.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) anchor: Option<capture_language::ClipAnchor>,
 }
 
 fn attach_caret_goto(
@@ -1480,6 +1485,7 @@ impl CaptureParseResult {
         ));
         stamp_req_marker_depths(&mut spans, &parse.items);
         stamp_directive_spans(&mut spans, &input);
+        stamp_clip_span_anchors(&mut spans, &parse.items);
         fill_span_gaps(
             &mut spans,
             capture_task_wikilinks::wikilink_task_spans(&input),
@@ -1960,6 +1966,7 @@ impl CaptureParseResult {
                 && left.kind == right.kind
         });
         stamp_directive_spans(&mut spans, &input);
+        stamp_clip_span_anchors(&mut spans, &parsed.items);
         fill_span_gaps(
             &mut spans,
             capture_task_wikilinks::wikilink_task_spans(&masked),
@@ -2419,6 +2426,42 @@ fn stamp_directive_spans(spans: &mut [CaptureParseSpan], input: &str) {
     }
 }
 
+/// Grammar 40 stamps the parent-site anchor on every clip span of the
+/// item. Line-owned capture-parse will retarget these after the cutover.
+fn stamp_clip_span_anchors(
+    spans: &mut [CaptureParseSpan],
+    items: &[EditorItemParse],
+) {
+    for span in spans.iter_mut() {
+        if span.directive != Some("clip") {
+            continue;
+        }
+        let Some(item) = items
+            .iter()
+            .find(|item| span.start >= item.start && span.end <= item.end)
+        else {
+            continue;
+        };
+        span.anchor = Some(capture_language::ClipAnchor {
+            line: item.line_start,
+            kind: clip_anchor_kind_for_mode(item.mode),
+            text: item.body.clone(),
+        });
+    }
+}
+
+fn clip_anchor_kind_for_mode(
+    mode: EditorMode,
+) -> capture_language::ClipAnchorKind {
+    match mode {
+        EditorMode::Task | EditorMode::Bullet | EditorMode::PomodoroTask => {
+            capture_language::ClipAnchorKind::Task
+        }
+        EditorMode::SubBullet => capture_language::ClipAnchorKind::ExistingTask,
+        _ => capture_language::ClipAnchorKind::Note,
+    }
+}
+
 /// Stamp each `req_marker` span with the depth its item recorded.
 fn stamp_req_marker_depths(
     spans: &mut [CaptureParseSpan],
@@ -2458,6 +2501,7 @@ fn wire_spans(spans: Vec<Span>) -> Vec<CaptureParseSpan> {
             count: None,
             gmail: None,
             depth: None,
+            anchor: None,
         })
         .collect()
 }
@@ -2503,6 +2547,7 @@ fn fill_span_gaps(spans: &mut Vec<CaptureParseSpan>, candidates: Vec<Span>) {
                     count: None,
                     gmail: None,
                     depth: None,
+                    anchor: None,
                 });
             }
             cursor = cursor.max(end);
@@ -2531,6 +2576,7 @@ fn fill_span_gaps(spans: &mut Vec<CaptureParseSpan>, candidates: Vec<Span>) {
                 gmail: None,
                 section_action: None,
                 depth: None,
+                anchor: None,
             });
         }
         spans.append(&mut additions);
@@ -2638,6 +2684,7 @@ fn template_spans(
                     count: None,
                     gmail: None,
                     depth: None,
+                    anchor: None,
                 });
             }
             cursor = cursor.max(placeholder.range.end);
@@ -2663,6 +2710,7 @@ fn template_spans(
                 gmail: None,
                 section_action: None,
                 depth: None,
+                anchor: None,
             });
         }
     }
@@ -2688,6 +2736,7 @@ fn template_spans(
             gmail: None,
             section_action: None,
             depth: None,
+            anchor: None,
         });
     }
     result.extend(analysis.placeholders.iter().map(|placeholder| {
@@ -2711,6 +2760,7 @@ fn template_spans(
             gmail: None,
             section_action: None,
             depth: None,
+            anchor: None,
         }
     }));
     result.extend(rows.iter().flat_map(|row| {
@@ -2734,6 +2784,7 @@ fn template_spans(
             gmail: None,
             section_action: None,
             depth: None,
+            anchor: None,
         })
     }));
     result.sort_by_key(|span| (span.start, span.end));
@@ -4691,6 +4742,33 @@ record:
 
     fn record_json(input: &str, vault: &std::path::Path) -> serde_json::Value {
         serde_json::to_value(parse_with_records(input, vault)).unwrap()
+    }
+
+    #[test]
+    fn clip_spans_carry_the_parent_site_anchor() {
+        let value = json("Fix thing %c\n- child %c3");
+        let spans = value["spans"].as_array().expect("spans");
+        let clips: Vec<_> = spans
+            .iter()
+            .filter(|span| span["directive"] == "clip")
+            .collect();
+        assert_eq!(clips.len(), 2, "{value}");
+        assert_eq!(clips[0]["count"], serde_json::Value::Null);
+        assert_eq!(clips[1]["count"], 3);
+        for clip in clips {
+            assert_eq!(clip["anchor"]["line"], 1, "{clip}");
+            assert_eq!(clip["anchor"]["kind"], "task", "{clip}");
+            assert_eq!(clip["anchor"]["text"], "Fix thing", "{clip}");
+        }
+
+        let value = json("@inbox+parent Called Morgan %c");
+        let spans = value["spans"].as_array().expect("spans");
+        let clip = spans
+            .iter()
+            .find(|span| span["directive"] == "clip")
+            .expect("clip span");
+        assert_eq!(clip["anchor"]["kind"], "existing_task", "{value}");
+        assert_eq!(clip["anchor"]["text"], "Called Morgan", "{value}");
     }
 
     #[test]

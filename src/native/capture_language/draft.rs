@@ -1350,8 +1350,18 @@ pub(crate) fn parse_capture_text_line_owned(
 #[cfg(test)]
 pub(crate) fn parse_capture_draft_line_owned(
     raw_text: &str,
-) -> Result<Vec<ParsedCaptureText>, String> {
-    let options = CaptureParseOptions::routing_off();
+) -> Result<Vec<ParsedCaptureItem>, String> {
+    parse_capture_draft_line_owned_with(
+        &CaptureParseOptions::routing_off(),
+        raw_text,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn parse_capture_draft_line_owned_with(
+    options: &CaptureParseOptions<'_>,
+    raw_text: &str,
+) -> Result<Vec<ParsedCaptureItem>, String> {
     let draft = split_capture_draft(raw_text);
     if draft.items.is_empty() {
         return Err(missing_text_error());
@@ -1364,11 +1374,22 @@ pub(crate) fn parse_capture_draft_line_owned(
                 item,
                 None,
                 None,
-                &options,
+                options,
                 None,
                 super::clip_placement::ClipOwnershipMode::LineOwned,
             )
-            .map(|outcome| outcome.parsed)
+            .map(|outcome| ParsedCaptureItem {
+                index: outcome.index,
+                start: outcome.start,
+                end: outcome.end,
+                line_start: outcome.line_start,
+                line_end: outcome.line_end,
+                parsed: outcome.parsed,
+                list: outcome.list,
+                template_row: None,
+                ref_source: None,
+                fanout: outcome.fanout,
+            })
             .map_err(|error| error.message)
         })
         .collect()
@@ -2582,7 +2603,7 @@ fn parse_single_template_instance(
     })?;
     let mut parsed_items = Vec::with_capacity(outcomes.len());
     for mut outcome in outcomes {
-        if outcome.parsed.clip.is_some() {
+        if outcome.parsed.has_clip_site() {
             return Err(TemplateCodedError::coded(
                 "template_clipboard",
                 template_clipboard_error(instance.row, instance.line),

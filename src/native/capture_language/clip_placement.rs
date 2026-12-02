@@ -160,6 +160,48 @@ pub(crate) fn multi_note_clip_message(
     )
 }
 
+/// Wire `kind` for a parent-line site.
+pub(crate) fn clip_anchor_kind_for_parent(
+    kind: &CaptureKind,
+) -> ClipAnchorKind {
+    match kind {
+        CaptureKind::SubBullet { .. } => ClipAnchorKind::ExistingTask,
+        CaptureKind::Task
+        | CaptureKind::TaskWithBlockId { .. }
+        | CaptureKind::Bullet { .. }
+        | CaptureKind::Pomodoro { .. } => ClipAnchorKind::Task,
+        _ => ClipAnchorKind::Note,
+    }
+}
+
+/// Wire `kind` for a child bullet's site.
+pub(crate) fn clip_anchor_kind_for_bullet(
+    bullet: &AuthoredSubBullet,
+) -> ClipAnchorKind {
+    if bullet.slot {
+        ClipAnchorKind::Slot
+    } else if bullet.req.is_some() {
+        ClipAnchorKind::Requirement
+    } else if bullet.drawer.is_some() {
+        ClipAnchorKind::Drawer
+    } else {
+        ClipAnchorKind::Note
+    }
+}
+
+fn clip_anchor_kind_for_role(
+    kind: &CaptureKind,
+    role: ClipLineRole,
+) -> ClipAnchorKind {
+    match role {
+        ClipLineRole::Slot => ClipAnchorKind::Slot,
+        ClipLineRole::Requirement => ClipAnchorKind::Requirement,
+        ClipLineRole::Drawer => ClipAnchorKind::Drawer,
+        ClipLineRole::Parent => clip_anchor_kind_for_parent(kind),
+        _ => ClipAnchorKind::Note,
+    }
+}
+
 /// Human destination label for an accepted clip, in the `%n` style.
 pub(crate) fn clip_target_label(
     kind: &CaptureKind,
@@ -789,27 +831,7 @@ pub(crate) fn resolve_line_owned_clips(
         let Some(request) = site.request.clone() else {
             continue;
         };
-        let kind = match site.role {
-            ClipLineRole::Slot => ClipAnchorKind::Slot,
-            ClipLineRole::Requirement => ClipAnchorKind::Requirement,
-            ClipLineRole::Drawer => ClipAnchorKind::Drawer,
-            ClipLineRole::Parent
-                if matches!(d.kind, CaptureKind::SubBullet { .. }) =>
-            {
-                ClipAnchorKind::ExistingTask
-            }
-            ClipLineRole::Parent
-                if matches!(
-                    d.kind,
-                    CaptureKind::Task
-                        | CaptureKind::TaskWithBlockId { .. }
-                        | CaptureKind::Bullet { .. }
-                ) =>
-            {
-                ClipAnchorKind::Task
-            }
-            _ => ClipAnchorKind::Note,
-        };
+        let kind = clip_anchor_kind_for_role(d.kind, site.role);
         placements.push(ClipSitePlacement {
             target_label: clip_target_label(d.kind, d.route, &site.text),
             request: Some(request),

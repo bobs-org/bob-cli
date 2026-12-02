@@ -177,21 +177,6 @@ impl ClipFixture {
 fn line_owned_items(raw: &str) -> Vec<ParsedCaptureItem> {
     crate::native::capture_language::parse_capture_draft_line_owned(raw)
         .expect("line-owned parse")
-        .into_iter()
-        .enumerate()
-        .map(|(index, parsed)| ParsedCaptureItem {
-            index,
-            start: 0,
-            end: 0,
-            line_start: 0,
-            line_end: 0,
-            parsed,
-            list: None,
-            template_row: None,
-            ref_source: None,
-            fanout: None,
-        })
-        .collect()
 }
 
 fn preview_text(item: &PlannedCaptureItem) -> String {
@@ -709,4 +694,304 @@ fn pomodoro_notes_and_linked_tasks_place_child_sites() {
     ]);
     assert_eq!(dev, format!("# Dev\n## Tasks\n\n{expected}\n"));
     assert_eq!(preview_text(&batch.items[0]), expected);
+}
+
+#[test]
+fn one_site_keeps_legacy_clip_byte_identical_and_emits_clips() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    let (batch, _) = fixture.staged("Fix thing %c\n- child note", INBOX_FILE);
+    let item = &batch.items[0];
+    let clip = item.result.clip.as_ref().expect("legacy clip");
+    assert_eq!(item.result.clips.len(), 1);
+    assert_eq!(&item.result.clips[0].clip, clip);
+    assert_eq!(item.result.clips[0].site, 0);
+    assert_eq!(
+        item.result.clips[0].anchor.kind,
+        capture_language::ClipAnchorKind::Task
+    );
+    assert_eq!(item.result.clips[0].anchor.text, "Fix thing");
+    assert_eq!(item.result.clips[0].anchor.line, 1);
+}
+
+#[test]
+fn many_sites_aggregate_legacy_clip_and_list_each_site() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    let (batch, inbox) =
+        fixture.staged("Plan trip %c\n- book flights %c", INBOX_FILE);
+    let item = &batch.items[0];
+    assert_eq!(item.result.clips.len(), 2);
+    assert_eq!(item.result.clips[0].site, 0);
+    assert_eq!(item.result.clips[1].site, 1);
+    assert_eq!(
+        item.result.clips[1].anchor.kind,
+        capture_language::ClipAnchorKind::Note
+    );
+    let clip = item.result.clip.as_ref().expect("aggregate clip");
+    let expected_lines: Vec<String> = item
+        .result
+        .clips
+        .iter()
+        .flat_map(|site| site.clip.lines.iter().cloned())
+        .collect();
+    assert_eq!(clip.lines, expected_lines);
+    assert!(clip.entries.is_empty());
+    assert!(
+        inbox.contains("\t- pasted"),
+        "parent and child rows both land: {inbox}"
+    );
+}
+
+#[test]
+fn notebook_child_sites_land_under_their_anchors() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    fixture.write_note(
+        "notes.md",
+        "---\ntype: \"[[notebook]]\"\n---\n\n# Notes\n",
+    );
+    // Notebook claiming still resolves `%c` item-wide (grammar 40). Build
+    // the plural-site item from a parent-site notebook parse plus a
+    // line-owned child bullet so the writer adapter is what we test.
+    let raw = "jot idea @notes %c";
+    let mut request = fixture.request();
+    request.raw_text = raw.to_string();
+    let policy = crate::native::capture_notebooks::notebook_policy_for_draft(
+        &fixture.vault,
+        raw,
+    );
+    let mut options = CaptureParseOptions::routing_off();
+    options.notebook_policy = Some(&policy);
+    let mut items =
+        crate::native::capture_language::parse_capture_draft_line_owned_with(
+            &options, raw,
+        )
+        .expect("notebook line-owned parse");
+    assert!(
+        matches!(items[0].parsed.kind, CaptureKind::NotebookNote { .. }),
+        "{:?}",
+        items[0].parsed.kind
+    );
+    let child = line_owned_items("Fix thing\n- angle %c")
+        .remove(0)
+        .parsed
+        .sub_bullets
+        .remove(0);
+    items[0].parsed.sub_bullets.push(child);
+    let batch =
+        plan_capture_batch_from_items(&request, items).expect("plan notebook");
+    let expected = block(&[
+        &format!("- jot idea {CREATED}"),
+        "\t- angle",
+        "\t\t- pasted",
+        "\t- pasted",
+    ]);
+    assert_eq!(preview_text(&batch.items[0]), expected);
+    assert_eq!(
+        preview_roles(&batch.items[0]),
+        ["parent", "authored", "clip", "clip"]
+    );
+    assert_eq!(batch.items[0].result.clips.len(), 2);
+    assert_eq!(
+        batch.items[0].result.clips[0].anchor.kind,
+        capture_language::ClipAnchorKind::Note
+    );
+}
+
+#[test]
+fn fanout_clones_keep_child_clip_sites() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    fixture.write_note("alpha.md", "# Alpha\n");
+    fixture.write_note("beta.md", "# Beta\n");
+    let mut items = line_owned_items("Fix thing\n- child %c");
+    assert_eq!(items.len(), 1);
+    let mut second = items[0].clone();
+    items[0].parsed.route = Some("alpha".to_string());
+    items[0].fanout = Some(capture_language::FanoutContext {
+        line: 1,
+        position: 1,
+        count: 2,
+        marker: "@alpha".to_string(),
+    });
+    second.index = 1;
+    second.parsed.route = Some("beta".to_string());
+    second.fanout = Some(capture_language::FanoutContext {
+        line: 1,
+        position: 2,
+        count: 2,
+        marker: "@beta".to_string(),
+    });
+    items.push(second);
+    let batch = plan_capture_batch_from_items(&fixture.request(), items)
+        .expect("plan fan-out clones");
+    assert_eq!(batch.items.len(), 2);
+    for item in &batch.items {
+        assert_eq!(item.result.clips.len(), 1);
+        assert_eq!(item.result.clips[0].site, 1);
+        assert_eq!(preview_roles(item), ["parent", "authored", "clip"]);
+    }
+    assert_eq!(fixture.live_reads(), 1, "clones share one live read");
+}
+
+#[test]
+fn merge_in_keeps_clip_sites() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    fixture.write_note("a.md", "- [ ] #task Source ^s\n");
+    let mut request = fixture.request();
+    request.raw_text = "Combined %c < @a+s".to_string();
+    let batch = plan_capture_batch(&request, None).expect("merge-in with clip");
+    let item = &batch.items[0];
+    assert!(item.result.clip.is_some(), "merge-in keeps legacy clip");
+    assert_eq!(item.result.clips.len(), 1);
+    assert_eq!(item.result.clips[0].site, 0);
+}
+
+#[test]
+fn grammar_40_public_parse_still_folds_child_sites_onto_the_parent() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    let mut request = fixture.request();
+    request.raw_text = "Fix thing\n- child note %c".to_string();
+    let public = plan_capture_batch(&request, None).expect("public plan");
+    assert_eq!(public.items[0].result.clips.len(), 1);
+    assert_eq!(public.items[0].result.clips[0].site, 0);
+    assert_eq!(
+        preview_roles(&public.items[0]),
+        ["parent", "authored", "clip"]
+    );
+}
+
+#[test]
+fn list_items_keep_independent_clip_sites() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    fixture.write_note("dev.md", "# Dev\n");
+    let items = line_owned_items("@dev\n- First %c\n- Second %c");
+    assert_eq!(items.len(), 2, "list expansion keeps one item per bullet");
+    let batch = plan_capture_batch_from_items(&fixture.request(), items)
+        .expect("plan list clips");
+    assert_eq!(batch.items.len(), 2);
+    for (item, body) in batch.items.iter().zip(["First", "Second"]) {
+        assert_eq!(item.result.clips.len(), 1);
+        assert_eq!(item.result.clips[0].site, 0);
+        assert_eq!(
+            item.result.clips[0].anchor.kind,
+            capture_language::ClipAnchorKind::Task
+        );
+        assert_eq!(item.result.clips[0].anchor.text, body);
+        assert_eq!(
+            &item.result.clips[0].clip,
+            item.result.clip.as_ref().expect("legacy clip")
+        );
+        assert_eq!(preview_roles(item), ["parent", "clip"]);
+    }
+    assert_eq!(fixture.live_reads(), 1, "list items share one live read");
+}
+
+#[test]
+fn list_child_sites_land_under_their_anchors() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    fixture.write_note("dev.md", "# Dev\n");
+    let items = line_owned_items("@dev\n- First\n  - child %c\n- Second");
+    assert_eq!(items.len(), 2);
+    let batch = plan_capture_batch_from_items(&fixture.request(), items)
+        .expect("plan list child clip");
+    assert_eq!(batch.items[0].result.clips.len(), 1);
+    assert_eq!(batch.items[0].result.clips[0].site, 1);
+    assert_eq!(
+        batch.items[0].result.clips[0].anchor.kind,
+        capture_language::ClipAnchorKind::Note
+    );
+    assert_eq!(
+        preview_roles(&batch.items[0]),
+        ["parent", "authored", "clip"]
+    );
+    assert!(batch.items[1].result.clips.is_empty());
+    assert_eq!(fixture.live_reads(), 1);
+
+    let mut request = fixture.request();
+    request.raw_text = "@dev\n- First\n  - child %c".to_string();
+    let public = plan_capture_batch(&request, None).expect("public list");
+    assert_eq!(public.items[0].result.clips.len(), 1);
+    assert_eq!(public.items[0].result.clips[0].site, 0);
+    assert_eq!(
+        preview_roles(&public.items[0]),
+        ["parent", "authored", "clip"]
+    );
+}
+
+#[test]
+fn clipboard_notes_keep_legacy_clip_and_emit_clips() {
+    let fixture = ClipFixture::new("hello", &[]);
+    fixture.write_note("cash.md", "- [ ] #task Parent ^goog-exit\n");
+    let mut request = fixture.request();
+    request.raw_text = "@cash+goog-exit %c".to_string();
+    let batch = plan_capture_batch(&request, None).expect("clipboard notes");
+    let item = &batch.items[0];
+    let clip = item.result.clip.as_ref().expect("legacy clip");
+    assert_eq!(item.result.clips.len(), 1);
+    assert_eq!(&item.result.clips[0].clip, clip);
+    assert_eq!(item.result.clips[0].site, 0);
+    assert_eq!(
+        item.result.clips[0].anchor.kind,
+        capture_language::ClipAnchorKind::ExistingTask
+    );
+    let cash = batch
+        .text_files
+        .iter()
+        .find(|file| file.target.ends_with("cash.md"))
+        .map(|file| file.updated_target.clone())
+        .expect("cash.md staged");
+    assert!(
+        cash.contains("- hello"),
+        "clipboard notes file as direct children: {cash}"
+    );
+}
+
+#[test]
+fn notebook_sub_note_child_sites_land_under_their_anchors() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    fixture.write_note(
+        "notes.md",
+        "---\ntype: \"[[notebook]]\"\n---\n\n# Notes\n\n- parent idea [created::2026-07-15] ^parent\n",
+    );
+    let raw = "jot idea @notes+parent %c";
+    let mut request = fixture.request();
+    request.raw_text = raw.to_string();
+    let policy = crate::native::capture_notebooks::notebook_policy_for_draft(
+        &fixture.vault,
+        raw,
+    );
+    let mut options = CaptureParseOptions::routing_off();
+    options.notebook_policy = Some(&policy);
+    let mut items =
+        crate::native::capture_language::parse_capture_draft_line_owned_with(
+            &options, raw,
+        )
+        .expect("notebook sub-note line-owned parse");
+    assert!(
+        matches!(items[0].parsed.kind, CaptureKind::NotebookSubNote { .. }),
+        "{:?}",
+        items[0].parsed.kind
+    );
+    let child = line_owned_items("Fix thing\n- angle %c")
+        .remove(0)
+        .parsed
+        .sub_bullets
+        .remove(0);
+    items[0].parsed.sub_bullets.push(child);
+    let batch = plan_capture_batch_from_items(&request, items)
+        .expect("plan notebook sub-note");
+    let expected = block(&[
+        "\t- jot idea",
+        "\t\t- angle",
+        "\t\t\t- pasted",
+        "\t\t- pasted",
+    ]);
+    assert_eq!(preview_text(&batch.items[0]), expected);
+    assert_eq!(
+        preview_roles(&batch.items[0]),
+        ["parent", "authored", "clip", "clip"]
+    );
+    assert_eq!(batch.items[0].result.clips.len(), 2);
+    assert_eq!(
+        batch.items[0].result.clips[0].anchor.kind,
+        capture_language::ClipAnchorKind::Note
+    );
 }

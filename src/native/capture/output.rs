@@ -837,6 +837,15 @@ pub(super) struct ProjectNoteSummary {
     pub(super) project_folds: Vec<crate::native::task_complete::ProjectFold>,
 }
 
+/// One entry of the additive per-item `clips[]` array.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct ClipSiteJson {
+    pub(super) site: usize,
+    pub(super) anchor: capture_language::ClipAnchor,
+    pub(super) target: String,
+    pub(super) clip: capture_clip::ClipOutput,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct CaptureItemResult {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -894,6 +903,10 @@ pub(crate) struct CaptureItemResult {
     pub(super) drawers: Vec<DrawerJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) clip: Option<capture_clip::ClipOutput>,
+    /// Per-site clipboard results in draft order. Omitted when empty so
+    /// items without `%c` stay byte-identical.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) clips: Vec<ClipSiteJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) schedule_log: Option<capture_schedule_log::ScheduleLog>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -9124,6 +9137,7 @@ mod tests {
             notes: Vec::new(),
             drawers: Vec::new(),
             clip: None,
+            clips: Vec::new(),
             schedule_log: None,
             block_id: Some("1".to_string()),
             day_file: None,

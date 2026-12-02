@@ -988,6 +988,7 @@ fn record_item_result(
         notes: Vec::new(),
         drawers: Vec::new(),
         clip: None,
+        clips: Vec::new(),
         schedule_log: None,
         block_id: None,
         day_file: None,

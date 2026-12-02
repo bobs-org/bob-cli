@@ -872,6 +872,7 @@ fn planned_item_from_pomodoro_link_plan(
             notes: Vec::new(),
             drawers: Vec::new(),
             clip: None,
+            clips: Vec::new(),
             schedule_log: link.schedule_log.clone(),
             block_id: Some(link.block_id.clone()),
             day_file: if link_consumed {

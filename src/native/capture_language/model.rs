@@ -1147,7 +1147,7 @@ impl AuthoredSubBullet {
 /// Source coordinates of one clip site. `line` uses capture-parse's
 /// existing numbering; `start`/`end` are UTF-8 byte offsets in the draft;
 /// `ordinal` is the stable per-item index in draft order (parent is 0).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct ClipSourceIdentity {
     pub(crate) line: usize,
     pub(crate) start: usize,
@@ -1158,7 +1158,7 @@ pub(crate) struct ClipSourceIdentity {
 /// Wire-stable source anchor `{line, kind, text}` shared by parse spans
 /// and capture output. `text` is the owner's display text with consumed
 /// markers removed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct ClipAnchor {
     pub(crate) line: usize,
     pub(crate) kind: ClipAnchorKind,
@@ -1166,7 +1166,8 @@ pub(crate) struct ClipAnchor {
 }
 
 /// Semantic owner of a clip site for this phase.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum ClipAnchorKind {
     Task,
     Note,

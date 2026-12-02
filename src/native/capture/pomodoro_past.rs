@@ -2239,6 +2239,7 @@ pub(super) fn record_one_member(
             notes: Vec::new(),
             drawers: Vec::new(),
             clip: None,
+            clips: Vec::new(),
             schedule_log: None,
             block_id: None,
             day_file: Some(day_file.display().to_string()),

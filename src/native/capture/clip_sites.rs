@@ -9,7 +9,7 @@
 //! grammar cutover needs no second placement engine.
 
 use super::*;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 /// Which line of an item owns one clip site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +37,9 @@ pub(super) struct EffectiveClipSite {
 pub(super) struct PlannedClipSite {
     pub(super) site: EffectiveClipSite,
     pub(super) plan: capture_clip::ClipPlan,
+    pub(super) source: capture_language::ClipSourceIdentity,
+    pub(super) anchor: capture_language::ClipAnchor,
+    pub(super) target: String,
 }
 
 /// Stable per-item ordinal of a child bullet: its parsed source ordinal,
@@ -170,12 +173,15 @@ pub(super) fn plan_one_clip(
 /// Plan every effective site of one item in draft order. The parent site
 /// keeps the planner's existing indent and grammar-40 bytes; a child site
 /// or slot renders at its own depth below the anchor and escapes a leading
-/// checkbox, because it is a new anchor.
+/// checkbox, because it is a new anchor. `child_prefix` is prepended to
+/// child-site indents when the item line itself is already nested (notebook
+/// sub-notes).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn plan_clip_sites(
     sites: &[EffectiveClipSite],
     parent_indent: &str,
     indent_unit: &str,
+    child_prefix: &str,
     clip_snapshot: &mut ClipSnapshot,
     clip_reservations: &mut capture_clip::ClipReservations,
     bob_dir: &Path,
@@ -192,7 +198,7 @@ pub(super) fn plan_clip_sites(
                 capture_clip::ClipRowStyle::ParentLine,
             ),
             ClipSiteOwner::Child { .. } => (
-                indent_unit.repeat(site.row_units),
+                format!("{child_prefix}{}", indent_unit.repeat(site.row_units)),
                 capture_clip::ClipRowStyle::NewAnchor,
             ),
         };
@@ -211,9 +217,183 @@ pub(super) fn plan_clip_sites(
         planned.push(PlannedClipSite {
             site: site.clone(),
             plan,
+            source: capture_language::ClipSourceIdentity {
+                line: 0,
+                start: 0,
+                end: 0,
+                ordinal: 0,
+            },
+            anchor: capture_language::ClipAnchor {
+                line: 0,
+                kind: capture_language::ClipAnchorKind::Note,
+                text: String::new(),
+            },
+            target: String::new(),
         });
     }
     Ok(planned)
+}
+
+/// Fill each planned site's source identity, wire anchor, and display
+/// target from the parsed item. Call after [`plan_clip_sites`] so JSON
+/// `clips[]` and parse-span anchors share one model.
+pub(super) fn attach_clip_site_wires(
+    sites: &mut [PlannedClipSite],
+    parsed: &ParsedCaptureText,
+    parent_line: usize,
+    parent_start: usize,
+    parent_end: usize,
+) {
+    for planned in sites {
+        match planned.site.owner {
+            ClipSiteOwner::Parent => {
+                planned.source = capture_language::ClipSourceIdentity {
+                    line: parent_line,
+                    start: parent_start,
+                    end: parent_end,
+                    ordinal: 0,
+                };
+                planned.anchor = capture_language::ClipAnchor {
+                    line: parent_line,
+                    kind: capture_language::clip_placement::clip_anchor_kind_for_parent(
+                        &parsed.kind,
+                    ),
+                    text: parsed.body.clone(),
+                };
+                planned.target =
+                    capture_language::clip_placement::clip_target_label(
+                        &parsed.kind,
+                        parsed.route.as_deref(),
+                        &parsed.body,
+                    );
+            }
+            ClipSiteOwner::Child { ordinal } => {
+                let Some(bullet) =
+                    parsed.sub_bullets.iter().enumerate().find_map(
+                        |(index, bullet)| {
+                            (child_site_ordinal(index, bullet) == ordinal)
+                                .then_some(bullet)
+                        },
+                    )
+                else {
+                    continue;
+                };
+                let source = bullet.source.clone().unwrap_or(
+                    capture_language::ClipSourceIdentity {
+                        line: 0,
+                        start: 0,
+                        end: 0,
+                        ordinal,
+                    },
+                );
+                planned.source = source.clone();
+                planned.anchor = capture_language::ClipAnchor {
+                    line: source.line,
+                    kind: capture_language::clip_placement::clip_anchor_kind_for_bullet(
+                        bullet,
+                    ),
+                    text: bullet.body.clone(),
+                };
+                planned.target =
+                    capture_language::clip_placement::clip_target_label(
+                        &parsed.kind,
+                        parsed.route.as_deref(),
+                        &bullet.body,
+                    );
+            }
+        }
+    }
+}
+
+/// Legacy `clip` plus per-site `clips[]` from one planned item. A single
+/// site stays byte-identical; several sites concatenate lines in draft
+/// order, dedupe attachments by saved path (first wins), keep
+/// snippet/history only when every site shares that value, and leave
+/// `entries` empty so the aggregate never impersonates a history clip.
+pub(super) fn clip_site_outputs(
+    sites: &[PlannedClipSite],
+) -> (Option<capture_clip::ClipOutput>, Vec<output::ClipSiteJson>) {
+    let clips = sites
+        .iter()
+        .map(|planned| output::ClipSiteJson {
+            site: planned.source.ordinal,
+            anchor: planned.anchor.clone(),
+            target: planned.target.clone(),
+            clip: planned.plan.output.clone(),
+        })
+        .collect();
+    (aggregate_clip_output(sites), clips)
+}
+
+fn aggregate_clip_output(
+    sites: &[PlannedClipSite],
+) -> Option<capture_clip::ClipOutput> {
+    match sites {
+        [] => None,
+        [one] => Some(one.plan.output.clone()),
+        many => Some(aggregate_many_clip_outputs(
+            many.iter().map(|site| &site.plan.output),
+        )),
+    }
+}
+
+fn aggregate_many_clip_outputs<'a>(
+    outputs: impl Iterator<Item = &'a capture_clip::ClipOutput>,
+) -> capture_clip::ClipOutput {
+    let outputs: Vec<&capture_clip::ClipOutput> = outputs.collect();
+    let all_not_read = outputs
+        .iter()
+        .all(|output| output.status == capture_clip::ClipStatus::NotRead);
+    if all_not_read {
+        let count = outputs
+            .iter()
+            .filter_map(|output| output.count)
+            .max()
+            .unwrap_or(0);
+        return capture_clip::ClipOutput::not_read(count);
+    }
+    let mut lines = Vec::new();
+    let mut attachments = Vec::new();
+    let mut seen_saved = HashSet::new();
+    for output in &outputs {
+        lines.extend(output.lines.iter().cloned());
+        for attachment in &output.attachments {
+            if seen_saved.insert(attachment.saved.clone()) {
+                attachments.push(attachment.clone());
+            }
+        }
+    }
+    let mode = if outputs.iter().all(|output| output.mode == outputs[0].mode) {
+        outputs[0].mode.clone()
+    } else {
+        capture_clip::ClipMode::Lines
+    };
+    capture_clip::ClipOutput {
+        status: capture_clip::ClipStatus::Read,
+        count: None,
+        mode,
+        lines,
+        attachments,
+        snippet: shared_option(
+            outputs.iter().map(|output| output.snippet.as_ref()),
+        ),
+        entries: Vec::new(),
+        history: shared_option(
+            outputs.iter().map(|output| output.history.as_ref()),
+        ),
+    }
+}
+
+fn shared_option<'a, T: Clone + PartialEq + 'a>(
+    values: impl Iterator<Item = Option<&'a T>>,
+) -> Option<T> {
+    let mut values = values;
+    let first = values.next()?.cloned();
+    if values.all(|value| value.cloned() == first) {
+        first
+    } else {
+        None
+    }
 }
 
 /// The parent-line site's rows, if the item has one.
@@ -222,15 +402,6 @@ pub(super) fn parent_site_lines(sites: &[PlannedClipSite]) -> &[String] {
         .iter()
         .find(|planned| planned.site.owner == ClipSiteOwner::Parent)
         .map_or(&[], |planned| planned.plan.output.lines.as_slice())
-}
-
-/// Legacy single-site `clip` output: the first site in draft order, which
-/// is the parent line's whenever the item has one, so a single site stays
-/// byte-identical.
-pub(super) fn legacy_clip_output(
-    sites: &[PlannedClipSite],
-) -> Option<capture_clip::ClipOutput> {
-    sites.first().map(|planned| planned.plan.output.clone())
 }
 
 /// The planned clip plans in draft order, for persistence and output.
