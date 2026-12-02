@@ -6627,7 +6627,18 @@ recorded. To account for a gap afterwards, record it with a clock pin at
 the gap's start. The whole-gap picker rows
 (`~1130 gap 1130-1255 · whole 1h 25m`) and the `fill` tokens the
 [`day_span` block](gap-time.md#fills) reports use the same `x=~HHMM`
-spelling, and each records exactly the interval it reports.
+spelling, and each records exactly the interval it reports. When that
+stretch already has a [Gap Note](gap-notes.md), the picker label appends
+`· ◦ <first note>`; the replacement stays `~1130`.
+
+A start that settles a back-gap, an unplaced `x=` tail record, or a late
+close can offer one Gap Note. Real captures print the offer's dim hint
+and add additive `gap_note` JSON (`offer` plus `written: null`).
+`-g/--gap-note TEXT` writes that pin in the same atomic batch and
+reports `written` instead of an offer; it refuses `gap_note_unasked`
+when there is no offer. Filling a noted gap never deletes the note: it
+warns `gap_note_covered` (`fill 11:15–13:15 covers gap note "lunch"
+(kept, now covered)`).
 
 Most gaps are life rather than work, so keep standing tasks for meals,
 family, errands, commute, and rest in an off-clock area note. `#off` on
@@ -8693,7 +8704,10 @@ and [Choosing parent tasks in](#choosing-parent-tasks-in)),
 and `mail_close` when the plan would close a Gmail Task
 (see [Confirming email-task closes](#confirming-email-task-closes)).
 `open_notes` is a batch-level array on every success (dry-run and real run
-alike); see [Open notes](#open-notes). The
+alike); see [Open notes](#open-notes). A successful real capture that
+offers or writes a Gap Note also adds additive top-level `gap_note`
+(`threshold_minutes`, `offer`, `written`); dry runs and silent captures
+omit it. See [Gap Notes](gap-notes.md#capture). The
 item also has additive `preview_rows[]` when it writes one new contiguous
 block. Each row is `{text, depth, role}`: `text` is the exact line including
 indentation, `depth` is relative to the block's first line, and `role` is

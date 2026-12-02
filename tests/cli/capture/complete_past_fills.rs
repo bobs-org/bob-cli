@@ -169,6 +169,27 @@ fn picker_adds_whole_gap_clock_rows_beside_their_legacy_rows() {
 }
 
 #[test]
+fn picker_suffixes_a_whole_gap_row_with_its_first_note() {
+    let (_temp, vault, day) = fixture("bob-cli-fill-picker-note-suffix");
+    let mut body = fs::read_to_string(&day).expect("read day");
+    body.push_str("## Gaps\n- **1130** lunch\n");
+    fs::write(&day, body).expect("write gaps");
+    let value = complete(&vault, &day, "x=lunch~", 8);
+    let rows = value["candidates"].as_array().unwrap();
+    let gap = rows
+        .iter()
+        .find(|row| row["replacement"] == "~1130")
+        .expect("clock row");
+    assert_eq!(gap["label"], "~1130 gap 1130-1255 · whole 1h 25m · ◦ lunch");
+    assert_eq!(gap["replacement"], "~1130");
+    let tail = rows
+        .iter()
+        .find(|row| row["replacement"] == "~1320")
+        .expect("tail row");
+    assert_eq!(tail["label"], "~1320 since BUILD 1320-1330 · whole 10m");
+}
+
+#[test]
 fn clock_prefixes_and_editing_states_replace_only_the_suffix() {
     let (_temp, vault, day) = fixture("bob-cli-fill-picker-prefixes");
     for (text, cursor, want, range) in [

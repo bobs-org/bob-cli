@@ -119,6 +119,7 @@ fn record_request(
         raw_text: raw_text.to_string(),
         req_choice: false,
         req_selection: None,
+        gap_note: None,
         selection: crate::native::task_complete::SuccessorSelection::None,
     }
 }

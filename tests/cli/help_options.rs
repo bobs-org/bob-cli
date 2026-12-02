@@ -93,6 +93,7 @@ fn capture_help_lists_options_alphabetically() {
             "-d, --dry-run",
             "-E, --expand",
             "-f, --format",
+            "-g, --gap-note",
             "-h, --help",
             "-i, --inbox-route",
             "-j, --jump-offer",

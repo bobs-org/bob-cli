@@ -1185,6 +1185,7 @@ mod disk_guard_tests {
             raw_text: "!sase:bar".to_string(),
             req_choice: false,
             req_selection: None,
+            gap_note: None,
             selection: SuccessorSelection::None,
         };
         let mut batch = super::super::plan_capture_batch(&request, None)

@@ -200,6 +200,37 @@ For an open tail, `open` is `true`, `after` is `null`, and the kicker
 reads `OPEN GAP · since 10:25 · 25m`. `fill` is present only when the pin
 resolves to exactly that stretch.
 
+## Capture
+
+A successful real `bob capture` that produces an offer or writes a note
+gains a top-level additive `gap_note`:
+
+```
+{threshold_minutes, offer: {…} | null, written: {at, text, line} | null}
+```
+
+Dry runs omit the field. A capture that neither offers nor writes also
+omits it, so older goldens stay byte-identical. When the field is
+present, both `offer` and `written` keys are always serialized.
+
+`-g/--gap-note TEXT` stages the note upsert into the same all-or-nothing
+capture batch on the offered pin. JSON then reports `written` and
+`offer: null`. It refuses `gap_note_unasked` when the batch has no offer,
+including `gaps.note_prompt: off`. Writer refusals are
+`gap_note_empty`, `gap_note_multiline`, and `gap_note_too_long`.
+
+Human output prints `offer.display.hint` as one dim line after the
+success lines. A `-g` write prints `◦ noted 09:00 · lunch` instead.
+
+After any capture write to today's ledger, a note that goes from
+attached to covered gets a structured `gap_note_covered` warning:
+`fill 11:15–13:15 covers gap note "lunch" (kept, now covered)`. The row
+stays. `x=~HHMM` never creates a note.
+
+`capture-complete` whole-gap rows (`~HHMM`) append `· ◦ <first note>`
+when the stretch has one. The replacement token is unchanged. A
+config-load failure skips the suffix and does not fail the picker.
+
 ## Conformance vectors
 
 `tests/fixtures/gap_notes/vectors.json` owns four groups with documented,

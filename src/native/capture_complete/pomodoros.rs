@@ -107,6 +107,7 @@ pub(super) fn pomodoro_past_segment_candidates(
     );
     let rows =
         picker_rows(&timeline.picker_rows(), stretch::fill_stretches(&map));
+    let notes = capture::gap_note::picker_notes(&contents, today, now_min);
     let candidates = filter_picker_rows(&rows, query)
         .into_iter()
         .map(|(row, end_edge)| match row {
@@ -115,7 +116,12 @@ pub(super) fn pomodoro_past_segment_candidates(
                     segment_replacement(segment, end_edge);
                 segment_candidate(segment, replacement, edge)
             }
-            PickerRow::Clock(clock) => clock_candidate(clock, end_edge),
+            PickerRow::Clock(clock) => {
+                let note = notes.as_ref().and_then(|join| {
+                    join.first_for(clock.fill.start, clock.fill.end, clock.tail)
+                });
+                clock_candidate(clock, end_edge, note)
+            }
         })
         .collect::<Vec<_>>();
     Ok((Candidates::PastSegment(candidates), warnings))
@@ -316,7 +322,11 @@ fn segment_candidate(
 /// Wire row for a whole-stretch clock fill. The start edge inserts the
 /// stretch start (`~1130`); the end edge inserts the far-edge clock
 /// (`~1255+`), never a zero-room `~1130+`. Clock rows never need `!`.
-fn clock_candidate(clock: &ClockRow, end_edge: bool) -> PastSegmentCandidate {
+fn clock_candidate(
+    clock: &ClockRow,
+    end_edge: bool,
+    note: Option<&str>,
+) -> PastSegmentCandidate {
     let fill = &clock.fill;
     let span = format!(
         "{}-{}",
@@ -346,11 +356,15 @@ fn clock_candidate(clock: &ClockRow, end_edge: bool) -> PastSegmentCandidate {
     } else {
         "gap".to_string()
     };
+    let mut label = format!(
+        "{replacement} {place} {span} · whole {}",
+        whole_minutes_label(fill.minutes())
+    );
+    if let Some(note) = note {
+        label = format!("{label} · ◦ {note}");
+    }
     PastSegmentCandidate {
-        label: format!(
-            "{replacement} {place} {span} · whole {}",
-            whole_minutes_label(fill.minutes())
-        ),
+        label,
         replacement,
         kind: if clock.tail {
             PastSegmentKind::Tail
@@ -2069,7 +2083,7 @@ mod past_segment_picker_tests {
                     segment_replacement(segment, end_edge).0
                 }
                 PickerRow::Clock(clock) => {
-                    clock_candidate(clock, end_edge).replacement
+                    clock_candidate(clock, end_edge, None).replacement
                 }
             })
             .collect()
@@ -2097,7 +2111,7 @@ mod past_segment_picker_tests {
             .iter()
             .filter_map(|row| match row {
                 PickerRow::Clock(clock) => {
-                    Some(clock_candidate(clock, false).label)
+                    Some(clock_candidate(clock, false, None).label)
                 }
                 PickerRow::Legacy(_) => None,
             })

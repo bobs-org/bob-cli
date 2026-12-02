@@ -651,6 +651,7 @@ In expansion mode all other capture options are accepted and ignored.",
         .arg(expect_past_windows_arg())
         .arg(expect_clip_sha256_arg())
         .arg(format_arg())
+        .arg(gap_note_arg())
         .arg(help_arg())
         .arg(inbox_route_arg())
         .arg(jump_offer_arg())
@@ -744,6 +745,14 @@ pub(super) fn format_arg() -> Arg {
         .value_parser(["human", "json"])
         .default_value("human")
         .help("Output format: human or json")
+}
+
+pub(super) fn gap_note_arg() -> Arg {
+    Arg::new("gap-note")
+        .long("gap-note")
+        .short('g')
+        .value_name("TEXT")
+        .help("Write a Gap Note for this capture's offer; refuses when there is none")
 }
 
 pub(super) fn help_arg() -> Arg {
@@ -1022,6 +1031,9 @@ pub(super) struct CaptureRequest {
     pub(super) argv: bool,
     pub(super) template_origin: Option<String>,
     pub(super) raw_text: String,
+    /// Optional `-g/--gap-note` text. Staged into the same batch when
+    /// this capture has an offer; refuses `gap_note_unasked` otherwise.
+    pub(super) gap_note: Option<String>,
     /// Resolved successor selection for this plan. Defaults to `None`
     /// (unpicked offers). `plan_with_pull_in` overwrites it before each
     /// `plan_capture_batch` call.
@@ -1124,6 +1136,7 @@ impl CaptureRequest {
             argv: matches.contains_id("text"),
             template_origin,
             raw_text: raw_text_from_matches(matches)?,
+            gap_note: matches.get_one::<String>("gap-note").cloned(),
             selection: crate::native::task_complete::SuccessorSelection::None,
         })
     }

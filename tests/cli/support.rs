@@ -901,8 +901,9 @@ pub(crate) fn stdout(output: &Output) -> String {
 
 /// Run a `bob capture -f json` batch as a dry run and for real against the
 /// same vault, then assert both JSON results are identical except for
-/// `dry_run`. Returns the real-run JSON. Dry runs stage the same planner
-/// state, so batch-level keys (`pomodoro_blocks`, `plan_budget`) must agree.
+/// `dry_run` and additive `gap_note` (real captures only). Returns the
+/// real-run JSON. Dry runs stage the same planner state, so batch-level
+/// keys (`pomodoro_blocks`, `plan_budget`) must agree.
 pub(crate) fn capture_json_dry_run_matches_real(
     vault: &Path,
     day_file: &Path,
@@ -982,9 +983,18 @@ fn capture_json_dry_run_matches_real_with_config(
             item["dry_run"] = serde_json::Value::Bool(false);
         }
     }
+    // Real captures may attach additive `gap_note`; dry runs omit it.
+    match real.get("gap_note") {
+        Some(gap_note) => masked["gap_note"] = gap_note.clone(),
+        None => {
+            if let Some(object) = masked.as_object_mut() {
+                object.remove("gap_note");
+            }
+        }
+    }
     assert_eq!(
         masked, real,
-        "dry-run JSON must equal real-run JSON except for dry_run"
+        "dry-run JSON must equal real-run JSON except for dry_run and gap_note"
     );
     real
 }

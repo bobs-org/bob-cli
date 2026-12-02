@@ -593,6 +593,10 @@ pub(super) struct CaptureResult {
     /// Guarded Gmail Task closes. Absent when nothing is guarded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) mail_close: Option<MailCloseReport>,
+    /// Gap Note offer and optional `-g` write. Additive: omitted on dry
+    /// runs and when this capture produced neither an offer nor a write.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) gap_note: Option<super::gap_note::CaptureGapNoteJson>,
 }
 
 /// One Pomodoro name agreement applied to today's daily note.
@@ -679,6 +683,7 @@ impl CaptureResult {
             album_files,
             walk_files,
             mail_close: None,
+            gap_note: None,
         }
     }
 }
@@ -2478,6 +2483,7 @@ pub(super) fn print_success(
         OutputFormat::Human => {
             print_capture_warnings(result);
             print_human_success(result);
+            print_gap_note_hint(result);
             print_plan_budget(result);
             let items = if result.captures.is_empty() {
                 std::slice::from_ref(&result.item)
@@ -2844,6 +2850,23 @@ fn print_req_card(reqs: Option<ReqHuman<'_>>, dry_run: bool, styler: &Styler) {
         dry_run,
         styler,
     );
+}
+
+fn print_gap_note_hint(result: &CaptureResult) {
+    let Some(gap_note) = result.gap_note.as_ref() else {
+        return;
+    };
+    let styler = Styler::detect();
+    if let Some(written) = gap_note.written.as_ref() {
+        println!(
+            "{}",
+            styler.dim(&format!("◦ noted {} · {}", written.at, written.text))
+        );
+        return;
+    }
+    if let Some(offer) = gap_note.offer.as_ref() {
+        println!("{}", styler.dim(&offer.display.hint));
+    }
 }
 
 pub(super) fn print_human_success(result: &CaptureResult) {

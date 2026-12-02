@@ -74,6 +74,7 @@ mod dependency_drop;
 mod ensure_next;
 mod event_conflict;
 mod existing_task_link;
+pub(crate) mod gap_note;
 mod inbox_route;
 mod jump;
 mod keep_moving_net;
@@ -490,6 +491,9 @@ fn capture(
             request.jump_offer.as_deref(),
         ),
     };
+    let gap_note_written = gap_note::stage_gap_note(&mut batch, &request)?;
+    let (gap_note_json, gap_note_warnings) =
+        gap_note::finish_gap_note(&batch, &request, gap_note_written);
     if !request.dry_run {
         commit_capture_batch(&mut batch, &request.bob_dir)?;
         let pending_gmail_urls: std::collections::HashSet<_> = batch
@@ -567,6 +571,8 @@ fn capture(
     );
     result.mail_close = batch.mail_close;
     result.clip_sha256 = batch.clip_sha256;
+    result.gap_note = gap_note_json;
+    result.warnings.extend(gap_note_warnings);
     result.warnings.extend(hide_failures);
     result.warnings.extend(origin_failures);
     result.theme_refs = theme_refs;

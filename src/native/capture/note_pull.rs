@@ -1627,6 +1627,7 @@ mod tests {
             raw_text: "@sase".to_string(),
             req_choice: false,
             req_selection: None,
+            gap_note: None,
             selection,
         };
         let today_date = today();
@@ -2532,6 +2533,7 @@ mod tests {
             raw_text: raw_text.to_string(),
             req_choice: false,
             req_selection: None,
+            gap_note: None,
             selection: SuccessorSelection::None,
         };
         BatchVault {

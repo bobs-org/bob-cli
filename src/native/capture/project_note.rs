@@ -3468,6 +3468,7 @@ mod tests {
             raw_text: String::new(),
             req_choice: false,
             req_selection: None,
+            gap_note: None,
             selection: SuccessorSelection::None,
         };
         let today = test_now().date();

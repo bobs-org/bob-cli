@@ -681,6 +681,7 @@ fn move_choice_capture_rolls_back_every_file_when_source_replace_fails() {
         raw_text: "Finish @cash^x@\n- ^^\n".to_string(),
         req_choice: false,
         req_selection: None,
+        gap_note: None,
         selection: crate::native::task_complete::SuccessorSelection::None,
     };
     let mut batch = plan_capture_batch(&request, None)
@@ -843,6 +844,7 @@ fn merge_fixture() -> (
         raw_text: "@a+s > @z+t".to_string(),
         req_choice: false,
         req_selection: None,
+        gap_note: None,
         selection: crate::native::task_complete::SuccessorSelection::None,
     };
     (dir, request, guard)
@@ -962,6 +964,7 @@ fn moving_close_fixture(same_note: bool) -> MovingCloseFixture {
         raw_text: draft.to_string(),
         req_choice: false,
         req_selection: None,
+        gap_note: None,
         selection: crate::native::task_complete::SuccessorSelection::None,
     };
     MovingCloseFixture {

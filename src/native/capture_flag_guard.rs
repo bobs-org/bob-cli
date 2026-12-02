@@ -70,6 +70,7 @@ pub(crate) fn capture_spec() -> GuardSpec {
         long("dry-run", false),
         long("expand", false),
         FORMAT,
+        long("gap-note", true),
         HELP,
         long("no-clip", false),
         long("no-ref", false),
@@ -96,7 +97,7 @@ pub(crate) fn capture_spec() -> GuardSpec {
     ];
     GuardSpec {
         longs: LONGS,
-        short_values: "CbfijkmprstDxX",
+        short_values: "CbfgijkmprstDxX",
         short_flags: "cdEhnR",
         equals_only_shorts: "",
     }

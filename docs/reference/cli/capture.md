@@ -124,6 +124,9 @@ Options:
           [default: human]
           [possible values: human, json]
 
+  -g, --gap-note <TEXT>
+          Write a Gap Note for this capture's offer; refuses when there is none
+
   -h, --help
           Show help
 

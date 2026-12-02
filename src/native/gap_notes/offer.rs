@@ -347,7 +347,7 @@ fn bead_from_row(row: &SpanRow, now: i64) -> OfferBead {
     }
 }
 
-fn format_colon(minutes: i64) -> String {
+pub(crate) fn format_colon(minutes: i64) -> String {
     let minutes = minutes.clamp(0, 1440);
     if minutes == 1440 {
         return "24:00".to_string();
