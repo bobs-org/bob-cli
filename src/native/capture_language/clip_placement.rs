@@ -12,12 +12,12 @@
 //! descriptor instead of re-deriving the rule.
 
 use super::directive::DirectiveOccurrence;
-use super::editor_model::DiagnosticRewrite;
+use super::editor_model::{DiagnosticRewrite, EditorItemParse, EditorMode};
 #[cfg(test)]
 use super::model::SubBulletTarget;
 use super::model::{
     AuthoredSubBullet, CaptureKind, ClipAnchor, ClipAnchorKind, ClipRequest,
-    ClipSourceIdentity, CloseLogEntry, ParsedCaptureText,
+    ClipSourceIdentity, CloseLogDetailClip, CloseLogEntry, ParsedCaptureText,
 };
 
 /// One accepted clip site. Each line carrying `%c` resolves to one
@@ -233,6 +233,302 @@ pub(crate) fn clip_target_label(
                 format!("under “{body}”")
             }
         }
+    }
+}
+
+/// The line of an editor item that owns one `%c` span: a child bullet, a
+/// Work Log entry or detail of a close, or the item's own line.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum EditorClipOwner<'a> {
+    Bullet(&'a AuthoredSubBullet),
+    LogEntry(&'a CloseLogEntry),
+    LogDetail {
+        entry: &'a CloseLogEntry,
+        detail: &'a CloseLogDetailClip,
+    },
+    Parent,
+}
+
+/// Find the line that owns the `%c` span at `start..end` of `item`.
+/// `capture-parse` anchors and the `%` menu destination both ask this one
+/// question, so they cannot disagree about a site's owner.
+pub(crate) fn editor_clip_owner(
+    item: &EditorItemParse,
+    start: usize,
+    end: usize,
+) -> EditorClipOwner<'_> {
+    let covers = |source: Option<&ClipSourceIdentity>| {
+        source.is_some_and(|source| start >= source.start && end <= source.end)
+    };
+    if let Some(bullet) = item
+        .sub_bullets
+        .iter()
+        .find(|bullet| covers(bullet.source.as_ref()))
+    {
+        return EditorClipOwner::Bullet(bullet);
+    }
+    let log = item
+        .pomodoro_close
+        .as_ref()
+        .map(|spec| spec.log.as_slice())
+        .or_else(|| {
+            item.pomodoro_past
+                .as_ref()
+                .map(|spec| spec.close.log.as_slice())
+        })
+        .unwrap_or_default();
+    for entry in log {
+        if covers(entry.source.as_ref()) {
+            return EditorClipOwner::LogEntry(entry);
+        }
+        if let Some(detail) = entry
+            .detail_clips
+            .iter()
+            .find(|detail| covers(detail.source.as_ref()))
+        {
+            return EditorClipOwner::LogDetail { entry, detail };
+        }
+    }
+    EditorClipOwner::Parent
+}
+
+/// Wire `kind` for a parent-line site, by editor mode.
+fn clip_anchor_kind_for_mode(mode: EditorMode) -> ClipAnchorKind {
+    match mode {
+        EditorMode::Task | EditorMode::Bullet | EditorMode::PomodoroTask => {
+            ClipAnchorKind::Task
+        }
+        // A non-close link files its header clip as notes on the linked
+        // task, exactly like `@route+id %c`.
+        EditorMode::SubBullet | EditorMode::PomodoroLink => {
+            ClipAnchorKind::ExistingTask
+        }
+        EditorMode::PomodoroClose | EditorMode::PomodoroPast => {
+            ClipAnchorKind::WorkLog
+        }
+        _ => ClipAnchorKind::Note,
+    }
+}
+
+/// The wire anchor `{line, kind, text}` of the `%c` span at `start..end`:
+/// the child bullet's own anchor (slot, requirement, drawer, or note), the
+/// Work Log entry or detail's, or the item line's.
+pub(crate) fn editor_clip_anchor(
+    item: &EditorItemParse,
+    start: usize,
+    end: usize,
+) -> ClipAnchor {
+    match editor_clip_owner(item, start, end) {
+        EditorClipOwner::Bullet(bullet) => {
+            let source = bullet.source.as_ref().expect("matched source");
+            // Marker-only notebook items (`@nb+id` plus bullets, or a
+            // `#Section` list bullet) fan out each child into its own
+            // note, whose parent-line `%c` wire kind is `note`. Stamp the
+            // same kind here so parse-span anchors match `clips[]`.
+            let kind = if bullet.slot
+                && item.body.trim().is_empty()
+                && matches!(
+                    item.mode,
+                    EditorMode::NotebookNote | EditorMode::NotebookSubNote
+                ) {
+                ClipAnchorKind::Note
+            } else {
+                clip_anchor_kind_for_bullet(bullet)
+            };
+            ClipAnchor {
+                line: source.line,
+                kind,
+                text: bullet.body.clone(),
+            }
+        }
+        EditorClipOwner::LogEntry(entry) => ClipAnchor {
+            line: entry.source.as_ref().map_or(item.line_start, |s| s.line),
+            kind: if entry.slot {
+                ClipAnchorKind::Slot
+            } else {
+                ClipAnchorKind::WorkLog
+            },
+            text: entry.text.clone(),
+        },
+        EditorClipOwner::LogDetail { entry, detail } => ClipAnchor {
+            line: detail.source.as_ref().map_or(item.line_start, |s| s.line),
+            kind: if detail.slot {
+                ClipAnchorKind::Slot
+            } else {
+                ClipAnchorKind::WorkLog
+            },
+            text: entry.details.get(detail.index).cloned().unwrap_or_default(),
+        },
+        EditorClipOwner::Parent => ClipAnchor {
+            line: item.line_start,
+            kind: clip_anchor_kind_for_mode(item.mode),
+            text: item.body.clone(),
+        },
+    }
+}
+
+/// Destination copy for a slot: the clip lines replace the bullet.
+const IN_PLACE_DESTINATION: &str = "here, in place of this bullet";
+
+/// `under “text” · role`, or the bare role sentence when the anchor has
+/// no text yet.
+fn under_destination(text: &str, role: &str) -> String {
+    let text = short_body(text);
+    if text.is_empty() {
+        format!("under this {role}")
+    } else {
+        format!("under “{text}” · {role}")
+    }
+}
+
+/// A requirement's display text without its leading checkbox.
+fn requirement_text(body: &str) -> &str {
+    super::project_tasks::split_leading_checkbox(body.trim_start()).1
+}
+
+/// Whether drawer bullets of this mode file into a `## Section` of the
+/// written note (records, new project notes, and new notebooks) instead
+/// of a task drawer.
+fn drawer_is_note_section(mode: EditorMode) -> bool {
+    matches!(
+        mode,
+        EditorMode::RecordNote
+            | EditorMode::RecordUpdate
+            | EditorMode::ProjectNote
+            | EditorMode::PomodoroProjectNote
+            | EditorMode::NotebookCreate
+    )
+}
+
+/// One Work Log entry as typed: its task number or `*`, then its text.
+fn work_log_entry_label(entry: &CloseLogEntry) -> String {
+    let text = short_body(&entry.text);
+    let marker = if entry.all {
+        Some("*".to_string())
+    } else {
+        entry.index.map(|index| index.to_string())
+    };
+    match marker {
+        Some(marker) if text.is_empty() => marker,
+        Some(marker) => format!("{marker} {text}"),
+        None => text,
+    }
+}
+
+/// Where the `%c` span at `start..end` lands, in the `%n` menu style
+/// (`under “Fix issue” · requirement`, `notes on ^gap-time`, `## Photos`).
+/// Pure: it reads only the parsed draft, never the vault or clipboard.
+pub(crate) fn editor_clip_destination(
+    item: &EditorItemParse,
+    start: usize,
+    end: usize,
+) -> String {
+    match editor_clip_owner(item, start, end) {
+        EditorClipOwner::Bullet(bullet) => {
+            if bullet.slot {
+                IN_PLACE_DESTINATION.to_string()
+            } else if bullet.req.is_some() {
+                under_destination(requirement_text(&bullet.body), "requirement")
+            } else if let Some(parts) = drawer_is_note_section(item.mode)
+                .then(|| {
+                    super::drawer_bullet::bold_container_parts(&bullet.body, 0)
+                })
+                .flatten()
+            {
+                // A bold bullet of a new project note, notebook, or record
+                // is a `## Section` of that note.
+                format!("## {}", short_body(&parts.title))
+            } else if bullet.drawer.is_some() {
+                // A bold title keeps its `**` in the anchor text; a `#key`
+                // shortcut already carries the resolved title.
+                let body = bullet.body.trim();
+                let title = short_body(
+                    body.strip_prefix("**")
+                        .and_then(|title| title.strip_suffix("**"))
+                        .unwrap_or(body),
+                );
+                if drawer_is_note_section(item.mode) {
+                    format!("## {title}")
+                } else {
+                    format!("into **{title}**")
+                }
+            } else if matches!(
+                item.mode,
+                EditorMode::ProjectNote | EditorMode::PomodoroProjectNote
+            ) && bullet.depth.is_first()
+            {
+                under_destination(&bullet.body, "task")
+            } else {
+                under_destination(&bullet.body, "note")
+            }
+        }
+        EditorClipOwner::LogEntry(entry) if entry.slot => {
+            "Work Log · one entry per clip line".to_string()
+        }
+        EditorClipOwner::LogEntry(entry) => {
+            format!("Work Log · {}", work_log_entry_label(entry))
+        }
+        EditorClipOwner::LogDetail { detail, .. } if detail.slot => {
+            IN_PLACE_DESTINATION.to_string()
+        }
+        EditorClipOwner::LogDetail { entry, detail } => under_destination(
+            entry.details.get(detail.index).map_or("", String::as_str),
+            "Work Log",
+        ),
+        EditorClipOwner::Parent => parent_clip_destination(item),
+    }
+}
+
+/// Destination of an item-line `%c`.
+fn parent_clip_destination(item: &EditorItemParse) -> String {
+    let body = item.body.trim();
+    match item.mode {
+        // `@route+id Note text %c` writes the note, and the clip nests
+        // under it.
+        EditorMode::SubBullet | EditorMode::PomodoroLink
+            if !body.is_empty() =>
+        {
+            under_destination(body, "note")
+        }
+        EditorMode::SubBullet | EditorMode::PomodoroLink => {
+            let task = match (item.block_id.as_deref(), item.route.as_deref()) {
+                (Some(block_id), _) => format!("^{block_id}"),
+                (None, Some(route)) => format!("@{route}"),
+                (None, None) => "this task".to_string(),
+            };
+            match item.section.as_deref() {
+                Some(section) if !section.is_empty() => {
+                    format!("into #{section} on {task}")
+                }
+                _ => format!("notes on {task}"),
+            }
+        }
+        EditorMode::RecordNote | EditorMode::RecordUpdate => {
+            "## Notes".to_string()
+        }
+        // `Title @parent^id@ %n %c` seeds the new notebook's top notes.
+        EditorMode::NotebookCreate if body.is_empty() => {
+            "top notes of the new notebook".to_string()
+        }
+        EditorMode::NotebookCreate => {
+            format!("top notes of “{}”", short_body(body))
+        }
+        EditorMode::PomodoroClose | EditorMode::PomodoroPast => {
+            if body.is_empty() {
+                "Work Log · one entry per clip line".to_string()
+            } else {
+                format!("Work Log · {}", short_body(body))
+            }
+        }
+        // A bodyless `%n %c` files the clip lines as the Pomodoro's notes.
+        EditorMode::PomodoroNote if body.is_empty() => {
+            "notes on the Pomodoro".to_string()
+        }
+        _ if body.is_empty() => IN_PLACE_DESTINATION.to_string(),
+        EditorMode::Task | EditorMode::PomodoroTask => {
+            under_destination(body, "task")
+        }
+        _ => under_destination(body, "note"),
     }
 }
 

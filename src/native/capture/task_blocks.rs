@@ -156,50 +156,7 @@ impl TaskBlockTracker {
                 remapped.insert(target, lines);
                 continue;
             };
-            if pre_text == post_text {
-                remapped.insert(target, lines);
-                continue;
-            }
-            let pre_lines: Vec<&str> = pre_text.lines().collect();
-            let post_lines: Vec<&str> = post_text.lines().collect();
-            let mut old_to_new: BTreeMap<usize, usize> = BTreeMap::new();
-            for op in similar::capture_diff_slices(
-                similar::Algorithm::Myers,
-                &pre_lines,
-                &post_lines,
-            ) {
-                match op {
-                    similar::DiffOp::Equal {
-                        old_index,
-                        new_index,
-                        len,
-                    } => {
-                        for offset in 0..len {
-                            old_to_new
-                                .insert(old_index + offset, new_index + offset);
-                        }
-                    }
-                    similar::DiffOp::Replace {
-                        old_index,
-                        old_len,
-                        new_index,
-                        new_len,
-                    } => {
-                        for offset in 0..old_len.min(new_len) {
-                            old_to_new
-                                .insert(old_index + offset, new_index + offset);
-                        }
-                    }
-                    similar::DiffOp::Delete { .. }
-                    | similar::DiffOp::Insert { .. } => {}
-                }
-            }
-            let mut kept = BTreeMap::new();
-            for (old_line, origin) in lines {
-                if let Some(new_line) = old_to_new.get(&old_line) {
-                    kept.insert(*new_line, origin);
-                }
-            }
+            let kept = forward_line_marks(&pre_text, &post_text, lines);
             remapped.insert(target, kept);
         }
         self.merge_origins = remapped;
@@ -654,6 +611,7 @@ impl TaskBlockTracker {
     pub(super) fn finish(
         self,
         planner: &CaptureBatchPlanner,
+        clip_lines: &super::clip_blocks::ClipLineTracker,
     ) -> Vec<TaskBlockJson> {
         let settings = self.settings.clone();
         let merge_origins = self.merge_origins;
@@ -880,6 +838,11 @@ impl TaskBlockTracker {
                         final_index += 1;
                     }
                 }
+                attach_clip_marks(
+                    &mut lines,
+                    final_start,
+                    clip_lines.marks_for(&target),
+                );
                 let before_snapshot = (!created && !before_block.is_empty())
                     .then_some(ReqSnapshot {
                         contents: &before_note,
@@ -1146,6 +1109,7 @@ impl SectionBlockTracker {
     pub(super) fn finish(
         self,
         planner: &CaptureBatchPlanner,
+        clip_lines: &super::clip_blocks::ClipLineTracker,
     ) -> Vec<SectionBlockJson> {
         let mut by_target: BTreeMap<PathBuf, Vec<TrackedSectionBlock>> =
             BTreeMap::new();
@@ -1238,6 +1202,11 @@ impl SectionBlockTracker {
                     &final_block,
                     &final_depths,
                     created,
+                );
+                attach_clip_marks(
+                    &mut lines,
+                    final_start,
+                    clip_lines.marks_for(&target),
                 );
                 let before_snapshot = (!created).then_some(ReqSnapshot {
                     contents: &original,
@@ -1732,7 +1701,10 @@ mod tests {
                 role: TaskBlockRole::SubBullet,
             }],
         );
-        let blocks = tracker.finish(&planner);
+        let blocks = tracker.finish(
+            &planner,
+            &super::super::clip_blocks::ClipLineTracker::default(),
+        );
         assert_eq!(blocks.len(), 1);
         let block = &blocks[0];
         assert!(!block.created);

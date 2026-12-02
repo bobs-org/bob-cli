@@ -59,6 +59,7 @@ mod blocked_tasks;
 mod blocks_mirror;
 mod budget;
 pub(crate) mod cli;
+mod clip_blocks;
 mod clip_sites;
 mod commit;
 

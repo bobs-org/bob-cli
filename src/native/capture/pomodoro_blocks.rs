@@ -431,6 +431,7 @@ impl PomodoroBlockTracker {
         self,
         final_contents: Option<&str>,
         successor_reasons: &std::collections::BTreeMap<String, &'static str>,
+        clip_marks: Option<&BTreeMap<usize, BlockLineClipJson>>,
     ) -> Vec<PomodoroBlockJson> {
         let Some(final_contents) = final_contents else {
             return Vec::new();
@@ -458,6 +459,7 @@ impl PomodoroBlockTracker {
                 tracked.current,
                 end,
             );
+            let final_start = range.start;
             let final_block = range
                 .clone()
                 .map(|index| final_lines[index].to_string())
@@ -506,6 +508,7 @@ impl PomodoroBlockTracker {
                     tracked.created,
                 )
             };
+            attach_clip_marks(&mut lines, final_start, clip_marks);
             for line in lines.iter_mut() {
                 if line.change == PomodoroBlockChange::Added
                     && line.reason.is_none()
@@ -1170,6 +1173,7 @@ mod tests {
         tracker.finish_with_successor_reasons(
             Some(final_contents),
             &std::collections::BTreeMap::new(),
+            None,
         )
     }
 

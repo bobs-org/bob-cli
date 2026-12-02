@@ -4772,10 +4772,11 @@ pub(super) fn print_human_item_success(
             println!("  {}", styler.dim(&format_clip_history_summary(history)));
         }
         // Preview rows and multi-note blocks already show each clip row
-        // where it lands.
+        // where it lands. Edits of existing blocks print the clip rows
+        // here, in the same accent as `preview_rows` clip rows.
         if !has_preview_rows && result.notes.is_empty() {
             for line in &clip.lines {
-                println!("  {}", styler.dim(line));
+                println!("  {}", styler.metric_hue("violet", line));
             }
         }
         for (saved, reused, size_bytes) in clip.file_confirmations() {
@@ -8241,7 +8242,7 @@ fn print_human_notebook_success(
         }
         if !has_preview_rows {
             for line in &clip.lines {
-                println!("  {}", styler.dim(line));
+                println!("  {}", styler.metric_hue("violet", line));
             }
         }
     }

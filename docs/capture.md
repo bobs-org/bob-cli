@@ -1561,6 +1561,22 @@ bodyless `%n %c`; fan-out members; and merge-in. Since grammar 41 a
 child-line `%c` no longer files onto the
 parent — `Fix thing %c` restores the old parent placement with one edit.
 
+The `%` menu's Clip row names that destination before anything is read.
+Where `%c` would be accepted on the caret's line, the row's `detail` is
+`` → <destination> · `%c3` for the last three clips ``, worded like the `%n`
+row: `here, in place of this bullet` for a slot; `under “Fix parser” · task`,
+`· note`, `· requirement`, or `· Work Log` for the line's own new row;
+`into **Screenshots**` for a drawer title; `## Research` for a bold section
+of a new project note, notebook, or record (`## Notes` for the record line
+itself); `notes on ^fix-parser` (or `into #drawer on ^fix-parser`) for a
+bodyless existing-task line; `top notes of “Title”` for a new notebook;
+`notes on the Pomodoro` for bodyless `%n %c`; and `Work Log · 1 Fixed` or
+`Work Log · one entry per clip line` for close-log entries. The label comes
+from the editor parse the menu already runs for its refusal probe, so it
+adds no vault or clipboard read. Where `%c` would refuse, or on a draft the
+probe cannot place, the detail stays the count hint
+(`` Add a count, such as `%c3`, to paste the last three clips. ``).
+
 Counted history comes from one clipboard manager, newest first, in the
 manager's own most-recently-used order — matching what its viewer shows —
 never "the last N copy keystrokes". On macOS `auto` reads Alfred's
@@ -8676,7 +8692,8 @@ reconstructs the exact inserted block. Clients should prefer these rows as
 the preview authority; they already include Bob's canonical requirement and
 Notes-drawer ordering. Items that only edit existing blocks omit
 `preview_rows` and use `task_blocks`, `pomodoro_blocks`, or `section_blocks`.
-Human output also prints the rows once, tinting `clip` rows.
+Human output also prints the rows once, tinting `clip` rows violet; clip
+lines printed without `preview_rows` take the same violet tint.
 
 The
 template path additionally returns `template: {line, field_count, row_count}`
@@ -8796,7 +8813,9 @@ source ordinal (the parent line is `0`). `anchor` is `{line, kind, text}`
 with `kind` one of `task`, `note`, `requirement`, `drawer`,
 `existing_task`, `slot`, or `work_log`. A single site keeps `clip` byte-identical to
 that site and still emits the one-element `clips[]`. Items without `%c`
-omit both.
+omit both. Clip rows written into an existing block carry the additive
+`clip: {item, site}` field on `task_blocks`, `pomodoro_blocks`, and
+`section_blocks` rows (see [Task blocks](#task-blocks)).
 
 ID-only task results use kind `"task"` and additionally include `block_id`.
 They omit `day_file`, `block_link`, and `pomodoro_link_placement`.
@@ -9170,7 +9189,9 @@ Field rules:
   takes its parent list item's depth + 1, a blank line is 0); `change` is
   `"unchanged"`, `"added"`, `"removed"`, or `"changed"`; and `before` holds
   the old text only on `"changed"` rows. A created block's lines are all
-  `"added"`. A deleted block's lines are all `"removed"`.
+  `"added"`. A deleted block's lines are all `"removed"`. Rows a `%c` site
+  wrote add `clip: {item, site}` as described under
+  [Task blocks](#task-blocks).
 
 Blocks appear in first-touch order across the batch. A chain such as
 `+2 x` touches the same session twice but reports it once, in its final
@@ -9332,6 +9353,15 @@ Field rules:
   landed under its target, `lines[]` rows carry
   `origin: "<relative_path>#^<block_id>"` matching `merges[].source`;
   omitted on every other row. Applies to `>` and `<` merges alike.
+- Additive `clip`: every row a `%c` site in this capture wrote carries
+  `clip: {item, site}`, omitted on every other row. `item` is the 0-based
+  index into `captures[]` (item 0 is also the top-level result) and `site`
+  matches that item's `clips[].site`, so a fan-out names each member's
+  copy. The same field appears on `pomodoro_blocks[].lines[]` (Work Log
+  entries and Pomodoro notes) and `section_blocks[].lines[]`. Like
+  `origin`, it follows the row through later edits to the same note in the
+  draft, including a later insert above it and requirement/drawer
+  reordering; `removed` rows never carry it.
 - Additive `merge_in_pending`: on dry-run JSON failures
   whose code is `incomplete_merge_in`, the failure envelope also carries
   `merge_in_pending: {item, need, sources[]}`, mirroring

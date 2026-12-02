@@ -4,9 +4,22 @@
 //! `capture-parse`, the dry-run preview, and the commit accept the same
 //! drafts with the same per-site `{line, kind, text}` anchors.
 
-use super::{assert_four_surfaces, ClipAnchor};
+use super::{
+    assert_four_surfaces, block_clip_rows, BlockClipRow, ClipAnchor, Surfaces,
+};
 use crate::support::*;
 use std::fs;
+
+/// The `%c` menu detail for one destination.
+fn lands(destination: &str) -> String {
+    format!("→ {destination} · `%c3` for the last three clips")
+}
+
+/// The menu destination plus the block-diff rows carrying `clip`.
+fn assert_lands(surfaces: &Surfaces, destination: &str, rows: &[BlockClipRow]) {
+    assert_eq!(surfaces.menu_details, vec![lands(destination)]);
+    assert_eq!(surfaces.block_clip_rows, rows);
+}
 
 #[test]
 fn new_task_parent_line_clip_writes_under_the_task() {
@@ -20,6 +33,7 @@ fn new_task_parent_line_clip_writes_under_the_task() {
         }]
     );
     assert_eq!(surfaces.parse_anchors, surfaces.clip_anchors);
+    assert_lands(&surfaces, "under “Fix thing” · task", &[]);
 }
 
 #[test]
@@ -35,6 +49,16 @@ fn clipboard_notes_form_files_directly_under_the_task() {
         }]
     );
     assert_eq!(surfaces.parse_anchors, surfaces.clip_anchors);
+    assert_lands(
+        &surfaces,
+        "notes on ^gap-time",
+        &[BlockClipRow::new(
+            "task_blocks",
+            "\t- hello from clipboard",
+            0,
+            0,
+        )],
+    );
 }
 
 #[test]
@@ -50,6 +74,7 @@ fn section_bullet_clip_writes_under_the_section() {
         }]
     );
     assert_eq!(surfaces.parse_anchors, surfaces.clip_anchors);
+    assert_lands(&surfaces, "under “jot” · note", &[]);
 }
 
 #[test]
@@ -85,6 +110,7 @@ fn parent_clip_is_previewed_inside_the_canonical_notes_drawer() {
         "clip row must retain the Notes drawer indentation: {:?}",
         surfaces.preview_rows[clip].text
     );
+    assert_lands(&surfaces, "under “Fix thing” · task", &[]);
 }
 
 #[test]
@@ -103,6 +129,16 @@ fn existing_task_same_line_note_clip_files_notes() {
         }]
     );
     assert_eq!(surfaces.parse_anchors, surfaces.clip_anchors);
+    assert_lands(
+        &surfaces,
+        "under “Note text” · note",
+        &[BlockClipRow::new(
+            "task_blocks",
+            "\t\t- hello from clipboard",
+            0,
+            0,
+        )],
+    );
 }
 
 #[test]
@@ -118,6 +154,7 @@ fn list_bullets_keep_independent_clip_sites() {
         }]
     );
     assert_eq!(surfaces.parse_anchors, surfaces.clip_anchors);
+    assert_lands(&surfaces, "under “First” · task", &[]);
 }
 
 #[test]
@@ -190,6 +227,14 @@ fn fan_out_repeats_each_site_per_target() {
                 "every fan-out target repeats the site"
             );
         }
+        // Each target's block names its own fan-out item.
+        assert_eq!(
+            block_clip_rows(&json),
+            vec![
+                BlockClipRow::new("task_blocks", "\t\t- live bytes", 0, 0),
+                BlockClipRow::new("task_blocks", "\t\t- live bytes", 1, 0),
+            ]
+        );
     }
 }
 

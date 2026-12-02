@@ -1138,6 +1138,54 @@ fn record_clip_menu_and_parse_expose_record_anchors() {
         .find(|row| row["token"] == "%c")
         .expect("clip candidate");
     assert!(clip.get("disabled_reason").is_none(), "{clip}");
+
+    // Every site's `%c` row names where its clip lands in the record.
+    let mut details = Vec::new();
+    let mut from = 0;
+    while let Some(found) = draft[from..].find("%c") {
+        let start = from + found;
+        let probe = format!("{}%{}", &draft[..start], &draft[start + 2..]);
+        let completion = bob_command()
+            .arg("capture-complete")
+            .arg("-b")
+            .arg(&vault)
+            .arg("-c")
+            .arg((start + 1).to_string())
+            .arg("-f")
+            .arg("json")
+            .arg("--")
+            .arg(&probe)
+            .env("BOB_CONFIG_FILE", &config)
+            .env("BOB_NOW", NOW)
+            .output()
+            .expect("record site directive menu");
+        assert_success(&completion);
+        let json: Value = serde_json::from_str(stdout(&completion).trim())
+            .expect("completion JSON");
+        let row = json["candidates"]
+            .as_array()
+            .expect("directive candidates")
+            .iter()
+            .find(|row| row["token"] == "%c")
+            .cloned()
+            .expect("clip candidate");
+        assert!(row.get("disabled_reason").is_none(), "{row}");
+        details.push(row["detail"].as_str().unwrap_or("").to_string());
+        from = start + 2;
+    }
+    let lands = |destination: &str| {
+        format!("→ {destination} · `%c3` for the last three clips")
+    };
+    assert_eq!(
+        details,
+        vec![
+            lands("## Notes"),
+            lands("under “First visit” · note"),
+            lands("under “Detailed plan” · note"),
+            lands("here, in place of this bullet"),
+            lands("## Future Work"),
+        ]
+    );
 }
 
 #[test]

@@ -9,8 +9,8 @@
 //! per-site anchors, and the committed bytes.
 
 use super::{
-    assert_four_surfaces, assert_four_surfaces_with, fixture_vault,
-    markdown_files, ClipAnchor,
+    assert_four_surfaces, assert_four_surfaces_with, block_clip_rows,
+    fixture_vault, markdown_files, BlockClipRow, ClipAnchor,
 };
 use crate::support::*;
 use serde_json::Value;
@@ -26,6 +26,16 @@ fn anchor(line: u64, kind: &str, text: &str) -> ClipAnchor {
         kind: kind.to_string(),
         text: text.to_string(),
     }
+}
+
+/// The `%c` menu detail for one destination.
+fn lands(destination: &str) -> String {
+    format!("→ {destination} · `%c3` for the last three clips")
+}
+
+/// A `task_blocks` row written by `site` of item 0.
+fn task_row(text: &str, site: u64) -> BlockClipRow {
+    BlockClipRow::new("task_blocks", text, 0, site)
 }
 
 fn bob_note(surfaces: &super::Surfaces) -> &str {
@@ -84,6 +94,20 @@ fn screenshot_draft_places_the_clip_under_the_requirement() {
     assert_eq!(lines[req + 1]["text"], "\t\t- hello from clipboard");
     assert_eq!(lines[req + 1]["depth"], 2);
     assert_eq!(lines[req + 1]["change"], "added");
+    // The menu named the destination, and the block row names its site.
+    assert_eq!(
+        surfaces.menu_details,
+        vec![lands("under “Fix issue” · requirement")]
+    );
+    assert_eq!(
+        lines[req + 1]["clip"],
+        serde_json::json!({"item": 0, "site": 1})
+    );
+    assert!(lines[req]["clip"].is_null(), "the requirement is authored");
+    assert_eq!(
+        surfaces.block_clip_rows,
+        vec![task_row("\t\t- hello from clipboard", 1)]
+    );
 }
 
 #[test]
@@ -95,6 +119,11 @@ fn header_clip_with_bullets_files_clip_notes_after_the_authored_notes() {
     );
     assert_eq!(surfaces.parse_anchors, vec![anchor(1, "existing_task", "")]);
     assert_eq!(surfaces.parse_anchors, surfaces.clip_anchors);
+    assert_eq!(surfaces.menu_details, vec![lands("notes on ^gap-time")]);
+    assert_eq!(
+        surfaces.block_clip_rows,
+        vec![task_row("\t- hello from clipboard", 0)]
+    );
     assert!(
         bob_note(&surfaces).contains(concat!(
             "- [ ] #task gap-time ^gap-time\n",
@@ -123,6 +152,23 @@ fn note_nested_and_slot_sites_land_in_draft_order() {
         ]
     );
     assert_eq!(surfaces.parse_anchors, surfaces.clip_anchors);
+    assert_eq!(
+        surfaces.menu_details,
+        vec![
+            lands("under “detail” · note"),
+            lands("here, in place of this bullet"),
+            lands("under “b” · note"),
+        ]
+    );
+    // Identical clip bytes at three sites still name their own site.
+    assert_eq!(
+        surfaces.block_clip_rows,
+        vec![
+            task_row("\t\t\t- hello from clipboard", 2),
+            task_row("\t- hello from clipboard", 3),
+            task_row("\t\t- hello from clipboard", 4),
+        ]
+    );
     assert!(
         bob_note(&surfaces).contains(concat!(
             "- [ ] #task gap-time ^gap-time\n",
@@ -153,6 +199,17 @@ fn drawer_bullets_take_their_title_and_note_clips() {
         ]
     );
     assert_eq!(surfaces.parse_anchors, surfaces.clip_anchors);
+    assert_eq!(
+        surfaces.menu_details,
+        vec![lands("into **Future Work**"), lands("under “idea” · note")]
+    );
+    assert_eq!(
+        surfaces.block_clip_rows,
+        vec![
+            task_row("\t\t\t- hello from clipboard", 2),
+            task_row("\t\t- hello from clipboard", 1),
+        ]
+    );
     assert!(
         bob_note(&surfaces).contains(concat!(
             "- [ ] #task gap-time ^gap-time\n",
@@ -195,6 +252,20 @@ fn glued_drawer_files_every_clip_inside_the_drawer() {
         vec![anchor(1, "existing_task", ""), anchor(2, "note", "a")]
     );
     assert_eq!(surfaces.parse_anchors, surfaces.clip_anchors);
+    assert_eq!(
+        surfaces.menu_details,
+        vec![
+            lands("into #future-work on ^gap-time"),
+            lands("under “a” · note"),
+        ]
+    );
+    assert_eq!(
+        surfaces.block_clip_rows,
+        vec![
+            task_row("\t\t\t- hello from clipboard", 1),
+            task_row("\t\t- hello from clipboard", 0),
+        ]
+    );
     assert!(
         bob_note(&surfaces).contains(concat!(
             "\t- **Future Work**\n",
@@ -209,30 +280,42 @@ fn glued_drawer_files_every_clip_inside_the_drawer() {
 
 #[test]
 fn at_and_caret_links_file_clip_notes_on_the_linked_task() {
-    for (name, draft, anchors, block) in [
+    for (name, draft, anchors, block, destination, row) in [
         (
             "existing-link-header",
             "@bob:gap-time %c",
             vec![anchor(1, "existing_task", "")],
             "\t- hello from clipboard\n",
+            "notes on ^gap-time",
+            task_row("\t- hello from clipboard", 0),
         ),
         (
             "existing-link-caret-note",
             "^bob:gap-time\n- note %c",
             vec![anchor(2, "note", "note")],
             "\t- note\n\t\t- hello from clipboard\n",
+            "under “note” · note",
+            task_row("\t\t- hello from clipboard", 1),
         ),
         (
             "existing-link-start",
             "^bob:gap-time= %c",
             vec![anchor(1, "existing_task", "")],
             "\t- hello from clipboard\n",
+            "notes on ^gap-time",
+            task_row("\t- hello from clipboard", 0),
         ),
     ] {
         let surfaces =
             assert_four_surfaces_with(name, draft, true, with_day_note);
         assert_eq!(surfaces.parse_anchors, anchors, "{draft:?}");
         assert_eq!(surfaces.parse_anchors, surfaces.clip_anchors);
+        assert_eq!(
+            surfaces.menu_details,
+            vec![lands(destination)],
+            "{draft:?}"
+        );
+        assert_eq!(surfaces.block_clip_rows, vec![row], "{draft:?}");
         let note = bob_note(&surfaces);
         assert!(
             note.contains("#task gap-time") && note.contains(block),
@@ -312,6 +395,21 @@ fn multi_target_bullets_place_identical_clip_bytes_on_every_target() {
                 "every target repeats the site"
             );
         }
+    }
+    // Each target's block row names its own fan-out item.
+    for run in [&dry_run, &commit] {
+        assert_eq!(
+            block_clip_rows(&run.json),
+            vec![
+                task_row("\t\t- hello from clipboard", 1),
+                BlockClipRow::new(
+                    "task_blocks",
+                    "\t\t- hello from clipboard",
+                    1,
+                    1,
+                ),
+            ]
+        );
     }
     let note = &commit.files["bob.md"];
     let block = "\t- note\n\t\t- hello from clipboard\n";

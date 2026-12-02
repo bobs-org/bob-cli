@@ -203,6 +203,12 @@ fn stage_one_candidates(
         )
     });
     let note_target = pomodoro_note_target(request.bob_dir);
+    // The `%c` row reads one probe parse for both its destination and its
+    // refusal.
+    let clip_probe = "c"
+        .starts_with(query.as_str())
+        .then(|| candidate_item(request, "%c"))
+        .flatten();
     let mut rows = Vec::with_capacity(8);
 
     for token in ["%c", "%n", "%t", "%l"] {
@@ -230,8 +236,7 @@ fn stage_one_candidates(
             "%c" => (
                 spec.name.to_string(),
                 spec.summary.to_string(),
-                "Add a count, such as `%c3`, to paste the last three clips."
-                    .to_string(),
+                clip_destination_detail(request, clip_probe.as_ref()),
             ),
             "%t" => (
                 spec.name.to_string(),
@@ -256,7 +261,7 @@ fn stage_one_candidates(
                 "A template can't capture the clipboard: `%c` would repeat once per row."
                     .to_string(),
             ),
-            "%c" => probe_refusal(request, token),
+            "%c" => probe_refusal_with(request, token, clip_probe.as_ref()),
             // The notebook-create parser intentionally carries its own
             // missing-summary diagnostic while the author is still filling
             // the new note. Keep this `%n` action selectable so the record
@@ -974,7 +979,17 @@ fn probe_refusal(
     request: &DirectiveRequest<'_>,
     token: &str,
 ) -> Option<String> {
-    let item = candidate_item(request, token)?;
+    probe_refusal_with(request, token, candidate_item(request, token).as_ref())
+}
+
+/// [`probe_refusal`] over an already-parsed probe item, so a row that
+/// also reads the probe (the `%c` destination) parses the draft once.
+fn probe_refusal_with(
+    request: &DirectiveRequest<'_>,
+    token: &str,
+    item: Option<&EditorItemParse>,
+) -> Option<String> {
+    let item = item?;
     let line = request.line?;
     let delta = token.len() as isize
         - (request.field.replacement.1 - request.field.replacement.0) as isize;
@@ -1237,6 +1252,33 @@ fn has_other_item_directive_on_line(
                 .is_some_and(|existing| existing == token)
             && (span.start, span.end) != request.field.replacement
     })
+}
+
+/// The `%c` row's detail: where the clip lands, in the `%n` style, then
+/// the short count hint. Refused or unparsed probes keep only the hint;
+/// their disabled reason carries the commit's own sentence. Pure: it reads
+/// the probe parse completion already ran, never the vault or clipboard.
+fn clip_destination_detail(
+    request: &DirectiveRequest<'_>,
+    probe: Option<&EditorItemParse>,
+) -> String {
+    const COUNT_HINT: &str =
+        "Add a count, such as `%c3`, to paste the last three clips.";
+    let Some(item) = probe else {
+        return COUNT_HINT.to_string();
+    };
+    let start = request.field.replacement.0;
+    let end = start + "%c".len();
+    if probe_refusal_with(request, "%c", Some(item)).is_some()
+        || start < item.start
+        || end > item.end
+    {
+        return COUNT_HINT.to_string();
+    }
+    let destination = capture_language::clip_placement::editor_clip_destination(
+        item, start, end,
+    );
+    format!("→ {destination} · `%c3` for the last three clips")
 }
 
 /// Whether the caret's physical line already carries a `%c` site outside

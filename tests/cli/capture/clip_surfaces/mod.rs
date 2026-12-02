@@ -27,6 +27,11 @@ use std::fs;
 pub(crate) struct Surfaces {
     pub(crate) menu_disabled: Option<String>,
     pub(crate) menu_per_site: Vec<Option<String>>,
+    /// Each `%c` site's menu `detail`: where the clip lands, in draft order.
+    pub(crate) menu_details: Vec<String>,
+    /// Block-diff rows (`task_blocks`, `pomodoro_blocks`, `section_blocks`)
+    /// that carry `clip` provenance in the dry run, in block order.
+    pub(crate) block_clip_rows: Vec<BlockClipRow>,
     pub(crate) parse_code: Option<String>,
     pub(crate) parse_anchors: Vec<ClipAnchor>,
     pub(crate) dry_run_code: Option<String>,
@@ -37,6 +42,78 @@ pub(crate) struct Surfaces {
     /// Vault-relative Markdown files after the commit (empty on refusal).
     pub(crate) committed: std::collections::BTreeMap<String, String>,
     pub(crate) dry_run_json: Option<serde_json::Value>,
+}
+
+/// One block-diff row a clip site wrote: its block family, verbatim text,
+/// and `clip: {item, site}` provenance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BlockClipRow {
+    pub(crate) blocks: String,
+    pub(crate) text: String,
+    pub(crate) item: u64,
+    pub(crate) site: u64,
+}
+
+impl BlockClipRow {
+    pub(crate) fn new(blocks: &str, text: &str, item: u64, site: u64) -> Self {
+        Self {
+            blocks: blocks.to_string(),
+            text: text.to_string(),
+            item,
+            site,
+        }
+    }
+}
+
+/// Every block-diff row carrying `clip` provenance, across the three
+/// batch-level block arrays.
+pub(crate) fn block_clip_rows(json: &serde_json::Value) -> Vec<BlockClipRow> {
+    let mut rows = Vec::new();
+    for blocks in ["task_blocks", "pomodoro_blocks", "section_blocks"] {
+        for block in json[blocks].as_array().into_iter().flatten() {
+            for line in block["lines"].as_array().into_iter().flatten() {
+                let clip = &line["clip"];
+                if clip.is_null() {
+                    continue;
+                }
+                rows.push(BlockClipRow::new(
+                    blocks,
+                    line["text"].as_str().unwrap_or(""),
+                    clip["item"].as_u64().expect("clip item"),
+                    clip["site"].as_u64().expect("clip site"),
+                ));
+            }
+        }
+    }
+    rows
+}
+
+/// Every block row's `clip: {item, site}` names a site in that item's
+/// `clips[]`, so clients can join a tinted row to its clip card.
+pub(crate) fn assert_block_rows_name_clip_sites(
+    name: &str,
+    json: &serde_json::Value,
+) {
+    let items = capture_items(json);
+    for row in block_clip_rows(json) {
+        let item = items.get(row.item as usize).unwrap_or_else(|| {
+            panic!("{name}: block row names missing item {}: {row:?}", row.item)
+        });
+        let sites = item["clips"]
+            .as_array()
+            .map(|sites| {
+                sites
+                    .iter()
+                    .filter_map(|site| site["site"].as_u64())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        assert!(
+            sites.contains(&row.site),
+            "{name}: block row names site {} absent from clips[] {sites:?}: {row:?}",
+            row.site
+        );
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -122,6 +199,8 @@ pub(crate) fn assert_four_surfaces_refuse(name: &str, draft: &str) -> Surfaces {
     Surfaces {
         menu_disabled: menu_per_site.first().cloned().flatten(),
         menu_per_site,
+        menu_details: Vec::new(),
+        block_clip_rows: Vec::new(),
         parse_code,
         parse_anchors,
         dry_run_code,
@@ -170,20 +249,43 @@ pub(crate) fn menu_clip_disabled_per_site(
     vault: &std::path::Path,
     draft: &str,
 ) -> Vec<Option<String>> {
+    menu_clip_rows_per_site(vault, draft)
+        .into_iter()
+        .map(|(disabled, _)| disabled)
+        .collect()
+}
+
+/// Run the `%` menu at every `%c` site's caret and return each `%c` row's
+/// `detail`: the destination the clip lands at, in draft order.
+pub(crate) fn menu_clip_details_per_site(
+    vault: &std::path::Path,
+    draft: &str,
+) -> Vec<String> {
+    menu_clip_rows_per_site(vault, draft)
+        .into_iter()
+        .map(|(_, detail)| detail)
+        .collect()
+}
+
+/// Each `%c` site's menu row as `(disabled_reason, detail)`.
+pub(crate) fn menu_clip_rows_per_site(
+    vault: &std::path::Path,
+    draft: &str,
+) -> Vec<(Option<String>, String)> {
     clip_token_sites(draft)
         .into_iter()
         .map(|(pos, end)| {
             let probe = format!("{}%{}", &draft[..pos], &draft[end..]);
-            menu_clip_disabled_at(vault, &probe, pos + 1)
+            menu_clip_row_at(vault, &probe, pos + 1)
         })
         .collect()
 }
 
-fn menu_clip_disabled_at(
+fn menu_clip_row_at(
     vault: &std::path::Path,
     probe: &str,
     cursor: usize,
-) -> Option<String> {
+) -> (Option<String>, String) {
     let cursor = cursor.to_string();
     let output = bob_command()
         .arg("capture-complete")
@@ -206,7 +308,10 @@ fn menu_clip_disabled_at(
         .iter()
         .find(|row| row["token"] == "%c")
         .expect("%c menu row");
-    row["disabled_reason"].as_str().map(str::to_string)
+    (
+        row["disabled_reason"].as_str().map(str::to_string),
+        row["detail"].as_str().unwrap_or("").to_string(),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -360,7 +465,9 @@ fn commit_clip(
     }
 }
 
-fn capture_items(json: &serde_json::Value) -> Vec<&serde_json::Value> {
+pub(crate) fn capture_items(
+    json: &serde_json::Value,
+) -> Vec<&serde_json::Value> {
     json["captures"]
         .as_array()
         .map(|items| items.iter().collect())
@@ -479,7 +586,15 @@ pub(crate) fn assert_four_surfaces_with(
         &sentinel,
     );
 
-    let menu_per_site = menu_clip_disabled_per_site(&vault, draft);
+    let menu_rows = menu_clip_rows_per_site(&vault, draft);
+    let menu_per_site = menu_rows
+        .iter()
+        .map(|(disabled, _)| disabled.clone())
+        .collect::<Vec<_>>();
+    let menu_details = menu_rows
+        .into_iter()
+        .map(|(_, detail)| detail)
+        .collect::<Vec<_>>();
     let menu_disabled = menu_per_site.first().cloned().flatten();
     let (parse_ok, parse_code, parse_anchors) = parse_clip(&vault, draft);
     let (dry_run_ok, dry_run_code, dry_run_json) =
@@ -538,6 +653,18 @@ pub(crate) fn assert_four_surfaces_with(
             clip_anchors, commit_anchors,
             "{name}: dry-run and commit clips[] anchors differ for {draft:?}"
         );
+        assert_eq!(
+            block_clip_rows(dry_run),
+            block_clip_rows(commit),
+            "{name}: dry-run and commit block-row clip provenance differ for {draft:?}"
+        );
+        assert_block_rows_name_clip_sites(name, dry_run);
+        for (site, detail) in menu_details.iter().enumerate() {
+            assert!(
+                detail.starts_with("→ "),
+                "{name}: accepted site {site} must name its destination in the menu for {draft:?}: {detail:?}"
+            );
+        }
     } else {
         assert_eq!(
             parse_code, dry_run_code,
@@ -562,6 +689,11 @@ pub(crate) fn assert_four_surfaces_with(
     Surfaces {
         menu_disabled,
         menu_per_site,
+        menu_details,
+        block_clip_rows: dry_run_json
+            .as_ref()
+            .map(block_clip_rows)
+            .unwrap_or_default(),
         parse_code,
         parse_anchors,
         dry_run_code,

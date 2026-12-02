@@ -1,7 +1,8 @@
 //! Work Log `%c` on `x` / `x=` closes: four surfaces plus the day note.
 
 use super::{
-    clipboard_with_sentinel, menu_clip_disabled_per_site, ClipAnchor, Surfaces,
+    block_clip_rows, clipboard_with_sentinel, menu_clip_rows_per_site,
+    BlockClipRow, ClipAnchor, Surfaces,
 };
 use crate::capture::pomodoro_close::close_worked_vault;
 use crate::support::*;
@@ -10,6 +11,28 @@ use std::path::Path;
 
 const CLOSE_NOW: &str = "2026-09-28 09:37:00";
 const CLIP_BYTES: &str = "hello from clipboard\n";
+
+/// The `%c` menu detail for one destination.
+fn lands(destination: &str) -> String {
+    format!("→ {destination} · `%c3` for the last three clips")
+}
+
+/// A `pomodoro_blocks` row a clip site of item 0 wrote under a Work Log
+/// entry (`depth` tabs deep).
+fn worklog_row(depth: usize, site: u64) -> BlockClipRow {
+    BlockClipRow::new(
+        "pomodoro_blocks",
+        &format!("{}- hello from clipboard", "\t".repeat(depth)),
+        0,
+        site,
+    )
+}
+
+/// The menu destination and the provenance-carrying block rows.
+fn assert_lands(surfaces: &Surfaces, destination: &str, rows: &[BlockClipRow]) {
+    assert_eq!(surfaces.menu_details, vec![lands(destination)]);
+    assert_eq!(surfaces.block_clip_rows, rows);
+}
 
 fn parse_clip(
     vault: &Path,
@@ -147,7 +170,15 @@ fn assert_worklog_surfaces(
     let clipboard =
         clipboard_with_sentinel(vault.parent().unwrap(), CLIP_BYTES, &sentinel);
 
-    let menu_per_site = menu_clip_disabled_per_site(&vault, draft);
+    let menu_rows = menu_clip_rows_per_site(&vault, draft);
+    let menu_per_site = menu_rows
+        .iter()
+        .map(|(disabled, _)| disabled.clone())
+        .collect::<Vec<_>>();
+    let menu_details = menu_rows
+        .into_iter()
+        .map(|(_, detail)| detail)
+        .collect::<Vec<_>>();
     let menu_disabled = menu_per_site.first().cloned().flatten();
     let (parse_ok, parse_code, parse_anchors) = parse_clip(&vault, draft);
     let (dry_run_ok, dry_run_code, dry_run_json) =
@@ -204,6 +235,20 @@ fn assert_worklog_surfaces(
             clip_site_anchors(commit),
             "{name}: dry-run and commit clips[] anchors differ for {draft:?}"
         );
+        assert_eq!(
+            block_clip_rows(dry_run),
+            block_clip_rows(commit),
+            "{name}: dry-run and commit block-row clip provenance differ for {draft:?}"
+        );
+        super::assert_block_rows_name_clip_sites(name, dry_run);
+        for (site, detail) in menu_details.iter().enumerate() {
+            assert!(
+                detail.starts_with("→ Work Log · ")
+                    || detail.starts_with("→ under ")
+                    || detail.starts_with("→ here, "),
+                "{name}: site {site} must name its Work Log destination: {detail:?}"
+            );
+        }
         let day_after = fs::read_to_string(&day_file).expect("read day");
         assert!(
             day_after.contains("hello from clipboard"),
@@ -226,9 +271,15 @@ fn assert_worklog_surfaces(
         Vec::new()
     };
 
+    let block_clip_rows = dry_run_json
+        .as_ref()
+        .map(block_clip_rows)
+        .unwrap_or_default();
     Surfaces {
         menu_disabled,
         menu_per_site,
+        menu_details,
+        block_clip_rows,
         parse_code,
         parse_anchors,
         dry_run_code,
@@ -252,6 +303,7 @@ fn inline_entry_nests_clip_under_the_stamped_line() {
             text: "Fixed it".to_string(),
         }]
     );
+    assert_lands(&surfaces, "Work Log · 1 Fixed it", &[worklog_row(3, 0)]);
 }
 
 #[test]
@@ -265,6 +317,11 @@ fn bullet_entry_nests_clip_under_the_bullet() {
             kind: "work_log".to_string(),
             text: "wired the lexer".to_string(),
         }]
+    );
+    assert_lands(
+        &surfaces,
+        "Work Log · 1 wired the lexer",
+        &[worklog_row(3, 1)],
     );
 }
 
@@ -280,6 +337,7 @@ fn star_entry_nests_the_same_clip_under_every_copy() {
             text: "wrapped up".to_string(),
         }]
     );
+    assert_lands(&surfaces, "Work Log · * wrapped up", &[worklog_row(3, 1)]);
 }
 
 #[test]
@@ -297,6 +355,11 @@ fn detail_clip_nests_under_the_detail() {
             text: "benchmark".to_string(),
         }]
     );
+    assert_lands(
+        &surfaces,
+        "under “benchmark” · Work Log",
+        &[worklog_row(4, 1)],
+    );
 }
 
 #[test]
@@ -309,6 +372,11 @@ fn entry_slot_logs_each_clipboard_line() {
             kind: "slot".to_string(),
             text: String::new(),
         }]
+    );
+    assert_lands(
+        &surfaces,
+        "Work Log · one entry per clip line",
+        &[worklog_row(2, 0)],
     );
 }
 
@@ -323,6 +391,11 @@ fn numbered_slot_logs_literal_clipboard_text() {
             text: String::new(),
         }]
     );
+    assert_lands(
+        &surfaces,
+        "Work Log · one entry per clip line",
+        &[worklog_row(2, 0)],
+    );
 }
 
 #[test]
@@ -335,6 +408,11 @@ fn bullet_slot_logs_literal_clipboard_text() {
             kind: "slot".to_string(),
             text: String::new(),
         }]
+    );
+    assert_lands(
+        &surfaces,
+        "Work Log · one entry per clip line",
+        &[worklog_row(2, 1)],
     );
 }
 
@@ -349,6 +427,7 @@ fn chain_keeps_the_clip_on_the_close_item() {
             text: "Fixed".to_string(),
         }]
     );
+    assert_lands(&surfaces, "Work Log · 1 Fixed", &[worklog_row(3, 0)]);
 }
 
 #[test]
@@ -397,6 +476,11 @@ fn detail_slot_splices_clipboard_lines_as_details() {
             kind: "slot".to_string(),
             text: String::new(),
         }]
+    );
+    assert_lands(
+        &surfaces,
+        "here, in place of this bullet",
+        &[worklog_row(3, 2)],
     );
 }
 
@@ -449,6 +533,7 @@ fn past_inline_entry_accepts_clip() {
     let json: serde_json::Value =
         serde_json::from_str(stdout(&output).trim()).expect("capture JSON");
     assert_eq!(clip_site_anchors(&json), parse_anchors);
+    assert_eq!(block_clip_rows(&json), vec![worklog_row(3, 0)]);
     let day_after = fs::read_to_string(&day_file).expect("read day");
     assert!(
         day_after.contains("hello from clipboard"),

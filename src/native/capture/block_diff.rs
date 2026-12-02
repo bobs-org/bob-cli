@@ -27,6 +27,11 @@ pub(super) struct BlockLineJson {
     /// Omitted everywhere else. Additive and byte-identical when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) origin: Option<String>,
+    /// Clip provenance: the batch item and `%c` site whose clipboard rows
+    /// this capture wrote on this line. Omitted everywhere else, so
+    /// unrelated output stays byte-identical.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) clip: Option<BlockLineClipJson>,
     /// Requirement annotation from the recognizer: `depth` (1 is a
     /// direct child of the owner) and `state`
     /// ([`EffectiveReqState::as_str`](crate::native::task_reqs::EffectiveReqState::as_str)).
@@ -42,6 +47,15 @@ pub(super) struct BlockLineJson {
     /// never infer it from `**`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) drawer: Option<DrawerLineJson>,
+}
+
+/// Which `%c` site wrote one block row: `item` is the 0-based batch item
+/// (the index into `captures[]`; item `0` is also the top-level result)
+/// and `site` matches that item's `clips[].site`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(super) struct BlockLineClipJson {
+    pub(super) item: usize,
+    pub(super) site: usize,
 }
 
 /// One drawer header line in a task preview: the resolved drawer plus its
@@ -68,6 +82,7 @@ impl BlockLineJson {
             before,
             reason: None,
             origin: None,
+            clip: None,
             req: None,
             drawer: None,
         }
@@ -107,6 +122,90 @@ pub(super) fn line_maps(
         }
     }
     (old_to_new, new_to_old)
+}
+
+/// Old-to-new line map for forwarding per-line provenance through one
+/// same-note edit: Myers `Equal` runs, plus deterministic pairing of the
+/// first `min(old, new)` lines of each `Replace` run, so a rewritten line
+/// keeps its mark. Inserted lines gain no mark; deleted lines drop theirs.
+pub(super) fn provenance_line_map(
+    pre: &[&str],
+    post: &[&str],
+) -> BTreeMap<usize, usize> {
+    let mut old_to_new = BTreeMap::new();
+    for op in similar::capture_diff_slices(similar::Algorithm::Myers, pre, post)
+    {
+        match op {
+            similar::DiffOp::Equal {
+                old_index,
+                new_index,
+                len,
+            } => {
+                for offset in 0..len {
+                    old_to_new.insert(old_index + offset, new_index + offset);
+                }
+            }
+            similar::DiffOp::Replace {
+                old_index,
+                old_len,
+                new_index,
+                new_len,
+            } => {
+                for offset in 0..old_len.min(new_len) {
+                    old_to_new.insert(old_index + offset, new_index + offset);
+                }
+            }
+            similar::DiffOp::Delete { .. } | similar::DiffOp::Insert { .. } => {
+            }
+        }
+    }
+    old_to_new
+}
+
+/// Forward per-line marks keyed by 0-based line through one same-note
+/// edit with [`provenance_line_map`]. Unchanged text keeps every mark.
+pub(super) fn forward_line_marks<T>(
+    pre_text: &str,
+    post_text: &str,
+    marks: BTreeMap<usize, T>,
+) -> BTreeMap<usize, T> {
+    if pre_text == post_text {
+        return marks;
+    }
+    let pre_lines: Vec<&str> = pre_text.lines().collect();
+    let post_lines: Vec<&str> = post_text.lines().collect();
+    let old_to_new = provenance_line_map(&pre_lines, &post_lines);
+    let mut kept = BTreeMap::new();
+    for (old_line, mark) in marks {
+        if let Some(new_line) = old_to_new.get(&old_line) {
+            kept.insert(*new_line, mark);
+        }
+    }
+    kept
+}
+
+/// Attach clip provenance to a block's rows by final line index, never by
+/// text search: `final_start` is the block's first final line, and rows
+/// with `Removed` change have no final line. Only lines a clip site wrote
+/// are in `marks`.
+pub(super) fn attach_clip_marks(
+    lines: &mut [BlockLineJson],
+    final_start: usize,
+    marks: Option<&BTreeMap<usize, BlockLineClipJson>>,
+) {
+    let Some(marks) = marks.filter(|marks| !marks.is_empty()) else {
+        return;
+    };
+    let mut final_index = 0usize;
+    for row in lines.iter_mut() {
+        if row.change == BlockLineChange::Removed {
+            continue;
+        }
+        if let Some(mark) = marks.get(&(final_start + final_index)) {
+            row.clip = Some(*mark);
+        }
+        final_index += 1;
+    }
 }
 
 /// Nesting level of every line in `range` relative to the headline: the

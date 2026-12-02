@@ -1,7 +1,21 @@
 //! Notebook `%c` corpus: lists, section bullets, sub-note slots, and
 //! notebook creation seed the clipboard through the same four surfaces.
 
-use super::{assert_four_surfaces, ClipAnchor};
+use super::{assert_four_surfaces, ClipAnchor, Surfaces};
+
+/// The menu names the destination; notebook writes are new blocks, so no
+/// block-diff row carries `clip`.
+fn assert_lands(surfaces: &Surfaces, destination: &str) {
+    assert_eq!(
+        surfaces.menu_details,
+        vec![format!("→ {destination} · `%c3` for the last three clips")]
+    );
+    assert!(
+        surfaces.block_clip_rows.is_empty(),
+        "{:?}",
+        surfaces.block_clip_rows
+    );
+}
 
 #[test]
 fn notebook_list_slot_files_stamped_notes() {
@@ -31,6 +45,7 @@ fn notebook_list_slot_files_stamped_notes() {
         "list slot notes are stamped: {:?}",
         clip.text
     );
+    assert_lands(&surfaces, "here, in place of this bullet");
 }
 
 #[test]
@@ -49,6 +64,7 @@ fn notebook_section_nested_slot_files_in_the_section() {
         }]
     );
     assert_eq!(surfaces.parse_anchors, surfaces.clip_anchors);
+    assert_lands(&surfaces, "here, in place of this bullet");
 }
 
 #[test]
@@ -67,6 +83,7 @@ fn notebook_sub_note_slot_replaces_the_slot() {
         }]
     );
     assert_eq!(surfaces.parse_anchors, surfaces.clip_anchors);
+    assert_lands(&surfaces, "here, in place of this bullet");
 }
 
 #[test]
@@ -100,6 +117,7 @@ fn notebook_create_parent_clip_seeds_top_notes() {
         "create parent clip notes are stamped: {:?}",
         clip.text
     );
+    assert_lands(&surfaces, "top notes of “Keep”");
 }
 
 #[test]
@@ -133,6 +151,7 @@ fn notebook_create_tip_clip_nests_under_the_seed_note() {
         "Tip `%c` nests as unstamped detail: {:?}",
         clip.text
     );
+    assert_lands(&surfaces, "under “Tip” · note");
 }
 
 #[test]
@@ -151,6 +170,7 @@ fn notebook_create_seed_slot_splices_top_notes() {
         }]
     );
     assert_eq!(surfaces.parse_anchors, surfaces.clip_anchors);
+    assert_lands(&surfaces, "here, in place of this bullet");
 }
 
 #[test]
@@ -184,6 +204,7 @@ fn notebook_create_bold_section_slot_lands_under_the_heading() {
         "section slot notes are stamped: {:?}",
         rows[clip].text
     );
+    assert_lands(&surfaces, "here, in place of this bullet");
 }
 
 #[test]

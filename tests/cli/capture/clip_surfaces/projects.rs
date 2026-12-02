@@ -29,6 +29,15 @@ fn menu_enabled(vault: &std::path::Path, draft: &str) -> Vec<Option<String>> {
     super::menu_clip_disabled_per_site(vault, draft)
 }
 
+/// Assert the `%c` menu names `destination` for the draft's only site.
+fn assert_menu_lands(vault: &std::path::Path, draft: &str, destination: &str) {
+    assert_eq!(
+        super::menu_clip_details_per_site(vault, draft),
+        vec![format!("→ {destination} · `%c3` for the last three clips")],
+        "{draft:?}"
+    );
+}
+
 fn parse_ok(
     vault: &std::path::Path,
     draft: &str,
@@ -91,6 +100,7 @@ fn project_task_row_clip_nests_under_the_row() {
     let draft = "@cash^newid@ New project\n- Task one %c";
 
     assert_eq!(menu_enabled(&vault, draft), vec![None]);
+    assert_menu_lands(&vault, draft, "under “Task one” · task");
     let (ok, code, anchors) = parse_ok(&vault, draft);
     assert!(ok, "parse refuses: {code:?}");
     assert_eq!(
@@ -149,6 +159,7 @@ fn project_nested_requirement_clip_nests_under_the_requirement() {
     let draft = "@cash^newid@ New project\n- Task one\n  - [ ] Req %c";
 
     assert_eq!(menu_enabled(&vault, draft), vec![None]);
+    assert_menu_lands(&vault, draft, "under “Req” · requirement");
     let (ok, code, _) = parse_ok(&vault, draft);
     assert!(ok, "parse refuses: {code:?}");
 
@@ -185,6 +196,7 @@ fn project_bold_section_clip_lands_under_the_section() {
     let draft = "@cash^newid@ New project\n- **Research** %c";
 
     assert_eq!(menu_enabled(&vault, draft), vec![None]);
+    assert_menu_lands(&vault, draft, "## Research");
     let (ok, code, _) = parse_ok(&vault, draft);
     assert!(ok, "parse refuses: {code:?}");
 
@@ -301,6 +313,7 @@ fn section_list_slot_files_the_clip_directly() {
     let draft = "@notes#Ideas\n- %c";
 
     assert_eq!(menu_enabled(&vault, draft), vec![None]);
+    assert_menu_lands(&vault, draft, "here, in place of this bullet");
     let (ok, code, _) = parse_ok(&vault, draft);
     assert!(ok, "section slot must parse: {code:?}");
 
@@ -342,6 +355,7 @@ fn bodyless_pomodoro_note_clip_writes_directly_with_no_wrapper() {
     let draft = "%n %c";
 
     assert_eq!(menu_enabled(&vault, draft), vec![None]);
+    assert_menu_lands(&vault, draft, "notes on the Pomodoro");
     let (ok, code, _) = parse_ok(&vault, draft);
     assert!(ok, "bodyless pomodoro clip must parse: {code:?}");
 
@@ -363,6 +377,8 @@ fn bodyless_pomodoro_note_clip_writes_directly_with_no_wrapper() {
     let json: serde_json::Value =
         serde_json::from_str(stdout(&output).trim()).expect("capture JSON");
     assert_eq!(json["kind"], "pomodoro_note");
+    // A `%n` note is a new block: its clip rows travel in `preview_rows`.
+    assert!(super::block_clip_rows(&json).is_empty());
     let after = fs::read_to_string(&day).expect("read day file");
     assert!(
         after.contains("hello from clipboard"),

@@ -5,7 +5,24 @@
 //! line's request nests beneath its anchor's complete authored subtree.
 //! Adjacent equal-text anchors stay distinguishable by line.
 
-use super::{assert_four_surfaces, ClipAnchor};
+use super::{assert_four_surfaces, ClipAnchor, Surfaces};
+
+/// The menu names each site's destination, and a new block's clip rows
+/// travel in `preview_rows`, never as block-diff rows.
+fn assert_lands(surfaces: &Surfaces, destinations: &[&str]) {
+    let expected = destinations
+        .iter()
+        .map(|destination| {
+            format!("→ {destination} · `%c3` for the last three clips")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(surfaces.menu_details, expected);
+    assert!(
+        surfaces.block_clip_rows.is_empty(),
+        "a new block has no block-diff rows: {:?}",
+        surfaces.block_clip_rows
+    );
+}
 
 #[test]
 fn child_note_clip_nests_under_the_child() {
@@ -36,6 +53,7 @@ fn child_note_clip_nests_under_the_child() {
         "child clip nests under its note: {:?}",
         rows[2].text
     );
+    assert_lands(&surfaces, &["under “child note” · note"]);
 }
 
 #[test]
@@ -62,6 +80,10 @@ fn parent_and_child_clips_keep_their_own_anchors() {
         ]
     );
     assert_eq!(surfaces.parse_anchors, surfaces.clip_anchors);
+    assert_lands(
+        &surfaces,
+        &["under “Fix thing” · task", "under “child note” · note"],
+    );
 }
 
 #[test]
@@ -88,6 +110,7 @@ fn slot_splices_at_its_own_position() {
     assert_eq!(rows[2].depth, 1);
     assert_eq!(rows[3].text, "\t- last");
     assert_eq!(rows[3].role, "authored");
+    assert_lands(&surfaces, &["here, in place of this bullet"]);
 }
 
 #[test]
@@ -108,6 +131,7 @@ fn requirement_clip_nests_under_the_requirement() {
     assert_eq!(rows[1].text, "\t- [ ] Req");
     assert_eq!(rows[2].role, "clip");
     assert_eq!(rows[2].depth, 2);
+    assert_lands(&surfaces, &["under “Req” · requirement"]);
 }
 
 #[test]
@@ -132,6 +156,7 @@ fn drawer_clip_fills_the_drawer() {
     assert_eq!(rows[1].role, "managed");
     assert_eq!(rows[2].role, "clip");
     assert_eq!(rows[2].depth, 2);
+    assert_lands(&surfaces, &["into **Future Work**"]);
 }
 
 #[test]
@@ -150,6 +175,7 @@ fn shortcut_drawer_clip_resolves_the_drawer_title() {
         }]
     );
     assert_eq!(surfaces.parse_anchors, surfaces.clip_anchors);
+    assert_lands(&surfaces, &["into **Future Work**"]);
 }
 
 #[test]
@@ -181,4 +207,5 @@ fn equal_text_anchors_stay_distinguishable_by_line() {
         .filter(|row| row.role == "clip")
         .collect();
     assert_eq!(clips.len(), 2, "both equal-text sites clip");
+    assert_lands(&surfaces, &["under “same” · note", "under “same” · note"]);
 }

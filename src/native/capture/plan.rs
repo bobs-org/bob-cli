@@ -508,6 +508,8 @@ fn plan_capture_batch_inner(
         crate::native::task_status_hooks::read_tasks_settings(&request.bob_dir);
     let mut task_tracker = TaskBlockTracker::new(task_settings.clone());
     let mut section_tracker = SectionBlockTracker::new(task_settings.clone());
+    // Clip provenance for block rows; idle unless an item carries `%c`.
+    let mut clip_lines = super::clip_blocks::ClipLineTracker::default();
     let mut dependency_ctx =
         DependencyContext::with_now(&request.bob_dir, today, now);
     let mut task_theme_context =
@@ -797,6 +799,10 @@ fn plan_capture_batch_inner(
                     capture_error_context(item_number, &parsed_item);
                 let pre_day = planner.peek_text(&day_file);
                 planner.begin_item(pre_day.clone());
+                clip_lines.begin_item(
+                    &planner,
+                    item_may_clip(&parsed_item.parsed, request),
+                );
                 if offset == 0 && !trim_plans.is_empty() {
                     super::pomodoro_past::stage_trim_plans(
                         &mut planner,
@@ -978,6 +984,7 @@ fn plan_capture_batch_inner(
                     &request.bob_dir,
                     &tasks_plugin_settings,
                 );
+                track_item_clip_lines(&mut clip_lines, &planner, &items);
             }
             for member in &preflight.members {
                 recorded_past_windows.push((member.start_min, member.end_min));
@@ -1011,6 +1018,10 @@ fn plan_capture_batch_inner(
                 capture_error_context(item_number, &parsed_item);
             let pre_day = planner.peek_text(&day_file);
             planner.begin_item(pre_day.clone());
+            clip_lines.begin_item(
+                &planner,
+                item_may_clip(&parsed_item.parsed, request),
+            );
             let pre_tasks = task_tracker.snapshot_pre(&planner);
             let item_list = parsed_item.list.clone();
             if matches!(parsed_item.parsed.kind, CaptureKind::Ref(_)) {
@@ -1045,6 +1056,7 @@ fn plan_capture_batch_inner(
                     &request.bob_dir,
                     &tasks_plugin_settings,
                 );
+                track_item_clip_lines(&mut clip_lines, &planner, &items);
                 dedupe_fanout_group_warnings(
                     &mut warnings,
                     warning_start,
@@ -1177,6 +1189,7 @@ fn plan_capture_batch_inner(
                 &request.bob_dir,
                 &tasks_plugin_settings,
             );
+            track_item_clip_lines(&mut clip_lines, &planner, &items);
             dedupe_fanout_group_warnings(
                 &mut warnings,
                 warning_start,
@@ -1305,16 +1318,20 @@ fn plan_capture_batch_inner(
         today,
     );
     let mut applied = applied;
+    clip_lines.catch_up(&planner);
     settle_capture_notes(
         &mut planner,
         &request.bob_dir,
         &mut task_tracker,
+        &mut clip_lines,
         &mut items,
         &mut applied,
         &mut offer_closes,
         &mut type_agreement,
         &mut move_choice,
     )?;
+    // Settle remapped clip marks through its exact line maps.
+    clip_lines.resync(&planner);
     super::snooze::refresh_results(
         &mut items,
         &mut planner,
@@ -1329,12 +1346,14 @@ fn plan_capture_batch_inner(
     );
     let final_day = planner.peek_text(&day_file);
     let successor_reasons = surviving_successor_link_reasons(&items);
+    clip_lines.catch_up(&planner);
     let pomodoro_blocks = block_tracker.finish_with_successor_reasons(
         final_day.as_deref(),
         &successor_reasons,
+        clip_lines.marks_for(&day_file),
     );
-    let task_blocks = task_tracker.finish(&planner);
-    let section_blocks = section_tracker.finish(&planner);
+    let task_blocks = task_tracker.finish(&planner, &clip_lines);
+    let section_blocks = section_tracker.finish(&planner, &clip_lines);
     // The BLOCKS kill-switch warning surfaces once per batch, and only
     // when a dependency write consulted the switch (§14.10). Plain
     // captures never touch the config and never warn.
@@ -1484,6 +1503,24 @@ fn plan_capture_batch_inner(
     })
 }
 
+/// Whether an item may write clipboard rows, so clip provenance tracking
+/// snapshots notes only for items that can need it.
+fn item_may_clip(parsed: &ParsedCaptureText, request: &CaptureRequest) -> bool {
+    parsed.has_clip_site() || request.forced_clip.is_some()
+}
+
+/// Record the clip rows the latest pushed item wrote, after every edit it
+/// owns (including the idless-offer settle that follows each push).
+fn track_item_clip_lines(
+    clip_lines: &mut super::clip_blocks::ClipLineTracker,
+    planner: &CaptureBatchPlanner,
+    items: &[PlannedCaptureItem],
+) {
+    if let Some(last) = items.last() {
+        clip_lines.track_item(planner, items.len() - 1, &last.result.clips);
+    }
+}
+
 /// Settle every Markdown note changed by this capture after its final
 /// agreement pass and before any batch tracker freezes line coordinates.
 /// Dry-run and commit both consume the same planner postimages.
@@ -1491,6 +1528,7 @@ fn settle_capture_notes(
     planner: &mut CaptureBatchPlanner,
     bob_dir: &Path,
     task_tracker: &mut TaskBlockTracker,
+    clip_lines: &mut super::clip_blocks::ClipLineTracker,
     items: &mut [PlannedCaptureItem],
     applied: &mut AppliedInboxRoutes,
     offer_closes: &mut [OfferCloseJson],
@@ -1525,6 +1563,7 @@ fn settle_capture_notes(
             continue;
         }
         task_tracker.remap_settled_note(&target, &settled.line_map);
+        clip_lines.remap_settled_note(&target, &settled.line_map);
         let relative_display = super::dependencies::display_relative(
             target.strip_prefix(bob_dir).unwrap_or(&target),
         );

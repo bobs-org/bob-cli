@@ -290,7 +290,11 @@ never inserts it. The response includes the subject's \
 `theme_suggestion`, and zsh groups the rows as `task types`. \
 A bare `%` opens the `directive` context with Bob-authored Clip, Pomodoro \
 note, and Template rows; bare-URL items also offer Listen. A typed letter \
-filters the rows, and opening the menu never reads the clipboard. Bare `#` \
+filters the rows, and opening the menu never reads the clipboard. The Clip \
+row's detail names where `%c` would land on the caret's line, in the `%n` \
+row's wording (`→ under “Fix parser” · requirement`, `into **Screenshots**`, \
+`notes on ^fix-parser`), or keeps the `%c3` count hint where `%c` would \
+refuse. Bare `#` \
 opens `task_type` with no row preselected. Record field-name completion covers a fresh first-level `- ` bullet \
 and a partial `- sta` key on a claimed record item (required keys first, \
 schema order within each group). Record value completion covers the caret \
