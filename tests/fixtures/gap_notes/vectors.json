@@ -1,0 +1,445 @@
+{
+  "schema_version": 1,
+  "docs": "docs/gap-notes.md § Conformance vectors. Language-neutral schemas for both vector groups. The grammar phase populates and executes rows and write; the read-time join phase adds offer vectors without silently skipping unknown cases (unknown group, runner, or mode is a hard error in the typed loader).",
+  "schemas": {
+    "rows": "input: {note: string (LF or CRLF daily note), encoding: 'lf'|'crlf'}; expected: {header: number|null (1-based), duplicates: number[] (1-based), rows: [{line, kind: 'note'|'malformed', hhmm|null, text|null, children: number (count of note-subtree lines), malformed_reason|null, duplicate_pin: bool, too_long: bool}]}",
+    "write": "input: {note: string, encoding: 'lf'|'crlf', op: 'upsert'|'clear', pin: 'HH:MM', text?: string}; mode: 'apply'; expected: {note: string|null (postimage; null when the op refuses), refusal: null|'empty'|'multiline'|'too_long'}"
+  },
+  "groups": {
+    "rows": [
+      {
+        "id": "rows-section-basic",
+        "runners": ["rust", "js"],
+        "mode": "parse",
+        "input": {
+          "note": "## Pomodoros\n\n## Gaps\n\n- **0845** coffee with Sam\n",
+          "encoding": "lf"
+        },
+        "expected": {
+          "header": 3,
+          "duplicates": [],
+          "rows": [
+            {"line": 5, "kind": "note", "hhmm": "0845", "text": "coffee with Sam", "children": 0, "malformed_reason": null, "duplicate_pin": false, "too_long": false}
+          ]
+        }
+      },
+      {
+        "id": "rows-colon-pins-and-children",
+        "runners": ["rust", "js"],
+        "mode": "parse",
+        "input": {
+          "note": "## Gaps\n\n- **8:45** coffee\n  - oat milk\n- **11:15** lunch + school pickup\n",
+          "encoding": "lf"
+        },
+        "expected": {
+          "header": 1,
+          "duplicates": [],
+          "rows": [
+            {"line": 3, "kind": "note", "hhmm": "0845", "text": "coffee", "children": 1, "malformed_reason": null, "duplicate_pin": false, "too_long": false},
+            {"line": 5, "kind": "note", "hhmm": "1115", "text": "lunch + school pickup", "children": 0, "malformed_reason": null, "duplicate_pin": false, "too_long": false}
+          ]
+        }
+      },
+      {
+        "id": "rows-no-section",
+        "runners": ["rust", "js"],
+        "mode": "parse",
+        "input": {
+          "note": "# 2026-12-01\n\n- [ ] #task write\n",
+          "encoding": "lf"
+        },
+        "expected": {
+          "header": null,
+          "duplicates": [],
+          "rows": []
+        }
+      },
+      {
+        "id": "rows-frontmatter-fence-ignored",
+        "runners": ["rust", "js"],
+        "mode": "parse",
+        "input": {
+          "note": "---\n## Gaps\n---\n\n```\n## Gaps\n```\n\n## Gaps\n\n- **0845** coffee\n",
+          "encoding": "lf"
+        },
+        "expected": {
+          "header": 9,
+          "duplicates": [],
+          "rows": [
+            {"line": 11, "kind": "note", "hhmm": "0845", "text": "coffee", "children": 0, "malformed_reason": null, "duplicate_pin": false, "too_long": false}
+          ]
+        }
+      },
+      {
+        "id": "rows-duplicate-sections",
+        "runners": ["rust", "js"],
+        "mode": "parse",
+        "input": {
+          "note": "## Gaps\n\n- **0845** coffee\n\n## Gaps\n\n- **1115** lunch\n",
+          "encoding": "lf"
+        },
+        "expected": {
+          "header": 1,
+          "duplicates": [5],
+          "rows": [
+            {"line": 3, "kind": "note", "hhmm": "0845", "text": "coffee", "children": 0, "malformed_reason": null, "duplicate_pin": false, "too_long": false},
+            {"line": 7, "kind": "note", "hhmm": "1115", "text": "lunch", "children": 0, "malformed_reason": null, "duplicate_pin": false, "too_long": false}
+          ]
+        }
+      },
+      {
+        "id": "rows-duplicate-pin",
+        "runners": ["rust", "js"],
+        "mode": "parse",
+        "input": {
+          "note": "## Gaps\n\n- **0845** coffee\n- **0845** tea\n",
+          "encoding": "lf"
+        },
+        "expected": {
+          "header": 1,
+          "duplicates": [],
+          "rows": [
+            {"line": 3, "kind": "note", "hhmm": "0845", "text": "coffee", "children": 0, "malformed_reason": null, "duplicate_pin": false, "too_long": false},
+            {"line": 4, "kind": "note", "hhmm": "0845", "text": "tea", "children": 0, "malformed_reason": null, "duplicate_pin": true, "too_long": false}
+          ]
+        }
+      },
+      {
+        "id": "rows-too-long",
+        "runners": ["rust", "js"],
+        "mode": "parse",
+        "input": {
+          "note": "## Gaps\n\n- **0845** xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n",
+          "encoding": "lf"
+        },
+        "expected": {
+          "header": 1,
+          "duplicates": [],
+          "rows": [
+            {"line": 3, "kind": "note", "hhmm": "0845", "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "children": 0, "malformed_reason": null, "duplicate_pin": false, "too_long": true}
+          ]
+        }
+      },
+      {
+        "id": "rows-malformed",
+        "runners": ["rust", "js"],
+        "mode": "parse",
+        "input": {
+          "note": "## Gaps\n\n  - **0845** coffee\n\n- **2500** nope\n\n- **0900**\n\n- ~~**0900** struck~~\n",
+          "encoding": "lf"
+        },
+        "expected": {
+          "header": 1,
+          "duplicates": [],
+          "rows": [
+            {"line": 3, "kind": "malformed", "hhmm": null, "text": null, "children": 0, "malformed_reason": "indented", "duplicate_pin": false, "too_long": false},
+            {"line": 5, "kind": "malformed", "hhmm": null, "text": null, "children": 0, "malformed_reason": "malformed", "duplicate_pin": false, "too_long": false},
+            {"line": 7, "kind": "malformed", "hhmm": null, "text": null, "children": 0, "malformed_reason": "malformed", "duplicate_pin": false, "too_long": false},
+            {"line": 9, "kind": "malformed", "hhmm": null, "text": null, "children": 0, "malformed_reason": "malformed", "duplicate_pin": false, "too_long": false}
+          ]
+        }
+      },
+      {
+        "id": "rows-next-h2-ends-section",
+        "runners": ["rust", "js"],
+        "mode": "parse",
+        "input": {
+          "note": "## Gaps\n\n- **0845** coffee\n\n## Next\n\n- **0900** nope\n",
+          "encoding": "lf"
+        },
+        "expected": {
+          "header": 1,
+          "duplicates": [],
+          "rows": [
+            {"line": 3, "kind": "note", "hhmm": "0845", "text": "coffee", "children": 0, "malformed_reason": null, "duplicate_pin": false, "too_long": false}
+          ]
+        }
+      },
+      {
+        "id": "rows-trailing-text-heading",
+        "runners": ["rust", "js"],
+        "mode": "parse",
+        "input": {
+          "note": "## Gaps (evening notes)\n\n- **0845** coffee\n",
+          "encoding": "lf"
+        },
+        "expected": {
+          "header": 1,
+          "duplicates": [],
+          "rows": [
+            {"line": 3, "kind": "note", "hhmm": "0845", "text": "coffee", "children": 0, "malformed_reason": null, "duplicate_pin": false, "too_long": false}
+          ]
+        }
+      },
+      {
+        "id": "rows-crlf",
+        "runners": ["rust"],
+        "mode": "parse",
+        "input": {
+          "note": "## Gaps\r\n\r\n- **0845** coffee\r\n",
+          "encoding": "crlf"
+        },
+        "expected": {
+          "header": 1,
+          "duplicates": [],
+          "rows": [
+            {"line": 3, "kind": "note", "hhmm": "0845", "text": "coffee", "children": 0, "malformed_reason": null, "duplicate_pin": false, "too_long": false}
+          ]
+        }
+      }
+    ],
+    "write": [
+      {
+        "id": "write-create-section",
+        "runners": ["rust", "js"],
+        "mode": "apply",
+        "input": {
+          "note": "# 2026-12-01\n\n- [ ] #task write\n",
+          "encoding": "lf",
+          "op": "upsert",
+          "pin": "08:45",
+          "text": "coffee"
+        },
+        "expected": {
+          "note": "# 2026-12-01\n\n- [ ] #task write\n\n## Gaps\n\n- **0845** coffee\n",
+          "refusal": null
+        }
+      },
+      {
+        "id": "write-create-empty-note",
+        "runners": ["rust", "js"],
+        "mode": "apply",
+        "input": {
+          "note": "",
+          "encoding": "lf",
+          "op": "upsert",
+          "pin": "08:45",
+          "text": "coffee"
+        },
+        "expected": {
+          "note": "## Gaps\n\n- **0845** coffee\n",
+          "refusal": null
+        }
+      },
+      {
+        "id": "write-insert-sorted",
+        "runners": ["rust", "js"],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n\n- **0845** coffee\n- **1555** nap\n",
+          "encoding": "lf",
+          "op": "upsert",
+          "pin": "11:15",
+          "text": "lunch"
+        },
+        "expected": {
+          "note": "## Gaps\n\n- **0845** coffee\n- **1115** lunch\n- **1555** nap\n",
+          "refusal": null
+        }
+      },
+      {
+        "id": "write-replace-keeps-children",
+        "runners": ["rust", "js"],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n\n- **0845** coffee\n  - oat milk\n- **1115** lunch\n",
+          "encoding": "lf",
+          "op": "upsert",
+          "pin": "08:45",
+          "text": "tea"
+        },
+        "expected": {
+          "note": "## Gaps\n\n- **0845** tea\n  - oat milk\n- **1115** lunch\n",
+          "refusal": null
+        }
+      },
+      {
+        "id": "write-replace-first-duplicate-pin",
+        "runners": ["rust", "js"],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n\n- **0845** coffee\n- **0845** tea\n",
+          "encoding": "lf",
+          "op": "upsert",
+          "pin": "08:45",
+          "text": "espresso"
+        },
+        "expected": {
+          "note": "## Gaps\n\n- **0845** espresso\n- **0845** tea\n",
+          "refusal": null
+        }
+      },
+      {
+        "id": "write-clear-row-keeps-section",
+        "runners": ["rust", "js"],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n\n- **0845** coffee\n- **1115** lunch\n",
+          "encoding": "lf",
+          "op": "clear",
+          "pin": "08:45"
+        },
+        "expected": {
+          "note": "## Gaps\n\n- **1115** lunch\n",
+          "refusal": null
+        }
+      },
+      {
+        "id": "write-clear-last-row-drops-heading",
+        "runners": ["rust", "js"],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n\n- **0845** coffee\n  - oat milk\n",
+          "encoding": "lf",
+          "op": "clear",
+          "pin": "08:45"
+        },
+        "expected": {
+          "note": "\n",
+          "refusal": null
+        }
+      },
+      {
+        "id": "write-clear-last-row-keeps-prose",
+        "runners": ["rust", "js"],
+        "mode": "apply",
+        "input": {
+          "note": "# 2026-12-01\n\n## Gaps\n\n- **0845** coffee\n",
+          "encoding": "lf",
+          "op": "clear",
+          "pin": "08:45"
+        },
+        "expected": {
+          "note": "# 2026-12-01\n",
+          "refusal": null
+        }
+      },
+      {
+        "id": "write-clear-missing-pin-noop",
+        "runners": ["rust", "js"],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n\n- **0845** coffee\n",
+          "encoding": "lf",
+          "op": "clear",
+          "pin": "11:15"
+        },
+        "expected": {
+          "note": "## Gaps\n\n- **0845** coffee\n",
+          "refusal": null
+        }
+      },
+      {
+        "id": "write-clear-no-section-noop",
+        "runners": ["rust", "js"],
+        "mode": "apply",
+        "input": {
+          "note": "# 2026-12-01\n",
+          "encoding": "lf",
+          "op": "clear",
+          "pin": "08:45"
+        },
+        "expected": {
+          "note": "# 2026-12-01\n",
+          "refusal": null
+        }
+      },
+      {
+        "id": "write-refuse-empty",
+        "runners": ["rust", "js"],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n",
+          "encoding": "lf",
+          "op": "upsert",
+          "pin": "08:45",
+          "text": "   "
+        },
+        "expected": {
+          "note": null,
+          "refusal": "empty"
+        }
+      },
+      {
+        "id": "write-refuse-multiline",
+        "runners": ["rust", "js"],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n",
+          "encoding": "lf",
+          "op": "upsert",
+          "pin": "08:45",
+          "text": "one\ntwo"
+        },
+        "expected": {
+          "note": null,
+          "refusal": "multiline"
+        }
+      },
+      {
+        "id": "write-refuse-too-long",
+        "runners": ["rust", "js"],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n",
+          "encoding": "lf",
+          "op": "upsert",
+          "pin": "08:45",
+          "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        "expected": {
+          "note": null,
+          "refusal": "too_long"
+        }
+      },
+      {
+        "id": "write-accept-200-chars",
+        "runners": ["rust", "js"],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n",
+          "encoding": "lf",
+          "op": "upsert",
+          "pin": "08:45",
+          "text": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+        },
+        "expected": {
+          "note": "## Gaps\n- **0845** yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n",
+          "refusal": null
+        }
+      },
+      {
+        "id": "write-upsert-empty-section",
+        "runners": ["rust", "js"],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n",
+          "encoding": "lf",
+          "op": "upsert",
+          "pin": "08:45",
+          "text": "coffee"
+        },
+        "expected": {
+          "note": "## Gaps\n- **0845** coffee\n",
+          "refusal": null
+        }
+      },
+      {
+        "id": "write-crlf-preserved",
+        "runners": ["rust"],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\r\n\r\n- **0845** coffee\r\n",
+          "encoding": "crlf",
+          "op": "upsert",
+          "pin": "11:15",
+          "text": "lunch"
+        },
+        "expected": {
+          "note": "## Gaps\r\n\r\n- **0845** coffee\r\n- **1115** lunch\r\n",
+          "refusal": null
+        }
+      }
+    ]
+  }
+}

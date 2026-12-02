@@ -393,6 +393,7 @@ nav:
               - "Snoozed tasks: later-today Task Links": snooze.md
               - "Snooze marks": snooze-marks.md
               - "Task anatomy": task-anatomy.md
+              - "Gap Notes: what filled each gap": gap-notes.md
           - "References":
               - "bob query": dataview.md
               - "Reference library (`bob ref`)": ref.md

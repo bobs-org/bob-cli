@@ -153,6 +153,9 @@ groups:
       - stem: mail-close-card
         summary: "Mail Close Card: the shared Gmail Task close model, copy, digest vectors, and per-surface confirmation contract"
         order: 59
+      - stem: gap-notes
+        summary: "Gap Notes: pin-keyed annotations saying what filled each gap, the ## Gaps row grammar, writer rules, configuration, and conformance vectors"
+        order: 64
       - stem: today-marks
         summary: "Today marks: a display-only tomato on task lines linked under today's open Pomodoros"
         order: 40

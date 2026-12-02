@@ -64,6 +64,7 @@ These pages specify behavior that Bob components and their tests must agree on.
 - [Snoozed tasks: later-today Task Links](../snooze.md) — Snoozed tasks: later-today Task Links, the ## Snoozed row grammar, the injected zoned time grammar, resolved-state classification, live_targets, and conformance vectors
 - [Snooze marks](../snooze-marks.md) — Snooze marks: the display-only alarm clock, woken pill, Snoozed row paint, heading summary, plan chip, and SM-* conformance vectors
 - [Task anatomy](../task-anatomy.md) — Task anatomy: closed role model for every list line under a #task, TA vectors, marker grammar, and the guarantee that only note bullets wear the default dot
+- [Gap Notes: what filled each gap](../gap-notes.md) — Gap Notes: pin-keyed annotations saying what filled each gap, the ## Gaps row grammar, writer rules, configuration, and conformance vectors
 
 ## References
 

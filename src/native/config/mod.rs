@@ -12,6 +12,10 @@ pub(crate) mod capture;
 pub(crate) mod day_timezone;
 pub(crate) mod dependencies;
 pub(crate) mod freshness;
+// Grammar phase (bob-cli-t2.1): no production reader consumes the gaps
+// config yet; tests are the only caller until the join phase lands.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod gaps;
 pub(crate) mod gcal;
 pub(crate) mod gmail;
 pub(crate) mod meetings;
@@ -56,6 +60,13 @@ pub(crate) use plugins::{
 #[allow(unused_imports)]
 pub(crate) use relations::{
     load_relations_config, DependentsPolicy, LabelEffect, RelationsConfig,
+};
+// Grammar phase (bob-cli-t2.1): no production reader consumes the gaps
+// config yet; tests are the only caller until the join phase lands.
+#[allow(unused_imports)]
+pub(crate) use gaps::{
+    load_gaps_config, GapsConfig, NotePrompt, DEFAULT_NOTE_PROMPT_MINUTES,
+    MAX_NOTE_PROMPT_MINUTES, MIN_NOTE_PROMPT_MINUTES,
 };
 pub(crate) use snooze::{load_snooze_config, NotifyMode};
 #[allow(unused_imports)]
@@ -540,6 +551,9 @@ pub(crate) struct RawConfig {
     pub(crate) gmail: Option<serde_yaml::Value>,
     #[serde(default)]
     pub(crate) snooze: Option<serde_yaml::Value>,
+    #[allow(dead_code)]
+    #[serde(default)]
+    pub(crate) gaps: Option<serde_yaml::Value>,
     #[serde(default)]
     pub(crate) tick: Option<serde_yaml::Value>,
     #[serde(default)]

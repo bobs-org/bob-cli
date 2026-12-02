@@ -95,6 +95,7 @@ queued intake; full scans also synchronize annotations. The
 | [snooze.md](snooze.md) | Snoozed tasks: later-today Task Links, the ## Snoozed row grammar, the injected zoned time grammar, resolved-state classification, live_targets, and conformance vectors |
 | [snooze-marks.md](snooze-marks.md) | Snooze marks: the display-only alarm clock, woken pill, Snoozed row paint, heading summary, plan chip, and SM-* conformance vectors |
 | [task-anatomy.md](task-anatomy.md) | Task anatomy: closed role model for every list line under a #task, TA vectors, marker grammar, and the guarantee that only note bullets wear the default dot |
+| [gap-notes.md](gap-notes.md) | Gap Notes: pin-keyed annotations saying what filled each gap, the ## Gaps row grammar, writer rules, configuration, and conformance vectors |
 <!-- END GENERATED: contract table -->
 
 `bob <command> --help` is the concise usage source for that command, and

@@ -846,6 +846,7 @@ pub(crate) fn is_structural_h2_key(key: &str) -> bool {
         || key == drawer_key("Events")
         || key == drawer_key("Highlights")
         || key == drawer_key("Snoozed")
+        || key == drawer_key("Gaps")
     {
         return true;
     }
@@ -2644,6 +2645,33 @@ mod tests {
             )
             .is_err(),
             "Snoozed must refuse drawer creation"
+        );
+    }
+
+    #[test]
+    fn gaps_is_structural_never_a_user_drawer() {
+        // Row-model reservation (bob-cli-t2.1): capture never offers or
+        // creates `## Gaps` as a task drawer; the gap-notes writer owns it.
+        assert!(is_structural_h2_key(&drawer_key("Gaps")));
+        assert!(is_structural_h2_key(&drawer_key("gaps")));
+        let contents =
+            "- [ ] #task Parent ^parent\n\n## Gaps\n\n- **0845** coffee\n";
+        assert!(
+            !titles_of(contents).iter().any(|title| title == "Gaps"),
+            "Gaps must not appear as a drawer"
+        );
+        assert!(
+            resolve_drawer_for_write(
+                &[],
+                "Gaps",
+                false,
+                &BTreeMap::new(),
+                "note",
+                Some("parent"),
+                DrawerScope::Task,
+            )
+            .is_err(),
+            "Gaps must refuse drawer creation"
         );
     }
 
