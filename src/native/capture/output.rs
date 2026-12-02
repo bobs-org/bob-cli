@@ -503,6 +503,10 @@ pub(super) struct TemplateSavedJson {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct CaptureResult {
+    /// Digest of the clipboard values selected by this invocation.
+    /// Additive and omitted when no clip site read the clipboard.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) clip_sha256: Option<String>,
     #[serde(flatten)]
     pub(super) item: CaptureItemResult,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -638,6 +642,7 @@ impl CaptureResult {
             .expect("capture batch always contains at least one item");
         let captures = if items.len() > 1 { items } else { Vec::new() };
         Self {
+            clip_sha256: None,
             item,
             captures,
             global_destination,

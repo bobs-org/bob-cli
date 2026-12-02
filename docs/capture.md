@@ -1534,6 +1534,13 @@ content there:
   `bob capture research links %c3` captures three values. `%c1` is
   equivalent to `%c`. N is the total count, not a history index.
 
+Capture JSON includes top-level `clip_sha256` when it reads clipboard values.
+This is the lowercase SHA-256 of the UTF-8 JSON encoding of the ordered array
+of selected strings, one per selected value at each clip site. Clients pass
+the preview digest on submit with hidden `--expect-clip-sha256 HEX`; a mismatch
+returns `clip_changed` before commit. The field is omitted when no clipboard
+was read.
+
 A site lands beneath its own anchor today: the new task (into **Notes**
 when requirements are present); a note bullet; a requirement, staying under
 it; a drawer title, as its entries; a nested bullet; a slot, in place; the

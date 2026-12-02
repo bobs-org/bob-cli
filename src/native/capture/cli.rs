@@ -649,6 +649,7 @@ In expansion mode all other capture options are accepted and ignored.",
         .arg(dry_run_arg())
         .arg(expand_arg())
         .arg(expect_past_windows_arg())
+        .arg(expect_clip_sha256_arg())
         .arg(format_arg())
         .arg(help_arg())
         .arg(inbox_route_arg())
@@ -826,6 +827,16 @@ pub(super) fn expect_past_windows_arg() -> Arg {
         .value_name("LIST")
         .hide(true)
         .help("Internal stale-preview guard: expected past windows")
+}
+
+pub(super) fn expect_clip_sha256_arg() -> Arg {
+    Arg::new("expect-clip-sha256")
+        .long("expect-clip-sha256")
+        .value_name("HEX")
+        .hide(true)
+        .help(
+            "Internal stale-preview guard: expected selected clipboard values",
+        )
 }
 
 pub(super) fn refuse_override_arg() -> Arg {

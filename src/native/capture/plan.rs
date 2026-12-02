@@ -69,6 +69,9 @@ pub(super) fn effective_clip_requests(
 }
 
 pub(super) struct PlannedCaptureBatch {
+    /// SHA-256 of the ordered JSON string array of clipboard values selected
+    /// by all clip sites. Absent when no clipboard values were selected.
+    pub(super) clip_sha256: Option<String>,
     pub(super) items: Vec<PlannedCaptureItem>,
     pub(super) text_files: Vec<StagedTextFile>,
     pub(super) read_guards: super::batch::BatchReadGuards,
@@ -189,6 +192,7 @@ pub(super) struct ClipSnapshot {
             capture_clip::ClipboardHistoryError,
         >,
     >,
+    selected_values: Vec<String>,
 }
 
 impl ClipSnapshot {
@@ -214,6 +218,7 @@ impl ClipSnapshot {
             max_history_count,
             live: None,
             history: None,
+            selected_values: Vec::new(),
         }
     }
 
@@ -225,6 +230,15 @@ impl ClipSnapshot {
             .as_ref()
             .expect("live clipboard read just cached")
             .clone()
+    }
+
+    fn digest(&self) -> Option<String> {
+        if self.selected_values.is_empty() {
+            return None;
+        }
+        let canonical = serde_json::to_vec(&self.selected_values)
+            .expect("clipboard string array serializes as JSON");
+        Some(capture_clip::sha256_hex(&canonical))
     }
 }
 
@@ -1436,6 +1450,7 @@ fn plan_capture_batch_inner(
         &task_settings,
     )?;
     Ok(PlannedCaptureBatch {
+        clip_sha256: clip_snapshot.digest(),
         items,
         read_guards: std::mem::take(&mut planner.read_guards),
         text_files: planner.into_staged_files()?,
@@ -2401,9 +2416,11 @@ pub(super) fn read_capture_clipboard(
     request: &ClipRequest,
 ) -> Result<FanoutClipboardRead, CaptureError> {
     match request {
-        ClipRequest::Current => Ok(FanoutClipboardRead::Current(
-            snapshot.live_value().map_err(CaptureError::io)?,
-        )),
+        ClipRequest::Current => {
+            let value = snapshot.live_value().map_err(CaptureError::io)?;
+            snapshot.selected_values.push(value.clone());
+            Ok(FanoutClipboardRead::Current(value))
+        }
         ClipRequest::History { count } => {
             let count = count.get();
             let live = snapshot.live_value().map_err(CaptureError::io)?;
@@ -2421,14 +2438,12 @@ pub(super) fn read_capture_clipboard(
                 Ok(agreed) => {
                     // Each item takes the first N values and the first N
                     // provenance entries of the shared largest-count read.
+                    let values: Vec<_> =
+                        agreed.values.iter().take(count).cloned().collect();
+                    snapshot.selected_values.extend(values.iter().cloned());
                     Ok(FanoutClipboardRead::History(
                         capture_clip::AgreedClipboardHistory {
-                            values: agreed
-                                .values
-                                .iter()
-                                .take(count)
-                                .cloned()
-                                .collect(),
+                            values,
                             provider: agreed.provider,
                             entries: agreed
                                 .entries

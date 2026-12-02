@@ -309,7 +309,9 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
     }
 
     let pending_request = request.clone();
-    match capture(request) {
+    let expected_clip_sha256 =
+        matches.get_one::<String>("expect-clip-sha256").cloned();
+    match capture(request, expected_clip_sha256.as_deref()) {
         Ok(result) => {
             print_success(&result, output_format);
             0
@@ -432,10 +434,22 @@ fn load_capture_routing(no_ref: bool) -> Option<UrlRoutingPolicy> {
     }
 }
 
-fn capture(mut request: CaptureRequest) -> Result<CaptureResult, CaptureError> {
+fn capture(
+    mut request: CaptureRequest,
+    expected_clip_sha256: Option<&str>,
+) -> Result<CaptureResult, CaptureError> {
     let routing = load_capture_routing(request.no_ref);
     let (mut batch, pull_in) =
         plan_with_pull_in(&mut request, routing.as_ref())?;
+    if let Some(expected) = expected_clip_sha256 {
+        let actual = batch.clip_sha256.as_deref();
+        if actual.is_none_or(|actual| !expected.eq_ignore_ascii_case(actual)) {
+            return Err(CaptureError::usage_code(
+                "clipboard changed after preview",
+                "clip_changed",
+            ));
+        }
+    }
     if request.require_inbox_route_choice
         && batch
             .inbox_route
@@ -550,6 +564,7 @@ fn capture(mut request: CaptureRequest) -> Result<CaptureResult, CaptureError> {
         batch.walk_files,
     );
     result.mail_close = batch.mail_close;
+    result.clip_sha256 = batch.clip_sha256;
     result.warnings.extend(hide_failures);
     result.warnings.extend(origin_failures);
     result.theme_refs = theme_refs;

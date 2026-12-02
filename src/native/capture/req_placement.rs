@@ -512,6 +512,7 @@ mod tests {
     fn staged_batch(mut planner: CaptureBatchPlanner) -> PlannedCaptureBatch {
         let read_guards = std::mem::take(&mut planner.read_guards);
         PlannedCaptureBatch {
+            clip_sha256: None,
             items: Vec::new(),
             text_files: planner.into_staged_files().expect("staged files"),
             read_guards,

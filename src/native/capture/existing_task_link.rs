@@ -127,6 +127,7 @@ pub(crate) fn link_existing_task(
     let changed = !text_files.is_empty();
     if !dry_run && changed {
         let mut batch = PlannedCaptureBatch {
+            clip_sha256: None,
             items: vec![planned],
             text_files,
             read_guards,
