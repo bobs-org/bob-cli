@@ -1,10 +1,11 @@
 {
   "schema_version": 1,
-  "docs": "docs/gap-notes.md § Conformance vectors. Language-neutral schemas for the vector groups. The grammar phase populates rows and write; the read-time join phase adds join (bob only). Unknown group, runner, or mode is a hard error in the typed loader.",
+  "docs": "docs/gap-notes.md § Conformance vectors. Language-neutral schemas for the vector groups. The grammar phase populates rows and write; the read-time join phase adds join (bob only); the offer phase adds offer (bob only). Unknown group, runner, or mode is a hard error in the typed loader.",
   "schemas": {
     "rows": "input: {note: string (LF or CRLF daily note), encoding: 'lf'|'crlf'}; expected: {header: number|null (1-based), duplicates: number[] (1-based), rows: [{line, kind: 'note'|'malformed', hhmm|null, text|null, children: number (count of note-subtree lines), malformed_reason|null, duplicate_pin: bool, too_long: bool}]}",
     "write": "input: {note: string, encoding: 'lf'|'crlf', op: 'upsert'|'clear', pin: 'HH:MM', text?: string}; mode: 'apply'; expected: {note: string|null (postimage; null when the op refuses), refusal: null|'empty'|'multiline'|'too_long'}",
-    "join": "input: {note: string (daily note with ## Pomodoros and ## Gaps), date: YYYY-MM-DD, now: HH:MM, is_today: bool, threshold: number|null (null = off → 5-minute numbering rule)}; mode: 'join'; expected: {attached: [{at, text, line, start, end, minutes}], covered: [{at, text, line, session: {name, start, end, line}}], outside: [{at, text, line, reason: 'before_span'|'after_span'|'future'|'no_span'}], noted, noteworthy, noted_minutes, threshold_minutes}"
+    "join": "input: {note: string (daily note with ## Pomodoros and ## Gaps), date: YYYY-MM-DD, now: HH:MM, is_today: bool, threshold: number|null (null = off → 5-minute numbering rule)}; mode: 'join'; expected: {attached: [{at, text, line, start, end, minutes}], covered: [{at, text, line, session: {name, start, end, line}}], outside: [{at, text, line, reason: 'before_span'|'after_span'|'future'|'no_span'}], noted, noteworthy, noted_minutes, threshold_minutes}",
+    "offer": "input: {note: string, date: YYYY-MM-DD, now: HH:MM, threshold: number|null (null = off → silent), touched: [{line, gesture: 'started'|'tail_recorded'|'closed'}]}; mode: 'offer'; expected: null | {key, date, pin, start, end, open, minutes, fill?, before, after, display: {kicker, prompt, hint}}"
   },
   "groups": {
     "rows": [
@@ -702,6 +703,260 @@
           "noted_minutes": 5,
           "threshold_minutes": 15
         }
+      }
+    ],
+    "offer": [
+      {
+        "id": "offer-start-settles-back-gap",
+        "runners": ["rust"],
+        "mode": "offer",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — MEET\n- [ ] (**1000-1025** [t:: 25m]) — BUILD\n",
+          "date": "2026-12-01",
+          "now": "10:00",
+          "threshold": 15,
+          "touched": [{"line": 3, "gesture": "started"}]
+        },
+        "expected": {
+          "key": "2026-12-01@0830",
+          "date": "2026-12-01",
+          "pin": "0830",
+          "start": "08:30",
+          "end": "10:00",
+          "open": false,
+          "minutes": 90,
+          "fill": "x=~0830",
+          "before": {"name": "MEET", "start": "08:00", "end": "08:30", "clock": "worked"},
+          "after": {"name": "BUILD", "start": "10:00", "end": "10:00", "clock": "worked", "running": true},
+          "display": {
+            "kicker": "GAP · 08:30–10:00 · 1h 30m",
+            "prompt": "What filled it?",
+            "hint": "◦ gap 08:30–10:00 · 1h 30m · note it: bob gaps note -- <what filled it>"
+          }
+        }
+      },
+      {
+        "id": "offer-start-skips-head",
+        "runners": ["rust"],
+        "mode": "offer",
+        "input": {
+          "note": "## Pomodoros\n- [ ] (**0800-0825** [t:: 25m]) — BUILD\n",
+          "date": "2026-12-01",
+          "now": "08:00",
+          "threshold": 15,
+          "touched": [{"line": 2, "gesture": "started"}]
+        },
+        "expected": null
+      },
+      {
+        "id": "offer-start-below-threshold",
+        "runners": ["rust"],
+        "mode": "offer",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — MEET\n- [ ] (**0844-0909** [t:: 25m]) — BUILD\n",
+          "date": "2026-12-01",
+          "now": "08:44",
+          "threshold": 15,
+          "touched": [{"line": 3, "gesture": "started"}]
+        },
+        "expected": null
+      },
+      {
+        "id": "offer-start-at-threshold",
+        "runners": ["rust"],
+        "mode": "offer",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — MEET\n- [ ] (**0845-0910** [t:: 25m]) — BUILD\n",
+          "date": "2026-12-01",
+          "now": "08:45",
+          "threshold": 15,
+          "touched": [{"line": 3, "gesture": "started"}]
+        },
+        "expected": {
+          "key": "2026-12-01@0830",
+          "date": "2026-12-01",
+          "pin": "0830",
+          "start": "08:30",
+          "end": "08:45",
+          "open": false,
+          "minutes": 15,
+          "fill": "x=~0830",
+          "before": {"name": "MEET", "start": "08:00", "end": "08:30", "clock": "worked"},
+          "after": {"name": "BUILD", "start": "08:45", "end": "08:45", "clock": "worked", "running": true},
+          "display": {
+            "kicker": "GAP · 08:30–08:45 · 15m",
+            "prompt": "What filled it?",
+            "hint": "◦ gap 08:30–08:45 · 15m · note it: bob gaps note -- <what filled it>"
+          }
+        }
+      },
+      {
+        "id": "offer-start-already-noted",
+        "runners": ["rust"],
+        "mode": "offer",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — MEET\n- [ ] (**1000-1025** [t:: 25m]) — BUILD\n## Gaps\n- **0845** lunch\n",
+          "date": "2026-12-01",
+          "now": "10:00",
+          "threshold": 15,
+          "touched": [{"line": 3, "gesture": "started"}]
+        },
+        "expected": null
+      },
+      {
+        "id": "offer-late-close-open-tail",
+        "runners": ["rust"],
+        "mode": "offer",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — MEET\n",
+          "date": "2026-12-01",
+          "now": "09:00",
+          "threshold": 15,
+          "touched": [{"line": 2, "gesture": "closed"}]
+        },
+        "expected": {
+          "key": "2026-12-01@0830",
+          "date": "2026-12-01",
+          "pin": "0830",
+          "start": "08:30",
+          "end": "09:00",
+          "open": true,
+          "minutes": 30,
+          "fill": "x=~0830",
+          "before": {"name": "MEET", "start": "08:00", "end": "08:30", "clock": "worked"},
+          "after": null,
+          "display": {
+            "kicker": "OPEN GAP · since 08:30 · 30m",
+            "prompt": "What filled it?",
+            "hint": "◦ open gap since 08:30 · 30m · note it: bob gaps note -- <what filled it>"
+          }
+        }
+      },
+      {
+        "id": "offer-on-time-close-silent",
+        "runners": ["rust"],
+        "mode": "offer",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0900** [t:: 60m]) — MEET\n",
+          "date": "2026-12-01",
+          "now": "09:00",
+          "threshold": 15,
+          "touched": [{"line": 2, "gesture": "closed"}]
+        },
+        "expected": null
+      },
+      {
+        "id": "offer-tail-recorded-earliest-start",
+        "runners": ["rust"],
+        "mode": "offer",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — MEET\n- [x] (**1200-1230** [t:: 30m]) — BUILD\n- [x] (**1230-1300** [t:: 30m]) — FIX\n",
+          "date": "2026-12-01",
+          "now": "13:00",
+          "threshold": 15,
+          "touched": [{"line": 3, "gesture": "tail_recorded"}, {"line": 4, "gesture": "tail_recorded"}]
+        },
+        "expected": {
+          "key": "2026-12-01@0830",
+          "date": "2026-12-01",
+          "pin": "0830",
+          "start": "08:30",
+          "end": "12:00",
+          "open": false,
+          "minutes": 210,
+          "fill": "x=~0830",
+          "before": {"name": "MEET", "start": "08:00", "end": "08:30", "clock": "worked"},
+          "after": {"name": "BUILD", "start": "12:00", "end": "12:30", "clock": "worked"},
+          "display": {
+            "kicker": "GAP · 08:30–12:00 · 3h 30m",
+            "prompt": "What filled it?",
+            "hint": "◦ gap 08:30–12:00 · 3h 30m · note it: bob gaps note -- <what filled it>"
+          }
+        }
+      },
+      {
+        "id": "offer-latest-end-wins",
+        "runners": ["rust"],
+        "mode": "offer",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — MEET\n- [x] (**0900-1100** [t:: 120m]) — BUILD\n- [x] (**1120-1130** [t:: 10m]) — FIX\n",
+          "date": "2026-12-01",
+          "now": "12:00",
+          "threshold": 15,
+          "touched": [{"line": 3, "gesture": "started"}, {"line": 4, "gesture": "closed"}]
+        },
+        "expected": {
+          "key": "2026-12-01@1130",
+          "date": "2026-12-01",
+          "pin": "1130",
+          "start": "11:30",
+          "end": "12:00",
+          "open": true,
+          "minutes": 30,
+          "fill": "x=~1130",
+          "before": {"name": "FIX", "start": "11:20", "end": "11:30", "clock": "worked"},
+          "after": null,
+          "display": {
+            "kicker": "OPEN GAP · since 11:30 · 30m",
+            "prompt": "What filled it?",
+            "hint": "◦ open gap since 11:30 · 30m · note it: bob gaps note -- <what filled it>"
+          }
+        }
+      },
+      {
+        "id": "offer-empty-touched-silent",
+        "runners": ["rust"],
+        "mode": "offer",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — MEET\n",
+          "date": "2026-12-01",
+          "now": "10:00",
+          "threshold": 15,
+          "touched": []
+        },
+        "expected": null
+      },
+      {
+        "id": "offer-same-key-after-late-close-then-start",
+        "runners": ["rust"],
+        "mode": "offer",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-1000** [t:: 120m]) — MEET\n- [ ] (**1200-1225** [t:: 25m]) — BUILD\n",
+          "date": "2026-12-01",
+          "now": "12:00",
+          "threshold": 15,
+          "touched": [{"line": 3, "gesture": "started"}]
+        },
+        "expected": {
+          "key": "2026-12-01@1000",
+          "date": "2026-12-01",
+          "pin": "1000",
+          "start": "10:00",
+          "end": "12:00",
+          "open": false,
+          "minutes": 120,
+          "fill": "x=~1000",
+          "before": {"name": "MEET", "start": "08:00", "end": "10:00", "clock": "worked"},
+          "after": {"name": "BUILD", "start": "12:00", "end": "12:00", "clock": "worked", "running": true},
+          "display": {
+            "kicker": "GAP · 10:00–12:00 · 2h 00m",
+            "prompt": "What filled it?",
+            "hint": "◦ gap 10:00–12:00 · 2h 00m · note it: bob gaps note -- <what filled it>"
+          }
+        }
+      },
+      {
+        "id": "offer-off-is-silent",
+        "runners": ["rust"],
+        "mode": "offer",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — MEET\n- [ ] (**1000-1025** [t:: 25m]) — BUILD\n",
+          "date": "2026-12-01",
+          "now": "10:00",
+          "threshold": null,
+          "touched": [{"line": 3, "gesture": "started"}]
+        },
+        "expected": null
       }
     ]
   }

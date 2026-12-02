@@ -1,16 +1,17 @@
 //! Typed loader for the shared gap-notes conformance fixture.
 //!
 //! Contract: `docs/gap-notes.md` § Conformance vectors. The fixture owns
-//! three groups — `rows` (parse and diagnostics), `write` (pre-image,
-//! operation, post-image, error), and `join` (attachments, slices, covered
-//! and outside notes) — with documented language-neutral schemas. The
-//! loader never silently skips unknown cases: unknown groups, runners, or
-//! modes are hard errors.
+//! four groups — `rows` (parse and diagnostics), `write` (pre-image,
+//! operation, post-image, error), `join` (attachments, slices, covered
+//! and outside notes), and `offer` (settled back-gap and late-close tail
+//! rules) — with documented language-neutral schemas. The loader never
+//! silently skips unknown cases: unknown groups, runners, or modes are
+//! hard errors.
 
 use std::{collections::BTreeMap, path::PathBuf};
 
 /// Vector groups in document order.
-pub(crate) const GROUP_ORDER: [&str; 3] = ["rows", "write", "join"];
+pub(crate) const GROUP_ORDER: [&str; 4] = ["rows", "write", "join", "offer"];
 
 /// A single decoded fixture file: schema plus every group.
 #[derive(Debug, Clone, PartialEq)]
@@ -183,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn fixture_loads_with_three_groups() {
+    fn fixture_loads_with_four_groups() {
         let fixture = load_fixture().expect("load gap-notes fixture");
         assert_eq!(fixture.schema, 1);
         for group in GROUP_ORDER {
@@ -557,5 +558,85 @@ mod tests {
             return "24:00".to_string();
         }
         format!("{:02}:{:02}", minutes / 60, minutes % 60)
+    }
+
+    #[test]
+    fn offer_vectors_match_engine() {
+        use super::super::offer::{self, Gesture};
+        use crate::native::day_span::adapter::adapt_contents;
+        use crate::native::gap_notes::parse::parse_all_sections;
+        use chrono::NaiveDate;
+
+        let fixture = load_fixture().expect("load gap-notes fixture");
+        let vectors = rust_vectors(&fixture, "offer").expect("offer group");
+        assert!(!vectors.is_empty(), "offer group must carry cases");
+        for vector in vectors {
+            let id = vector.id.as_str();
+            assert_eq!(vector.mode, "offer", "{id}: offer mode is offer");
+            let note = str_field(id, &vector.input, "note");
+            let date = NaiveDate::parse_from_str(
+                str_field(id, &vector.input, "date"),
+                "%Y-%m-%d",
+            )
+            .unwrap_or_else(|_| panic!("{id}: date"));
+            let now = pin_of(str_field(id, &vector.input, "now"));
+            let threshold = match &vector.input["threshold"] {
+                serde_json::Value::Null => {
+                    assert!(
+                        vector.expected.is_null(),
+                        "{id}: off never offers"
+                    );
+                    continue;
+                }
+                value => {
+                    value.as_i64().unwrap_or_else(|| panic!("{id}: threshold"))
+                }
+            };
+            let touched = vector.input["touched"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{id}: touched array"))
+                .iter()
+                .map(|entry| {
+                    let line = entry["line"]
+                        .as_u64()
+                        .unwrap_or_else(|| panic!("{id}: touched line"))
+                        as usize;
+                    let gesture = match str_field(id, entry, "gesture") {
+                        "started" => Gesture::Started,
+                        "tail_recorded" => Gesture::TailRecorded,
+                        "closed" => Gesture::Closed,
+                        other => panic!("{id}: unknown gesture {other:?}"),
+                    };
+                    (line, gesture)
+                })
+                .collect::<Vec<_>>();
+            let lines: Vec<&str> = note.lines().collect();
+            let notes = parse_all_sections(&lines)
+                .into_iter()
+                .flat_map(|section| section.rows)
+                .collect::<Vec<_>>();
+            let actual = offer::offer(
+                &adapt_contents(note),
+                &notes,
+                date,
+                i64::from(now),
+                threshold,
+                &touched,
+            );
+            match (actual, vector.expected.is_null()) {
+                (None, true) => {}
+                (Some(offer), false) => {
+                    let value = serde_json::to_value(&offer)
+                        .unwrap_or_else(|error| panic!("{id}: {error}"));
+                    assert_eq!(value, vector.expected, "{id}: offer");
+                }
+                (Some(offer), true) => {
+                    panic!("{id}: expected null, got {offer:?}")
+                }
+                (None, false) => {
+                    panic!("{id}: expected an offer, got null")
+                }
+            }
+        }
     }
 }

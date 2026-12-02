@@ -414,6 +414,7 @@ defines actions, eligibility, and errors.
 | `bob freshness seed` | `-f json` | Seed dry-run: stamped counts, buckets, skipped | `schema_version: 16` | [Freshness](../freshness.md) |
 | `bob gaps list` | `-f json` | Shared `day_span`, gap rows with note slices and `noteworthy`, covered/outside pins, warnings, optional range `by_note` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
 | `bob gaps note` | `-f json` | Note receipt with pin, owned slice, replacement/clear state, and dry-run state | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
+| `bob gaps offer` | `-f json` | Client protocol: `threshold_minutes` plus at most one `offer` (`key`, pin, range, fill, neighbour beads, `display`) or `null` | `schema_version: 1` | [Gap Notes](../gap-notes.md#offer-rule) |
 | `bob walks` | `-f json` | `s`/`w`/`b` attention (`available`, `attention`, `tier`, `label`; family extras) | `schema_version: 1` | [Walk attention](../walks.md) |
 | `bob stats overview` | `-f json` | Glance plus `gap_time` (`top_gaps[].notes`, `by_note`) | `schema_version: 1` | [Stats](../stats.md) |
 | `bob stats show` | `-f json` | Metric details plus `day_spans` (additive Gap Notes on the shared block) | `schema_version: 1` | [Stats](../stats.md), [Gap Time](../gap-time.md) |

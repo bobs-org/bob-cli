@@ -16,8 +16,9 @@ Bare `bob gaps` runs the read-only list for today.
 Usage: bob gaps [COMMAND]
 
 Commands:
-  list  List Gap Time and notes for one day (default)
-  note  Write, replace, or clear one Gap Note
+  list   List Gap Time and notes for one day (default)
+  note   Write, replace, or clear one Gap Note
+  offer  Client protocol: offer a Gap Note for a ledger line
 
 Options:
   -h, --help  Print help
@@ -31,6 +32,7 @@ Examples:
   bob gaps list -r 30d             Summarize where gap time went
   bob gaps note -- lunch and pickup
   bob gaps note -a 1415 -- Slack rabbit hole
+  bob gaps offer -l 12 -f json
 
 See docs/gap-notes.md for the pin, writer, and JSON contracts.
 Run 'bob gaps <command> --help' for more information on a command.
@@ -131,6 +133,40 @@ Examples:
   bob gaps note -a 1415 -d -- lunch
 
 Gap notes explain a gap; they never record or change time.
+```
+
+## bob gaps offer
+
+Client protocol: offer a Gap Note for a ledger line
+
+```text title="bob gaps offer --help"
+Read today's daily note and, for the 1-based ledger LINE, offer at most one Gap Note. An open row that has started offers the settled back-gap. A closed row whose end is the day's latest end and is before now offers the open tail. Anything else returns offer: null. Clients remember dismissals by offer.key. This command never writes.
+
+Usage: bob gaps offer [OPTIONS] --line <LINE>
+
+Options:
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -f, --format <FORMAT>
+          Output format: human or json
+
+          [default: human]
+          [possible values: human, json]
+
+  -h, --help
+          Show help
+
+  -l, --line <LINE>
+          1-based ledger line whose start or late close may offer a note
+
+Examples:
+  \
+  bob gaps offer -l 12
+  \
+  bob gaps offer -l 12 -f json
+
+Client protocol for Obsidian. It never writes. See docs/gap-notes.md.
 ```
 
 ## Related

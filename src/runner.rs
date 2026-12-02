@@ -810,6 +810,14 @@ const GAPS_MEMBERS: &[Member] = &[
             script_command: None,
         },
     },
+    Member {
+        name: "offer",
+        about: "Client protocol: offer a Gap Note for a ledger line",
+        leaf: Leaf {
+            native_command: NativeCommand::GapsOffer,
+            script_command: None,
+        },
+    },
 ];
 
 const GAPS_AFTER_HELP: &str = "\
@@ -822,6 +830,7 @@ Examples:
   bob gaps list -r 30d             Summarize where gap time went
   bob gaps note -- lunch and pickup
   bob gaps note -a 1415 -- Slack rabbit hole
+  bob gaps offer -l 12 -f json
 
 See docs/gap-notes.md for the pin, writer, and JSON contracts.
 Run 'bob gaps <command> --help' for more information on a command.";

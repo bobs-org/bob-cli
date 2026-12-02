@@ -20,6 +20,7 @@ mod docs_reference;
 mod epipe;
 mod freshness;
 mod gap_notes_join;
+mod gap_notes_offer;
 mod help;
 mod help_options;
 mod highlights;

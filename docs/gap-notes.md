@@ -17,15 +17,16 @@ note card offers both. A pin that a later session covers is _covered_:
 kept, shown muted, never moved.
 
 This page is the contract. The Rust side is `src/native/gap_notes/`
-(`parse.rs`, `write.rs`, `join.rs`, `insight.rs`, `cli.rs`, and
-`vectors.rs`). The grammar owns the section grammar and row writer; the
+(`parse.rs`, `write.rs`, `join.rs`, `insight.rs`, `offer.rs`, `cli.rs`,
+and `vectors.rs`). The grammar owns the section grammar and row writer; the
 read-time join attaches pins to the day's `DaySpan` and publishes notes on
-every `day_span` producer. `bob gaps` lists and writes notes, and Log Recall
-indexes their phrases in the `gap` kind. Remaining painted surfaces land in
-later phases. The machine-readable parity vectors live in
-`tests/fixtures/gap_notes/vectors.json`: Rust runs `rows`, `write`, and
-`join`; the JavaScript twin in bob-ledger-tools runs `rows` and `write`
-verbatim.
+every `day_span` producer. The offer engine decides when a start, unplaced
+`x=` tail record, or late close earns a Gap Note card. `bob gaps` lists
+and writes notes, and Log Recall indexes their phrases in the `gap` kind.
+Remaining painted surfaces land in later phases. The machine-readable
+parity vectors live in `tests/fixtures/gap_notes/vectors.json`: Rust runs
+`rows`, `write`, `join`, and `offer`; the JavaScript twin in
+bob-ledger-tools runs `rows` and `write` verbatim.
 
 ## Row grammar
 
@@ -130,9 +131,78 @@ After `--`, the TEXT completion offers phrases from the Log Recall `gap`
 catalog in frecency order. Completing a phrase never writes it into the
 note; Enter submits the exact text to `bob gaps note`.
 
+`bob gaps offer -l LINE` is the client protocol for surfaces that edit the
+ledger themselves (Obsidian). It reads today's daily note and infers the
+gesture from the row at LINE: an open row that has started counts as a
+start; a closed row whose end is before now and is the day's latest end
+counts as a late close; anything else returns `offer: null`. JSON is
+`{schema_version: 1, ok, threshold_minutes, offer}`. The command never
+writes. With `gaps.note_prompt: off`, `offer` is always null.
+
+## Offer rule
+
+After a gesture's write lands, bob builds **at most one** offer from the
+rows that gesture touched, against the post-write ledger at the exact
+current minute. Offers exist for today only.
+
+| Gesture | Candidate |
+| --- | --- |
+| Start (`=`, `=name`, link starts, Obsidian start snippets) | The uncovered stretch that ends at the started row's start: the gap it just settled. Never the head stretch before the day's first session. |
+| Unplaced tail record (`x=`, `x=3`, `x=build2 x=fix3`) | The stretch ending at the stack's earliest start |
+| Close (`x`, `Nx`, Obsidian Ctrl+Enter) | When the closed row's end is before now: the open tail starting at that end. A close that is on time or early offers nothing. |
+| Never | Placed records and fills (`~`, `~n`, `~HHMM`, `~~`, `…+`), `+N`/`-N` resizes, hand edits, `bob gcal sync`, reconcile, `bob snooze wake` |
+
+A candidate survives only if it is at least `gaps.note_prompt` minutes
+long and has no attached note. Of the survivors, the one with the latest
+end wins. The offer's **key** is `YYYY-MM-DD@HHMM` of the stretch's start.
+That key is the same whether the gap is still open or already settled, so
+a reset start, or a start after a prompted late close, never asks twice.
+Clients remember dismissals in memory, per day, as
+`{key: minutes_at_dismissal}`. They re-offer only if the same key comes
+back at least one threshold longer. Two clients may each ask once about
+the same skipped gap. Plain `bob capture` never prompts; it prints one dim
+hint line instead.
+
+The offer JSON is precomputed by bob:
+
+```json
+{
+  "key": "2026-12-01@1115",
+  "date": "2026-12-01",
+  "pin": "1115",
+  "start": "11:15",
+  "end": "13:15",
+  "open": false,
+  "minutes": 120,
+  "fill": "x=~1115",
+  "before": {
+    "name": "MEET",
+    "start": "10:45",
+    "end": "11:15",
+    "clock": "worked"
+  },
+  "after": {
+    "name": "BUILD",
+    "start": "13:15",
+    "end": "13:15",
+    "clock": "worked",
+    "running": true
+  },
+  "display": {
+    "kicker": "GAP · 11:15–13:15 · 2h 00m",
+    "prompt": "What filled it?",
+    "hint": "◦ gap 11:15–13:15 · 2h 00m · note it: bob gaps note -- <what filled it>"
+  }
+}
+```
+
+For an open tail, `open` is `true`, `after` is `null`, and the kicker
+reads `OPEN GAP · since 10:25 · 25m`. `fill` is present only when the pin
+resolves to exactly that stretch.
+
 ## Conformance vectors
 
-`tests/fixtures/gap_notes/vectors.json` owns three groups with documented,
+`tests/fixtures/gap_notes/vectors.json` owns four groups with documented,
 language-neutral schemas (`schemas` in the fixture file):
 
 - `rows`: parse and diagnostics — section boundaries, CRLF, fences and
@@ -147,10 +217,17 @@ language-neutral schemas (`schemas` in the fixture file):
   reasons, and the noted / noteworthy counts. Cases include a fill that
   splits a gap, a deleted session that merges two noted gaps, a later
   edit that covers a pin, and an unbracketed open tail.
+- `offer` (Rust only): a daily note plus `now`, the offer threshold, and
+  the rows a gesture touched (`started`, `tail_recorded`, `closed`),
+  giving the offer JSON or `null`. Cases include a start that settles a
+  back-gap, a silent head stretch, the 14/15-minute threshold edge, an
+  already-noted gap, a late close that offers the open tail, an on-time
+  close, an unplaced `x=` stack, latest-end wins, and `off`.
 
 The typed loader (`vectors.rs`) rejects unknown groups, runners, and
 modes instead of skipping them.
 
 Plugins copy the fixture byte-for-byte into their
 `scripts/fixtures/gap_notes/` and run the `rows` and `write` groups
-verbatim. The `join` group is Rust-only until a later plugins phase.
+verbatim. The `join` and `offer` groups are Rust-only until later
+plugins phases.

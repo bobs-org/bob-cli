@@ -1,4 +1,4 @@
-//! `bob gaps list` and `bob gaps note`.
+//! `bob gaps list`, `bob gaps note`, and `bob gaps offer`.
 
 use std::{
     ffi::OsString,
@@ -17,6 +17,8 @@ use serde_json::Value;
 use super::{
     insight::GapNoteInsight,
     join::{AttachedNote, Join},
+    offer::{self, GapNoteOffer},
+    parse::parse_all_sections,
     GapNotesInputs,
 };
 use crate::native::{
@@ -30,6 +32,7 @@ use crate::native::{
 
 const LIST_NAME: &str = "bob gaps list";
 const NOTE_NAME: &str = "bob gaps note";
+const OFFER_NAME: &str = "bob gaps offer";
 const SCHEMA_VERSION: u32 = 1;
 
 const LIST_AFTER_HELP: &str = "\
@@ -48,6 +51,12 @@ Examples:\n  \\
   bob gaps note -a 1415 -c\n  \\
   bob gaps note -a 1415 -d -- lunch\n\n\
 Gap notes explain a gap; they never record or change time.";
+
+const OFFER_AFTER_HELP: &str = "\
+Examples:\n  \\
+  bob gaps offer -l 12\n  \\
+  bob gaps offer -l 12 -f json\n\n\
+Client protocol for Obsidian. It never writes. See docs/gap-notes.md.";
 
 #[derive(Debug, Clone)]
 struct GapTarget {
@@ -145,6 +154,14 @@ struct NoteReport {
     replaced: bool,
     cleared: bool,
     dry_run: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct OfferReport {
+    schema_version: u32,
+    ok: bool,
+    threshold_minutes: i64,
+    offer: Option<GapNoteOffer>,
 }
 
 #[derive(Debug)]
@@ -266,6 +283,38 @@ pub(crate) fn run_note(args: Vec<OsString>) -> i32 {
     }
 }
 
+pub(crate) fn run_offer(args: Vec<OsString>) -> i32 {
+    let mut command = offer_command();
+    let matches = match command.try_get_matches_from_mut(
+        iter::once(OsString::from(OFFER_NAME)).chain(args.iter().cloned()),
+    ) {
+        Ok(matches) => matches,
+        Err(error) => {
+            let json_mode = asks_for_json(&args);
+            let exit_code = error.exit_code();
+            print_clap_error(error, OFFER_NAME, json_mode);
+            return exit_code;
+        }
+    };
+    let json_mode = matches
+        .get_one::<String>("format")
+        .is_some_and(|format| format == "json");
+    match execute_offer(&matches) {
+        Ok(report) => {
+            if json_mode {
+                print_json(&report);
+            } else {
+                print_offer_human(&report);
+            }
+            0
+        }
+        Err(error) => {
+            print_error(&error, OFFER_NAME, json_mode);
+            error.exit_code
+        }
+    }
+}
+
 pub(crate) fn list_command() -> ClapCommand {
     ClapCommand::new(LIST_NAME)
         .about("List today's Gap Time and pinned notes (default)")
@@ -298,6 +347,58 @@ pub(crate) fn note_command() -> ClapCommand {
         .arg(help_arg())
         .arg(text_arg())
         .after_help(NOTE_AFTER_HELP)
+}
+
+pub(crate) fn offer_command() -> ClapCommand {
+    ClapCommand::new(OFFER_NAME)
+        .about("Client protocol: offer a Gap Note for a ledger line")
+        .long_about(
+            "Read today's daily note and, for the 1-based ledger LINE, offer at most one Gap Note. An open row that has started offers the settled back-gap. A closed row whose end is the day's latest end and is before now offers the open tail. Anything else returns offer: null. Clients remember dismissals by offer.key. This command never writes.",
+        )
+        .disable_help_flag(true)
+        .arg(bob_dir_arg())
+        .arg(format_arg())
+        .arg(help_arg())
+        .arg(line_arg())
+        .after_help(OFFER_AFTER_HELP)
+}
+
+fn execute_offer(matches: &ArgMatches) -> Result<OfferReport, GapError> {
+    let now = bob_env::current_datetime();
+    let today = now.date();
+    let vault = bob_dir(matches);
+    let path = vault.join(NoteSubject::day_path(today));
+    let contents = read_daily(&path)?;
+    let gaps = config::load_gaps_config(&config::config_path())
+        .map_err(|error| GapError::new("config", error.to_string()))?;
+    let threshold = super::threshold_minutes(gaps.note_prompt);
+    let line = *matches.get_one::<usize>("line").expect("required --line");
+    let offer = if gaps.note_prompt.minutes().is_none() {
+        None
+    } else {
+        let rows = day_span::adapter::adapt_contents(&contents);
+        let notes = parse_all_sections(&contents.lines().collect::<Vec<_>>())
+            .into_iter()
+            .flat_map(|section| section.rows)
+            .collect::<Vec<_>>();
+        let now_minutes = now_minutes(now);
+        offer::infer_gesture(&rows, line, now_minutes).and_then(|gesture| {
+            offer::offer(
+                &rows,
+                &notes,
+                today,
+                now_minutes,
+                threshold,
+                &[(line, gesture)],
+            )
+        })
+    };
+    Ok(OfferReport {
+        schema_version: SCHEMA_VERSION,
+        ok: true,
+        threshold_minutes: threshold,
+        offer,
+    })
 }
 
 fn execute_list(matches: &ArgMatches) -> Result<ListReport, GapError> {
@@ -926,6 +1027,18 @@ fn list_note(note: &AttachedNote) -> GapListNote {
     }
 }
 
+fn print_offer_human(report: &OfferReport) {
+    let styler = Styler::detect();
+    match &report.offer {
+        Some(offer) => {
+            println!("{}", offer.display.kicker);
+            println!("{}", offer.display.prompt);
+            println!("{}", styler.dim(&offer.display.hint));
+        }
+        None => println!("no offer"),
+    }
+}
+
 fn print_list_human(report: &ListReport) {
     let styler = Styler::detect();
     let day = serde_json::from_value::<Value>(report.day_span.clone()).ok();
@@ -1012,8 +1125,7 @@ fn print_list_human(report: &ListReport) {
         for note in &report.covered {
             let session = note.session_name.as_deref().unwrap_or("session");
             println!(
-                "  {} {} {} — covered by {}–{} {}",
-                "◦",
+                "  ◦ {} {} — covered by {}–{} {}",
                 note.at,
                 note.text,
                 note.session_start,
@@ -1023,8 +1135,7 @@ fn print_list_human(report: &ListReport) {
         }
         for note in &report.outside {
             println!(
-                "  {} {} {} — {}",
-                "◦",
+                "  ◦ {} {} — {}",
                 note.at,
                 note.text,
                 outside_reason(&note.reason)
@@ -1292,6 +1403,16 @@ fn range_arg() -> Arg {
         .help("Add phrase totals over a Stats range")
 }
 
+fn line_arg() -> Arg {
+    Arg::new("line")
+        .long("line")
+        .short('l')
+        .value_name("LINE")
+        .value_parser(clap::value_parser!(usize))
+        .required(true)
+        .help("1-based ledger line whose start or late close may offer a note")
+}
+
 fn unnoted_arg() -> Arg {
     Arg::new("unnoted")
         .long("unnoted")
@@ -1346,14 +1467,20 @@ mod tests {
     fn list_and_note_help_are_built_with_sorted_public_options() {
         let list = list_command();
         let note = note_command();
+        let offer = offer_command();
         list.clone().debug_assert();
         note.clone().debug_assert();
+        offer.clone().debug_assert();
         assert_eq!(list.get_name(), LIST_NAME);
         assert_eq!(note.get_name(), NOTE_NAME);
+        assert_eq!(offer.get_name(), OFFER_NAME);
         assert!(list
             .get_arguments()
             .any(|arg| arg.get_long() == Some("range")));
         assert!(note.get_arguments().any(|arg| arg.get_short() == Some('a')));
+        assert!(offer
+            .get_arguments()
+            .any(|arg| arg.get_short() == Some('l')));
     }
 
     #[test]
