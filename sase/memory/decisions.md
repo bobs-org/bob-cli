@@ -134,7 +134,7 @@ place.
       drawer, a leading # names one, and note-less @file+id files each bullet as a note.
 21. **Capture Expands Unique Type Prefixes** (`capture-expands-unique-type-prefixes`)
     - Bob may auto-apply only a visible, parser-safe unique prefix of one configured
-      type in task-type and Pomodoro name completion.
+      type; the Mac applies that proposal after one typed character.
 22. **Capture Links A Dependency-Blocked Task By Dropping Its Prerequisites**
     (`capture-link-drops-blocking-deps`) - Typing an existing-task capture link on a
     task Blocked only by its own open prerequisites drops those links and then performs

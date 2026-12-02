@@ -7,7 +7,7 @@ metadata:
     - unique type prefix completion
 summary: >-
   Bob may auto-apply only a visible, parser-safe unique prefix of one
-  configured type in task-type and Pomodoro name completion.
+  configured type; the Mac applies that proposal after one typed character.
 ---
 
 # Capture Expands Unique Type Prefixes
@@ -30,6 +30,18 @@ The additive proposal carries the target row index, peel text and caret, and
 Pomodoro `overtype` where relevant; the JSON schema and capture grammar do not
 change.
 
+The Mac is a [[decisions:mac-capture-is-a-thin-client]]: it applies Bob's
+replacement after one live typed character, as its own undo group, when draft,
+caret, and generation still match. Expansion is marker-only. Backspace peels
+to Bob's `peel` and reopens the menu; ⌘Z restores the literal typed text;
+neither re-expands. Tab on the armed state inserts the row's type lead or is
+consumed; a Return within ~350 ms of the expansion, including a Return held
+while Bob answers, acts as that Tab. Remaining `=`/`x=` name letters are
+absorbed case-insensitively; `#` absorbs one trailing Space and no letters.
+Each menu row underlines Bob's `accelerator` prefix. Hidden configured types
+block uniqueness per [[decisions:theme-hide-is-recent-only]] and are never
+the expansion target.
+
 Existing Pomodoro-name selection keeps its established prefix fallback when
 no `auto_apply` proposal applies. This decision does not require an exact
 commit to select an existing session.
@@ -39,7 +51,8 @@ ambiguous or parser-invalid edit. Bob already owns the configured vocabulary,
 Today-name collisions, candidate visibility, replacement spelling, and
 capture parser, so the proposal uses those same facts and lets clients treat
 it as a hint. Keeping the fields additive and optional lets older clients
-continue to show the menu.
+continue to show the menu. The Mac applies those bytes; it does not decide
+eligibility.
 
 Rejected alternatives:
 
@@ -50,17 +63,25 @@ Rejected alternatives:
 - **Making prefix expansion a new session-selection rule.** Existing
   selection fallback remains in force when completion cannot prove a unique
   configured prefix.
-- **Moving candidate matching or parsing into each client.** Clients would
-  risk different results from Bob's configured types, Today blockers, or
-  grammar.
+- **Moving candidate matching or parsing into each client / client-side row
+  counting.** Clients would risk different results from Bob's configured
+  types, Today blockers, or grammar. Visible-row count is not uniqueness.
+- **The rewrite lane.** Expansion is a completion apply, not a
+  `capture-rewrite`, so a failed or stale rewrite cannot leave a prefix in
+  the draft.
+- **Expand-with-lead.** Applying the type and its title word in one step
+  would skip the marker-only expansion and the Tab-for-lead reflex.
+- **Letter absorption on `#`.** Prose follows the type marker, so remaining
+  name letters must type into the title.
 
 **Cost.** Clients that want the shortcut must consume `auto_apply` and
 `accelerator`; clients that ignore them retain the existing picker. Completion
 performs an editor reparse only for visible configured rows in the three
-eligible contexts.
+eligible contexts. Vocabulary drift changes which prefixes expand.
 
 **Reopens when.** Bryan wants different eligible contexts, ambiguity rules, or
 client behavior for configured type expansion.
 
 Evidence: `plan:202612/capture_type_unique_prefix_expansion.md`;
-`docs/capture.md`; this phase's commit.
+`research:202612/capture_type_auto_apply/capture_type_auto_apply.md`;
+`docs/capture.md`; this epic's commits.
