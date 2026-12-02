@@ -34,6 +34,43 @@ pub(crate) mod rename;
 pub(crate) mod routing;
 pub(crate) mod scan;
 
+thread_local! {
+    /// Per-thread request-scoped theme catalog. One `capture --dry-run`
+    /// shares a single `Catalog` across the task-theme context, the type
+    /// agreement pass, and both budget appends, while separate batches and
+    /// threads never share. The cached catalog is disk-only; staged text
+    /// is layered by the callers, so sharing never hides staged edits.
+    /// Only full (`fresh == false`, unrestricted-area) loads are cached;
+    /// key-narrowed and fresh loads always read through.
+    static REQUEST_CATALOG_CACHE: std::cell::RefCell<
+        Option<(PathBuf, NaiveDate, Catalog)>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+/// Clear the per-thread request theme catalog. Called once at the start
+/// of every capture batch.
+pub(crate) fn clear_request_catalog_cache() {
+    REQUEST_CATALOG_CACHE.with(|slot| {
+        *slot.borrow_mut() = None;
+    });
+}
+
+fn shared_catalog(vault: &Path, today: NaiveDate) -> Option<Catalog> {
+    REQUEST_CATALOG_CACHE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|(path, date, _)| path == vault && *date == today)
+            .map(|(_, _, catalog)| catalog.clone())
+    })
+}
+
+fn store_shared_catalog(vault: &Path, today: NaiveDate, catalog: &Catalog) {
+    REQUEST_CATALOG_CACHE.with(|slot| {
+        *slot.borrow_mut() =
+            Some((vault.to_path_buf(), today, catalog.clone()));
+    });
+}
+
 #[cfg(test)]
 static CATALOG_LOAD_COUNTS: std::sync::Mutex<Vec<(PathBuf, usize)>> =
     std::sync::Mutex::new(Vec::new());
@@ -450,6 +487,13 @@ impl Catalog {
         live: Option<&crate::native::capture_pomodoros::PomodoroScan>,
         cached_areas: Option<BTreeMap<String, Option<Hue>>>,
     ) -> std::io::Result<Self> {
+        let cacheable = !fresh
+            && area_keys.is_none()
+            && cached_areas.is_none()
+            && live.is_none();
+        if cacheable && let Some(cached) = shared_catalog(vault, today) {
+            return Ok(cached);
+        }
         #[cfg(test)]
         bump_catalog_load_count(vault);
         let sources = config::load_theme_sources();
@@ -476,7 +520,7 @@ impl Catalog {
                 cached_areas.unwrap_or_else(|| scan::scan_root_areas(vault))
             }
         };
-        Ok(Self {
+        let catalog = Self {
             today,
             records,
             days,
@@ -487,7 +531,11 @@ impl Catalog {
             themes: sources.themes,
             config_warning: sources.warning,
             warnings,
-        })
+        };
+        if cacheable {
+            store_shared_catalog(vault, today, &catalog);
+        }
+        Ok(catalog)
     }
 
     pub(crate) fn get(&self, key: &str) -> Option<&ThemeRecord> {

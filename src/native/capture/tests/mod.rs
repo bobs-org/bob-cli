@@ -35,6 +35,7 @@ mod clip_sites;
 mod commit;
 mod grammar;
 mod placement;
+mod preview_context;
 mod started;
 mod template;
 mod type_marker;

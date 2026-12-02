@@ -176,6 +176,8 @@ compare paired relative runs.
 | Unchanged drawer, relation-label, and theme TTL sweeps do not write caches | cache sweeps | Added by the caches phase |
 | Split completion loads its theme catalog at most once per call | split candidates | Added by the caches phase |
 | Drawer completion and catalog rows stay byte-identical across cold, warm, and bypass runs | drawer pickers | Added by the caches phase |
+| One dry-run shares one settings read, one theme catalog, one note catalog walk, one resolver index | dry-run plain/typed/link/start | Added by the preview phase |
+| Plain new-task preview opens no more files than before (no snapshot reads, no catalog walk) | dry-run-plain | Added by the preview phase |
 
 ### Mentions (this phase)
 
@@ -195,6 +197,33 @@ Full A/B across all lanes was not possible: the installed bob predates the
 backslash Go To break (`a5d1823b`), so `complete-slash` drafts differ and the
 bench stops before comparing. Mac numbers owed: `roost` not found on this
 host, so the Mac re-run stays with `accept`.
+
+### Preview (this phase)
+
+One shared lazy request context per `capture --dry-run`: a single
+Tasks-plugin settings read, a single theme `Catalog`, a single note catalog
+walk, and a single link-resolver basename index across the planner and the
+budget's before/after close vaults. The caches are per-thread and cleared at
+each batch start; staged overlays stay in the planner and vaults, so dry-run
+JSON stays byte-identical. `THEME_CATALOG_LOADS` is now vault-keyed.
+
+Athena release A/B (installed bob vs new release, `BOB_DIR=~/bob`, 5 runs,
+1 warmup, private per-binary cache seeded from the live cache):
+
+- `dry-run-plain`: old p50 10.3 ms / p95 11.2 ms → new p50 11.1 ms / p95
+  14.3 ms, 894 bytes identical (noise).
+- `dry-run-typed`: old p50 55.1 ms / p95 278.1 ms → new p50 22.3 ms / p95
+  23.6 ms, 1298 bytes identical.
+- `dry-run-link`: old p50 148.9 ms / p95 545.8 ms → new p50 46.7 ms / p95
+  50.0 ms, 1783 bytes identical.
+- `dry-run-start`: old p50 180.8 ms / p95 196.9 ms → new p50 20.7 ms / p95
+  23.8 ms, 1735 bytes identical.
+
+Counter guards (`capture/tests/preview_context.rs`) pin per dry-run: ≤1
+settings read, ≤1 full theme catalog load, ≤1 note-catalog walk, ≤1 resolver
+index build; plain previews read no snapshot bytes and walk no catalog.
+Mac numbers owed: `roost` not found on this host, so the Mac re-run stays
+with `accept`.
 
 ## Related
 

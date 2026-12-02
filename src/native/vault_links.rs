@@ -165,12 +165,80 @@ impl LinkResolution {
     }
 }
 
+thread_local! {
+    /// Per-thread request-scoped resolver index. One `capture --dry-run`
+    /// shares a single lazily built basename index across the budget's
+    /// before/after close vaults and every `SnapshotCloseVault` the
+    /// planner builds, while separate batches and threads never share.
+    /// Staged-batch overlays stay in the vault structs; this index is
+    /// disk-only, so sharing it never hides staged text.
+    static REQUEST_RESOLVER_INDEX: std::cell::RefCell<
+        Option<(PathBuf, std::sync::Arc<NoteIndex>)>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+static RESOLVER_INDEX_BUILD_COUNTS: std::sync::Mutex<Vec<(PathBuf, usize)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(crate) fn test_resolver_index_build_count(vault: &Path) -> usize {
+    RESOLVER_INDEX_BUILD_COUNTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .find_map(|(path, count)| (path == vault).then_some(*count))
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+fn bump_resolver_index_build_count(vault: &Path) {
+    let mut counts = RESOLVER_INDEX_BUILD_COUNTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some((_, count)) = counts.iter_mut().find(|(path, _)| path == vault)
+    {
+        *count += 1;
+    } else {
+        counts.push((vault.to_path_buf(), 1));
+    }
+}
+
+/// Clear the per-thread request resolver index. Called once at the start
+/// of every capture batch.
+pub(crate) fn clear_request_resolver_index() {
+    REQUEST_RESOLVER_INDEX.with(|slot| {
+        *slot.borrow_mut() = None;
+    });
+}
+
+fn shared_resolver_index(root: &Path) -> Option<std::sync::Arc<NoteIndex>> {
+    REQUEST_RESOLVER_INDEX.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|(path, _)| path == root)
+            .map(|(_, index)| std::sync::Arc::clone(index))
+    })
+}
+
+fn store_shared_resolver_index(
+    root: &Path,
+    index: NoteIndex,
+) -> std::sync::Arc<NoteIndex> {
+    let shared = std::sync::Arc::new(index);
+    REQUEST_RESOLVER_INDEX.with(|slot| {
+        *slot.borrow_mut() =
+            Some((root.to_path_buf(), std::sync::Arc::clone(&shared)));
+    });
+    shared
+}
+
 /// Resolves a link's exact path without walking the vault. The basename index
 /// is built only when that exact path is absent and a basename fallback can
 /// apply.
 pub(crate) struct VaultLinkResolver {
     root: PathBuf,
-    index: OnceLock<NoteIndex>,
+    index: OnceLock<std::sync::Arc<NoteIndex>>,
     #[cfg(test)]
     index_builds: std::sync::atomic::AtomicUsize,
 }
@@ -188,8 +256,24 @@ impl VaultLinkResolver {
     /// Return the same vault-wide note index used for basename fallback.
     /// Callers that need to resolve several links can share the scanned index
     /// rather than duplicating the resolver's visibility and ordering rules.
+    /// One `capture --dry-run` shares a single request-scoped index across
+    /// every resolver; staged overlays stay in the vault structs.
     pub(crate) fn note_index(&self) -> &NoteIndex {
-        self.index.get_or_init(|| self.build_index())
+        self.index.get_or_init(|| self.shared_or_build_index())
+    }
+
+    fn shared_or_build_index(&self) -> std::sync::Arc<NoteIndex> {
+        if let Some(shared) = shared_resolver_index(&self.root) {
+            return shared;
+        }
+        #[cfg(test)]
+        bump_resolver_index_build_count(&self.root);
+        #[cfg(test)]
+        self.index_builds
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut paths = Vec::new();
+        collect_markdown_paths(&self.root, &self.root, &mut paths);
+        store_shared_resolver_index(&self.root, NoteIndex::from_paths(paths))
     }
 
     pub(crate) fn resolve(
@@ -207,7 +291,7 @@ impl VaultLinkResolver {
             return LinkResolution::Found(candidate);
         }
         self.index
-            .get_or_init(|| self.build_index())
+            .get_or_init(|| self.shared_or_build_index())
             .resolve_detailed(Some(current_path), target)
     }
 
@@ -225,7 +309,7 @@ impl VaultLinkResolver {
             return vec![candidate];
         }
         self.index
-            .get_or_init(|| self.build_index())
+            .get_or_init(|| self.shared_or_build_index())
             .basename_candidates(target)
     }
 
@@ -240,7 +324,7 @@ impl VaultLinkResolver {
             return Vec::new();
         }
         let threshold = (needle.chars().count() / 3).max(2);
-        let index = self.index.get_or_init(|| self.build_index());
+        let index = self.index.get_or_init(|| self.shared_or_build_index());
         let mut scored = index
             .known_stems()
             .into_iter()
@@ -261,15 +345,6 @@ impl VaultLinkResolver {
     #[cfg(test)]
     fn index_was_built(&self) -> bool {
         self.index_builds.load(std::sync::atomic::Ordering::Relaxed) > 0
-    }
-
-    fn build_index(&self) -> NoteIndex {
-        #[cfg(test)]
-        self.index_builds
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut paths = Vec::new();
-        collect_markdown_paths(&self.root, &self.root, &mut paths);
-        NoteIndex::from_paths(paths)
     }
 }
 

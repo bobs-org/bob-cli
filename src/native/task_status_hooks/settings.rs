@@ -1,12 +1,73 @@
 //! Obsidian Tasks settings read, parse, and validation.
 use super::*;
+use std::cell::RefCell;
+
+thread_local! {
+    /// Per-thread request-scoped Tasks settings cache. `plan_capture_batch`
+    /// clears it at batch start so one `capture --dry-run` shares a single
+    /// settings read across the planner, the budget's before/after vaults,
+    /// and every link-clock context, while separate batches and threads
+    /// never observe each other's vaults.
+    static REQUEST_SETTINGS_CACHE: RefCell<Option<(PathBuf, TasksSettings)>> =
+        const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+static SETTINGS_READ_COUNTS: std::sync::Mutex<Vec<(PathBuf, usize)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(crate) fn test_settings_read_count(vault: &Path) -> usize {
+    SETTINGS_READ_COUNTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .find_map(|(path, count)| (path == vault).then_some(*count))
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+fn bump_settings_read_count(vault: &Path) {
+    let mut counts = SETTINGS_READ_COUNTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some((_, count)) = counts.iter_mut().find(|(path, _)| path == vault)
+    {
+        *count += 1;
+    } else {
+        counts.push((vault.to_path_buf(), 1));
+    }
+}
+
+/// Clear the per-thread request settings cache. Called once at the start
+/// of every capture batch so a new dry-run never reuses a previous
+/// request's settings.
+pub(crate) fn clear_request_settings_cache() {
+    REQUEST_SETTINGS_CACHE.with(|slot| {
+        *slot.borrow_mut() = None;
+    });
+}
 
 pub(crate) fn read_tasks_settings(vault: &Path) -> TasksSettings {
+    if let Some(cached) = REQUEST_SETTINGS_CACHE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|(path, _)| path == vault)
+            .map(|(_, settings)| settings.clone())
+    }) {
+        return cached;
+    }
+    #[cfg(test)]
+    bump_settings_read_count(vault);
     let path = vault.join(TASKS_SETTINGS);
-    match fs::read_to_string(&path) {
+    let settings = match fs::read_to_string(&path) {
         Ok(contents) => parse_tasks_settings(&path, Some(&contents)),
         Err(_) => parse_tasks_settings(&path, None),
-    }
+    };
+    REQUEST_SETTINGS_CACHE.with(|slot| {
+        *slot.borrow_mut() = Some((vault.to_path_buf(), settings.clone()));
+    });
+    settings
 }
 
 pub(crate) fn parse_tasks_settings(

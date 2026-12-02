@@ -312,8 +312,11 @@ pub(crate) use reconcile::{
 pub(crate) use references::{
     leading_indentation_width, nearest_parent_list_item,
 };
+#[cfg(test)]
+pub(crate) use settings::test_settings_read_count;
 pub(crate) use settings::{
-    parse_tasks_settings, read_tasks_settings, validate_blocked_status,
+    clear_request_settings_cache, parse_tasks_settings, read_tasks_settings,
+    validate_blocked_status,
 };
 
 /// Vault-relative path of the Obsidian Tasks plugin settings file.

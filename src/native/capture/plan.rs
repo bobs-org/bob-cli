@@ -282,6 +282,12 @@ fn plan_capture_batch_inner(
     config_path: Option<&Path>,
     typed_items: Option<Vec<ParsedCaptureItem>>,
 ) -> Result<PlannedCaptureBatch, CaptureError> {
+    // One shared lazy request context per dry-run: a single settings read,
+    // a single theme Catalog, and a single resolver index across the
+    // planner and the budget's before/after close vaults. Clearing here
+    // starts a fresh request; the thread-local caches below share within
+    // this batch while staged overlays stay in the planner/vaults.
+    super::request_context::clear_for(&request.bob_dir);
     // A forced `-r` route is an allowed explicit ref parent; every other
     // forced destination or clip flag keeps the item a task.
     // Forced `--route/--section/--task/--task-ref/--drawer` modes keep

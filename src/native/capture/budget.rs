@@ -54,22 +54,37 @@ pub(super) struct CapturePlanBudget {
 }
 
 #[cfg(test)]
-pub(super) static THEME_CATALOG_LOADS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+static THEME_CATALOG_LOADS: std::sync::Mutex<Vec<(PathBuf, usize)>> =
+    std::sync::Mutex::new(Vec::new());
 
 #[cfg(test)]
 pub(super) fn reset_theme_catalog_loads() {
-    THEME_CATALOG_LOADS.store(0, std::sync::atomic::Ordering::SeqCst);
+    THEME_CATALOG_LOADS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clear();
 }
 
 #[cfg(test)]
 pub(super) fn theme_catalog_loads() -> usize {
-    THEME_CATALOG_LOADS.load(std::sync::atomic::Ordering::SeqCst)
+    THEME_CATALOG_LOADS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .map(|(_, count)| *count)
+        .sum()
 }
 
 #[cfg(test)]
-fn record_theme_catalog_load() {
-    THEME_CATALOG_LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+fn record_theme_catalog_load(vault: &Path) {
+    let mut loads = THEME_CATALOG_LOADS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some((_, count)) = loads.iter_mut().find(|(path, _)| path == vault) {
+        *count += 1;
+    } else {
+        loads.push((vault.to_path_buf(), 1));
+    }
 }
 
 /// Attach catalog-backed refs to capture destinations and the changed plan
@@ -107,7 +122,7 @@ pub(super) fn append_theme_refs(
     let day_file = pomodoro::day_file_for(&request.bob_dir);
     let today = super::super::capture_pomodoros_agenda::agenda_date(&day_file);
     #[cfg(test)]
-    record_theme_catalog_load();
+    record_theme_catalog_load(&request.bob_dir);
     let Ok(catalog) = super::super::pomodoro_themes::Catalog::load(
         &request.bob_dir,
         today,
@@ -189,7 +204,7 @@ pub(super) fn append_unconfigured_theme_warnings(
     }
     let today = super::super::capture_pomodoros_agenda::agenda_date(&day_file);
     #[cfg(test)]
-    record_theme_catalog_load();
+    record_theme_catalog_load(&request.bob_dir);
     let Ok(catalog) = super::super::pomodoro_themes::Catalog::load(
         &request.bob_dir,
         today,
