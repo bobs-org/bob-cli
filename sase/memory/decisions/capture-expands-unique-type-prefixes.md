@@ -44,6 +44,10 @@ Each menu row underlines Bob's `accelerator` prefix. Hidden configured types
 block uniqueness per [[decisions:theme-hide-is-recent-only]] and are never
 the expansion target.
 
+Superseded in part: the lead clause (marker-only expansion, Tab-for-lead,
+Return grace, and the rejected expand-with-lead) is retired by
+[[decisions:capture-type-expansion-types-the-lead]].
+
 Existing Pomodoro-name selection keeps its established prefix fallback when
 no `auto_apply` proposal applies. This decision does not require an exact
 commit to select an existing session.
@@ -73,9 +77,6 @@ Rejected alternatives:
   the draft.
 - **Expand-with-lead.** Applying the type and its title word in one step
   would skip the marker-only expansion and the Tab-for-lead reflex.
-- The lead clause (marker-only expansion, Tab-for-lead, Return grace, and
-  the rejected expand-with-lead) is retired by
-  [[decisions:capture-type-expansion-types-the-lead]].
 - **Letter absorption on `#`.** Prose follows the type marker, so remaining
   name letters must type into the title.
 

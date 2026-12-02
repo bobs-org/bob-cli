@@ -178,8 +178,9 @@ fn unique_type_expansion_rows_keep_their_configured_leads() {
     let (vault, config) = leads_fixture(temp.path());
 
     let write = complete_end(temp.path(), &vault, &config, "#w");
-    let write_index = write["auto_apply"]["index"].as_u64().expect("auto_apply index")
-        as usize;
+    let write_index = write["auto_apply"]["index"]
+        .as_u64()
+        .expect("auto_apply index") as usize;
     let write_row = &write["candidates"][write_index];
     assert_eq!(write_row["name"], "WRITE", "{write}");
     assert_eq!(
@@ -194,8 +195,9 @@ fn unique_type_expansion_rows_keep_their_configured_leads() {
     );
 
     let build = complete_end(temp.path(), &vault, &config, "#b");
-    let build_index = build["auto_apply"]["index"].as_u64().expect("auto_apply index")
-        as usize;
+    let build_index = build["auto_apply"]["index"]
+        .as_u64()
+        .expect("auto_apply index") as usize;
     let build_row = &build["candidates"][build_index];
     assert_eq!(build_row["name"], "BUILD", "{build}");
     assert_eq!(build_row["lead"]["text"], "Build", "{build}");
