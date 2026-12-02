@@ -891,6 +891,15 @@ pub(crate) fn field_inputs_from_intent(
 pub(crate) fn record_note_inputs(
     intent: &RecordNoteIntent,
 ) -> Vec<RecordNoteInput> {
+    record_note_inputs_with_clip_rows(intent, &HashMap::new())
+}
+
+/// Convert record-note content to engine inputs, inserting clipboard rows
+/// at their owning line. `clip_rows` is keyed by per-item source ordinal.
+pub(crate) fn record_note_inputs_with_clip_rows(
+    intent: &RecordNoteIntent,
+    clip_rows: &HashMap<usize, Vec<String>>,
+) -> Vec<RecordNoteInput> {
     let mut inputs = Vec::new();
     if intent.action == super::capture_language::record::RecordAction::Update
         && !intent.title.is_empty()
@@ -901,25 +910,92 @@ pub(crate) fn record_note_inputs(
             section: false,
         });
     }
+    if let Some(rows) = clip_rows.get(&intent.parent_source.ordinal) {
+        inputs.extend(rows.iter().map(|row| RecordNoteInput::bullet(row)));
+    }
     for group in &intent.notes {
         if let Some(section) = group.section.as_deref() {
             let mut children = Vec::new();
             for line in &group.lines {
-                children.push(line.text.clone());
-                children.extend(note_child_texts(&line.children));
+                append_section_line(&mut children, line, clip_rows);
+                for child in &line.children {
+                    append_section_line(&mut children, child, clip_rows);
+                }
+            }
+            if let Some(source) = &group.section_source
+                && let Some(rows) = clip_rows.get(&source.ordinal)
+            {
+                children.extend(rows.iter().cloned());
             }
             inputs.push(RecordNoteInput::section(section, children));
         } else {
             for line in &group.lines {
+                if line.slot {
+                    if let Some(rows) = clip_rows.get(&line.source.ordinal) {
+                        inputs.extend(
+                            rows.iter().map(|row| RecordNoteInput::bullet(row)),
+                        );
+                    }
+                    continue;
+                }
+                let mut children = Vec::new();
+                for child in &line.children {
+                    append_note_child(&mut children, child, clip_rows);
+                }
+                if let Some(rows) = clip_rows.get(&line.source.ordinal) {
+                    children.extend(rows.iter().cloned());
+                }
                 inputs.push(RecordNoteInput {
                     text: line.text.clone(),
-                    children: note_child_texts(&line.children),
+                    children,
                     section: false,
                 });
             }
         }
     }
     inputs
+}
+
+fn append_section_line(
+    children: &mut Vec<String>,
+    line: &super::capture_language::record::RecordNoteLine,
+    clip_rows: &HashMap<usize, Vec<String>>,
+) {
+    if line.slot {
+        if let Some(rows) = clip_rows.get(&line.source.ordinal) {
+            children.extend(rows.iter().cloned());
+        }
+        return;
+    }
+    let mut rendered = line.text.clone();
+    if let Some(rows) = clip_rows.get(&line.source.ordinal) {
+        for row in rows {
+            rendered.push_str("\n  - ");
+            rendered.push_str(row);
+        }
+    }
+    children.push(rendered);
+}
+
+fn append_note_child(
+    children: &mut Vec<String>,
+    line: &super::capture_language::record::RecordNoteLine,
+    clip_rows: &HashMap<usize, Vec<String>>,
+) {
+    if line.slot {
+        if let Some(rows) = clip_rows.get(&line.source.ordinal) {
+            children.extend(rows.iter().cloned());
+        }
+        return;
+    }
+    let mut rendered = line.text.clone();
+    if let Some(rows) = clip_rows.get(&line.source.ordinal) {
+        for row in rows {
+            rendered.push_str("\n    - ");
+            rendered.push_str(row);
+        }
+    }
+    children.push(rendered);
 }
 
 /// Convert an engine value to its machine-readable JSON form. Parse output
@@ -952,12 +1028,6 @@ pub(crate) fn record_value_json(
             serde_json::Value::Array(values.iter().map(scalar).collect())
         }
     }
-}
-
-fn note_child_texts(
-    lines: &[crate::native::capture_language::record::RecordNoteLine],
-) -> Vec<String> {
-    lines.iter().map(|line| line.text.clone()).collect()
 }
 
 /// Teaching copy for a path collision: name the existing file and offer
@@ -1020,6 +1090,15 @@ mod tests {
         FieldInputState, RecordCreateRequest, RecordsConfig,
     };
     use chrono::NaiveDate;
+
+    fn no_clip_source() -> crate::native::capture_language::ClipSourceIdentity {
+        crate::native::capture_language::ClipSourceIdentity {
+            line: 1,
+            start: 0,
+            end: 0,
+            ordinal: 0,
+        }
+    }
 
     const CONFIG: &str = r#"records:
   restaurant:
@@ -1167,6 +1246,9 @@ mod tests {
             update_stem: None,
             fields: Vec::new(),
             notes: Vec::new(),
+            clip: None,
+            clip_range: None,
+            parent_source: no_clip_source(),
             route_range: (0, 5),
             title_range: Some((6, 6 + title.len())),
             stem_range: None,
@@ -1307,6 +1389,9 @@ mod tests {
             update_stem: None,
             fields: Vec::new(),
             notes: Vec::new(),
+            clip: None,
+            clip_range: None,
+            parent_source: no_clip_source(),
             route_range: (0, 5),
             title_range: Some((6, 16)),
             stem_range: None,
@@ -1320,6 +1405,9 @@ mod tests {
             update_stem: Some("ramen".to_owned()),
             fields: Vec::new(),
             notes: Vec::new(),
+            clip: None,
+            clip_range: None,
+            parent_source: no_clip_source(),
             route_range: (0, 5),
             title_range: None,
             stem_range: Some((6, 11)),
@@ -1518,6 +1606,9 @@ mod tests {
                 update_stem: None,
                 fields: Vec::new(),
                 notes: Vec::new(),
+                clip: None,
+                clip_range: None,
+                parent_source: no_clip_source(),
                 route_range: (route_start, route_start + route.len()),
                 title_range: Some((title_start, title_start + title.len())),
                 stem_range: None,

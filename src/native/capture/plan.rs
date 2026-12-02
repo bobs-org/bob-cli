@@ -344,27 +344,6 @@ fn plan_capture_batch_inner(
             &options,
         )?
     };
-    if (request.forced_clip.is_some()
-        || parsed_draft.items.iter().any(|item| {
-            matches!(
-                item.parsed.kind,
-                CaptureKind::RecordNote { .. }
-                    | CaptureKind::RecordUpdate { .. }
-            ) && item.parsed.has_clip_site()
-        }))
-        && parsed_draft.items.iter().any(|item| {
-            matches!(
-                item.parsed.kind,
-                CaptureKind::RecordNote { .. }
-                    | CaptureKind::RecordUpdate { .. }
-            )
-        })
-    {
-        return Err(CaptureError::usage_code(
-            "record notes do not support task clipboard modifiers; remove `--clip` or `%c`",
-            "record_marker_unsupported",
-        ));
-    }
     if parsed_draft.template.is_some() && request.forced_clip.is_some() {
         return Err(CaptureError::usage_code(
             "a template can't capture the clipboard: `%c` would repeat once per row",
@@ -3087,6 +3066,8 @@ fn plan_capture_item_inner(
             now,
             today,
             planner,
+            clip_reservations,
+            clip_snapshot,
             record_context,
             warnings,
         );

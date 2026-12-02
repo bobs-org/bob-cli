@@ -1,14 +1,14 @@
 //! Record-note planning: engine create and update plans staged through
 //! the capture batch overlay.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::*;
 use crate::native::albums::{parse_album_declaration, write as album_write};
 use crate::native::capture_language::record::RecordNoteIntent;
 use crate::native::capture_record::{
-    collision_message, field_inputs_from_intent, record_note_inputs,
-    record_value_json, CaptureRecordContext,
+    collision_message, field_inputs_from_intent, record_value_json,
+    CaptureRecordContext,
 };
 use crate::native::records::{
     self, FieldKind, PlanUpdateRequest, RecordCatalog, RecordCreatePlan,
@@ -23,13 +23,34 @@ pub(super) fn plan_record_note_item(
     now: chrono::NaiveDateTime,
     today: NaiveDate,
     planner: &mut CaptureBatchPlanner,
+    clip_reservations: &mut capture_clip::ClipReservations,
+    clip_snapshot: &mut plan::ClipSnapshot,
     record_context: &mut CaptureRecordContext,
     warnings: &mut Vec<CaptureWarning>,
 ) -> Result<PlannedCaptureItem, CaptureError> {
+    let intent = match parsed_item.parsed.kind.clone() {
+        CaptureKind::RecordNote { intent }
+        | CaptureKind::RecordUpdate { intent } => intent,
+        _ => {
+            return Err(CaptureError::io(
+                "record-note capture invariant failed: wrong capture kind",
+            ));
+        }
+    };
+    let (clip_sites, clip_rows) = plan_record_clip_sites(
+        request,
+        &intent,
+        now,
+        clip_reservations,
+        clip_snapshot,
+        warnings,
+    )?;
     match parsed_item.parsed.kind.clone() {
         CaptureKind::RecordNote { intent } => plan_record_create_item(
             request,
             intent,
+            clip_sites,
+            clip_rows,
             now,
             today,
             planner,
@@ -39,6 +60,8 @@ pub(super) fn plan_record_note_item(
         CaptureKind::RecordUpdate { intent } => plan_record_update_item(
             request,
             intent,
+            clip_sites,
+            clip_rows,
             today,
             planner,
             record_context,
@@ -53,6 +76,8 @@ pub(super) fn plan_record_note_item(
 fn plan_record_create_item(
     request: &CaptureRequest,
     intent: RecordNoteIntent,
+    clip_sites: Vec<PlannedClipSite>,
+    clip_rows: HashMap<usize, Vec<String>>,
     now: chrono::NaiveDateTime,
     today: NaiveDate,
     planner: &mut CaptureBatchPlanner,
@@ -83,7 +108,10 @@ fn plan_record_create_item(
     let config = &synthetic;
     let catalog = record_context.catalog_mut();
     let field_inputs = field_inputs_from_intent(&intent);
-    let notes = record_note_inputs(&intent);
+    let notes =
+        crate::native::capture_record::record_note_inputs_with_clip_rows(
+            &intent, &clip_rows,
+        );
     let reserved_paths = reserved_paths(planner, &request.bob_dir);
     let timezone = crate::native::day_timezone().ok().flatten();
     let plan = match records::plan_create_with_identity(
@@ -166,19 +194,23 @@ fn plan_record_create_item(
         markdown,
         note_file,
     };
+    let mut result = record_item_result(
+        request,
+        &intent,
+        &plan.title,
+        &target,
+        &relative,
+        summary,
+        today,
+        "record_note",
+        Placement::Created,
+    );
+    let (clip, clips) = clip_site_outputs(&clip_sites);
+    result.clip = clip;
+    result.clips = clips;
     Ok(PlannedCaptureItem {
-        result: record_item_result(
-            request,
-            &intent,
-            &plan.title,
-            &target,
-            &relative,
-            summary,
-            today,
-            "record_note",
-            Placement::Created,
-        ),
-        clip_plans: Vec::new(),
+        result,
+        clip_plans: into_clip_plans(clip_sites),
         pomodoro_refs: Vec::new(),
         task_block_refs: Vec::new(),
         project_move_landings: Vec::new(),
@@ -356,6 +388,8 @@ fn walk_line_in_body(markdown: &str) -> Option<String> {
 fn plan_record_update_item(
     request: &CaptureRequest,
     intent: RecordNoteIntent,
+    clip_sites: Vec<PlannedClipSite>,
+    clip_rows: HashMap<usize, Vec<String>>,
     today: NaiveDate,
     planner: &mut CaptureBatchPlanner,
     record_context: &mut CaptureRecordContext,
@@ -409,7 +443,10 @@ fn plan_record_update_item(
         }
     };
     let field_inputs = field_inputs_from_intent(&intent);
-    let notes = record_note_inputs(&intent);
+    let notes =
+        crate::native::capture_record::record_note_inputs_with_clip_rows(
+            &intent, &clip_rows,
+        );
     let plan = match records::plan_update(PlanUpdateRequest {
         target: &target,
         original: &original,
@@ -488,25 +525,215 @@ fn plan_record_update_item(
         markdown,
         note_file,
     };
+    let mut result = record_item_result(
+        request,
+        &intent,
+        &plan.title,
+        &absolute,
+        &relative,
+        summary,
+        today,
+        "record_update",
+        Placement::Updated,
+    );
+    let (clip, clips) = clip_site_outputs(&clip_sites);
+    result.clip = clip;
+    result.clips = clips;
     Ok(PlannedCaptureItem {
-        result: record_item_result(
-            request,
-            &intent,
-            &plan.title,
-            &absolute,
-            &relative,
-            summary,
-            today,
-            "record_update",
-            Placement::Updated,
-        ),
-        clip_plans: Vec::new(),
+        result,
+        clip_plans: into_clip_plans(clip_sites),
         pomodoro_refs: Vec::new(),
         task_block_refs: Vec::new(),
         project_move_landings: Vec::new(),
         req_owners: Vec::new(),
         req_closing: None,
     })
+}
+
+#[derive(Clone)]
+struct RecordClipSpec {
+    owner: ClipSiteOwner,
+    request: ClipRequest,
+    source: capture_language::ClipSourceIdentity,
+    anchor: capture_language::ClipAnchor,
+    target: String,
+    indent: String,
+}
+
+fn plan_record_clip_sites(
+    request: &CaptureRequest,
+    intent: &RecordNoteIntent,
+    now: chrono::NaiveDateTime,
+    clip_reservations: &mut capture_clip::ClipReservations,
+    clip_snapshot: &mut plan::ClipSnapshot,
+    warnings: &mut Vec<CaptureWarning>,
+) -> Result<(Vec<PlannedClipSite>, HashMap<usize, Vec<String>>), CaptureError> {
+    let specs = record_clip_specs(intent, request.forced_clip.as_ref());
+    let mut planned = Vec::with_capacity(specs.len());
+    let mut clip_rows = HashMap::new();
+    for spec in specs {
+        let clip_plan = plan_one_clip(
+            &spec.request,
+            &spec.indent,
+            capture_clip::ClipRowStyle::NewAnchor,
+            clip_snapshot,
+            clip_reservations,
+            &request.bob_dir,
+            now,
+            request.no_clip,
+            request.dry_run,
+            warnings,
+        )?;
+        clip_rows.insert(
+            spec.source.ordinal,
+            record_clip_row_texts(&clip_plan.output.lines),
+        );
+        planned.push(PlannedClipSite {
+            site: EffectiveClipSite {
+                owner: spec.owner,
+                request: spec.request,
+                row_units: 0,
+            },
+            plan: clip_plan,
+            source: spec.source,
+            anchor: spec.anchor,
+            target: spec.target,
+        });
+    }
+    Ok((planned, clip_rows))
+}
+
+fn record_clip_specs(
+    intent: &RecordNoteIntent,
+    forced_clip: Option<&ClipRequest>,
+) -> Vec<RecordClipSpec> {
+    let mut specs = Vec::new();
+    let has_explicit_clip = intent.clip.is_some()
+        || intent.notes.iter().any(|group| {
+            group.section_clip.is_some()
+                || group.lines.iter().any(record_line_has_clip)
+        });
+    if let Some(clip) = intent.clip.clone().or_else(|| {
+        (!has_explicit_clip).then(|| forced_clip.cloned()).flatten()
+    }) {
+        specs.push(RecordClipSpec {
+            owner: ClipSiteOwner::Parent,
+            request: clip,
+            source: intent.parent_source.clone(),
+            anchor: capture_language::ClipAnchor {
+                line: intent.parent_source.line,
+                kind: capture_language::ClipAnchorKind::Note,
+                text: intent.title.clone(),
+            },
+            target: "record Notes".to_string(),
+            indent: String::new(),
+        });
+    }
+    for group in &intent.notes {
+        if let (Some(section), Some(request), Some(source)) = (
+            group.section.as_deref(),
+            group.section_clip.clone(),
+            group.section_source.as_ref(),
+        ) {
+            specs.push(RecordClipSpec {
+                owner: ClipSiteOwner::Child {
+                    ordinal: source.ordinal,
+                },
+                request,
+                source: source.clone(),
+                anchor: capture_language::ClipAnchor {
+                    line: source.line,
+                    kind: capture_language::ClipAnchorKind::Drawer,
+                    text: section.to_string(),
+                },
+                target: format!("under the {section} section"),
+                indent: String::new(),
+            });
+        }
+        for line in &group.lines {
+            push_record_line_clip_specs(
+                &mut specs,
+                line,
+                1,
+                group.section.as_deref(),
+            );
+            if group.section.is_some() {
+                for child in &line.children {
+                    push_record_line_clip_specs(
+                        &mut specs,
+                        child,
+                        1,
+                        group.section.as_deref(),
+                    );
+                }
+            } else {
+                for child in &line.children {
+                    push_record_line_clip_specs(&mut specs, child, 2, None);
+                }
+            }
+        }
+    }
+    specs.sort_by_key(|spec| spec.source.ordinal);
+    specs
+}
+
+fn record_line_has_clip(
+    line: &crate::native::capture_language::record::RecordNoteLine,
+) -> bool {
+    line.clip.is_some() || line.children.iter().any(record_line_has_clip)
+}
+
+fn push_record_line_clip_specs(
+    specs: &mut Vec<RecordClipSpec>,
+    line: &crate::native::capture_language::record::RecordNoteLine,
+    output_depth: usize,
+    section: Option<&str>,
+) {
+    let Some(request) = line.clip.clone() else {
+        return;
+    };
+    let row_depth = if line.slot {
+        output_depth.saturating_sub(1)
+    } else {
+        output_depth
+    };
+    let prefix = "  ".repeat(row_depth);
+    let anchor_kind = if line.slot {
+        capture_language::ClipAnchorKind::Slot
+    } else {
+        capture_language::ClipAnchorKind::Note
+    };
+    let target = match section {
+        Some(section) => format!("under {} in {section}", line.text),
+        None if line.text.is_empty() => "record Notes".to_string(),
+        None => format!("under {}", line.text),
+    };
+    specs.push(RecordClipSpec {
+        owner: ClipSiteOwner::Child {
+            ordinal: line.source.ordinal,
+        },
+        request,
+        source: line.source.clone(),
+        anchor: capture_language::ClipAnchor {
+            line: line.source.line,
+            kind: anchor_kind,
+            text: line.text.clone(),
+        },
+        target,
+        indent: prefix,
+    });
+}
+
+fn record_clip_row_texts(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|line| {
+            line.trim_start()
+                .strip_prefix("- ")
+                .unwrap_or(line.trim_start())
+                .to_string()
+        })
+        .collect()
 }
 
 fn staged_update_snapshot(

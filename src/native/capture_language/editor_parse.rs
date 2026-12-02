@@ -491,6 +491,16 @@ fn retarget_line_owned_editor_clip_duplicates(
                 line.raw.end,
             )
         {
+            if matches!(
+                parsed.mode,
+                EditorMode::RecordNote | EditorMode::RecordUpdate
+            ) && parsed.spans.iter().any(|field| {
+                field.kind == SpanKind::RecordFieldValue
+                    && field.start <= span.start
+                    && span.end <= field.end
+            }) {
+                continue;
+            }
             parsed.diagnostics.push(duplicate_capture_marker_diagnostic(
                 message,
                 (span.start, span.end),
@@ -2149,7 +2159,7 @@ fn record_editor_outcome<'a>(
             list: item.list.clone(),
             spans: view.spans,
             diagnostics: view.diagnostics,
-            sub_bullets: Vec::new(),
+            sub_bullets: view.clip_sites,
             has_local_destination: true,
             local_destination_markers: Vec::new(),
             drawer_bullet_target: None,

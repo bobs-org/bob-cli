@@ -251,16 +251,6 @@ pub(crate) fn resolve_clip(
             "a template can't capture the clipboard: `%c` would repeat once per row".to_string(),
         ));
     }
-    // Record notes refuse task clipboard modifiers before any read.
-    if matches!(
-        d.kind,
-        CaptureKind::RecordNote { .. } | CaptureKind::RecordUpdate { .. }
-    ) {
-        return Err(ClipRefusal::new(
-            "record_marker_unsupported",
-            "record notes do not support task clipboard modifiers; remove `--clip` or `%c`".to_string(),
-        ));
-    }
     // Notebook creation carries its own coded refusal.
     if matches!(d.kind, CaptureKind::ProjectNote { .. }) {
         // ProjectNote here covers `@parent^id@ %n` notebook creation only
@@ -675,9 +665,7 @@ pub(crate) fn resolve_line_owned_clips(
         || d.is_relationship_only
         || matches!(
             d.kind,
-            CaptureKind::RecordNote { .. }
-                | CaptureKind::RecordUpdate { .. }
-                | CaptureKind::ProjectNote { .. }
+            CaptureKind::ProjectNote { .. }
                 | CaptureKind::PomodoroLink { .. }
                 | CaptureKind::PomodoroAdjust { .. }
                 | CaptureKind::PomodoroShift { .. }

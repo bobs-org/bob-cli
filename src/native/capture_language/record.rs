@@ -306,6 +306,10 @@ pub(crate) struct RecordNoteLine {
     pub(crate) text: String,
     pub(crate) range: (usize, usize),
     pub(crate) children: Vec<RecordNoteLine>,
+    pub(crate) clip: Option<ClipRequest>,
+    pub(crate) clip_range: Option<(usize, usize)>,
+    pub(crate) source: ClipSourceIdentity,
+    pub(crate) slot: bool,
 }
 
 /// One note group: an optional bold section header plus the ordered
@@ -314,6 +318,9 @@ pub(crate) struct RecordNoteLine {
 pub(crate) struct RecordNoteGroup {
     pub(crate) section: Option<String>,
     pub(crate) section_range: Option<(usize, usize)>,
+    pub(crate) section_clip: Option<ClipRequest>,
+    pub(crate) section_clip_range: Option<(usize, usize)>,
+    pub(crate) section_source: Option<ClipSourceIdentity>,
     pub(crate) lines: Vec<RecordNoteLine>,
 }
 
@@ -340,6 +347,9 @@ pub(crate) struct RecordNoteIntent {
     pub(crate) update_stem: Option<String>,
     pub(crate) fields: Vec<RecordFieldInput>,
     pub(crate) notes: Vec<RecordNoteGroup>,
+    pub(crate) clip: Option<ClipRequest>,
+    pub(crate) clip_range: Option<(usize, usize)>,
+    pub(crate) parent_source: ClipSourceIdentity,
     pub(crate) route_range: (usize, usize),
     pub(crate) title_range: Option<(usize, usize)>,
     pub(crate) stem_range: Option<(usize, usize)>,
@@ -799,9 +809,18 @@ pub(crate) fn classify_record_item(
             Some(*range),
         ),
     };
+    let type_occurrences = super::type_marker::collect_item(item);
+    let type_masked_source =
+        super::type_marker::masked_source(item, &type_occurrences);
+    let type_masked_item =
+        super::type_marker::masked_item(item, &type_masked_source);
+    let directives = super::directive::collect_item(&type_masked_item);
+    let (parent_clip, parent_clip_range) =
+        record_clip_site(&directives, parent.start, parent.end);
     let (mut title, title_range) = parent_title(parent, &route, &position);
     if let Some((start, end)) = title_range {
         title = decode_title_escapes(item, title, start, end);
+        title = remove_record_clip_tokens(&title, start, &directives);
     }
     let mut fields = Vec::new();
     let mut field_value_ranges = Vec::new();
@@ -850,10 +869,17 @@ pub(crate) fn classify_record_item(
                 last_first_level = Some(LastFirstLevel::Field);
                 continue;
             }
-            if let Some(parts) =
-                super::drawer_bullet::bold_container_parts(body, body_start)
-            {
-                if !record_header_has_group_content(item, line_index) {
+            let (clip, clip_range) =
+                record_clip_site(&directives, line.raw.start, line.raw.end);
+            let clean_body =
+                remove_record_clip_tokens(body, body_start, &directives);
+            if let Some(parts) = super::drawer_bullet::bold_container_parts(
+                &clean_body,
+                body_start,
+            ) {
+                if !record_header_has_group_content(item, line_index)
+                    && clip.is_none()
+                {
                     return Some(RecordClaim::refused(
                         "empty_drawer_bullet",
                         super::drawer_bullet::empty_bold_container_error(
@@ -871,6 +897,14 @@ pub(crate) fn classify_record_item(
                         parts.title_range.start,
                         parts.title_range.end,
                     )),
+                    section_clip: clip,
+                    section_clip_range: clip_range,
+                    section_source: Some(record_clip_source(
+                        line.line_number,
+                        line.raw.start,
+                        line.raw.end,
+                        line_index,
+                    )),
                     lines: Vec::new(),
                 });
                 last_first_level = Some(LastFirstLevel::Note);
@@ -879,9 +913,21 @@ pub(crate) fn classify_record_item(
             let group = current_group.get_or_insert_with(|| RecordNoteGroup {
                 section: None,
                 section_range: None,
+                section_clip: None,
+                section_clip_range: None,
+                section_source: None,
                 lines: Vec::new(),
             });
-            group.lines.push(note_line(body, body_start, line.raw.end));
+            group.lines.push(note_line(
+                &clean_body,
+                body_start,
+                line.raw.start,
+                line.raw.end,
+                line.line_number,
+                line_index,
+                clip,
+                clip_range,
+            ));
             last_first_level = Some(LastFirstLevel::Note);
         } else if last_first_level == Some(LastFirstLevel::Field) {
             let key = fields.last().map(|field| field.key.clone());
@@ -903,7 +949,20 @@ pub(crate) fn classify_record_item(
                 Some((line.raw.start, line.raw.end)),
             ));
         } else {
-            let line = note_line(body, body_start, line.raw.end);
+            let (clip, clip_range) =
+                record_clip_site(&directives, line.raw.start, line.raw.end);
+            let clean_body =
+                remove_record_clip_tokens(body, body_start, &directives);
+            let line = note_line(
+                &clean_body,
+                body_start,
+                line.raw.start,
+                line.raw.end,
+                line.line_number,
+                line_index,
+                clip,
+                clip_range,
+            );
             if let Some(group) = current_group.as_mut() {
                 if let Some(last) = group.lines.last_mut() {
                     last.children.push(line);
@@ -914,6 +973,9 @@ pub(crate) fn classify_record_item(
                 notes.push(RecordNoteGroup {
                     section: None,
                     section_range: None,
+                    section_clip: None,
+                    section_clip_range: None,
+                    section_source: None,
                     lines: vec![line],
                 });
             }
@@ -930,6 +992,14 @@ pub(crate) fn classify_record_item(
         update_stem,
         fields,
         notes,
+        clip: parent_clip,
+        clip_range: parent_clip_range,
+        parent_source: record_clip_source(
+            item.lines[0].line_number,
+            parent.start,
+            parent.end,
+            0,
+        ),
         route_range: route.range,
         title_range,
         stem_range,
@@ -1155,7 +1225,12 @@ pub(crate) fn in_record_field_value(
 fn note_line(
     body: &str,
     body_start: usize,
-    _line_end: usize,
+    line_start: usize,
+    line_end: usize,
+    line_number: usize,
+    ordinal: usize,
+    clip: Option<ClipRequest>,
+    clip_range: Option<(usize, usize)>,
 ) -> RecordNoteLine {
     let trimmed = body.trim();
     let offset = body.find(trimmed).unwrap_or(0);
@@ -1163,7 +1238,79 @@ fn note_line(
         text: trimmed.to_string(),
         range: (body_start + offset, body_start + offset + trimmed.len()),
         children: Vec::new(),
+        slot: clip.is_some() && trimmed.is_empty(),
+        clip,
+        clip_range,
+        source: record_clip_source(line_number, line_start, line_end, ordinal),
     }
+}
+
+fn record_clip_site(
+    directives: &[super::directive::DirectiveOccurrence],
+    start: usize,
+    end: usize,
+) -> (Option<ClipRequest>, Option<(usize, usize)>) {
+    directives
+        .iter()
+        .find_map(|directive| {
+            let request = directive.clip_request()?;
+            let span = directive.span();
+            (span.start >= start && span.end <= end)
+                .then_some((Some(request), Some((span.start, span.end))))
+        })
+        .unwrap_or((None, None))
+}
+
+fn record_clip_source(
+    line: usize,
+    start: usize,
+    end: usize,
+    ordinal: usize,
+) -> ClipSourceIdentity {
+    ClipSourceIdentity {
+        line,
+        start,
+        end,
+        ordinal,
+    }
+}
+
+/// Remove only complete clipboard directives from a record's prose. The
+/// caller has already classified field bullets, whose values stay opaque.
+fn remove_record_clip_tokens(
+    text: &str,
+    base: usize,
+    directives: &[super::directive::DirectiveOccurrence],
+) -> String {
+    let mut ranges = directives
+        .iter()
+        .filter_map(|directive| match directive {
+            super::directive::DirectiveOccurrence::Complete {
+                kind: super::directive::DirectiveKind::Clip { .. },
+                span,
+            } if span.start >= base && span.end <= base + text.len() => {
+                Some(span.start - base..span.end - base)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    ranges.sort_by_key(|range| std::cmp::Reverse(range.start));
+    let mut cleaned = text.to_string();
+    for range in ranges {
+        let mut start = range.start;
+        let mut end = range.end;
+        if start > 0 && cleaned.as_bytes()[start - 1].is_ascii_whitespace() {
+            start -= 1;
+        } else if cleaned
+            .as_bytes()
+            .get(end)
+            .is_some_and(u8::is_ascii_whitespace)
+        {
+            end += 1;
+        }
+        cleaned.replace_range(start..end, "");
+    }
+    cleaned
 }
 
 /// What the most recent first-level bullet was: a field (whose nested
@@ -1250,8 +1397,40 @@ fn refuse_record_markers(
     let type_masked_item =
         super::type_marker::masked_item(item, &type_masked_source);
     let directives = super::directive::collect_item(&type_masked_item);
+    let visible_directives = directives
+        .iter()
+        .filter(|directive| {
+            let span = directive.span();
+            !in_field_values(field_value_ranges, (span.start, span.end))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    for line in &item.lines {
+        if let Err((message, code, span)) =
+            super::directive::refuse_same_line_clip_duplicate(
+                &visible_directives,
+                line.raw.start,
+                line.raw.end,
+            )
+        {
+            return Some(RecordClaim::refused(
+                code,
+                message,
+                Some((span.start, span.end)),
+            ));
+        }
+    }
     for directive in &directives {
         if !directive.is_marker() {
+            continue;
+        }
+        if matches!(
+            directive,
+            super::directive::DirectiveOccurrence::Complete {
+                kind: super::directive::DirectiveKind::Clip { .. },
+                ..
+            }
+        ) {
             continue;
         }
         if matches!(
@@ -1583,11 +1762,12 @@ fn strict_record_outcome<'a>(
     intent: RecordNoteIntent,
     route_text: &str,
 ) -> super::item::ParsedCaptureItemOutcome<'a> {
+    let sub_bullets = record_clip_bullets(&intent);
     parsed_capture_item_outcome(
         item,
         ParsedCaptureText {
             body: intent.title.clone(),
-            clip: None,
+            clip: intent.clip.clone(),
             route: Some(intent.dir.clone()),
             kind: match intent.action {
                 RecordAction::Create => CaptureKind::RecordNote { intent },
@@ -1598,7 +1778,7 @@ fn strict_record_outcome<'a>(
             fresh: None,
             off_clock: None,
             snooze: None,
-            sub_bullets: Vec::new(),
+            sub_bullets,
             dependencies: Vec::new(),
             blocked_tasks: Vec::new(),
             relations: Vec::new(),
@@ -1609,6 +1789,86 @@ fn strict_record_outcome<'a>(
         Vec::new(),
         Some(route_text.to_string()),
     )
+}
+
+/// Project record prose onto the shared physical-line clip resolver. These
+/// bullets exist only for clip ownership; record notes remain in `intent`
+/// for the transactional records writer.
+fn record_clip_bullets(intent: &RecordNoteIntent) -> Vec<AuthoredSubBullet> {
+    fn push_line(
+        bullets: &mut Vec<AuthoredSubBullet>,
+        line: &RecordNoteLine,
+        depth: AuthoredDepth,
+    ) {
+        let mut bullet = AuthoredSubBullet::new(line.text.clone(), depth);
+        bullet.clip = line.clip.clone();
+        bullet.source = Some(line.source.clone());
+        bullet.slot = line.slot;
+        bullets.push(bullet);
+    }
+
+    let mut bullets = Vec::new();
+    for group in &intent.notes {
+        if let Some(section) = group.section.as_deref() {
+            if let Some(source) = &group.section_source {
+                let mut header =
+                    AuthoredSubBullet::new(section, AuthoredDepth::FIRST);
+                header.drawer = Some(DrawerSelector {
+                    text: section.to_string(),
+                    exact: true,
+                });
+                header.clip = group.section_clip.clone();
+                header.source = Some(source.clone());
+                header.slot = false;
+                bullets.push(header);
+            }
+            for line in &group.lines {
+                push_line(&mut bullets, line, AuthoredDepth::NESTED);
+                for child in &line.children {
+                    push_line(&mut bullets, child, AuthoredDepth::NESTED);
+                }
+            }
+        } else {
+            for line in &group.lines {
+                push_line(&mut bullets, line, AuthoredDepth::FIRST);
+                for child in &line.children {
+                    push_line(&mut bullets, child, AuthoredDepth::NESTED);
+                }
+            }
+        }
+    }
+    bullets.sort_by_key(|bullet| {
+        bullet
+            .source
+            .as_ref()
+            .map_or(usize::MAX, |source| source.ordinal)
+    });
+    bullets
+}
+
+fn record_line_has_clip(line: &RecordNoteLine) -> bool {
+    line.clip.is_some() || line.children.iter().any(record_line_has_clip)
+}
+
+fn record_clip_span(start: usize, end: usize) -> Span {
+    Span {
+        start,
+        end,
+        kind: SpanKind::Directive,
+        project_note: None,
+        title: None,
+        key: None,
+        section_action: None,
+    }
+}
+
+fn append_record_line_clip_spans(line: &RecordNoteLine, spans: &mut Vec<Span>) {
+    if let Some((start, end)) = line.clip_range {
+        spans.push(record_clip_span(start, end));
+    }
+    for child in &line.children {
+        append_record_line_clip_spans(child, spans);
+    }
 }
 
 /// Claim a record item on the strict path, before transfer, dependency,
@@ -1672,6 +1932,7 @@ pub(crate) struct RecordEditorView {
     pub(crate) route: Option<String>,
     pub(crate) needs: Vec<Need>,
     pub(crate) spans: Vec<Span>,
+    pub(crate) clip_sites: Vec<AuthoredSubBullet>,
     pub(crate) diagnostics: Vec<Diagnostic>,
 }
 
@@ -1724,6 +1985,9 @@ pub(crate) fn editor_view_for_claim(
                 key: None,
                 section_action: None,
             }];
+            if let Some((start, end)) = intent.clip_range {
+                spans.push(record_clip_span(start, end));
+            }
             if intent.action == RecordAction::Create
                 && intent.title.trim().is_empty()
             {
@@ -1760,42 +2024,52 @@ pub(crate) fn editor_view_for_claim(
                 }
             }
             for group in &intent.notes {
-                let (Some(title), Some((start, end))) =
+                if let (Some(title), Some((start, end))) =
                     (group.section.as_ref(), group.section_range)
-                else {
-                    continue;
-                };
-                spans.push(Span {
-                    start,
-                    end,
-                    kind: SpanKind::DrawerBullet,
-                    project_note: None,
-                    title: Some(title.clone()),
-                    key: Some(crate::native::capture_drawers::drawer_key(
-                        title,
-                    )),
-                    section_action: None,
-                });
-                spans.push(Span {
-                    start: start.saturating_sub(2),
-                    end: start,
-                    kind: SpanKind::DrawerMarker,
-                    project_note: None,
-                    title: None,
-                    key: None,
-                    section_action: None,
-                });
-                spans.push(Span {
-                    start: end,
-                    end: end + 2,
-                    kind: SpanKind::DrawerMarker,
-                    project_note: None,
-                    title: None,
-                    key: None,
-                    section_action: None,
-                });
+                {
+                    spans.push(Span {
+                        start,
+                        end,
+                        kind: SpanKind::DrawerBullet,
+                        project_note: None,
+                        title: Some(title.clone()),
+                        key: Some(crate::native::capture_drawers::drawer_key(
+                            title,
+                        )),
+                        section_action: None,
+                    });
+                    spans.push(Span {
+                        start: start.saturating_sub(2),
+                        end: start,
+                        kind: SpanKind::DrawerMarker,
+                        project_note: None,
+                        title: None,
+                        key: None,
+                        section_action: None,
+                    });
+                    spans.push(Span {
+                        start: end,
+                        end: end + 2,
+                        kind: SpanKind::DrawerMarker,
+                        project_note: None,
+                        title: None,
+                        key: None,
+                        section_action: None,
+                    });
+                    if let Some((start, end)) = group.section_clip_range {
+                        spans.push(record_clip_span(start, end));
+                    }
+                }
+                for line in &group.lines {
+                    append_record_line_clip_spans(line, &mut spans);
+                }
             }
             spans.sort_by_key(|span| (span.start, span.end));
+            let has_clip = intent.clip.is_some()
+                || intent.notes.iter().any(|group| {
+                    group.section_clip.is_some()
+                        || group.lines.iter().any(record_line_has_clip)
+                });
             RecordEditorView {
                 mode: match intent.action {
                     RecordAction::Create => EditorMode::RecordNote,
@@ -1805,6 +2079,11 @@ pub(crate) fn editor_view_for_claim(
                 route: Some(intent.dir.clone()),
                 needs,
                 spans,
+                clip_sites: if has_clip {
+                    record_clip_bullets(intent)
+                } else {
+                    Vec::new()
+                },
                 diagnostics: Vec::new(),
             }
         }
@@ -1820,6 +2099,7 @@ pub(crate) fn editor_view_for_claim(
                     route: None,
                     needs: vec![Need::RecordTitle],
                     spans: Vec::new(),
+                    clip_sites: Vec::new(),
                     diagnostics: Vec::new(),
                 };
             }
@@ -1864,6 +2144,7 @@ pub(crate) fn editor_view_for_claim(
                 } else {
                     Vec::new()
                 },
+                clip_sites: Vec::new(),
                 diagnostics: vec![Diagnostic {
                     severity: Severity::Error,
                     code,

@@ -7534,10 +7534,14 @@ also stage the album's records-index edit in the same transaction: one album
 file change per affected album, rendered from every final postimage and guarded
 by the album preimage, so a concurrent album edit refuses the whole batch and
 installs nothing. Forced-destination flags
-(`--route` and friends) and escaped `\@eat/` keep the text literal. Task
-markers outside field values (`#TYPE`, `%s<N>`, `%p<N>`, `%c`, `%n`, `%l`, `&`,
-`*`, `~`, `!`, `+`, `:`, session operators, task-ID bullets) refuse with
-`record_marker_unsupported`.
+(`--route` and friends) and escaped `\@eat/` keep the text literal. `%c` on a
+record's parent line files clipboard rows into `## Notes`; on a note bullet it
+nests rows under that note, and a note bullet containing only `%c` is a slot the
+rows replace. A bold section header files its clipboard rows under that
+`## <Section>`. `--clip` behaves like parent-line `%c`. Clipboard checkbox rows
+are escaped so imported content stays inert. Other task markers outside field
+values (`#TYPE`, `%s<N>`, `%p<N>`, `%n`, `%l`, `&`, `*`, `~`, `!`, `+`, `:`,
+session operators, task-ID bullets) refuse with `record_marker_unsupported`.
 
 A duplicate create refusal (`record_exists`) offers one `Add to it` rewrite
 when the colliding path resolves to exactly one existing or earlier staged

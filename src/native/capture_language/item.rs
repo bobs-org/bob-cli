@@ -2256,13 +2256,15 @@ fn finish_clip_ownership<'a>(
         })?;
     }
     let parent = item.lines.first();
-    let parent_clip = parent.and_then(|line| {
-        super::clip_placement::clip_request_in_range(
-            directive_occurrences,
-            line.raw.start,
-            line.raw.end,
-        )
-    });
+    let parent_clip = parent
+        .and_then(|line| {
+            super::clip_placement::clip_request_in_range(
+                directive_occurrences,
+                line.raw.start,
+                line.raw.end,
+            )
+        })
+        .or_else(|| outcome.parsed.clip.clone());
     let (line, start, end, raw) = parent
         .map(|line| {
             (

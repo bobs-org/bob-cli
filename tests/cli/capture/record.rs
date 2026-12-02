@@ -954,7 +954,7 @@ fn record_field_template_text_stays_opaque_and_template_expands_sigils() {
 
 #[cfg(unix)]
 #[test]
-fn forced_clip_refuses_record_before_running_clipboard_command() {
+fn forced_clip_files_record_notes_and_escapes_clipboard_checkbox() {
     let (temp, vault, config) = complete_fixture();
     let invoked = temp.path().join("clipboard-was-run");
     let command = temp.path().join("fake-clipboard");
@@ -964,7 +964,7 @@ fn forced_clip_refuses_record_before_running_clipboard_command() {
     write_executable(
         &command,
         &format!(
-            "#!/bin/sh\nprintf called > '{}'\nprintf clipboard\n",
+            "#!/bin/sh\nprintf called > '{}'\nprintf -- '- clipboard\\n- [ ] imported\\n'\n",
             invoked.display()
         ),
     );
@@ -973,12 +973,171 @@ fn forced_clip_refuses_record_before_running_clipboard_command() {
             .env("BOB_CLIPBOARD_CMD", &command)
             .output()
             .expect("record with forced clip");
-    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    assert_success(&output);
+    assert!(invoked.exists(), "forced clip reads the clipboard");
     let json = json_output(&output);
-    assert_eq!(json["code"], "record_marker_unsupported");
-    assert!(!invoked.exists(), "refusal must precede clipboard access");
-    assert!(!vault.join("mac_inbox.md").exists());
-    assert!(!vault.join("eat").exists());
+    let markdown = json["note_files"][0]["markdown"]
+        .as_str()
+        .expect("record markdown");
+    assert!(markdown.contains("## Notes"), "{markdown}");
+    assert!(markdown.contains("clipboard"), "{markdown}");
+    assert!(markdown.contains("\\[ ] imported"), "{markdown}");
+    assert!(!markdown.contains("- [ ] imported"), "{markdown}");
+    assert!(vault.join("eat/ramen_nagi.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn record_parent_clips_file_create_and_update_text_into_notes() {
+    let (temp, vault, config) = complete_fixture();
+    write_ninja(&vault);
+    let command = temp.path().join("fake-clipboard");
+    write_executable(&command, "#!/bin/sh\nprintf 'copied evidence\\n'\n");
+    let draft = concat!(
+        "Ramen Nagi @eat/ %c\n",
+        "- status:: liked\n",
+        "- category:: Ramen\n",
+        "- location:: Clark\n\n",
+        "Revisited %c @eat/ninja_sushi"
+    );
+    let output = capture(&vault, &config, &["-f", "json", draft])
+        .env("BOB_CLIPBOARD_CMD", &command)
+        .output()
+        .expect("create and update record with parent-line clips");
+    assert_success(&output);
+    let json = json_output(&output);
+    let files = json["note_files"].as_array().expect("record files");
+    let created = files[0]["markdown"].as_str().expect("created markdown");
+    let updated = files[1]["markdown"].as_str().expect("updated markdown");
+    assert!(
+        created.contains("## Notes\n\n- 2026-10-07: copied evidence"),
+        "{created}"
+    );
+    assert!(
+        updated
+            .contains("- 2026-10-07: Revisited\n- 2026-10-07: copied evidence"),
+        "{updated}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn record_clip_sites_nest_under_notes_slots_and_sections() {
+    let (temp, vault, config) = complete_fixture();
+    let invoked = temp.path().join("clipboard-was-run");
+    let command = temp.path().join("fake-clipboard");
+    write_executable(
+        &command,
+        &format!(
+            "#!/bin/sh\nprintf called > '{}'\nprintf -- '- [ ] copied checkbox\\n- copied evidence\\n'\n",
+            invoked.display()
+        ),
+    );
+    let draft = concat!(
+        "Ramen Nagi @eat/\n",
+        "- status:: liked\n",
+        "- category:: Ramen\n",
+        "- location:: Clark\n",
+        "- First visit %c\n",
+        "  - Detailed plan %c\n",
+        "- %c\n",
+        "- **Future Work** %c\n",
+        "  - Try soba"
+    );
+    let output = capture(&vault, &config, &["-f", "json", draft])
+        .env("BOB_CLIPBOARD_CMD", &command)
+        .output()
+        .expect("record note-line, section, and slot clips");
+    assert_success(&output);
+    assert!(invoked.exists());
+    let json = json_output(&output);
+    let markdown = json["note_files"][0]["markdown"]
+        .as_str()
+        .expect("record markdown");
+    assert!(
+        markdown.contains(
+            "- 2026-10-07: First visit\n  - Detailed plan\n    - \\[ ] copied checkbox\n    - copied evidence\n  - \\[ ] copied checkbox\n  - copied evidence"
+        ),
+        "child clip nests under its note and parent clip follows its subtree:\n{markdown}"
+    );
+    assert!(
+        markdown.contains("## Future Work\n\n- Try soba\n- \\[ ] copied checkbox\n- copied evidence"),
+        "section clip lands below its section notes:\n{markdown}"
+    );
+    assert!(
+        markdown.contains("## Notes")
+            && markdown.contains("- 2026-10-07: \\[ ] copied checkbox"),
+        "a marker-only note slot is replaced by clipboard rows:\n{markdown}"
+    );
+}
+
+#[test]
+fn record_clip_menu_and_parse_expose_record_anchors() {
+    let (_temp, vault, config) = complete_fixture();
+    let draft = concat!(
+        "Ramen Nagi @eat/ %c\n",
+        "- status:: liked\n",
+        "- category:: Ramen\n",
+        "- First visit %c\n",
+        "  - Detailed plan %c\n",
+        "- %c\n",
+        "- **Future Work** %c\n",
+        "  - Try soba"
+    );
+
+    let parsed = capture_parse(&vault, &config, draft);
+    assert_success(&parsed);
+    let parsed_json = json_output(&parsed);
+    let anchors = parsed_json["spans"]
+        .as_array()
+        .expect("parse spans")
+        .iter()
+        .filter(|span| span["directive"] == "clip")
+        .map(|span| {
+            (
+                span["anchor"]["line"].as_u64().unwrap_or(0),
+                span["anchor"]["kind"].as_str().unwrap_or("").to_string(),
+                span["anchor"]["text"].as_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        anchors,
+        vec![
+            (1, "note".to_string(), "Ramen Nagi".to_string()),
+            (4, "note".to_string(), "First visit".to_string()),
+            (5, "note".to_string(), "Detailed plan".to_string()),
+            (6, "slot".to_string(), String::new()),
+            (7, "drawer".to_string(), "Future Work".to_string()),
+        ]
+    );
+
+    let raw = "Ramen Nagi @eat/ %";
+    let completion = bob_command()
+        .arg("capture-complete")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-c")
+        .arg(raw.len().to_string())
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg(raw)
+        .env("BOB_CONFIG_FILE", &config)
+        .env("BOB_NOW", NOW)
+        .output()
+        .expect("record directive menu");
+    assert_success(&completion);
+    let completion_json: Value =
+        serde_json::from_str(stdout(&completion).trim())
+            .expect("completion JSON");
+    let clip = completion_json["candidates"]
+        .as_array()
+        .expect("directive candidates")
+        .iter()
+        .find(|row| row["token"] == "%c")
+        .expect("clip candidate");
+    assert!(clip.get("disabled_reason").is_none(), "{clip}");
 }
 
 #[test]
