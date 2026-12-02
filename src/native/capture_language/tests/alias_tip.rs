@@ -210,6 +210,13 @@ fn sigil_alias_tip_proves_each_positive_row() {
             '%',
             Some("after a word"),
         ),
+        (
+            "x foo %",
+            AliasId::DirectiveMenu,
+            &["\\"],
+            '%',
+            Some("after a word"),
+        ),
         ("Buy milk\n- %", AliasId::DirectiveMenu, &["\\"], '%', None),
         (
             "Fix it ~",
@@ -259,11 +266,6 @@ fn sigil_alias_tip_proves_each_positive_row() {
 #[test]
 fn work_log_star_does_not_offer_a_typing_tip() {
     assert!(tip_at_end("x\n- *").is_none());
-}
-
-#[test]
-fn work_log_text_does_not_offer_a_backslash_directive_tip() {
-    assert!(tip_at_end("x foo %").is_none());
 }
 
 #[test]

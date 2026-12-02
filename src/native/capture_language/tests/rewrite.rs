@@ -2223,6 +2223,7 @@ fn rewrite_draft_expands_backslash_directive_alias() {
         ("Buy milk\n- note \\", "Buy milk\n- note %"),
         ("- \\", "- %"),
         ("@@cash \\", "@@cash %"),
+        ("x foo \\", "x foo %"),
         ("x\n- 1 \\", "x\n- 1 %"),
         ("x=25 \\", "x=25 %"),
         ("x \\", "x %"),
@@ -2279,7 +2280,6 @@ fn rewrite_draft_expands_backslash_directive_alias() {
 #[test]
 fn rewrite_draft_leaves_backslash_directive_alias_literal() {
     for raw in [
-        "x foo \\",
         "Buy milk\n\\",
         "dir\\",
         "C:\\",
@@ -3228,6 +3228,8 @@ fn slash_alias_notebook_preflight_only_fires_at_first_level_bullets() {
         ("Parent @dev^nvim@ %n", 20),
         ("Text @dev_tools\n  - /", 21),
         ("@dev_tools\n- #git\n  - /", 23),
+        // A lone item-start `/` must not gate the read (or underflow).
+        ("/", 1),
     ] {
         assert!(
             !bullet_sigil_may_need_notebook_policy(raw, cursor),

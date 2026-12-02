@@ -10564,8 +10564,7 @@ a line start does not become `%`. Glued to a word, doubled after another
 backslash, or anywhere the swapped `%` would not open that menu stays
 literal. For example, `Buy milk \` becomes `Buy milk %`. Former slash-literal
 hash positions such as `=/` and `[[cash/` remain literal. A backslash typed
-in Work Log text stays literal. One typed in front of existing title text
-remains a literal capture escape; a second
+in front of existing title text remains a literal capture escape; a second
 slash after slash also restores one literal slash in the editor.
 Typing `,` wherever the Parent Task picker would open aliases `+`, including
 as a whole item, after a space, or after `@route`; after a complete

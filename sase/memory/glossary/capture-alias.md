@@ -34,8 +34,7 @@ key. The aliases:
 - `\` → `%` wherever a bare `%` would open the directive menu (`Buy milk \` →
   `Buy milk %`). Never at an item start, glued to a word, or after another `\`. As a
   whole draft, a single `\` opens Go To Tasks, and a second one opens Go To Notes.
-  Those are picker actions, not sigil aliases. A backslash typed in Work Log text
-  stays literal.
+  Those are picker actions, not sigil aliases.
 - `-` or `.` → `~` inside an `x=` past token (`x=2-` → `x=2~`, `x=build1.` → `x=build1~`); a spaced `-` or `.` keeps its other meaning.
 - `=` → `~` after a space or tab where the Links To relation picker would open, while
   `~=` / `~~=` flip to `~~` / `~` ([[decisions:relation-equals-alias-and-flips]]).

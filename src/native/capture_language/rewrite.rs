@@ -421,7 +421,12 @@ pub(crate) fn bullet_sigil_may_need_notebook_policy(
         Some(b'#') => b'#',
         _ => return false,
     };
-    if sigil == b'/' && raw_text.as_bytes().get(cursor - 2) == Some(&b'/') {
+    if sigil == b'/'
+        && cursor
+            .checked_sub(2)
+            .and_then(|index| raw_text.as_bytes().get(index))
+            == Some(&b'/')
+    {
         return false;
     }
     let line_start = raw_text[..cursor - 1]
@@ -2029,9 +2034,6 @@ fn expand_directive_alias(
     start: usize,
     cursor: usize,
 ) -> Option<DraftRewrite> {
-    if super::cursor_in_close_log_text(raw_text, cursor) {
-        return None;
-    }
     let line_start = raw_text[..start].rfind('\n').map_or(0, |index| index + 1);
     if raw_text
         .get(line_start..start)
