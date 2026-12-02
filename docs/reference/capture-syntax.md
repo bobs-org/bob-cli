@@ -558,9 +558,8 @@ Contract: [Picking any open task with ':'](../capture.md#picking-any-open-task-w
 
 ### `\<query>` {#slash-picker}
 
-Incomplete Go To picker (`task_goto`); accepting opens tasks in Obsidian
-without capture. A whole-draft `\` searches tasks and `\\` searches notes.
-The retired slash forms `/queue` and `//cash` are ordinary capture text.
+`task_goto` picker; acceptance opens a task in Obsidian. Former `/queue` and
+`//cash` forms capture as tasks.
 
 ```bash
 bob capture '\queue'
@@ -574,9 +573,8 @@ Contract: [Go To Tasks](../capture.md#going-to-a-task-with).
 
 ### `\\<query>` {#double-slash-picker}
 
-Whole-draft Go To Notes picker (`note_goto`). Mac Capture opens selections
-in Obsidian; `bob capture` refuses the query. `capture-complete -A` lists
-archived notes instead of living notes; hidden paths stay excluded.
+Mac Capture opens the note; `bob capture` refuses queries. `capture-complete -A`
+lists archived notes; hidden paths stay excluded.
 
 ```bash
 bob capture '\\cash'
@@ -1573,12 +1571,12 @@ Contract: [Directives (`%`)](../capture.md#directives) · [Clipboard](../capture
 
 ### Bare `#` {#hash-picker}
 
-A bare `#` at an item edge needs a type. Completion uses configured type order
-or recent catalog order, initially selecting none. Within a longer draft, `\#` keeps a literal hash (for example, `Ask about \#fix`). A whole-draft `\#fix` opens Go To Tasks under the chosen lone-escape rule.
+A bare `#` at an item edge needs a type; completion lists configured types,
+then recent ones. In longer drafts, `\#` escapes a literal hash (`Ask about
+\#fix`); one-token `\#fix` opens Go To Tasks.
 
-`/` at an empty item start types `#` where the task-type menu opens. A blank
-whole-draft `\` opens Go To Tasks, and `\\` opens Go To Notes. Backslash no
-longer aliases `#`; it remains the alias for a directive menu.
+`/` types `#` at an empty item start where the task-type menu opens. Blank
+drafts `\` and `\\` search tasks and notes, respectively.
 
 Contract: [Typing tasks with `#<type>`](../capture.md#typing-tasks-with-type).
 

@@ -1852,7 +1852,7 @@ fn capture_rewrite_json_stamps_the_alias_on_forward_sigil_aliases() {
         ("Buy milk .", "route_after_text", ".", "@"),
         (".", "route_item_start", ".", "@"),
         ("Buy milk /", "hash_menu", "/", "#"),
-        ("#", "hash_item_start", "/", "#"),
+        ("/", "hash_item_start", "/", "#"),
         ("Buy milk \\", "directive_menu", "\\", "%"),
         ("@errands.", "block_id_after_route", ".", "^"),
         ("@errands;", "link_after_route", ";", ":"),

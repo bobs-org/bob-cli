@@ -2223,7 +2223,6 @@ fn rewrite_draft_expands_backslash_directive_alias() {
         ("Buy milk\n- note \\", "Buy milk\n- note %"),
         ("- \\", "- %"),
         ("@@cash \\", "@@cash %"),
-        ("x foo \\", "x foo %"),
         ("x\n- 1 \\", "x\n- 1 %"),
         ("x=25 \\", "x=25 %"),
         ("x \\", "x %"),
@@ -2280,6 +2279,7 @@ fn rewrite_draft_expands_backslash_directive_alias() {
 #[test]
 fn rewrite_draft_leaves_backslash_directive_alias_literal() {
     for raw in [
+        "x foo \\",
         "Buy milk\n\\",
         "dir\\",
         "C:\\",
