@@ -24,10 +24,28 @@ pub(super) fn reject_project_note_conflicts(
             "project-note capture cannot be combined with --clip",
         ));
     }
-    if parsed.has_clip_site() {
-        return Err(CaptureError::usage(
-            "project-note capture cannot be combined with %c",
+    if parsed.clip.is_some() {
+        let route = parsed.route.as_deref();
+        return Err(CaptureError::usage_code(
+            crate::native::capture_language::project_parent_clip_error(route),
+            "invalid_project_note",
         ));
+    }
+    for bullet in &parsed.sub_bullets {
+        if bullet.clip.is_some()
+            && (bullet.move_task.is_some() || bullet.move_choice.is_some())
+        {
+            return Err(CaptureError::usage_code(
+                crate::native::capture_language::move_bullet_clip_error(),
+                "move_bullet_clip",
+            ));
+        }
+        if bullet.slot && bullet.depth.level() <= 1 && bullet.clip.is_some() {
+            return Err(CaptureError::usage_code(
+                crate::native::capture_language::task_minting_slot_error(),
+                "task_minting_slot",
+            ));
+        }
     }
     Ok(())
 }
@@ -139,6 +157,11 @@ pub(super) fn plan_project_note_item(
     task_theme_context: &mut CaptureTaskThemeContext,
     warnings: &mut Vec<CaptureWarning>,
     dependency_ctx: &mut DependencyContext,
+    clip_reservations: &mut capture_clip::ClipReservations,
+    clip_snapshot: &mut plan::ClipSnapshot,
+    clip_parent_line: usize,
+    clip_parent_start: usize,
+    clip_parent_end: usize,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     let CaptureKind::ProjectNote {
         block_id,
@@ -183,6 +206,60 @@ pub(super) fn plan_project_note_item(
         )
     })?;
     reject_project_note_conflicts(&parsed, request)?;
+
+    // Line-owned clips on `## Tasks` rows, their nested lines, and bold
+    // sections (phase clip-projects). The parent line stays refused above;
+    // per-row sites plan here through the shared snapshot and reservations
+    // so one live read and one history read serve the whole batch.
+    stamp_child_site_sources(&mut parsed.sub_bullets);
+    let effective_sites =
+        effective_clip_sites(&parsed, request.forced_clip.as_ref());
+    let mut clip_sites = plan_clip_sites(
+        &effective_sites,
+        "\t",
+        "\t",
+        "",
+        clip_snapshot,
+        clip_reservations,
+        &request.bob_dir,
+        now,
+        request.no_clip,
+        request.dry_run,
+        warnings,
+    )?;
+    attach_clip_site_wires(
+        &mut clip_sites,
+        &parsed,
+        clip_parent_line,
+        clip_parent_start,
+        clip_parent_end,
+    );
+    // Strip one leading tab from every planned clip line: task planning
+    // nests one level below its parent task line, while a project-note
+    // `## Tasks` row sits at column zero, so its children sit one tab
+    // shallower. Sections reuse the same stripped rows at their own edge.
+    for site in &mut clip_sites {
+        for line in &mut site.plan.output.lines {
+            if let Some(stripped) = line.strip_prefix('\t') {
+                *line = stripped.to_string();
+            }
+        }
+    }
+    let mut clip_lines_by_index: std::collections::HashMap<usize, Vec<String>> =
+        std::collections::HashMap::new();
+    for site in &clip_sites {
+        let ordinal = match site.site.owner {
+            super::clip_sites::ClipSiteOwner::Parent => continue,
+            super::clip_sites::ClipSiteOwner::Child { ordinal } => ordinal,
+        };
+        if let Some((index, _)) =
+            parsed.sub_bullets.iter().enumerate().find(|(idx, bullet)| {
+                super::clip_sites::child_site_ordinal(*idx, bullet) == ordinal
+            })
+        {
+            clip_lines_by_index.insert(index, site.plan.output.lines.clone());
+        }
+    }
 
     let created = date_string(today);
     let priority = match parsed.priority_level {
@@ -270,7 +347,7 @@ pub(super) fn plan_project_note_item(
     // Shortcuts already carry their create-title from the lexer. The
     // project-note writer converts those titles into `##` sections, merges
     // repeats, and keeps structural headings such as TASKS.
-    let mut rendered = capture_project_note::render_project_note(
+    let mut rendered = capture_project_note::render_project_note_with_clips(
         &capture_project_note::ProjectNoteRenderInput {
             route: &route,
             block_id: &block_id,
@@ -284,6 +361,7 @@ pub(super) fn plan_project_note_item(
             status_types: settings.status_types.clone(),
             settings: &settings,
         },
+        &clip_lines_by_index,
     );
 
     // A future project date blocks the whole note (§13.3, PDG5):
@@ -630,7 +708,7 @@ pub(super) fn plan_project_note_item(
                     }
                 }
             }
-            rendered = capture_project_note::render_project_note(
+            rendered = capture_project_note::render_project_note_with_clips(
                 &capture_project_note::ProjectNoteRenderInput {
                     route: &route,
                     block_id: &block_id,
@@ -644,6 +722,7 @@ pub(super) fn plan_project_note_item(
                     status_types: settings.status_types.clone(),
                     settings: &settings,
                 },
+                &clip_lines_by_index,
             );
             for offer in &mut frozen_offers {
                 let Some(source_index) = offer.source_index else {
@@ -1784,6 +1863,7 @@ pub(super) fn plan_project_note_item(
         &route,
         today,
     )?;
+    let (clip_output, clips) = clip_site_outputs(&clip_sites);
 
     let prj_text = parsed.body.trim().to_string();
     Ok(PlannedCaptureItem {
@@ -1824,8 +1904,8 @@ pub(super) fn plan_project_note_item(
             sub_bullets: Vec::new(),
             notes: Vec::new(),
             drawers: Vec::new(),
-            clip: None,
-            clips: Vec::new(),
+            clip: clip_output,
+            clips,
             schedule_log,
             block_id: Some("prj".to_string()),
             day_file,
@@ -2170,7 +2250,7 @@ pub(super) fn plan_project_note_item(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plans: Vec::new(),
+        clip_plans: into_clip_plans(clip_sites),
         pomodoro_refs: {
             let mut refs: Vec<super::PomodoroBlockRef> = project_merges
                 .iter()
@@ -3310,6 +3390,8 @@ mod tests {
         harness: &mut OfferHarness,
         parsed: ParsedCaptureText,
     ) -> Result<PlannedCaptureItem, CaptureError> {
+        let mut clip_reservations = capture_clip::ClipReservations::default();
+        let mut clip_snapshot = plan::ClipSnapshot::empty();
         plan_project_note_item(
             &harness.request,
             parsed,
@@ -3322,6 +3404,11 @@ mod tests {
             &mut harness.task_theme_context,
             &mut harness.warnings,
             &mut harness.dependency_ctx,
+            &mut clip_reservations,
+            &mut clip_snapshot,
+            1,
+            0,
+            0,
         )
     }
 

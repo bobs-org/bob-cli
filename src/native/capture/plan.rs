@@ -196,6 +196,16 @@ pub(super) struct ClipSnapshot {
 }
 
 impl ClipSnapshot {
+    #[cfg(test)]
+    pub(super) fn empty() -> Self {
+        Self {
+            max_history_count: None,
+            live: None,
+            history: None,
+            selected_values: Vec::new(),
+        }
+    }
+
     fn for_batch(
         request: &CaptureRequest,
         parsed_items: &[ParsedCaptureItem],
@@ -3809,6 +3819,11 @@ fn plan_capture_item_inner(
             task_theme_context,
             warnings,
             dependency_ctx,
+            clip_reservations,
+            clip_snapshot,
+            clip_parent_line,
+            clip_parent_start,
+            clip_parent_end,
         );
     }
     if matches!(parsed.kind, CaptureKind::NotePull { .. }) {
@@ -4116,6 +4131,16 @@ fn plan_capture_item_inner(
         refuse_multi_note_markers(&parsed, request)?;
     }
     stamp_child_site_sources(&mut parsed.sub_bullets);
+    // Bodyless `%n %c` and section-list slots (`@notes#Ideas` / `- %c`)
+    // file their clip lines directly with no wrapper, like notebook
+    // bodyless clips and clipboard notes. The parent carries the only
+    // site; a body-bearing note keeps today's indent.
+    let is_bodyless_clip = parsed.body.trim().is_empty()
+        && parsed.clip.is_some()
+        && matches!(
+            parsed.kind,
+            CaptureKind::Bullet { .. } | CaptureKind::PomodoroNote
+        );
     // A multi-note item resolves each drawer bullet against its existing
     // target inside `plan_multi_note_sub_bullet_item`; resolving them here
     // against an empty new-task drawer list would refuse `^prj` section
@@ -4133,7 +4158,11 @@ fn plan_capture_item_inner(
     // Clipboard notes render at the task's child level with no leading
     // indent unit (`- first line`), while a body-bearing note keeps
     // today's indent (`\t- first line`).
-    let clip_indent: &str = if is_clip_note { "" } else { &indent_unit };
+    let clip_indent: &str = if is_clip_note || is_bodyless_clip {
+        ""
+    } else {
+        &indent_unit
+    };
     let mut clip_sites = plan_clip_sites(
         &effective_clip_sites(&parsed, request.forced_clip.as_ref()),
         clip_indent,
@@ -4301,6 +4330,12 @@ fn plan_capture_item_inner(
         }
         None => (flipped_capture_line.clone(), child_rows.clone()),
     };
+    // Bodyless clips file directly with no wrapper row. The empty parent
+    // line never renders; child slots (none for the single-site bodyless
+    // case) and the parent site's rows are the block.
+    if is_bodyless_clip {
+        block_first_line = String::new();
+    }
     // Fresh stamping is the final transformation of the newly created root
     // task line after its fields, identity, type/clock, dependencies,
     // merge-in, and derived status are settled.
@@ -4339,12 +4374,28 @@ fn plan_capture_item_inner(
         None
     };
     // Requirement canonicalization and `preview_rows` read these same rows.
-    let capture_block_rows = assemble_capture_block(
-        &block_first_line,
-        &block_child_rows,
-        &parent_clip_rows,
-        schedule_log.as_ref().map(|log| log.lines.as_slice()),
-    );
+    // Bodyless clips skip the empty parent row entirely.
+    let capture_block_rows = if is_bodyless_clip {
+        let mut rows = Vec::with_capacity(
+            block_child_rows.len() + parent_clip_rows.len() + 1,
+        );
+        rows.extend(block_child_rows.iter().cloned());
+        rows.extend(parent_clip_rows.iter().cloned());
+        if let Some(schedule_log) = schedule_log.as_ref() {
+            rows.extend(rows_with_role(
+                &schedule_log.lines,
+                output::PreviewRowRole::Log,
+            ));
+        }
+        rows
+    } else {
+        assemble_capture_block(
+            &block_first_line,
+            &block_child_rows,
+            &parent_clip_rows,
+            schedule_log.as_ref().map(|log| log.lines.as_slice()),
+        )
+    };
     let mut capture_block = block_text(&capture_block_rows);
     let capture_block_roles = capture_block_rows
         .iter()

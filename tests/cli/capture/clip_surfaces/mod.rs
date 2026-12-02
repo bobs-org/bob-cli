@@ -15,6 +15,7 @@
 mod line_owned;
 mod notebooks;
 mod permanent;
+mod projects;
 mod refused;
 mod worklogs;
 mod works;

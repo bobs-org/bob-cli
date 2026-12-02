@@ -69,6 +69,7 @@ pub(crate) struct ClipLineSite {
     pub(crate) is_slot: bool,
     pub(crate) is_checkbox: bool,
     pub(crate) has_nested_children: bool,
+    pub(crate) is_move: bool,
 }
 
 /// A coded, optionally personalized `%c` refusal.
@@ -432,6 +433,20 @@ pub(crate) fn textless_requirement_clip_error() -> String {
     "a requirement needs its own text".to_string()
 }
 
+/// A move bullet (`- ^id`, `- :id`, `- ^^`) carries no clip site.
+pub(crate) fn move_bullet_clip_error() -> String {
+    "a move bullet takes no `%c`: capture the clipboard as its own item"
+        .to_string()
+}
+
+/// A project-note parent line carries no clip site.
+pub(crate) fn project_parent_clip_error(route: Option<&str>) -> String {
+    let route_text = display_route(route);
+    format!(
+        "the project parent line takes no `%c`: put `%c` on a `## Tasks` row in {route_text}.md"
+    )
+}
+
 /// A slot (`- %c`) with nested children.
 pub(crate) fn slot_with_children_error() -> String {
     "a `%c` slot takes no nested children; put `%c` on each line that should clip"
@@ -633,6 +648,7 @@ pub(crate) fn collect_clip_line_sites(
         // `%c` item) owns every remaining child. FIRST-depth children
         // of a split list item are still nested under that slot.
         has_nested_children: !sub_bullets.is_empty(),
+        is_move: false,
     });
     for (index, bullet) in sub_bullets.iter().enumerate() {
         let has_nested_children = sub_bullets
@@ -667,6 +683,7 @@ pub(crate) fn collect_clip_line_sites(
                     .0
                     .is_some(),
             has_nested_children,
+            is_move: bullet.move_task.is_some() || bullet.move_choice.is_some(),
         });
     }
     sites
@@ -762,6 +779,7 @@ pub(crate) fn collect_work_log_clip_sites(
                         | super::model::CloseLogOrigin::InlineStar { .. }
                 )
             }),
+            is_move: false,
         });
     }
     for entry in log {
@@ -791,6 +809,7 @@ pub(crate) fn collect_work_log_clip_sites(
                         is_checkbox: false,
                         has_nested_children: !entry.details.is_empty()
                             || !entry.detail_clips.is_empty(),
+                        is_move: false,
                     });
                 }
             } else {
@@ -808,6 +827,7 @@ pub(crate) fn collect_work_log_clip_sites(
                     is_checkbox: false,
                     has_nested_children: !entry.details.is_empty()
                         || !entry.detail_clips.is_empty(),
+                    is_move: false,
                 });
             }
         }
@@ -836,6 +856,7 @@ pub(crate) fn collect_work_log_clip_sites(
                 is_slot: detail.slot,
                 is_checkbox: false,
                 has_nested_children: false,
+                is_move: false,
             });
         }
     }
@@ -853,14 +874,15 @@ pub(crate) fn resolve_line_owned_clips(
         return Ok(Vec::new());
     }
     // Permanent and not-yet-enabled refusals stay in the shared
-    // resolver so copy and codes cannot drift.
+    // resolver so copy and codes cannot drift. Record, project-note,
+    // and close/past kinds admit per-line sites below, so they skip
+    // the blanket delegation.
     if d.is_template
         || d.is_existing_snooze
         || d.is_relationship_only
         || matches!(
             d.kind,
-            CaptureKind::ProjectNote { .. }
-                | CaptureKind::PomodoroLink { .. }
+            CaptureKind::PomodoroLink { .. }
                 | CaptureKind::PomodoroAdjust { .. }
                 | CaptureKind::PomodoroShift { .. }
                 | CaptureKind::PomodoroSplit { .. }
@@ -887,9 +909,33 @@ pub(crate) fn resolve_line_owned_clips(
             }
         }
     }
+    let is_project_note = matches!(d.kind, CaptureKind::ProjectNote { .. });
     for site in d.lines {
         if site.request.is_none() {
+            // A project parent line with `--clip` and no explicit site
+            // refuses like an explicit parent `%c`.
+            if is_project_note && d.forced_clip && site.source.ordinal == 0 {
+                return Err(ClipRefusal::new(
+                    "invalid_project_note",
+                    project_parent_clip_error(d.route),
+                ));
+            }
             continue;
+        }
+        if is_project_note
+            && (site.role == ClipLineRole::Parent
+                || site.role == ClipLineRole::ListHeader)
+        {
+            return Err(ClipRefusal::new(
+                "invalid_project_note",
+                project_parent_clip_error(d.route),
+            ));
+        }
+        if is_project_note && site.is_move {
+            return Err(ClipRefusal::new(
+                "move_bullet_clip",
+                move_bullet_clip_error(),
+            ));
         }
         if site.role == ClipLineRole::ListHeader {
             return Err(ClipRefusal::new(
@@ -928,6 +974,9 @@ pub(crate) fn resolve_line_owned_clips(
                 task_minting_slot_error(),
             ));
         }
+        // Section and notes lists (`@notes#Ideas`) admit bodyless slots:
+        // a Bullet writes notes, never mints a task, so `- %c` files the
+        // clipboard lines directly. Task lists keep refusing.
         if site.request.is_some()
             && site.text.trim().is_empty()
             && matches!(
@@ -940,7 +989,6 @@ pub(crate) fn resolve_line_owned_clips(
                     | CaptureKind::TaskWithBlockId { .. }
                     | CaptureKind::ProjectNote { .. }
                     | CaptureKind::Pomodoro { .. }
-                    | CaptureKind::Bullet { .. }
             )
         {
             return Err(ClipRefusal::new(
@@ -1117,6 +1165,10 @@ pub(crate) fn code_for_clip_message(message: &str) -> Option<&'static str> {
         Some("slot_with_children")
     } else if message == task_minting_slot_error() {
         Some("task_minting_slot")
+    } else if message == move_bullet_clip_error() {
+        Some("move_bullet_clip")
+    } else if message.starts_with("the project parent line takes no `%c`") {
+        Some("invalid_project_note")
     } else {
         None
     }

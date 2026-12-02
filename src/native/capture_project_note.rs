@@ -309,32 +309,6 @@ fn nested_line(bullet: &AuthoredSubBullet, base_level: u8) -> String {
     format!("{}- {}", "\t".repeat(usize::from(tabs)), bullet.body.trim())
 }
 
-/// Canonicalize one `## Tasks` row when it owns requirements: reqs sit in
-/// the reqs zone and loose notes file into `NOTES`. A row with no reqs
-/// stays byte-identical.
-fn canonicalize_task_row(
-    task_line: String,
-    nested: &[&AuthoredSubBullet],
-    owner_level: u8,
-    settings: &NoteTaskSettings,
-    req_writes: &mut Vec<CanonicalReqBlock>,
-) -> Vec<String> {
-    let mut row_lines = Vec::with_capacity(1 + nested.len());
-    row_lines.push(task_line);
-    for bullet in nested {
-        row_lines.push(nested_line(bullet, owner_level));
-    }
-    let row_block = row_lines.join("\n");
-    match canonicalize_new_req_block(&row_block, settings) {
-        Some(canonical) => {
-            let lines = canonical.updated.lines().map(str::to_string).collect();
-            req_writes.push(canonical);
-            lines
-        }
-        None => row_lines,
-    }
-}
-
 /// Render one authored task line: preserve an authored checkbox status
 /// (defaulting to open), add `#task` unless present, append
 /// `[created::DATE]` unless the body already carries one, and finally append
@@ -366,7 +340,7 @@ fn render_authored_task(
 struct FirstGroup<'a> {
     owner: &'a AuthoredSubBullet,
     owner_index: usize,
-    nested: Vec<&'a AuthoredSubBullet>,
+    nested: Vec<(usize, &'a AuthoredSubBullet)>,
 }
 
 struct PendingTask {
@@ -387,8 +361,23 @@ struct SectionEntry {
 }
 
 /// Render the project note for `input`. See the module docs for the contract.
+#[cfg(test)]
 pub(crate) fn render_project_note(
     input: &ProjectNoteRenderInput<'_>,
+) -> RenderedProjectNote {
+    render_project_note_with_clips(input, &std::collections::HashMap::new())
+}
+
+/// Render with line-owned clips spliced in (phase clip-projects).
+/// `clips` maps sub-bullet index (in `input.sub_bullets`) to its already
+/// indented clip rows (one tab stripped from task planning, so task-row
+/// children sit at one tab and section notes at their own edge). Slots
+/// splice at their position; other sites nest after their anchor's
+/// authored subtree. Callers plan clips through the shared snapshot so
+/// one live read serves the batch.
+pub(crate) fn render_project_note_with_clips(
+    input: &ProjectNoteRenderInput<'_>,
+    clips: &std::collections::HashMap<usize, Vec<String>>,
 ) -> RenderedProjectNote {
     let basename = project_note_basename(input.route, input.block_id);
     let created_date = input.now.format("%Y-%m-%d").to_string();
@@ -414,7 +403,7 @@ pub(crate) fn render_project_note(
                 nested: Vec::new(),
             });
         } else if let Some(current) = groups.last_mut() {
-            current.nested.push(bullet);
+            current.nested.push((index, bullet));
         }
     }
 
@@ -455,21 +444,36 @@ pub(crate) fn render_project_note(
                         == crate::native::capture_drawers::DrawerMarker::Bold
                 })
                 .map(|(title, _)| title.to_string());
+        // A bold owner with nested lines is a `##` section; a bold owner
+        // carrying its own `%c` is also a section even without nested
+        // lines, so `- **Research** %c` lands under `## Research`.
+        let owner_clip_lines: Vec<String> =
+            clips.get(&group.owner_index).cloned().unwrap_or_default();
         if named.is_none()
             && checkbox.is_none()
-            && !group.nested.is_empty()
+            && (!group.nested.is_empty() || !owner_clip_lines.is_empty())
             && let Some(title) = bold_section
         {
             let normalized = normalize_project_section_title(&title);
             // Section entries sit at the section's left edge; anything
-            // deeper keeps its authored shape beneath its entry.
-            let note_lines: Vec<String> = group
-                .nested
-                .iter()
-                .map(|nested| {
-                    nested_line(nested, group.owner.depth.level() + 1)
-                })
-                .collect();
+            // deeper keeps its authored shape beneath its entry. Slots
+            // splice at their position; other sites nest after their
+            // anchor.
+            let mut note_lines: Vec<String> = Vec::new();
+            for (nested_index, nested) in &group.nested {
+                if nested.slot
+                    && let Some(slot_lines) = clips.get(nested_index)
+                {
+                    note_lines.extend(slot_lines.iter().cloned());
+                    continue;
+                }
+                note_lines
+                    .push(nested_line(nested, group.owner.depth.level() + 1));
+                if let Some(extra) = clips.get(nested_index) {
+                    note_lines.extend(extra.iter().cloned());
+                }
+            }
+            note_lines.extend(owner_clip_lines);
             match section_index.get(&normalized) {
                 Some(&index) => {
                     sections[index].note_lines.extend(note_lines);
@@ -527,13 +531,41 @@ pub(crate) fn render_project_note(
                 source_index: Some(group.owner_index),
                 task_line: task_line.clone(),
             });
-            let row_lines = canonicalize_task_row(
-                task_line,
-                &group.nested,
-                group.owner.depth.level(),
-                input.settings,
-                &mut req_writes,
+            // Assemble the row with line-owned clips before
+            // canonicalization, so a row owning requirements files its
+            // clips into `**Notes**` like any other loose note.
+            let mut raw_lines: Vec<String> = Vec::with_capacity(
+                1 + group.nested.len() + owner_clip_lines.len(),
             );
+            raw_lines.push(task_line);
+            for (nested_index, nested) in &group.nested {
+                if nested.slot
+                    && let Some(slot_lines) = clips.get(nested_index)
+                {
+                    raw_lines.extend(slot_lines.iter().cloned());
+                    continue;
+                }
+                raw_lines.push(nested_line(nested, group.owner.depth.level()));
+                if let Some(extra) = clips.get(nested_index) {
+                    raw_lines.extend(extra.iter().cloned());
+                }
+            }
+            raw_lines.extend(owner_clip_lines);
+            let row_block = raw_lines.join("\n");
+            let row_lines: Vec<String> =
+                match canonicalize_new_req_block(&row_block, input.settings) {
+                    Some(canonical) => {
+                        req_writes.push(canonical);
+                        req_writes
+                            .last()
+                            .expect("just pushed canonical row")
+                            .updated
+                            .lines()
+                            .map(str::to_string)
+                            .collect()
+                    }
+                    None => raw_lines,
+                };
             tasks_block.extend(row_lines);
             task_entries += 1;
         }

@@ -696,10 +696,23 @@ pub(super) fn parse_capture_item<'a>(
     {
         return Err(type_marker_only_error(&occurrences));
     }
+    // Bodyless `%n %c` and section-list parent slots carry their clip on
+    // the empty parent line; let `parse_capture_item_masked` judge them
+    // (it admits Pomodoro bodyless and Bullet slots, and still refuses
+    // task-minting shapes with the same missing-text wording).
+    let parent_has_clip = masked_item.lines.first().is_some_and(|parent| {
+        super::clip_placement::clip_request_in_range(
+            &directive_occurrences,
+            parent.raw.start,
+            parent.raw.end,
+        )
+        .is_some()
+    });
     if let Some(parent) = masked_item.lines.first()
         && normalize_task_text(parent.raw.text).is_empty()
         && directive_occurrences.iter().any(|item| item.is_marker())
         && !list_clip_slot
+        && !parent_has_clip
     {
         return Err(directive_only_error(&directive_occurrences));
     }
@@ -2633,7 +2646,11 @@ fn parse_capture_item_masked<'a>(
     let mut declarations = Vec::new();
 
     let parent_normalized = normalize_task_text(parent_line.raw.text);
-    if parent_normalized.is_empty() {
+    // Bodyless `%n %c` writes its clip lines directly with no wrapper; the
+    // masked parent is empty but the line-owned clip keeps it a Pomodoro
+    // note (phase clip-projects).
+    let bodyless_pomodoro_clip = note && clip.is_some();
+    if parent_normalized.is_empty() && !bodyless_pomodoro_clip {
         return Err(missing_text_error());
     }
     // A whole-item `!` token is claimed before dependency scanning, so
@@ -3140,10 +3157,15 @@ fn parse_capture_item_masked<'a>(
     let defers_dependency_owner = has_dependencies
         && parent_body_is_empty
         && parent_outcome.route.is_none();
+    // Bodyless `%n %c` writes the clip lines directly as Pomodoro notes
+    // with no wrapper (phase clip-projects). A `%n` item whose only
+    // content is its line-owned clip stays a Pomodoro note.
+    let bodyless_pomodoro_clip = note && clip.is_some();
     if parent_body_is_empty
         && !parent_is_toggle_candidate
         && !parent_is_pomodoro_candidate
         && !defers_dependency_owner
+        && !bodyless_pomodoro_clip
     {
         return Err(missing_text_error());
     }

@@ -567,6 +567,7 @@ fn attach_line_owned_clip_site_diagnostics(
                 is_slot: false,
                 is_checkbox: false,
                 has_nested_children: false,
+                is_move: false,
             },
         );
         parsed.diagnostics.push(Diagnostic {
@@ -605,6 +606,7 @@ fn attach_line_owned_clip_site_diagnostics(
                 is_slot: true,
                 is_checkbox: false,
                 has_nested_children: false,
+                is_move: false,
             },
         );
         parsed.diagnostics.push(Diagnostic {
@@ -646,6 +648,10 @@ fn attach_line_owned_clip_site_diagnostics(
             &parsed.sub_bullets,
         )
     };
+    let is_project_note = matches!(
+        parsed.mode,
+        EditorMode::ProjectNote | EditorMode::PomodoroProjectNote
+    );
     for site in &sites {
         if site.request.is_none() {
             continue;
@@ -655,53 +661,79 @@ fn attach_line_owned_clip_site_diagnostics(
         else {
             continue;
         };
-        let refusal =
-            if site.role == super::clip_placement::ClipLineRole::ListHeader {
-                (
-                    "list_header_marker",
-                    super::clip_placement::list_header_clip_error(),
-                )
-            } else if site.role == super::clip_placement::ClipLineRole::Parent {
-                if site.is_slot && site.has_nested_children {
-                    (
-                        "slot_with_children",
-                        super::clip_placement::slot_with_children_error(),
-                    )
-                } else if parsed.list.is_some()
-                    && site.is_slot
-                    && !matches!(
-                        parsed.mode,
-                        EditorMode::NotebookNote
-                            | EditorMode::NotebookSubNote
-                            | EditorMode::NotebookCreate
-                    )
-                {
-                    (
-                        "task_minting_slot",
-                        super::clip_placement::task_minting_slot_error(),
-                    )
-                } else {
-                    continue;
-                }
-            } else if site.is_checkbox
-                && site
-                    .text
-                    .trim()
-                    .trim_start_matches(['[', ']', ' '])
-                    .is_empty()
-            {
-                (
-                    "empty_requirement",
-                    super::clip_placement::textless_requirement_clip_error(),
-                )
-            } else if site.is_slot && site.has_nested_children {
+        let refusal = if is_project_note
+            && (site.role == super::clip_placement::ClipLineRole::Parent
+                || site.role == super::clip_placement::ClipLineRole::ListHeader)
+        {
+            (
+                "invalid_project_note",
+                super::clip_placement::project_parent_clip_error(
+                    parsed.route.as_deref(),
+                ),
+            )
+        } else if is_project_note && site.is_move {
+            (
+                "move_bullet_clip",
+                super::clip_placement::move_bullet_clip_error(),
+            )
+        } else if is_project_note
+            && site.is_slot
+            && site.role == super::clip_placement::ClipLineRole::Slot
+            && site.depth <= 1
+        {
+            (
+                "task_minting_slot",
+                super::clip_placement::task_minting_slot_error(),
+            )
+        } else if site.role == super::clip_placement::ClipLineRole::ListHeader {
+            (
+                "list_header_marker",
+                super::clip_placement::list_header_clip_error(),
+            )
+        } else if site.role == super::clip_placement::ClipLineRole::Parent {
+            if site.is_slot && site.has_nested_children {
                 (
                     "slot_with_children",
                     super::clip_placement::slot_with_children_error(),
                 )
+            } else if parsed
+                .list
+                .as_ref()
+                .is_some_and(|list| list.kind == super::model::ListKind::Tasks)
+                && site.is_slot
+                && !matches!(
+                    parsed.mode,
+                    EditorMode::NotebookNote
+                        | EditorMode::NotebookSubNote
+                        | EditorMode::NotebookCreate
+                )
+            {
+                (
+                    "task_minting_slot",
+                    super::clip_placement::task_minting_slot_error(),
+                )
             } else {
                 continue;
-            };
+            }
+        } else if site.is_checkbox
+            && site
+                .text
+                .trim()
+                .trim_start_matches(['[', ']', ' '])
+                .is_empty()
+        {
+            (
+                "empty_requirement",
+                super::clip_placement::textless_requirement_clip_error(),
+            )
+        } else if site.is_slot && site.has_nested_children {
+            (
+                "slot_with_children",
+                super::clip_placement::slot_with_children_error(),
+            )
+        } else {
+            continue;
+        };
         parsed.diagnostics.push(Diagnostic {
             severity: Severity::Error,
             code: refusal.0,
@@ -4656,6 +4688,15 @@ fn attach_clip_incompatible_kind(parsed: &mut EditorItemParse) {
         });
         return;
     }
+    // Project notes admit per-row `%c` sites: the parent line still
+    // refuses, but child rows, nested lines, and bold sections place
+    // line-owned clips. The per-site pass below owns those judgments.
+    if matches!(
+        parsed.mode,
+        EditorMode::ProjectNote | EditorMode::PomodoroProjectNote
+    ) {
+        return;
+    }
     let (code, message) = match parsed.mode {
         EditorMode::PomodoroLink => (
             "invalid_pomodoro_link",
@@ -4689,10 +4730,6 @@ fn attach_clip_incompatible_kind(parsed: &mut EditorItemParse) {
         EditorMode::TaskComplete => (
             "invalid_task_complete",
             "task complete cannot be combined with %c".to_string(),
-        ),
-        EditorMode::ProjectNote | EditorMode::PomodoroProjectNote => (
-            "invalid_project_note",
-            "project-note capture cannot be combined with %c".to_string(),
         ),
         _ => return,
     };

@@ -1545,7 +1545,9 @@ A site lands beneath its own anchor today: the new task (into **Notes**
 when requirements are present); a note bullet; a requirement, staying under
 it; a drawer title, as its entries; a nested bullet; a slot, in place; the
 same-line existing-task note and clipboard-notes forms; list bullets;
-section bullets; notebook notes and sub-notes; fan-out members; and
+section bullets and section-list slots; notebook notes and sub-notes;
+project-note `## Tasks` rows, their nested lines, and bold sections;
+Pomodoro notes including bodyless `%n %c`; fan-out members; and
 merge-in. Since grammar 41 a child-line `%c` no longer files onto the
 parent — `Fix thing %c` restores the old parent placement with one edit.
 
@@ -6929,13 +6931,16 @@ parent's `## Projects` catalog (and retires a leftover
 `- 🧩 **Sub-projects:**` line). A damaged `[!projects]` region refuses the
 capture with `projects_catalog_damaged` and writes nothing.
 
-Project-note capture cannot be combined with clipboard input:
-`%c` fails with
-`project-note capture cannot be combined with %c` and
-`--clip` with `project-note capture cannot be combined with --clip`.
-Authored children are re-routed into `## Tasks` and `##` sections, so
-clipboard children under the captured parent have no unambiguous home; this
-is a deliberate deferral a future change can lift. Forced destination flags
+Line-owned clips work on `## Tasks` rows, their nested lines, and bold
+sections. On a `## Tasks` row the clip becomes children of that row; when
+the row also owns requirements it is canonicalized into the row's
+`**Notes**`. On that row's nested requirements and notes the clip nests
+under them or splices at a slot. On a bold section (`- **Research**` /
+`  - %c` or `- **Research** %c`) the clip lands under `## Research`.
+
+These stay refused: the parent line `@route^id@ Title %c` (which has no
+unambiguous home) and `--clip`, move bullets (`- ^a %c`, `- :a %c`,
+`- ^^ %c`), and first-level task-minting slots (`- %c`). Forced destination flags
 (`--route`, `--section`, `--task`, `--task-ref`, `--drawer`) keep
 `@tokens` literal, so they never reach this family. `%s<N>` and `%p<N>` are
 allowed and behave as described above. A `=<X>` / `=x` suffix is rejected on
@@ -8462,8 +8467,9 @@ The marker composes with `%c` and `--clip` in either terminal order, since
 "capture what I just copied onto this Pomodoro" is a plausible use, but it is
 rejected alongside `%s<N>`, `%p<N>`, any `@route` token, and `--route`, since
 a plain Pomodoro bullet has no field for a schedule, priority, or routed
-destination. The one route exception is a complete `@parent^id@` caret seal,
-which creates a notebook (see [Notebook notes](#notebook-notes)):
+destination. A bodyless `%n %c` writes the clip lines directly as Pomodoro
+notes with no wrapper. The one route exception is a complete `@parent^id@`
+caret seal, which creates a notebook (see [Notebook notes](#notebook-notes)):
 
 | Marker                                                         | With `%n` |
 | ---------------------------------------------------------------| -------- |
