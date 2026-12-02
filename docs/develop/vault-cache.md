@@ -46,6 +46,7 @@ when it uses the shared cache (see [Namespaces](#namespaces)).
 | `ref-task-facts` | 1 | `ref-task-facts-v1` | Source notes that may contain `#ref` candidates. | Unresolved reading-task and follow-up candidates. | Target resolution, archive residence, capture-route membership, and uniqueness. |
 | `dependency-task-facts` | 1 | `dependency-task-facts-v1` plus serialized Tasks settings | Every Markdown note included by dependency-task discovery; open-only `*` and `!` inventories skip top-level `done/`. | Per-note task rows, block IDs, ID suggestions, dependency edges, LINKS entries, schedules, and recurrence facts. | Vault-wide locators, basename uniqueness, dependency target resolution, relation target resolution, and picker order. |
 | `wikilink-facts` | 1 | `wikilink-facts-v1` | Every Markdown note in the vault, skipping dot-directories and Bob's shared excluded note directories. | Per-note `[[` facts: aliases (plus alias warnings), headings, blocks, and outbound link targets. | Path tiers (recomputed from paths) and cross-note inbound counts derived from the cached outbound targets. |
+| `archive-pairs` | 1 | `archive-pairs-v1` | Every Markdown note the pair census walks (dot-directories skipped; `done/` included). | Per-note `done_tasks:` / archive `parent:` targets. Unreadable notes stay failures so lookups refuse instead of claiming no pair. | Source/archive bindings, refusals, and orphans. Mutating consumers (`collect-done`, writers) keep a fresh uncached census. |
 | `gmail-list-facts` | 1 | Configured mail-folder path | Hidden mail directories are included. Index membership is lowercase `.md` inside the mail folder; backlink input is case-insensitive Markdown across the vault. | Saved-mail frontmatter, note-local wikilink targets, Gmail URL digests, and zorg-generated flags. | Live archive and dead-link journals, account scoping, and the configured link template. |
 | `stats-facts` | 1 | Serialized Tasks settings used by the stats parser | Ordinary Markdown, skipping dot-directories plus `_conflicts`, `_generated`, and `_templates`. Includes notes the Tasks inventory may omit. | Per-file task facts, daily session/field inputs, unresolved parent targets, and retained note bodies (needed by homes, archive pairing, and period briefs). | Archive residence, parent resolution, date validity, journal state (`.bob/stats/review/*.jsonl` is always reread), day spans, Gap Time, and clock attribution. |
 | `reconcile-facts` | 1 | Namespace prefix plus the raw Tasks settings bytes (not just the parsed filter) | The reconcile captured read-set. Archive notes loaded on demand after the initial scan keep their direct parse path. | Per-note task lines plus the pomodoro theme and root-area hue inputs derived from the same captured bytes. | Dependency assembly, schedule judgments, journal folding, edits, and reports. |
@@ -56,9 +57,9 @@ Callers pick one entrypoint:
 
 - **Strict** (`load_namespace`): used by Tasks and stats. A source-file read or parse
   error is fatal to the command. Cache-storage failures stay silent misses.
-- **Lenient** (`load_namespace_lenient`): used by projects, refs, Gmail, and notebooks.
-  Unreadable files leave no cache entry so the next load retries; the caller decides
-  which errors are fatal.
+- **Lenient** (`load_namespace_lenient`): used by projects, refs, Gmail, notebooks, and
+  the archive pair census. Unreadable files leave no cache entry so the next load
+  retries; the caller decides which errors are fatal.
 - **Read-only lenient** (`load_namespace_lenient_read_only`): used by snapshot loads that
   must not persist, including `bob __complete`. A warm envelope may be reused; a miss is
   parsed in memory and never written. `capture-complete` uses the writable lenient
@@ -124,13 +125,19 @@ medians live in that epic's acceptance artifact.
   the current inventory but does not rewrite its cache. Theme-history sweeps likewise
   reread changed daily notes only and leave the catalog, completion, and known-key cache
   files untouched when their contents are unchanged.
-- Capture-related misses its 50 ms budget; that miss is routed to the outer latency
-  epic.
+- Capture-related open-task discovery reuses the lean task-bearing scan and the
+  `archive-pairs` namespace; wall-clock gates are replaced by body-open, census-rebuild,
+  and vault-walk counters. Athena warm p95 on this SHA is 312 ms (`buy milk`, 5
+  measured runs, private per-binary cache). Mac p95 against the 50 ms budget is
+  left to the latency epic's accept phase.
 - Task-link completion uses the `dependency-task-facts` namespace, resolving
   `bob-cli-sl`. `capture-complete` populates it; guarded `bob __complete` reads warm
   entries but never writes. Its facts also provide dependency graphs and LINKS rows
   without reopening unchanged notes.
-- The archive pair census sits outside the shared cache (`bob-cli-jg`).
+- The archive pair census uses `archive-pairs`, resolving `bob-cli-jg`. Read-only
+  consumers (`capture-related`, `ref list`) reuse warm facts; `stats` already builds
+  its pair index from cached `stats-facts` bodies. Mutating consumers keep
+  `ArchivePairIndex::read_vault`.
 
 ## Related
 

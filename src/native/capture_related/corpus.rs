@@ -16,6 +16,41 @@ use super::super::{
 };
 use super::tokenize::{self, Token};
 
+/// Test-only vault-keyed count of note bodies this scanner opens directly
+/// instead of taking from the warm vault snapshot. Open inbox/area/project
+/// bodies come from the lean scan's snapshot; archive bodies in the closed
+/// window are still opened once per call.
+#[cfg(test)]
+pub(crate) struct RelatedBodyOpenCounter(
+    std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, usize>>,
+);
+
+#[cfg(test)]
+impl RelatedBodyOpenCounter {
+    pub(crate) const fn new() -> Self {
+        Self(std::sync::Mutex::new(std::collections::BTreeMap::new()))
+    }
+
+    pub(crate) fn bump(&self, vault: &Path) {
+        let mut map = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        *map.entry(vault.to_path_buf()).or_insert(0) += 1;
+    }
+
+    pub(crate) fn get(&self, vault: &Path) -> usize {
+        let map = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        map.get(vault).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn reset(&self, vault: &Path) {
+        let mut map = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        map.remove(vault);
+    }
+}
+
+#[cfg(test)]
+pub(crate) static RELATED_BODY_OPENS: RelatedBodyOpenCounter =
+    RelatedBodyOpenCounter::new();
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CandidateKind {
     Task,
@@ -95,7 +130,11 @@ pub(super) fn discover(bob_dir: &Path, days: u32) -> Discovery {
     let today = bob_env::current_datetime().date();
     let earliest = today - Duration::days(i64::from(days));
     let mut warnings = Vec::new();
-    let report = capture_targets::scan_capture_targets(bob_dir);
+    // The lean inventory never builds the album registry or the record
+    // catalog and never lists record or notebook targets, so no record,
+    // notebook, or `done/` body can be opened for the open-task pass.
+    let (report, snapshot) =
+        capture_targets::scan_task_bearing_targets(bob_dir);
     for issue in &report.issues {
         warnings.push(capture_active_tasks::bounded_warning(issue.display()));
     }
@@ -113,6 +152,26 @@ pub(super) fn discover(bob_dir: &Path, days: u32) -> Discovery {
         }
         let relative = &target.relative_path;
         let path = bob_dir.join(relative);
+        if let Some(contents) = snapshot.contents(Path::new(relative)) {
+            collect_from_note(
+                bob_dir,
+                relative,
+                &path,
+                contents,
+                &target.route,
+                &target.route,
+                &settings,
+                today,
+                earliest,
+                true,
+                &mut seen,
+                &mut candidates,
+                &mut warnings,
+            );
+            continue;
+        }
+        #[cfg(test)]
+        RELATED_BODY_OPENS.bump(bob_dir);
         match fs::read_to_string(&path) {
             Ok(contents) => collect_from_note(
                 bob_dir,
@@ -270,13 +329,6 @@ fn collect_from_archives(
     candidates: &mut Vec<Candidate>,
     warnings: &mut Vec<String>,
 ) {
-    let done_root = bob_dir.join("done");
-    let mut archives = Vec::new();
-    collect_done_archives(&done_root, &mut archives);
-    archives.retain(|archive| archive_mtime_in_window(archive, earliest));
-    if archives.is_empty() {
-        return;
-    }
     let pairs = match collect_done::ArchivePairIndex::read_vault_cached(bob_dir)
     {
         Ok(pairs) => pairs,
@@ -292,12 +344,16 @@ fn collect_from_archives(
         .iter()
         .map(|target| (target.relative_path.clone(), target.route.clone()))
         .collect();
-    for archive in archives {
-        let Ok(relative) = archive.strip_prefix(bob_dir) else {
+    for (relative, lookup) in pairs.archive_entries() {
+        if !collectable_done_archive(relative) {
             continue;
-        };
-        let source = match pairs.for_archive(relative) {
-            collect_done::ArchiveLookup::Bound(pair) => pair.source,
+        }
+        let archive = bob_dir.join(relative);
+        if !archive_mtime_in_window(&archive, earliest) {
+            continue;
+        }
+        let source = match lookup {
+            collect_done::ArchiveLookup::Bound(pair) => pair.source.clone(),
             collect_done::ArchiveLookup::Orphan { .. } => continue,
             collect_done::ArchiveLookup::Refused { reason, related } => {
                 warnings.push(capture_active_tasks::bounded_warning(format!(
@@ -327,6 +383,8 @@ fn collect_from_archives(
                     .unwrap_or("done")
                     .to_string()
             });
+        #[cfg(test)]
+        RELATED_BODY_OPENS.bump(bob_dir);
         match fs::read_to_string(&archive) {
             Ok(contents) => collect_from_note(
                 bob_dir,
@@ -350,22 +408,21 @@ fn collect_from_archives(
     }
 }
 
-fn collect_done_archives(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        if path.is_dir() {
-            if is_always_excluded_note_directory_name(&name) {
-                continue;
-            }
-            collect_done_archives(&path, out);
-        } else if name.to_str().is_some_and(|name| name.ends_with("_done.md")) {
-            out.push(path);
-        }
+fn collectable_done_archive(relative: &Path) -> bool {
+    let name_ok = relative
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with("_done.md"));
+    if !name_ok {
+        return false;
     }
+    relative.components().all(|component| {
+        let std::path::Component::Normal(name) = component else {
+            return true;
+        };
+        !name.to_str().is_some_and(|name| name.starts_with('.'))
+            && !is_always_excluded_note_directory_name(name)
+    })
 }
 
 fn archive_mtime_in_window(path: &Path, earliest: NaiveDate) -> bool {

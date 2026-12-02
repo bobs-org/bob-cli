@@ -168,7 +168,9 @@ compare paired relative runs.
 
 | Guard | Lane | Status |
 | --- | --- | --- |
-| `capture-related` 50 ms Mac p95 (accepted) | capture-related | Missed: 370 ms this baseline |
+| `capture-related` 50 ms Mac p95 (accepted) | capture-related | Missed: 370 ms Mac baseline; related-phase athena floor 312 ms; Mac left to accept |
+| Warm capture-related body-open, census-rebuild, and vault-walk counters | capture-related | Added by the related phase (`RELATED_BODY_OPENS`, `PAIR_FACT_PARSE_PATHS`, `PAIR_CENSUS_WALKS`) |
+| CLI `draft_related_stays_under_the_debug_perf_gate` wall-clock bound | capture-related | Replaced with a wide-vault same-title smoke (bob-cli-bo) |
 | Byte-identical default JSON unless a phase adds an opt-in | all | Holds: mention vectors, reconcile parity, dry-run-link bytes identical |
 | N vs 4N work counters < ~6× | mentions (`scan_mentions_counted`), `dependency_graph_counted`, link mirror (`scan_mention_sources_counted`) | Added by the mentions phase |
 | Zero drawer-catalog loads on plain drafts | parse-plain | Added by the caches phase |

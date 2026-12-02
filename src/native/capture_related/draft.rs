@@ -73,13 +73,13 @@ pub(super) fn draft_related(
         super::records::record_items(request, &parsed, &options);
 
     if eligible.is_empty() {
+        // Record-only drafts score against their own folder; they do not
+        // need the task corpus or its vault walk.
         record_result_items.sort_by_key(|item| item.index);
-        let warnings =
-            corpus::discover(&request.bob_dir, request.days).warnings;
         return super::CaptureRelatedResult {
             ok: true,
             schema_version: SCHEMA_VERSION,
-            warnings,
+            warnings: Vec::new(),
             items: record_result_items,
         };
     }
