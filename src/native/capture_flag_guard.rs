@@ -114,6 +114,7 @@ pub(crate) fn capture_complete_spec() -> GuardSpec {
         HELP,
         long("links-only", false),
         long("next-missing-field", false),
+        long("open-first", false),
         long("record-field", true),
         long("source-note", true),
         long("task-links", false),
@@ -121,7 +122,7 @@ pub(crate) fn capture_complete_spec() -> GuardSpec {
     GuardSpec {
         longs: LONGS,
         short_values: "bcfFS",
-        short_flags: "aAChLnT",
+        short_flags: "aAChLnOT",
         equals_only_shorts: "",
     }
 }

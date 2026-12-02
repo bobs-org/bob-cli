@@ -132,6 +132,7 @@ impl RecordVault {
                 all_tasks: false,
                 archived_notes: false,
                 closed_tasks: false,
+                open_first: false,
                 links_only: false,
                 next_missing_field: next_missing,
                 record_field,

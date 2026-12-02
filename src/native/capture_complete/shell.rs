@@ -76,6 +76,7 @@ pub(crate) fn shell_completion(
         all_tasks: false,
         archived_notes: false,
         closed_tasks: false,
+        open_first: false,
         links_only: false,
         next_missing_field: false,
         record_field: None,
@@ -475,12 +476,14 @@ pub(crate) fn shell_completion(
                         .collect()
                 })
                 .unwrap_or_default();
-            let (candidates, _) = dependency_candidates(
+            let (candidates, _, _) = dependency_candidates(
                 bob_dir,
                 "",
                 item.as_ref()
                     .and_then(|found| found.dependency_target.as_ref()),
                 &typed,
+                false,
+                false,
             );
             let Candidates::Dependency(items) = candidates else {
                 return Ok(None);
@@ -575,7 +578,7 @@ pub(crate) fn shell_completion(
                         .and_then(|target| target.route.as_deref())
                 })
                 .unwrap_or_else(|| capture::inbox_route());
-            let (candidates, _) = relation_candidates(
+            let (candidates, _, _) = relation_candidates(
                 bob_dir,
                 "",
                 if field.context == CompletionContext::RelationTo {
@@ -595,6 +598,8 @@ pub(crate) fn shell_completion(
                 item.as_ref()
                     .map(|found| found.blocked_tasks.as_slice())
                     .unwrap_or(&[]),
+                false,
+                false,
             );
             let Candidates::Relation(items) = candidates else {
                 return Ok(None);

@@ -497,7 +497,7 @@ pub(super) struct ComposeContext<'a> {
     pub(super) settings: &'a TasksSettings,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TasksSettings {
     pub(crate) global_filter: String,
     /// Gmail mail-note folder used by the pure task-child classifier.
@@ -517,7 +517,8 @@ pub(crate) struct TaskStatusDefinition {
     pub(super) status_type: TaskStatusType,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum TaskStatusType {
     Todo,
     Done,

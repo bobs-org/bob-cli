@@ -7,7 +7,7 @@ use super::{
         render::candidate_lines,
         shell::shell_completion,
     },
-    result, write_file, write_settings, TempDir,
+    result, result_with_modes, write_file, write_settings, TempDir,
 };
 use crate::native::{capture_language::CompletionContext, env::TestEnvGuard};
 
@@ -40,6 +40,97 @@ fn relation_fixture() -> TempDir {
         "- [ ] #task Archived without ID\n- [ ] #task Archived source ^archived-source\n  - 🪢 **LINKS:** follow-up of [[mac_inbox#^owner]]\n",
     );
     temp
+}
+
+#[test]
+fn open_first_and_closed_history_modes_cover_dependency_relation_and_task_link_pickers(
+) {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let _guard = isolate_catalog_env(cache_home.path());
+    let temp = relation_fixture();
+    let contexts = [
+        ("Use this @mac_inbox+owner &", false),
+        ("Use this @mac_inbox+owner ~", false),
+        ("Use this @mac_inbox+owner ~~", false),
+        ("((", true),
+    ];
+
+    for (raw, links_only) in contexts {
+        let ordinary = result_with_modes(
+            temp.path(),
+            raw,
+            raw.len(),
+            false,
+            false,
+            links_only,
+            links_only,
+        );
+        let ordinary_json = serde_json::to_value(&ordinary).expect("json");
+        assert!(ordinary_json.get("omitted_closed_tasks").is_none(), "{raw}");
+        let default_bytes = serde_json::to_vec(&result_with_modes(
+            temp.path(),
+            raw,
+            raw.len(),
+            false,
+            false,
+            links_only,
+            links_only,
+        ))
+        .expect("default bytes");
+        assert_eq!(
+            serde_json::to_vec(&ordinary).expect("ordinary bytes"),
+            default_bytes,
+            "default contract: {raw}"
+        );
+
+        let open = result_with_modes(
+            temp.path(),
+            raw,
+            raw.len(),
+            true,
+            false,
+            links_only,
+            links_only,
+        );
+        let open_json = serde_json::to_value(open).expect("open-first json");
+        assert_eq!(open_json["omitted_closed_tasks"], 3, "{raw}");
+        let rows = open_json["candidates"].as_array().expect("candidate rows");
+        assert!(
+            !rows.iter().any(|row| {
+                row["block_id"] == "closed"
+                    || row["block_id"] == "archived-source"
+                    || row["note_path"]
+                        .as_str()
+                        .is_some_and(|path| path.starts_with("done/"))
+            }),
+            "open-first included history for {raw}: {rows:?}"
+        );
+
+        let history = result_with_modes(
+            temp.path(),
+            raw,
+            raw.len(),
+            false,
+            true,
+            links_only,
+            links_only,
+        );
+        let history_json = serde_json::to_value(history).expect("history json");
+        assert!(history_json.get("omitted_closed_tasks").is_none(), "{raw}");
+        let rows = history_json["candidates"].as_array().expect("history rows");
+        assert!(!rows.is_empty(), "closed history should have rows: {raw}");
+        assert!(
+            rows.iter().all(|row| {
+                row["block_id"] == "closed"
+                    || row["block_id"] == "archived-source"
+                    || row["note_path"]
+                        .as_str()
+                        .is_some_and(|path| path.starts_with("done/"))
+                    || row["text"] == "Archived without ID"
+            }),
+            "closed-history included open rows for {raw}: {rows:?}"
+        );
+    }
 }
 
 #[test]

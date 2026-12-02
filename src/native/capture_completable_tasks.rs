@@ -27,7 +27,7 @@ use super::{
     capture_pomodoros::{self, PomodoroState},
     capture_task_toggle, markdown,
     note_tasks::TaskStatusType,
-    pomodoro, task_complete, task_dependencies, task_fields,
+    pomodoro, task_complete, task_dependencies,
     vault_links::{NoteIndex, VaultLinkResolver},
 };
 
@@ -194,16 +194,10 @@ pub(crate) fn discover(
         })
         .collect();
     let today = annotate_today(bob_dir, day_file, &open_keys);
-    let mut line_cache: HashMap<String, Vec<String>> = HashMap::new();
     let mut tasks = Vec::new();
     for task in dep.tasks.iter().filter(|task| {
         task.open && task_complete::is_completable_status(task.status_symbol)
     }) {
-        let raw_line = raw_task_line(bob_dir, &mut line_cache, task);
-        let scheduled = raw_line.as_deref().and_then(scheduled_on);
-        let recurring = raw_line
-            .as_deref()
-            .is_some_and(task_complete::is_recurring_task_line);
         let key = (
             task.note_path.clone(),
             task.block_id.clone().unwrap_or_default(),
@@ -231,8 +225,8 @@ pub(crate) fn discover(
             line: task.line,
             task_ref: task.task_ref.clone(),
             hidden: task.hidden,
-            scheduled,
-            recurring,
+            scheduled: task.scheduled.clone(),
+            recurring: task.recurring,
             group,
             today: today.get(&key).cloned(),
             task_kind: task.task_kind,
@@ -243,36 +237,6 @@ pub(crate) fn discover(
         warnings: dep.warnings.clone(),
         index: dep.index.clone(),
     }
-}
-
-/// One cached raw line per task-bearing note, so scheduled and
-/// recurring facts come from the authoritative line text in a single
-/// read per note. Notes that fail to read keep `None`/`false`: the
-/// `&` discovery already warned about them.
-fn raw_task_line(
-    bob_dir: &Path,
-    cache: &mut HashMap<String, Vec<String>>,
-    task: &capture_dependency_tasks::DependencyTask,
-) -> Option<String> {
-    let lines = cache.entry(task.note_path.clone()).or_insert_with(|| {
-        fs::read_to_string(bob_dir.join(Path::new(&task.note_path)))
-            .map(|contents| {
-                contents.lines().map(str::to_string).collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
-    });
-    lines.get(task.line - 1).cloned()
-}
-
-/// First strict `YYYY-MM-DD` scheduled value on a raw task line, in
-/// line order.
-fn scheduled_on(raw_line: &str) -> Option<String> {
-    task_fields::inline_fields(raw_line, "scheduled")
-        .iter()
-        .find_map(|field| {
-            task_fields::parse_strict_calendar_date(&field.value)
-                .map(|_| field.value.clone())
-        })
 }
 
 /// One resolved Task Link sighting in today's daily note.

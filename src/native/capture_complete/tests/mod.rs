@@ -6,7 +6,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use super::{engine::build_result, model::CaptureCompleteResult};
+use super::{
+    engine::{build_result, build_result_for, CompleteRequest},
+    model::CaptureCompleteResult,
+};
 use crate::native::env::TestEnvGuard;
 
 mod active_tasks;
@@ -51,6 +54,33 @@ fn result_all(
 ) -> CaptureCompleteResult {
     let _guard = isolate_missing_config();
     build_result(bob_dir, raw, cursor, true, false).expect("build result")
+}
+
+fn result_with_modes(
+    bob_dir: &Path,
+    raw: &str,
+    cursor: usize,
+    open_first: bool,
+    closed_tasks: bool,
+    links_only: bool,
+    task_links: bool,
+) -> CaptureCompleteResult {
+    let _guard = isolate_missing_config();
+    build_result_for(&CompleteRequest {
+        bob_dir,
+        raw_text: raw,
+        cursor,
+        all_tasks: false,
+        archived_notes: false,
+        closed_tasks,
+        open_first,
+        links_only,
+        next_missing_field: false,
+        record_field: None,
+        source_note: None,
+        task_links,
+    })
+    .expect("build result with picker modes")
 }
 
 fn write_settings(root: &Path) {

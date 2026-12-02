@@ -19,16 +19,28 @@
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
-    fs,
+    fs, io,
     path::{Component, Path, PathBuf},
 };
+
+use serde::{Deserialize, Serialize};
 
 use super::{
     capture_block_ids, capture_tasks, is_always_excluded_note_directory_name,
     note_tasks::{self, TaskStatusType},
-    task_dependencies, task_fields,
+    task_complete, task_dependencies, task_fields, task_relations, vault_cache,
     vault_links::NoteIndex,
 };
+
+pub(crate) const DEPENDENCY_TASK_NAMESPACE: &str = "dependency-task-facts";
+const DEPENDENCY_TASK_SCHEMA: u32 = 1;
+const DEPENDENCY_TASK_INPUT: &[u8] = b"dependency-task-facts-v1";
+
+#[cfg(test)]
+thread_local! {
+    static DEPENDENCY_FACT_PARSE_PATHS: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
 
 /// One prerequisite candidate: any task in the vault that the `&`
 /// picker can name.
@@ -66,6 +78,27 @@ pub(crate) struct DependencyTask {
     /// `completion` for DONE rows, `cancelled` otherwise. `None` when
     /// the line carries no strict date.
     pub(crate) closed_on: Option<String>,
+    /// Parsed Depends-On targets, cached with the note-local task row.
+    pub(crate) dependency_links: Vec<DependencyLinkFact>,
+    /// Parsed LINKS entries, cached with the note-local task row.
+    pub(crate) relation_links: Vec<RelationLinkFact>,
+    pub(crate) malformed_relation_links: bool,
+    /// Note-local values consumed by the `!` picker.
+    pub(crate) scheduled: Option<String>,
+    pub(crate) recurring: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct DependencyLinkFact {
+    pub(crate) target: String,
+    pub(crate) block_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct RelationLinkFact {
+    pub(crate) target: String,
+    pub(crate) block_id: String,
+    pub(crate) label: Option<String>,
 }
 
 /// Discovery output: canonically ordered candidates plus bounded
@@ -81,11 +114,48 @@ pub(crate) struct DependencyTaskResult {
     /// Lowercased file stem to every sorted vault-relative display
     /// path carrying it, for ambiguous-basename diagnostics.
     pub(crate) basenames: HashMap<String, Vec<String>>,
+    /// The single settings read used to build the per-note facts. Other
+    /// completion guards reuse it instead of rereading Tasks settings.
+    pub(crate) settings: note_tasks::NoteTaskSettings,
+    /// All source block IDs per note, including non-task anchors.
+    pub(crate) used_block_ids: HashMap<String, Vec<String>>,
 }
 
 /// Exact task identity used by dependency completion: vault-relative note
 /// path plus block ID.
 pub(crate) type TaskIdentity = (String, String);
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct DependencyTaskFileFact {
+    /// Every block ID in the note, including non-task anchors, so an
+    /// ID-less task receives the same suggestions on a cache hit.
+    used_block_ids: Vec<String>,
+    tasks: Vec<DependencyTaskFact>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct DependencyTaskFact {
+    block_id: Option<String>,
+    block_id_suggestions: Vec<String>,
+    status_symbol: char,
+    status_name: String,
+    status_type: TaskStatusType,
+    text: String,
+    section: Option<String>,
+    depth: usize,
+    line: usize,
+    task_ref: String,
+    hidden: bool,
+    open: bool,
+    duplicate_id: bool,
+    task_kind_ref: bool,
+    closed_on: Option<String>,
+    dependency_links: Vec<DependencyLinkFact>,
+    relation_links: Vec<RelationLinkFact>,
+    malformed_relation_links: bool,
+    scheduled: Option<String>,
+    recurring: bool,
+}
 
 /// Scan every task-bearing vault note for prerequisite candidates.
 ///
@@ -103,35 +173,159 @@ pub(crate) type TaskIdentity = (String, String);
 /// `.md` note including `done/` archive history, minus dot-directories
 /// and the always-excluded names.
 pub(crate) fn vault_note_paths(bob_dir: &Path) -> (Vec<PathBuf>, Vec<String>) {
+    vault_note_paths_with_archive_policy(bob_dir, true)
+}
+
+fn vault_note_paths_with_archive_policy(
+    bob_dir: &Path,
+    include_archives: bool,
+) -> (Vec<PathBuf>, Vec<String>) {
     let mut warnings = Vec::new();
     let mut relative_paths = Vec::new();
-    collect_note_paths(bob_dir, bob_dir, &mut relative_paths, &mut warnings);
+    collect_note_paths(
+        bob_dir,
+        bob_dir,
+        include_archives,
+        &mut relative_paths,
+        &mut warnings,
+    );
     relative_paths.sort();
     (relative_paths, warnings)
 }
 
 pub(crate) fn discover(bob_dir: &Path) -> DependencyTaskResult {
-    let (relative_paths, mut warnings) = vault_note_paths(bob_dir);
+    discover_with_archive_policy(bob_dir, true)
+}
+
+/// Discover the open-task surface without walking or opening top-level
+/// `done/` archive notes. The `*` and `!` pickers can only return open
+/// rows, so archive history is outside their inventory.
+pub(crate) fn discover_open_only(bob_dir: &Path) -> DependencyTaskResult {
+    discover_with_archive_policy(bob_dir, false)
+}
+
+fn discover_with_archive_policy(
+    bob_dir: &Path,
+    include_archives: bool,
+) -> DependencyTaskResult {
+    let (relative_paths, mut warnings) =
+        vault_note_paths_with_archive_policy(bob_dir, include_archives);
     let index = NoteIndex::from_paths(relative_paths.iter().cloned());
     let settings = note_tasks::read_settings(bob_dir);
+    let mut input_fingerprint = DEPENDENCY_TASK_INPUT.to_vec();
+    input_fingerprint.extend_from_slice(format!("{settings:?}").as_bytes());
+    let absolute_paths = relative_paths
+        .iter()
+        .map(|relative| bob_dir.join(relative))
+        .collect::<Vec<_>>();
+    let (facts_by_path, cache_errors) = vault_cache::load_namespace_lenient(
+        bob_dir,
+        &absolute_paths,
+        DEPENDENCY_TASK_NAMESPACE,
+        DEPENDENCY_TASK_SCHEMA,
+        &input_fingerprint,
+        |path, _relative, bytes| {
+            parse_dependency_task_file(path, bytes, &settings)
+                .map(|fact| vec![fact])
+        },
+    )
+    .unwrap_or_else(|error| (Default::default(), vec![error]));
+    for error in cache_errors {
+        let relative = error
+            .path
+            .strip_prefix(bob_dir)
+            .map(display_path)
+            .unwrap_or_else(|_| {
+                error.path.to_string_lossy().replace('\\', "/")
+            });
+        warnings.push(bounded_warning(format!(
+            "failed to read {relative}: {}",
+            error.error
+        )));
+    }
+
     let mut tasks = Vec::new();
-    for relative in &relative_paths {
-        let absolute = bob_dir.join(relative);
-        let contents = match fs::read_to_string(&absolute) {
-            Ok(contents) => contents,
-            Err(error) => {
-                warnings.push(bounded_warning(format!(
-                    "failed to read {}: {error}",
-                    display_path(relative)
-                )));
-                continue;
-            }
+    let mut used_block_ids = HashMap::new();
+    for (relative, mut fact_vec) in facts_by_path {
+        let Some(file_fact) = fact_vec.pop() else {
+            continue;
         };
-        let scan = note_tasks::scan(&contents, &settings);
-        let used_ids = super::collect_done::block_ids_in_markdown(&contents);
-        let used: HashSet<&str> = used_ids.iter().map(String::as_str).collect();
-        let lines: Vec<&str> = contents.lines().collect();
-        for task in scan.tasks() {
+        let relative = PathBuf::from(relative);
+        let note_path = display_path(&relative);
+        let locator = locator_for(&index, &relative);
+        used_block_ids.insert(note_path.clone(), file_fact.used_block_ids);
+        tasks.extend(file_fact.tasks.into_iter().map(|task| DependencyTask {
+            note_path: note_path.clone(),
+            locator: locator.clone(),
+            block_id: task.block_id,
+            block_id_suggestions: task.block_id_suggestions,
+            status_symbol: task.status_symbol,
+            status_name: task.status_name,
+            status_type: task.status_type,
+            text: task.text,
+            section: task.section,
+            depth: task.depth,
+            line: task.line,
+            task_ref: task.task_ref,
+            hidden: task.hidden,
+            open: task.open,
+            duplicate_id: task.duplicate_id,
+            task_kind: task.task_kind_ref.then_some("ref"),
+            closed_on: task.closed_on,
+            dependency_links: task.dependency_links,
+            relation_links: task.relation_links,
+            malformed_relation_links: task.malformed_relation_links,
+            scheduled: task.scheduled,
+            recurring: task.recurring,
+        }));
+    }
+    let mut basenames: HashMap<String, Vec<String>> = HashMap::new();
+    for relative in &relative_paths {
+        if let Some(stem) = relative.file_stem().and_then(OsStr::to_str) {
+            basenames
+                .entry(stem.to_lowercase())
+                .or_default()
+                .push(display_path(relative));
+        }
+    }
+    for paths in basenames.values_mut() {
+        paths.sort();
+    }
+    DependencyTaskResult {
+        tasks,
+        warnings,
+        index,
+        basenames,
+        settings,
+        used_block_ids,
+    }
+}
+
+fn parse_dependency_task_file(
+    path: &Path,
+    bytes: &[u8],
+    settings: &note_tasks::NoteTaskSettings,
+) -> Result<DependencyTaskFileFact, vault_cache::CacheError> {
+    #[cfg(test)]
+    DEPENDENCY_FACT_PARSE_PATHS.with(|paths| {
+        paths.borrow_mut().push(path.to_string_lossy().into_owned());
+    });
+    let contents = std::str::from_utf8(bytes).map_err(|error| {
+        vault_cache::CacheError::new(
+            path,
+            io::Error::new(io::ErrorKind::InvalidData, error),
+        )
+    })?;
+    let scan = note_tasks::scan(contents, settings);
+    let used_block_ids = super::collect_done::block_ids_in_markdown(contents);
+    let used: HashSet<&str> =
+        used_block_ids.iter().map(String::as_str).collect();
+    let lines = contents.lines().collect::<Vec<_>>();
+    let fenced = super::markdown::fenced_lines(&lines, 0..lines.len());
+    let tasks = scan
+        .tasks()
+        .iter()
+        .map(|task| {
             let raw_line =
                 lines.get(task.line_index).copied().unwrap_or_default();
             let duplicate_id = task.block_id.as_deref().is_some_and(|id| {
@@ -140,11 +334,53 @@ pub(crate) fn discover(bob_dir: &Path) -> DependencyTaskResult {
                     note_tasks::BlockIdLookup::Duplicate(_)
                 )
             });
-            let open = task.status_type.is_open();
-            let note_path = display_path(relative);
-            tasks.push(DependencyTask {
-                locator: locator_for(&index, relative),
-                note_path,
+            let dependency_links =
+                task_dependencies::parse::dependency_child_of(
+                    &lines,
+                    &fenced,
+                    task.line_index,
+                )
+                .and_then(|child| match child.parsed {
+                    task_dependencies::DependencyLine::Accepted {
+                        links,
+                        ..
+                    } => Some(
+                        links
+                            .into_iter()
+                            .map(|link| DependencyLinkFact {
+                                target: link.target,
+                                block_id: link.block_id,
+                            })
+                            .collect(),
+                    ),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            let mut relation_links = Vec::new();
+            let mut malformed_relation_links = false;
+            for child in task_relations::parse::links_children_of(
+                &lines,
+                &fenced,
+                task.line_index,
+            ) {
+                match child.parsed {
+                    task_relations::LinksLine::Accepted { entries, .. } => {
+                        relation_links.extend(entries.into_iter().map(
+                            |entry| RelationLinkFact {
+                                target: entry.target,
+                                block_id: entry.block_id,
+                                label: entry.label,
+                            },
+                        ));
+                    }
+                    task_relations::LinksLine::Malformed => {
+                        malformed_relation_links = true;
+                    }
+                    task_relations::LinksLine::Empty
+                    | task_relations::LinksLine::NotALine => {}
+                }
+            }
+            DependencyTaskFact {
                 block_id: task.block_id.clone(),
                 block_id_suggestions: if task.block_id.is_some() {
                     Vec::new()
@@ -164,36 +400,33 @@ pub(crate) fn discover(bob_dir: &Path) -> DependencyTaskResult {
                 line: task.line_index + 1,
                 task_ref: task.task_ref(),
                 hidden: has_hide_tag(raw_line),
-                open,
+                open: task.status_type.is_open(),
                 duplicate_id,
-                task_kind: task.task_kind,
+                task_kind_ref: task.task_kind == Some("ref"),
                 closed_on: closed_on_for(task.status_type, raw_line),
-            });
-        }
-    }
-    let mut basenames: HashMap<String, Vec<String>> = HashMap::new();
-    for relative in &relative_paths {
-        if let Some(stem) = relative.file_stem().and_then(OsStr::to_str) {
-            basenames
-                .entry(stem.to_lowercase())
-                .or_default()
-                .push(display_path(relative));
-        }
-    }
-    for paths in basenames.values_mut() {
-        paths.sort();
-    }
-    DependencyTaskResult {
+                dependency_links,
+                relation_links,
+                malformed_relation_links,
+                scheduled: task_fields::inline_fields(raw_line, "scheduled")
+                    .iter()
+                    .find_map(|field| {
+                        task_fields::parse_strict_calendar_date(&field.value)
+                            .map(|_| field.value.clone())
+                    }),
+                recurring: task_complete::is_recurring_task_line(raw_line),
+            }
+        })
+        .collect();
+    Ok(DependencyTaskFileFact {
+        used_block_ids,
         tasks,
-        warnings,
-        index,
-        basenames,
-    }
+    })
 }
 
 fn collect_note_paths(
     root: &Path,
     directory: &Path,
+    include_archives: bool,
     paths: &mut Vec<PathBuf>,
     warnings: &mut Vec<String>,
 ) {
@@ -227,6 +460,11 @@ fn collect_note_paths(
         // `file_type` never follows symlinks, so symlinked directories
         // are skipped here rather than descended (or escaped through).
         if file_type.is_dir() {
+            if !include_archives
+                && super::done_archive::skip_archive_directory(root, &path)
+            {
+                continue;
+            }
             if entry
                 .file_name()
                 .to_str()
@@ -235,7 +473,7 @@ fn collect_note_paths(
             {
                 continue;
             }
-            collect_note_paths(root, &path, paths, warnings);
+            collect_note_paths(root, &path, include_archives, paths, warnings);
         } else if file_type.is_file()
             && path
                 .extension()
@@ -584,6 +822,13 @@ pub(crate) fn group_for(
     }
 }
 
+/// Whether a task belongs to the closed-history payload rather than the
+/// open-first picker snapshot.
+pub(crate) fn is_closed_or_archived(task: &DependencyTask) -> bool {
+    !task.open
+        || super::done_archive::is_archive_path(Path::new(&task.note_path))
+}
+
 /// Canonical empty-query order key for a task: same-note open tasks
 /// in document order, then In Progress (`/`), Next (`*`), other open
 /// tasks grouped by note, then completed/cancelled history; hidden
@@ -694,7 +939,7 @@ pub(crate) fn dependency_graph_counted(
 }
 
 fn dependency_graph_inner(
-    bob_dir: &Path,
+    _bob_dir: &Path,
     discovered: &DependencyTaskResult,
     mut work: Option<&mut usize>,
 ) -> HashMap<TaskIdentity, HashSet<TaskIdentity>> {
@@ -703,75 +948,31 @@ fn dependency_graph_inner(
             **counter += n;
         }
     };
-    // Group tasks by note so each note is split and fenced once.
-    // Previously the split and `fenced_lines` ran once per task.
-    let mut by_note: HashMap<&str, Vec<&DependencyTask>> = HashMap::new();
-    for task in &discovered.tasks {
-        if task.block_id.is_none() {
-            continue;
-        }
-        by_note
-            .entry(task.note_path.as_str())
-            .or_default()
-            .push(task);
-    }
+    // Dependency edges are parsed into the same note-local cache entry as
+    // each task row, so a warm graph never reopens source notes.
     let mut graph = HashMap::new();
-    for (note_path, tasks) in by_note {
-        let Ok(contents) = fs::read_to_string(bob_dir.join(note_path)) else {
+    for task in &discovered.tasks {
+        let Some(block_id) = task.block_id.as_deref() else {
             continue;
         };
-        let lines: Vec<&str> = contents.lines().collect();
-        bump(lines.len());
-        let fenced = super::markdown::fenced_lines(&lines, 0..lines.len());
-        bump(lines.len());
-        let dependent_path = Path::new(note_path);
-        for task in tasks {
-            let Some(block_id) = task.block_id.as_deref() else {
-                continue;
-            };
-            bump(1);
-            let Some(task_line) = task.line.checked_sub(1) else {
-                continue;
-            };
-            if task_line >= lines.len() {
-                continue;
-            }
-            let Some(child) = task_dependencies::parse::dependency_child_of(
-                &lines, &fenced, task_line,
-            ) else {
-                graph
-                    .entry((task.note_path.clone(), block_id.to_string()))
-                    .or_insert_with(HashSet::new);
-                continue;
-            };
-            let task_dependencies::parse::DependencyLine::Accepted {
-                links,
-                ..
-            } = &child.parsed
-            else {
-                graph
-                    .entry((task.note_path.clone(), block_id.to_string()))
-                    .or_insert_with(HashSet::new);
-                continue;
-            };
-            let prerequisites = links
-                .iter()
-                .filter_map(|link| {
-                    let resolved = if link.target.is_empty() {
-                        Some(dependent_path.to_path_buf())
-                    } else {
-                        discovered
-                            .index
-                            .resolve(Some(dependent_path), &link.target)
-                    }?;
-                    Some((display_path(&resolved), link.block_id.clone()))
-                })
-                .collect();
-            graph.insert(
-                (task.note_path.clone(), block_id.to_string()),
-                prerequisites,
-            );
-        }
+        bump(1 + task.dependency_links.len());
+        let dependent_path = Path::new(&task.note_path);
+        let prerequisites = task
+            .dependency_links
+            .iter()
+            .filter_map(|link| {
+                let resolved = if link.target.is_empty() {
+                    Some(dependent_path.to_path_buf())
+                } else {
+                    discovered.index.resolve(Some(dependent_path), &link.target)
+                }?;
+                Some((display_path(&resolved), link.block_id.clone()))
+            })
+            .collect();
+        graph.insert(
+            (task.note_path.clone(), block_id.to_string()),
+            prerequisites,
+        );
     }
     graph
 }
@@ -828,11 +1029,48 @@ fn depends_on_prerequisites(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::{
+        ffi::OsStr,
+        fs,
+        time::{Duration, SystemTime},
+    };
+
+    use crate::native::env::TestEnvGuard;
+
+    fn reset_fact_parse_paths() {
+        super::DEPENDENCY_FACT_PARSE_PATHS
+            .with(|paths| paths.borrow_mut().clear());
+    }
+
+    fn fact_parse_paths() -> Vec<String> {
+        super::DEPENDENCY_FACT_PARSE_PATHS.with(|paths| paths.borrow().clone())
+    }
+
+    // Most scanner fixtures test parsing behavior, not persistence. Keep
+    // them off the user's cache; dedicated cache tests opt in explicitly.
+    fn discover(bob_dir: &Path) -> DependencyTaskResult {
+        let _cache =
+            TestEnvGuard::set(&[("BOB_NO_CACHE", Some(OsStr::new("1")))]);
+        super::discover(bob_dir)
+    }
+
+    fn discover_open_only(bob_dir: &Path) -> DependencyTaskResult {
+        let _cache =
+            TestEnvGuard::set(&[("BOB_NO_CACHE", Some(OsStr::new("1")))]);
+        super::discover_open_only(bob_dir)
+    }
 
     fn write_file(path: &Path, contents: &str) {
         fs::create_dir_all(path.parent().expect("parent")).expect("parent");
         fs::write(path, contents).expect("write fixture note");
+    }
+
+    fn age_file(path: &Path) {
+        let old = SystemTime::now() - Duration::from_secs(5);
+        fs::File::open(path)
+            .expect("open fixture note")
+            .set_times(fs::FileTimes::new().set_modified(old))
+            .expect("age fixture note");
     }
 
     fn vault_fixture() -> tempfile::TempDir {
@@ -855,6 +1093,123 @@ mod tests {
             }"##,
         );
         temp
+    }
+
+    #[test]
+    fn dependency_task_facts_are_warm_equivalent_and_binary_scoped() {
+        let temp = vault_fixture();
+        write_file(
+            &temp.path().join("work.md"),
+            "- [ ] #task Work ^work\n  - ⛓️ **DEPENDS ON:** [[#^base]]\n  - 🪢 **LINKS:** [[#^base|follow-up of]]\n- [ ] #task Base ^base\n",
+        );
+        age_file(&temp.path().join("work.md"));
+        let cache_home = temp.path().join("cache");
+        let _env = TestEnvGuard::set(&[
+            ("XDG_CACHE_HOME", Some(cache_home.as_os_str())),
+            ("BOB_NO_CACHE", None),
+        ]);
+
+        reset_fact_parse_paths();
+        let cold = super::discover(temp.path());
+        assert_eq!(fact_parse_paths().len(), 1, "cold scan parses work.md");
+        assert_eq!(
+            cold.used_block_ids["work.md"],
+            vec![String::from("work"), String::from("base")]
+        );
+        let work = cold
+            .tasks
+            .iter()
+            .find(|task| task.block_id.as_deref() == Some("work"))
+            .expect("work task");
+        assert_eq!(work.dependency_links.len(), 1);
+        assert_eq!(work.relation_links.len(), 1);
+
+        let graph = super::dependency_graph(temp.path(), &cold);
+        assert_eq!(
+            graph[&(String::from("work.md"), String::from("work"))],
+            HashSet::from([(String::from("work.md"), String::from("base"))])
+        );
+
+        reset_fact_parse_paths();
+        let warm = super::discover(temp.path());
+        assert_eq!(warm, cold);
+        assert!(
+            fact_parse_paths().is_empty(),
+            "warm scan opens no note bodies"
+        );
+        assert_eq!(super::dependency_graph(temp.path(), &warm), graph);
+
+        let _bypass =
+            TestEnvGuard::set(&[("BOB_NO_CACHE", Some(OsStr::new("1")))]);
+        reset_fact_parse_paths();
+        let bypass = super::discover(temp.path());
+        assert_eq!(bypass, cold);
+        assert_eq!(fact_parse_paths().len(), 1);
+        drop(_bypass);
+
+        let cache_root = cache_home.join("bob-cli/vault-cache");
+        let vault_cache_dir = fs::read_dir(&cache_root)
+            .expect("vault cache root")
+            .next()
+            .expect("vault cache key")
+            .expect("vault cache key entry")
+            .path();
+        let cache_file =
+            vault_cache_dir.join(format!("{DEPENDENCY_TASK_NAMESPACE}.json"));
+        let mut envelope: serde_json::Value = serde_json::from_slice(
+            &fs::read(&cache_file).expect("cache envelope"),
+        )
+        .expect("valid envelope");
+        envelope["build"]["executable"] =
+            serde_json::Value::String("/other/build/bob".to_string());
+        fs::write(
+            &cache_file,
+            serde_json::to_vec(&envelope).expect("serialize envelope"),
+        )
+        .expect("rewrite binary identity");
+
+        reset_fact_parse_paths();
+        let other_binary = super::discover(temp.path());
+        assert_eq!(other_binary, cold);
+        assert_eq!(
+            fact_parse_paths().len(),
+            1,
+            "a different executable identity rebuilds note facts"
+        );
+    }
+
+    #[test]
+    fn open_only_discovery_never_enters_done_archive() {
+        let temp = vault_fixture();
+        write_file(&temp.path().join("live.md"), "- [ ] #task Live ^live\n");
+        write_file(
+            &temp.path().join("done/archive.md"),
+            "- [ ] #task Archived but open ^archived\n",
+        );
+        let cache_home = temp.path().join("cache");
+        let _env = TestEnvGuard::set(&[
+            ("XDG_CACHE_HOME", Some(cache_home.as_os_str())),
+            ("BOB_NO_CACHE", None),
+        ]);
+
+        reset_fact_parse_paths();
+        let discovered = super::discover_open_only(temp.path());
+        assert_eq!(
+            discovered
+                .tasks
+                .iter()
+                .map(|task| task.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Live"]
+        );
+        assert_eq!(fact_parse_paths().len(), 1);
+        assert!(
+            fact_parse_paths()
+                .iter()
+                .all(|path| !path.contains("/done/")),
+            "archive notes must not be opened: {:?}",
+            fact_parse_paths()
+        );
     }
 
     #[test]
@@ -1085,7 +1440,7 @@ mod tests {
         let root = temp.path();
         let mut paths = Vec::new();
         let mut warnings = Vec::new();
-        collect_note_paths(root, root, &mut paths, &mut warnings);
+        collect_note_paths(root, root, true, &mut paths, &mut warnings);
         assert!(warnings.is_empty(), "{warnings:?}");
         let mut sorted = paths.clone();
         sorted.sort();

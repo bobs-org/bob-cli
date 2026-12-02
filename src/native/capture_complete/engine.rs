@@ -46,6 +46,7 @@ pub(super) struct CompleteRequest<'a> {
     pub(super) all_tasks: bool,
     pub(super) archived_notes: bool,
     pub(super) closed_tasks: bool,
+    pub(super) open_first: bool,
     pub(super) links_only: bool,
     pub(super) next_missing_field: bool,
     pub(super) record_field: Option<&'a str>,
@@ -68,6 +69,7 @@ pub(super) fn build_result(
         all_tasks,
         archived_notes: false,
         closed_tasks,
+        open_first: false,
         links_only: false,
         next_missing_field: false,
         record_field: None,
@@ -154,6 +156,8 @@ fn links_only_result(
             request.cursor,
             field,
             current_note,
+            request.open_first,
+            request.closed_tasks,
         ));
     }
     Ok(CaptureCompleteResult::empty(request.cursor))
@@ -167,9 +171,17 @@ fn wikilink_task_result(
     cursor: usize,
     field: capture_task_wikilinks::WikilinkTaskField,
     owner_note: &str,
+    open_first: bool,
+    closed_tasks: bool,
 ) -> CaptureCompleteResult {
-    let (rows, warnings) =
-        capture_task_wikilinks::candidates(bob_dir, &field, owner_note);
+    let (rows, warnings, omitted_closed_tasks) =
+        capture_task_wikilinks::candidates(
+            bob_dir,
+            &field,
+            owner_note,
+            open_first,
+            closed_tasks,
+        );
     let marker_range = Replacement {
         start: field.replacement.0,
         end: field.replacement.1,
@@ -215,6 +227,7 @@ fn wikilink_task_result(
         }),
         note_goto: None,
         hidden_count: None,
+        omitted_closed_tasks,
         one_off: None,
         project_task_move: None,
         record: None,
@@ -309,6 +322,7 @@ fn wikilink_field_result(
         picker: None,
         note_goto: None,
         hidden_count: None,
+        omitted_closed_tasks: None,
         one_off: None,
         project_task_move: None,
         record: None,
@@ -386,6 +400,8 @@ fn build_result_inner(
             cursor,
             field,
             &current_note_path,
+            request.open_first,
+            request.closed_tasks,
         ));
     }
 
@@ -521,6 +537,7 @@ fn build_result_inner(
             note_goto: None,
             project_task_move: Some(built.context),
             hidden_count: None,
+            omitted_closed_tasks: None,
             record: None,
             diagnostics: Vec::new(),
             place_menu: None,
@@ -604,6 +621,7 @@ fn build_result_inner(
             picker: None,
             note_goto: None,
             hidden_count: None,
+            omitted_closed_tasks: None,
             one_off: None,
             project_task_move: None,
             record: None,
@@ -625,6 +643,7 @@ fn build_result_inner(
         })
         .flatten();
     let mut hidden_count = None;
+    let mut omitted_closed_tasks = None;
     let mut relation_cancel = None;
     let mut relation_complete = None;
     let mut relation_merge = None;
@@ -866,14 +885,18 @@ fn build_result_inner(
                         .collect()
                 })
                 .unwrap_or_default();
-            dependency_candidates(
+            let (candidates, warnings, omitted) = dependency_candidates(
                 bob_dir,
                 &field.query,
                 editor_item
                     .as_ref()
                     .and_then(|found| found.dependency_target.as_ref()),
                 &typed,
-            )
+                request.open_first,
+                closed_tasks,
+            );
+            omitted_closed_tasks = omitted;
+            (candidates, warnings)
         }
         CompletionContext::BlockedTask => {
             let typed_dependencies: Vec<(String, String)> = editor_item
@@ -930,7 +953,7 @@ fn build_result_inner(
                         .and_then(|target| target.route.as_deref())
                 })
                 .unwrap_or_else(|| capture::inbox_route());
-            relation_candidates(
+            let (candidates, warnings, omitted) = relation_candidates(
                 bob_dir,
                 &field.query,
                 if field.context == CompletionContext::RelationTo {
@@ -945,7 +968,11 @@ fn build_result_inner(
                     .unwrap_or(&[]),
                 item.map(|found| found.blocked_tasks.as_slice())
                     .unwrap_or(&[]),
-            )
+                request.open_first,
+                closed_tasks,
+            );
+            omitted_closed_tasks = omitted;
+            (candidates, warnings)
         }
         CompletionContext::RelationLabel => {
             let policy = super::cancel::load_policy();
@@ -1334,6 +1361,7 @@ fn build_result_inner(
         picker,
         note_goto,
         hidden_count,
+        omitted_closed_tasks,
         one_off: one_off.then_some(true),
         project_task_move: None,
         record: None,

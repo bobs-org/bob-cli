@@ -24,7 +24,7 @@ use crate::native::{
     },
     capture_link_tasks, capture_targets, capture_tasks, config, note_catalog,
     note_tasks, pomodoro, project_dependencies, task_complete, task_fields,
-    task_move, task_relations, task_status_hooks,
+    task_move, task_status_hooks,
 };
 
 pub(super) fn route_candidates(
@@ -1925,7 +1925,7 @@ pub(super) fn apply_relationship_picker(
         })
         .collect();
     let recognized_projects = recognized_project_paths(bob_dir, &discovered);
-    let settings = note_tasks::read_settings(bob_dir);
+    let settings = &discovered.settings;
     let mut note_cache = HashMap::new();
 
     let mut annotate =
@@ -1946,7 +1946,7 @@ pub(super) fn apply_relationship_picker(
                 &discovered,
                 &graph,
                 &recognized_projects,
-                &settings,
+                settings,
                 &mut note_cache,
                 &identity,
                 &resolved_dependencies,
@@ -2233,7 +2233,9 @@ pub(super) fn dependency_candidates(
     query: &str,
     owner: Option<&DependencyTarget>,
     typed: &[(String, String)],
-) -> (Candidates, Vec<String>) {
+    open_first: bool,
+    closed_tasks: bool,
+) -> (Candidates, Vec<String>, Option<usize>) {
     let discovered = capture_dependency_tasks::discover(bob_dir);
     let owner_note = owner
         .as_ref()
@@ -2264,12 +2266,33 @@ pub(super) fn dependency_candidates(
     });
     // Vault LINKS only: one catalog build per request, shared by every
     // `plain_link` row below.
-    let (links, _, _) = task_links_catalog(bob_dir, &discovered);
-    let ordered = capture_dependency_tasks::order_for_picker(
+    let (links, _, _) = task_links_catalog(&discovered);
+    let mut ordered = capture_dependency_tasks::order_for_picker(
         &discovered.tasks,
         query,
         owner_note.as_deref(),
     );
+    let omitted_closed_tasks = open_first.then(|| {
+        discovered
+            .tasks
+            .iter()
+            .filter(|task| {
+                capture_dependency_tasks::is_closed_or_archived(task)
+            })
+            .count()
+    });
+    if open_first {
+        ordered.retain(|task| {
+            task.open
+                && !crate::native::done_archive::is_archive_path(Path::new(
+                    &task.note_path,
+                ))
+        });
+    } else if closed_tasks {
+        ordered.retain(|task| {
+            capture_dependency_tasks::is_closed_or_archived(task)
+        });
+    }
     let candidates = ordered
         .into_iter()
         .map(|task| {
@@ -2337,7 +2360,11 @@ pub(super) fn dependency_candidates(
             }
         })
         .collect();
-    (Candidates::Dependency(candidates), discovered.warnings)
+    (
+        Candidates::Dependency(candidates),
+        discovered.warnings,
+        omitted_closed_tasks,
+    )
 }
 
 /// `blocked_task` candidates for a `*` modifier. Only open, editable tasks
@@ -2352,7 +2379,7 @@ pub(super) fn blocked_task_candidates(
     typed_dependencies: &[(String, String)],
     typed_blocked: &[(String, String)],
 ) -> (Candidates, Vec<String>) {
-    let discovered = capture_dependency_tasks::discover(bob_dir);
+    let discovered = capture_dependency_tasks::discover_open_only(bob_dir);
     let graph =
         capture_dependency_tasks::dependency_graph(bob_dir, &discovered);
     let day_file = pomodoro::day_file_for(bob_dir);
@@ -2411,12 +2438,12 @@ pub(super) fn blocked_task_candidates(
     cycle_roots.dedup();
     let reachable = dependency_reachable(&graph, &cycle_roots);
 
-    let settings = note_tasks::read_settings(bob_dir);
+    let settings = &discovered.settings;
     let mut note_cache: HashMap<PathBuf, String> = HashMap::new();
     let recognized_projects = recognized_project_paths(bob_dir, &discovered);
     // Vault LINKS only: one catalog build per request, shared by every
     // `plain_link` row below.
-    let (links, _, _) = task_links_catalog(bob_dir, &discovered);
+    let (links, _, _) = task_links_catalog(&discovered);
 
     let mut ordered: Vec<(&capture_dependency_tasks::DependencyTask, u32)> =
         discovered
@@ -2462,7 +2489,7 @@ pub(super) fn blocked_task_candidates(
                     bob_dir,
                     &discovered,
                     &recognized_projects,
-                    &settings,
+                    settings,
                     &mut note_cache,
                     identity,
                     &owner_path_display,
@@ -2539,9 +2566,11 @@ pub(super) fn relation_candidates(
     typed_relations: &[RelationEntry],
     typed_dependencies: &[DependencyEntry],
     typed_blocked: &[DependencyEntry],
-) -> (Candidates, Vec<String>) {
+    open_first: bool,
+    closed_tasks: bool,
+) -> (Candidates, Vec<String>, Option<usize>) {
     let discovered = capture_dependency_tasks::discover(bob_dir);
-    let (links, mut warnings, _) = task_links_catalog(bob_dir, &discovered);
+    let (links, mut warnings, _) = task_links_catalog(&discovered);
     let graph =
         capture_dependency_tasks::dependency_graph(bob_dir, &discovered);
     let mut ledger_warnings = Vec::new();
@@ -2623,7 +2652,7 @@ pub(super) fn relation_candidates(
     let owner_links = owner_identity
         .as_ref()
         .and_then(|identity| links.get(identity));
-    let ordered = relation_picker_order(
+    let mut ordered = relation_picker_order(
         bob_dir,
         &discovered.tasks,
         query,
@@ -2631,6 +2660,27 @@ pub(super) fn relation_candidates(
         direction,
         &ledger,
     );
+    let omitted_closed_tasks = open_first.then(|| {
+        discovered
+            .tasks
+            .iter()
+            .filter(|task| {
+                capture_dependency_tasks::is_closed_or_archived(task)
+            })
+            .count()
+    });
+    if open_first {
+        ordered.retain(|task| {
+            task.open
+                && !crate::native::done_archive::is_archive_path(Path::new(
+                    &task.note_path,
+                ))
+        });
+    } else if closed_tasks {
+        ordered.retain(|task| {
+            capture_dependency_tasks::is_closed_or_archived(task)
+        });
+    }
     let candidates = ordered
         .into_iter()
         .map(|task| {
@@ -2743,92 +2793,60 @@ pub(super) fn relation_candidates(
         })
         .collect::<Vec<_>>();
 
-    (Candidates::Relation(candidates), warnings)
+    (
+        Candidates::Relation(candidates),
+        warnings,
+        omitted_closed_tasks,
+    )
 }
 
 /// Build one source LINKS view per identified task and count normalized
 /// labels across every accepted LINKS line, including `done/` history.
 fn task_links_catalog(
-    bob_dir: &Path,
     discovered: &capture_dependency_tasks::DependencyTaskResult,
 ) -> (
     HashMap<capture_dependency_tasks::TaskIdentity, TaskLinks>,
     Vec<String>,
     Vec<(String, usize)>,
 ) {
-    let mut tasks_by_note: HashMap<
-        &str,
-        Vec<&capture_dependency_tasks::DependencyTask>,
-    > = HashMap::new();
-    for task in &discovered.tasks {
-        tasks_by_note
-            .entry(task.note_path.as_str())
-            .or_default()
-            .push(task);
-    }
     let mut links = HashMap::new();
     let mut warnings = Vec::new();
     let mut labels: HashMap<String, (String, usize)> = HashMap::new();
-    for (note_path, tasks) in tasks_by_note {
-        let Ok(contents) = fs::read_to_string(bob_dir.join(note_path)) else {
-            continue;
+    for task in &discovered.tasks {
+        let block_id = task.block_id.as_deref();
+        let mut source = TaskLinks {
+            outgoing: HashMap::new(),
+            malformed: task.malformed_relation_links,
         };
-        let lines = contents.lines().collect::<Vec<_>>();
-        let fenced =
-            crate::native::markdown::fenced_lines(&lines, 0..lines.len());
-        for task in tasks {
-            let block_id = task.block_id.as_deref();
-            let task_line = task.line.saturating_sub(1);
-            let children = task_relations::parse::links_children_of(
-                &lines, &fenced, task_line,
-            );
-            let mut source = TaskLinks::default();
-            for child in children {
-                match child.parsed {
-                    task_relations::LinksLine::Accepted { entries, .. } => {
-                        for entry in entries {
-                            if let Some(label) = entry.label.as_deref() {
-                                let folded = label.to_lowercase();
-                                let value = labels
-                                    .entry(folded)
-                                    .or_insert_with(|| (label.to_string(), 0));
-                                value.1 += 1;
-                            }
-                            let target_path = if entry.target.is_empty() {
-                                Some(PathBuf::from(&task.note_path))
-                            } else {
-                                discovered.index.resolve(
-                                    Some(Path::new(&task.note_path)),
-                                    &entry.target,
-                                )
-                            };
-                            if let Some(target_path) = target_path {
-                                let identity = (
-                                    capture_dependency_tasks::display_path(
-                                        &target_path,
-                                    ),
-                                    entry.block_id,
-                                );
-                                source
-                                    .outgoing
-                                    .entry(identity)
-                                    .or_insert(entry.label);
-                            }
-                        }
-                    }
-                    task_relations::LinksLine::Malformed => {
-                        source.malformed = true;
-                    }
-                    task_relations::LinksLine::Empty
-                    | task_relations::LinksLine::NotALine => {}
-                }
+        for entry in &task.relation_links {
+            if let Some(label) = entry.label.as_deref() {
+                let folded = label.to_lowercase();
+                let value = labels
+                    .entry(folded)
+                    .or_insert_with(|| (label.to_string(), 0));
+                value.1 += 1;
             }
-            if let Some(block_id) = block_id {
-                links.insert(
-                    (task.note_path.clone(), block_id.to_string()),
-                    source,
+            let target_path = if entry.target.is_empty() {
+                Some(PathBuf::from(&task.note_path))
+            } else {
+                discovered
+                    .index
+                    .resolve(Some(Path::new(&task.note_path)), &entry.target)
+            };
+            if let Some(target_path) = target_path {
+                let identity = (
+                    capture_dependency_tasks::display_path(&target_path),
+                    entry.block_id.clone(),
                 );
+                source
+                    .outgoing
+                    .entry(identity)
+                    .or_insert_with(|| entry.label.clone());
             }
+        }
+        if let Some(block_id) = block_id {
+            links
+                .insert((task.note_path.clone(), block_id.to_string()), source);
         }
     }
     let mut labels = labels.into_values().collect::<Vec<_>>();
@@ -3560,7 +3578,7 @@ pub(super) fn task_complete_candidates(
     cursor: usize,
 ) -> (Candidates, Vec<String>) {
     use std::path::Path as StdPath;
-    let discovered = capture_dependency_tasks::discover(bob_dir);
+    let discovered = capture_dependency_tasks::discover_open_only(bob_dir);
     let day_file = pomodoro::day_file_for(bob_dir);
     let catalog =
         capture_completable_tasks::discover(bob_dir, &discovered, &day_file);
@@ -3707,6 +3725,11 @@ mod closed_goto_tests {
             duplicate_id: false,
             task_kind: None,
             closed_on: closed_on.map(str::to_string),
+            dependency_links: Vec::new(),
+            relation_links: Vec::new(),
+            malformed_relation_links: false,
+            scheduled: None,
+            recurring: false,
         }
     }
 

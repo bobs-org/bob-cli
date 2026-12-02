@@ -1434,6 +1434,10 @@ pub(super) struct CaptureCompleteResult {
     pub(super) project_task_move: Option<ProjectTaskMoveContext>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) hidden_count: Option<usize>,
+    /// Number of closed or archived task rows omitted by an open-first
+    /// `&`, `~`, or `((` completion request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) omitted_closed_tasks: Option<usize>,
     /// Record item, type, and active field for record field/value/create
     /// menus. Omitted outside those contexts.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1496,6 +1500,7 @@ impl CaptureCompleteResult {
             note_goto: None,
             project_task_move: None,
             hidden_count: None,
+            omitted_closed_tasks: None,
             one_off: None,
             record: None,
             diagnostics: Vec::new(),

@@ -47,6 +47,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
     let all_tasks = matches.get_flag("all-tasks");
     let archived_notes = matches.get_flag("archived-notes");
     let closed_tasks = matches.get_flag("closed-tasks");
+    let open_first = matches.get_flag("open-first");
     let links_only = matches.get_flag("links-only");
     let next_missing_field = matches.get_flag("next-missing-field");
     let record_field = matches
@@ -80,6 +81,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         all_tasks,
         archived_notes,
         closed_tasks,
+        open_first,
         links_only,
         next_missing_field,
         record_field,
@@ -243,7 +245,10 @@ task catalog. Rows report `already_linked`, an existing label when present, \
 when the row waits on the owner; omitted when neither), and the deprecated \
 alias `also_prerequisite` (true exactly when the tie is `prerequisite`, \
 retained for one release train); read-only sources and malformed source LINKS lines \
-are disabled in `relation_from`. A `|label` field opens `relation_label`, whose \
+are disabled in `relation_from`. Pass -O/--open-first for `&`, `~`, `~~`, and \
+`((` to return open tasks outside `done/` with an additive \
+`omitted_closed_tasks` count. Pass -C/--closed-tasks instead to list closed \
+and archived history; the two flags are mutually exclusive. A `|label` field opens `relation_label`, whose \
 suggestions count labels across all LINKS lines and return canonical `|label` \
 or `|\"multi word\"` replacements. A `||label` probe keeps the `||` spelling \
 in `replacement`, gains `one_off: true`, and every row also carries \
@@ -405,6 +410,7 @@ this-note group without it).",
         .arg(help_arg())
         .arg(links_only_arg())
         .arg(next_missing_field_arg())
+        .arg(open_first_arg())
         .arg(record_field_arg())
         .arg(source_note_arg())
         .arg(task_links_arg())
@@ -437,7 +443,18 @@ pub(super) fn closed_tasks_arg() -> Arg {
         .short('C')
         .action(ArgAction::SetTrue)
         .help(
-            "List done and canceled tasks from the whole vault instead of open tasks (task_goto context only)",
+            "List closed task history instead of open rows (task_goto, &, ~, and (( contexts)",
+        )
+}
+
+pub(super) fn open_first_arg() -> Arg {
+    Arg::new("open-first")
+        .long("open-first")
+        .short('O')
+        .action(ArgAction::SetTrue)
+        .conflicts_with("closed-tasks")
+        .help(
+            "Return open non-archive rows for &, ~, and (( plus an omitted-history count",
         )
 }
 
@@ -556,6 +573,27 @@ impl super::model::OutputFormat {
             "json" => Self::Json,
             _ => Self::Human,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_cli;
+
+    #[test]
+    fn open_first_conflicts_with_closed_history() {
+        let error = build_cli()
+            .try_get_matches_from([
+                "capture-complete",
+                "--cursor",
+                "1",
+                "--open-first",
+                "--closed-tasks",
+                "--",
+                "x",
+            ])
+            .expect_err("open-first and closed-history are exclusive");
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 }
 

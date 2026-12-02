@@ -304,14 +304,37 @@ pub(crate) fn candidates(
     bob_dir: &Path,
     field: &WikilinkTaskField,
     owner_note: &str,
-) -> (Vec<WikilinkTaskCandidate>, Vec<String>) {
+    open_first: bool,
+    closed_tasks: bool,
+) -> (Vec<WikilinkTaskCandidate>, Vec<String>, Option<usize>) {
     let discovered = capture_dependency_tasks::discover(bob_dir);
     let previous_daily = previous_daily_note(bob_dir, &discovered);
-    let ordered = capture_dependency_tasks::order_for_picker(
+    let mut ordered = capture_dependency_tasks::order_for_picker(
         &discovered.tasks,
         &field.query,
         Some(owner_note),
     );
+    let omitted_closed_tasks = open_first.then(|| {
+        discovered
+            .tasks
+            .iter()
+            .filter(|task| {
+                capture_dependency_tasks::is_closed_or_archived(task)
+            })
+            .count()
+    });
+    if open_first {
+        ordered.retain(|task| {
+            task.open
+                && !crate::native::done_archive::is_archive_path(Path::new(
+                    &task.note_path,
+                ))
+        });
+    } else if closed_tasks {
+        ordered.retain(|task| {
+            capture_dependency_tasks::is_closed_or_archived(task)
+        });
+    }
     let rows = ordered
         .into_iter()
         .map(|task| {
@@ -362,7 +385,7 @@ pub(crate) fn candidates(
             }
         })
         .collect();
-    (rows, discovered.warnings)
+    (rows, discovered.warnings, omitted_closed_tasks)
 }
 
 fn disabled_reason(
@@ -775,7 +798,8 @@ mod vectors_tests {
                 replacement: (0, 0),
             };
             let owner = expect_text(&vector["owner"]);
-            let (rows, _) = candidates(vault_dir.path(), &field, owner);
+            let (rows, _, _) =
+                candidates(vault_dir.path(), &field, owner, false, false);
             let (note_paths, _) =
                 capture_dependency_tasks::vault_note_paths(vault_dir.path());
             let index = NoteIndex::from_paths(note_paths);

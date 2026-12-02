@@ -44,6 +44,7 @@ when it uses the shared cache (see [Namespaces](#namespaces)).
 | `project-facts` | 1 | `project-facts-v1` | Project scan membership: typed notes, skipping archives, templates, and non-`.md` names. | Per-file project parsing, typed-note membership, and raw schedules. | Dash visibility, parent resolution, and today's schedule judgments. |
 | `ref-note-facts` | 1 | `ref-note-facts-v1` | Reference library members, applying `.assets` and conflict-copy rules. Paths outside the vault parse without the cache. | Per-note frontmatter, annotation counts, v1 trackers, and managed-embed flags. | Selection, lineage, archive pairing, identity uniqueness, blocked reasons, and optional git dates. |
 | `ref-task-facts` | 1 | `ref-task-facts-v1` | Source notes that may contain `#ref` candidates. | Unresolved reading-task and follow-up candidates. | Target resolution, archive residence, capture-route membership, and uniqueness. |
+| `dependency-task-facts` | 1 | `dependency-task-facts-v1` plus serialized Tasks settings | Every Markdown note included by dependency-task discovery; open-only `*` and `!` inventories skip top-level `done/`. | Per-note task rows, block IDs, ID suggestions, dependency edges, LINKS entries, schedules, and recurrence facts. | Vault-wide locators, basename uniqueness, dependency target resolution, relation target resolution, and picker order. |
 | `gmail-list-facts` | 1 | Configured mail-folder path | Hidden mail directories are included. Index membership is lowercase `.md` inside the mail folder; backlink input is case-insensitive Markdown across the vault. | Saved-mail frontmatter, note-local wikilink targets, Gmail URL digests, and zorg-generated flags. | Live archive and dead-link journals, account scoping, and the configured link template. |
 | `stats-facts` | 1 | Serialized Tasks settings used by the stats parser | Ordinary Markdown, skipping dot-directories plus `_conflicts`, `_generated`, and `_templates`. Includes notes the Tasks inventory may omit. | Per-file task facts, daily session/field inputs, unresolved parent targets, and retained note bodies (needed by homes, archive pairing, and period briefs). | Archive residence, parent resolution, date validity, journal state (`.bob/stats/review/*.jsonl` is always reread), day spans, Gap Time, and clock attribution. |
 | `reconcile-facts` | 1 | Namespace prefix plus the raw Tasks settings bytes (not just the parsed filter) | The reconcile captured read-set. Archive notes loaded on demand after the initial scan keep their direct parse path. | Per-note task lines plus the pomodoro theme and root-area hue inputs derived from the same captured bytes. | Dependency assembly, schedule judgments, journal folding, edits, and reports. |
@@ -58,8 +59,9 @@ Callers pick one entrypoint:
   Unreadable files leave no cache entry so the next load retries; the caller decides
   which errors are fatal.
 - **Read-only lenient** (`load_namespace_lenient_read_only`): used by snapshot loads that
-  must not persist, including shell completion. A warm envelope may be reused; a miss is
-  parsed in memory and never written.
+  must not persist, including `bob __complete`. A warm envelope may be reused; a miss is
+  parsed in memory and never written. `capture-complete` uses the writable lenient
+  loader for `dependency-task-facts` and is the namespace's populating reader.
 - **Captured-bytes** (`load_namespace_captured`): used by reconcile. The caller already
   holds the exact bytes its read-set preflight will check. The cache never re-reads file
   contents. A hit reuses facts whose stored content digest matches those bytes; a miss
@@ -122,7 +124,10 @@ medians live in that epic's acceptance artifact.
   files untouched when their contents are unchanged.
 - Capture-related misses its 50 ms budget; that miss is routed to the outer latency
   epic.
-- Task-link completion is uncached (`bob-cli-sl`).
+- Task-link completion uses the `dependency-task-facts` namespace, resolving
+  `bob-cli-sl`. `capture-complete` populates it; guarded `bob __complete` reads warm
+  entries but never writes. Its facts also provide dependency graphs and LINKS rows
+  without reopening unchanged notes.
 - The archive pair census sits outside the shared cache (`bob-cli-jg`).
 
 ## Related

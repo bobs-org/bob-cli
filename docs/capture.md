@@ -2315,8 +2315,10 @@ backslash escalates to [Go To Notes](#going-to-a-note-with). Human rows read
 nothing is insertable.
 
 Pass `-C`/`--closed-tasks` to list done and canceled tasks from the whole
-vault instead of the open rows. Closed rows come from the vault-wide task
-catalog (the same catalog the `&` and `((` pickers use), filtered by the query.
+vault instead of the open rows. For `task_dependency`, `relation_to`,
+`relation_from`, and `wikilink_task`, the same flag requests the closed/archive
+history pool. Closed task rows come from the vault-wide task catalog (the same
+catalog the `&` and `((` pickers use), filtered by the query.
 For an empty query they order newest close date first, with undated rows last
 and ties by `note_path` then `line`; for a non-empty query score comes first.
 Each closed row carries `group: "completed"` and an optional close date.
@@ -2724,6 +2726,14 @@ exact `note_path` (with extension, never a lowercased route), display
 and no insertable replacement, and self/already-selected/duplicate-ID rows
 stay visible with their guard reason. Refetching at `replacement.start`
 returns the unfiltered snapshot.
+
+Pass `-O`/`--open-first` for the `&`, `~`/`~~`, or `((` picker to return
+open tasks outside `done/`. The response adds the top-level
+`omitted_closed_tasks` count for all omitted closed or archived task rows;
+the count is independent of the current query. When the query has no open
+match, refetch with `-C`/`--closed-tasks` to load closed/archive history.
+The flags are mutually exclusive. Without either flag, the full candidate
+list and its JSON bytes are unchanged.
 
 Contract status: parsing, spans, needs, completion ranges, the candidate
 wire shape, and the discovery scan are frozen above, and `bob capture`
@@ -10805,7 +10815,7 @@ start and types `%` where the directive menu opens.
 ## `bob capture-complete`
 
 ```bash
-bob capture-complete --cursor BYTE [-a|--all-tasks] [-A|--archived-notes] [-b|--bob-dir DIR] [-C|--closed-tasks] [-f|--format human|json] [-L|--links-only] [-n|--next-missing-field] [-F|--record-field KEY] [-S|--source-note PATH] [-T|--task-links] [--] [TEXT]...
+bob capture-complete --cursor BYTE [-a|--all-tasks] [-A|--archived-notes] [-b|--bob-dir DIR] [-C|--closed-tasks] [-f|--format human|json] [-L|--links-only] [-n|--next-missing-field] [-O|--open-first] [-F|--record-field KEY] [-S|--source-note PATH] [-T|--task-links] [--] [TEXT]...
 ```
 
 In a `<` source slot, `< +` / `< +query` opens the
@@ -11482,6 +11492,9 @@ snapshot, or a read-only note are guarded with Bob's `disabled_reason`.
 Each row also carries `link_target` (the text before `#^`, display only)
 and `cursor_after` when `replacement` is non-empty (draft-global UTF-8
 bytes after the splice). `query` is the bytes after `((` up to the cursor.
+`-O`/`--open-first` returns only open tasks outside `done/` and adds the
+top-level `omitted_closed_tasks` count. `-C`/`--closed-tasks` requests the
+closed/archive rows; the flags are mutually exclusive.
 The replacement covers the `((query` token, including a closed
 `((query))`. The vault-scoped `picker` descriptor uses `kind:
 wikilink_task`, `scope_token: "(("`, `marker_range` equal to the
