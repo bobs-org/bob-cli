@@ -17,13 +17,14 @@ note card offers both. A pin that a later session covers is _covered_:
 kept, shown muted, never moved.
 
 This page is the contract. The Rust side is `src/native/gap_notes/`
-(`parse.rs`, `write.rs`, `vectors.rs`). The grammar phase owns the
-section grammar and the row writer; the read-time join, the `bob gaps`
-commands, the Log Recall `gap` kind, and every painted surface land in
-later phases. The machine-readable parity vectors live in
-`tests/fixtures/gap_notes/vectors.json`, which both languages cite: Rust
-runs both groups, and the JavaScript twin in bob-ledger-tools runs them
-verbatim.
+(`parse.rs`, `write.rs`, `join.rs`, `vectors.rs`). The grammar owns the
+section grammar and the row writer; the read-time join attaches pins to
+the day's `DaySpan` and publishes notes on every `day_span` producer.
+The `bob gaps` commands, the Log Recall `gap` kind, and the remaining
+painted surfaces land in later phases. The machine-readable parity
+vectors live in `tests/fixtures/gap_notes/vectors.json`: Rust runs
+`rows`, `write`, and `join`; the JavaScript twin in bob-ledger-tools
+runs `rows` and `write` verbatim.
 
 ## Row grammar
 
@@ -88,7 +89,7 @@ configuration](reference/configuration.md#gaps).
 
 ## Conformance vectors
 
-`tests/fixtures/gap_notes/vectors.json` owns two groups with documented,
+`tests/fixtures/gap_notes/vectors.json` owns three groups with documented,
 language-neutral schemas (`schemas` in the fixture file):
 
 - `rows`: parse and diagnostics — section boundaries, CRLF, fences and
@@ -98,9 +99,15 @@ language-neutral schemas (`schemas` in the fixture file):
   nonempty note, sorted insert, replacement that keeps children, first-pin
   replacement on duplicates, clear that keeps or drops the section, the
   three refusals, the missing-pin no-op, and CRLF preservation.
+- `join` (Rust only): a daily note plus `now` and the noteworthy
+  threshold, giving attachments and slices, covered notes, outside
+  reasons, and the noted / noteworthy counts. Cases include a fill that
+  splits a gap, a deleted session that merges two noted gaps, a later
+  edit that covers a pin, and an unbracketed open tail.
 
 The typed loader (`vectors.rs`) rejects unknown groups, runners, and
 modes instead of skipping them.
 
 Plugins copy the fixture byte-for-byte into their
-`scripts/fixtures/gap_notes/` and run both groups verbatim.
+`scripts/fixtures/gap_notes/` and run the `rows` and `write` groups
+verbatim. The `join` group is Rust-only until a later plugins phase.

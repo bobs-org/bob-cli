@@ -1,15 +1,16 @@
 //! Typed loader for the shared gap-notes conformance fixture.
 //!
 //! Contract: `docs/gap-notes.md` § Conformance vectors. The fixture owns
-//! two groups — `rows` (parse and diagnostics) and `write` (pre-image,
-//! operation, post-image, error) — with documented language-neutral
-//! schemas. The loader never silently skips unknown cases: unknown groups,
-//! runners, or modes are hard errors.
+//! three groups — `rows` (parse and diagnostics), `write` (pre-image,
+//! operation, post-image, error), and `join` (attachments, slices, covered
+//! and outside notes) — with documented language-neutral schemas. The
+//! loader never silently skips unknown cases: unknown groups, runners, or
+//! modes are hard errors.
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-/// Both vector groups in document order.
-pub(crate) const GROUP_ORDER: [&str; 2] = ["rows", "write"];
+/// Vector groups in document order.
+pub(crate) const GROUP_ORDER: [&str; 3] = ["rows", "write", "join"];
 
 /// A single decoded fixture file: schema plus every group.
 #[derive(Debug, Clone, PartialEq)]
@@ -182,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn fixture_loads_with_two_groups() {
+    fn fixture_loads_with_three_groups() {
         let fixture = load_fixture().expect("load gap-notes fixture");
         assert_eq!(fixture.schema, 1);
         for group in GROUP_ORDER {
@@ -390,5 +391,171 @@ mod tests {
                 other => panic!("{id}: unknown op {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn join_vectors_match_engine() {
+        use super::super::join::{self, OutsideReason};
+        use crate::native::day_span::adapter::adapt_contents;
+        use crate::native::day_span::compute::{compute, DaySpanPolicy};
+        use crate::native::gap_notes::parse::parse_all_sections;
+        use chrono::NaiveDate;
+
+        let fixture = load_fixture().expect("load gap-notes fixture");
+        let vectors = rust_vectors(&fixture, "join").expect("join group");
+        assert!(!vectors.is_empty(), "join group must carry cases");
+        for vector in vectors {
+            let id = vector.id.as_str();
+            assert_eq!(vector.mode, "join", "{id}: join mode is join");
+            let note = str_field(id, &vector.input, "note");
+            let date = NaiveDate::parse_from_str(
+                str_field(id, &vector.input, "date"),
+                "%Y-%m-%d",
+            )
+            .unwrap_or_else(|_| panic!("{id}: date"));
+            let now = pin_of(str_field(id, &vector.input, "now"));
+            let is_today = vector.input["is_today"]
+                .as_bool()
+                .unwrap_or_else(|| panic!("{id}: is_today"));
+            let threshold = match &vector.input["threshold"] {
+                serde_json::Value::Null => 5,
+                value => {
+                    value.as_i64().unwrap_or_else(|| panic!("{id}: threshold"))
+                }
+            };
+            let policy = if is_today {
+                DaySpanPolicy::today(date, i64::from(now), None)
+            } else {
+                DaySpanPolicy::past(date)
+            };
+            let day = compute(&adapt_contents(note), &policy);
+            let lines: Vec<&str> = note.lines().collect();
+            let result = join::join_sections(
+                &day,
+                &parse_all_sections(&lines),
+                threshold,
+            );
+            let expected = &vector.expected;
+            assert_eq!(
+                i64::from(result.noted),
+                expected["noted"].as_i64().expect("{id}: noted"),
+                "{id}: noted"
+            );
+            assert_eq!(
+                i64::from(result.noteworthy),
+                expected["noteworthy"].as_i64().expect("{id}: noteworthy"),
+                "{id}: noteworthy"
+            );
+            assert_eq!(
+                result.noted_minutes,
+                expected["noted_minutes"]
+                    .as_i64()
+                    .expect("{id}: noted_minutes"),
+                "{id}: noted_minutes"
+            );
+            let expected_attached = expected["attached"]
+                .as_array()
+                .expect("{id}: attached array");
+            let actual_attached: Vec<&join::AttachedNote> = result
+                .attached
+                .iter()
+                .flat_map(|(_, _, notes)| notes.iter())
+                .chain(result.live.iter())
+                .collect();
+            assert_eq!(
+                actual_attached.len(),
+                expected_attached.len(),
+                "{id}: attached count"
+            );
+            for (actual, expected_note) in
+                actual_attached.iter().zip(expected_attached.iter())
+            {
+                assert_eq!(
+                    format_colon(actual.at),
+                    str_field(id, expected_note, "at"),
+                    "{id}: attached at"
+                );
+                assert_eq!(
+                    actual.text.as_str(),
+                    str_field(id, expected_note, "text"),
+                    "{id}: attached text"
+                );
+                assert_eq!(
+                    actual.line as u64,
+                    expected_note["line"].as_u64().expect("{id}: line"),
+                    "{id}: attached line"
+                );
+                assert_eq!(
+                    format_colon(actual.start),
+                    str_field(id, expected_note, "start"),
+                    "{id}: attached start"
+                );
+                assert_eq!(
+                    format_colon(actual.end),
+                    str_field(id, expected_note, "end"),
+                    "{id}: attached end"
+                );
+                assert_eq!(
+                    actual.minutes,
+                    expected_note["minutes"].as_i64().expect("{id}: minutes"),
+                    "{id}: attached minutes"
+                );
+            }
+            let expected_covered =
+                expected["covered"].as_array().expect("{id}: covered array");
+            assert_eq!(
+                result.covered.len(),
+                expected_covered.len(),
+                "{id}: covered count"
+            );
+            for (actual, expected_note) in
+                result.covered.iter().zip(expected_covered.iter())
+            {
+                assert_eq!(
+                    format_colon(actual.at),
+                    str_field(id, expected_note, "at"),
+                    "{id}: covered at"
+                );
+                let session = &expected_note["session"];
+                assert_eq!(
+                    format_colon(actual.session_start),
+                    str_field(id, session, "start"),
+                    "{id}: covered session start"
+                );
+            }
+            let expected_outside =
+                expected["outside"].as_array().expect("{id}: outside array");
+            assert_eq!(
+                result.outside.len(),
+                expected_outside.len(),
+                "{id}: outside count"
+            );
+            for (actual, expected_note) in
+                result.outside.iter().zip(expected_outside.iter())
+            {
+                assert_eq!(
+                    format_colon(actual.at),
+                    str_field(id, expected_note, "at"),
+                    "{id}: outside at"
+                );
+                let reason = str_field(id, expected_note, "reason");
+                let expected_reason = match reason {
+                    "before_span" => OutsideReason::BeforeSpan,
+                    "after_span" => OutsideReason::AfterSpan,
+                    "future" => OutsideReason::Future,
+                    "no_span" => OutsideReason::NoSpan,
+                    other => panic!("{id}: unknown reason {other:?}"),
+                };
+                assert_eq!(actual.reason, expected_reason, "{id}: reason");
+            }
+        }
+    }
+
+    fn format_colon(minutes: i64) -> String {
+        let minutes = minutes.clamp(0, 1440);
+        if minutes == 1440 {
+            return "24:00".to_string();
+        }
+        format!("{:02}:{:02}", minutes / 60, minutes % 60)
     }
 }

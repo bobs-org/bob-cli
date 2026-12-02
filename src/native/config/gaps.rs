@@ -43,8 +43,6 @@ impl Default for NotePrompt {
     }
 }
 
-// Join phase (bob-cli-t2.2) wires the production caller; tests parse inline.
-#[allow(dead_code)]
 pub(crate) fn load_gaps_config(path: &Path) -> Result<GapsConfig, ConfigError> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,

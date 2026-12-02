@@ -579,6 +579,19 @@ pub(crate) struct TopGap {
     pub(crate) end: String,
     pub(crate) minutes: i64,
     pub(crate) display: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) notes: Vec<TopGapNote>,
+}
+
+/// One attached Gap Note on a [`TopGap`], matching `segments[].notes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct TopGapNote {
+    pub(crate) at: String,
+    pub(crate) text: String,
+    pub(crate) line: i64,
+    pub(crate) start: String,
+    pub(crate) end: String,
+    pub(crate) minutes: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

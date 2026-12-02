@@ -1,9 +1,10 @@
 {
   "schema_version": 1,
-  "docs": "docs/gap-notes.md § Conformance vectors. Language-neutral schemas for both vector groups. The grammar phase populates and executes rows and write; the read-time join phase adds offer vectors without silently skipping unknown cases (unknown group, runner, or mode is a hard error in the typed loader).",
+  "docs": "docs/gap-notes.md § Conformance vectors. Language-neutral schemas for the vector groups. The grammar phase populates rows and write; the read-time join phase adds join (bob only). Unknown group, runner, or mode is a hard error in the typed loader.",
   "schemas": {
     "rows": "input: {note: string (LF or CRLF daily note), encoding: 'lf'|'crlf'}; expected: {header: number|null (1-based), duplicates: number[] (1-based), rows: [{line, kind: 'note'|'malformed', hhmm|null, text|null, children: number (count of note-subtree lines), malformed_reason|null, duplicate_pin: bool, too_long: bool}]}",
-    "write": "input: {note: string, encoding: 'lf'|'crlf', op: 'upsert'|'clear', pin: 'HH:MM', text?: string}; mode: 'apply'; expected: {note: string|null (postimage; null when the op refuses), refusal: null|'empty'|'multiline'|'too_long'}"
+    "write": "input: {note: string, encoding: 'lf'|'crlf', op: 'upsert'|'clear', pin: 'HH:MM', text?: string}; mode: 'apply'; expected: {note: string|null (postimage; null when the op refuses), refusal: null|'empty'|'multiline'|'too_long'}",
+    "join": "input: {note: string (daily note with ## Pomodoros and ## Gaps), date: YYYY-MM-DD, now: HH:MM, is_today: bool, threshold: number|null (null = off → 5-minute numbering rule)}; mode: 'join'; expected: {attached: [{at, text, line, start, end, minutes}], covered: [{at, text, line, session: {name, start, end, line}}], outside: [{at, text, line, reason: 'before_span'|'after_span'|'future'|'no_span'}], noted, noteworthy, noted_minutes, threshold_minutes}"
   },
   "groups": {
     "rows": [
@@ -438,6 +439,268 @@
         "expected": {
           "note": "## Gaps\r\n\r\n- **0845** coffee\r\n- **1115** lunch\r\n",
           "refusal": null
+        }
+      }
+    ],
+    "join": [
+      {
+        "id": "join-attach-and-head",
+        "runners": ["rust"],
+        "mode": "join",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830**) — A\n- [x] (**1000-1030**) — B\n## Gaps\n- **0845** coffee\n- **0930** email\n",
+          "date": "2026-12-01",
+          "now": "17:00",
+          "is_today": false,
+          "threshold": 15
+        },
+        "expected": {
+          "attached": [
+            {"at": "08:45", "text": "coffee", "line": 5, "start": "08:30", "end": "09:30", "minutes": 60},
+            {"at": "09:30", "text": "email", "line": 6, "start": "09:30", "end": "10:00", "minutes": 30}
+          ],
+          "covered": [],
+          "outside": [],
+          "noted": 1,
+          "noteworthy": 1,
+          "noted_minutes": 90,
+          "threshold_minutes": 15
+        }
+      },
+      {
+        "id": "join-cover-and-boundary",
+        "runners": ["rust"],
+        "mode": "join",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830**) — A\n- [x] (**0900-0930**) — B\n## Gaps\n- **0800** covered\n- **0830** attached\n",
+          "date": "2026-12-01",
+          "now": "17:00",
+          "is_today": false,
+          "threshold": 15
+        },
+        "expected": {
+          "attached": [
+            {"at": "08:30", "text": "attached", "line": 6, "start": "08:30", "end": "09:00", "minutes": 30}
+          ],
+          "covered": [
+            {"at": "08:00", "text": "covered", "line": 5, "session": {"name": "A", "start": "08:00", "end": "08:30", "line": 2}}
+          ],
+          "outside": [],
+          "noted": 1,
+          "noteworthy": 1,
+          "noted_minutes": 30,
+          "threshold_minutes": 15
+        }
+      },
+      {
+        "id": "join-fill-splits-gap",
+        "runners": ["rust"],
+        "mode": "join",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830**) — A\n- [x] (**0830-0900**) — FILL\n- [x] (**1000-1030**) — B\n## Gaps\n- **0915** leftover\n",
+          "date": "2026-12-01",
+          "now": "17:00",
+          "is_today": false,
+          "threshold": 15
+        },
+        "expected": {
+          "attached": [
+            {"at": "09:15", "text": "leftover", "line": 6, "start": "09:00", "end": "10:00", "minutes": 60}
+          ],
+          "covered": [],
+          "outside": [],
+          "noted": 1,
+          "noteworthy": 1,
+          "noted_minutes": 60,
+          "threshold_minutes": 15
+        }
+      },
+      {
+        "id": "join-merge-deleted-session",
+        "runners": ["rust"],
+        "mode": "join",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830**) — A\n- [x] (**1000-1030**) — C\n## Gaps\n- **0845** first\n- **0945** second\n",
+          "date": "2026-12-01",
+          "now": "17:00",
+          "is_today": false,
+          "threshold": 15
+        },
+        "expected": {
+          "attached": [
+            {"at": "08:45", "text": "first", "line": 5, "start": "08:30", "end": "09:45", "minutes": 75},
+            {"at": "09:45", "text": "second", "line": 6, "start": "09:45", "end": "10:00", "minutes": 15}
+          ],
+          "covered": [],
+          "outside": [],
+          "noted": 1,
+          "noteworthy": 1,
+          "noted_minutes": 90,
+          "threshold_minutes": 15
+        }
+      },
+      {
+        "id": "join-covered-by-later-edit",
+        "runners": ["rust"],
+        "mode": "join",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-1000**) — LONG\n## Gaps\n- **0845** coffee\n",
+          "date": "2026-12-01",
+          "now": "17:00",
+          "is_today": false,
+          "threshold": 15
+        },
+        "expected": {
+          "attached": [],
+          "covered": [
+            {"at": "08:45", "text": "coffee", "line": 4, "session": {"name": "LONG", "start": "08:00", "end": "10:00", "line": 2}}
+          ],
+          "outside": [],
+          "noted": 0,
+          "noteworthy": 0,
+          "noted_minutes": 0,
+          "threshold_minutes": 15
+        }
+      },
+      {
+        "id": "join-after-span-past",
+        "runners": ["rust"],
+        "mode": "join",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830**) — A\n## Gaps\n- **0900** evening\n",
+          "date": "2026-12-01",
+          "now": "17:00",
+          "is_today": false,
+          "threshold": 15
+        },
+        "expected": {
+          "attached": [],
+          "covered": [],
+          "outside": [
+            {"at": "09:00", "text": "evening", "line": 4, "reason": "after_span"}
+          ],
+          "noted": 0,
+          "noteworthy": 0,
+          "noted_minutes": 0,
+          "threshold_minutes": 15
+        }
+      },
+      {
+        "id": "join-open-and-future",
+        "runners": ["rust"],
+        "mode": "join",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830**) — A\n## Gaps\n- **0845** open\n- **1200** later\n",
+          "date": "2026-12-01",
+          "now": "10:00",
+          "is_today": true,
+          "threshold": 15
+        },
+        "expected": {
+          "attached": [
+            {"at": "08:45", "text": "open", "line": 4, "start": "08:30", "end": "10:00", "minutes": 90}
+          ],
+          "covered": [],
+          "outside": [
+            {"at": "12:00", "text": "later", "line": 5, "reason": "future"}
+          ],
+          "noted": 1,
+          "noteworthy": 1,
+          "noted_minutes": 0,
+          "threshold_minutes": 15
+        }
+      },
+      {
+        "id": "join-before-span",
+        "runners": ["rust"],
+        "mode": "join",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830**) — A\n- [x] (**0900-0930**) — B\n## Gaps\n- **0700** early\n",
+          "date": "2026-12-01",
+          "now": "17:00",
+          "is_today": false,
+          "threshold": 15
+        },
+        "expected": {
+          "attached": [],
+          "covered": [],
+          "outside": [
+            {"at": "07:00", "text": "early", "line": 5, "reason": "before_span"}
+          ],
+          "noted": 0,
+          "noteworthy": 1,
+          "noted_minutes": 0,
+          "threshold_minutes": 15
+        }
+      },
+      {
+        "id": "join-no-span",
+        "runners": ["rust"],
+        "mode": "join",
+        "input": {
+          "note": "## Gaps\n- **0845** coffee\n",
+          "date": "2026-12-01",
+          "now": "17:00",
+          "is_today": false,
+          "threshold": 15
+        },
+        "expected": {
+          "attached": [],
+          "covered": [],
+          "outside": [
+            {"at": "08:45", "text": "coffee", "line": 2, "reason": "no_span"}
+          ],
+          "noted": 0,
+          "noteworthy": 0,
+          "noted_minutes": 0,
+          "threshold_minutes": 15
+        }
+      },
+      {
+        "id": "join-duplicate-pin-zero-minutes",
+        "runners": ["rust"],
+        "mode": "join",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830**) — A\n- [x] (**1000-1030**) — B\n## Gaps\n- **0845** coffee\n- **0845** tea\n",
+          "date": "2026-12-01",
+          "now": "17:00",
+          "is_today": false,
+          "threshold": 15
+        },
+        "expected": {
+          "attached": [
+            {"at": "08:45", "text": "coffee", "line": 5, "start": "08:30", "end": "10:00", "minutes": 90},
+            {"at": "08:45", "text": "tea", "line": 6, "start": "08:45", "end": "08:45", "minutes": 0}
+          ],
+          "covered": [],
+          "outside": [],
+          "noted": 1,
+          "noteworthy": 1,
+          "noted_minutes": 90,
+          "threshold_minutes": 15
+        }
+      },
+      {
+        "id": "join-noteworthy-small-noted",
+        "runners": ["rust"],
+        "mode": "join",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0810**) — A\n- [x] (**0815-0830**) — B\n- [x] (**1000-1030**) — C\n## Gaps\n- **0812** tiny\n",
+          "date": "2026-12-01",
+          "now": "17:00",
+          "is_today": false,
+          "threshold": 15
+        },
+        "expected": {
+          "attached": [
+            {"at": "08:12", "text": "tiny", "line": 6, "start": "08:10", "end": "08:15", "minutes": 5}
+          ],
+          "covered": [],
+          "outside": [],
+          "noted": 1,
+          "noteworthy": 2,
+          "noted_minutes": 5,
+          "threshold_minutes": 15
         }
       }
     ]

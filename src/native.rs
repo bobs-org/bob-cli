@@ -76,10 +76,6 @@ mod prose;
 #[allow(dead_code)]
 pub(crate) mod file_coordination;
 mod freshness;
-// Row-model contracts for bob-cli-t2.1 (grammar phase). Production wiring
-// (the read-time join, CLI, and recall) lands in later phases of the same
-// epic; tests are the only caller until then.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod gap_notes;
 mod gcal;
 pub(crate) mod intentions;

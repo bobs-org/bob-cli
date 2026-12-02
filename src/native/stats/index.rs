@@ -22,7 +22,7 @@ use crate::native::{
 };
 
 const STATS_CACHE_NAMESPACE: &str = "stats-facts";
-const STATS_CACHE_SCHEMA: u32 = 1;
+const STATS_CACHE_SCHEMA: u32 = 2;
 
 /// Shared vault and journal facts for evaluators. The inputs phase
 /// fills this; no evaluator performs I/O.
@@ -95,6 +95,10 @@ pub(crate) struct DailyNoteInputs {
     pub(crate) open_timed: Vec<PomodoroSession>,
     pub(crate) frontmatter_fields: BTreeMap<String, String>,
     pub(crate) inline_fields: BTreeMap<String, String>,
+    /// Parsed `## Gaps` rows. A note-only edit must change this so the
+    /// cache invalidates.
+    #[serde(default)]
+    pub(crate) gap_notes: crate::native::gap_notes::GapNotesInputs,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -887,6 +891,9 @@ fn parse_daily_note(relative: &str, contents: &str) -> DailyNoteInputs {
         open_timed,
         frontmatter_fields,
         inline_fields,
+        gap_notes: crate::native::gap_notes::GapNotesInputs::from_contents(
+            contents,
+        ),
     }
 }
 
@@ -1439,6 +1446,7 @@ mod tests {
                 "3".to_string(),
             )]),
             inline_fields: BTreeMap::new(),
+            gap_notes: crate::native::gap_notes::GapNotesInputs::default(),
         };
         assert_eq!(daily.closed_pomodoros[0].recorded_minutes, Some(25));
         let event = IndexedJournalEvent {

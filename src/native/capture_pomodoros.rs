@@ -628,10 +628,20 @@ pub(crate) fn day_span_value(
         crate::native::day_span::compute::DaySpanPolicy::past(date)
     };
     let day = crate::native::day_span::compute::compute(&rows, &policy);
-    crate::native::day_span::schema::to_json_value(
+    let threshold = crate::native::gap_notes::threshold_minutes(
+        crate::native::config::load_gaps_config(
+            &crate::native::config::config_path(),
+        )
+        .unwrap_or_default()
+        .note_prompt,
+    );
+    let notes =
+        crate::native::gap_notes::join_contents(&day, contents, threshold);
+    crate::native::day_span::schema::to_json_value_with_notes(
         &day,
         as_of.as_deref(),
         is_today,
+        notes.as_ref(),
     )
 }
 
@@ -1473,6 +1483,7 @@ enum RibbonCell {
     Worked,
     OffClock,
     Open,
+    Noted,
 }
 
 const DAY_RIBBON_CELLS: usize = 28;
@@ -1570,6 +1581,7 @@ fn human_day_span_line(day_span: &Value, styler: &Styler) -> String {
             total,
         );
     }
+    overlay_note_rings(&mut cells, day_span, start_minutes, total);
 
     let mut ribbon = String::new();
     let mut index = 0;
@@ -1585,6 +1597,7 @@ fn human_day_span_line(day_span: &Value, styler: &Styler) -> String {
                 RibbonCell::Worked => '█',
                 RibbonCell::OffClock => '▒',
                 RibbonCell::Open => '┄',
+                RibbonCell::Noted => '◦',
             },
             end_index - index,
         )
@@ -1592,7 +1605,9 @@ fn human_day_span_line(day_span: &Value, styler: &Styler) -> String {
         ribbon.push_str(&match cell {
             RibbonCell::Worked => styler.green(&text),
             RibbonCell::OffClock => styler.blue(&text),
-            RibbonCell::Gap | RibbonCell::Open => styler.dim(&text),
+            RibbonCell::Gap | RibbonCell::Open | RibbonCell::Noted => {
+                styler.dim(&text)
+            }
         });
         index = end_index;
     }
@@ -1643,6 +1658,67 @@ fn clock_minutes(value: &str) -> Option<i64> {
     let hour = hour.parse::<i64>().ok()?;
     let minute = minute.parse::<i64>().ok()?;
     (hour <= 24 && minute < 60).then_some(hour * 60 + minute)
+}
+
+fn overlay_note_rings(
+    cells: &mut [RibbonCell],
+    day_span: &Value,
+    span_start: i64,
+    total: i64,
+) {
+    if total <= 0 || cells.is_empty() {
+        return;
+    }
+    let mut mids = Vec::new();
+    if let Some(segments) = day_span.get("segments").and_then(Value::as_array) {
+        for segment in segments {
+            collect_note_midpoints(segment.get("notes"), &mut mids);
+        }
+    }
+    if let Some(live) = day_span.get("live") {
+        collect_note_midpoints(live.get("notes"), &mut mids);
+    }
+    let width = cells.len() as i64;
+    for mid in mids {
+        let offset = (mid - span_start).clamp(0, total);
+        let index = if offset >= total {
+            cells.len() - 1
+        } else {
+            ((offset * width) / total).clamp(0, width - 1) as usize
+        };
+        if matches!(
+            cells[index],
+            RibbonCell::Gap | RibbonCell::Open | RibbonCell::Noted
+        ) {
+            cells[index] = RibbonCell::Noted;
+        }
+    }
+}
+
+fn collect_note_midpoints(notes: Option<&Value>, mids: &mut Vec<i64>) {
+    let Some(notes) = notes.and_then(Value::as_array) else {
+        return;
+    };
+    for note in notes {
+        let Some(start) = note
+            .get("start")
+            .and_then(Value::as_str)
+            .and_then(clock_minutes)
+        else {
+            continue;
+        };
+        let Some(end) = note
+            .get("end")
+            .and_then(Value::as_str)
+            .and_then(clock_minutes)
+        else {
+            continue;
+        };
+        if end <= start {
+            continue;
+        }
+        mids.push(start + (end - start) / 2);
+    }
 }
 
 fn fill_ribbon_cells(

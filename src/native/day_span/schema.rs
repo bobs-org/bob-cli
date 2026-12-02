@@ -9,6 +9,9 @@
 use serde_json::{Map, Value};
 
 use super::compute::{DaySpan, LiveView, Segment, State};
+use crate::native::gap_notes::join::{
+    AttachedNote, CoveredNote, Join, JoinWarning, OutsideNote,
+};
 use crate::native::stats::series::format_minutes;
 
 /// Open gaps this long or longer carry `display.open_hint`.
@@ -66,7 +69,7 @@ fn coverage_display(day: &DaySpan) -> Option<u32> {
     Some(percent)
 }
 
-fn summary_for(day: &DaySpan) -> String {
+fn summary_for(day: &DaySpan, notes: Option<&Join>) -> String {
     let date = day.date.format("%Y-%m-%d").to_string();
     let Some(span) = day.span else {
         return match day.state {
@@ -134,6 +137,19 @@ fn summary_for(day: &DaySpan) -> String {
         }
         None => {}
     }
+    if let Some(notes) = notes {
+        let counted = notes.spoken_noted();
+        if counted > 0 {
+            text.push_str(&format!(
+                "; {counted} {}",
+                if counted == 1 {
+                    "gap noted"
+                } else {
+                    "gaps noted"
+                }
+            ));
+        }
+    }
     if !day.warnings.is_empty() {
         text.push_str(" Some rows need attention.");
     }
@@ -141,11 +157,24 @@ fn summary_for(day: &DaySpan) -> String {
     text
 }
 
-/// Typed shared writer for schema 1.
+/// Typed shared writer for schema 1. Without notes this is byte-identical
+/// to the pre-Gap-Notes block.
 pub(crate) fn to_json_value(
     day: &DaySpan,
     as_of: Option<&str>,
     is_today: bool,
+) -> Value {
+    to_json_value_with_notes(day, as_of, is_today, None)
+}
+
+/// Schema-1 writer with an optional read-time join. `notes` is `Some`
+/// only when the daily note has a real `## Gaps` section; empty arrays
+/// and empty note lists are omitted.
+pub(crate) fn to_json_value_with_notes(
+    day: &DaySpan,
+    as_of: Option<&str>,
+    is_today: bool,
+    notes: Option<&Join>,
 ) -> Value {
     let mut root = Map::new();
     root.insert("version".to_string(), Value::from(1));
@@ -308,6 +337,20 @@ pub(crate) fn to_json_value(
                 if let Some(fill) = &gap.fill {
                     value.insert("fill".to_string(), Value::from(fill.clone()));
                 }
+                if let Some(notes) = notes {
+                    let attached = notes.notes_for_gap(gap.start, gap.end);
+                    if !attached.is_empty() {
+                        value.insert(
+                            "notes".to_string(),
+                            Value::Array(
+                                attached
+                                    .iter()
+                                    .map(attached_note_value)
+                                    .collect(),
+                            ),
+                        );
+                    }
+                }
                 segments.push(Value::Object(value));
             }
         }
@@ -355,6 +398,16 @@ pub(crate) fn to_json_value(
                 }
             }
         }
+        if let Some(notes) = notes
+            && !notes.live.is_empty()
+        {
+            value.insert(
+                "notes".to_string(),
+                Value::Array(
+                    notes.live.iter().map(attached_note_value).collect(),
+                ),
+            );
+        }
         root.insert("live".to_string(), Value::Object(value));
     }
 
@@ -382,7 +435,7 @@ pub(crate) fn to_json_value(
     display.insert("gaps".to_string(), Value::from(display_gaps));
     display.insert("open".to_string(), Value::from(display_open));
     display.insert("coverage".to_string(), Value::from(display_coverage));
-    display.insert("summary".to_string(), Value::from(summary_for(day)));
+    display.insert("summary".to_string(), Value::from(summary_for(day, notes)));
     if let Some(hint) = open_hint(day) {
         display.insert("open_hint".to_string(), Value::from(hint));
     }
@@ -417,7 +470,140 @@ pub(crate) fn to_json_value(
         .collect();
     root.insert("warnings".to_string(), Value::Array(warnings));
 
+    if let Some(notes) = notes {
+        root.insert("gap_notes".to_string(), gap_notes_value(day, notes));
+    }
+
     Value::Object(root)
+}
+
+fn attached_note_value(note: &AttachedNote) -> Value {
+    let mut value = Map::new();
+    value.insert("at".to_string(), Value::from(format_hhmm_colon(note.at)));
+    value.insert("text".to_string(), Value::from(note.text.clone()));
+    value.insert(
+        "line".to_string(),
+        Value::from(i64::try_from(note.line).unwrap_or(0)),
+    );
+    value.insert(
+        "start".to_string(),
+        Value::from(format_hhmm_colon(note.start)),
+    );
+    value.insert("end".to_string(), Value::from(format_hhmm_colon(note.end)));
+    value.insert("minutes".to_string(), Value::from(note.minutes));
+    Value::Object(value)
+}
+
+fn covered_note_value(note: &CoveredNote) -> Value {
+    let mut value = Map::new();
+    value.insert("at".to_string(), Value::from(format_hhmm_colon(note.at)));
+    value.insert("text".to_string(), Value::from(note.text.clone()));
+    value.insert(
+        "line".to_string(),
+        Value::from(i64::try_from(note.line).unwrap_or(0)),
+    );
+    let mut session = Map::new();
+    match &note.session_name {
+        Some(name) => {
+            session.insert("name".to_string(), Value::from(name.clone()));
+        }
+        None => {
+            session.insert("name".to_string(), Value::Null);
+        }
+    }
+    session.insert(
+        "start".to_string(),
+        Value::from(format_hhmm_colon(note.session_start)),
+    );
+    session.insert(
+        "end".to_string(),
+        Value::from(format_hhmm_colon(note.session_end)),
+    );
+    session.insert(
+        "line".to_string(),
+        Value::from(i64::try_from(note.session_line).unwrap_or(0)),
+    );
+    value.insert("session".to_string(), Value::Object(session));
+    Value::Object(value)
+}
+
+fn outside_note_value(note: &OutsideNote) -> Value {
+    let mut value = Map::new();
+    value.insert("at".to_string(), Value::from(format_hhmm_colon(note.at)));
+    value.insert("text".to_string(), Value::from(note.text.clone()));
+    value.insert(
+        "line".to_string(),
+        Value::from(i64::try_from(note.line).unwrap_or(0)),
+    );
+    value.insert(
+        "reason".to_string(),
+        Value::from(note.reason.as_str().to_string()),
+    );
+    Value::Object(value)
+}
+
+fn warning_value(warning: &JoinWarning) -> Value {
+    let mut value = Map::new();
+    value.insert("code".to_string(), Value::from(warning.code.to_string()));
+    value.insert(
+        "line".to_string(),
+        Value::from(i64::try_from(warning.line).unwrap_or(0)),
+    );
+    value.insert("message".to_string(), Value::from(warning.message.clone()));
+    Value::Object(value)
+}
+
+fn gap_notes_value(day: &DaySpan, notes: &Join) -> Value {
+    let mut value = Map::new();
+    value.insert("noted".to_string(), Value::from(i64::from(notes.noted)));
+    value.insert(
+        "noteworthy".to_string(),
+        Value::from(i64::from(notes.noteworthy)),
+    );
+    value.insert(
+        "noted_minutes".to_string(),
+        Value::from(notes.noted_minutes),
+    );
+    value.insert(
+        "threshold_minutes".to_string(),
+        Value::from(notes.threshold_minutes),
+    );
+    if !notes.covered.is_empty() {
+        value.insert(
+            "covered".to_string(),
+            Value::Array(
+                notes.covered.iter().map(covered_note_value).collect(),
+            ),
+        );
+    }
+    if !notes.outside.is_empty() {
+        value.insert(
+            "outside".to_string(),
+            Value::Array(
+                notes.outside.iter().map(outside_note_value).collect(),
+            ),
+        );
+    }
+    if !notes.warnings.is_empty() {
+        value.insert(
+            "warnings".to_string(),
+            Value::Array(notes.warnings.iter().map(warning_value).collect()),
+        );
+    }
+    let noted_display = format_minutes(notes.noted_minutes);
+    let gaps_display = day
+        .span
+        .map_or_else(|| "–".to_string(), |_| format_minutes(day.gaps_minutes));
+    let mut display = Map::new();
+    display.insert(
+        "summary".to_string(),
+        Value::from(format!(
+            "◦ {} of {} noted · {noted_display} of {gaps_display}",
+            notes.noted, notes.noteworthy
+        )),
+    );
+    value.insert("display".to_string(), Value::Object(display));
+    Value::Object(value)
 }
 
 #[cfg(test)]
@@ -616,5 +802,21 @@ mod tests {
         let value = to_json_value(&day, None, true);
         assert!(value["live"].get("fill").is_none());
         assert!(value["display"].get("open_hint").is_none());
+    }
+
+    #[test]
+    fn notes_argument_none_matches_to_json_value() {
+        let day = open_gap_day(40, Some("x=~0830"));
+        let plain =
+            to_json_value(&day, Some("2026-11-29T08:30:00-05:00"), true);
+        let wrapped = to_json_value_with_notes(
+            &day,
+            Some("2026-11-29T08:30:00-05:00"),
+            true,
+            None,
+        );
+        assert_eq!(plain, wrapped);
+        assert!(plain.get("gap_notes").is_none());
+        assert!(plain["live"].get("notes").is_none());
     }
 }

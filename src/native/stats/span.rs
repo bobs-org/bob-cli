@@ -22,7 +22,7 @@ use super::metrics::{effective_since, MetricEvaluation};
 use super::registry::{MetricDef, SpanMeasure};
 use super::report::{
     GapHourBucket, GapHourDisplay, GapSizeBucket, GapTimeReport, GroupName,
-    TopGap, GAP_SIZE_SPECS,
+    TopGap, TopGapNote, GAP_SIZE_SPECS,
 };
 use super::request::StatsRequest;
 use super::series::{format_minutes, DateSpan, MetricSeries, ResolvedRange};
@@ -45,16 +45,23 @@ pub(crate) struct SpanCache<'a> {
     today: NaiveDate,
     now_minutes: i64,
     as_of: Option<String>,
+    threshold_minutes: i64,
     days: RefCell<BTreeMap<NaiveDate, DaySpan>>,
 }
 
 impl<'a> SpanCache<'a> {
     pub(crate) fn new(index: &'a StatsIndex, request: &StatsRequest) -> Self {
+        let threshold_minutes = crate::native::gap_notes::threshold_minutes(
+            crate::native::config::load_gaps_config(&request.config)
+                .unwrap_or_default()
+                .note_prompt,
+        );
         Self {
             index,
             today: request.now.date(),
             now_minutes: minutes_from_midnight(request.now),
             as_of: as_of_rfc3339(request.now),
+            threshold_minutes,
             days: RefCell::new(BTreeMap::new()),
         }
     }
@@ -159,13 +166,26 @@ impl<'a> SpanCache<'a> {
             .iter()
             .map(|date| {
                 let day = self.get(*date);
-                schema::to_json_value(
+                let notes = self.join_for(*date, &day);
+                schema::to_json_value_with_notes(
                     &day,
                     self.as_of.as_deref(),
                     *date == self.today,
+                    notes.as_ref(),
                 )
             })
             .collect()
+    }
+
+    fn join_for(
+        &self,
+        date: NaiveDate,
+        day: &DaySpan,
+    ) -> Option<crate::native::gap_notes::join::Join> {
+        self.index
+            .daily_notes
+            .get(&date)
+            .and_then(|note| note.gap_notes.join(day, self.threshold_minutes))
     }
 
     /// Complete-window Gap Time summaries. Excludes today, prior, lead-in.
@@ -480,8 +500,10 @@ fn gap_time_report(
         }
         let day = cache.get(date);
         if day.span.is_some() {
+            let notes = cache.join_for(date, &day);
             accumulate_window_day(
                 &day,
+                notes.as_ref(),
                 &mut tracked,
                 &mut gaps,
                 &mut size_minutes,
@@ -525,6 +547,7 @@ fn gap_time_report(
 
 fn accumulate_window_day(
     day: &DaySpan,
+    notes: Option<&crate::native::gap_notes::join::Join>,
     tracked: &mut [i64; 24],
     gaps: &mut [i64; 24],
     size_minutes: &mut [i64; 4],
@@ -551,12 +574,26 @@ fn accumulate_window_day(
                     size_count[index] = size_count[index].saturating_add(1);
                 }
                 if gap.minutes > 0 {
+                    let attached = notes
+                        .map(|join| join.notes_for_gap(gap.start, gap.end))
+                        .unwrap_or(&[]);
                     top.push(TopGap {
                         date: day.date,
                         start: format_hhmm_colon(gap.start),
                         end: format_hhmm_colon(gap.end),
                         minutes: gap.minutes,
                         display: format_minutes(gap.minutes),
+                        notes: attached
+                            .iter()
+                            .map(|note| TopGapNote {
+                                at: format_hhmm_colon(note.at),
+                                text: note.text.clone(),
+                                line: i64::try_from(note.line).unwrap_or(0),
+                                start: format_hhmm_colon(note.start),
+                                end: format_hhmm_colon(note.end),
+                                minutes: note.minutes,
+                            })
+                            .collect(),
                     });
                 }
             }

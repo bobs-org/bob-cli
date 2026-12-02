@@ -51,7 +51,7 @@ bob plan -f json -b /path/to/synthetic-vault
 | `bob capture-parse` | `-f json` | Modes, spans, diagnostics, and needs (`grammar: 42`); additive `snooze` full-token span, requirement markers, notebook flag, `goto`, and `newline_edits` | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
 | `bob capture-complete` | `-f json` | `grammar: 42`, contexts, candidates, ranges, and effects; snooze/gap replacements, relation dependency ties, and editor title leads | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
 | `bob capture-pomodoro-name` | `-f json` | Name write (or `-d` plan) for one open Pomodoro, plus optional `warnings` | `schema_version: 1` | [Capture](../capture.md) |
-| `bob capture-pomodoros` | `-f json` | Ledger entries, warnings, `max_task_link_count`, optional `start_token`; `--tasks` adds intentions, agendas, snooze rows, optional events, clock, totals, and buffers. Matched rows add wake/snooze data; task lines may add `req` | `schema_version: 1` | [Capture](../capture.md#discovery-commands), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
+| `bob capture-pomodoros` | `-f json` | Ledger entries, warnings, `max_task_link_count`, optional `start_token`; `--tasks` adds intentions, agendas, snooze rows, optional events, clock, totals, buffers, and shared `day_span` (additive Gap Notes). Matched rows add wake/snooze data; task lines may add `req` | `schema_version: 1` | [Capture](../capture.md#discovery-commands), [Gap Time](../gap-time.md), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
 | `bob capture-related` | `-f json` | Similar tasks or same-folder records, UTF-8 draft anchors, actions, and already-linked tasks; `--query` ranks titles | `schema_version: 1` | [Capture](../capture.md#bob-capture-related) |
 | `bob capture-rewrite` | `-f json` | `input`, `text`, `changed`, `cursor`, `rule` (including `expand_drawer_marker` and `expand_req_marker`), `edits`, optional `alias`; unchanged cursor requests add `sigil_alias_tip` | `schema_version: 1` | [Capture-rewrite contract](../capture.md#bob-capture-rewrite) |
 | `bob capture-sections` | `-f json` | `route`, `count`, and non-`Tasks` `sections` | Unversioned (`ok`, no `schema_version`) | [Capture](../capture.md) |
@@ -413,8 +413,8 @@ defines actions, eligibility, and errors.
 | `bob freshness` and `bob freshness list` | `-f json` | Review queue (`config` stages/limits; per-row `keeps`/`decide`/`stage`/`stage_rank`/`stage_total`) | `schema_version: 16` | [Freshness](../freshness.md) |
 | `bob freshness seed` | `-f json` | Seed dry-run: stamped counts, buckets, skipped | `schema_version: 16` | [Freshness](../freshness.md) |
 | `bob walks` | `-f json` | `s`/`w`/`b` attention (`available`, `attention`, `tier`, `label`; family extras) | `schema_version: 1` | [Walk attention](../walks.md) |
-| `bob stats overview` | `-f json` | Glance plus `gap_time` | `schema_version: 1` | [Stats](../stats.md) |
-| `bob stats show` | `-f json` | Metric details plus `day_spans` | `schema_version: 1` | [Stats](../stats.md) |
+| `bob stats overview` | `-f json` | Glance plus `gap_time` (additive `top_gaps[].notes`) | `schema_version: 1` | [Stats](../stats.md) |
+| `bob stats show` | `-f json` | Metric details plus `day_spans` (additive Gap Notes on the shared block) | `schema_version: 1` | [Stats](../stats.md), [Gap Time](../gap-time.md) |
 | `bob stats metrics` | `-f json` | Catalog with `gaps`/`coverage` | `schema_version: 1` | [Stats](../stats.md) |
 
 Do not copy the freshness `16` onto stored files: it is the command

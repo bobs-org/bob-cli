@@ -1017,6 +1017,14 @@ fn day_facts(ctx: &Ctx) -> Value {
             }),
         ]);
         result["top_gaps"] = Value::Array(top_gaps(evidence));
+        if let Some(summary) = evidence
+            .and_then(|span| span.get("gap_notes"))
+            .and_then(|notes| notes.get("display"))
+            .and_then(|display| display.get("summary"))
+            .and_then(Value::as_str)
+        {
+            result["noted_gaps"] = json!(summary);
+        }
     }
     if let Some(offclock_count) =
         ctx.index.daily_notes.get(&day).map(|_| offclock_sessions)
@@ -1041,15 +1049,22 @@ fn top_gaps(day_span: Option<&Value>) -> Vec<Value> {
         .filter_map(|segment| {
             let rank = segment.get("rank")?.as_u64()?;
             let minutes = segment.get("minutes")?.as_i64()?;
-            Some((
-                rank,
-                json!({
+            Some((rank, {
+                let mut gap = json!({
                     "start": segment.get("start")?,
                     "end": segment.get("end")?,
                     "minutes": minutes,
                     "display": format_minutes(minutes),
-                }),
-            ))
+                });
+                if let Some(notes) = segment
+                    .get("notes")
+                    .and_then(Value::as_array)
+                    .filter(|notes| !notes.is_empty())
+                {
+                    gap["notes"] = Value::Array(notes.clone());
+                }
+                gap
+            }))
         })
         .collect();
     gaps.sort_by_key(|(rank, _)| *rank);
@@ -3106,17 +3121,37 @@ fn render_markdown(ctx: &Ctx, json: &Value) -> String {
                 out.push('\n');
             }
         }
+        if let Some(noted) = facts.get("noted_gaps").and_then(Value::as_str)
+            && !noted.is_empty()
+        {
+            out.push_str(&format!("{noted}\n"));
+        }
         if let Some(gaps) = facts.get("top_gaps").and_then(Value::as_array)
             && !gaps.is_empty()
         {
             out.push_str("Largest gaps:\n");
             for gap in gaps {
-                out.push_str(&format!(
-                    "- {}–{} · {}\n",
+                let mut line = format!(
+                    "- {}–{} · {}",
                     str_field(gap, "start"),
                     str_field(gap, "end"),
                     str_field(gap, "display"),
-                ));
+                );
+                if let Some(notes) = gap.get("notes").and_then(Value::as_array)
+                {
+                    let texts: Vec<&str> = notes
+                        .iter()
+                        .filter_map(|note| {
+                            note.get("text").and_then(Value::as_str)
+                        })
+                        .collect();
+                    if !texts.is_empty() {
+                        line.push_str(" · ");
+                        line.push_str(&texts.join("; "));
+                    }
+                }
+                out.push_str(&line);
+                out.push('\n');
             }
         }
     }

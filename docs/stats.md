@@ -682,7 +682,9 @@ overview does not select `gaps`. It covers complete displayed days only
   Sub-five-minute gaps count in totals and buckets.
 - `top_gaps`: at most five `{date, start, end, minutes, display}`,
   largest first, ties by earlier date then start. ISO dates and `HH:MM`
-  edges. Settled interior gaps only.
+  edges. Settled interior gaps only. When a gap has attached Gap Notes,
+  `notes` repeats `segments[].notes` (`{at, text, line, start, end,
+  minutes}`); the field is omitted when empty.
 
 `day_spans` uses the shared day-span writer. Day grouping includes days
 with a span and includes today even in `not_started` when it lies in the

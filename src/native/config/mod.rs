@@ -57,16 +57,17 @@ pub(crate) use plugins::{
 };
 // Relation-successor authoring consumers use `LabelEffect`; this phase
 // publishes the policy type before those consumers land.
+pub(crate) use gaps::{load_gaps_config, NotePrompt};
 #[allow(unused_imports)]
 pub(crate) use relations::{
     load_relations_config, DependentsPolicy, LabelEffect, RelationsConfig,
 };
-// Grammar phase (bob-cli-t2.1): no production reader consumes the gaps
-// config yet; tests are the only caller until the join phase lands.
+// Offer bounds and the typed config struct land with the writer/recall
+// phases; keep them re-exported so those callers do not grow a second path.
 #[allow(unused_imports)]
 pub(crate) use gaps::{
-    load_gaps_config, GapsConfig, NotePrompt, DEFAULT_NOTE_PROMPT_MINUTES,
-    MAX_NOTE_PROMPT_MINUTES, MIN_NOTE_PROMPT_MINUTES,
+    GapsConfig, DEFAULT_NOTE_PROMPT_MINUTES, MAX_NOTE_PROMPT_MINUTES,
+    MIN_NOTE_PROMPT_MINUTES,
 };
 pub(crate) use snooze::{load_snooze_config, NotifyMode};
 #[allow(unused_imports)]

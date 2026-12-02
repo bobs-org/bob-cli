@@ -743,7 +743,7 @@ fn mutation_matrix_matches_bypass() {
     let rebuilt = run_stats(&harness, &STATS_ARGS, false);
     assert_ok(&rebuilt);
     assert_same_output(&deleted, &rebuilt);
-    assert_eq!(harness.read_envelope(&cache)["namespace_schema"], 1);
+    assert_eq!(harness.read_envelope(&cache)["namespace_schema"], 2);
 }
 
 #[test]

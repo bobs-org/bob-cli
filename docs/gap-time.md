@@ -3,8 +3,10 @@
 Gap Time is the untracked time inside each day's span: the minutes between
 the first timed Pomodoro's start and the last timed session's end that no
 session covers. Bob computes every value from the ledger at read time.
-Nothing is ever written to the vault: no gap rows, no `gap::` keys, no
-frontmatter counters.
+Gap Notes annotate those gaps without storing geometry: a `## Gaps` pin is
+a note, never a range, duration, or counter. Span, tracked time, Gap Time,
+coverage, and Worked stay identical with or without notes. Nothing else is
+written for Gap Time: no `gap::` keys, no frontmatter counters.
 
 Gap Time is absence of a session record, not evidence of idleness,
 distraction, or waste.
@@ -110,12 +112,18 @@ paint its segments and display fields without recalculating geometry.
     {"kind": "session", "start": "07:35", "end": "08:00", "minutes": 25,
      "clock": "worked", "name": "PLAN", "line": 31, "hue": null},
     {"kind": "gap", "start": "11:30", "end": "12:55", "minutes": 85,
-     "rank": 1, "labelled": true, "segment": "~11", "fill": "x=~1130"}
+     "rank": 1, "labelled": true, "segment": "~11", "fill": "x=~1130",
+     "notes": [{"at": "11:30", "text": "lunch + school pickup", "line": 84,
+                "start": "11:30", "end": "12:55", "minutes": 85}]}
   ],
+  "gap_notes": {
+    "noted": 1, "noteworthy": 8, "noted_minutes": 85, "threshold_minutes": 15,
+    "display": {"summary": "◦ 1 of 8 noted · 1h 25m of 6h 00m"}
+  },
   "display": {
     "span": "9h 35m", "tracked": "3h 35m", "gaps": "6h 00m", "coverage": "37%",
     "open": "35m", "open_hint": "x=~1710 fills it",
-    "summary": "Day span 07:35 to 17:10, 9 hours 35 minutes: 3 hours 35 minutes tracked, 37 percent; 6 hours in 12 gaps; largest 11:30 to 12:55, 1 hour 25 minutes; open gap 35 minutes since 17:10."
+    "summary": "Day span 07:35 to 17:10, 9 hours 35 minutes: 3 hours 35 minutes tracked, 37 percent; 6 hours in 12 gaps; largest 11:30 to 12:55, 1 hour 25 minutes; open gap 35 minutes since 17:10; 1 gap noted."
   },
   "warnings": [{"code": "open_past_pomodoro", "line": 61, "message": "…"}]
 }
@@ -138,7 +146,20 @@ paint its segments and display fields without recalculating geometry.
   accessibility. Coverage display rounds half-up to whole percent, but never
   shows `100%` while any gap minute exists and never `0%` while any tracked
   minute exists. Missing values display `–`. Summaries distinguish settled
-  totals, live elapsed minutes, and doubtful rows.
+  totals, live elapsed minutes, and doubtful rows. When at least one gap
+  has a note, the sentence appends `; N gap noted` / `; N gaps noted`.
+- `segments[].notes` and `live.notes` are omitted when empty. Each note is
+  `{at, text, line, start, end, minutes}`: `at` is the pin, and `start` /
+  `end` / `minutes` are that note's slice of the gap. The first attached
+  pin also takes the gap's head, so the slices cover the whole gap.
+- `gap_notes` appears only when the daily note has a real `## Gaps`
+  section. It carries `{noted, noteworthy, noted_minutes,
+  threshold_minutes, display.summary}` plus optional `covered`, `outside`,
+  and `warnings` arrays (omitted when empty). `noteworthy` counts settled
+  gaps of at least `gaps.note_prompt` minutes (the five-minute numbering
+  rule when the setting is `off`), plus any smaller gap that has a note,
+  and today's open tail when it qualifies. A day without the section is
+  byte-identical to schema 1 without notes.
 - `span.end` renders end-of-day as `24:00`, never `00:00`. Capture retains
   its existing `0000` label.
 
@@ -171,6 +192,7 @@ the capture panel's idle view.
 | Worked bead    | 6 px, 2 px radius, lane hue; 1 px notch between touching beads  | root hue slot, else neutral | `█` in hue |
 | Off-clock bead | same hue at a light tint with a 1 px dashed outline             | dash `[3, 2]` | `▒` |
 | Gap            | 1 px hairline thread in `--text-faint`                          | `.tertiary` hairline | `·` |
+| Noted gap      | hollow ring at the note's slice midpoint                        | hollow ring | `◦` |
 | Labelled gap   | `1h 25m`, 10 px tabular `--text-muted`, centred with padding    | only when ≥ 44 pt wide | — |
 | Open gap       | 1 px dashed thread to now in `--interactive-accent` at ~55%     | accent dashed | `┄` |
 | Running bead   | filled to now with a 2 px accent leading edge                   | pink (the Now colour) | `█` |
@@ -186,6 +208,8 @@ Copy (exact strings, shared everywhere):
 | Today hint         | `┄ +35m open`, beside the typical line                       |
 | Coverage           | `37% tracked`                                                |
 | Gap tooltip        | `Gap 11:30–12:55 · 1h 25m`; today adds `· click to copy x=~1130` |
+| Noted gap tooltip  | `◦ Gap 11:30–12:55 · 1h 25m · lunch + school pickup` |
+| Noted count        | `◦ 4 of 8 noted` |
 | Open gap tooltip   | `Open gap since 17:10 · 35m · counts once the next session starts · click to copy x=~1710` |
 | Session tooltip    | `BUILD 11:00–11:25 · 25m · bob`; off-clock reads `◌ MEET 08:30–08:45 · 15m off-clock · love` |
 | Running tooltip    | `BUILD running since 17:20 · 25m so far`                     |
