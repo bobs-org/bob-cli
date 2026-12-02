@@ -6,13 +6,13 @@
 //! does today's grammar accept `%c` here, and if not, what coded,
 //! personalized sentence explains why?
 //!
-//! This phase encodes **today's** rules exactly (grammar 40, item-wide
-//! `%c`). Grammar 41 will keep this entry shape and return per-site anchors;
-//! callers already build the descriptor instead of re-deriving the rule.
+//! Grammar 41 scopes `%c` to its physical line: a bullet holding only
+//! `%c` is a slot whose clipboard rows replace that bullet, and every
+//! other line's `%c` files beneath its own anchor. Callers build the
+//! descriptor instead of re-deriving the rule.
 
 use super::directive::DirectiveOccurrence;
 use super::editor_model::DiagnosticRewrite;
-use super::line::orphaned_nested_bullet_error;
 #[cfg(test)]
 use super::model::SubBulletTarget;
 use super::model::{
@@ -20,19 +20,17 @@ use super::model::{
     ClipSourceIdentity, ParsedCaptureText,
 };
 
-/// One accepted clip site. Grammar 40 keeps `%c` item-wide, so an accepted
-/// item carries exactly one site on its parent line. Grammar 41 will add
-/// per-line anchors without changing this type's callers.
+/// One accepted clip site. Each line carrying `%c` resolves to one
+/// site with its own request, source coordinates, and wire anchor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ClipSitePlacement {
     /// Where the clip lands, in Bob's display words.
     pub(crate) target_label: String,
-    /// The line's clip request. Grammar 40 leaves this `None` on the
-    /// parent-only effective site; line-owned resolution fills it.
+    /// The line's clip request.
     pub(crate) request: Option<ClipRequest>,
-    /// Source coordinates for this site. Grammar 40 leaves this `None`.
+    /// Source coordinates for this site.
     pub(crate) source: Option<ClipSourceIdentity>,
-    /// Wire-stable `{line, kind, text}` owner. Grammar 40 leaves this `None`.
+    /// Wire-stable `{line, kind, text}` owner.
     pub(crate) anchor: Option<ClipAnchor>,
 }
 
@@ -129,8 +127,7 @@ pub(crate) struct ClipDescriptor<'a> {
     pub(crate) is_existing_snooze: bool,
     /// Relationship-only owner without task text.
     pub(crate) is_relationship_only: bool,
-    /// Per-physical-line clip facts. Grammar 40's `resolve_clip` still
-    /// keys off `has_clip`; line-owned resolution reads these sites.
+    /// Per-physical-line clip facts the resolver reads.
     pub(crate) lines: &'a [ClipLineSite],
 }
 
@@ -268,7 +265,7 @@ pub(crate) fn resolve_clip(
     if matches!(d.kind, CaptureKind::ProjectNote { .. }) {
         // ProjectNote here covers `@parent^id@ %n` notebook creation only
         // when the caller marks it so; the project-note `%c` refusal below
-        // is the grammar-40 answer for project notes. Notebook creation
+        // is the answer for project notes. Notebook creation
         // is distinguished by the caller passing parent_raw with `%n`.
         if d.parent_raw.contains("%n") {
             return Err(ClipRefusal::new(
@@ -295,7 +292,7 @@ pub(crate) fn resolve_clip(
             ),
         ));
     }
-    // Permanent grammar-40 refusals: lines that write no block.
+    // Permanent refusals: lines that write no block.
     match d.kind {
         CaptureKind::PomodoroLink { .. } => {
             return Err(ClipRefusal::new(
@@ -583,77 +580,12 @@ pub(crate) fn placeholder_bullet_depth(
     body.trim().is_empty().then_some(depth)
 }
 
-/// Public grammar-40 ownership versus the line-owned representation this
-/// phase tests directly. Production parsing always uses [`Self::Grammar40`]
-/// and the compatibility adapter; there is no user-facing flag.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ClipOwnershipMode {
-    Grammar40,
-    LineOwned,
-}
-
 /// True when `token` is a complete `%c` / `%c<N>` clip directive.
 pub(crate) fn is_clip_token(token: &str) -> bool {
     token == "%c"
         || token.strip_prefix("%c").is_some_and(|rest| {
             !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit())
         })
-}
-
-/// Grammar-40 compatibility adapter at the parsing boundary.
-///
-/// Lowers a line-owned parse to the old single effective parent clip:
-/// child clips fold onto `ParsedCaptureText.clip`, slots disappear as they
-/// did under EmptyOrPlaceholder, and a second `%c` anywhere in the item
-/// still refuses with the grammar-40 duplicate sentence. Production
-/// parsing always runs this; tests of the line-owned representation call
-/// the inner parser directly.
-pub(crate) fn adapt_grammar40_clip_ownership(
-    parsed: &mut ParsedCaptureText,
-) -> Result<(), ClipRefusal> {
-    if parsed.clip.is_none() {
-        parsed.clip = parsed
-            .sub_bullets
-            .iter()
-            .find_map(|bullet| bullet.clip.clone());
-    }
-    // Drop slots first; a leftover nested bullet without a first-level
-    // owner is the grammar-40 orphaned-nested refusal.
-    parsed.sub_bullets.retain(|bullet| !bullet.slot);
-    if parsed
-        .sub_bullets
-        .first()
-        .is_some_and(|bullet| bullet.depth.is_nested())
-    {
-        let line = parsed.sub_bullets[0]
-            .source
-            .as_ref()
-            .map(|source| source.line)
-            .unwrap_or(1);
-        return Err(ClipRefusal::new(
-            "orphaned_nested_bullet",
-            orphaned_nested_bullet_error(line),
-        ));
-    }
-    for bullet in &mut parsed.sub_bullets {
-        bullet.clip = None;
-        bullet.source = None;
-        bullet.slot = false;
-    }
-    Ok(())
-}
-
-/// Grammar-40 adapter for the editor parse. Drops slots and child clips
-/// so public diagnostics and sub-bullets match today's item-wide answers.
-pub(crate) fn adapt_grammar40_editor_item(
-    sub_bullets: &mut Vec<AuthoredSubBullet>,
-) {
-    sub_bullets.retain(|bullet| !bullet.slot);
-    for bullet in sub_bullets {
-        bullet.clip = None;
-        bullet.source = None;
-        bullet.slot = false;
-    }
 }
 
 /// Collect per-physical-line clip facts for the shared descriptor.
@@ -726,10 +658,9 @@ pub(crate) fn collect_clip_line_sites(
     sites
 }
 
-/// Line-owned clip resolution: per-line sites, slots, and the new coded
+/// Line-owned clip resolution: per-line sites, slots, and coded
 /// refusals. Permanent and not-yet-enabled-context refusals still come
-/// from [`resolve_clip`]. Tests exercise this directly; production still
-/// runs [`adapt_grammar40_clip_ownership`] after parsing.
+/// from [`resolve_clip`] so copy and codes cannot drift.
 pub(crate) fn resolve_line_owned_clips(
     descriptor: &ClipDescriptor<'_>,
 ) -> Result<Vec<ClipSitePlacement>, ClipRefusal> {
@@ -737,7 +668,7 @@ pub(crate) fn resolve_line_owned_clips(
     if d.lines.iter().all(|site| site.request.is_none()) && !d.forced_clip {
         return Ok(Vec::new());
     }
-    // Permanent and not-yet-enabled refusals stay in the grammar-40
+    // Permanent and not-yet-enabled refusals stay in the shared
     // resolver so copy and codes cannot drift.
     if d.is_template
         || d.is_existing_snooze
@@ -850,9 +781,8 @@ pub(crate) fn resolve_line_owned_clips(
     Ok(placements)
 }
 
-/// True when a site's optional fields agree: grammar 40's parent-only
-/// site has no request/source/anchor; a line-owned site has all three
-/// and a non-empty wire kind.
+/// True when a site's optional fields agree: a resolved site carries
+/// request, source, and anchor with a non-empty wire kind.
 fn placement_is_well_formed(placement: &ClipSitePlacement) -> bool {
     match (
         &placement.request,
@@ -868,8 +798,7 @@ fn placement_is_well_formed(placement: &ClipSitePlacement) -> bool {
     }
 }
 
-/// Finish a line-owned parse: parent-only `.clip` plus the new coded
-/// refusals. Callers skip [`adapt_grammar40_clip_ownership`].
+/// Finish a line-owned parse: parent-only `.clip` plus coded refusals.
 pub(crate) fn finish_line_owned_clips(
     parsed: &mut ParsedCaptureText,
     parent_line: usize,

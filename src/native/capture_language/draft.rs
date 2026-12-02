@@ -1139,8 +1139,6 @@ pub(crate) fn parse_capture_text_with_options(
             ),
         }
     }
-    adapt_grammar40_outcomes(&mut item_outcomes)
-        .map_err(|error| error.message)?;
     let mut declarations = draft.declarations;
     for outcome in &item_outcomes {
         declarations.extend(outcome.declarations.iter().copied());
@@ -1335,16 +1333,9 @@ pub(crate) fn parse_capture_text_line_owned(
                 .to_string(),
         );
     }
-    parse_capture_item_with_clip_mode(
-        &draft.items[0],
-        None,
-        None,
-        &options,
-        None,
-        super::clip_placement::ClipOwnershipMode::LineOwned,
-    )
-    .map(|outcome| outcome.parsed)
-    .map_err(|error| error.message)
+    parse_capture_item(&draft.items[0], None, None, &options, None)
+        .map(|outcome| outcome.parsed)
+        .map_err(|error| error.message)
 }
 
 #[cfg(test)]
@@ -1370,27 +1361,20 @@ pub(crate) fn parse_capture_draft_line_owned_with(
         .items
         .iter()
         .map(|item| {
-            parse_capture_item_with_clip_mode(
-                item,
-                None,
-                None,
-                options,
-                None,
-                super::clip_placement::ClipOwnershipMode::LineOwned,
-            )
-            .map(|outcome| ParsedCaptureItem {
-                index: outcome.index,
-                start: outcome.start,
-                end: outcome.end,
-                line_start: outcome.line_start,
-                line_end: outcome.line_end,
-                parsed: outcome.parsed,
-                list: outcome.list,
-                template_row: None,
-                ref_source: None,
-                fanout: outcome.fanout,
-            })
-            .map_err(|error| error.message)
+            parse_capture_item(item, None, None, options, None)
+                .map(|outcome| ParsedCaptureItem {
+                    index: outcome.index,
+                    start: outcome.start,
+                    end: outcome.end,
+                    line_start: outcome.line_start,
+                    line_end: outcome.line_end,
+                    parsed: outcome.parsed,
+                    list: outcome.list,
+                    template_row: None,
+                    ref_source: None,
+                    fanout: outcome.fanout,
+                })
+                .map_err(|error| error.message)
         })
         .collect()
 }
@@ -1695,7 +1679,7 @@ fn parse_capture_item_members<'a>(
         forced_section,
         options,
     )? {
-        return adapt_grammar40_outcomes_vec(outcomes);
+        return Ok(outcomes);
     }
     // Record creation claims before transfers: a record field value may
     // hold `>`/`<` prose that must stay opaque.
@@ -1705,45 +1689,24 @@ fn parse_capture_item_members<'a>(
         forced_section,
         options,
     )? {
-        return adapt_grammar40_outcomes_vec(vec![outcome]);
+        return Ok(vec![outcome]);
     }
     if let Some(outcomes) =
         parse_transfer_claim(item, forced_route, forced_section, options)?
     {
-        return adapt_grammar40_outcomes_vec(outcomes);
+        return Ok(outcomes);
     }
     if let Some(outcomes) =
         parse_merge_claim(item, forced_route, forced_section, options)?
     {
-        return adapt_grammar40_outcomes_vec(outcomes);
+        return Ok(outcomes);
     }
-    adapt_grammar40_outcomes_vec(parse_capture_item_members_legacy(
+    parse_capture_item_members_legacy(
         item,
         forced_route,
         forced_section,
         options,
-    )?)
-}
-
-fn adapt_grammar40_outcomes(
-    outcomes: &mut [ParsedCaptureItemOutcome<'_>],
-) -> Result<(), CaptureItemParseError> {
-    for outcome in outcomes {
-        super::clip_placement::adapt_grammar40_clip_ownership(
-            &mut outcome.parsed,
-        )
-        .map_err(|refusal| {
-            CaptureItemParseError::coded(refusal.code, refusal.message)
-        })?;
-    }
-    Ok(())
-}
-
-fn adapt_grammar40_outcomes_vec(
-    mut outcomes: Vec<ParsedCaptureItemOutcome<'_>>,
-) -> Result<Vec<ParsedCaptureItemOutcome<'_>>, CaptureItemParseError> {
-    adapt_grammar40_outcomes(&mut outcomes)?;
-    Ok(outcomes)
+    )
 }
 
 /// Claim a transfer directive before target-run fan-out. Returns `None`

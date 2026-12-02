@@ -212,7 +212,7 @@ command also best-effort reads the configured vault's theme catalog and adds \
 theme refs; if the catalog is unavailable, parsing still succeeds without \
 those refs. It never writes to the vault or reads the clipboard, and takes no \
 --bob-dir. A '%c' directive still succeeds without reading the clipboard.\n\n\
-Success JSON reports `grammar: 40` for the capture-language revision while \
+Success JSON reports `grammar: 41` for the capture-language revision while \
 `schema_version` stays 1. An admitted requirement bullet's checkbox (`[ ] ` \
 under a task or requirement) reports a `req_marker` span with its \
 requirement `depth`; refused positions report `req_in_drawer`, \
@@ -1195,8 +1195,9 @@ pub(crate) struct CaptureParseSpan {
     /// the owning task). Omitted on every other span.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) depth: Option<u8>,
-    /// Parent-site wire anchor on a complete `%c` / `%c<N>` span. Grammar
-    /// 40 stamps the item's own line on every clip span of that item.
+    /// Owning-line wire anchor on a complete `%c` / `%c<N>` span.
+    /// The parent line's anchor for a parent `%c`, and the child bullet's
+    /// own anchor for a child-line `%c`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) anchor: Option<capture_language::ClipAnchor>,
 }
@@ -2426,8 +2427,9 @@ fn stamp_directive_spans(spans: &mut [CaptureParseSpan], input: &str) {
     }
 }
 
-/// Grammar 40 stamps the parent-site anchor on every clip span of the
-/// item. Line-owned capture-parse will retarget these after the cutover.
+/// Stamp the owning line's anchor on every clip span: the parent
+/// site's anchor for a parent-line `%c`, and the child bullet's own
+/// anchor (slot, requirement, drawer, or note) for a child-line `%c`.
 fn stamp_clip_span_anchors(
     spans: &mut [CaptureParseSpan],
     items: &[EditorItemParse],
@@ -2442,6 +2444,19 @@ fn stamp_clip_span_anchors(
         else {
             continue;
         };
+        if let Some(bullet) = item.sub_bullets.iter().find(|bullet| {
+            bullet.source.as_ref().is_some_and(|source| {
+                span.start >= source.start && span.end <= source.end
+            })
+        }) {
+            let source = bullet.source.as_ref().expect("matched source");
+            span.anchor = Some(capture_language::ClipAnchor {
+                line: source.line,
+                kind: capture_language::clip_anchor_kind_for_bullet(bullet),
+                text: bullet.body.clone(),
+            });
+            continue;
+        }
         span.anchor = Some(capture_language::ClipAnchor {
             line: item.line_start,
             kind: clip_anchor_kind_for_mode(item.mode),
@@ -4745,7 +4760,7 @@ record:
     }
 
     #[test]
-    fn clip_spans_carry_the_parent_site_anchor() {
+    fn clip_spans_carry_each_owning_lines_anchor() {
         let value = json("Fix thing %c\n- child %c3");
         let spans = value["spans"].as_array().expect("spans");
         let clips: Vec<_> = spans
@@ -4755,11 +4770,32 @@ record:
         assert_eq!(clips.len(), 2, "{value}");
         assert_eq!(clips[0]["count"], serde_json::Value::Null);
         assert_eq!(clips[1]["count"], 3);
-        for clip in clips {
-            assert_eq!(clip["anchor"]["line"], 1, "{clip}");
-            assert_eq!(clip["anchor"]["kind"], "task", "{clip}");
-            assert_eq!(clip["anchor"]["text"], "Fix thing", "{clip}");
-        }
+        assert_eq!(clips[0]["anchor"]["line"], 1, "{clip}", clip = clips[0]);
+        assert_eq!(
+            clips[0]["anchor"]["kind"],
+            "task",
+            "{clip}",
+            clip = clips[0]
+        );
+        assert_eq!(
+            clips[0]["anchor"]["text"],
+            "Fix thing",
+            "{clip}",
+            clip = clips[0]
+        );
+        assert_eq!(clips[1]["anchor"]["line"], 2, "{clip}", clip = clips[1]);
+        assert_eq!(
+            clips[1]["anchor"]["kind"],
+            "note",
+            "{clip}",
+            clip = clips[1]
+        );
+        assert_eq!(
+            clips[1]["anchor"]["text"],
+            "child",
+            "{clip}",
+            clip = clips[1]
+        );
 
         let value = json("@inbox+parent Called Morgan %c");
         let spans = value["spans"].as_array().expect("spans");
@@ -5396,7 +5432,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 40);
+        assert_eq!(value["grammar"], 41);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -5465,7 +5501,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 40);
+        assert_eq!(value["grammar"], 41);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -6319,7 +6355,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 40);
+        assert_eq!(value["grammar"], 41);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

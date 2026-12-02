@@ -33,7 +33,7 @@ fn past_parse_reports_full_contract_and_grammar_14() {
     // Single unnamed past.
     let one = parse("x=3");
     assert_eq!(one["schema_version"], 1);
-    assert_eq!(one["grammar"], 40);
+    assert_eq!(one["grammar"], 41);
     assert_eq!(one["mode"], "pomodoro_past");
     assert_eq!(one["body"], "x=3");
     assert_eq!(one["section"], serde_json::Value::Null);
@@ -139,7 +139,7 @@ fn past_parse_reports_full_contract_and_grammar_14() {
 #[test]
 fn past_parse_reports_existing_task_lineup_and_link_spans() {
     let parsed = parse("x=lunch~1130 @love:lunch ^love:errands");
-    assert_eq!(parsed["grammar"], 40);
+    assert_eq!(parsed["grammar"], 41);
     assert_eq!(parsed["mode"], "pomodoro_past");
     assert_eq!(
         parsed["pomodoro_past"]["links"],

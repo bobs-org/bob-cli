@@ -1450,8 +1450,9 @@ fn item_has_explicit_operation(item: &CaptureItem<'_>) -> bool {
     if super::item::is_session_chain_token(first) {
         return true;
     }
-    let directives =
-        super::directive::resolve(&super::directive::collect_item(item));
+    let directives = super::directive::resolve_item_scoped(
+        &super::directive::collect_item(item),
+    );
     if directives.is_ok_and(|directives| {
         directives.note || directives.listen || directives.template
     }) {
@@ -1761,7 +1762,7 @@ fn refuse_notebook_item_markers(
 ) -> Result<Option<super::model::ClipRequest>, CaptureItemParseError> {
     let occurrences = super::directive::collect_item(item);
     refuse_notebook_task_directives(item, &occurrences, route, owner)?;
-    let directives = match super::directive::resolve(&occurrences) {
+    let directives = match super::directive::resolve_item_scoped(&occurrences) {
         Ok(directives) => directives,
         Err((message, code, span)) => {
             return Err(CaptureItemParseError::coded_at(
@@ -2536,7 +2537,7 @@ fn refuse_notebook_create_markers(
             Some((span.start, span.end)),
         ));
     }
-    let directives = match super::directive::resolve(&occurrences) {
+    let directives = match super::directive::resolve_item_scoped(&occurrences) {
         Ok(directives) => directives,
         Err((message, code, span)) => {
             return Err(CaptureItemParseError::coded_at(

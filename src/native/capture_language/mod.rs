@@ -96,7 +96,11 @@ mod type_marker;
 /// Revision 40 admits the inline Work Log star `x * <text>` (and the
 /// incomplete `x *`) on close and past lines; previously a leading `*` was
 /// a stray-marker error and a lone trailing one opened the Blocks picker.
-pub(crate) const GRAMMAR_REVISION: u32 = 40;
+/// Revision 41 scopes `%c` to its physical line: every line's clipboard
+/// request files beneath its own anchor, and a bullet holding only `%c`
+/// is a slot the clipboard rows replace; previously `%c` was item-wide
+/// and every child site folded onto the parent line.
+pub(crate) const GRAMMAR_REVISION: u32 = 41;
 
 #[cfg(test)]
 mod tests;
@@ -109,6 +113,7 @@ pub(crate) use self::bare_name::glued_named_start;
 pub(crate) use self::bare_name::named_start_token;
 pub(crate) use self::bare_name::start_name_spelling;
 pub(crate) use self::bare_name::trailing_glued_timing;
+pub(crate) use self::clip_placement::clip_anchor_kind_for_bullet;
 pub(crate) use self::clip_placement::multi_note_clip_message;
 pub(crate) use self::close_log::assign_log_positions;
 pub(crate) use self::close_log::lexical_worked_tasks_with_all;
@@ -188,8 +193,6 @@ pub(crate) use self::editor_model::SpanKind;
 pub(crate) use self::editor_parse::editor_item_at;
 pub(crate) use self::editor_parse::editor_item_at_with;
 pub(crate) use self::editor_parse::parse_for_editor;
-#[cfg(test)]
-pub(crate) use self::editor_parse::parse_for_editor_line_owned;
 pub(crate) use self::editor_parse::parse_for_editor_with;
 pub(crate) use self::editor_parse::tokenize_line_with_spans;
 pub(crate) use self::editor_pomodoro::cursor_in_close_log_text;

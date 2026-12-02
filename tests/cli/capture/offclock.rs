@@ -395,7 +395,7 @@ fn offclock_malformed_forms_refuse_with_rewrite() {
     );
     // %O is unknown.
     let value = parse_json("Walk %O");
-    assert_eq!(value["grammar"], 40);
+    assert_eq!(value["grammar"], 41);
     // \%o stays literal, mid-line stays prose, %o alone errors.
     let lit =
         dry_json(&offclock_vault("bob-cli-offclock-lit").1, &["Fix \\%o"]);
@@ -414,7 +414,7 @@ fn offclock_malformed_forms_refuse_with_rewrite() {
 #[test]
 fn offclock_grammar_and_spans() {
     let value = parse_json("Walk the dog %o");
-    assert_eq!(value["grammar"], 40);
+    assert_eq!(value["grammar"], 41);
     assert_eq!(value["schema_version"], 1);
     let spans = value["spans"].as_array().expect("spans");
     assert!(spans.iter().any(|s| s["kind"] == "off_clock"), "{value}");

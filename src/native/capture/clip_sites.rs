@@ -3,10 +3,8 @@
 //! One effective-site iterator, one site planner around the shared
 //! clipboard snapshot and reservations, and one assembler that splices each
 //! site's rows after its anchor's complete authored subtree, or in place of
-//! a slot. The public parser still lowers every draft to grammar 40's single
-//! parent-line site through its compatibility adapter, so public bytes are
-//! unchanged; line-owned structured input is already placed here, so the
-//! grammar cutover needs no second placement engine.
+//! a slot. Every `%c` site of the parsed item plans here in draft order,
+//! parent first, so the grammar needs no second placement engine.
 
 use super::*;
 use std::collections::{HashSet, VecDeque};
@@ -171,9 +169,9 @@ pub(super) fn plan_one_clip(
 }
 
 /// Plan every effective site of one item in draft order. The parent site
-/// keeps the planner's existing indent and grammar-40 bytes; a child site
-/// or slot renders at its own depth below the anchor and escapes a leading
-/// checkbox, because it is a new anchor. `child_prefix` is prepended to
+/// keeps the planner's existing indent; a child site or slot renders at
+/// its own depth below the anchor and escapes a leading checkbox,
+/// because it is a new anchor. `child_prefix` is prepended to
 /// child-site indents when the item line itself is already nested (notebook
 /// sub-notes).
 #[allow(clippy::too_many_arguments)]

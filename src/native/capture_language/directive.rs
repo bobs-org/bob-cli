@@ -24,6 +24,7 @@ use std::ops::Range;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DirectiveScope {
     Item,
+    Content,
     Task,
 }
 
@@ -42,7 +43,7 @@ const DIRECTIVE_SPECS: &[DirectiveSpec] = &[
         name: "Clip",
         summary: "Paste clipboard content",
         duplicate_label: "directive (%c)",
-        scope: DirectiveScope::Item,
+        scope: DirectiveScope::Content,
     },
     DirectiveSpec {
         token: "%n",
@@ -1396,36 +1397,28 @@ pub(crate) fn registry_index(token: &str) -> Option<usize> {
         .position(|spec| token_matches(spec, token))
 }
 
-/// Item-scoped `%n`/`%t`/`%l` plus invalid markers, allowing more than
-/// one `%c` so the line-owned parser can attach per-line requests.
+/// Item-scoped `%n`/`%t`/`%l` plus invalid markers. `%c` is content
+/// scoped: one `%c` may appear per physical line, so the item resolver
+/// never refuses it and each line's request attaches to its own site.
 pub(crate) fn resolve_item_scoped(
     occurrences: &[DirectiveOccurrence],
-) -> Result<Directives, (String, &'static str, Range<usize>)> {
-    resolve_inner(occurrences, false)
-}
-
-pub(crate) fn resolve(
-    occurrences: &[DirectiveOccurrence],
-) -> Result<Directives, (String, &'static str, Range<usize>)> {
-    resolve_inner(occurrences, true)
-}
-
-fn resolve_inner(
-    occurrences: &[DirectiveOccurrence],
-    item_wide_clip_duplicate: bool,
 ) -> Result<Directives, (String, &'static str, Range<usize>)> {
     let markers = occurrences
         .iter()
         .filter(|occurrence| occurrence.is_marker())
         .filter(|occurrence| !is_task_occurrence(occurrence))
         .collect::<Vec<_>>();
-    // Each directive appears at most once per item; different directives
-    // compose (`%n %c`). A repeated letter refuses as a duplicate.
+    // Each item-scoped directive appears at most once per item; different
+    // directives compose (`%n %t`). A repeated letter refuses as a
+    // duplicate. `%c` is content scoped, so repeats across lines are
+    // allowed here and refused per line instead.
     let mut seen: Vec<u8> = Vec::new();
     for marker in &markers {
         if let Some(discriminant) = directive_discriminant(marker) {
-            let skip_clip = !item_wide_clip_duplicate && discriminant == 0;
-            if !skip_clip && seen.contains(&discriminant) {
+            if discriminant == 0 {
+                continue;
+            }
+            if seen.contains(&discriminant) {
                 let span = marker.span().clone();
                 return Err((
                     super::line::duplicate_marker_error(duplicate_label(
@@ -1435,9 +1428,7 @@ fn resolve_inner(
                     span,
                 ));
             }
-            if !skip_clip {
-                seen.push(discriminant);
-            }
+            seen.push(discriminant);
         }
     }
     if markers.len() > 1
@@ -1645,13 +1636,14 @@ mod registry_tests {
     #[test]
     fn task_occurrences_skip_item_resolve() {
         let schedule = scan_line("%s3 Buy milk", 0);
-        let resolved =
-            resolve(&schedule).expect("task directives skip resolve");
+        let resolved = resolve_item_scoped(&schedule)
+            .expect("task directives skip resolve");
         assert!(resolved.clip.is_none());
         assert!(!resolved.note);
 
         let mixed = scan_line("%s3 Buy milk %c", 0);
-        let resolved = resolve(&mixed).expect("task plus clip compose");
+        let resolved =
+            resolve_item_scoped(&mixed).expect("task plus clip compose");
         assert!(resolved.clip.is_some());
     }
 
@@ -1698,18 +1690,24 @@ mod registry_tests {
     #[test]
     fn later_noncomplete_marker_keeps_its_own_diagnostic() {
         let incomplete = scan_line("Fix sink %c %", 0);
-        let error = resolve(&incomplete).unwrap_err();
+        let error = resolve_item_scoped(&incomplete).unwrap_err();
         assert_eq!(error.1, "incomplete_directive");
         assert_eq!(error.2, 12..13);
 
         let unknown = scan_line("Fix sink %c %x", 0);
-        let error = resolve(&unknown).unwrap_err();
+        let error = resolve_item_scoped(&unknown).unwrap_err();
         assert_eq!(error.1, "unknown_directive");
         assert_eq!(error.2, 12..14);
 
-        let duplicate = scan_line("Fix sink %c %c", 0);
-        let error = resolve(&duplicate).unwrap_err();
+        // `%c` is content scoped, so the item resolver allows repeats;
+        // the same physical line refuses them per line instead.
+        let same_line = scan_line("Fix sink %c %c", 0);
+        let resolved =
+            resolve_item_scoped(&same_line).expect("clip repeats allowed");
+        assert!(resolved.clip.is_some());
+        let error = refuse_same_line_clip_duplicate(&same_line, 0, 15)
+            .expect_err("same line refuses");
         assert_eq!(error.1, "duplicate_capture_marker");
-        assert!(error.0.contains("directive (%c)"));
+        assert!(error.0.contains("once per line"));
     }
 }

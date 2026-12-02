@@ -442,11 +442,14 @@ pub(crate) fn finish_execution_drawer_bullets(
     for (start, end) in groups {
         let nested = end.saturating_sub(start) > 1;
         let body = &sub_bullets[start].body;
+        // A drawer holding only a clip is not empty: the clipboard rows
+        // become its content.
+        let clip_only = !nested && sub_bullets[start].clip.is_some();
         if sub_bullets[start].drawer.is_some() {
             if !under_task {
                 return Err(drawer_bullet_position_error(kind, parent_body));
             }
-            if !nested {
+            if !nested && !clip_only {
                 return Err(empty_drawer_bullet_error());
             }
             continue;
@@ -476,7 +479,7 @@ pub(crate) fn finish_execution_drawer_bullets(
             // path for a forbidden selector.
             continue;
         }
-        if !nested {
+        if !nested && !clip_only {
             return Err(empty_bold_container_error(&parts.title));
         }
         if is_task_drawer {

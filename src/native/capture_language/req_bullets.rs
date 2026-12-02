@@ -780,7 +780,7 @@ pub(crate) fn apply_to_editor(
 }
 
 /// Keep a `%c` on an empty checkbox as a slot so line-owned resolution
-/// can refuse it; grammar 40's adapter still drops slots.
+/// can refuse it with the textless-requirement copy.
 fn keep_or_drop_clip_placeholder(
     sub_bullets: &mut Vec<AuthoredSubBullet>,
     index: usize,

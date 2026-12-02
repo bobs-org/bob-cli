@@ -1,9 +1,7 @@
 //! Line-owned clip sites through the task and ordinary-note planners.
 //!
-//! The public parser still lowers every draft to grammar 40's single parent
-//! site, so these tests feed line-owned structured items straight to the
-//! batch planner: each site lands after its anchor's complete authored
-//! subtree (or in its slot), and `preview_rows` join to the exact block.
+//! Each site lands after its anchor's complete authored subtree (or in
+//! its slot), and `preview_rows` join to the exact block.
 
 use super::*;
 use std::ffi::OsStr;
@@ -230,21 +228,26 @@ fn child_site_nests_under_its_note_and_preview_rows_match() {
 }
 
 #[test]
-fn moving_the_site_to_the_parent_restores_grammar_40_bytes() {
+fn moving_the_site_to_the_child_nests_it_under_the_note() {
     let fixture = ClipFixture::new("pasted", &[]);
-    let (_, line_owned) =
+    let (_, parent_bytes) =
         fixture.staged("Fix thing %c\n- child note", INBOX_FILE);
-    let mut request = fixture.request();
-    request.raw_text = "Fix thing\n- child note %c".to_string();
-    let public = plan_capture_batch(&request, None).expect("public plan");
-    let public_inbox = public.text_files[0].updated_target.clone();
-    let expected = block(&[
+    let expected_parent = block(&[
         &format!("- [ ] #task Fix thing {CREATED}"),
         "\t- child note",
         "\t- pasted",
     ]);
-    assert_eq!(line_owned.trim_end(), expected);
-    assert_eq!(public_inbox.trim_end(), expected);
+    assert_eq!(parent_bytes.trim_end(), expected_parent);
+    let mut request = fixture.request();
+    request.raw_text = "Fix thing\n- child note %c".to_string();
+    let public = plan_capture_batch(&request, None).expect("public plan");
+    let public_inbox = public.text_files[0].updated_target.clone();
+    let expected_child = block(&[
+        &format!("- [ ] #task Fix thing {CREATED}"),
+        "\t- child note",
+        "\t\t- pasted",
+    ]);
+    assert_eq!(public_inbox.trim_end(), expected_child);
 }
 
 #[test]
@@ -403,14 +406,12 @@ fn drawer_sites_become_drawer_entries() {
         ["parent", "managed", "authored", "clip", "authored"]
     );
 
-    // A drawer holding only a clip is not empty. The line-owned parser
-    // still asks for nested notes under a bold header, so build the
-    // structured item directly.
+    // A drawer holding only a clip is not empty: the parsed header
+    // already carries the drawer assignment and clip site.
     let fixture = ClipFixture::new("pasted", &[]);
-    let mut items =
-        line_owned_items("Plan trip\n- **Future Work** %c\n  - dropped");
-    items[0].parsed.sub_bullets.truncate(1);
+    let items = line_owned_items("Plan trip\n- **Future Work** %c");
     assert!(items[0].parsed.sub_bullets[0].drawer.is_some());
+    assert!(items[0].parsed.sub_bullets[0].clip.is_some());
     let batch = plan_capture_batch_from_items(&fixture.request(), items)
         .expect("plan clip-only drawer");
     let inbox = batch.text_files[0].updated_target.clone();
@@ -845,13 +846,18 @@ fn merge_in_keeps_clip_sites() {
 }
 
 #[test]
-fn grammar_40_public_parse_still_folds_child_sites_onto_the_parent() {
+fn public_parse_keeps_child_sites_on_their_own_anchor() {
     let fixture = ClipFixture::new("pasted", &[]);
     let mut request = fixture.request();
     request.raw_text = "Fix thing\n- child note %c".to_string();
     let public = plan_capture_batch(&request, None).expect("public plan");
     assert_eq!(public.items[0].result.clips.len(), 1);
-    assert_eq!(public.items[0].result.clips[0].site, 0);
+    assert_eq!(public.items[0].result.clips[0].site, 1);
+    assert_eq!(
+        public.items[0].result.clips[0].anchor.kind,
+        capture_language::ClipAnchorKind::Note
+    );
+    assert_eq!(public.items[0].result.clips[0].anchor.text, "child note");
     assert_eq!(
         preview_roles(&public.items[0]),
         ["parent", "authored", "clip"]
@@ -909,7 +915,7 @@ fn list_child_sites_land_under_their_anchors() {
     request.raw_text = "@dev\n- First\n  - child %c".to_string();
     let public = plan_capture_batch(&request, None).expect("public list");
     assert_eq!(public.items[0].result.clips.len(), 1);
-    assert_eq!(public.items[0].result.clips[0].site, 0);
+    assert_eq!(public.items[0].result.clips[0].site, 1);
     assert_eq!(
         preview_roles(&public.items[0]),
         ["parent", "authored", "clip"]

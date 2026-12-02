@@ -499,6 +499,122 @@ fn retarget_line_owned_editor_clip_duplicates(
     }
 }
 
+/// Line-owned `%c` site refusals the shared resolver owns: a textless
+/// requirement, a slot with nested children, a task-minting list bullet,
+/// and a list-header site. Permanent-context refusals already carry their
+/// own editor diagnostics, and same-line duplicates are retargeted per
+/// line above, so this pass runs only when no error diagnostic exists
+/// yet. Execution reports the first refusal; the editor reports each
+/// offending site so every caret's `%` menu carries its own sentence.
+///
+/// A non-list parent slot is unreachable for complete items (an empty
+/// parent body is missing text, a clipboard-notes link, or a refused
+/// list header), so the parent arm only judges list bullets, mirroring
+/// the expanded item's own refusal. A child slot under a project note
+/// or pomodoro task cannot be built through any complete editor shape
+/// without tripping that shape's own refusal first.
+fn attach_line_owned_clip_site_diagnostics(
+    raw_item: &CaptureItem<'_>,
+    parsed: &mut EditorItemParse,
+) {
+    if parsed
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.severity == Severity::Error)
+    {
+        return;
+    }
+    let occurrences = super::directive::collect_item(raw_item);
+    let Some(parent) = raw_item.lines.first() else {
+        return;
+    };
+    let parent_clip = super::clip_placement::clip_request_in_range(
+        &occurrences,
+        parent.raw.start,
+        parent.raw.end,
+    );
+    let sites = super::clip_placement::collect_clip_line_sites(
+        parent.line_number,
+        parent.raw.start,
+        parent.raw.end,
+        &parsed.body,
+        parent_clip,
+        super::item::parent_is_clip_list_header(raw_item),
+        &parsed.sub_bullets,
+    );
+    for site in &sites {
+        if site.request.is_none() {
+            continue;
+        }
+        let Some(range) =
+            clip_token_range_on_site(parsed, raw_item.source, site)
+        else {
+            continue;
+        };
+        let refusal =
+            if site.role == super::clip_placement::ClipLineRole::ListHeader {
+                (
+                    "list_header_marker",
+                    super::clip_placement::list_header_clip_error(),
+                )
+            } else if site.role == super::clip_placement::ClipLineRole::Parent {
+                if parsed.list.is_some() && site.is_slot {
+                    (
+                        "task_minting_slot",
+                        super::clip_placement::task_minting_slot_error(),
+                    )
+                } else {
+                    continue;
+                }
+            } else if site.is_checkbox
+                && site
+                    .text
+                    .trim()
+                    .trim_start_matches(['[', ']', ' '])
+                    .is_empty()
+            {
+                (
+                    "empty_requirement",
+                    super::clip_placement::textless_requirement_clip_error(),
+                )
+            } else if site.is_slot && site.has_nested_children {
+                (
+                    "slot_with_children",
+                    super::clip_placement::slot_with_children_error(),
+                )
+            } else {
+                continue;
+            };
+        parsed.diagnostics.push(Diagnostic {
+            severity: Severity::Error,
+            code: refusal.0,
+            message: refusal.1,
+            range: Some(range),
+            rewrite: None,
+        });
+    }
+}
+
+/// The `%c` token span covering one clip site's line, so the `%` menu
+/// probe lands on this site's own sentence.
+fn clip_token_range_on_site(
+    parsed: &EditorItemParse,
+    source: &str,
+    site: &super::clip_placement::ClipLineSite,
+) -> Option<(usize, usize)> {
+    parsed.spans.iter().find_map(|span| {
+        if span.kind != SpanKind::Directive
+            || span.start < site.source.start
+            || span.end > site.source.end
+        {
+            return None;
+        }
+        let token = source.get(span.start..span.end)?;
+        super::clip_placement::is_clip_token(token)
+            .then_some((span.start, span.end))
+    })
+}
+
 pub(super) fn duplicate_capture_marker_diagnostic(
     message: String,
     range: (usize, usize),
@@ -536,27 +652,6 @@ pub(crate) fn parse_for_editor_with(
     raw_text: &str,
     options: &EditorParseOptions<'_>,
 ) -> EditorParse {
-    parse_for_editor_owned(
-        raw_text,
-        options,
-        super::clip_placement::ClipOwnershipMode::Grammar40,
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn parse_for_editor_line_owned(raw_text: &str) -> EditorParse {
-    parse_for_editor_owned(
-        raw_text,
-        &EditorParseOptions::routing_off(),
-        super::clip_placement::ClipOwnershipMode::LineOwned,
-    )
-}
-
-fn parse_for_editor_owned(
-    raw_text: &str,
-    options: &EditorParseOptions<'_>,
-    clip_mode: super::clip_placement::ClipOwnershipMode,
-) -> EditorParse {
     // Template rows are never split by headers, and a header in the
     // template body is refused outright.
     let template_draft =
@@ -581,24 +676,12 @@ fn parse_for_editor_owned(
     let mut item_outcomes = draft
         .items
         .iter()
-        .map(|item| match clip_mode {
-            super::clip_placement::ClipOwnershipMode::Grammar40 => {
-                parse_editor_item_with(item, &options)
-            }
-            super::clip_placement::ClipOwnershipMode::LineOwned => {
-                parse_editor_item_unadapted(item, &options)
-            }
-        })
+        .map(|item| parse_editor_item_top(item, &options))
         .collect::<Vec<_>>();
-    if clip_mode == super::clip_placement::ClipOwnershipMode::LineOwned {
-        for (raw_item, outcome) in
-            draft.items.iter().zip(item_outcomes.iter_mut())
-        {
-            retarget_line_owned_editor_clip_duplicates(
-                raw_item,
-                &mut outcome.item,
-            );
-        }
+    for (raw_item, outcome) in draft.items.iter().zip(item_outcomes.iter_mut())
+    {
+        retarget_line_owned_editor_clip_duplicates(raw_item, &mut outcome.item);
+        attach_line_owned_clip_site_diagnostics(raw_item, &mut outcome.item);
     }
     if template_draft {
         for (raw_item, outcome) in
@@ -2026,7 +2109,7 @@ fn parse_editor_ref_item<'a>(
 pub(super) fn parse_editor_item<'a>(
     item: &CaptureItem<'a>,
 ) -> EditorItemOutcome<'a> {
-    parse_editor_item_with(item, &EditorParseOptions::routing_off())
+    parse_editor_item_top(item, &EditorParseOptions::routing_off())
 }
 
 /// Build the editor outcome for a claimed record item with the claim's
@@ -2123,18 +2206,7 @@ fn notebook_editor_outcome<'a>(
     }
 }
 
-pub(super) fn parse_editor_item_with<'a>(
-    item: &CaptureItem<'a>,
-    options: &EditorParseOptions<'_>,
-) -> EditorItemOutcome<'a> {
-    let mut outcome = parse_editor_item_unadapted(item, options);
-    super::clip_placement::adapt_grammar40_editor_item(
-        &mut outcome.item.sub_bullets,
-    );
-    outcome
-}
-
-fn parse_editor_item_unadapted<'a>(
+fn parse_editor_item_top<'a>(
     item: &CaptureItem<'a>,
     options: &EditorParseOptions<'_>,
 ) -> EditorItemOutcome<'a> {
@@ -3219,7 +3291,8 @@ fn parse_editor_item_singleton_with_target_run<'a>(
         super::type_marker::masked_item(item, &type_masked_source);
     let directive_occurrences =
         super::directive::collect_item(&type_masked_item);
-    let resolved = super::directive::resolve(&directive_occurrences).ok();
+    let resolved =
+        super::directive::resolve_item_scoped(&directive_occurrences).ok();
     let has_clip = resolved
         .as_ref()
         .and_then(|directives| directives.clip.clone())
@@ -3954,6 +4027,7 @@ fn attach_drawer_bullet_metadata(
     diagnostics: &mut Vec<Diagnostic>,
     sub_bullets: &mut [AuthoredSubBullet],
     known_drawer_keys: Option<&std::collections::HashSet<String>>,
+    directive_occurrences: &[super::directive::DirectiveOccurrence],
 ) {
     use super::drawer_bullet::{
         bold_container_parts, editor_drawer_bullet_position_error,
@@ -3990,7 +4064,8 @@ fn attach_drawer_bullet_metadata(
             *mode,
             EditorMode::ProjectNote | EditorMode::PomodoroProjectNote
         );
-    let mut authored_lines: Vec<(AuthoredDepth, &str, usize)> = Vec::new();
+    let mut authored_lines: Vec<(AuthoredDepth, &str, usize, usize, usize)> =
+        Vec::new();
     for line in item.lines.iter().skip(1) {
         let AuthoredLineClass::Item(authored) =
             classify_authored_line_capped(line.raw, TWO_LEVEL_CAP)
@@ -4001,6 +4076,8 @@ fn attach_drawer_bullet_metadata(
             authored.depth,
             authored.body,
             authored.body_start,
+            line.raw.start,
+            line.raw.end,
         ));
     }
 
@@ -4018,7 +4095,16 @@ fn attach_drawer_bullet_metadata(
             index += 1;
         }
         let nested = index - start > 1;
-        let (_, body_text, body_start) = authored_lines[start];
+        let (_, body_text, body_start, line_start, line_end) =
+            authored_lines[start];
+        // A drawer holding only a clip is not empty: the clipboard rows
+        // become its content, so the header asks for no nested notes.
+        let header_has_clip = super::clip_placement::clip_request_in_range(
+            directive_occurrences,
+            line_start,
+            line_end,
+        )
+        .is_some();
         match scan_leading(body_text, body_start) {
             Some(DrawerBulletHit::Complete {
                 span,
@@ -4065,7 +4151,7 @@ fn attach_drawer_bullet_metadata(
                         rewrite: None,
                     });
                 }
-                if !nested {
+                if !nested && !header_has_clip {
                     if !needs.contains(&Need::DrawerNotes) {
                         needs.push(Need::DrawerNotes);
                     }
@@ -4184,7 +4270,7 @@ fn attach_drawer_bullet_metadata(
                             ),
                             section_action: None,
                         });
-                        if !nested {
+                        if !nested && !header_has_clip {
                             diagnostics.push(Diagnostic {
                                 severity: Severity::Error,
                                 code: "empty_drawer_bullet",
@@ -4215,7 +4301,10 @@ fn attach_drawer_bullet_metadata(
         if sub_bullets[start].drawer.is_some() {
             continue;
         }
-        if end - start > 1
+        // A drawer holding only a clip is not empty: like execution,
+        // the clipboard rows become its content.
+        let clip_only = end - start == 1 && sub_bullets[start].clip.is_some();
+        if (end - start > 1 || clip_only)
             && let Some(parts) =
                 bold_container_parts(&sub_bullets[start].body, 0)
             && crate::native::capture_drawers::can_create_drawer(
@@ -4274,7 +4363,7 @@ fn attach_directive_metadata(
             section_action: None,
         });
     }
-    match super::directive::resolve(occurrences) {
+    match super::directive::resolve_item_scoped(occurrences) {
         Ok(directives) => {
             if directives.clip.is_some() {
                 attach_clip_incompatible_kind(parsed);
@@ -7628,6 +7717,7 @@ pub(super) fn parse_editor_item_inner<'a>(
         &mut diagnostics,
         &mut sub_bullets,
         options.known_drawer_keys,
+        directive_occurrences,
     );
     let drawer_bullet_target = super::drawer_bullet::classify_target(
         entry_mode,

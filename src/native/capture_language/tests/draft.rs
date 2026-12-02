@@ -479,9 +479,11 @@ fn execution_rejects_duplicate_schedule_priority_and_clip_markers_across_lines()
     assert!(execute("@work parent %p1\n- child %p2")
         .unwrap_err()
         .contains("directive (%p)"));
-    assert!(execute("@work parent %c\n- child %c")
-        .unwrap_err()
-        .contains("directive (%c)"));
+    // `%c` is content scoped: each line owns its own site.
+    let parsed = execute("@work parent %c\n- child %c").expect("two sites");
+    assert_eq!(parsed.clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.sub_bullets.len(), 1);
+    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::Current));
 }
 
 #[test]

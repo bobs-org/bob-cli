@@ -638,24 +638,6 @@ pub(super) fn parse_capture_item<'a>(
     options: &CaptureParseOptions<'_>,
     target_run: Option<&TargetRunContext>,
 ) -> Result<ParsedCaptureItemOutcome<'a>, CaptureItemParseError> {
-    parse_capture_item_with_clip_mode(
-        item,
-        forced_route,
-        forced_section,
-        options,
-        target_run,
-        super::clip_placement::ClipOwnershipMode::Grammar40,
-    )
-}
-
-pub(super) fn parse_capture_item_with_clip_mode<'a>(
-    item: &CaptureItem<'a>,
-    forced_route: Option<&str>,
-    forced_section: Option<&str>,
-    options: &CaptureParseOptions<'_>,
-    target_run: Option<&TargetRunContext>,
-    clip_mode: super::clip_placement::ClipOwnershipMode,
-) -> Result<ParsedCaptureItemOutcome<'a>, CaptureItemParseError> {
     if let Some(outcome) = super::notebook::claim_strict_notebook(
         item,
         forced_route,
@@ -663,13 +645,7 @@ pub(super) fn parse_capture_item_with_clip_mode<'a>(
         options,
     )? {
         let occurrences = super::directive::collect_item(item);
-        return finish_clip_ownership(
-            outcome,
-            item,
-            &occurrences,
-            clip_mode,
-            false,
-        );
+        return finish_clip_ownership(outcome, item, &occurrences, false);
     }
     // Record creation also claims here so list-context bullets and
     // template rows carrying a record route never parse as tasks. The
@@ -681,7 +657,7 @@ pub(super) fn parse_capture_item_with_clip_mode<'a>(
         forced_section,
         options,
     )? {
-        return finish_clip_ownership(outcome, item, &[], clip_mode, false);
+        return finish_clip_ownership(outcome, item, &[], false);
     }
     let occurrences = super::type_marker::collect_item(item);
     let type_masked_source =
@@ -702,10 +678,7 @@ pub(super) fn parse_capture_item_with_clip_mode<'a>(
         .lines
         .retain(|line| !marker_only.contains(&(line.raw.start, line.raw.end)));
 
-    let line_owned =
-        clip_mode == super::clip_placement::ClipOwnershipMode::LineOwned;
-    let list_clip_slot = line_owned
-        && masked_item.list.is_some()
+    let list_clip_slot = masked_item.list.is_some()
         && masked_item.lines.first().is_some_and(|parent| {
             super::clip_placement::clip_request_in_range(
                 &directive_occurrences,
@@ -730,24 +703,15 @@ pub(super) fn parse_capture_item_with_clip_mode<'a>(
         return Err(directive_only_error(&directive_occurrences));
     }
 
-    let resolved = if line_owned {
-        super::directive::resolve_item_scoped(&directive_occurrences).ok()
-    } else {
-        super::directive::resolve(&directive_occurrences).ok()
-    };
-    let clip = if line_owned {
-        masked_item.lines.first().and_then(|parent| {
-            super::clip_placement::clip_request_in_range(
-                &directive_occurrences,
-                parent.raw.start,
-                parent.raw.end,
-            )
-        })
-    } else {
-        resolved
-            .as_ref()
-            .and_then(|directives| directives.clip.clone())
-    };
+    let resolved =
+        super::directive::resolve_item_scoped(&directive_occurrences).ok();
+    let clip = masked_item.lines.first().and_then(|parent| {
+        super::clip_placement::clip_request_in_range(
+            &directive_occurrences,
+            parent.raw.start,
+            parent.raw.end,
+        )
+    });
     let note = resolved.as_ref().is_some_and(|directives| directives.note);
     let listen = resolved
         .as_ref()
@@ -764,7 +728,7 @@ pub(super) fn parse_capture_item_with_clip_mode<'a>(
             template,
             options,
             &directive_occurrences,
-            line_owned,
+            true,
         )?;
         // Re-slice borrowed declarations back to the original draft text;
         // masking preserves byte offsets, so only the slices change.
@@ -785,7 +749,6 @@ pub(super) fn parse_capture_item_with_clip_mode<'a>(
             },
             item,
             &directive_occurrences,
-            clip_mode,
             template,
         );
     }
@@ -821,7 +784,7 @@ pub(super) fn parse_capture_item_with_clip_mode<'a>(
             // catch it on the success path instead.
             if outcome.list.is_none()
                 && forced_route.is_none()
-                && !(line_owned && parent_is_clip_list_header(item))
+                && !parent_is_clip_list_header(item)
                 && let Some(marker_error) = list_header_marker_from_resolved(
                     item,
                     &occurrences,
@@ -849,7 +812,7 @@ pub(super) fn parse_capture_item_with_clip_mode<'a>(
                 ));
             }
             if error == missing_text_error()
-                && !(line_owned && parent_is_clip_list_header(item))
+                && !parent_is_clip_list_header(item)
                 && let Some(marker_error) = list_header_marker_from_item(
                     item,
                     &occurrences,
@@ -942,18 +905,9 @@ pub(super) fn parse_capture_item_with_clip_mode<'a>(
         }
     };
 
-    apply_directives(&mut outcome.parsed, &directive_occurrences, !line_owned)?;
-    let parent_raw = item.lines.first().map(|line| line.raw.text).unwrap_or("");
-    if line_owned {
-        // Line-owned refusals, including permanent context refusals, run
-        // in `finish_clip_ownership`.
-    } else {
-        refuse_clip_on_incompatible_kind(
-            &outcome.parsed,
-            parent_raw,
-            template,
-        )?;
-    }
+    apply_directives(&directive_occurrences)?;
+    // Line-owned refusals, including permanent context refusals, run
+    // in `finish_clip_ownership`.
 
     if super::type_marker::is_existing_task_action(&outcome.parsed)
         && super::type_marker::has_clock_tag_at_item_edge(item)
@@ -993,7 +947,6 @@ pub(super) fn parse_capture_item_with_clip_mode<'a>(
             },
             item,
             &directive_occurrences,
-            clip_mode,
             template,
         );
     };
@@ -1054,7 +1007,6 @@ pub(super) fn parse_capture_item_with_clip_mode<'a>(
         },
         item,
         &directive_occurrences,
-        clip_mode,
         template,
     )
 }
@@ -2231,15 +2183,9 @@ fn remap_type_marker_declarations<'a>(
 }
 
 fn apply_directives(
-    parsed: &mut ParsedCaptureText,
     occurrences: &[super::directive::DirectiveOccurrence],
-    item_wide_clip: bool,
 ) -> Result<(), CaptureItemParseError> {
-    let resolved = if item_wide_clip {
-        super::directive::resolve(occurrences)
-    } else {
-        super::directive::resolve_item_scoped(occurrences)
-    };
+    let resolved = super::directive::resolve_item_scoped(occurrences);
     match resolved {
         Ok(directives) => {
             // Template drafts are framed before items are parsed, so a
@@ -2251,9 +2197,6 @@ fn apply_directives(
                     super::directive::template_directive_misplaced_error(),
                 ));
             }
-            if item_wide_clip && parsed.clip.is_none() {
-                parsed.clip = directives.clip;
-            }
             Ok(())
         }
         Err((message, code, _)) => {
@@ -2262,53 +2205,7 @@ fn apply_directives(
     }
 }
 
-fn refuse_clip_on_incompatible_kind(
-    parsed: &ParsedCaptureText,
-    parent_raw: &str,
-    is_template: bool,
-) -> Result<(), CaptureItemParseError> {
-    if !parsed.has_clip_site() {
-        return Ok(());
-    }
-    let lines = super::clip_placement::collect_clip_line_sites(
-        1,
-        0,
-        parent_raw.len(),
-        &parsed.body,
-        parsed.clip.clone(),
-        false,
-        &parsed.sub_bullets,
-    );
-    let descriptor = super::clip_placement::ClipDescriptor {
-        kind: &parsed.kind,
-        parent_body: &parsed.body,
-        route: parsed.route.as_deref(),
-        parent_raw,
-        has_clip: parsed.has_clip_site(),
-        has_first_level_bullet: parsed
-            .sub_bullets
-            .iter()
-            .any(|bullet| bullet.depth.is_first()),
-        scheduled_offset: parsed.scheduled_offset,
-        priority_level: parsed.priority_level,
-        fresh_present: parsed.fresh.is_some(),
-        off_clock_present: parsed.off_clock.is_some(),
-        is_template,
-        forced_clip: false,
-        is_existing_snooze: parsed.snooze.is_some()
-            && parsed.body.trim().is_empty(),
-        is_relationship_only: false,
-        lines: &lines,
-    };
-    match super::clip_placement::resolve_clip(&descriptor) {
-        Ok(_) => Ok(()),
-        Err(refusal) => {
-            Err(CaptureItemParseError::coded(refusal.code, refusal.message))
-        }
-    }
-}
-
-fn parent_is_clip_list_header(item: &CaptureItem<'_>) -> bool {
+pub(crate) fn parent_is_clip_list_header(item: &CaptureItem<'_>) -> bool {
     if item.list.is_some() {
         return false;
     }
@@ -2346,69 +2243,56 @@ fn finish_clip_ownership<'a>(
     mut outcome: ParsedCaptureItemOutcome<'a>,
     item: &CaptureItem<'a>,
     directive_occurrences: &[super::directive::DirectiveOccurrence],
-    clip_mode: super::clip_placement::ClipOwnershipMode,
     is_template: bool,
 ) -> Result<ParsedCaptureItemOutcome<'a>, CaptureItemParseError> {
-    match clip_mode {
-        super::clip_placement::ClipOwnershipMode::Grammar40 => {
-            super::clip_placement::adapt_grammar40_clip_ownership(
-                &mut outcome.parsed,
-            )
-            .map_err(|refusal| {
-                CaptureItemParseError::coded(refusal.code, refusal.message)
-            })?;
-        }
-        super::clip_placement::ClipOwnershipMode::LineOwned => {
-            for line in &item.lines {
-                super::directive::refuse_same_line_clip_duplicate(
-                    directive_occurrences,
-                    line.raw.start,
-                    line.raw.end,
-                )
-                .map_err(|(message, code, _)| {
-                    CaptureItemParseError::coded(code, message)
-                })?;
-            }
-            let parent = item.lines.first();
-            let parent_clip = parent.and_then(|line| {
-                super::clip_placement::clip_request_in_range(
-                    directive_occurrences,
-                    line.raw.start,
-                    line.raw.end,
-                )
-            });
-            let (line, start, end, raw) = parent
-                .map(|line| {
-                    (
-                        line.line_number,
-                        line.raw.start,
-                        line.raw.end,
-                        line.raw.text,
-                    )
-                })
-                .unwrap_or((1, 0, 0, ""));
-            super::clip_placement::finish_line_owned_clips(
-                &mut outcome.parsed,
-                line,
-                start,
-                end,
-                raw,
-                parent_clip,
-                parent_is_clip_list_header(item),
-                is_template,
-            )
-            .map_err(|refusal| {
-                CaptureItemParseError::coded(refusal.code, refusal.message)
-            })?;
-        }
+    for line in &item.lines {
+        super::directive::refuse_same_line_clip_duplicate(
+            directive_occurrences,
+            line.raw.start,
+            line.raw.end,
+        )
+        .map_err(|(message, code, _)| {
+            CaptureItemParseError::coded(code, message)
+        })?;
     }
+    let parent = item.lines.first();
+    let parent_clip = parent.and_then(|line| {
+        super::clip_placement::clip_request_in_range(
+            directive_occurrences,
+            line.raw.start,
+            line.raw.end,
+        )
+    });
+    let (line, start, end, raw) = parent
+        .map(|line| {
+            (
+                line.line_number,
+                line.raw.start,
+                line.raw.end,
+                line.raw.text,
+            )
+        })
+        .unwrap_or((1, 0, 0, ""));
+    super::clip_placement::finish_line_owned_clips(
+        &mut outcome.parsed,
+        line,
+        start,
+        end,
+        raw,
+        parent_clip,
+        parent_is_clip_list_header(item),
+        is_template,
+    )
+    .map_err(|refusal| {
+        CaptureItemParseError::coded(refusal.code, refusal.message)
+    })?;
     Ok(outcome)
 }
 
 fn directive_only_error(
     occurrences: &[super::directive::DirectiveOccurrence],
 ) -> CaptureItemParseError {
-    match super::directive::resolve(occurrences) {
+    match super::directive::resolve_item_scoped(occurrences) {
         Err((message, code, _)) => CaptureItemParseError::coded(code, message),
         Ok(directives) if directives.clip.is_some() => {
             CaptureItemParseError::generic(missing_text_error())

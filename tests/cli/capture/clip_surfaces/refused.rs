@@ -1,7 +1,10 @@
-//! Refused today: the multi-note form cannot spread one `%c`.
+//! Refused consistently: the multi-note family, the new line-owned
+//! site refusals, and the outer epic's later-phase deferrals.
 //!
 //! Phase `clip-existing-tasks` lifts the screenshot row. The corpus pins
-//! the four-surfaces refusal until then.
+//! the four-surfaces refusal until then. Every row carries one shared
+//! code on the menu, `capture-parse`, the dry run, and the commit, and
+//! never touches the clipboard provider.
 
 use super::{assert_four_surfaces, fixture_vault, menu_clip_disabled};
 use crate::support::*;
@@ -29,6 +32,80 @@ fn multi_note_clip_with_bullets_refuses_before_any_clipboard_read() {
     let surfaces = assert_four_surfaces(
         "refused-multi-note",
         "@bob+gap-time\n- a\n- b %c",
+        false,
+    );
+    assert_eq!(surfaces.parse_code.as_deref(), Some("multi_note_marker"));
+    assert!(!surfaces.sentinel_touched);
+}
+
+#[test]
+fn same_line_duplicate_clip_refuses_per_line() {
+    let surfaces =
+        assert_four_surfaces("refused-same-line", "Fix thing %c %c", false);
+    assert_eq!(
+        surfaces.parse_code.as_deref(),
+        Some("duplicate_capture_marker")
+    );
+    assert_eq!(surfaces.menu_per_site.len(), 2);
+    for disabled in &surfaces.menu_per_site {
+        let disabled = disabled.as_deref().expect("menu refuses each site");
+        assert!(
+            disabled.contains("once per line"),
+            "menu teaches the per-line rule: {disabled}"
+        );
+    }
+    assert!(!surfaces.sentinel_touched);
+}
+
+#[test]
+fn textless_requirement_clip_refuses() {
+    let surfaces = assert_four_surfaces(
+        "refused-textless-req",
+        "Fix thing\n- [ ] %c",
+        false,
+    );
+    assert_eq!(surfaces.parse_code.as_deref(), Some("empty_requirement"));
+    let disabled = surfaces.menu_disabled.expect("menu refuses");
+    assert!(
+        disabled.contains("requirement needs its own text"),
+        "menu carries the commit sentence: {disabled}"
+    );
+    assert!(!surfaces.sentinel_touched);
+}
+
+#[test]
+fn slot_with_nested_children_refuses() {
+    let surfaces = assert_four_surfaces(
+        "refused-slot-children",
+        "Fix thing\n- %c\n  - nested",
+        false,
+    );
+    assert_eq!(surfaces.parse_code.as_deref(), Some("slot_with_children"));
+    let disabled = surfaces.menu_disabled.expect("menu refuses");
+    assert!(
+        disabled.contains("takes no nested children"),
+        "menu carries the commit sentence: {disabled}"
+    );
+    assert!(!surfaces.sentinel_touched);
+}
+
+#[test]
+fn task_minting_slot_refuses() {
+    let surfaces = assert_four_surfaces("refused-minting", "@dev\n- %c", false);
+    assert_eq!(surfaces.parse_code.as_deref(), Some("task_minting_slot"));
+    let disabled = surfaces.menu_disabled.expect("menu refuses");
+    assert!(
+        disabled.contains("cannot mint a task"),
+        "menu carries the commit sentence: {disabled}"
+    );
+    assert!(!surfaces.sentinel_touched);
+}
+
+#[test]
+fn existing_task_child_clip_stays_an_outer_phase_deferral() {
+    let surfaces = assert_four_surfaces(
+        "refused-existing-child",
+        "@bob+gap-time\n- child note %c",
         false,
     );
     assert_eq!(surfaces.parse_code.as_deref(), Some("multi_note_marker"));

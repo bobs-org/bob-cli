@@ -1115,8 +1115,7 @@ pub(crate) struct AuthoredSubBullet {
     /// positions resolve. The body keeps its leading checkbox.
     pub(crate) req: Option<ReqBulletInfo>,
     /// Line-owned clip request on this physical line. `None` when the
-    /// bullet does not ask for the clipboard. Grammar 40's compatibility
-    /// adapter clears this after folding the request onto the parent.
+    /// bullet does not ask for the clipboard.
     pub(crate) clip: Option<ClipRequest>,
     /// Source coordinates that distinguish siblings with identical text.
     /// Distinct from final vault line numbers.

@@ -420,7 +420,7 @@ fn clip_directives_claim_edges_and_leave_prose_alone() {
 
     let error = parse_capture_text("body %c %c", None)
         .expect_err("duplicate clip directives");
-    assert!(error.message.contains("directive (%c)"), "{error:?}");
+    assert!(error.message.contains("once per line"), "{error:?}");
 
     let error = parse_capture_text("body %", None).expect_err("incomplete");
     assert!(error.message.contains("`%` is incomplete"), "{error:?}");

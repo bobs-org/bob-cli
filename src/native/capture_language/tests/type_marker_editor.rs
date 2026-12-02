@@ -304,7 +304,20 @@ fn check_masking_parity(
     assert_eq!(var.block_id, base.block_id, "{variant:?}");
     assert_eq!(var.needs, base.needs, "{variant:?}");
     assert_eq!(var.diagnostics, base.diagnostics, "{variant:?}");
-    assert_eq!(var.sub_bullets, base.sub_bullets, "{variant:?}");
+    // Clip sources are draft-relative byte ranges, so each endpoint at or
+    // after the splice shifts with the inserted marker text.
+    let mut expected_bullets = base.sub_bullets.clone();
+    for bullet in &mut expected_bullets {
+        if let Some(source) = bullet.source.as_mut() {
+            if source.start >= insert_at {
+                source.start += inserted.len();
+            }
+            if source.end >= insert_at {
+                source.end += inserted.len();
+            }
+        }
+    }
+    assert_eq!(var.sub_bullets, expected_bullets, "{variant:?}");
     let mut expected: Vec<_> = base
         .spans
         .iter()

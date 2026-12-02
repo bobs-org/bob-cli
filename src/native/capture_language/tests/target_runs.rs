@@ -70,6 +70,16 @@ fn ignore_absolute_spans(parsed: &mut ParsedCaptureText) {
     for relation in &mut parsed.relations {
         relation.span = None;
     }
+    // Clip sources are draft-relative byte ranges: member views preserve
+    // the original draft's coordinates while singletons use their own
+    // text. Line and ordinal still identify the site; offsets cannot match
+    // across views.
+    for bullet in &mut parsed.sub_bullets {
+        if let Some(source) = bullet.source.as_mut() {
+            source.start = 0;
+            source.end = 0;
+        }
+    }
 }
 
 fn tokens_of(text: &str) -> Vec<Token<'_>> {
@@ -510,14 +520,17 @@ fn child_line_runs_and_dependency_ownership_are_member_local() {
     assert_eq!(parsed.items.len(), 2);
     assert_eq!(parsed.items[0].parsed.route.as_deref(), Some("a"));
     assert_eq!(parsed.items[1].parsed.route.as_deref(), Some("b"));
-    assert_eq!(
-        parsed.items[0].parsed,
-        parse_singleton("Parent task\n- child note @a+x")
-    );
-    assert_eq!(
-        parsed.items[1].parsed,
-        parse_singleton("Parent task\n- child note @b+y")
-    );
+    let mut first_member = parsed.items[0].parsed.clone();
+    let mut first_singleton = parse_singleton("Parent task\n- child note @a+x");
+    ignore_absolute_spans(&mut first_member);
+    ignore_absolute_spans(&mut first_singleton);
+    assert_eq!(first_member, first_singleton);
+    let mut second_member = parsed.items[1].parsed.clone();
+    let mut second_singleton =
+        parse_singleton("Parent task\n- child note @b+y");
+    ignore_absolute_spans(&mut second_member);
+    ignore_absolute_spans(&mut second_singleton);
+    assert_eq!(second_member, second_singleton);
     assert_eq!(parsed.items[0].fanout.as_ref().unwrap().line, 2);
 
     let dependency_run = "note @a+x @b+y &foo:bar";

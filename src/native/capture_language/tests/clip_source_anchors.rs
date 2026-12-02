@@ -1,8 +1,7 @@
-//! Line-owned clip collection behind the grammar-40 adapter.
+//! Grammar-41 line-owned clip collection.
 //!
-//! Public parsing stays item-wide. These fixtures call the inner parser
-//! directly so later phases can consume per-line sites without exposing
-//! new syntax yet.
+//! `%c` is scoped to its physical line: a bullet holding only `%c` is a
+//! slot, and every other line's request stays on its own anchor.
 
 use super::*;
 
@@ -15,54 +14,61 @@ fn line_owned(raw: &str) -> Result<ParsedCaptureText, String> {
 }
 
 fn editor_line_owned(raw: &str) -> EditorParse {
-    parse_for_editor_line_owned(raw)
+    parse_for_editor(raw)
 }
 
 #[test]
-fn public_same_line_duplicate_keeps_item_wide_copy() {
+fn public_same_line_duplicate_uses_per_line_copy() {
     let error = public("body %c %c").expect_err("duplicate");
-    assert!(error.contains("directive (%c)"), "{error}");
-}
-
-#[test]
-fn public_cross_line_duplicate_keeps_item_wide_copy() {
-    let error = public("@work parent %c\n- child %c").expect_err("duplicate");
-    assert!(error.contains("directive (%c)"), "{error}");
-}
-
-#[test]
-fn public_child_clip_folds_onto_parent_and_clears_children() {
-    let parsed = public("Fix thing\n- child note %c").expect("parse");
-    assert_eq!(parsed.clip, Some(ClipRequest::Current));
-    assert_eq!(parsed.sub_bullets.len(), 1);
-    assert_eq!(parsed.sub_bullets[0].body, "child note");
-    assert_eq!(parsed.sub_bullets[0].clip, None);
-    assert_eq!(parsed.sub_bullets[0].source, None);
-    assert!(!parsed.sub_bullets[0].slot);
-}
-
-#[test]
-fn public_marker_only_slot_disappears() {
-    let parsed = public("Fix thing\n- %c").expect("parse");
-    assert_eq!(parsed.clip, Some(ClipRequest::Current));
-    assert!(parsed.sub_bullets.is_empty(), "{:?}", parsed.sub_bullets);
-}
-
-#[test]
-fn public_dropped_slot_restores_orphaned_nested() {
-    let error = public("Fix thing\n- %c\n  - nested").expect_err("orphan");
-    assert!(
-        error.contains("nested bullet") && error.contains("line 3"),
-        "{error}"
+    assert_eq!(
+        error,
+        super::super::clip_placement::same_line_clip_duplicate_error()
     );
 }
 
 #[test]
-fn public_percent_n_parent_and_clip_child_still_compose() {
-    let parsed = public("Do work %n\n- context %c").expect("parse");
+fn public_cross_line_clips_are_independent_sites() {
+    let parsed = public("@work parent %c\n- child %c").expect("parse");
     assert_eq!(parsed.clip, Some(ClipRequest::Current));
     assert_eq!(parsed.sub_bullets.len(), 1);
-    assert_eq!(parsed.sub_bullets[0].clip, None);
+    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::Current));
+}
+
+#[test]
+fn public_child_clip_stays_on_its_own_anchor() {
+    let parsed = public("Fix thing\n- child note %c").expect("parse");
+    assert_eq!(parsed.clip, None);
+    assert_eq!(parsed.sub_bullets.len(), 1);
+    assert_eq!(parsed.sub_bullets[0].body, "child note");
+    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::Current));
+    assert!(parsed.sub_bullets[0].source.is_some());
+    assert!(!parsed.sub_bullets[0].slot);
+}
+
+#[test]
+fn public_marker_only_bullet_is_a_slot() {
+    let parsed = public("Fix thing\n- %c").expect("parse");
+    assert_eq!(parsed.clip, None);
+    assert_eq!(parsed.sub_bullets.len(), 1);
+    assert!(parsed.sub_bullets[0].slot);
+    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::Current));
+}
+
+#[test]
+fn public_slot_with_nested_children_refuses() {
+    let error = public("Fix thing\n- %c\n  - nested").expect_err("slot");
+    assert_eq!(
+        error,
+        super::super::clip_placement::slot_with_children_error()
+    );
+}
+
+#[test]
+fn public_percent_n_parent_and_clip_child_compose() {
+    let parsed = public("Do work %n\n- context %c").expect("parse");
+    assert_eq!(parsed.clip, None);
+    assert_eq!(parsed.sub_bullets.len(), 1);
+    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::Current));
 }
 
 #[test]
@@ -290,24 +296,24 @@ fn editor_line_owned_same_line_duplicate_uses_per_line_copy() {
 }
 
 #[test]
-fn editor_public_same_line_duplicate_keeps_item_wide_copy() {
+fn editor_public_same_line_duplicate_uses_per_line_copy() {
     let parsed = editor("body %c %c");
     assert!(codes(&parsed).contains(&"duplicate_capture_marker"));
-    assert!(parsed
-        .diagnostics
-        .iter()
-        .any(|diagnostic| { diagnostic.message.contains("directive (%c)") }));
+    assert!(parsed.diagnostics.iter().any(|diagnostic| {
+        diagnostic.message
+            == super::super::clip_placement::same_line_clip_duplicate_error()
+    }));
 }
 
 #[test]
-fn editor_public_drops_slots_and_child_clips() {
+fn editor_public_keeps_slots_and_child_clips() {
     let parsed = editor("Fix thing\n- child note %c");
     assert_eq!(parsed.sub_bullets.len(), 1);
-    assert_eq!(parsed.sub_bullets[0].clip, None);
-    assert_eq!(parsed.sub_bullets[0].source, None);
+    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::Current));
+    assert!(parsed.sub_bullets[0].source.is_some());
     let slot = editor("Fix thing\n- %c");
     assert!(
-        slot.sub_bullets.iter().all(|bullet| !bullet.slot),
+        slot.sub_bullets.iter().any(|bullet| bullet.slot),
         "{:?}",
         slot.sub_bullets
     );

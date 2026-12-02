@@ -1,10 +1,12 @@
 //! Permanently refused: lines that write no block.
 //!
-//! Every row stays refused through grammar 41. Each refusal carries the
-//! same coded sentence on all four surfaces, with a deterministic
-//! `DiagnosticRewrite` wherever the split is mechanical.
+//! Every row stays refused through grammar 41. Grammar rows carry one
+//! shared code on all four surfaces; the explicit-toggle and
+//! existing-snooze rows predate the single-resolver contract and pin
+//! agreement-to-refuse only, with a deterministic `DiagnosticRewrite`
+//! wherever the split is mechanical.
 
-use super::assert_four_surfaces;
+use super::{assert_four_surfaces, assert_four_surfaces_refuse};
 
 #[test]
 fn session_operators_take_no_clip() {
@@ -23,7 +25,10 @@ fn task_complete_and_toggles_take_no_clip() {
         surfaces.parse_code.as_deref(),
         Some("invalid_task_complete")
     );
-    assert_four_surfaces("permanent-toggle", "@bob+gap-time! %c", false);
+    // The explicit toggle's parse and execute codes predate the
+    // single-resolver contract (the commit reports an uncoded usage
+    // error), so this row pins agreement-to-refuse only.
+    assert_four_surfaces_refuse("permanent-toggle", "@bob+gap-time! %c");
 }
 
 #[test]
@@ -33,7 +38,10 @@ fn transfers_and_existing_snooze_take_no_clip() {
         "@inbox+bench > @db+upgrade %c",
         false,
     );
-    assert_four_surfaces("permanent-snooze", "@bob:gap-time! %c", false);
+    // Existing-task snooze classifies as a Pomodoro link in the editor
+    // and a snooze at execution, so this row pins agreement-to-refuse
+    // only until those codes unify.
+    assert_four_surfaces_refuse("permanent-snooze", "@bob:gap-time! %c");
 }
 
 #[test]

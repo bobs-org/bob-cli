@@ -1,10 +1,10 @@
 //! Four-surfaces clip corpus: the `%` menu, `capture-parse`, the dry-run
 //! preview, and the commit refuse or accept the same `%c` drafts.
 //!
-//! The corpus follows the research probe table: works, misplaced, refused,
-//! and permanently refused rows, including the screenshot draft (refused for
-//! now). Accepted new blocks must expose rows whose text is byte-equal across
-//! dry-run, commit, and the inserted note block.
+//! The corpus covers grammar-41 line-owned placements, the still-refused
+//! multi-note family (including the screenshot draft), and permanently
+//! refused rows. Accepted new blocks must expose rows whose text is
+//! byte-equal across dry-run, commit, and the inserted note block.
 //!
 //! Invariant 3: for every corpus draft, menu `%c` enabled ⇔ parse reports
 //! no error ⇔ `--dry-run` succeeds ⇔ the commit succeeds. Clipboard-content
@@ -12,7 +12,7 @@
 //! asserted at dry-run and commit only, so the corpus uses plain inline
 //! clipboard bytes everywhere.
 
-mod misplaced;
+mod line_owned;
 mod permanent;
 mod refused;
 mod works;
@@ -22,11 +22,14 @@ use std::fs;
 
 pub(crate) struct Surfaces {
     pub(crate) menu_disabled: Option<String>,
+    pub(crate) menu_per_site: Vec<Option<String>>,
     pub(crate) parse_code: Option<String>,
+    pub(crate) parse_anchors: Vec<ClipAnchor>,
     pub(crate) dry_run_code: Option<String>,
     pub(crate) commit_code: Option<String>,
     pub(crate) sentinel_touched: bool,
     pub(crate) preview_rows: Vec<PreviewRow>,
+    pub(crate) clip_anchors: Vec<ClipAnchor>,
 }
 
 #[derive(Debug, Clone)]
@@ -36,12 +39,13 @@ pub(crate) struct PreviewRow {
     pub(crate) role: String,
 }
 
-/// Build a fixture vault with one existing task for `@route+id` drafts.
+/// Build a fixture vault with two existing tasks for `@route+id` drafts
+/// (the second task supports multi-target fan-out rows).
 pub(crate) fn fixture_vault(vault: &std::path::Path) {
     fs::create_dir_all(vault).expect("create vault");
     write_file(
         &vault.join("bob.md"),
-        "# Bob\n## Tasks\n- [ ] #task gap-time ^gap-time\n",
+        "# Bob\n## Tasks\n- [ ] #task gap-time ^gap-time\n- [ ] #task other ^other\n",
     );
     write_file(&vault.join("work.md"), "# Work\n## Tasks\n");
     write_file(&vault.join("notes.md"), "# Notes\n## Ideas\n");
@@ -65,23 +69,105 @@ pub(crate) fn clipboard_with_sentinel(
     script
 }
 
+/// Agreement-to-refuse for permanently refused contexts whose parse and
+/// execute codes predate the single-resolver contract (explicit toggles
+/// and existing-task snooze classify differently in the editor): every
+/// surface refuses and the clipboard stays untouched, but codes are not
+/// unified yet.
+pub(crate) fn assert_four_surfaces_refuse(name: &str, draft: &str) -> Surfaces {
+    let temp = TempDir::new(&format!("bob-cli-clip-surfaces-{name}"));
+    let vault = temp.path().join("vault");
+    fixture_vault(&vault);
+    let sentinel = temp.path().join("sentinel");
+    let _ = fs::remove_file(&sentinel);
+    let clipboard = clipboard_with_sentinel(
+        temp.path(),
+        "hello from clipboard\n",
+        &sentinel,
+    );
+
+    let menu_per_site = menu_clip_disabled_per_site(&vault, draft);
+    assert!(
+        !menu_per_site.is_empty()
+            && menu_per_site.iter().all(|site| site.is_some()),
+        "{name}: every site must be menu-disabled for {draft:?} (menu: {menu_per_site:?})"
+    );
+    let (parse_ok, parse_code, parse_anchors) = parse_clip(&vault, draft);
+    let (dry_run_ok, dry_run_code, _) = dry_run_clip(&vault, draft, &clipboard);
+    let _ = fs::remove_file(&sentinel);
+    let (commit_ok, commit_code, _) = commit_clip(&vault, draft, &clipboard);
+    assert!(
+        !parse_ok && !dry_run_ok && !commit_ok,
+        "{name}: every surface must refuse {draft:?} (parse: {parse_code:?}, dry-run: {dry_run_code:?}, commit: {commit_code:?})"
+    );
+    assert!(
+        !sentinel.exists(),
+        "{name}: refused draft must never read the clipboard: {draft:?}"
+    );
+    Surfaces {
+        menu_disabled: menu_per_site.first().cloned().flatten(),
+        menu_per_site,
+        parse_code,
+        parse_anchors,
+        dry_run_code,
+        commit_code,
+        sentinel_touched: false,
+        preview_rows: Vec::new(),
+        clip_anchors: Vec::new(),
+    }
+}
+
+/// Byte ranges of every `%c` / `%c<N>` token in the draft.
+fn clip_token_sites(draft: &str) -> Vec<(usize, usize)> {
+    let bytes = draft.as_bytes();
+    let mut sites = Vec::new();
+    let mut pos = 0;
+    while let Some(found) = draft[pos..].find("%c") {
+        let start = pos + found;
+        let mut end = start + 2;
+        while bytes.get(end).is_some_and(|b| b.is_ascii_digit()) {
+            end += 1;
+        }
+        sites.push((start, end));
+        pos = end;
+    }
+    sites
+}
+
 /// Run the `%` menu at the first `%c` site and return the `%c` row's
 /// `disabled_reason` (`None` means enabled).
 pub(crate) fn menu_clip_disabled(
     vault: &std::path::Path,
     draft: &str,
 ) -> Option<String> {
-    let pos = draft.find("%c")?;
-    let mut end = pos + 2;
-    while draft
-        .as_bytes()
-        .get(end)
-        .is_some_and(|b| b.is_ascii_digit())
-    {
-        end += 1;
-    }
-    let probe = format!("{}%{}", &draft[..pos], &draft[end..]);
-    let cursor = (pos + 1).to_string();
+    menu_clip_disabled_per_site(vault, draft)
+        .into_iter()
+        .next()
+        .flatten()
+}
+
+/// Run the `%` menu at every `%c` site's caret and return each `%c`
+/// row's `disabled_reason` (`None` means enabled). Grammar 41 owns one
+/// sentence per line, so every site is probed independently.
+pub(crate) fn menu_clip_disabled_per_site(
+    vault: &std::path::Path,
+    draft: &str,
+) -> Vec<Option<String>> {
+    clip_token_sites(draft)
+        .into_iter()
+        .map(|(pos, end)| {
+            let probe = format!("{}%{}", &draft[..pos], &draft[end..]);
+            menu_clip_disabled_at(vault, &probe, pos + 1)
+        })
+        .collect()
+}
+
+fn menu_clip_disabled_at(
+    vault: &std::path::Path,
+    probe: &str,
+    cursor: usize,
+) -> Option<String> {
+    let cursor = cursor.to_string();
     let output = bob_command()
         .arg("capture-complete")
         .arg("-b")
@@ -91,7 +177,7 @@ pub(crate) fn menu_clip_disabled(
         .arg("-f")
         .arg("json")
         .arg("--")
-        .arg(&probe)
+        .arg(probe)
         .env("BOB_NOW", "2026-07-15 12:00:00")
         .output()
         .expect("run % menu probe");
@@ -106,7 +192,17 @@ pub(crate) fn menu_clip_disabled(
     row["disabled_reason"].as_str().map(str::to_string)
 }
 
-fn parse_clip(vault: &std::path::Path, draft: &str) -> (bool, Option<String>) {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClipAnchor {
+    pub(crate) line: u64,
+    pub(crate) kind: String,
+    pub(crate) text: String,
+}
+
+fn parse_clip(
+    vault: &std::path::Path,
+    draft: &str,
+) -> (bool, Option<String>, Vec<ClipAnchor>) {
     let output = bob_command()
         .arg("capture-parse")
         .arg("-f")
@@ -126,12 +222,58 @@ fn parse_clip(vault: &std::path::Path, draft: &str) -> (bool, Option<String>) {
         .iter()
         .filter(|d| d["severity"] == "error")
         .collect();
+    let anchors = json["spans"]
+        .as_array()
+        .map(|spans| {
+            spans
+                .iter()
+                .filter(|span| span["directive"] == "clip")
+                .map(|span| ClipAnchor {
+                    line: span["anchor"]["line"].as_u64().unwrap_or(0),
+                    kind: span["anchor"]["kind"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string(),
+                    text: span["anchor"]["text"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     if errors.is_empty() {
-        (true, None)
+        (true, None, anchors)
     } else {
         let code = errors[0]["code"].as_str().map(str::to_string);
-        (false, code)
+        (false, code, anchors)
     }
+}
+
+/// Every per-site `clips[]` anchor across all captured items, in order.
+fn clip_site_anchors(json: &serde_json::Value) -> Vec<ClipAnchor> {
+    capture_items(json)
+        .into_iter()
+        .flat_map(|item| {
+            item["clips"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|site| ClipAnchor {
+                    line: site["anchor"]["line"].as_u64().unwrap_or(0),
+                    kind: site["anchor"]["kind"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string(),
+                    text: site["anchor"]["text"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string(),
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 fn dry_run_clip(
@@ -285,6 +427,12 @@ fn assert_preview_rows_match_commit_and_bytes(
 }
 
 /// Check one draft on all four surfaces and assert invariant 3.
+///
+/// Every `%c` site is probed independently on the `%` menu. Accepted
+/// drafts compare parse-span anchors with per-site `clips[]` anchors and
+/// require identical dry-run and commit `clips[]`. Refused drafts require
+/// every site disabled, one shared code on parse, dry-run, and commit,
+/// and an untouched clipboard sentinel.
 pub(crate) fn assert_four_surfaces(
     name: &str,
     draft: &str,
@@ -301,8 +449,9 @@ pub(crate) fn assert_four_surfaces(
         &sentinel,
     );
 
-    let menu_disabled = menu_clip_disabled(&vault, draft);
-    let (parse_ok, parse_code) = parse_clip(&vault, draft);
+    let menu_per_site = menu_clip_disabled_per_site(&vault, draft);
+    let menu_disabled = menu_per_site.first().cloned().flatten();
+    let (parse_ok, parse_code, parse_anchors) = parse_clip(&vault, draft);
     let (dry_run_ok, dry_run_code, dry_run_json) =
         dry_run_clip(&vault, draft, &clipboard);
     // The dry run already ran the scripted clipboard on accepted drafts;
@@ -312,6 +461,18 @@ pub(crate) fn assert_four_surfaces(
         commit_clip(&vault, draft, &clipboard);
     let sentinel_touched = sentinel.exists();
 
+    if expect_ok {
+        assert!(
+            menu_per_site.iter().all(|site| site.is_none()),
+            "{name}: every site must be menu-enabled for {draft:?} (menu: {menu_per_site:?}, parse code: {parse_code:?})"
+        );
+    } else {
+        assert!(
+            !menu_per_site.is_empty()
+                && menu_per_site.iter().all(|site| site.is_some()),
+            "{name}: every site must be menu-disabled for {draft:?} (menu: {menu_per_site:?})"
+        );
+    }
     let menu_enabled = menu_disabled.is_none();
     assert_eq!(
         menu_enabled, parse_ok,
@@ -329,7 +490,33 @@ pub(crate) fn assert_four_surfaces(
         parse_ok, expect_ok,
         "{name}: expected ok={expect_ok} for {draft:?} (parse code: {parse_code:?}, dry-run code: {dry_run_code:?}, commit code: {commit_code:?})"
     );
-    if !expect_ok {
+    if expect_ok {
+        let (dry_run, commit) =
+            match (dry_run_json.as_ref(), commit_json.as_ref()) {
+                (Some(dry_run), Some(commit)) => (dry_run, commit),
+                _ => panic!(
+                "{name}: accepted draft must return JSON on dry-run and commit"
+            ),
+            };
+        let clip_anchors = clip_site_anchors(dry_run);
+        assert_eq!(
+            parse_anchors, clip_anchors,
+            "{name}: parse-span anchors must equal clips[] anchors for {draft:?}"
+        );
+        let commit_anchors = clip_site_anchors(commit);
+        assert_eq!(
+            clip_anchors, commit_anchors,
+            "{name}: dry-run and commit clips[] anchors differ for {draft:?}"
+        );
+    } else {
+        assert_eq!(
+            parse_code, dry_run_code,
+            "{name}: parse and dry-run codes differ for {draft:?}"
+        );
+        assert_eq!(
+            dry_run_code, commit_code,
+            "{name}: dry-run and commit codes differ for {draft:?}"
+        );
         assert!(
             !sentinel_touched,
             "{name}: refused draft must never read the clipboard: {draft:?}"
@@ -344,10 +531,16 @@ pub(crate) fn assert_four_surfaces(
 
     Surfaces {
         menu_disabled,
+        menu_per_site,
         parse_code,
+        parse_anchors,
         dry_run_code,
         commit_code,
         sentinel_touched,
         preview_rows,
+        clip_anchors: dry_run_json
+            .as_ref()
+            .map(clip_site_anchors)
+            .unwrap_or_default(),
     }
 }

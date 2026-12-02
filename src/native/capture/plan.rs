@@ -141,9 +141,8 @@ pub(super) struct StagedRefJob {
 
 pub(super) struct PlannedCaptureItem {
     pub(super) result: CaptureItemResult,
-    /// Ordered clip plans for this item, in draft order. Grammar 40 admits
-    /// at most one site, so this holds zero or one element; later phases
-    /// extend the effective-site iterator without touching planners.
+    /// Ordered clip plans for this item, in draft order: one per `%c`
+    /// site, parent first then each child line that owns a `%c`.
     pub(super) clip_plans: Vec<capture_clip::ClipPlan>,
     /// Pomodoro block touches this item reported. The batch loop feeds
     /// them to the block tracker; this field is never serialized.
