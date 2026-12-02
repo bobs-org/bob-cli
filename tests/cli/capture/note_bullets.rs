@@ -354,11 +354,11 @@ fn amp_owner_keeps_target_as_owner() {
 
 #[test]
 fn single_note_markers_are_refused() {
-    for (marker, code) in [
-        ("%s3", "multi_note_marker"),
-        ("%p2", "multi_note_marker"),
-        ("%c", "multi_note_marker"),
-    ] {
+    // `%c` is line-owned on this form (see `clip_surfaces::existing_tasks`),
+    // so only the item-wide schedule and priority markers refuse.
+    for (marker, code) in
+        [("%s3", "multi_note_marker"), ("%p2", "multi_note_marker")]
+    {
         let temp =
             TempDir::new(&format!("bob-cli-note-bullets-marker-{marker}"));
         let vault = temp.path().join("vault");

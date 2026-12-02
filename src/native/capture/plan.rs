@@ -3803,6 +3803,13 @@ fn plan_capture_item_inner(
             dependency_ctx,
             task_theme_context,
             &mut planned,
+            MultiNoteClip {
+                snapshot: clip_snapshot,
+                reservations: clip_reservations,
+                parent_line: clip_parent_line,
+                parent_start: clip_parent_start,
+                parent_end: clip_parent_end,
+            },
         )?;
         return Ok(planned);
     }
@@ -4125,11 +4132,6 @@ fn plan_capture_item_inner(
     .transpose()?;
     let indent_unit = child_indent.as_deref().unwrap_or("\t").to_string();
     let is_multi_note = is_multi_note_capture(&parsed, request);
-    // The multi-note form places no clip site yet: refuse before any
-    // clipboard provider runs instead of reading and then refusing.
-    if is_multi_note && parsed.has_clip_site() {
-        refuse_multi_note_markers(&parsed, request)?;
-    }
     stamp_child_site_sources(&mut parsed.sub_bullets);
     // Bodyless `%n %c` and section-list slots (`@notes#Ideas` / `- %c`)
     // file their clip lines directly with no wrapper, like notebook
@@ -4163,8 +4165,15 @@ fn plan_capture_item_inner(
     } else {
         &indent_unit
     };
+    // A multi-note item plans its sites itself, relative to each note
+    // block it files, so the clipboard is planned once per item.
+    let item_clip_sites = if is_multi_note {
+        Vec::new()
+    } else {
+        effective_clip_sites(&parsed, request.forced_clip.as_ref())
+    };
     let mut clip_sites = plan_clip_sites(
-        &effective_clip_sites(&parsed, request.forced_clip.as_ref()),
+        &item_clip_sites,
         clip_indent,
         &indent_unit,
         "",
@@ -5009,6 +5018,13 @@ fn plan_capture_item_inner(
             dependency_ctx,
             task_theme_context,
             sub_bullet_retype,
+            MultiNoteClip {
+                snapshot: clip_snapshot,
+                reservations: clip_reservations,
+                parent_line: clip_parent_line,
+                parent_start: clip_parent_start,
+                parent_end: clip_parent_end,
+            },
         );
     }
     let mut note_plan = match &parsed.kind {
@@ -6077,45 +6093,238 @@ fn merged_drawer_clip_carrier(header: AuthoredSubBullet) -> AuthoredSubBullet {
     }
 }
 
-/// Render a group's nested bullets beneath its head at `head` depth: each
-/// bullet carries one `indent_unit` per level below the head, so a deeper
-/// authored subtree keeps its shape. Empty bodies render nothing.
-pub(super) fn render_nested_sub_bullets(
-    head: capture_language::AuthoredDepth,
-    nested: &[AuthoredSubBullet],
-    indent_unit: &str,
-) -> Vec<String> {
-    nested
-        .iter()
-        .filter_map(|child| {
-            let text = child.body.trim();
-            if text.is_empty() {
-                return None;
-            }
-            let units = child.depth.level().saturating_sub(head.level());
-            Some(format!(
-                "{}- {text}",
-                indent_unit.repeat(usize::from(units))
-            ))
-        })
-        .collect()
-}
-
 /// Render each admitted top-level requirement and its complete authored
-/// subtree as a relative block for `insert_reqs`.
+/// subtree as a relative block for `insert_reqs`. A requirement's own clip
+/// rows (the screenshot draft `- [ ] Fix issue %c`) and its children's
+/// clip rows splice into that subtree, so they stay the requirement's
+/// notes.
 fn render_existing_req_groups(
     sub_bullets: &[AuthoredSubBullet],
+    clip_sites: &[PlannedClipSite],
     indent_unit: &str,
-) -> Vec<String> {
-    capture_language::drawer_bullet_groups(sub_bullets)
-        .into_iter()
-        .filter_map(|(start, end)| {
-            let group = &sub_bullets[start..end];
-            let root = group.first()?;
-            root.req?;
-            Some(render_req_subtree(group, root.depth.level(), indent_unit))
-        })
-        .collect()
+    placed: &mut HashSet<usize>,
+) -> Result<Vec<Vec<BlockRow>>, CaptureError> {
+    let mut blocks = Vec::new();
+    for (start, end) in capture_language::drawer_bullet_groups(sub_bullets) {
+        let group = &sub_bullets[start..end];
+        let Some(root) = group.first() else {
+            continue;
+        };
+        if root.req.is_none() {
+            continue;
+        }
+        let root_depth = root.depth.level();
+        let owned = sites_owned_by(group, clip_sites);
+        placed.extend(owned.iter().filter_map(
+            |planned| match planned.site.owner {
+                ClipSiteOwner::Child { ordinal } => Some(ordinal),
+                ClipSiteOwner::Parent => None,
+            },
+        ));
+        let rows = assemble_rows_with_sites(group, &owned, |bullet| {
+            let units =
+                usize::from(bullet.depth.level().saturating_sub(root_depth));
+            format!("{}- {}", indent_unit.repeat(units), bullet.body.trim())
+        })?;
+        blocks.push(rows);
+    }
+    Ok(blocks)
+}
+
+/// One block a multi-note item files under its existing task: an authored
+/// note with its clip rows in place, or a slot's / the header's clip rows
+/// alone.
+pub(super) struct MultiNoteBlock {
+    pub(super) text: String,
+    pub(super) rows: Vec<BlockRow>,
+    pub(super) clip_only: bool,
+}
+
+impl MultiNoteBlock {
+    fn clip_only(lines: Vec<String>) -> Self {
+        Self {
+            text: String::new(),
+            rows: rows_with_role(&lines, output::PreviewRowRole::Clip),
+            clip_only: true,
+        }
+    }
+}
+
+/// The rows a child site planned, for a slot or a drawer title whose
+/// clip files as its own block.
+fn child_site_lines(
+    clip_sites: &[PlannedClipSite],
+    ordinal: usize,
+    placed: &mut HashSet<usize>,
+) -> Result<Vec<String>, CaptureError> {
+    let planned = clip_sites
+        .iter()
+        .find(|planned| planned.site.owner == ClipSiteOwner::Child { ordinal })
+        .ok_or_else(|| {
+            CaptureError::io(format!(
+                "clip placement invariant failed: the `%c` on child {ordinal} was not planned"
+            ))
+        })?;
+    if !placed.insert(ordinal) {
+        return Err(CaptureError::io(format!(
+            "clip placement invariant failed: the `%c` on child {ordinal} was placed twice"
+        )));
+    }
+    Ok(planned.plan.output.lines.clone())
+}
+
+/// One multi-note block rooted at `group[0]`: a slot files its clip rows
+/// in place; otherwise the note and its nested bullets render relative to
+/// the root, with every owned site spliced after its anchor's subtree.
+/// An empty non-slot root files nothing, as before.
+pub(super) fn multi_note_block(
+    group: &[AuthoredSubBullet],
+    clip_sites: &[PlannedClipSite],
+    indent_unit: &str,
+    placed: &mut HashSet<usize>,
+) -> Result<Option<MultiNoteBlock>, CaptureError> {
+    let Some(root) = group.first() else {
+        return Ok(None);
+    };
+    if root.slot {
+        let ordinal = root
+            .source
+            .as_ref()
+            .map(|source| source.ordinal)
+            .ok_or_else(|| {
+                CaptureError::io(
+                    "clip placement invariant failed: a slot carries no source",
+                )
+            })?;
+        return Ok(Some(MultiNoteBlock::clip_only(child_site_lines(
+            clip_sites, ordinal, placed,
+        )?)));
+    }
+    let text = root.body.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let base = root.depth.level();
+    let bullets = group
+        .iter()
+        .filter(|bullet| bullet.slot || !bullet.body.trim().is_empty())
+        .cloned()
+        .collect::<Vec<_>>();
+    let owned = sites_owned_by(&bullets, clip_sites);
+    placed.extend(owned.iter().filter_map(
+        |planned| match planned.site.owner {
+            ClipSiteOwner::Child { ordinal } => Some(ordinal),
+            ClipSiteOwner::Parent => None,
+        },
+    ));
+    let rows = assemble_rows_with_sites(&bullets, &owned, |bullet| {
+        let units = usize::from(bullet.depth.level().saturating_sub(base));
+        format!("{}- {}", indent_unit.repeat(units), bullet.body.trim())
+    })?;
+    Ok(Some(MultiNoteBlock {
+        text: text.to_string(),
+        rows,
+        clip_only: false,
+    }))
+}
+
+/// Notes, drawers, and the first parent details a multi-note item has
+/// filed so far, in draft order.
+#[derive(Default)]
+struct MultiNoteFiling {
+    notes: Vec<crate::native::capture::SubBulletNoteJson>,
+    /// Print-only requirement blocks with clip rows; they lead the human
+    /// preview because requirements file first.
+    requirement_previews: Vec<crate::native::capture::SubBulletNoteJson>,
+    drawers: Vec<DrawerJson>,
+    seen_drawer_keys: std::collections::BTreeSet<String>,
+    first_parent_line: Option<usize>,
+    first_parent_text: Option<String>,
+    first_parent_status_symbol: Option<char>,
+    first_parent_status_name: Option<String>,
+    first_block_id: Option<String>,
+    first_placement: Option<Placement>,
+}
+
+impl MultiNoteFiling {
+    fn record_parent(&mut self, plan: &CaptureWritePlan) {
+        if self.first_parent_line.is_none() {
+            if let Some(details) = plan.sub_bullet.as_ref() {
+                self.first_parent_line = Some(details.parent_line);
+                self.first_parent_text = Some(details.parent_text.clone());
+                self.first_parent_status_symbol =
+                    Some(details.parent_status_symbol);
+                self.first_parent_status_name =
+                    Some(details.parent_status_name.clone());
+                self.first_block_id = details.block_id.clone();
+                self.first_placement = Some(plan.placement);
+            }
+        } else if self.first_placement.is_none() {
+            self.first_placement = Some(plan.placement);
+        }
+    }
+
+    fn file(
+        &mut self,
+        plan: &CaptureWritePlan,
+        block: MultiNoteBlock,
+        capture_block: &str,
+    ) {
+        self.record_parent(plan);
+        let drawer = plan.sub_bullet.as_ref().and_then(|d| d.drawer.clone());
+        if let Some(drawer_info) = drawer.as_ref()
+            && self.seen_drawer_keys.insert(drawer_info.key.clone())
+        {
+            self.drawers.push(drawer_info.clone());
+        }
+        let roles = block.rows.iter().map(|row| row.role).collect::<Vec<_>>();
+        let rows = output::PreviewRowJson::from_block(capture_block, &roles);
+        // JSON keeps reporting the authored note only; clip rows reach
+        // the wire through `clips[]` and the `task_blocks` diff.
+        let (task_line, sub_bullets) = if block.clip_only {
+            (String::new(), Vec::new())
+        } else {
+            let mut authored = block
+                .rows
+                .iter()
+                .filter(|row| row.role != output::PreviewRowRole::Clip)
+                .map(|row| row.text.clone());
+            let task_line = authored.next().unwrap_or_default();
+            (task_line, authored.collect())
+        };
+        self.notes.push(crate::native::capture::SubBulletNoteJson {
+            text: block.text,
+            task_line,
+            sub_bullets,
+            drawer,
+            rows,
+            print_only: block.clip_only,
+        });
+    }
+
+    /// Show a requirement block that carries clip rows in the human
+    /// preview, in filing order. Requirements report through
+    /// `requirements`, so the entry never reaches the wire.
+    fn preview_requirement(&mut self, rows: &[BlockRow]) {
+        if rows
+            .iter()
+            .all(|row| row.role != output::PreviewRowRole::Clip)
+        {
+            return;
+        }
+        let block = block_text(rows);
+        let roles = rows.iter().map(|row| row.role).collect::<Vec<_>>();
+        self.requirement_previews.push(
+            crate::native::capture::SubBulletNoteJson {
+                text: String::new(),
+                task_line: String::new(),
+                sub_bullets: Vec::new(),
+                drawer: None,
+                rows: output::PreviewRowJson::from_block(&block, &roles),
+                print_only: true,
+            },
+        );
+    }
 }
 
 /// Render an admitted same-line requirement plus every authored child.
@@ -6144,24 +6353,6 @@ fn render_same_line_req_block(
         output::PreviewRowRole::Clip,
     ));
     Ok(block_text(&rows))
-}
-
-/// Render a requirement group's bullets with indentation relative to its
-/// depth-1 root. Requirement and note children retain their authored order.
-fn render_req_subtree(
-    group: &[AuthoredSubBullet],
-    root_depth: u8,
-    indent_unit: &str,
-) -> String {
-    group
-        .iter()
-        .map(|bullet| {
-            let units =
-                usize::from(bullet.depth.level().saturating_sub(root_depth));
-            format!("{}- {}", indent_unit.repeat(units), bullet.body.trim())
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 pub(super) fn capture_kind_label(kind: &CaptureKind) -> &'static str {
@@ -6331,7 +6522,12 @@ fn read_staged_task_line(
 fn relationship_only_existing_owner(
     parsed: &ParsedCaptureText,
 ) -> Option<ParsedDependencyTarget> {
-    if !parsed.body.trim().is_empty() || !parsed.sub_bullets.is_empty() {
+    // A header `%c` (or `--clip`) files clipboard notes on the owner, so
+    // the item writes notes too and plans through the clipboard-notes path.
+    if !parsed.body.trim().is_empty()
+        || !parsed.sub_bullets.is_empty()
+        || parsed.has_clip_site()
+    {
         return None;
     }
     let target = parsed.dependency_target.as_ref()?;
@@ -6366,8 +6562,14 @@ fn plan_link_note_bullets(
     dependency_ctx: &mut DependencyContext,
     task_theme_context: &mut CaptureTaskThemeContext,
     link_plan: &mut PlannedCaptureItem,
+    clip: MultiNoteClip<'_>,
 ) -> Result<(), CaptureError> {
-    if parsed.sub_bullets.is_empty() {
+    // A header `%c` (or `--clip`) files clip notes on the linked task even
+    // without authored bullets.
+    if parsed.sub_bullets.is_empty()
+        && !parsed.has_clip_site()
+        && request.forced_clip.is_none()
+    {
         return Ok(());
     }
 
@@ -6377,7 +6579,6 @@ fn plan_link_note_bullets(
         target: SubBulletTarget::BlockId(block_id.to_string()),
         section: None,
     };
-    note_item.clip = None;
     note_item.scheduled_offset = None;
     note_item.priority_level = None;
     note_item.snooze = None;
@@ -6400,6 +6601,7 @@ fn plan_link_note_bullets(
         dependency_ctx,
         task_theme_context,
         None,
+        clip,
     )?;
     link_plan.result.notes = notes_plan.result.notes;
     link_plan.result.drawers = notes_plan.result.drawers;
@@ -6413,6 +6615,9 @@ fn plan_link_note_bullets(
     link_plan.result.parent_status_symbol =
         notes_plan.result.parent_status_symbol;
     link_plan.result.parent_status_name = notes_plan.result.parent_status_name;
+    link_plan.result.clip = notes_plan.result.clip;
+    link_plan.result.clips = notes_plan.result.clips;
+    link_plan.clip_plans.extend(notes_plan.clip_plans);
     link_plan.task_block_refs.extend(notes_plan.task_block_refs);
     link_plan.pomodoro_refs.extend(notes_plan.pomodoro_refs);
     Ok(())
@@ -6566,7 +6771,9 @@ pub(super) fn append_block_id(line: &mut String, block_id: &str) {
 
 /// Whether this parsed item is the multi-note form: a note-less
 /// `@route+id` (or `@route+id#drawer`) with at least one first-level
-/// bullet. Forced destinations keep their old single-note behavior.
+/// bullet, or a header-only `%c` (or `--clip`) whose `&`, `*`, or `~`
+/// keep the target as owner (`@route+id &dep %c`). Forced destinations
+/// keep their old single-note behavior.
 fn is_multi_note_capture(
     parsed: &ParsedCaptureText,
     request: &CaptureRequest,
@@ -6584,10 +6791,16 @@ fn is_multi_note_capture(
     if !parsed.body.trim().is_empty() {
         return false;
     }
+    let has_relationships = !parsed.dependencies.is_empty()
+        || !parsed.blocked_tasks.is_empty()
+        || !parsed.relations.is_empty();
     parsed
         .sub_bullets
         .iter()
         .any(|bullet| bullet.depth.is_first())
+        || (parsed.sub_bullets.is_empty()
+            && has_relationships
+            && (parsed.has_clip_site() || request.forced_clip.is_some()))
 }
 
 /// Whether this parsed item is the clipboard-notes form: a note-less
@@ -6629,52 +6842,37 @@ fn is_clip_note_capture(
     true
 }
 
-/// Item-wide single-note markers never spread over every note, and the
-/// multi-note form places no clip site yet (that family is a later phase's
-/// work): refuse a schedule, a priority, any `%c` on any line, or `--clip`,
-/// in that order. Copy is personalized with the user's route (the shared
-/// resolver owns it). The item planner runs this before clipboard I/O.
+/// Item-wide single-note markers never spread over every note: refuse a
+/// schedule or a priority, in that order, with copy personalized by the
+/// user's route (the shared resolver owns it). `%c` is line-owned and
+/// `--clip` is a header `%c`, so neither refuses here. The item planner
+/// runs this before clipboard I/O.
 pub(super) fn refuse_multi_note_markers(
     parsed: &ParsedCaptureText,
-    request: &CaptureRequest,
+    _request: &CaptureRequest,
 ) -> Result<(), CaptureError> {
-    if let Some(offset) = parsed.scheduled_offset {
-        return Err(CaptureError::usage_code(
-            crate::native::capture_language::multi_note_schedule_error_for(
-                parsed.route.as_deref(),
-                offset,
-            ),
-            "multi_note_marker",
-        ));
-    }
-    if let Some(level) = parsed.priority_level {
-        return Err(CaptureError::usage_code(
-            crate::native::capture_language::multi_note_priority_error_for(
-                parsed.route.as_deref(),
-                level,
-            ),
-            "multi_note_marker",
-        ));
-    }
-    if parsed.has_clip_site() {
-        return Err(CaptureError::usage_code(
-            crate::native::capture_language::multi_note_clip_message(
-                parsed.route.as_deref(),
-                &parsed.body,
-            ),
-            "multi_note_marker",
-        ));
-    }
-    if request.forced_clip.is_some() {
-        let route = parsed.route.as_deref().unwrap_or("this task");
-        return Err(CaptureError::usage_code(
-            format!(
-                "`--clip` decorates a single note: put the note on the `{route}` line to clip it (`{route} Call Morgan --clip`)"
-            ),
-            "multi_note_marker",
-        ));
+    if let Some(message) =
+        crate::native::capture_language::multi_note_marker_message(
+            parsed.route.as_deref(),
+            parsed.scheduled_offset,
+            parsed.priority_level,
+            false,
+            false,
+        )
+    {
+        return Err(CaptureError::usage_code(message, "multi_note_marker"));
     }
     Ok(())
+}
+
+/// The shared clipboard state and parent-line coordinates a multi-note
+/// item plans its line-owned sites against.
+pub(super) struct MultiNoteClip<'a> {
+    pub(super) snapshot: &'a mut ClipSnapshot,
+    pub(super) reservations: &'a mut capture_clip::ClipReservations,
+    pub(super) parent_line: usize,
+    pub(super) parent_start: usize,
+    pub(super) parent_end: usize,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -6694,6 +6892,7 @@ pub(super) fn plan_multi_note_sub_bullet_item(
         Option<String>,
         SubBulletTarget,
     )>,
+    clip: MultiNoteClip<'_>,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     refuse_multi_note_markers(&parsed, request)?;
     let CaptureKind::SubBullet {
@@ -6722,23 +6921,52 @@ pub(super) fn plan_multi_note_sub_bullet_item(
     // field. Computed once before any notes stage.
     let child_indent = child_indent_unit(planner, &target)
         .unwrap_or_else(|_| "\t".to_string());
+    // Every line-owned site plans once against the shared snapshot, with
+    // rows relative to the block it lands in; the header's site (or
+    // `--clip`) keeps the clipboard-notes form's bytes.
+    let mut parsed = parsed;
+    stamp_child_site_sources(&mut parsed.sub_bullets);
+    let mut clip_sites = plan_clip_sites(
+        &multi_note_effective_clip_sites(
+            &parsed,
+            request.forced_clip.as_ref(),
+            glued_section.is_some(),
+        ),
+        "",
+        &child_indent,
+        "",
+        clip.snapshot,
+        clip.reservations,
+        &request.bob_dir,
+        now,
+        request.no_clip,
+        request.dry_run,
+        warnings,
+    )?;
+    attach_clip_site_wires(
+        &mut clip_sites,
+        &parsed,
+        clip.parent_line,
+        clip.parent_start,
+        clip.parent_end,
+    );
     let groups = crate::native::capture_language::drawer_bullet_groups(
         &parsed.sub_bullets,
     );
-    let mut notes: Vec<crate::native::capture::SubBulletNoteJson> = Vec::new();
-    let mut drawers: Vec<DrawerJson> = Vec::new();
-    let mut seen_drawer_keys: std::collections::BTreeSet<String> =
-        std::collections::BTreeSet::new();
-    let mut first_parent_line: Option<usize> = None;
-    let mut first_parent_text: Option<String> = None;
-    let mut first_parent_status_symbol: Option<char> = None;
-    let mut first_parent_status_name: Option<String> = None;
-    let mut first_block_id: Option<String> = None;
-    let mut first_placement: Option<Placement> = None;
+    let mut filed = MultiNoteFiling::default();
+    let mut placed = HashSet::new();
     let mut requirement_writes = Vec::new();
-    let req_blocks =
-        render_existing_req_groups(&parsed.sub_bullets, &child_indent);
-    if !req_blocks.is_empty() {
+    let req_rows = render_existing_req_groups(
+        &parsed.sub_bullets,
+        &clip_sites,
+        &child_indent,
+        &mut placed,
+    )?;
+    if !req_rows.is_empty() {
+        let req_blocks = req_rows
+            .iter()
+            .map(|rows| block_text(rows))
+            .collect::<Vec<_>>();
         let (plan, report) = plan_insert_reqs_capture(
             planner,
             &request.bob_dir,
@@ -6749,88 +6977,59 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             &req_blocks,
             request.dry_run,
         )?;
-        if let Some(details) = plan.sub_bullet.as_ref() {
-            first_parent_line = Some(details.parent_line);
-            first_parent_text = Some(details.parent_text.clone());
-            first_parent_status_symbol = Some(details.parent_status_symbol);
-            first_parent_status_name = Some(details.parent_status_name.clone());
-            first_block_id = details.block_id.clone();
-            first_placement = Some(plan.placement);
+        filed.record_parent(&plan);
+        for rows in &req_rows {
+            filed.preview_requirement(rows);
         }
         requirement_writes.push(report);
     }
     // Plan notes in draft order against staged content, so one refusal
-    // rolls the whole draft back.
-    if let Some(glued) = glued_section.clone() {
-        for (start, end) in groups {
-            let header = &parsed.sub_bullets[start];
-            let nested = &parsed.sub_bullets[start + 1..end];
-            if header.req.is_some() {
-                continue;
-            }
-            // In a glued drawer item every first-level bullet is already
-            // inside the drawer, and drawer shortcuts are refused as
-            // `drawer_bullet_position`.
-            let text = header.body.trim().to_string();
-            if text.is_empty() {
-                continue;
-            }
-            let mut capture_block = format!("- {text}");
-            let sub_json =
-                render_nested_sub_bullets(header.depth, nested, &child_indent);
-            for line in &sub_json {
-                capture_block.push_str(&format!("\n{line}"));
-            }
-            let task_line = format!("- {text}");
-            let plan = plan_sub_bullet_capture(
+    // rolls the whole draft back. Each note block carries its own lines'
+    // clip rows; a slot files its clip rows in its own place.
+    let file_block = |planner: &mut CaptureBatchPlanner,
+                      warnings: &mut Vec<CaptureWarning>,
+                      filed: &mut MultiNoteFiling,
+                      selector: Option<&DrawerSelector>,
+                      block: MultiNoteBlock|
+     -> Result<(), CaptureError> {
+        if block.rows.is_empty() {
+            // A `--dry-run --no-clip` slot or header writes nothing; the
+            // parent and drawer still validate read-only.
+            validate_sub_bullet_parent(
                 planner,
                 &request.bob_dir,
                 &target,
                 &route,
                 &effective_target,
-                Some(&glued),
-                &capture_block,
-                warnings,
             )?;
-            if first_parent_line.is_none() {
-                if let Some(details) = plan.sub_bullet.as_ref() {
-                    first_parent_line = Some(details.parent_line);
-                    first_parent_text = Some(details.parent_text.clone());
-                    first_parent_status_symbol =
-                        Some(details.parent_status_symbol);
-                    first_parent_status_name =
-                        Some(details.parent_status_name.clone());
-                    first_block_id = details.block_id.clone();
-                    first_placement = Some(plan.placement);
-                }
-            } else if first_placement.is_none() {
-                first_placement = Some(plan.placement);
-            }
-            let drawer =
-                plan.sub_bullet.as_ref().and_then(|d| d.drawer.clone());
-            if let Some(ref drawer_info) = drawer {
-                let key = drawer_info.key.clone();
-                if seen_drawer_keys.insert(key) {
-                    drawers.push(drawer_info.clone());
-                }
-            }
-            notes.push(crate::native::capture::SubBulletNoteJson {
-                text: text.clone(),
-                task_line: task_line.clone(),
-                sub_bullets: sub_json,
-                drawer,
-            });
+            return Ok(());
         }
-    } else {
-        for (start, end) in groups {
-            let header = &parsed.sub_bullets[start];
-            let nested = &parsed.sub_bullets[start + 1..end];
-            if header.req.is_some() {
-                continue;
-            }
-            if let Some(selector) = header.drawer.clone() {
-                // Drawer bullets file each nested bullet as its own note.
-                if nested.is_empty() {
+        let capture_block = block_text(&block.rows);
+        let plan = plan_sub_bullet_capture(
+            planner,
+            &request.bob_dir,
+            &target,
+            &route,
+            &effective_target,
+            selector,
+            &capture_block,
+            warnings,
+        )?;
+        filed.file(&plan, block, &capture_block);
+        Ok(())
+    };
+    for (start, end) in groups {
+        let header = &parsed.sub_bullets[start];
+        let group = &parsed.sub_bullets[start..end];
+        if header.req.is_some() {
+            continue;
+        }
+        match (glued_section.as_ref(), header.drawer.clone()) {
+            // Drawer bullets file each nested bullet as its own note, then
+            // the drawer title's own clip rows as entries of that drawer.
+            (None, Some(selector)) => {
+                let nested = &group[1..];
+                if nested.is_empty() && header.clip.is_none() {
                     return Err(CaptureError::usage_code(
                         crate::native::capture_language::empty_drawer_bullet_error(),
                         "empty_drawer_bullet",
@@ -6842,119 +7041,104 @@ pub(super) fn plan_multi_note_sub_bullet_item(
                         capture_language::AuthoredDepth::NESTED,
                     )
                 {
-                    let child = &nested[note_start];
-                    let child_text = child.body.trim().to_string();
-                    if child_text.is_empty() {
-                        continue;
-                    }
-                    let note_sub_bullets = render_nested_sub_bullets(
-                        child.depth,
-                        &nested[note_start + 1..note_end],
+                    if let Some(block) = multi_note_block(
+                        &nested[note_start..note_end],
+                        &clip_sites,
                         &child_indent,
-                    );
-                    let task_line = format!("- {child_text}");
-                    let mut capture_block = task_line.clone();
-                    for line in &note_sub_bullets {
-                        capture_block.push_str(&format!("\n{line}"));
+                        &mut placed,
+                    )? {
+                        file_block(
+                            planner,
+                            warnings,
+                            &mut filed,
+                            Some(&selector),
+                            block,
+                        )?;
                     }
-                    let plan = plan_sub_bullet_capture(
+                }
+                if header.clip.is_some() {
+                    let ordinal = header
+                        .source
+                        .as_ref()
+                        .map(|source| source.ordinal)
+                        .unwrap_or(start + 1);
+                    file_block(
                         planner,
-                        &request.bob_dir,
-                        &target,
-                        &route,
-                        &effective_target,
-                        Some(&selector),
-                        &capture_block,
                         warnings,
+                        &mut filed,
+                        Some(&selector),
+                        MultiNoteBlock::clip_only(child_site_lines(
+                            &clip_sites,
+                            ordinal,
+                            &mut placed,
+                        )?),
                     )?;
-                    if first_parent_line.is_none()
-                        && let Some(details) = plan.sub_bullet.as_ref()
-                    {
-                        first_parent_line = Some(details.parent_line);
-                        first_parent_text = Some(details.parent_text.clone());
-                        first_parent_status_symbol =
-                            Some(details.parent_status_symbol);
-                        first_parent_status_name =
-                            Some(details.parent_status_name.clone());
-                        first_block_id = details.block_id.clone();
-                        first_placement = Some(plan.placement);
-                    }
-                    let drawer =
-                        plan.sub_bullet.as_ref().and_then(|d| d.drawer.clone());
-                    if let Some(ref drawer_info) = drawer {
-                        let key = drawer_info.key.clone();
-                        if seen_drawer_keys.insert(key) {
-                            drawers.push(drawer_info.clone());
-                        }
-                    }
-                    notes.push(crate::native::capture::SubBulletNoteJson {
-                        text: child_text.clone(),
-                        task_line,
-                        sub_bullets: note_sub_bullets,
-                        drawer,
-                    });
                 }
-            } else {
-                // Plain notes: one note per first-level bullet plus its
-                // nested children.
-                let header_text = header.body.trim().to_string();
-                if header_text.is_empty() {
-                    continue;
-                }
-                let mut capture_block = format!("- {header_text}");
-                let sub_json = render_nested_sub_bullets(
-                    header.depth,
-                    nested,
+            }
+            // A glued drawer files every first-level bullet inside it;
+            // plain notes file under the task.
+            (glued, _) => {
+                if let Some(block) = multi_note_block(
+                    group,
+                    &clip_sites,
                     &child_indent,
-                );
-                for line in &sub_json {
-                    capture_block.push_str(&format!("\n{line}"));
+                    &mut placed,
+                )? {
+                    file_block(planner, warnings, &mut filed, glued, block)?;
                 }
-                let task_line = format!("- {header_text}");
-                let plan = plan_sub_bullet_capture(
-                    planner,
-                    &request.bob_dir,
-                    &target,
-                    &route,
-                    &effective_target,
-                    None,
-                    &capture_block,
-                    warnings,
-                )?;
-                if first_parent_line.is_none()
-                    && let Some(details) = plan.sub_bullet.as_ref()
-                {
-                    first_parent_line = Some(details.parent_line);
-                    first_parent_text = Some(details.parent_text.clone());
-                    first_parent_status_symbol =
-                        Some(details.parent_status_symbol);
-                    first_parent_status_name =
-                        Some(details.parent_status_name.clone());
-                    first_block_id = details.block_id.clone();
-                    first_placement = Some(plan.placement);
-                }
-                let drawer =
-                    plan.sub_bullet.as_ref().and_then(|d| d.drawer.clone());
-                if let Some(ref drawer_info) = drawer {
-                    let key = drawer_info.key.clone();
-                    if seen_drawer_keys.insert(key) {
-                        drawers.push(drawer_info.clone());
-                    }
-                }
-                notes.push(crate::native::capture::SubBulletNoteJson {
-                    text: header_text.clone(),
-                    task_line,
-                    sub_bullets: sub_json,
-                    drawer,
-                });
             }
         }
     }
-    if notes.is_empty() && requirement_writes.is_empty() {
+    // Placed or refused, never dropped: every child site landed in
+    // exactly one block above.
+    for planned in &clip_sites {
+        if let ClipSiteOwner::Child { ordinal } = planned.site.owner
+            && !placed.contains(&ordinal)
+        {
+            return Err(CaptureError::io(format!(
+                "clip placement invariant failed: the `%c` on child {ordinal} has no anchor in this block"
+            )));
+        }
+    }
+    // The header's `%c` (or `--clip`) files clip notes under the task, or
+    // the glued drawer, after every authored note.
+    if clip_sites
+        .iter()
+        .any(|planned| planned.site.owner == ClipSiteOwner::Parent)
+    {
+        file_block(
+            planner,
+            warnings,
+            &mut filed,
+            glued_section.as_ref(),
+            MultiNoteBlock::clip_only(parent_site_lines(&clip_sites).to_vec()),
+        )?;
+    }
+    let MultiNoteFiling {
+        mut notes,
+        requirement_previews,
+        drawers,
+        mut first_parent_line,
+        mut first_parent_text,
+        mut first_parent_status_symbol,
+        mut first_parent_status_name,
+        first_block_id,
+        first_placement,
+        ..
+    } = filed;
+    let first_block_id = first_block_id.or_else(|| match &effective_target {
+        SubBulletTarget::BlockId(block_id) => Some(block_id.clone()),
+        SubBulletTarget::Ref { .. } => None,
+    });
+    if notes.is_empty()
+        && requirement_writes.is_empty()
+        && clip_sites.is_empty()
+    {
         return Err(CaptureError::io(
             "multi-note capture invariant failed: no notes planned",
         ));
     }
+    let (clip_output, clips) = clip_site_outputs(&clip_sites);
     // Item drawer: the single drawer that received every note, else null.
     let all_have_drawer = notes.iter().all(|note| note.drawer.is_some());
     let item_drawer = if drawers.len() == 1 && all_have_drawer {
@@ -6962,6 +7146,7 @@ pub(super) fn plan_multi_note_sub_bullet_item(
     } else {
         None
     };
+    notes.splice(0..0, requirement_previews);
     let created = date_string(today);
     let kind_label = capture_kind_label(&parsed.kind);
     // Retype reporting, mirroring the single-note path.
@@ -7250,8 +7435,8 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             sub_bullets: Vec::new(),
             notes,
             drawers: drawers.clone(),
-            clip: None,
-            clips: Vec::new(),
+            clip: clip_output,
+            clips,
             schedule_log: None,
             block_id: first_block_id,
             day_file: close_day_file,
@@ -7321,7 +7506,7 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plans: Vec::new(),
+        clip_plans: into_clip_plans(clip_sites),
         pomodoro_refs,
         task_block_refs: {
             let mut refs = task_block_refs;

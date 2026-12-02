@@ -3528,8 +3528,14 @@ fn parse_capture_item_masked<'a>(
                 "Pomodoro link capture cannot be combined with --route, --section, --task, --task-ref, --drawer, or --clip; capture the link alone".to_string(),
             );
         }
+        let link_closes = matches!(
+            aggregate.route.as_ref().map(|route| &route.token.kind),
+            Some(CaptureKind::Pomodoro { close: Some(_), .. })
+        );
         if !has_dependencies {
-            if aggregate.clip.is_some() {
+            // A non-close link files its `%c` as notes on the linked
+            // task; a link close writes a Work Log and keeps refusing.
+            if aggregate.clip.is_some() && link_closes {
                 return Err("Pomodoro link capture cannot be combined with %c"
                     .to_string());
             }
@@ -3798,9 +3804,21 @@ fn parse_capture_item_masked<'a>(
     let is_multi_note_candidate = matches!(kind, CaptureKind::SubBullet { .. })
         && parent_body_is_empty
         && sub_bullets.iter().any(|bullet| bullet.depth.is_first());
+    // `@route+id &dep %c` keeps the target as owner: the line-owned `%c`
+    // files clipboard notes on it, exactly like `@route+id %c`, so it is
+    // not a second action needing task text. Schedule, priority, and the
+    // other task-creation modifiers still need text.
+    let clip_files_notes = matches!(kind, CaptureKind::SubBullet { .. });
+    let needs_text_modifiers = (aggregate.clip.is_some() && !clip_files_notes)
+        || aggregate.scheduled_offset.is_some()
+        || aggregate.priority_level.is_some()
+        || aggregate.snooze.is_some()
+        || aggregate.fresh.is_some()
+        || aggregate.off_clock.is_some();
+    debug_assert!(!needs_text_modifiers || has_creation_modifiers);
     if has_dependencies
         && parent_body_is_empty
-        && (has_creation_modifiers || !sub_bullets.is_empty())
+        && (needs_text_modifiers || !sub_bullets.is_empty())
         && !owner_marker_is_suffixed(
             local_destination_marker.as_deref().unwrap_or(""),
         )
@@ -4216,18 +4234,17 @@ pub(super) fn resolve_sub_bullet_kind(
         && !fresh_present
         && !off_clock_present;
     // A multi-note item decorates one note per bullet, so item-wide
-    // single-note markers are refused with a teaching error. The `%c`
-    // copy is personalized with the user's route and never suggests
-    // dropping typed bullets (phase clip-agree, transitional until
-    // clip-existing-tasks lifts it).
-    let multi_note_marker_error = || {
-        if let Some(offset) = scheduled_offset {
-            super::drawer_bullet::multi_note_schedule_error_for(route, offset)
-        } else if let Some(level) = priority_level {
-            super::drawer_bullet::multi_note_priority_error_for(route, level)
-        } else {
-            super::clip_placement::multi_note_clip_message(route, "")
-        }
+    // single-note markers are refused with a teaching error naming the
+    // user's route. `%c` is line-owned: the header's clip files notes on
+    // the task after the authored notes, so it never refuses here.
+    let multi_note_marker = || {
+        super::drawer_bullet::multi_note_marker_message(
+            route,
+            scheduled_offset,
+            priority_level,
+            fresh_present,
+            off_clock_present,
+        )
     };
     if matches!(kind, CaptureKind::TaskToggle { .. }) {
         if parent_body_is_empty && sub_bullets_is_empty && no_other_item_markers
@@ -4253,7 +4270,7 @@ pub(super) fn resolve_sub_bullet_kind(
             );
         }
         if scheduled_offset.is_some() || priority_level.is_some() {
-            return Err(multi_note_marker_error());
+            return Err(multi_note_marker().unwrap_or_default());
         }
         return Ok(CaptureKind::SubBullet { target, section });
     }
@@ -4276,8 +4293,8 @@ pub(super) fn resolve_sub_bullet_kind(
                         .to_string(),
                 );
             }
-            if !no_other_item_markers {
-                return Err(multi_note_marker_error());
+            if let Some(message) = multi_note_marker() {
+                return Err(message);
             }
             return Ok(CaptureKind::SubBullet {
                 target,
@@ -4305,8 +4322,8 @@ pub(super) fn resolve_sub_bullet_kind(
     }
     if parent_body_is_empty {
         if !sub_bullets_is_empty {
-            if !no_other_item_markers {
-                return Err(multi_note_marker_error());
+            if let Some(message) = multi_note_marker() {
+                return Err(message);
             }
             return Ok(CaptureKind::SubBullet {
                 target,

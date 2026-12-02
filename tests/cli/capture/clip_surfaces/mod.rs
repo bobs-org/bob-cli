@@ -12,6 +12,7 @@
 //! asserted at dry-run and commit only, so the corpus uses plain inline
 //! clipboard bytes everywhere.
 
+mod existing_tasks;
 mod line_owned;
 mod notebooks;
 mod permanent;
@@ -33,6 +34,9 @@ pub(crate) struct Surfaces {
     pub(crate) sentinel_touched: bool,
     pub(crate) preview_rows: Vec<PreviewRow>,
     pub(crate) clip_anchors: Vec<ClipAnchor>,
+    /// Vault-relative Markdown files after the commit (empty on refusal).
+    pub(crate) committed: std::collections::BTreeMap<String, String>,
+    pub(crate) dry_run_json: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -125,6 +129,8 @@ pub(crate) fn assert_four_surfaces_refuse(name: &str, draft: &str) -> Surfaces {
         sentinel_touched: false,
         preview_rows: Vec::new(),
         clip_anchors: Vec::new(),
+        committed: std::collections::BTreeMap::new(),
+        dry_run_json: None,
     }
 }
 
@@ -450,9 +456,21 @@ pub(crate) fn assert_four_surfaces(
     draft: &str,
     expect_ok: bool,
 ) -> Surfaces {
+    assert_four_surfaces_with(name, draft, expect_ok, |_| {})
+}
+
+/// [`assert_four_surfaces`] after `setup` adds fixtures to the standard
+/// vault (a daily note for links, Tasks settings for `&`).
+pub(crate) fn assert_four_surfaces_with(
+    name: &str,
+    draft: &str,
+    expect_ok: bool,
+    setup: impl Fn(&std::path::Path),
+) -> Surfaces {
     let temp = TempDir::new(&format!("bob-cli-clip-surfaces-{name}"));
     let vault = temp.path().join("vault");
     fixture_vault(&vault);
+    setup(&vault);
     let sentinel = temp.path().join("sentinel");
     let _ = fs::remove_file(&sentinel);
     let clipboard = clipboard_with_sentinel(
@@ -554,5 +572,48 @@ pub(crate) fn assert_four_surfaces(
             .as_ref()
             .map(clip_site_anchors)
             .unwrap_or_default(),
+        committed: if commit_ok {
+            markdown_files(&vault)
+        } else {
+            std::collections::BTreeMap::new()
+        },
+        dry_run_json,
     }
+}
+
+/// Every Markdown file under `vault`, keyed by vault-relative path.
+pub(crate) fn markdown_files(
+    vault: &std::path::Path,
+) -> std::collections::BTreeMap<String, String> {
+    fn walk(
+        root: &std::path::Path,
+        dir: &std::path::Path,
+        out: &mut std::collections::BTreeMap<String, String>,
+    ) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path.file_name().is_some_and(|name| name == ".obsidian") {
+                    continue;
+                }
+                walk(root, &path, out);
+            } else if path.extension().is_some_and(|ext| ext == "md") {
+                let relative = path
+                    .strip_prefix(root)
+                    .expect("vault-relative path")
+                    .to_string_lossy()
+                    .into_owned();
+                out.insert(
+                    relative,
+                    fs::read_to_string(&path).expect("read vault note"),
+                );
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(vault, vault, &mut out);
+    out
 }

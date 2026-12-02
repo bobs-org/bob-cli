@@ -106,6 +106,51 @@ pub(super) fn effective_clip_sites(
     sites
 }
 
+/// Multi-note sites with row units relative to the note block each one
+/// lands in. Every bullet of a note-less `@route+id` files as its own
+/// block at the task's child level, so a site's rows drop the levels above
+/// its block's root: the first level for plain notes, requirements, and
+/// glued-drawer notes, and the nested level for a drawer bullet's header
+/// and children (they file into that drawer). The parent site keeps the
+/// clipboard-notes indent.
+pub(super) fn multi_note_effective_clip_sites(
+    parsed: &ParsedCaptureText,
+    forced_clip: Option<&ClipRequest>,
+    glued_drawer: bool,
+) -> Vec<EffectiveClipSite> {
+    let first = capture_language::AuthoredDepth::FIRST.level();
+    let mut base_levels = vec![first; parsed.sub_bullets.len()];
+    if !glued_drawer {
+        for (start, end) in
+            capture_language::drawer_bullet_groups(&parsed.sub_bullets)
+        {
+            let header = &parsed.sub_bullets[start];
+            if header.drawer.is_some() && header.req.is_none() {
+                base_levels[start..end]
+                    .fill(capture_language::AuthoredDepth::NESTED.level());
+            }
+        }
+    }
+    effective_clip_sites(parsed, forced_clip)
+        .into_iter()
+        .map(|mut site| {
+            if let ClipSiteOwner::Child { ordinal } = site.owner
+                && let Some(index) =
+                    parsed.sub_bullets.iter().enumerate().position(
+                        |(index, bullet)| {
+                            child_site_ordinal(index, bullet) == ordinal
+                        },
+                    )
+            {
+                site.row_units = site
+                    .row_units
+                    .saturating_sub(usize::from(base_levels[index]));
+            }
+            site
+        })
+        .collect()
+}
+
 /// Plan one clipboard request against the invocation's shared snapshot
 /// and reservations. `--no-clip` reports `not_read` on a dry run and
 /// refuses a real capture before any provider runs.
@@ -451,6 +496,40 @@ pub(super) fn rows_with_role(
 pub(super) fn assemble_child_rows(
     bullets: &[AuthoredSubBullet],
     sites: &[PlannedClipSite],
+    render: impl Fn(&AuthoredSubBullet) -> String,
+) -> Result<Vec<BlockRow>, CaptureError> {
+    let sites = sites.iter().collect::<Vec<_>>();
+    assemble_rows_with_sites(bullets, &sites, render)
+}
+
+/// The child sites owned by `bullets`, by stable source ordinal. Multi-note
+/// items file each group as its own block, so each block assembles only
+/// the sites its own lines carry.
+pub(super) fn sites_owned_by<'a>(
+    bullets: &[AuthoredSubBullet],
+    sites: &'a [PlannedClipSite],
+) -> Vec<&'a PlannedClipSite> {
+    let ordinals = bullets
+        .iter()
+        .filter_map(|bullet| {
+            bullet.source.as_ref().map(|source| source.ordinal)
+        })
+        .collect::<HashSet<_>>();
+    sites
+        .iter()
+        .filter(|planned| {
+            matches!(
+                planned.site.owner,
+                ClipSiteOwner::Child { ordinal } if ordinals.contains(&ordinal)
+            )
+        })
+        .collect()
+}
+
+/// [`assemble_child_rows`] over an explicit subset of planned sites.
+pub(super) fn assemble_rows_with_sites(
+    bullets: &[AuthoredSubBullet],
+    sites: &[&PlannedClipSite],
     render: impl Fn(&AuthoredSubBullet) -> String,
 ) -> Result<Vec<BlockRow>, CaptureError> {
     let mut placed = vec![false; sites.len()];

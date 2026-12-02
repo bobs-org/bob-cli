@@ -1517,8 +1517,9 @@ One resolver owns every `%c` refusal: the `%` menu row, `capture-parse`,
 the dry-run preview, and the commit refuse the same contexts with the same
 coded, personalized sentence. A disabled `%` menu row carries the commit's
 sentence, and refusals fire before any clipboard provider runs. A note-less
-`@route+id` with first-level bullets refuses `%c` (and `%s`/`%p`) with
-`multi_note_marker`, naming the user's own route.
+`@route+id` with first-level bullets places each line's `%c` like any other
+line; only its item-wide `%s`/`%p` refuse with `multi_note_marker`, naming
+the user's own route.
 
 A bullet holding only `%c` is a slot: the clipboard rows replace that
 bullet at its own depth and position, leaving no empty wrapper. A drawer
@@ -1549,11 +1550,15 @@ was read.
 A site lands beneath its own anchor today: the new task (into **Notes**
 when requirements are present); a note bullet; a requirement, staying under
 it; a drawer title, as its entries; a nested bullet; a slot, in place; the
-same-line existing-task note and clipboard-notes forms; list bullets;
-section bullets and section-list slots; notebook notes and sub-notes;
-project-note `## Tasks` rows, their nested lines, and bold sections;
-Pomodoro notes including bodyless `%n %c`; fan-out members; and
-merge-in. Since grammar 41 a child-line `%c` no longer files onto the
+same-line existing-task note and clipboard-notes forms; every note,
+requirement, drawer bullet, and slot of a note-less `@route+id` (with the
+header's `%c` filed as clip notes after the authored notes); a non-close
+`@route:id` or `^route:id` link and its bullets; `@route+id &dep %c`, as
+clip notes beside the prerequisite; list bullets; section bullets and
+section-list slots; notebook notes and sub-notes; project-note `## Tasks`
+rows, their nested lines, and bold sections; Pomodoro notes including
+bodyless `%n %c`; fan-out members; and merge-in. Since grammar 41 a
+child-line `%c` no longer files onto the
 parent — `Fix thing %c` restores the old parent placement with one edit.
 
 Counted history comes from one clipboard manager, newest first, in the
@@ -2060,7 +2065,7 @@ task; its exact-name (`-e`) and entry-ref (`-P`) targets are
 `^deep-fix` task in `sase.md` and starts its session, and
 `bob capture '@sase:deep-fix=bugs'` links it under `BUGS` and starts that session. The link marker occupies the whole first line and has no body text. A non-close link may be followed by authored child bullets, which use the same multi-note grammar as `@route+block-id`: each first-level bullet and its nested children becomes a note, `- **Title**` and `- #drawer` target drawers, and `- [ ] text` adds a requirement. The link stages first, including any retype, safe prerequisite drop, pull-forward, Pomodoro link, and optional session start; notes are then planned against the staged task text. Both writes commit atomically.
 
-For example, `@cash:goog-exit` followed by `- Call Morgan` and `- **Future Work**` with a nested note links the existing task, then files those notes under it. If the project guard leaves the task unlinked, capture still files and reports the notes after its `not linked` output. Link-close forms such as `@route:id=x` and `^route:id=x` continue to refuse child bullets. Snooze links with children, `%c`, `%s<N>`, `%p<N>`, forced destination flags, and relationship modifiers keep their existing refusals. A token with the complete
+For example, `@cash:goog-exit` followed by `- Call Morgan` and `- **Future Work**` with a nested note links the existing task, then files those notes under it. If the project guard leaves the task unlinked, capture still files and reports the notes after its `not linked` output. Link-close forms such as `@route:id=x` and `^route:id=x` continue to refuse child bullets and `%c`. A non-close link places `%c` on each line like the multi-note form: a bullet's clip lands beneath that bullet, and a header `%c` (`@route:id %c`, `^route:id= %c`) files the clipboard as notes on the linked task after any authored notes. Snooze links with children, `%s<N>`, `%p<N>`, forced destination flags, and relationship modifiers keep their existing refusals. A token with the complete
 `^route:block-id…` shape claims its item; anything else on the item fails with
 an `invalid_pomodoro_link` error instead of becoming task text. Partial shapes
 (`^`, `^fragment`, `^route:`, `^route:block-id#`) are incomplete editing
@@ -3286,8 +3291,10 @@ task relationships need a dependent: add task text or '@note+task-id' for the ta
 The interactive `+` picker is the route for selecting an existing owner.
 
 A relationship-only item with an existing owner edits only the Depends-On and
-BLOCKS lines. It cannot carry `%p<N>`, `%s<N>`, `%…`, or authored child
-bullets because those need task text. Parse emits the ranged error diagnostic
+BLOCKS lines. It cannot carry `%p<N>` or `%s<N>` because those need task
+text. A header `%c` instead files the clipboard as notes on the owner after
+the new relationship line, and first-level bullets switch to the multi-note
+form. Parse emits the ranged error diagnostic
 `relationship_needs_text`, and execution returns the same message. The
 offending token is named in the message; for example:
 
@@ -3429,7 +3436,8 @@ and `job.md#^cleanup` is Do cleanup tasks.
 | RX7 | `@foo+old *job:cleanup`, `Note @foo+old *job:cleanup`; owner `[x]` or `[-]` | Refuse with the closed-owner `*` message; vault bytes are unchanged |
 | RX8 | `+ &foo:bar`, `+ex &foo:bar`, `&foo:bar +`, `*job:cleanup +ex` | Parse needs `task_parent`, no diagnostics; submit refuses with the exact `+` message above; never create a `+…` task |
 | RX9 | `@body+excercise &foo:bar %p2`, `%s3`, or `%` | `relationship_needs_text` in parse and the identical execution error |
-| RX10 | `@body+excercise &foo:bar` plus child `- note` | Same refusal, naming `child bullets` |
+| RX10 | `@body+excercise &foo:bar` plus child `- note` | Multi-note form: links the prerequisite and files `note` under the owner |
+| RX10c | `@body+excercise &foo:bar %c` | Links the prerequisite and files the clipboard as notes under the owner |
 | RX11 | `@body+excercise &foo:bar *foo:bar` | Refuse the cycle with `foo.md^bar -> body.md^excercise -> foo.md^bar` |
 | RX12 | `Waiting @body+excercise &foo:bar` plus child `- detail` | Print the sub-bullet and child, then `⛓`; `under` shows `[ ] → [?]` |
 | RX13 | `@body+excercise#bugs &foo:bar`, `@body+excercise! *job:cleanup`, `^body:excercise=x &foo:bar` | Existing “must be bare” refusals stay unchanged |
@@ -3537,8 +3545,8 @@ error.
 
 **Refusals.** A relation after `x` is an `operator_relation_error`.
 Suffixed owners (`#name`, `=…`, `!`) keep the existing "must be bare"
-refusal. A relation-only item cannot carry `%p<N>`, `%s<N>`, `%…`, or
-authored child bullets (`relationship_needs_text`).
+refusal. A relation-only item cannot carry `%p<N>` or `%s<N>`
+(`relationship_needs_text`); a header `%c` files clip notes on the owner.
 
 **Shell quoting.** Quote `~` where the shell expands it
 (`bob capture 'Fix it ~work:foo'`). In zsh, `~` at a word start can
@@ -7922,10 +7930,18 @@ shortcut is refused because capture never creates an empty drawer. On a
 `^prj` target drawers are the note's `##` sections. With a glued
 drawer and no note text (`@route+id#drawer` + bullets) every bullet files
 inside that drawer. A same-line note (`@route+id <note>` + bullets) still
-nests, and plain uppercase stays literal there. Item-wide `%s<N>`, `%p<N>`, `%c`,
-and `--clip` are refused on this form (see [Clipboard notes](#clipboard-notes)
-for the note-less `%c` shape), while a separate `#type` retypes the
+nests, and plain uppercase stays literal there. Item-wide `%s<N>` and
+`%p<N>` are refused on this form, while a separate `#type` retypes the
 target and `&`, `*`, `~` keep it as owner.
+
+`%c` is line-owned here too. A note's, requirement's, or drawer bullet's
+`%c` files the clipboard beneath that line, a slot (`- %c`) files it in
+place, and a header `%c` (or `--clip`) files it as clip notes on the task,
+or inside a glued drawer, after the authored notes (see
+[Clipboard notes](#clipboard-notes)). The screenshot draft `@route+id` +
+`- [ ] Fix issue %c` adds the requirement with the clipboard nested under
+it. With adjacent targets every task receives identical bytes from one
+clipboard read.
 
 The modifiers do exactly what they do beside a single note. A configured
 complete label (`~other:id|"implemented by"`) completes the owner, and a
@@ -7946,7 +7962,10 @@ A note-less `@route+id` (or `@route+id#drawer`) whose only extra is `%c`
 (or `%c<N>`, or `--clip`) files the clipboard lines as notes directly under
 that task (or drawer), with no wrapper bullet. The parent's status, Task
 Links, schedule, and freshness stamp never change, and the daily note is
-untouched.
+untouched. With first-level bullets the header clip lands after the
+authored notes; with a relationship (`@route+id &dep %c`) it lands after
+the new **DEPENDS ON** line; on a non-close link (`@route:id %c`) it lands
+on the linked task once the link stages.
 
 With adjacent targets, Bob reads the requested clipboard values once and
 places the same notes beneath each task. A long identical value reuses one
@@ -9989,7 +10008,7 @@ complete childless `- #Git` there reports `["section_notes"]`, and `@route:id#` 
 is a Pomodoro name.
 
 `relationship_needs_text` is an error diagnostic, not a picker need. It is
-ranged on the `%p<N>`, `%s<N>`, `%c`, or `child bullets` token
+ranged on the `%p<N>` or `%s<N>` token
 when a bare existing-task owner has relationships but no task text; the
 diagnostic message is identical to the `bob capture` refusal. See
 [Relating existing tasks with `&` and `*`](#relating-existing-tasks).

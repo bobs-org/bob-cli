@@ -237,7 +237,13 @@ pub(super) fn reject_pomodoro_link_conflicts(
             request.forced_destination_flags.join(", ")
         )));
     }
-    if request.forced_clip.is_some() {
+    // A non-close link files `%c` (or `--clip`, a parent-line `%c`) as
+    // clipboard notes on the linked task; a link close writes a Work Log.
+    let link_closes = matches!(
+        &parsed.kind,
+        CaptureKind::PomodoroLink { close: Some(_), .. }
+    );
+    if request.forced_clip.is_some() && link_closes {
         return Err(CaptureError::usage(
             "Pomodoro link capture cannot be combined with --clip",
         ));
@@ -249,7 +255,7 @@ pub(super) fn reject_pomodoro_link_conflicts(
             "Pomodoro link capture cannot be combined with --route, --section, --task, --task-ref, --drawer, or --clip; capture the link alone",
         ));
     }
-    if parsed.has_clip_site() {
+    if parsed.has_clip_site() && link_closes {
         return Err(CaptureError::usage(
             "Pomodoro link capture cannot be combined with %c",
         ));

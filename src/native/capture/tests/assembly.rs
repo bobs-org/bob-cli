@@ -1267,36 +1267,44 @@ fn renders_new_task_sub_bullets_at_every_authored_level() {
 }
 
 #[test]
-fn renders_nested_sub_bullets_relative_to_their_group_head() {
-    let nested = [
+fn multi_note_blocks_render_relative_to_their_root() {
+    let group = [
+        leveled_sub_bullet("note", 1),
         leveled_sub_bullet("nested", 2),
         leveled_sub_bullet("deeper", 3),
         leveled_sub_bullet("   ", 3),
         leveled_sub_bullet("deepest", 4),
         leveled_sub_bullet("sibling", 2),
     ];
-    let head = crate::native::capture_language::AuthoredDepth::FIRST;
+    let texts = |block: Option<MultiNoteBlock>| {
+        block
+            .expect("block")
+            .rows
+            .into_iter()
+            .map(|row| row.text)
+            .collect::<Vec<_>>()
+    };
+    let mut placed = std::collections::HashSet::new();
     // Two levels render exactly one indent unit, as before.
     assert_eq!(
-        render_nested_sub_bullets(head, &nested[..1], "\t"),
-        vec!["\t- nested"]
+        texts(multi_note_block(&group[..2], &[], "\t", &mut placed).unwrap()),
+        vec!["- note", "\t- nested"]
     );
     assert_eq!(
-        render_nested_sub_bullets(head, &nested, "    "),
+        texts(multi_note_block(&group, &[], "    ", &mut placed).unwrap()),
         vec![
+            "- note",
             "    - nested",
             "        - deeper",
             "            - deepest",
             "    - sibling",
         ]
     );
-    // A level-2 note head renders its own subtree one unit in.
+    // A level-2 note root (a drawer bullet's child) renders its own
+    // subtree one unit in.
     assert_eq!(
-        render_nested_sub_bullets(
-            crate::native::capture_language::AuthoredDepth::NESTED,
-            &nested[1..4],
-            "\t",
-        ),
-        vec!["\t- deeper", "\t\t- deepest"]
+        texts(multi_note_block(&group[1..5], &[], "\t", &mut placed).unwrap()),
+        vec!["- nested", "\t- deeper", "\t\t- deepest"]
     );
+    assert!(placed.is_empty());
 }

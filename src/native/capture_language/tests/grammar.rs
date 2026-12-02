@@ -2957,7 +2957,6 @@ fn relationship_only_owner_refuses_text_extras() {
     for (raw, token) in [
         ("@body+excercise &foo:bar %p2", "%p2"),
         ("@body+excercise &foo:bar %s3", "%s3"),
-        ("@body+excercise &foo:bar %c", "%c"),
         ("@body+excercise &foo:bar %p2 %s3", "%p2"),
     ] {
         let expected =
@@ -2991,6 +2990,17 @@ fn relationship_only_owner_refuses_text_extras() {
     );
     let parsed = editor(children);
     assert!(codes(&parsed).is_empty(), "{children}");
+
+    // A header `%c` files clip notes on the existing owner, so it needs no
+    // text either: the prerequisite and the clip both land on the task.
+    let clipped = "@body+excercise &foo:bar %c";
+    let parsed = execute(clipped).expect("owner keeps a header clip");
+    assert!(
+        matches!(parsed.kind, CaptureKind::SubBullet { .. }),
+        "{clipped}"
+    );
+    assert_eq!(parsed.dependencies.len(), 1, "{clipped}");
+    assert!(codes(&editor(clipped)).is_empty(), "{clipped}");
 }
 
 #[test]

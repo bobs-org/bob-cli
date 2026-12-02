@@ -2543,7 +2543,11 @@ fn clip_anchor_kind_for_mode(
         EditorMode::Task | EditorMode::Bullet | EditorMode::PomodoroTask => {
             capture_language::ClipAnchorKind::Task
         }
-        EditorMode::SubBullet => capture_language::ClipAnchorKind::ExistingTask,
+        // A non-close link files its header clip as notes on the linked
+        // task, exactly like `@route+id %c`.
+        EditorMode::SubBullet | EditorMode::PomodoroLink => {
+            capture_language::ClipAnchorKind::ExistingTask
+        }
         EditorMode::PomodoroClose | EditorMode::PomodoroPast => {
             capture_language::ClipAnchorKind::WorkLog
         }

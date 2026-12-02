@@ -146,16 +146,14 @@ fn short_body(body: &str) -> String {
     }
 }
 
-/// Personalized multi-note `%c` copy. The `%c` multi-note refusal is
-/// transitional (phase `clip-existing-tasks` lifts it), so keep it short,
-/// non-lossy, and never suggest dropping typed bullets.
-pub(crate) fn multi_note_clip_message(
-    route: Option<&str>,
-    _parent_body: &str,
-) -> String {
-    let route_text = display_route(route);
-    format!(
-        "`%c` decorates a single note: put the note on the `{route_text}` line to clip it (`{route_text} Call Morgan %c`)"
+/// Whether a note-less parent line of `kind` files its `%c` as clipboard
+/// notes on an existing task (`@route+id`, `@route+id#drawer`, or a
+/// non-close `@route:id` link) instead of acting as a slot.
+pub(crate) fn files_notes_on_existing_task(kind: &CaptureKind) -> bool {
+    matches!(
+        kind,
+        CaptureKind::SubBullet { .. }
+            | CaptureKind::PomodoroLink { close: None, .. }
     )
 }
 
@@ -164,7 +162,9 @@ pub(crate) fn clip_anchor_kind_for_parent(
     kind: &CaptureKind,
 ) -> ClipAnchorKind {
     match kind {
-        CaptureKind::SubBullet { .. } => ClipAnchorKind::ExistingTask,
+        CaptureKind::SubBullet { .. } | CaptureKind::PomodoroLink { .. } => {
+            ClipAnchorKind::ExistingTask
+        }
         CaptureKind::Task
         | CaptureKind::TaskWithBlockId { .. }
         | CaptureKind::Bullet { .. }
@@ -214,10 +214,7 @@ pub(crate) fn clip_target_label(
 ) -> String {
     let body = short_body(parent_body);
     match kind {
-        CaptureKind::SubBullet { .. } if body.is_empty() => {
-            format!("notes on {}", display_route(route))
-        }
-        CaptureKind::SubBullet { .. } => {
+        CaptureKind::SubBullet { .. } | CaptureKind::PomodoroLink { .. } => {
             format!("notes on {}", display_route(route))
         }
         CaptureKind::Task
@@ -278,7 +275,9 @@ pub(crate) fn resolve_clip(
     }
     // Permanent refusals: lines that write no block.
     match d.kind {
-        CaptureKind::PomodoroLink { .. } => {
+        // A link close writes a Work Log, not notes; a non-close link
+        // links first and files its clip notes on the linked task.
+        CaptureKind::PomodoroLink { close: Some(_), .. } => {
             return Err(ClipRefusal::new(
                 "invalid_pomodoro_link",
                 "Pomodoro link capture cannot be combined with %c".to_string(),
@@ -370,43 +369,21 @@ pub(crate) fn resolve_clip(
         _ => {}
     }
     // Multi-note form: a note-less `@route+id` with first-level bullets
-    // refuses every item-wide single-note marker, including `%c`.
+    // refuses every item-wide single-note marker. `%c` is line-owned, so
+    // each line's clip lands beneath that line and the header's clip
+    // files notes on the task after the authored notes.
     if matches!(d.kind, CaptureKind::SubBullet { .. })
         && d.parent_body.trim().is_empty()
         && d.has_first_level_bullet
+        && let Some(message) = super::drawer_bullet::multi_note_marker_message(
+            d.route,
+            d.scheduled_offset,
+            d.priority_level,
+            d.fresh_present,
+            d.off_clock_present,
+        )
     {
-        if d.scheduled_offset.is_some() {
-            let offset = d.scheduled_offset.unwrap_or(1);
-            return Err(ClipRefusal::new(
-                "multi_note_marker",
-                super::drawer_bullet::multi_note_schedule_error_for(
-                    d.route, offset,
-                ),
-            ));
-        }
-        if d.priority_level.is_some() {
-            let level = d.priority_level.unwrap_or(1);
-            return Err(ClipRefusal::new(
-                "multi_note_marker",
-                super::drawer_bullet::multi_note_priority_error_for(
-                    d.route, level,
-                ),
-            ));
-        }
-        // `%c` (or `--clip`) on the multi-note form refuses; the
-        // clipboard-notes form (no bullets) stays accepted below.
-        if d.has_clip || d.forced_clip {
-            return Err(ClipRefusal::new(
-                "multi_note_marker",
-                multi_note_clip_message(d.route, d.parent_body),
-            ));
-        }
-        if d.fresh_present || d.off_clock_present {
-            return Err(ClipRefusal::new(
-                "multi_note_marker",
-                multi_note_clip_message(d.route, d.parent_body),
-            ));
-        }
+        return Err(ClipRefusal::new("multi_note_marker", message));
     }
     // Notebook notes and notebook creation accept `%c` through the
     // line-owned resolver; this parent-only fallback stays for kinds
@@ -875,14 +852,14 @@ pub(crate) fn resolve_line_owned_clips(
     }
     // Permanent and not-yet-enabled refusals stay in the shared
     // resolver so copy and codes cannot drift. Record, project-note,
-    // and close/past kinds admit per-line sites below, so they skip
-    // the blanket delegation.
+    // non-close link, and close/past kinds admit per-line sites below,
+    // so they skip the blanket delegation.
     if d.is_template
         || d.is_existing_snooze
         || d.is_relationship_only
         || matches!(
             d.kind,
-            CaptureKind::PomodoroLink { .. }
+            CaptureKind::PomodoroLink { close: Some(_), .. }
                 | CaptureKind::PomodoroAdjust { .. }
                 | CaptureKind::PomodoroShift { .. }
                 | CaptureKind::PomodoroSplit { .. }
@@ -955,7 +932,12 @@ pub(crate) fn resolve_line_owned_clips(
                 textless_requirement_clip_error(),
             ));
         }
-        if site.is_slot && site.has_nested_children {
+        // A note-less existing-task header (`@route+id %c`, a non-close
+        // `@route:id %c`) is not a slot: its clip files notes on the task
+        // after the authored notes.
+        let header_files_notes = site.role == ClipLineRole::Parent
+            && files_notes_on_existing_task(d.kind);
+        if site.is_slot && site.has_nested_children && !header_files_notes {
             return Err(ClipRefusal::new(
                 "slot_with_children",
                 slot_with_children_error(),
@@ -1147,8 +1129,6 @@ pub(crate) fn code_for_clip_message(message: &str) -> Option<&'static str> {
         Some("invalid_task_complete")
     } else if message == "project-note capture cannot be combined with %c" {
         Some("invalid_project_note")
-    } else if message.contains("decorates a single note: put the note on the") {
-        Some("multi_note_marker")
     } else if message == "a template can't capture the clipboard: `%c` would repeat once per row" {
         Some("template_clipboard")
     } else if message == "record notes do not support task clipboard modifiers; remove `--clip` or `%c`" {
@@ -1182,12 +1162,23 @@ mod tests {
     fn incompatible_kinds_report_typed_codes() {
         let kinds: Vec<(CaptureKind, &'static str)> = vec![
             (
+                // A plain link files clip notes; only a link close refuses.
                 CaptureKind::PomodoroLink {
                     block_id: "x".to_string(),
                     pomodoro_name: None,
                     pomodoro_name_is_literal: false,
                     start: None,
-                    close: None,
+                    close: Some(super::super::model::PomodoroCloseSpec {
+                        raw: "=x".to_string(),
+                        size: None,
+                        in_progress: None,
+                        park: Vec::new(),
+                        park_all: false,
+                        complete: Vec::new(),
+                        complete_all: false,
+                        drop: Vec::new(),
+                        log: Vec::new(),
+                    }),
                     spelling: super::super::model::PomodoroLinkSpelling::At,
                 },
                 "invalid_pomodoro_link",
@@ -1227,12 +1218,12 @@ mod tests {
     }
 
     #[test]
-    fn multi_note_clip_names_route() {
+    fn multi_note_clip_is_line_owned_but_schedule_still_names_route() {
         let kind = CaptureKind::SubBullet {
             target: SubBulletTarget::BlockId("id".to_string()),
             section: None,
         };
-        let descriptor = ClipDescriptor {
+        let mut descriptor = ClipDescriptor {
             kind: &kind,
             parent_body: "",
             route: Some("cash"),
@@ -1249,10 +1240,14 @@ mod tests {
             is_relationship_only: false,
             lines: &[],
         };
+        let sites = resolve_clip(&descriptor).expect("multi-note %c places");
+        assert_eq!(sites.len(), 1);
+        assert_eq!(sites[0].target_label, "notes on cash");
+        descriptor.scheduled_offset = Some(2);
         let refusal = resolve_clip(&descriptor).expect_err("must refuse");
         assert_eq!(refusal.code, "multi_note_marker");
         assert!(
-            refusal.message.contains("cash"),
+            refusal.message.contains("cash") && refusal.message.contains("%s2"),
             "message: {}",
             refusal.message
         );
@@ -1260,6 +1255,41 @@ mod tests {
             !refusal.message.contains("@foo+bar"),
             "message: {}",
             refusal.message
+        );
+    }
+
+    #[test]
+    fn link_close_clip_refuses_but_plain_link_places_notes() {
+        let open = CaptureKind::PomodoroLink {
+            block_id: "x".to_string(),
+            pomodoro_name: None,
+            pomodoro_name_is_literal: false,
+            start: None,
+            close: None,
+            spelling: super::super::model::PomodoroLinkSpelling::At,
+        };
+        let descriptor = ClipDescriptor {
+            kind: &open,
+            parent_body: "",
+            route: Some("bob"),
+            parent_raw: "@bob:x %c",
+            has_clip: true,
+            has_first_level_bullet: false,
+            scheduled_offset: None,
+            priority_level: None,
+            fresh_present: false,
+            off_clock_present: false,
+            is_template: false,
+            forced_clip: false,
+            is_existing_snooze: false,
+            is_relationship_only: false,
+            lines: &[],
+        };
+        let sites = resolve_clip(&descriptor).expect("plain link places");
+        assert_eq!(sites[0].target_label, "notes on bob");
+        assert_eq!(
+            clip_anchor_kind_for_parent(&open),
+            ClipAnchorKind::ExistingTask
         );
     }
 }

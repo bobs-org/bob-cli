@@ -691,7 +691,13 @@ fn attach_line_owned_clip_site_diagnostics(
                 super::clip_placement::list_header_clip_error(),
             )
         } else if site.role == super::clip_placement::ClipLineRole::Parent {
-            if site.is_slot && site.has_nested_children {
+            // A note-less existing-task header files clip notes on the
+            // task after the authored notes; it is not a slot.
+            let header_files_notes = matches!(
+                parsed.mode,
+                EditorMode::SubBullet | EditorMode::PomodoroLink
+            ) && parsed.pomodoro_close.is_none();
+            if site.is_slot && site.has_nested_children && !header_files_notes {
                 (
                     "slot_with_children",
                     super::clip_placement::slot_with_children_error(),
@@ -4657,35 +4663,9 @@ fn attach_clip_incompatible_kind(parsed: &mut EditorItemParse) {
             "invalid_pomodoro_link"
                 | "unsupported_explicit_toggle"
                 | "relationship_needs_text"
+                | "invalid_snooze"
         )
     }) {
-        return;
-    }
-    // A note-less `@route+id` with first-level bullets refuses item-wide
-    // `%c` (the multi-note form). This is the editor half of bob-cli-gk:
-    // execution already refuses in `resolve_sub_bullet_kind` and the
-    // planner backstop, and the shared resolver owns the copy.
-    if parsed.mode == EditorMode::SubBullet
-        && parsed.body.trim().is_empty()
-        && parsed
-            .sub_bullets
-            .iter()
-            .any(|bullet| bullet.depth.is_first())
-    {
-        let message = super::clip_placement::multi_note_clip_message(
-            parsed.route.as_deref(),
-            &parsed.body,
-        );
-        let range = parsed.spans.iter().find_map(|span| {
-            (span.kind == SpanKind::Directive).then_some((span.start, span.end))
-        });
-        parsed.diagnostics.push(Diagnostic {
-            severity: Severity::Error,
-            code: "multi_note_marker",
-            message,
-            range,
-            rewrite: None,
-        });
         return;
     }
     // Project notes admit per-row `%c` sites: the parent line still
@@ -4697,8 +4677,22 @@ fn attach_clip_incompatible_kind(parsed: &mut EditorItemParse) {
     ) {
         return;
     }
+    // `%c` is line-owned: a multi-note `@route+id` places each line's
+    // clip beneath that line, and a non-close link files its clip notes
+    // on the linked task. Only a link close still refuses.
+    let snooze_drop = parsed.mode == EditorMode::PomodoroLink
+        && parsed
+            .spans
+            .iter()
+            .any(|span| span.kind == SpanKind::Snooze);
     let (code, message) = match parsed.mode {
-        EditorMode::PomodoroLink => (
+        // `@route:id!` drops a snooze and writes no notes: refuse with
+        // execution's existing-task snooze sentence and code.
+        EditorMode::PomodoroLink if snooze_drop => (
+            super::snooze::INVALID_SNOOZE_CODE,
+            super::snooze::snooze_existing_clip_error(),
+        ),
+        EditorMode::PomodoroLink if parsed.pomodoro_close.is_some() => (
             "invalid_pomodoro_link",
             POMODORO_LINK_CLIP_CONFLICT_ERROR.to_string(),
         ),
@@ -6662,7 +6656,7 @@ pub(super) fn parse_editor_item_inner<'a>(
                 Some(POMODORO_LINK_SCHEDULE_CONFLICT_ERROR)
             } else if seen.priority && !close_defers_schedule {
                 Some(POMODORO_LINK_PRIORITY_CONFLICT_ERROR)
-            } else if seen.clip {
+            } else if seen.clip && pomodoro_close.is_some() {
                 Some(POMODORO_LINK_CLIP_CONFLICT_ERROR)
             } else {
                 None
@@ -7123,7 +7117,9 @@ pub(super) fn parse_editor_item_inner<'a>(
                             range: Some((token_start, token_end)),
                             rewrite: None,
                         });
-                    } else if seen.clip {
+                    } else if seen.clip && pomodoro_close.is_some() {
+                        // A non-close `^route:id` files its `%c` as notes
+                        // on the linked task; only a close refuses.
                         diagnostics.push(Diagnostic {
                             severity: Severity::Error,
                             code: "invalid_pomodoro_link",
@@ -7684,8 +7680,11 @@ pub(super) fn parse_editor_item_inner<'a>(
         // when item-wide markers are also present.
         let multi_note_form = !seen.schedule
             && !seen.priority
-            && !seen.clip
             && sub_bullets.iter().any(|bullet| bullet.depth.is_first());
+        // `@route+id &dep %c` keeps the target as owner: `%c` is
+        // line-owned and files clipboard notes on it, so only a link
+        // (`@route:id`) still treats `%c` as an extra needing text.
+        let clip_needs_text = seen.clip && mode != EditorMode::SubBullet;
         // A `z:` on an existing-task link (`@route:id`, `^route:id`)
         // refuses as a snooze conflict before this ownership gate runs,
         // exactly like `bob capture`: suppress the relationship
@@ -7703,7 +7702,7 @@ pub(super) fn parse_editor_item_inner<'a>(
         ) && body.is_empty()
             && (seen.schedule
                 || seen.priority
-                || seen.clip
+                || clip_needs_text
                 || (!sub_bullets.is_empty() && !multi_note_form))
             && !snooze_link_scope
         {

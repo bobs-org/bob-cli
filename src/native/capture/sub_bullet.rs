@@ -296,6 +296,22 @@ pub(super) fn plan_insert_reqs_capture(
     ))
 }
 
+/// Validate an existing-task parent read-only, with the same lookup and
+/// refusals a sub-bullet write uses, for blocks that write no bytes (a
+/// `--dry-run --no-clip` slot or header clip).
+pub(super) fn validate_sub_bullet_parent(
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    target: &Path,
+    route: &str,
+    sub_bullet_target: &SubBulletTarget,
+) -> Result<(), CaptureError> {
+    let contents = planner.read_existing(target)?;
+    let settings = note_tasks::read_settings(bob_dir);
+    let scan = note_tasks::scan(&contents, &settings);
+    resolve_sub_bullet_parent(&scan, route, sub_bullet_target).map(|_| ())
+}
+
 fn resolve_sub_bullet_parent<'a>(
     scan: &'a note_tasks::NoteTaskScan,
     route: &str,

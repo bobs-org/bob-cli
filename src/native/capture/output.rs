@@ -899,7 +899,10 @@ pub(crate) struct CaptureItemResult {
     /// Multi-note notes in draft order, present only on a note-less
     /// `sub_bullet` item. Single-note output stays byte-identical by
     /// leaving both empty.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        skip_serializing_if = "has_no_authored_notes",
+        serialize_with = "serialize_authored_notes"
+    )]
     pub(super) notes: Vec<SubBulletNoteJson>,
     /// Every drawer a multi-note item filed into, in first-touch order.
     /// Empty for single-note items and for multi-note items that filed
@@ -1362,6 +1365,29 @@ pub(super) struct SubBulletNoteJson {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) sub_bullets: Vec<String>,
     pub(super) drawer: Option<DrawerJson>,
+    /// Print-only: the exact relative rows this block wrote, with clip
+    /// provenance, so the human preview shows each clip in place.
+    #[serde(skip)]
+    pub(super) rows: Vec<PreviewRowJson>,
+    /// Print-only: a block that is not an authored note (a slot's or the
+    /// header `%c`'s clip rows, or a requirement shown with its clip rows).
+    /// Never serialized, so JSON `notes` stays authored-only; `clips[]`
+    /// and `requirements` report those writes.
+    #[serde(skip)]
+    pub(super) print_only: bool,
+}
+
+/// Serialize only the authored multi-note notes; print-only blocks stay
+/// out of the wire.
+fn serialize_authored_notes<S: serde::Serializer>(
+    notes: &[SubBulletNoteJson],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(notes.iter().filter(|note| !note.print_only))
+}
+
+fn has_no_authored_notes(notes: &[SubBulletNoteJson]) -> bool {
+    notes.iter().all(|note| note.print_only)
 }
 
 impl CaptureItemResult {
@@ -4635,10 +4661,12 @@ pub(super) fn print_human_item_success(
             .as_deref()
             .map(|id| format!("  {}", styler.cyan(&format!("^{id}"))))
             .unwrap_or_default();
-        if !result.notes.is_empty() {
+        let authored_notes =
+            result.notes.iter().filter(|note| !note.print_only).count();
+        if authored_notes > 0 {
             // Multi-note: `under … ^bar · 4 notes`, or with the single
             // drawer that received every note.
-            let count = result.notes.len();
+            let count = authored_notes;
             let note_word = if count == 1 { "note" } else { "notes" };
             if let Some(drawer) = result.drawer.as_ref() {
                 let base = format!(" · {}", styler.cyan(&drawer.title));
@@ -4687,9 +4715,6 @@ pub(super) fn print_human_item_success(
         }
     }
     print_human_link_guard(result, &styler);
-    if !result.notes.is_empty() {
-        print_human_multi_note_notes(result, &styler);
-    }
     if result.kind == "pomodoro_task"
         && let Some(destination) = result.pomodoro_link_destination.as_ref()
     {
@@ -4746,7 +4771,9 @@ pub(super) fn print_human_item_success(
         if let Some(history) = &clip.history {
             println!("  {}", styler.dim(&format_clip_history_summary(history)));
         }
-        if !has_preview_rows {
+        // Preview rows and multi-note blocks already show each clip row
+        // where it lands.
+        if !has_preview_rows && result.notes.is_empty() {
             for line in &clip.lines {
                 println!("  {}", styler.dim(line));
             }
@@ -6117,20 +6144,44 @@ fn print_human_multi_note_notes(result: &CaptureItemResult, styler: &Styler) {
             };
             println!("  {}{created_tag}", styler.cyan(&header_drawer.title));
             for grouped in &result.notes[index..end] {
-                println!("    {}", styler.dim(&grouped.task_line));
-                for (indent, child) in preview_child_lines(&grouped.sub_bullets)
-                {
-                    println!("      {indent}{}", styler.dim(child));
-                }
+                print_multi_note_block(grouped, "    ", styler);
             }
             index = end;
         } else {
-            println!("  {}", styler.dim(&note.task_line));
-            for (indent, child) in preview_child_lines(&note.sub_bullets) {
-                println!("    {indent}{}", styler.dim(child));
-            }
+            print_multi_note_block(note, "  ", styler);
             index += 1;
         }
+    }
+}
+
+/// One filed multi-note block: its exact rows (clip rows in the clip
+/// accent, at their real relative indentation) when the planner recorded
+/// them, else the note's task line plus children.
+fn print_multi_note_block(
+    note: &SubBulletNoteJson,
+    indent: &str,
+    styler: &Styler,
+) {
+    if note.rows.is_empty() {
+        println!("{indent}{}", styler.dim(&note.task_line));
+        for (pad, child) in preview_child_lines(&note.sub_bullets) {
+            println!("{indent}  {pad}{}", styler.dim(child));
+        }
+        return;
+    }
+    let texts = note
+        .rows
+        .iter()
+        .map(|row| row.text.clone())
+        .collect::<Vec<_>>();
+    for ((pad, text), row) in
+        preview_child_lines(&texts).into_iter().zip(&note.rows)
+    {
+        let line = match row.role {
+            PreviewRowRole::Clip => styler.metric_hue("violet", text),
+            _ => styler.dim(text),
+        };
+        println!("{indent}{pad}{line}");
     }
 }
 

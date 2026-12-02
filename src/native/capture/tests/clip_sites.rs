@@ -578,15 +578,22 @@ fn forced_clip_adds_no_parent_site_when_a_child_has_one() {
 }
 
 #[test]
-fn multi_note_child_sites_refuse_before_any_clipboard_read() {
+fn multi_note_child_sites_place_under_their_own_note() {
     let fixture = ClipFixture::new("pasted", &[]);
     fixture.write_note("work.md", "- [ ] #task Parent ^parent\n");
-    let error = fixture
+    let batch = fixture
         .plan(&fixture.request(), "@work+parent\n- first\n- second %c")
-        .err()
-        .expect("multi-note refuses");
-    assert_eq!(error.code.as_deref(), Some("multi_note_marker"));
-    assert_eq!(fixture.live_reads(), 0);
+        .expect("multi-note child site places");
+    assert_eq!(batch.items[0].clip_plans.len(), 1);
+    assert_eq!(fixture.live_reads(), 1);
+    let notes: Vec<_> = batch.items[0]
+        .result
+        .notes
+        .iter()
+        .filter(|note| !note.print_only)
+        .map(|note| note.text.as_str())
+        .collect();
+    assert_eq!(notes, ["first", "second"]);
 }
 
 #[test]

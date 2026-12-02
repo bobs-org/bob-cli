@@ -236,6 +236,8 @@ fn assert_worklog_surfaces(
         sentinel_touched,
         preview_rows: Vec::new(),
         clip_anchors,
+        committed: std::collections::BTreeMap::new(),
+        dry_run_json: None,
     }
 }
 

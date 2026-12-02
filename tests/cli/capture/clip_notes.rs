@@ -532,7 +532,10 @@ fn clip_notes_dry_run_no_clip_atomicity() {
 }
 
 #[test]
-fn clip_notes_keep_relationship_refusal() {
+fn clip_notes_land_beside_a_relationship() {
+    // Phase `clip-existing-tasks`: a header `%c` on a relationship owner
+    // files clip notes on the existing task instead of needing text, and
+    // the prerequisite still lands.
     let temp = TempDir::new("bob-cli-clip-notes-relationship");
     let vault = temp.path().join("vault");
     let clipboard = temp.path().join("clipboard");
@@ -541,6 +544,7 @@ fn clip_notes_keep_relationship_refusal() {
         &vault.join("cash.md"),
         concat!("- [ ] #task Parent ^id\n", "- [ ] #task Other ^other\n",),
     );
+    write_blocked_tasks_settings(&vault);
     let output = bob_command()
         .arg("capture")
         .arg("-b")
@@ -551,14 +555,13 @@ fn clip_notes_keep_relationship_refusal() {
         .env("BOB_CLIPBOARD_CMD", &clipboard)
         .env("BOB_NOW", "2026-07-31")
         .output()
-        .expect("relationship refusal");
-    assert!(!output.status.success());
-    let json: serde_json::Value =
-        serde_json::from_str(stdout(&output).trim()).expect("refusal JSON");
-    let message = json["error"].as_str().unwrap_or_default();
+        .expect("relationship clip");
+    assert_success(&output);
+    let file = fs::read_to_string(vault.join("cash.md")).expect("cash.md");
+    assert!(file.contains("[dependsOn:: cash__other]"), "{file}");
     assert!(
-        message.contains("needs task text"),
-        "expected relationship_needs_text refusal, got: {json}"
+        file.contains("\t- ⛓️ **DEPENDS ON:** [[#^other]]\n\t- hello\n"),
+        "{file}"
     );
 }
 

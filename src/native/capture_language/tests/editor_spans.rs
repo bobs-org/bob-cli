@@ -608,8 +608,16 @@ fn editor_reports_solo_at_pomodoro_links() {
     assert_eq!(with_note.sub_bullets.len(), 1);
     assert_eq!(with_note.sub_bullets[0].body, "child");
 
+    // A non-close link files `%c` as clip notes on the linked task.
+    for raw in ["@sase:deep-fix %c", "@sase:deep-fix\n- child %c"] {
+        let clipped = editor(raw);
+        assert_eq!(clipped.mode, EditorMode::PomodoroLink, "{raw}");
+        assert!(clipped.diagnostics.is_empty(), "{raw}");
+    }
+
     // Other unsupported additions keep their `invalid_pomodoro_link`
-    // conflicts, and close forms continue to refuse authored children.
+    // conflicts, and close forms continue to refuse authored children
+    // and clips.
     for (raw, message) in [
         (
             "@sase:deep-fix %s2",
@@ -620,7 +628,7 @@ fn editor_reports_solo_at_pomodoro_links() {
             "Pomodoro link capture cannot be combined with %p",
         ),
         (
-            "@sase:deep-fix %c",
+            "@sase:deep-fix=x %c",
             "Pomodoro link capture cannot be combined with %c",
         ),
         (
@@ -831,7 +839,7 @@ fn editor_reports_caret_near_misses_and_conflicts() {
             "Pomodoro link capture cannot be combined with %p",
         ),
         (
-            "^sase:deep-fix %c",
+            "^sase:deep-fix=x %c",
             "Pomodoro link capture cannot be combined with %c",
         ),
         (

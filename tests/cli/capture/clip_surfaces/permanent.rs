@@ -38,10 +38,12 @@ fn transfers_and_existing_snooze_take_no_clip() {
         "@inbox+bench > @db+upgrade %c",
         false,
     );
-    // Existing-task snooze classifies as a Pomodoro link in the editor
-    // and a snooze at execution, so this row pins agreement-to-refuse
-    // only until those codes unify.
-    assert_four_surfaces_refuse("permanent-snooze", "@bob:gap-time! %c");
+    // An existing-task snooze drop writes no notes: every surface refuses
+    // with execution's `invalid_snooze` sentence, even though the editor
+    // classifies the item as a Pomodoro link.
+    let surfaces =
+        assert_four_surfaces("permanent-snooze", "@bob:gap-time! %c", false);
+    assert_eq!(surfaces.parse_code.as_deref(), Some("invalid_snooze"));
 }
 
 #[test]

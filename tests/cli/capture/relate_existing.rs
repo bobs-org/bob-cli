@@ -461,10 +461,6 @@ fn rx9_relationship_needs_text_in_parse_and_execute() {
             "`%s3` needs task text: `@body+excercise` with no text only adds task relationships; add text to write a sub-bullet (`Note @body+excercise &foo:bar %s3`)",
         ),
         (
-            "@body+excercise &foo:bar %c",
-            "`%c` needs task text: `@body+excercise` with no text only adds task relationships; add text to write a sub-bullet (`Note @body+excercise &foo:bar %c`)",
-        ),
-        (
             "@body+excercise &foo:bar %p2 %s3",
             "`%p2` needs task text: `@body+excercise` with no text only adds task relationships; add text to write a sub-bullet (`Note @body+excercise &foo:bar %p2`)",
         ),

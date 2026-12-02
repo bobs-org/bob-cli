@@ -2728,9 +2728,10 @@ pub(super) fn classify_caret_item<'a>(
             close_complete,
             close_drop,
         } => {
-            let conflict = if close.is_none() && solo_parent && !single_line {
-                // A non-close existing-task link may carry child notes.
-                // Close links keep the child conflict below.
+            let conflict = if close.is_none() && solo_parent {
+                // A non-close existing-task link may carry child notes and
+                // a line-owned `%c` (filed as notes on the linked task).
+                // Close links keep the child and clip conflicts below.
                 None
             } else {
                 caret_item_conflict(

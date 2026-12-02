@@ -961,12 +961,12 @@ fn clipboard_notes_parse_as_sub_bullet_without_text() {
         error.message.contains("explicit toggle"),
         "@cash+id! %c: {error:?}"
     );
-    let error = parse_capture_text("@cash+id %c\n- a", None)
-        .expect_err("bullets plus %c should refuse");
-    assert!(
-        error.message.contains("decorates a single note"),
-        "bullets plus %c: {error:?}"
-    );
+    // Bullets plus a header `%c` is the multi-note form: the header clip
+    // files clip notes on the task after the authored notes.
+    let parsed = parse_capture_text("@cash+id %c\n- a", None)
+        .expect("bullets plus %c files a header clip");
+    assert_eq!(parsed.clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.sub_bullets.len(), 1);
 }
 
 #[test]

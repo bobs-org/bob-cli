@@ -370,6 +370,29 @@ pub(crate) fn multi_note_priority_error_for(
     multi_note_marker_error_for(route, &marker, &marker, "prioritize")
 }
 
+/// The first item-wide single-note marker a multi-note item refuses, in
+/// the parser's order: a schedule, a priority, `%f`, then `%o`. `%c` is
+/// line-owned and never refuses here.
+pub(crate) fn multi_note_marker_message(
+    route: Option<&str>,
+    scheduled_offset: Option<u64>,
+    priority_level: Option<u64>,
+    fresh_present: bool,
+    off_clock_present: bool,
+) -> Option<String> {
+    if let Some(offset) = scheduled_offset {
+        Some(multi_note_schedule_error_for(route, offset))
+    } else if let Some(level) = priority_level {
+        Some(multi_note_priority_error_for(route, level))
+    } else if fresh_present {
+        Some(super::directive::fresh_existing_task_error("%f"))
+    } else if off_clock_present {
+        Some(super::directive::off_clock_existing_task_error())
+    } else {
+        None
+    }
+}
+
 pub(crate) fn code_for_message(message: &str) -> Option<&'static str> {
     if message == drawer_bullet_text_error() {
         Some("drawer_bullet_text")
