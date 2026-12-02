@@ -1316,7 +1316,7 @@ fn moving_a_project_dependent_does_not_add_edges_to_residents() {
     assert_eq!(deps["moved"][0]["block_id"], "prj", "{deps}");
     let project = read(&vault, "project.md");
     assert!(
-        project.contains("[dependsOn:: work__replacement]"),
+        project.contains("[dependsOn:: replacement]"),
         "project task moves once: {project}"
     );
     let resident = project
@@ -1441,7 +1441,7 @@ fn idless_dependent_gets_an_id_only_when_the_move_is_accepted() {
         work.contains(&format!("^{minted}")),
         "accepted move mints an anchor: {work}"
     );
-    assert!(work.contains("[dependsOn:: work__replacement]"), "{work}");
+    assert!(work.contains("[dependsOn:: replacement]"), "{work}");
 }
 
 #[test]
@@ -1485,7 +1485,7 @@ fn closing_a_project_source_moves_its_edge_without_linking_residents() {
     );
     let work = read(&vault, "work.md");
     assert!(
-        work.contains("[dependsOn:: work__replacement]"),
+        work.contains("[dependsOn:: replacement]"),
         "dependent moves once: {work}"
     );
 }

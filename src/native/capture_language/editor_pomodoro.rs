@@ -2834,7 +2834,7 @@ pub(super) fn parse_editor_close_item<'a>(
             &lexed_selection.drop,
             lexed_selection.park_all,
             lexed_selection.complete_all,
-            &occurrences,
+            occurrences,
         ) {
             Ok(lexed) => {
                 for entry in &lexed.entries {
@@ -3055,7 +3055,7 @@ pub(super) fn parse_editor_close_item<'a>(
                 ));
             }
             if let Some(clip) = super::clip_placement::clip_request_in_range(
-                &occurrences,
+                occurrences,
                 parent.raw.start,
                 parent.raw.end,
             ) {
@@ -3780,7 +3780,7 @@ fn parse_editor_past_item<'a>(
             &lexed_selection.drop,
             lexed_selection.park_all,
             lexed_selection.complete_all,
-            &occurrences,
+            occurrences,
         ) {
             Ok(lexed) => {
                 let mut spans = base_past_spans.clone();
@@ -3982,7 +3982,7 @@ fn parse_editor_past_item<'a>(
                     &lexed_selection.drop,
                     lexed_selection.park_all,
                     lexed_selection.complete_all,
-                    &occurrences,
+                    occurrences,
                 ) {
                     Ok(lexed) => {
                         for entry in &lexed.entries {
@@ -4138,7 +4138,7 @@ fn parse_editor_past_item<'a>(
                 ));
             }
             if let Some(clip) = super::clip_placement::clip_request_in_range(
-                &occurrences,
+                occurrences,
                 parent.raw.start,
                 parent.raw.end,
             ) {

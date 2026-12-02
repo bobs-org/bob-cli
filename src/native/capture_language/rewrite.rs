@@ -2019,10 +2019,11 @@ fn expand_hash_alias(
 /// [`expand_item_start_hash_alias`]), and elsewhere at a line start it stays
 /// literal so a continuation-line `\` or a `\` typed in front of existing
 /// title text (including `\#fix`) keeps its escape. Keys glued to a word,
-/// doubled after another `\`, mid-line with body text after the caret, on
-/// close items, after `|`, in template drafts, and no-cursor calls stay
+/// doubled after another `\`, mid-line with body text after the caret,
+/// after `|`, in template drafts, and no-cursor calls stay
 /// literal too: the swapped `%` must open a bare-`%` directive field at the
-/// caret for the alias to fire.
+/// caret for the alias to fire. Close and past Work Log entries alias
+/// because `%c` nests under those entries.
 fn expand_directive_alias(
     raw_text: &str,
     start: usize,

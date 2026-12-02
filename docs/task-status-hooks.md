@@ -1059,8 +1059,9 @@ regular-file identity, not only mtime or length. Validation covers live
 no-op plans too: a changed read-only input still cancels a no-op with no
 note writes. A concurrent save, a replacement inode, a symlink substitution,
 a changed Tasks settings file, a new or deleted scan candidate, or a
-planning clock crossing a minute or day boundary cancels the run with no
-note writes. Replacements are staged as uniquely created temporaries in the
+planning clock that reaches the plan's [`next_boundary`](#output) (the
+next Bob-local day or an earlier eligible buffered off-clock event end)
+or moves backward cancels the run with no note writes. Replacements are staged as uniquely created temporaries in the
 destination directories; originals and proposed bytes are stored first under
 `${XDG_STATE_HOME:-$HOME/.local/state}/bob-cli/task-status-hooks/<vault-hash>/<run-id>/`.
 Recovery failure prevents note writes. A later failure after some notes have

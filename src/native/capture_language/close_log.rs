@@ -1654,30 +1654,23 @@ fn attach_close_log_clips(
         if authored.depth == AuthoredDepth::NESTED {
             if let Some(entry_index) = rebuilt.len().checked_sub(1)
                 && let Some(entry) = rebuilt.get_mut(entry_index)
-            {
-                if let Some(detail_index) = entry
+                && let Some(detail_index) = entry
                     .detail_ranges
                     .iter()
                     .position(|range| range_on_line(*range, line))
-                    && let Some(clip) = clip.clone()
-                {
-                    if !entry
-                        .detail_clips
-                        .iter()
-                        .any(|detail| detail.index == detail_index)
-                    {
-                        entry.detail_clips.push(CloseLogDetailClip {
-                            index: detail_index,
-                            clip: Some(clip),
-                            source: Some(clip_source_for_line(
-                                line,
-                                entry_index + 1,
-                            )),
-                            slot: false,
-                            clip_lines: Vec::new(),
-                        });
-                    }
-                }
+                && let Some(clip) = clip.clone()
+                && !entry
+                    .detail_clips
+                    .iter()
+                    .any(|detail| detail.index == detail_index)
+            {
+                entry.detail_clips.push(CloseLogDetailClip {
+                    index: detail_index,
+                    clip: Some(clip),
+                    source: Some(clip_source_for_line(line, entry_index + 1)),
+                    slot: false,
+                    clip_lines: Vec::new(),
+                });
             }
             continue;
         }

@@ -746,12 +746,55 @@ pub(super) fn projects(output: &RawRunOutput, reason: &str) -> Adapted {
     }
 }
 
+/// Map exhausted transient reconcile retries onto escalating waits.
+/// Kept inside the tasks adapter: other steps keep using `child_code`
+/// / `contention_wait`. A partial apply (`applied_files` non-empty)
+/// always stays a failure.
+fn tasks_retry_wait(output: &RawRunOutput) -> Option<Adapted> {
+    if output.interrupted || output.timed_out {
+        return None;
+    }
+    if output.status == Some(0) {
+        return None;
+    }
+    let value = stdout_value(output)?;
+    if value
+        .get("applied_files")
+        .and_then(Value::as_array)
+        .is_some_and(|files| !files.is_empty())
+    {
+        return None;
+    }
+    match value.get("reason").and_then(Value::as_str) {
+        Some("lock_contention") => Some(Adapted {
+            outcome: Outcome::Waiting,
+            reason: "vault_busy".into(),
+            summary: "vault busy · retrying next tick".into(),
+            detail: "vault busy · retrying next tick".into(),
+            consumes_interval: false,
+        }),
+        Some("vault_changed")
+        | Some("quiet_period")
+        | Some("unstable_read") => Some(Adapted {
+            outcome: Outcome::Waiting,
+            reason: "inputs_changed".into(),
+            summary: "notes changed during planning · retrying".into(),
+            detail: "notes changed during planning · retrying".into(),
+            consumes_interval: true,
+        }),
+        _ => None,
+    }
+}
+
 pub(super) fn tasks(output: &RawRunOutput, reason: &str) -> Adapted {
     if output.interrupted || output.timed_out || output.status != Some(0) {
         if let Some(wait) = contention_wait(output) {
             return append_lock_from_output(wait, output);
         }
         if let Some(wait) = offline_wait(output) {
+            return append_lock_from_output(wait, output);
+        }
+        if let Some(wait) = tasks_retry_wait(output) {
             return append_lock_from_output(wait, output);
         }
         return append_lock_from_output(generic_ok(output, reason), output);
@@ -1513,30 +1556,111 @@ mod tests {
         assert_eq!(adapted.detail, "");
     }
 
-    #[test]
-    fn tasks_failure_appends_lock_summary() {
-        let output = RawRunOutput {
+    fn tasks_failed_reason(
+        reason: &str,
+        applied_files: &[&str],
+        with_lock: bool,
+    ) -> RawRunOutput {
+        let mut value = serde_json::json!({
+            "ok": false,
+            "reason": reason,
+            "error": format!("the vault changed ({reason}); rerun the command"),
+            "applied_files": applied_files,
+        });
+        if with_lock {
+            value["lock"] = serde_json::json!({
+                "waited_ms": 1000,
+                "attempts": 8,
+                "held_ms": 0,
+            });
+        }
+        RawRunOutput {
             status: Some(1),
-            stdout: serde_json::json!({
-                "ok": false,
-                "reason": "lock_contention",
-                "error": "another Bob vault maintenance run is already active",
-                "lock": {
-                    "waited_ms": 1000,
-                    "attempts": 8,
-                    "held_ms": 0,
-                },
-            })
-            .to_string()
-            .into_bytes(),
+            stdout: value.to_string().into_bytes(),
             stderr: Vec::new(),
             timed_out: false,
             interrupted: false,
             stdout_truncated: false,
             output_incomplete: false,
-        };
+        }
+    }
+
+    #[test]
+    fn tasks_failure_appends_lock_summary() {
+        let output = tasks_failed_reason("lock_contention", &[], true);
         let adapted = tasks(&output, "due");
+        assert_eq!(adapted.outcome, Outcome::Waiting);
+        assert_eq!(adapted.reason, "vault_busy");
+        assert!(
+            adapted
+                .detail
+                .contains("lock wait 1000ms · 8 probes · held 0ms"),
+            "{}",
+            adapted.detail
+        );
+    }
+
+    #[test]
+    fn tasks_lock_contention_waits_without_consuming_interval() {
+        let adapted =
+            tasks(&tasks_failed_reason("lock_contention", &[], true), "due");
+        assert_eq!(adapted.outcome, Outcome::Waiting);
+        assert_eq!(adapted.reason, "vault_busy");
+        assert_eq!(adapted.summary, "vault busy · retrying next tick");
+        assert!(!adapted.consumes_interval);
+        assert!(
+            adapted
+                .detail
+                .contains("lock wait 1000ms · 8 probes · held 0ms"),
+            "{}",
+            adapted.detail
+        );
+    }
+
+    #[test]
+    fn tasks_transient_input_reasons_wait_and_consume_interval() {
+        for reason in ["vault_changed", "quiet_period", "unstable_read"] {
+            let adapted = tasks(&tasks_failed_reason(reason, &[], true), "due");
+            assert_eq!(adapted.outcome, Outcome::Waiting, "{reason}");
+            assert_eq!(adapted.reason, "inputs_changed", "{reason}");
+            assert_eq!(
+                adapted.summary, "notes changed during planning · retrying",
+                "{reason}"
+            );
+            assert!(adapted.consumes_interval, "{reason}");
+            assert!(
+                adapted
+                    .detail
+                    .contains("lock wait 1000ms · 8 probes · held 0ms"),
+                "{reason}: {}",
+                adapted.detail
+            );
+        }
+    }
+
+    #[test]
+    fn tasks_partial_apply_stays_failed() {
+        let adapted = tasks(
+            &tasks_failed_reason("vault_changed", &["tasks.md"], true),
+            "due",
+        );
         assert_eq!(adapted.outcome, Outcome::Failed);
+        assert_eq!(adapted.reason, "exit_nonzero");
+        assert!(
+            adapted
+                .detail
+                .contains("lock wait 1000ms · 8 probes · held 0ms"),
+            "{}",
+            adapted.detail
+        );
+    }
+
+    #[test]
+    fn tasks_unknown_reason_stays_failed() {
+        let adapted =
+            tasks(&tasks_failed_reason("disk_full", &[], true), "due");
+        assert_eq!(adapted.outcome, Outcome::Failed);
+        assert_eq!(adapted.reason, "exit_nonzero");
         assert!(
             adapted
                 .detail

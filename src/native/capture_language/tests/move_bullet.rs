@@ -336,13 +336,13 @@ fn nested_and_foreign_lines_keep_todays_meaning() {
     assert_eq!(nested_lone.mode, EditorMode::Incomplete);
     assert_eq!(nested_lone.needs, vec![Need::BlockId]);
 
-    // A `%c` directive or `#type` marker on the same line is refused
-    // before the move post-pass in execution: directives and type
+    // A `%c` directive on a move bullet is a clip-site refusal; a
+    // `#type` marker is refused as not applicable. Directives and type
     // markers mask before the child loop. Both parsers report that
     // refusal first with the same message; the editor still lexes the
     // masked move underneath.
     for (raw, code) in [
-        ("Finish @cash^x@\n- ^a %c", "invalid_project_note"),
+        ("Finish @cash^x@\n- ^a %c", "move_bullet_clip"),
         ("Finish @cash^x@\n- ^a #fix", "type_marker_not_applicable"),
     ] {
         let message = execute(raw).expect_err("execution refuses first");

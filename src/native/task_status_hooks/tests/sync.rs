@@ -3,6 +3,7 @@ use super::*;
 use crate::native::project_dependencies::{
     ProjectBlockReasons, ProjectContext, ProjectTree,
 };
+use std::ffi::OsStr;
 
 #[test]
 fn previous_daily_selection_uses_latest_canonical_earlier_date() {
@@ -1298,6 +1299,39 @@ fn lane_raises_strip_keeps_and_ready_unblock_preserves_them() {
     );
 }
 
+fn pin_now(value: &str) -> crate::native::env::TestEnvGuard {
+    crate::native::env::TestEnvGuard::set(&[(
+        "BOB_NOW",
+        Some(OsStr::new(value)),
+    )])
+}
+
+fn pin_utc_timezone(vault: &Path) {
+    std::fs::write(
+        vault.parent().expect("temp root").join("config.yml"),
+        "timezone: UTC\n",
+    )
+    .expect("utc config");
+}
+
+fn apply_once(
+    request: &Request,
+    pending: &PendingPlan,
+) -> Result<SyncResult, SyncError> {
+    let env = RetryEnv::production_clocks();
+    let mut timings = LockTimings::default();
+    apply_pending_live(
+        request,
+        pending,
+        &env,
+        LockPollBudget {
+            window: Duration::ZERO,
+            overall_remaining: Duration::ZERO,
+        },
+        &mut timings,
+    )
+}
+
 fn live_request_vault() -> (
     tempfile::TempDir,
     PathBuf,
@@ -1451,5 +1485,112 @@ fn captured_archive_byte_change_after_plan_invalidates_apply() {
     assert_eq!(
         std::fs::read_to_string(vault.join("tasks.md")).unwrap(),
         "- [*] #task Stale next ^stale\n"
+    );
+}
+
+#[test]
+fn same_day_minute_advance_before_boundary_applies() {
+    let (_temp, vault, _daily, _guard) = live_request_vault();
+    pin_utc_timezone(&vault);
+    let _now = pin_now("2026-07-10 12:00:00");
+    let request = Request {
+        bob_dir: vault.clone(),
+        dry_run: false,
+        retry_timeout: Duration::ZERO,
+    };
+    let pending = plan_pending(&request).expect("plan");
+    let original_daily = std::fs::read_to_string(&_daily).unwrap();
+    let original_tasks =
+        std::fs::read_to_string(vault.join("tasks.md")).unwrap();
+    let _later = pin_now("2026-07-10 12:10:00");
+    let result = apply_once(&request, &pending).expect("apply before boundary");
+    assert!(
+        !result.applied_files.is_empty(),
+        "same-day minute advance must still write"
+    );
+    let daily_after = std::fs::read_to_string(&_daily).unwrap();
+    let tasks_after = std::fs::read_to_string(vault.join("tasks.md")).unwrap();
+    assert!(
+        daily_after != original_daily || tasks_after != original_tasks,
+        "apply must change a note"
+    );
+}
+
+#[test]
+fn off_clock_event_end_between_plan_and_apply_rejects_then_settles() {
+    let (_temp, vault, daily, _guard) = live_request_vault();
+    pin_utc_timezone(&vault);
+    std::fs::write(
+        &daily,
+        concat!(
+            "# Daily\n\n",
+            "## Events\n\n",
+            "- [*] #task **1200-1300** Lunch #offclock [type:: MEET] ^lunch\n",
+            "\n## Pomodoros\n\n",
+            "- [ ] () — MEET\n",
+            "  - [[#^lunch]]\n",
+        ),
+    )
+    .expect("daily with off-clock event");
+    let original_daily = std::fs::read_to_string(&daily).unwrap();
+    let original_tasks =
+        std::fs::read_to_string(vault.join("tasks.md")).unwrap();
+    let _now = pin_now("2026-07-10 12:00:00");
+    let request = Request {
+        bob_dir: vault.clone(),
+        dry_run: false,
+        retry_timeout: Duration::ZERO,
+    };
+    let pending = plan_pending(&request).expect("plan");
+    let _later = pin_now("2026-07-10 13:05:00");
+    let error = apply_once(&request, &pending)
+        .expect_err("crossing the buffered event end must reject");
+    assert_eq!(error.reason.as_deref(), Some("vault_changed"));
+    assert!(
+        error.message.contains("next time boundary"),
+        "{}",
+        error.message
+    );
+    assert_eq!(std::fs::read_to_string(&daily).unwrap(), original_daily);
+    assert_eq!(
+        std::fs::read_to_string(vault.join("tasks.md")).unwrap(),
+        original_tasks
+    );
+
+    let pending = plan_pending(&request).expect("replan after the event end");
+    let result = apply_once(&request, &pending).expect("fresh attempt settles");
+    let after = std::fs::read_to_string(&daily).unwrap();
+    assert!(
+        after.contains("- [x] (**1200-1300** [off:: 60m]) — MEET"),
+        "settled off-clock MEET:\n{after}"
+    );
+    assert!(
+        !result.applied_files.is_empty(),
+        "settlement must write notes"
+    );
+}
+
+#[test]
+fn clock_past_local_midnight_rejects_apply() {
+    let (_temp, vault, daily, _guard) = live_request_vault();
+    pin_utc_timezone(&vault);
+    let original_daily = std::fs::read_to_string(&daily).unwrap();
+    let original_tasks =
+        std::fs::read_to_string(vault.join("tasks.md")).unwrap();
+    let _now = pin_now("2026-07-10 23:50:00");
+    let request = Request {
+        bob_dir: vault.clone(),
+        dry_run: false,
+        retry_timeout: Duration::ZERO,
+    };
+    let pending = plan_pending(&request).expect("plan");
+    let _later = pin_now("2026-07-11 00:01:00");
+    let error = apply_once(&request, &pending)
+        .expect_err("crossing local midnight must reject");
+    assert_eq!(error.reason.as_deref(), Some("vault_changed"));
+    assert_eq!(std::fs::read_to_string(&daily).unwrap(), original_daily);
+    assert_eq!(
+        std::fs::read_to_string(vault.join("tasks.md")).unwrap(),
+        original_tasks
     );
 }

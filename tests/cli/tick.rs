@@ -1186,6 +1186,71 @@ fn contention_waits_report_waiting_and_exit_zero() {
 }
 
 #[test]
+fn tasks_exhausted_transient_retries_wait() {
+    let vault_changed = serde_json::json!({
+        "ok": false,
+        "reason": "vault_changed",
+        "error": "the vault changed (planning clock reached the plan's next time boundary); rerun the command",
+        "applied_files": [],
+        "lock": {"waited_ms": 0, "attempts": 1, "held_ms": 12},
+    })
+    .to_string();
+    let lock_contention = serde_json::json!({
+        "ok": false,
+        "reason": "lock_contention",
+        "error": "another Bob vault maintenance run is already active",
+        "applied_files": [],
+        "lock": {"waited_ms": 1000, "attempts": 8, "held_ms": 0},
+    })
+    .to_string();
+    let f = Fixture::new();
+    f.json(T0, &["tasks"]);
+    let out = f
+        .command("2026-11-18T10:15:00Z")
+        .args(["tasks", "-f", "json"])
+        .env("FAKE_JSON_TASKS", &vault_changed)
+        .env("FAKE_EXIT_TASKS", "1")
+        .output()
+        .unwrap();
+    assert_success(&out);
+    let r: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(r["exit_code"], 0);
+    let tasks = step(&r, "tasks");
+    assert_eq!(tasks["outcome"], "waiting");
+    assert_eq!(tasks["reason"], "inputs_changed");
+    assert_eq!(tasks["summary"], "notes changed during planning · retrying");
+    let after: Value = serde_json::from_slice(&f.saved("state")).unwrap();
+    assert_eq!(
+        after["steps"]["tasks"]["last_started_at"], tasks["started_at"],
+        "inputs_changed consumes the tasks interval"
+    );
+
+    let f2 = Fixture::new();
+    f2.json(T0, &["tasks"]);
+    let before: Value = serde_json::from_slice(&f2.saved("state")).unwrap();
+    let started_before = before["steps"]["tasks"]["last_started_at"].clone();
+    let out = f2
+        .command("2026-11-18T11:00:00Z")
+        .args(["tasks", "-f", "json"])
+        .env("FAKE_JSON_TASKS", &lock_contention)
+        .env("FAKE_EXIT_TASKS", "1")
+        .output()
+        .unwrap();
+    assert_success(&out);
+    let r: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(r["exit_code"], 0);
+    let tasks = step(&r, "tasks");
+    assert_eq!(tasks["outcome"], "waiting");
+    assert_eq!(tasks["reason"], "vault_busy");
+    assert_eq!(tasks["summary"], "vault busy · retrying next tick");
+    let after: Value = serde_json::from_slice(&f2.saved("state")).unwrap();
+    assert_eq!(
+        after["steps"]["tasks"]["last_started_at"], started_before,
+        "vault_busy must not restart the clock"
+    );
+}
+
+#[test]
 fn persistent_contention_escalates_to_stalled() {
     let lock_busy = serde_json::json!({
         "ok": false,

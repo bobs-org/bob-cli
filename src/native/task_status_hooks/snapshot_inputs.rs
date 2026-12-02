@@ -14,10 +14,10 @@ use std::{
     rc::Rc,
 };
 
-use chrono::{NaiveDate, NaiveDateTime, Timelike};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Timelike, Utc};
 
 use crate::native::{
-    config as bob_config,
+    config as bob_config, env as bob_env,
     pomodoro_homes::{HomeResolver, HomeSource, TypeRules},
     pomodoro_themes::journal as theme_journal,
     pref_journal,
@@ -28,16 +28,42 @@ use super::super::task_status_hooks_write::{
     capture_optional, snapshot_for_path, InputKind, InputSnapshot,
 };
 
-/// Conservative minute/day invalidation for a pending plan: a clock
-/// that crossed a day or minute boundary is stale. This does not
-/// publish `next_boundary` or tick gates.
+/// Boundary-aware invalidation for a pending plan. Reuses the plan's
+/// published `next_boundary` (the next Bob-local day, or an earlier
+/// eligible buffered off-clock event end) instead of treating every
+/// minute change as stale.
+///
+/// Compare check-time against `next_boundary` in UTC. Convert the
+/// Bob-local check clock with `local_datetime_to_utc`, the same helper
+/// that stored the boundary: a spring-forward gap uses the first valid
+/// minute after it, and an ambiguous fall-back wall time uses its first
+/// occurrence. That keeps "has the boundary been reached?" conservative
+/// around DST. A missing boundary is pathological and falls back to the
+/// conservative minute/day rule.
 pub(crate) fn planning_clock_stale(
     planned: NaiveDateTime,
     now: NaiveDateTime,
+    next_boundary: Option<DateTime<Utc>>,
 ) -> bool {
-    planned.date() != now.date()
-        || planned.hour() != now.hour()
-        || planned.minute() != now.minute()
+    if planned.date() != now.date() {
+        return true;
+    }
+    if minute_key(now) < minute_key(planned) {
+        return true;
+    }
+    match next_boundary {
+        None => {
+            planned.hour() != now.hour() || planned.minute() != now.minute()
+        }
+        Some(boundary) => match bob_env::local_datetime_to_utc(now) {
+            Some(now_utc) => now_utc >= boundary,
+            None => true,
+        },
+    }
+}
+
+fn minute_key(dt: NaiveDateTime) -> (NaiveDate, u32, u32) {
+    (dt.date(), dt.hour(), dt.minute())
 }
 
 /// Configuration parsed once from captured bytes. Every planning
@@ -609,16 +635,79 @@ mod tests {
             NaiveDate::from_ymd_opt(2026, 7, 10).unwrap(),
             NaiveTime::from_hms_opt(12, 0, 30).unwrap(),
         );
-        assert!(!planning_clock_stale(noon, noon.with_second(59).unwrap()));
-        assert!(planning_clock_stale(noon, noon.with_minute(1).unwrap()));
-        assert!(planning_clock_stale(noon, noon.with_hour(13).unwrap()));
-        assert!(planning_clock_stale(
-            noon,
-            NaiveDateTime::new(
-                NaiveDate::from_ymd_opt(2026, 7, 11).unwrap(),
-                noon.time(),
-            )
-        ));
+        let later_same_minute = noon.with_second(59).unwrap();
+        let ten_minutes_later = noon.with_minute(10).unwrap();
+        let event_end = NaiveDateTime::new(
+            noon.date(),
+            NaiveTime::from_hms_opt(12, 30, 0).unwrap(),
+        );
+        let past_event_end = noon.with_minute(31).unwrap();
+        let next_day = NaiveDateTime::new(
+            NaiveDate::from_ymd_opt(2026, 7, 11).unwrap(),
+            noon.time(),
+        );
+        let next_midnight = NaiveDateTime::new(
+            NaiveDate::from_ymd_opt(2026, 7, 11).unwrap(),
+            NaiveTime::from_hms_opt(0, 0, 0).unwrap(),
+        );
+        let backward = NaiveDateTime::new(
+            noon.date(),
+            NaiveTime::from_hms_opt(11, 59, 0).unwrap(),
+        );
+        let event_boundary =
+            crate::native::env::local_datetime_to_utc(event_end)
+                .expect("event-end boundary");
+        let day_boundary =
+            crate::native::env::local_datetime_to_utc(next_midnight)
+                .expect("next-day boundary");
+        let cases = [
+            ("same minute", later_same_minute, Some(day_boundary), false),
+            (
+                "minutes later with boundary still ahead",
+                ten_minutes_later,
+                Some(day_boundary),
+                false,
+            ),
+            (
+                "exactly at the event boundary",
+                event_end,
+                Some(event_boundary),
+                true,
+            ),
+            (
+                "past the event boundary",
+                past_event_end,
+                Some(event_boundary),
+                true,
+            ),
+            ("next Bob-local day", next_day, Some(day_boundary), true),
+            (
+                "exactly at next midnight",
+                next_midnight,
+                Some(day_boundary),
+                true,
+            ),
+            ("backward minute", backward, Some(day_boundary), true),
+            (
+                "None boundary same minute is fresh",
+                later_same_minute,
+                None,
+                false,
+            ),
+            (
+                "None boundary later minute falls back to the minute rule",
+                ten_minutes_later,
+                None,
+                true,
+            ),
+        ];
+        for (name, now, boundary, stale) in cases {
+            assert_eq!(
+                planning_clock_stale(noon, now, boundary),
+                stale,
+                "{name}"
+            );
+        }
     }
 
     fn config_snapshot(path: &Path, text: &str) -> InputSnapshot {

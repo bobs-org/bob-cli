@@ -2223,6 +2223,10 @@ fn rewrite_draft_expands_backslash_directive_alias() {
         ("Buy milk\n- note \\", "Buy milk\n- note %"),
         ("- \\", "- %"),
         ("@@cash \\", "@@cash %"),
+        ("x foo \\", "x foo %"),
+        ("x\n- 1 \\", "x\n- 1 %"),
+        ("x=25 \\", "x=25 %"),
+        ("x \\", "x %"),
     ] {
         let cursor = raw.len();
         assert!(raw.is_char_boundary(cursor), "{raw:?}");
@@ -2284,9 +2288,6 @@ fn rewrite_draft_leaves_backslash_directive_alias_literal() {
         "@cash\\\\",
         "- \\\\",
         "Buy milk\n- \\\\",
-        "x foo \\",
-        "x\n- 1 \\",
-        "x=25 \\",
         "foo |\\",
         "foo ~cash:goog-exit\\",
         ":\\",
@@ -2294,7 +2295,6 @@ fn rewrite_draft_leaves_backslash_directive_alias_literal() {
         "@cash\\",
         "Buy milk @cash\\",
         "@cash+goog-exit\\",
-        "x \\",
         "@@cash\\",
         // `/` stays literal here, so `\` does too: no `#` fallback remains.
         "=\\",

@@ -210,6 +210,13 @@ fn sigil_alias_tip_proves_each_positive_row() {
             '%',
             Some("after a word"),
         ),
+        (
+            "x foo %",
+            AliasId::DirectiveMenu,
+            &["\\"],
+            '%',
+            Some("after a word"),
+        ),
         ("Buy milk\n- %", AliasId::DirectiveMenu, &["\\"], '%', None),
         (
             "Fix it ~",
@@ -338,7 +345,6 @@ fn sigil_alias_tip_stays_silent_for_the_negative_corpus() {
         ("See [[note @", 12),
         ("Buy milk\n#", 10),
         ("%", 1),
-        ("x foo %", 7),
         ("foo \\%", 6),
         ("=/", 2),
         ("[[folder/", 9),

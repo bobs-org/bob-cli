@@ -93,7 +93,10 @@ runs include yesterday on the first successful run of each local day.
 Automated Calendar runs also observe the one-hour cooldown shared with
 direct `bob gcal sync` runs. A child that times out on the vault or scan
 lock reports `vault_busy` and waits without consuming its interval, as does
-Gmail when the vault is busy.
+Gmail when the vault is busy. The tasks step maps a reconcile
+`lock_contention` failure the same way, and maps exhausted `vault_changed`,
+`quiet_period`, and `unstable_read` retries to an `inputs_changed` wait that
+consumes the tasks interval.
 
 Scheduled reference scans run when files in `lib/` or `xlib/` changed, a
 pre-scan hook is configured, or six hours have passed since a full scan.
@@ -114,9 +117,10 @@ checks still apply.
 
 Each step reports `ok`, `failed`, `waiting`, or `skipped`, with a reason and a
 short summary. Waiting covers unmet preconditions such as a missing daily
-note, a busy vault, notes edited mid-scan, or an unreachable network. Exit
-status is 0 when steps succeeded, waited, or were not due; 1 when a step
-failed; and 2 for usage/configuration errors or a writer-host mismatch. A
+note, a busy vault, notes edited mid-scan or during task planning, or an
+unreachable network. Exit status is 0 when steps succeeded, waited, or were
+not due; 1 when a step failed; and 2 for usage/configuration errors or a
+writer-host mismatch. A
 step timeout fails that step and the later steps continue after its process
 group is stopped. A handled signal exits with `128 + signal number` (for
 example, 143 for `SIGTERM`).
@@ -135,7 +139,9 @@ reports `failed` with reason `stalled` and a summary like
 `still waiting after 2h · vault busy · retrying next tick` (or
 `still waiting after 2h · offline · retrying next tick`). The stalled
 failure consumes the interval, so a stuck lock mails once per interval
-instead of every 5 minutes. Gate waits (`note_missing`,
+instead of every 5 minutes. The tasks step uses those same escalating wait
+reasons for exhausted transient reconcile retries, so a persistent vault or
+planning-clock wait still stalls after 2 hours. Gate waits (`note_missing`,
 `note_unrendered`, `pomodoros_missing`) never escalate.
 
 Failures name their cause: the row `detail` carries the child's message on

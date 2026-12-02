@@ -772,8 +772,9 @@ fn capture_project_note_rejections_leave_no_partial_write() {
     let json: serde_json::Value =
         serde_json::from_str(stdout(&output).trim()).expect("failure JSON");
     assert!(
-        json["error"].as_str().is_some_and(|error| error
-            .contains("project-note capture cannot be combined with %c")),
+        json["error"].as_str().is_some_and(|error| error.contains(
+            "the project parent line takes no `%c`: put `%c` on a `## Tasks` row in cash.md",
+        )),
         "{json}"
     );
     assert!(!vault.join("cash_x1.md").exists());

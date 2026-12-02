@@ -758,9 +758,7 @@ fn apply_editor_parent_close_clip(
     parent_end: usize,
     parent_raw: &str,
 ) -> Option<String> {
-    let Some(clip) = parent_clip.clone() else {
-        return None;
-    };
+    let clip = parent_clip.clone()?;
     let spec = if let Some(spec) = parsed.pomodoro_close.as_mut() {
         spec
     } else if let Some(past) = parsed.pomodoro_past.as_mut() {

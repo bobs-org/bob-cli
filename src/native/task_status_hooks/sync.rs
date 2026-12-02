@@ -420,6 +420,7 @@ pub(super) fn apply_pending_live(
         bob_env::current_datetime_for_tick_boundary(
             bob_env::TickBoundaryKind::TaskReconcileDate,
         ),
+        pending.result.next_boundary,
     ) {
         drop(lock);
         account_hold(timings);
@@ -427,7 +428,7 @@ pub(super) fn apply_pending_live(
             &plan,
             &[],
             None,
-            "planning clock crossed a minute or day boundary",
+            "planning clock reached the plan's next time boundary",
         ))
         .with_lock(*timings));
     }
