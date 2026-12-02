@@ -173,6 +173,35 @@ fn configured_unique_prefix_exposes_auto_apply_and_peel() {
 }
 
 #[test]
+fn unique_type_expansion_rows_keep_their_configured_leads() {
+    let temp = TempDir::new("bob-cli-complete-task-types-auto-apply-leads");
+    let (vault, config) = leads_fixture(temp.path());
+
+    let write = complete_end(temp.path(), &vault, &config, "#w");
+    let write_index = write["auto_apply"]["index"].as_u64().expect("auto_apply index")
+        as usize;
+    let write_row = &write["candidates"][write_index];
+    assert_eq!(write_row["name"], "WRITE", "{write}");
+    assert_eq!(
+        write_row["lead"],
+        serde_json::json!({
+            "text": "Write",
+            "insert_at": 7,
+            "insertion": "Write ",
+            "cursor_after": 13
+        }),
+        "{write}"
+    );
+
+    let build = complete_end(temp.path(), &vault, &config, "#b");
+    let build_index = build["auto_apply"]["index"].as_u64().expect("auto_apply index")
+        as usize;
+    let build_row = &build["candidates"][build_index];
+    assert_eq!(build_row["name"], "BUILD", "{build}");
+    assert_eq!(build_row["lead"]["text"], "Build", "{build}");
+}
+
+#[test]
 fn clock_tag_spellings_never_appear_as_type_completion_choices() {
     let temp = TempDir::new("bob-cli-complete-task-types-clock-tags");
     let (vault, config) = fixture(temp.path(), false);

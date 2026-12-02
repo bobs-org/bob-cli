@@ -840,17 +840,22 @@ to capture a task.
 
 Type leads: accepting a configured task type from the `#` menu at the start
 of an empty new-task item also types that type's lead word (`#f` accepts to
-`#fix Fix ▌`, with the caret after the typed word). At an empty item start,
-type `\` to open the menu. Configure leads with the
+`#fix Fix ▌`, with the caret after the typed word). A unique-prefix expansion
+that selects a row with a lead applies both the marker and lead in one typed
+key (`#w` → `#write Write ▌` when `WRITE: Write` is configured). At an empty
+item start, type `\` to open the menu. Configure leads with the
 `capture.type_leads` mapping of type to one-line lead; without it the menu
 behaves exactly as before. A lead applies only at the start of an empty
 new-task item — an empty panel, a route-first item, any item of a bulk draft,
 or after an edge clock tag — never on a child bullet or continuation line,
 after existing title text, on an existing or refused subject, or on template,
 record, notebook, or project-note items. Shell completion and every write
-path stay lead-free. The inserted word is ordinary editable title text: one
-Backspace or ⌘Z right after an untouched lead removes it, and accepting with
-⌃↩/⌘↩ skips the lead and keeps today's "needs a task" refusal.
+path stay lead-free. The inserted word is ordinary editable title text: on a
+unique-prefix expansion, Backspace or ⌘Z first removes the lead and a second
+press peels the marker; Tab is consumed, and Return / ⌃↩ / ⌘↩ stay consumed
+while the lead is untouched. In the `#` menu, Backspace or ⌘Z right after an
+untouched lead removes it, and accepting with ⌃↩/⌘↩ skips the lead and keeps
+today's "needs a task" refusal.
 
 Retyping an existing task stages the `[type::]` field edit before the
 gesture runs, so a bare link places by the new type. The live Task Link is
@@ -11340,7 +11345,9 @@ remaining configured selector slug after the typed prefix. A candidate may
 carry `accelerator`, the shortest slug prefix that passes the same uniqueness,
 visibility, clock-tag, Today-name, replacement, and parser checks. Both fields
 are omitted when no proposal applies; `schema_version` and capture grammar
-stay unchanged.
+stay unchanged. When the selected `task_type` row also carries `lead`, Bob
+returns both on that row; Bob Mac Capture applies the marker and lead as
+separate undoable edits.
 
 For example, when `FIX` and `FIXUP` are configured, `@dev #fix` remains a
 menu because both types match, while `@dev #fixu` can return

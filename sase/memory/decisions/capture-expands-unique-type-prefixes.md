@@ -1,5 +1,7 @@
 ---
 metadata:
+  status: superseded-in-part
+  superseded_by: "decisions:capture-type-expansion-types-the-lead"
   requested: project
   aliases:
     - configured type prefix expansion
@@ -71,6 +73,9 @@ Rejected alternatives:
   the draft.
 - **Expand-with-lead.** Applying the type and its title word in one step
   would skip the marker-only expansion and the Tab-for-lead reflex.
+- The lead clause (marker-only expansion, Tab-for-lead, Return grace, and
+  the rejected expand-with-lead) is retired by
+  [[decisions:capture-type-expansion-types-the-lead]].
 - **Letter absorption on `#`.** Prose follows the type marker, so remaining
   name letters must type into the title.
 
