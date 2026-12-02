@@ -3219,6 +3219,7 @@ fn slash_alias_notebook_preflight_only_fires_at_first_level_bullets() {
     // doubled sigils, bullets outside a list or below a header line, and
     // nested note detail (which keeps the lexical task-type menu).
     for (raw, cursor) in [
+        ("/", 1),
         ("Buy milk /", 10),
         ("Buy milk //", 11),
         ("=/", 2),
