@@ -81,6 +81,51 @@ fn parse_json(output: &Output) -> serde_json::Value {
     })
 }
 
+fn reconcile_dry(vault: &Path, day: &Path) -> serde_json::Value {
+    let output = bob_command()
+        .args([
+            "task",
+            "reconcile",
+            "--format",
+            "json",
+            "-r",
+            "0",
+            "--dry-run",
+        ])
+        .arg("--bob-dir")
+        .arg(vault)
+        .env("BOB_DAY_FILE", day)
+        .output()
+        .expect("run reconcile dry-run");
+    assert_exit(&output, 0);
+    parse_json(&output)
+}
+
+fn assert_reconcile_no_changes(result: &serde_json::Value) {
+    for key in [
+        "dependency_projection_updates",
+        "adopted_dependency_lines",
+        "healed_dependency_links",
+        "canonicalized_dependency_lines",
+        "blocks_line_updates",
+    ] {
+        assert_eq!(
+            result[key].as_array().map(Vec::len),
+            Some(0),
+            "reconcile should not plan {key}: {result}"
+        );
+    }
+    let dropped = result["dependency_warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|warning| warning["kind"] == "dependency_field_ids_dropped");
+    assert!(
+        !dropped,
+        "reconcile should not warn dependency_field_ids_dropped: {result}"
+    );
+}
+
 fn assert_exit(output: &Output, code: i32) {
     assert_eq!(
         output.status.code(),
@@ -758,4 +803,48 @@ fn merge_records_carry_status_names_target_and_titled_consequences() {
     assert_eq!(section_record["target"]["created"], true);
     assert_eq!(section_record["target"]["kind"], "section");
     assert!(section_record["target"]["line"].as_u64().unwrap_or(0) > 0);
+}
+
+#[test]
+fn merge_into_bare_id_destination_is_reconcile_noop() {
+    let temp = TempDir::new("bob-task-merge-bare-id");
+    let vault = temp.path().join("vault");
+    write_blocked_tasks_settings(&vault);
+    write_file(
+        &vault.join("src.md"),
+        "---\ntype: [[area]]\n---\n\n## Tasks\n\n- [ ] #task Source [id:: src] ^src\n",
+    );
+    write_file(
+        &vault.join("dest.md"),
+        "---\ntype: [[area]]\n---\n\n## Tasks\n\n- [ ] #task Target [id:: graphql] ^dst\n",
+    );
+    write_file(
+        &vault.join("dep.md"),
+        concat!(
+            "---\ntype: [[area]]\n---\n\n## Tasks\n\n",
+            "- [?] #task Dependent [id:: dep] [dependsOn:: src] ^dep\n",
+            "\t- ⛓️ **DEPENDS ON:** [[src#^src]]\n",
+        ),
+    );
+    let day = vault.join("day.md");
+    write_file(&day, "## Pomodoros\n- [ ] Unrelated placeholder\n");
+
+    let output = run_merge(
+        &temp,
+        &vault,
+        &["-o", "-f", "json", "-i", "dest:dst", "src:src"],
+        Some(&day),
+    );
+    assert_exit(&output, 0);
+    let dependent =
+        fs::read_to_string(vault.join("dep.md")).expect("read dependent");
+    assert!(
+        dependent.contains("[dependsOn:: graphql]"),
+        "D keeps the destination's existing id:\n{dependent}"
+    );
+    assert!(
+        !dependent.contains("dest__dst"),
+        "D must not synthesize the destination's canonical id:\n{dependent}"
+    );
+    assert_reconcile_no_changes(&reconcile_dry(&vault, &day));
 }

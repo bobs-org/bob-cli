@@ -26,7 +26,8 @@ use super::{
     },
     graph::reaches,
     rewrite::{
-        add_blocks_entry, remove_blocks_entry, stamp_target_dependency_id,
+        add_blocks_entry, rebuild_depends_on_ids, remove_blocks_entry,
+        stamp_target_dependency_id,
     },
     types::{
         display_identity, join_note_lines, DependentMovePlan, MoveContext,
@@ -38,9 +39,8 @@ use crate::native::{
     capture_block_ids, done_archive, event_task, note_tasks,
     project_dependencies::{ProjectBlockReasons, ProjectContext, ProjectTree},
     task_dependencies::{
-        self, block_link_spans, blocks as blocks_mod,
-        format as dependency_format, moved as moved_mod,
-        parse as dependency_parse,
+        block_link_spans, blocks as blocks_mod, format as dependency_format,
+        moved as moved_mod, parse as dependency_parse,
     },
     task_relations::{
         parse as relation_parse, plan::plan_linked_from_line,
@@ -1767,6 +1767,7 @@ fn apply_label_repoint(
     let mut seen: BTreeSet<(PathBuf, String)> = BTreeSet::new();
     let mut link_texts = Vec::new();
     let mut warnings = Vec::new();
+    let mut has_unresolved = false;
     for (link, span) in links.iter().zip(&spans) {
         let Some(resolved) = resolve_dependency_identity(
             &index,
@@ -1774,6 +1775,7 @@ fn apply_label_repoint(
             &link.target,
             &link.block_id,
         ) else {
+            has_unresolved = true;
             link_texts.push(
                 original_child[span.full_start..span.full_end].to_string(),
             );
@@ -1823,16 +1825,13 @@ fn apply_label_repoint(
         &task_line,
         Some(dependent.1.as_str()),
     );
-    let mut kept_field_ids: Vec<String> = Vec::new();
-    let mut seen_fields = BTreeSet::new();
-    for (path, block) in &ordered {
-        let Ok(id) = task_dependencies::dependency_id(path, block) else {
-            continue;
-        };
-        if seen_fields.insert(id.clone()) {
-            kept_field_ids.push(id);
-        }
-    }
+    let kept_field_ids = rebuild_depends_on_ids(
+        staged,
+        context,
+        &ordered,
+        &metadata.depends_on,
+        has_unresolved,
+    );
     let updated_task_line = task_status_hooks::set_task_fields(
         &task_line,
         metadata.task_id.as_deref(),

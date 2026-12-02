@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use super::{
@@ -17,6 +17,74 @@ use crate::native::{
     },
     task_status_hooks,
 };
+
+/// The vault-wide id reconcile R1 projects for a resolved `(path, block)`
+/// identity: the task's existing valid `[id::]`, read from the current
+/// staged text, otherwise the canonical encoding. Previous-daily targets
+/// without `[id::]` stay unprojected. Archive targets project their own
+/// `[id::]` or the canonical id and are never stamped here.
+pub(super) fn projected_dependency_id(
+    staged: &BTreeMap<PathBuf, String>,
+    context: &MoveContext<'_>,
+    path: &Path,
+    block: &str,
+) -> Option<String> {
+    if let Some(existing) = existing_task_id(staged, context, path, block) {
+        return Some(existing);
+    }
+    if context.previous_daily == Some(path) {
+        return None;
+    }
+    task_dependencies::dependency_id(path, block).ok()
+}
+
+fn existing_task_id(
+    staged: &BTreeMap<PathBuf, String>,
+    context: &MoveContext<'_>,
+    path: &Path,
+    block: &str,
+) -> Option<String> {
+    let contents = staged.get(path)?;
+    let scan = note_tasks::scan(contents, context.task_settings);
+    let line_index = scan
+        .tasks()
+        .iter()
+        .find(|task| task.block_id.as_deref() == Some(block))
+        .map(|task| task.line_index)?;
+    let line = contents.lines().nth(line_index)?;
+    task_status_hooks::task_metadata(line, Some(block)).task_id
+}
+
+/// Rebuild `[dependsOn::]` as reconcile R1/R4 would: projected ids of
+/// kept identities in order, then unaccounted existing ids while any
+/// link remains unresolved.
+pub(super) fn rebuild_depends_on_ids(
+    staged: &BTreeMap<PathBuf, String>,
+    context: &MoveContext<'_>,
+    ordered: &[(PathBuf, String)],
+    existing: &[String],
+    has_unresolved: bool,
+) -> Vec<String> {
+    let mut kept = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (path, block) in ordered {
+        let Some(id) = projected_dependency_id(staged, context, path, block)
+        else {
+            continue;
+        };
+        if seen.insert(id.clone()) {
+            kept.push(id);
+        }
+    }
+    if has_unresolved {
+        for id in existing {
+            if seen.insert(id.clone()) {
+                kept.push(id.clone());
+            }
+        }
+    }
+    kept
+}
 
 /// Repoint every open dependent of `sources` (except `target`) to
 /// `target` inside `staged`. Depends-On links are deduplicated by
@@ -150,27 +218,13 @@ pub(crate) fn repoint_dependents(
             note_lines.get(task.line_index).cloned().unwrap_or_default();
         let metadata =
             task_status_hooks::task_metadata(&task_line, Some(block_id));
-        let mut kept_field_ids: Vec<String> = Vec::new();
-        let mut seen_fields = BTreeSet::new();
-        for (path, block) in &ordered {
-            let Ok(id) = task_dependencies::dependency_id(path, block) else {
-                continue;
-            };
-            if seen_fields.insert(id.clone()) {
-                kept_field_ids.push(id);
-            }
-        }
-        // R4 keeps unaccounted [dependsOn::] values as healing breadcrumbs
-        // while any accepted line target remains unresolved. Mirror that
-        // production policy instead of erasing metadata whose identity is
-        // still uncertain.
-        if has_unresolved {
-            for id in &metadata.depends_on {
-                if seen_fields.insert(id.clone()) {
-                    kept_field_ids.push(id.clone());
-                }
-            }
-        }
+        let kept_field_ids = rebuild_depends_on_ids(
+            staged,
+            context,
+            &ordered,
+            &metadata.depends_on,
+            has_unresolved,
+        );
         // Preserve the existing task id; only the dependsOn list
         // changes. The child-line edit never touches the task line's
         // own fields, so the pre-edit metadata still holds the id.

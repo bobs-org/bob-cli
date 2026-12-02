@@ -2148,3 +2148,151 @@ fn label_stayed_line_names_the_correct_occurrence_after_same_note_mints() {
         assert!(work.contains(malformed), "stayed bytes unchanged: {work}");
     }
 }
+
+fn depends_on_ids(note: &str, block_id: &str) -> Vec<String> {
+    let head = note
+        .lines()
+        .find(|line| {
+            line.contains("#task") && line.ends_with(&format!("^{block_id}"))
+        })
+        .unwrap_or_else(|| panic!("missing ^{block_id} in {note}"));
+    task_status_hooks::task_metadata(head, Some(block_id)).depends_on
+}
+
+#[test]
+fn label_rebuilds_dependson_from_targets_existing_id() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[(
+        "work.md",
+        concat!(
+            "- [ ] #task GraphQL API [id:: graphql] ^graphql\n",
+            "- [ ] #task Ship v1 via REST [id:: rest] ^rest\n",
+            "  - 🧱 **BLOCKS:** [[#^load-test]]\n",
+            "- [ ] #task Load test REST [id:: load-test] [dependsOn:: rest] ^load-test\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^rest]]\n",
+        ),
+    )]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("work.md", "rest")], &[("work.md", "graphql")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("label plan");
+    let work = staged.get(&PathBuf::from("work.md")).expect("work");
+    assert_eq!(
+        depends_on_ids(work, "load-test"),
+        vec!["graphql".to_string()],
+        "{work}"
+    );
+}
+
+#[test]
+fn label_preserves_extra_prerequisite_existing_id() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[(
+        "work.md",
+        concat!(
+            "- [ ] #task Extra [id:: x] ^x\n",
+            "  - 🧱 **BLOCKS:** [[#^load-test]]\n",
+            "- [ ] #task GraphQL API [id:: graphql] ^graphql\n",
+            "- [ ] #task Ship v1 via REST [id:: rest] ^rest\n",
+            "  - 🧱 **BLOCKS:** [[#^load-test]]\n",
+            "- [ ] #task Load test REST [id:: load-test] [dependsOn:: rest, x] ^load-test\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^rest]] • [[#^x]]\n",
+        ),
+    )]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    plan_dependent_moves(
+        &mut staged,
+        &label_request(&[("work.md", "rest")], &[("work.md", "graphql")]),
+        &ctx,
+        MovePolicy::LABEL,
+    )
+    .expect("label plan");
+    let work = staged.get(&PathBuf::from("work.md")).expect("work");
+    assert_eq!(
+        depends_on_ids(work, "load-test"),
+        vec!["graphql".to_string(), "x".to_string()],
+        "{work}"
+    );
+}
+
+#[test]
+fn merge_keeps_breadcrumb_when_a_link_is_unresolved() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[
+        ("src.md", "- [ ] #task Source [id:: src] ^src\n"),
+        ("dest.md", "- [ ] #task Target [id:: dest] ^dst\n"),
+        (
+            "dep.md",
+            concat!(
+                "- [ ] #task Dependent [id:: dep] [dependsOn:: leftover] ^dep\n",
+                "\t- ⛓️ **DEPENDS ON:** [[src#^src]] • [[missing#^ghost]]\n",
+            ),
+        ),
+    ]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    plan_dependent_moves(
+        &mut staged,
+        &MoveRequest {
+            sources: vec![(PathBuf::from("src.md"), "src".to_string())],
+            targets: vec![(PathBuf::from("dest.md"), "dst".to_string())],
+        },
+        &ctx,
+        MovePolicy::MERGE,
+    )
+    .expect("merge plan");
+    let dependent = staged.get(&PathBuf::from("dep.md")).expect("dep");
+    assert!(
+        dependent.contains("[[dest#^dst]] • [[missing#^ghost]]"),
+        "{dependent}"
+    );
+    assert_eq!(
+        depends_on_ids(dependent, "dep"),
+        vec!["dest".to_string(), "leftover".to_string()],
+        "{dependent}"
+    );
+}
+
+#[test]
+fn merge_rebuilds_dependson_from_destinations_existing_id() {
+    let settings =
+        note_tasks::read_settings(std::path::Path::new("/no-bob-vault"));
+    let mut staged = notes_from(&[
+        ("src.md", "- [ ] #task Source [id:: src] ^src\n"),
+        ("dest.md", "- [ ] #task Target [id:: graphql] ^dst\n"),
+        (
+            "dep.md",
+            concat!(
+                "- [ ] #task Dependent [id:: dep] [dependsOn:: src] ^dep\n",
+                "\t- ⛓️ **DEPENDS ON:** [[src#^src]]\n",
+            ),
+        ),
+    ]);
+    let index = NoteIndex::from_paths(staged.keys().cloned());
+    let ctx = context(&settings, &index);
+    plan_dependent_moves(
+        &mut staged,
+        &MoveRequest {
+            sources: vec![(PathBuf::from("src.md"), "src".to_string())],
+            targets: vec![(PathBuf::from("dest.md"), "dst".to_string())],
+        },
+        &ctx,
+        MovePolicy::MERGE,
+    )
+    .expect("merge plan");
+    let dependent = staged.get(&PathBuf::from("dep.md")).expect("dep");
+    assert_eq!(
+        depends_on_ids(dependent, "dep"),
+        vec!["graphql".to_string()],
+        "{dependent}"
+    );
+}

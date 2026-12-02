@@ -67,6 +67,52 @@ fn parse_json(output: &Output) -> serde_json::Value {
     })
 }
 
+fn reconcile_dry(vault: &Path, day: &Path) -> serde_json::Value {
+    let output = bob_command()
+        .args([
+            "task",
+            "reconcile",
+            "--format",
+            "json",
+            "-r",
+            "0",
+            "--dry-run",
+        ])
+        .arg("--bob-dir")
+        .arg(vault)
+        .env("BOB_DAY_FILE", day)
+        .env("BOB_NOW", NOW)
+        .output()
+        .expect("run reconcile dry-run");
+    assert_eq!(output.status.code(), Some(0), "{}", format_output(&output));
+    serde_json::from_slice(&output.stdout).expect("reconcile JSON")
+}
+
+fn assert_reconcile_no_changes(result: &serde_json::Value) {
+    for key in [
+        "dependency_projection_updates",
+        "adopted_dependency_lines",
+        "healed_dependency_links",
+        "canonicalized_dependency_lines",
+        "blocks_line_updates",
+    ] {
+        assert_eq!(
+            result[key].as_array().map(Vec::len),
+            Some(0),
+            "reconcile should not plan {key}: {result}"
+        );
+    }
+    let dropped = result["dependency_warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|warning| warning["kind"] == "dependency_field_ids_dropped");
+    assert!(
+        !dropped,
+        "reconcile should not warn dependency_field_ids_dropped: {result}"
+    );
+}
+
 fn snapshot_all(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut files = BTreeMap::new();
     fn walk(dir: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
@@ -1241,4 +1287,64 @@ fn selected_offer_paths_keep_write_images() {
             "{picks}: {json}"
         );
     }
+}
+
+#[test]
+fn moving_relate_onto_bare_id_target_is_reconcile_noop() {
+    let temp = TempDir::new("bob-task-relate-bare-id");
+    let vault = temp.path().join("vault");
+    write_file(
+        &vault.join("config.yml"),
+        "relations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n",
+    );
+    write_file(
+        &vault.join("source.md"),
+        concat!(
+            "---\ntype: [[area]]\n---\n\n## Tasks\n\n",
+            "- [ ] #task Source one [id:: src1] ^src1\n",
+            "  - 🧱 **BLOCKS:** [[dependent#^dep]]\n",
+        ),
+    );
+    write_file(
+        &vault.join("target.md"),
+        "---\ntype: [[area]]\n---\n\n## Tasks\n\n- [ ] #task Target [id:: tgt] ^tgt\n",
+    );
+    write_file(
+        &vault.join("dependent.md"),
+        concat!(
+            "---\ntype: [[area]]\n---\n\n## Tasks\n\n",
+            "- [?] #task Waiting [dependsOn:: src1] [id:: dep] ^dep\n",
+            "  - ⛓️ **DEPENDS ON:** [[source#^src1]]\n",
+        ),
+    );
+    write_blocked_tasks_settings(&vault);
+    let day = vault.join("day.md");
+    write_file(&day, "## Pomodoros\n- [ ] Unrelated placeholder\n");
+
+    let output = run_relate(
+        &temp,
+        &vault,
+        &[
+            "--offline",
+            "-f",
+            "json",
+            "-l",
+            "superseded by",
+            "-t",
+            "target:tgt",
+            "source:src1",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", format_output(&output));
+    let dependent =
+        fs::read_to_string(vault.join("dependent.md")).expect("read dependent");
+    assert!(
+        dependent.contains("[dependsOn:: tgt]"),
+        "D keeps T's existing id:\n{dependent}"
+    );
+    assert!(
+        !dependent.contains("target__tgt"),
+        "D must not synthesize T's canonical id:\n{dependent}"
+    );
+    assert_reconcile_no_changes(&reconcile_dry(&vault, &day));
 }

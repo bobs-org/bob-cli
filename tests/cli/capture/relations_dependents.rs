@@ -247,6 +247,15 @@ fn assert_reconcile_no_changes(result: &serde_json::Value) {
             "reconcile should not plan {key}: {result}"
         );
     }
+    let dropped = result["dependency_warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|warning| warning["kind"] == "dependency_field_ids_dropped");
+    assert!(
+        !dropped,
+        "reconcile should not warn dependency_field_ids_dropped: {result}"
+    );
 }
 
 fn work_note() -> &'static str {
@@ -327,6 +336,71 @@ fn moving_cancel_repoints_dependent_before_close() {
         !work.contains("[unblocked::"),
         "moved D has no unblocked stamp:\n{work}"
     );
+}
+
+#[test]
+fn moving_close_onto_bare_id_target_is_reconcile_noop() {
+    let (_temp, vault, day, config) = setup("bob-cli-move-bare-id");
+    write_file(&vault.join("work.md"), work_note());
+
+    capture_json(
+        &vault,
+        &day,
+        &config,
+        "@work+rest ~work:graphql|\"superseded by\"",
+    );
+    let work = read(&vault, "work.md");
+    let dependent = work
+        .lines()
+        .find(|line| line.contains("#task Load test REST"))
+        .expect("dependent row");
+    assert!(
+        dependent.contains("[dependsOn:: graphql]"),
+        "D keeps T's existing id:\n{work}"
+    );
+    assert!(
+        !dependent.contains("work__graphql"),
+        "D must not synthesize T's canonical id:\n{work}"
+    );
+    assert_reconcile_no_changes(&reconcile_dry(&vault, &day));
+}
+
+#[test]
+fn moving_close_preserves_extra_prerequisite_bare_id() {
+    let (_temp, vault, day, config) = setup("bob-cli-move-extra-prereq");
+    write_file(
+        &vault.join("work.md"),
+        concat!(
+            "- [ ] #task Extra [id:: x] ^x\n",
+            "  - 🧱 **BLOCKS:** [[#^load-test]]\n",
+            "- [ ] #task GraphQL API [id:: graphql] ^graphql\n",
+            "- [ ] #task Ship v1 via REST [id:: rest] ^rest\n",
+            "  - 🧱 **BLOCKS:** [[#^load-test]]\n",
+            "- [?] #task Load test REST [id:: load-test] [dependsOn:: rest, x] ^load-test\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^rest]] • [[#^x]]\n",
+        ),
+    );
+
+    capture_json(
+        &vault,
+        &day,
+        &config,
+        "@work+rest ~work:graphql|\"superseded by\"",
+    );
+    let work = read(&vault, "work.md");
+    let dependent = work
+        .lines()
+        .find(|line| line.contains("#task Load test REST"))
+        .expect("dependent row");
+    assert!(
+        dependent.contains("[dependsOn:: graphql, x]"),
+        "D keeps T's id and X's existing id:\n{work}"
+    );
+    assert!(
+        !dependent.contains("work__x") && !dependent.contains("work__graphql"),
+        "D must not synthesize canonical ids:\n{work}"
+    );
+    assert_reconcile_no_changes(&reconcile_dry(&vault, &day));
 }
 
 #[test]

@@ -2960,7 +2960,7 @@ and is freed, and an amber caveat names why.
 
 | Dependent D | Fate | `reason` |
 | --- | --- | --- |
-| Open, writable, accepted Depends-On, no cycle | **moves**: S's link becomes T's canonical link and `[dependsOn::]` is rebuilt; D leaves S's BLOCKS line and joins T's; T gains `[id::]` if missing | — |
+| Open, writable, accepted Depends-On, no cycle | **moves**: S's link becomes T's canonical link and `[dependsOn::]` is rebuilt as reconcile R1/R4 would, using each target's existing `[id::]`; D leaves S's BLOCKS line and joins T's; T gains `[id::]` if missing | — |
 | D already waits on both S and T | moves, deduplicated to one T edge, and still listed as moved | — |
 | D **is** T (verification waits on implementation) | stays, freed | `is_target` |
 | T already waits on D, directly or through a chain, against the whole proposed batch graph | stays, freed | `cycle` |
@@ -3004,7 +3004,8 @@ One staged, preimage-checked batch, in this order:
 1. **T.** Stamp `[id::]` if missing. Add each moved D to T's BLOCKS
    line. Absorb plain LINKS entries between each moved (D, T) pair.
 2. **Dependents.** For each moved D: replace S's canonical link with
-   T's on the accepted Depends-On line, rebuild `[dependsOn::]`, and
+   T's on the accepted Depends-On line, rebuild `[dependsOn::]` as
+   reconcile R1/R4 would, using each target's existing `[id::]`, and
    mint `^id` when D has none. Stayed dependents are left for the
    close's ordinary recovery. Malformed and previous-daily
    dependents are untouched.

@@ -239,14 +239,6 @@ fn assert_derived_dependency_fields(
             panic!("{rule}: missing moved task ^{block_id}")
         });
         let metadata = task_status_hooks::task_metadata(head, Some(block_id));
-        let expected_id =
-            task_dependencies::dependency_id(&row.target.0, &row.target.1)
-                .expect("target dependency id");
-        assert!(
-            metadata.depends_on.contains(&expected_id),
-            "{rule}: moved task ^{block_id} lacks derived Depends-On id {expected_id:?}: {:?}",
-            metadata.depends_on
-        );
 
         let target_note = notes
             .get(&row.target.0)
@@ -266,6 +258,16 @@ fn assert_derived_dependency_fields(
         let target_metadata = task_status_hooks::task_metadata(
             target_head,
             target_task.block_id.as_deref(),
+        );
+        let expected_id =
+            target_metadata.task_id.clone().unwrap_or_else(|| {
+                task_dependencies::dependency_id(&row.target.0, &row.target.1)
+                    .expect("target dependency id")
+            });
+        assert!(
+            metadata.depends_on.contains(&expected_id),
+            "{rule}: moved task ^{block_id} lacks derived Depends-On id {expected_id:?}: {:?}",
+            metadata.depends_on
         );
         assert!(
             target_metadata.task_id.is_some(),
