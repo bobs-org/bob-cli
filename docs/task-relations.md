@@ -1290,7 +1290,8 @@ relabel can cancel it again.
 
 ### CL2 Config
 
-*Status: implemented; chezmoi enables `duplicate of` and `superseded by`.*
+*Status: implemented; chezmoi enables `duplicate of` and `superseded by`,
+both with `dependents: move` ([MD2](#md2-config)).*
 
 The config lives in chezmoi `home/dot_config/bob/config.yml`. bob's
 built-in default is `[]`.
@@ -1320,10 +1321,10 @@ relations:
   required `label`. A bare string means `dependents: free`. The flow
   style `- {label: superseded by, dependents: move}` is the same YAML.
   In `cancel_labels` and `complete_labels` only, the mapping may also
-  have optional `dependents: free | move` (exact, lowercase). Long-form
-  mapping entries are contract-only until the `config` phase lands
-  them; today's parser skips any mapping with `expected a string`, so
-  an outdated bob makes a long-form label link-only.
+  have optional `dependents: free | move` (exact, lowercase). A bob
+  older than the long-form parser skips any mapping with
+  `expected a string`, so an outdated bob makes a long-form label
+  link-only.
 - **Parsing fails toward fewer effects, never toward a silent
   close-and-free.**
   - A missing key, `null`, or `[]` is a valid empty policy.
@@ -1625,7 +1626,8 @@ and "S verified by T" complete S.
 
 ### CP2 Config
 
-*Status: implemented; chezmoi enables `implemented by` and `verified by`.*
+*Status: implemented; chezmoi enables `implemented by` and `verified by`,
+both with `dependents: move` ([MD2](#md2-config)).*
 
 The config lives in chezmoi `home/dot_config/bob/config.yml`. bob's
 built-in default is `[]`.
@@ -2862,14 +2864,13 @@ explicit relation gesture hands the source task's open dependents to
 the target **before** the source closes, and records every move on the
 closed source as a frozen `🧱 **MOVED:**` line.
 
-> [!NOTE] Contract only: the `config`, `moved-line`, `planner`,
-> `capture`, `relate`, `mac`, `plugins-lines`, and `plugins-nav`
-> phases land the behavior. Until then this section pins the contract
-> they must pass. Chezmoi flips the live labels last.
+*Status: implemented in bob, Mac Capture, and the Obsidian plugins;
+chezmoi enables `dependents: move` for `duplicate of`,
+`superseded by`, `implemented by`, and `verified by`.*
 
 ### MD1 The rule
 
-*Status: contract only.*
+*Status: implemented.*
 
 When an explicit relation gesture closes S through a label whose
 policy is `dependents: move`, every open task waiting on S waits on T
@@ -2902,9 +2903,8 @@ back.
 
 ### MD2 Config
 
-*Status: contract only; the `config` phase lands the parser. Chezmoi
-enables `dependents: move` for `duplicate of`, `superseded by`,
-`implemented by`, and `verified by` in the `enable` phase.*
+*Status: implemented. Chezmoi enables `dependents: move` for
+`duplicate of`, `superseded by`, `implemented by`, and `verified by`.*
 
 The long-form grammar lives on the existing lists. [CL2](#cl2-config)
 and [CP2](#cp2-config) own matching, overlap, hide-is-not-disable,
@@ -2941,14 +2941,15 @@ relations:
   (`relation-label-hide-is-suggestions-only`).
 - **Rename never fires effects.** `bob relations rename` warns that a
   moving label's config needs updating ([MD6](#md6-indication)).
-- **Rollout.** Today's Rust and JS parsers skip any mapping with
-  `expected a string`. An outdated bob or plugin therefore makes a
-  long-form label link-only. Chezmoi flips last so that cannot close
-  and free.
+- **Rollout.** Rust and JS parsers older than this section skip any
+  mapping with `expected a string`. An outdated bob or plugin
+  therefore makes a long-form label link-only. Chezmoi enabled the
+  labels only after every surface shipped, so that cannot close and
+  free.
 
 ### MD3 Target eligibility and fates
 
-*Status: contract only.*
+*Status: implemented.*
 
 T can hold dependents only when it is open, writable (not the
 previous daily note), not in `done/`, and not an Event Task.
@@ -2996,7 +2997,7 @@ and is freed, and an amber caveat names why.
 
 ### MD4 What one commit writes
 
-*Status: contract only.*
+*Status: implemented.*
 
 One staged, preimage-checked batch, in this order:
 
@@ -3018,7 +3019,7 @@ label (invariant 6). A dependent can never make this close fail.
 
 ### MD5 The MOVED record
 
-*Status: contract only; the `moved-line` phase lands the parser. The
+*Status: implemented. The
 grammar, slot, freeze, and chip also live in
 [task-dependencies.md §14.17](task-dependencies.md#1417-moved-lines).*
 
@@ -3078,9 +3079,9 @@ S's BLOCKS line is removed by the move itself and only MOVED remains.
 
 ### MD6 Indication
 
-*Status: Rust capture rows, summary, and `capture-complete` estimate suffix
-implemented; the `copy` vectors pin them. Nav, zsh, Mac, and plugin strings
-remain contract only.*
+*Status: implemented across Rust capture rows and summary, the
+`capture-complete` estimate suffix, zsh completion, Mac Capture, and the
+Obsidian plugins; the `copy` vectors pin them.*
 
 Name the tasks, add one ⛓ clause to the existing ⊘/✓ sentence, and
 stay calm. ⛓ is already merge's dependency glyph, and colour never
@@ -3120,9 +3121,8 @@ BLOCKS line only, minus T when T is listed there.
 
 ### MD7 Contracts
 
-*Status: Rust `capture`, `capture-parse`, and `capture-complete` contracts
-implemented. `bob relations list`, `bob task relate`, and enablement remain
-contract only.*
+*Status: implemented for `capture`, `capture-parse`, `capture-complete`,
+`bob relations list`, and `bob task relate`.*
 
 All additions are additive, every `schema_version` stays 1, and every
 new field is omitted when it does not apply, so output with no moving
