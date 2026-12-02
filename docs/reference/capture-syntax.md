@@ -1551,10 +1551,13 @@ Contract: [Directives (`%`)](../capture.md#directives).
 
 ### `%c` / `%c<N>` {#percent-clipboard}
 
-`%c` reads the live clipboard once; `%c3` reads three history entries,
-newest first. `-c, --clip` requests `%c`. With `-n, --no-clip`, previews
-report `clip.status: not_read`; clipboard captures fail. File paths import
-to `img/` (images), `vid/` (MP4/MOV/WebM/MKV), or `file/` (others). `50%` stays prose:
+`%c` is line-owned; a lone `%c` is a replaced slot,
+once per line (`duplicate_capture_marker`). Since grammar 41 a child `%c`
+stays put — `Fix thing %c` restores the parent.
+
+`%c`/`%c3` read live/newest-first three. `-c, --clip` adds a parent `%c`
+unless one exists. With `-n, --no-clip`, previews report `not_read`;
+captures fail. Paths import to `img/`, `vid/`, `file/`. `50%` stays prose:
 
 ```bash
 bob capture 'Keep 50% @work'

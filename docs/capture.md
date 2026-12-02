@@ -1476,10 +1476,11 @@ the backslash; mid-line `\%` stays verbatim. In an editor, typing `\` where
 a bare `%` would open the directive menu types `%` instead (the `\%` and
 `\#` double-tap escapes still type one literal).
 
-This grammar recognizes item directives, which shape the whole item, and
+This grammar recognizes item directives, which shape the whole item,
+content directives, which file the clipboard beneath their own line, and
 task directives, which configure the task their own physical line writes.
-Both sit at either edge of that line with only other markers between the
-token and the edge.
+All three sit at either edge of that line with only other markers between
+the token and the edge.
 
 | Token | Scope | Meaning |
 | --- | --- | --- |
@@ -1523,14 +1524,23 @@ See [Clipboard](#clipboard) for what `%c` reads.
 
 ### Clipboard
 
+`%c` is line-owned: it files the clipboard beneath the line it is typed on.
 Append `%c` or `%c<N>` at either edge of any physical line to capture clipboard
-content beneath the new task or bullet:
+content there:
 
 - `%c` captures the live clipboard once.
 - `%c<N>` (N ≥ 2) captures exactly that many values: the live clipboard
   first, followed by recent history newest first. For example,
   `bob capture research links %c3` captures three values. `%c1` is
   equivalent to `%c`. N is the total count, not a history index.
+
+A site lands beneath its own anchor today: the new task (into **Notes**
+when requirements are present); a note bullet; a requirement, staying under
+it; a drawer title, as its entries; a nested bullet; a slot, in place; the
+same-line existing-task note and clipboard-notes forms; list bullets;
+section bullets; notebook notes and sub-notes; fan-out members; and
+merge-in. Since grammar 41 a child-line `%c` no longer files onto the
+parent — `Fix thing %c` restores the old parent placement with one edit.
 
 Counted history comes from one clipboard manager, newest first, in the
 manager's own most-recently-used order — matching what its viewer shows —
@@ -1559,9 +1569,9 @@ for the selected provider, its health, entry ages, and a content-free
 `%c<N>` verdict.
 
 One capture invocation shares a single live read and a single history read:
-every `%c` item sees the same live value, and every `%c<N>` item takes the
+every `%c` site sees the same live value, and every `%c<N>` site takes the
 first N values of one history read at the largest requested count. A draft
-with only `%c` items never reads history. Every clipboard command — the live
+with only `%c` sites never reads history. Every clipboard command — the live
 read and both history-command sources — runs with a 5-second deadline, a
 16 MiB stdout cap, and process-group reaping. A command that exceeds the
 deadline refuses naming the command and the deadline; output past the cap
@@ -1658,11 +1668,11 @@ an attachment destination matched by `.gitignore` is refused with
 The size limits and import codes are documented in
 [attachment copy safeguards](attachments.md#copy-safeguards).
 
-Use `-c, --clip` to force a clipboard read as if `%c` were written. It injects
-a live-clipboard request only when the item has no `%c` already, so
+Use `-c, --clip` to force a clipboard read as if a parent-line `%c` were
+written. It adds nothing when any line of the item already has `%c`, so
 `%c3 --clip` still reads three values. Use `-n, --no-clip` to never read the
-clipboard, even when `%c` is written: a dry run reports
-`clip: {"status": "not_read", "count": N}`, and a real capture refuses with
+clipboard, even when `%c` is written: a dry run reports `not_read` for every
+site in `clips[]`, and a real capture refuses with
 `clip_not_read`. `--clip` and `--no-clip` conflict.
 
 A note-less `@route+id` (or `@route+id#drawer`) with only `%c` files the

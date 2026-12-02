@@ -72,7 +72,7 @@ fn capture_help_lists_options_alphabetically() {
             && help.contains("--no-clip")
             && help.contains("'%c1' is equivalent to '%c'")
             && help.contains("bob capture research links %c3")
-            && help.contains("Force a clipboard read as if %c were written")
+            && help.contains("Force a parent-line %c read")
             && help
                 .contains("Never read the clipboard, even when %c is written")
             && help.contains("flat unordered Markdown")
