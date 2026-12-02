@@ -201,6 +201,10 @@ pub(crate) struct CloseLogEntryLex {
     pub(crate) text_range: (usize, usize),
     pub(crate) detail_ranges: Vec<(usize, usize)>,
     pub(crate) all: bool,
+    pub(crate) clip: Option<ClipRequest>,
+    pub(crate) source: Option<ClipSourceIdentity>,
+    pub(crate) slot: bool,
+    pub(crate) detail_clips: Vec<CloseLogDetailClip>,
 }
 
 /// One dangling Work Log bullet: a first-level bullet whose body is only a
@@ -313,7 +317,7 @@ pub(crate) fn default_log_index_with_all(
 }
 
 /// Build the `list it` and `complete it` suggestions for a not-worked index.
-fn not_worked_suggestions(
+pub(crate) fn not_worked_suggestions(
     index: u32,
     in_progress: Option<&[u32]>,
     park: &[u32],
@@ -1268,6 +1272,10 @@ pub(crate) fn lex_close_log_bullets_with_all(
                 text_range,
                 detail_ranges: Vec::new(),
                 all: true,
+                clip: None,
+                source: None,
+                slot: false,
+                detail_clips: Vec::new(),
             });
             last_entry = Some(Some(entries.len() - 1));
             continue;
@@ -1332,6 +1340,10 @@ pub(crate) fn lex_close_log_bullets_with_all(
                 text_range,
                 detail_ranges: Vec::new(),
                 all: false,
+                clip: None,
+                source: None,
+                slot: false,
+                detail_clips: Vec::new(),
             });
             last_entry = Some(Some(entries.len() - 1));
             continue;
@@ -1369,6 +1381,10 @@ pub(crate) fn lex_close_log_bullets_with_all(
             text_range,
             detail_ranges: Vec::new(),
             all: false,
+            clip: None,
+            source: None,
+            slot: false,
+            detail_clips: Vec::new(),
         });
         last_entry = Some(Some(entries.len() - 1));
     }
@@ -1479,6 +1495,368 @@ pub(crate) fn lex_close_log_bullets_with_all(
     Ok(CloseLogLexed { entries, dangling })
 }
 
+/// Lex Work Log bullets, then recover `%c` slots from masked placeholders
+/// and dangling numbered/star heads.
+pub(crate) fn lex_close_log_bullets_with_clips(
+    child_lines: &[ItemLine<'_>],
+    close_token: &str,
+    in_progress: Option<&[u32]>,
+    park: &[u32],
+    complete: &[u32],
+    drop: &[u32],
+    park_all: bool,
+    complete_all: bool,
+    occurrences: &[super::directive::DirectiveOccurrence],
+) -> Result<CloseLogLexed, CloseLogError> {
+    let lexed = lex_close_log_bullets_with_all(
+        child_lines,
+        close_token,
+        in_progress,
+        park,
+        complete,
+        drop,
+        park_all,
+        complete_all,
+    )?;
+    attach_close_log_clips(lexed, child_lines, occurrences)
+}
+
+fn range_on_line(range: (usize, usize), line: &ItemLine<'_>) -> bool {
+    range.0 >= line.raw.start && range.1 <= line.raw.end
+}
+
+fn clip_source_for_line(
+    line: &ItemLine<'_>,
+    ordinal: usize,
+) -> ClipSourceIdentity {
+    ClipSourceIdentity {
+        line: line.line_number,
+        start: line.raw.start,
+        end: line.raw.end,
+        ordinal,
+    }
+}
+
+fn slot_entry_lex(
+    index: Option<u32>,
+    all: bool,
+    index_range: Option<(usize, usize)>,
+    line: &ItemLine<'_>,
+    ordinal: usize,
+    clip: ClipRequest,
+) -> CloseLogEntryLex {
+    CloseLogEntryLex {
+        index,
+        text: String::new(),
+        details: Vec::new(),
+        index_range,
+        text_range: (line.raw.start, line.raw.end),
+        detail_ranges: Vec::new(),
+        all,
+        clip: Some(clip),
+        source: Some(clip_source_for_line(line, ordinal)),
+        slot: true,
+        detail_clips: Vec::new(),
+    }
+}
+
+/// Recover `%c` slots the lexer skipped (masked placeholders) or left
+/// dangling (`- 1`, `- *`), and stamp clip requests onto matching entries
+/// and details. Slot-with-children refusals stay in the shared resolver.
+fn attach_close_log_clips(
+    mut lexed: CloseLogLexed,
+    child_lines: &[ItemLine<'_>],
+    occurrences: &[super::directive::DirectiveOccurrence],
+) -> Result<CloseLogLexed, CloseLogError> {
+    if occurrences
+        .iter()
+        .all(|occurrence| occurrence.clip_request().is_none())
+    {
+        return Ok(lexed);
+    }
+    let mut rebuilt: Vec<CloseLogEntryLex> = Vec::new();
+    let mut remaining_dangling = Vec::new();
+    let mut used_entries = vec![false; lexed.entries.len()];
+    let mut used_dangling = vec![false; lexed.dangling.len()];
+    let numbered_list = lexed.entries.iter().any(|entry| {
+        entry.index_range.is_some() && !entry.all && !entry.text.is_empty()
+    }) || lexed
+        .dangling
+        .iter()
+        .any(|dangling| dangling.index.is_some());
+    let unnumbered_list = lexed.entries.iter().any(|entry| {
+        entry.index_range.is_none() && !entry.all && !entry.text.is_empty()
+    });
+
+    for line in child_lines {
+        let clip = super::clip_placement::clip_request_in_range(
+            occurrences,
+            line.raw.start,
+            line.raw.end,
+        );
+        let authored =
+            match classify_authored_line_capped(line.raw, TWO_LEVEL_CAP) {
+                AuthoredLineClass::EmptyOrPlaceholder => {
+                    let Some(clip) = clip else {
+                        continue;
+                    };
+                    let Some(depth) =
+                        super::clip_placement::placeholder_bullet_depth(
+                            line.raw.text,
+                        )
+                    else {
+                        continue;
+                    };
+                    if depth.is_nested() {
+                        let ordinal = rebuilt.len().saturating_add(1);
+                        let Some(last) = rebuilt.last_mut() else {
+                            return Err(CloseLogError {
+                                message: orphaned_nested_bullet_error(
+                                    line.line_number,
+                                ),
+                                range: (line.raw.start, line.raw.end),
+                            });
+                        };
+                        let index = last.details.len();
+                        last.details.push(String::new());
+                        last.detail_ranges.push((line.raw.start, line.raw.end));
+                        last.detail_clips.push(CloseLogDetailClip {
+                            index,
+                            clip: Some(clip),
+                            source: Some(clip_source_for_line(line, ordinal)),
+                            slot: true,
+                            clip_lines: Vec::new(),
+                        });
+                        continue;
+                    }
+                    if numbered_list {
+                        let smallest = 1;
+                        return Err(CloseLogError {
+                            message: close_log_missing_number_error(&format!(
+                                "- {smallest}"
+                            )),
+                            range: (line.raw.start, line.raw.end),
+                        });
+                    }
+                    rebuilt.push(slot_entry_lex(
+                        None,
+                        false,
+                        None,
+                        line,
+                        rebuilt.len() + 1,
+                        clip,
+                    ));
+                    continue;
+                }
+                AuthoredLineClass::Invalid => continue,
+                AuthoredLineClass::Item(authored) => authored,
+            };
+        if authored.depth == AuthoredDepth::NESTED {
+            if let Some(entry_index) = rebuilt.len().checked_sub(1)
+                && let Some(entry) = rebuilt.get_mut(entry_index)
+            {
+                if let Some(detail_index) = entry
+                    .detail_ranges
+                    .iter()
+                    .position(|range| range_on_line(*range, line))
+                    && let Some(clip) = clip.clone()
+                {
+                    if !entry
+                        .detail_clips
+                        .iter()
+                        .any(|detail| detail.index == detail_index)
+                    {
+                        entry.detail_clips.push(CloseLogDetailClip {
+                            index: detail_index,
+                            clip: Some(clip),
+                            source: Some(clip_source_for_line(
+                                line,
+                                entry_index + 1,
+                            )),
+                            slot: false,
+                            clip_lines: Vec::new(),
+                        });
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some((dangling_index, dangling)) =
+            lexed.dangling.iter().enumerate().find(|(index, dangling)| {
+                !used_dangling[*index]
+                    && range_on_line(dangling.index_range, line)
+            })
+        {
+            used_dangling[dangling_index] = true;
+            if let Some(clip) = clip {
+                if unnumbered_list && dangling.index.is_some() {
+                    remaining_dangling.push(dangling.clone());
+                    continue;
+                }
+                rebuilt.push(slot_entry_lex(
+                    dangling.index,
+                    dangling.index.is_none(),
+                    Some(dangling.index_range),
+                    line,
+                    rebuilt.len() + 1,
+                    clip,
+                ));
+            } else {
+                remaining_dangling.push(dangling.clone());
+            }
+            continue;
+        }
+        if let Some((entry_index, entry)) =
+            lexed.entries.iter().enumerate().find(|(index, entry)| {
+                !used_entries[*index]
+                    && (range_on_line(entry.text_range, line)
+                        || entry
+                            .index_range
+                            .is_some_and(|range| range_on_line(range, line)))
+            })
+        {
+            used_entries[entry_index] = true;
+            let mut entry = entry.clone();
+            if let Some(clip) = clip {
+                entry.clip = Some(clip);
+                entry.source =
+                    Some(clip_source_for_line(line, rebuilt.len() + 1));
+            }
+            rebuilt.push(entry);
+            continue;
+        }
+    }
+    for (index, entry) in lexed.entries.iter().enumerate() {
+        if !used_entries[index] {
+            rebuilt.push(entry.clone());
+        }
+    }
+    for (index, dangling) in lexed.dangling.iter().enumerate() {
+        if !used_dangling[index] {
+            remaining_dangling.push(dangling.clone());
+        }
+    }
+    lexed.entries = rebuilt;
+    lexed.dangling = remaining_dangling;
+    Ok(lexed)
+}
+
+/// A parent-line dangling `x 1 %c` / `x * %c` recovered as an entry slot.
+pub(crate) fn inline_dangling_clip_slot(
+    index: Option<u32>,
+    clip: ClipRequest,
+    source: ClipSourceIdentity,
+    close_token: &str,
+    default_index: Option<u32>,
+) -> CloseLogEntry {
+    let star = index.is_none();
+    CloseLogEntry {
+        index,
+        text: String::new(),
+        details: Vec::new(),
+        all: star,
+        origin: if star {
+            CloseLogOrigin::InlineStar {
+                close_token: close_token.to_string(),
+            }
+        } else {
+            CloseLogOrigin::Inline {
+                close_token: close_token.to_string(),
+                explicit: true,
+                default_index,
+            }
+        },
+        clip: Some(clip),
+        source: Some(source),
+        slot: true,
+        detail_clips: Vec::new(),
+        clip_lines: Vec::new(),
+    }
+}
+
+/// Attach a parent-line `%c` to the inline Work Log entry, or create a
+/// default-task entry slot when the close has no log yet.
+pub(crate) fn attach_inline_close_clip(
+    log: &mut Vec<CloseLogEntry>,
+    parent_clip: Option<ClipRequest>,
+    parent_line: usize,
+    parent_start: usize,
+    parent_end: usize,
+    parent_text: &str,
+    close_token: &str,
+    default_index: Option<u32>,
+) {
+    let Some(clip) = parent_clip else {
+        return;
+    };
+    let source = ClipSourceIdentity {
+        line: parent_line,
+        start: parent_start,
+        end: parent_end,
+        ordinal: 0,
+    };
+    if let Some(entry) = log.iter_mut().find(|entry| {
+        matches!(
+            entry.origin,
+            CloseLogOrigin::Inline { .. } | CloseLogOrigin::InlineStar { .. }
+        )
+    }) {
+        if entry.clip.is_none() {
+            entry.clip = Some(clip);
+            entry.source = Some(source);
+        }
+        return;
+    }
+    if !log.is_empty() {
+        // Child bullets already own the log; a parent `%c` on a
+        // single-token close is an extra entry slot at the front.
+        let slot = CloseLogEntry {
+            index: default_index,
+            text: String::new(),
+            details: Vec::new(),
+            all: false,
+            origin: CloseLogOrigin::Inline {
+                close_token: close_token.to_string(),
+                explicit: false,
+                default_index,
+            },
+            clip: Some(clip),
+            source: Some(source),
+            slot: true,
+            detail_clips: Vec::new(),
+            clip_lines: Vec::new(),
+        };
+        log.insert(0, slot);
+        return;
+    }
+    let star = parent_text
+        .split_whitespace()
+        .nth(1)
+        .is_some_and(|token| token == "*");
+    log.push(CloseLogEntry {
+        index: if star { None } else { default_index },
+        text: String::new(),
+        details: Vec::new(),
+        all: star,
+        origin: if star {
+            CloseLogOrigin::InlineStar {
+                close_token: close_token.to_string(),
+            }
+        } else {
+            CloseLogOrigin::Inline {
+                close_token: close_token.to_string(),
+                explicit: false,
+                default_index,
+            }
+        },
+        clip: Some(clip),
+        source: Some(source),
+        slot: true,
+        detail_clips: Vec::new(),
+        clip_lines: Vec::new(),
+    });
+}
+
 /// Convert lexed entries into the execution/editor model entries.
 /// Numbered entries (an authored index range exists) use
 /// [`CloseLogOrigin::Bullet`]; unnumbered entries use
@@ -1507,6 +1885,11 @@ pub(crate) fn log_entries_from_lex(
                 details: entry.details.clone(),
                 all: entry.all,
                 origin,
+                clip: entry.clip.clone(),
+                source: entry.source.clone(),
+                slot: entry.slot,
+                detail_clips: entry.detail_clips.clone(),
+                clip_lines: Vec::new(),
             }
         })
         .collect()
@@ -1537,6 +1920,7 @@ pub(crate) fn log_entry_from_inline(
                     origin: CloseLogOrigin::InlineStar {
                         close_token: close_token.to_string(),
                     },
+                    ..Default::default()
                 }
             } else {
                 CloseLogEntry {
@@ -1549,6 +1933,7 @@ pub(crate) fn log_entry_from_inline(
                         explicit: index_range.is_some(),
                         default_index,
                     },
+                    ..Default::default()
                 }
             }
         }

@@ -464,7 +464,7 @@ pub(crate) fn close_selection_is_explicit(
 
 /// One typed Work Log entry on a close: the numbered Task Link it logs to
 /// plus the literal, unescaped entry text and its nested detail lines.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
 pub(crate) struct CloseLogEntry {
     /// Numbered Task Link the entry is logged under. `None` means an
     /// unnumbered bullet under a close without a numbered list or under
@@ -491,6 +491,46 @@ pub(crate) struct CloseLogEntry {
     /// Skipped in JSON so `pomodoro_close.log` matches the bullet form.
     #[serde(skip)]
     pub(crate) origin: CloseLogOrigin,
+    /// Line-owned `%c` on this entry. Skipped so `pomodoro_close.log` JSON
+    /// stays `{index,text,details,all}`.
+    #[serde(skip)]
+    pub(crate) clip: Option<ClipRequest>,
+    /// Source coordinates for this entry's `%c`, when present.
+    #[serde(skip)]
+    pub(crate) source: Option<ClipSourceIdentity>,
+    /// True when this entry is a slot (`x %c`, `- 1 %c`, `- %c`, `- * %c`):
+    /// each clipboard line becomes its own stamped Work Log entry.
+    #[serde(skip)]
+    pub(crate) slot: bool,
+    /// `%c` on nested detail bullets, keyed by `details` index.
+    #[serde(skip)]
+    pub(crate) detail_clips: Vec<CloseLogDetailClip>,
+    /// Planned clipboard bodies nested under this entry, after authored
+    /// details. Filled by the close planner; empty at parse.
+    #[serde(skip)]
+    pub(crate) clip_lines: Vec<String>,
+}
+
+/// One detail bullet's line-owned clip on a Work Log entry.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct CloseLogDetailClip {
+    /// Index into the owning entry's `details`.
+    pub(crate) index: usize,
+    pub(crate) clip: Option<ClipRequest>,
+    pub(crate) source: Option<ClipSourceIdentity>,
+    /// True when the detail is a slot (`  - %c`): clipboard lines splice
+    /// as details of the owning entry at this position.
+    pub(crate) slot: bool,
+    /// Planned clipboard bodies nested under this detail. Filled by the
+    /// close planner; empty at parse.
+    pub(crate) clip_lines: Vec<String>,
+}
+
+impl CloseLogEntry {
+    pub(crate) fn has_clip(&self) -> bool {
+        self.clip.is_some()
+            || self.detail_clips.iter().any(|detail| detail.clip.is_some())
+    }
 }
 
 /// Where a Work Log entry was typed. Bullets keep the existing messages;
@@ -898,6 +938,15 @@ impl ParsedCaptureText {
     pub(crate) fn has_clip_site(&self) -> bool {
         self.clip.is_some()
             || self.sub_bullets.iter().any(|bullet| bullet.clip.is_some())
+            || match &self.kind {
+                CaptureKind::PomodoroClose { spec } => {
+                    spec.log.iter().any(CloseLogEntry::has_clip)
+                }
+                CaptureKind::PomodoroPast { spec } => {
+                    spec.close.log.iter().any(CloseLogEntry::has_clip)
+                }
+                _ => false,
+            }
     }
 }
 
@@ -1174,6 +1223,7 @@ pub(crate) enum ClipAnchorKind {
     Drawer,
     ExistingTask,
     Slot,
+    WorkLog,
 }
 
 impl ClipAnchorKind {
@@ -1185,6 +1235,7 @@ impl ClipAnchorKind {
             Self::Drawer => "drawer",
             Self::ExistingTask => "existing_task",
             Self::Slot => "slot",
+            Self::WorkLog => "work_log",
         }
     }
 }

@@ -11,7 +11,6 @@ use super::dependencies::{
     is_trailing_transparent, protected_ranges, scan_line_blocked_tasks,
     scan_line_dependencies, ScannedDependency,
 };
-use super::draft::split_physical_lines;
 use super::editor_model::{DiagnosticRewrite, SpanKind};
 use super::editor_parse::tokenize_line_with_spans;
 use super::model::{CaptureItem, ClipRequest, RawLine, TerminalMarkers, Token};
@@ -1244,7 +1243,9 @@ pub(crate) fn template_tokens_in_line(
 }
 
 pub(crate) fn collect_item(item: &CaptureItem<'_>) -> Vec<DirectiveOccurrence> {
-    let lines = split_physical_lines(item.source);
+    // Scan each item line's own text so a chain-split owner (`x Fixed %c`
+    // truncated before a trailing `=`) still sees `%c` at its trailing
+    // edge. The physical line from `item.source` keeps the later tokens.
     let mut found = Vec::new();
     let first_line_start = item
         .lines
@@ -1253,16 +1254,11 @@ pub(crate) fn collect_item(item: &CaptureItem<'_>) -> Vec<DirectiveOccurrence> {
         .unwrap_or(item.start);
     let admitted = super::req_bullets::admitted_authored_lines(item);
     for (index, item_line) in item.lines.iter().enumerate() {
-        let Some(line) = lines.iter().find(|line| {
-            line.start <= item_line.raw.start && item_line.raw.start <= line.end
-        }) else {
-            continue;
-        };
-        let child = (line.start > first_line_start).then(|| {
+        let child = (item_line.raw.start > first_line_start).then(|| {
             super::req_bullets::child_bullet_cap(admitted[index].is_some())
         });
         found.extend(
-            scan_line_inner(line.text, line.start, child)
+            scan_line_inner(item_line.raw.text, item_line.raw.start, child)
                 .into_iter()
                 .filter(|occurrence| {
                     occurrence.span().start >= item.start

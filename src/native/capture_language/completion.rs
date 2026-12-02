@@ -164,6 +164,22 @@ fn directive_completion_field_at(
     })
 }
 
+/// `%` on Work Log text still opens the directive menu. `@` / `:` / drawers
+/// stay uncompletable there; this only returns a field when a `%` token
+/// covers the caret.
+fn close_log_directive_field_at(
+    raw_text: &str,
+    cursor: usize,
+) -> Option<CompletionField> {
+    let draft = split_capture_draft(raw_text);
+    let item = draft.items.iter().find(|item| {
+        item.lines
+            .iter()
+            .any(|line| cursor >= line.raw.start && cursor <= line.raw.end)
+    })?;
+    directive_completion_field_at(item, cursor)
+}
+
 pub(super) struct CompletionThird<'a> {
     pub(super) separator_len: usize,
     pub(super) part: &'a str,
@@ -2272,11 +2288,12 @@ pub(crate) fn completion_field_at_with(
     cursor: usize,
     notebook_policy: Option<&super::notebook::NotebookRoutePolicy>,
 ) -> Option<CompletionField> {
-    // Work Log lines are literal text: no marker completion at all,
-    // including the global `@@` path below. Note and heading wikilink
+    // Work Log lines stay literal for `@` / `:` / drawers, including the
+    // global `@@` path below. Grammar 41 still offers `%` directives there
+    // so `%c` can nest under an entry. Note and heading wikilink
     // completion keeps working through the separate wikilink path.
     if cursor_in_close_log_text(raw_text, cursor) {
-        return None;
+        return close_log_directive_field_at(raw_text, cursor);
     }
     if let Some(line) = split_physical_lines(raw_text)
         .into_iter()
@@ -2451,7 +2468,7 @@ pub(crate) fn completion_field_at_with(
     // capture: it requests no route or task completion candidates. The
     // `=`-family parser covers both closes and starts.
     if parse_editor_adjust_item(item).is_some()
-        || parse_editor_close_item(item).is_some()
+        || parse_editor_close_item(item, &[]).is_some()
     {
         return None;
     }
@@ -3482,6 +3499,10 @@ pub(crate) fn work_log_completion_field_at(
     cursor: usize,
 ) -> Option<CompletionField> {
     if !cursor_in_close_log_text(raw_text, cursor) {
+        return None;
+    }
+    // Yield to the directive menu when the caret sits on `%c` / `%n` / `%t`.
+    if close_log_directive_field_at(raw_text, cursor).is_some() {
         return None;
     }
     let item = super::editor_parse::editor_item_at(raw_text, cursor)?;

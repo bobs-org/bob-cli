@@ -450,9 +450,11 @@ another thin client of that service (see `docs/capture.md`
 - **Action items offer nothing**, exactly as in `capture-complete`:
   closes (`x…`, `x*`, `x!`), starts (`=`, `=<X>`), numeric `+N` / `-N`
   adjustments and `++N` / `--N` shifts, and Work Log text on or below
-  the `x` line. The exact lone `+` remains an action; capture completion
-  separately opens the parent-task picker, while shell completion offers
-  only identified `@route+block-id` values in the `parent tasks` group.
+  the `x` line. `%` on that Work Log text still opens the directive menu
+  so `%c` can nest under an entry; `@` and `:` stay literal. The exact
+  lone `+` remains an action; capture completion separately opens the
+  parent-task picker, while shell completion offers only identified
+  `@route+block-id` values in the `parent tasks` group.
 - **Named starts and links complete Pomodoro names.** Bare starts use `=name`
   with timing glued before or after it (`=3name`, `=name3`); a bare start uses
   `#` only for names it cannot spell bare. Link-name suffixes use today's

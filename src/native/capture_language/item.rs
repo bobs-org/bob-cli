@@ -440,6 +440,7 @@ fn reject_operator_dependencies(
         parent_line,
         forced_route,
         forced_section,
+        &[],
     )) || claimed(parse_pomodoro_adjust_item(
         item,
         parent_line,
@@ -2275,6 +2276,17 @@ fn finish_clip_ownership<'a>(
             )
         })
         .unwrap_or((1, 0, 0, ""));
+    apply_parent_close_clip(
+        &mut outcome.parsed,
+        parent_clip.clone(),
+        line,
+        start,
+        end,
+        raw,
+    )
+    .map_err(|message| {
+        CaptureItemParseError::coded("invalid_pomodoro_close", message)
+    })?;
     super::clip_placement::finish_line_owned_clips(
         &mut outcome.parsed,
         line,
@@ -2289,6 +2301,67 @@ fn finish_clip_ownership<'a>(
         CaptureItemParseError::coded(refusal.code, refusal.message)
     })?;
     Ok(outcome)
+}
+
+fn apply_parent_close_clip(
+    parsed: &mut ParsedCaptureText,
+    parent_clip: Option<ClipRequest>,
+    parent_line: usize,
+    parent_start: usize,
+    parent_end: usize,
+    parent_raw: &str,
+) -> Result<(), String> {
+    let Some(clip) = parent_clip.clone() else {
+        return Ok(());
+    };
+    let (spec, all_link_tail) = match &mut parsed.kind {
+        CaptureKind::PomodoroClose { spec } => (spec, false),
+        CaptureKind::PomodoroPast { spec } => {
+            let tail = !spec.links.is_empty();
+            (&mut spec.close, tail)
+        }
+        _ => return Ok(()),
+    };
+    if all_link_tail {
+        return Ok(());
+    }
+    let default_index = default_log_index_with_all(
+        spec.in_progress.as_deref(),
+        &spec.park,
+        &spec.complete,
+        &spec.drop,
+        spec.park_all,
+        spec.complete_all,
+    );
+    let needs_slot = spec.log.iter().all(|entry| {
+        !matches!(
+            entry.origin,
+            CloseLogOrigin::Inline { .. } | CloseLogOrigin::InlineStar { .. }
+        )
+    });
+    if needs_slot && default_index.is_none() {
+        let (listed, completed) = not_worked_suggestions(
+            1,
+            spec.in_progress.as_deref(),
+            &spec.park,
+            &spec.complete,
+            &spec.drop,
+        );
+        return Err(close_inline_no_default_error(
+            &spec.raw, &listed, &completed,
+        ));
+    }
+    attach_inline_close_clip(
+        &mut spec.log,
+        Some(clip),
+        parent_line,
+        parent_start,
+        parent_end,
+        parent_raw,
+        &spec.raw,
+        default_index,
+    );
+    Ok(())
 }
 
 fn directive_only_error(
@@ -2804,6 +2877,7 @@ fn parse_capture_item_masked<'a>(
         parent_line,
         forced_route,
         forced_section,
+        directive_occurrences,
     )? {
         return Ok(outcome);
     }
@@ -6063,11 +6137,17 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
     parent_line: &ItemLine<'a>,
     forced_route: Option<&str>,
     forced_section: Option<&str>,
+    directive_occurrences: &[super::directive::DirectiveOccurrence],
 ) -> Result<Option<ParsedCaptureItemOutcome<'a>>, String> {
     let parent_trimmed = parent_line.raw.text.trim();
     let Some(token) = session_equals_token(parent_trimmed) else {
         return Ok(None);
     };
+    let parent_clip = super::clip_placement::clip_request_in_range(
+        directive_occurrences,
+        parent_line.raw.start,
+        parent_line.raw.end,
+    );
     match token {
         EqualsToken::Split {
             base,
@@ -6307,7 +6387,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                     }
                     Err(error) => return Err(error.message),
                 };
-                match lex_close_log_bullets_with_all(
+                match lex_close_log_bullets_with_clips(
                     &item.lines[1..],
                     raw_token,
                     lexed.in_progress.as_deref(),
@@ -6316,6 +6396,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                     &lexed.drop,
                     lexed.park_all,
                     lexed.complete_all,
+                    directive_occurrences,
                 ) {
                     Err(error) => return Err(error.message),
                     Ok(lexed_bullets) => {
@@ -6415,7 +6496,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                         &lexed_selection,
                     );
                     if has_bullet_child {
-                        let bullets = lex_close_log_bullets_with_all(
+                        let bullets = lex_close_log_bullets_with_clips(
                             &item.lines[1..],
                             raw_token,
                             lexed_selection.in_progress.as_deref(),
@@ -6424,6 +6505,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                             &lexed_selection.drop,
                             lexed_selection.park_all,
                             lexed_selection.complete_all,
+                            directive_occurrences,
                         )
                         .map_err(|error| error.message)?;
                         if let Some(dangling) = bullets.dangling.first() {
@@ -6499,6 +6581,65 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                             None => "- *".to_string(),
                         };
                         return Err(close_inline_mixing_error(&bullet));
+                    }
+                    if let Some(clip) = parent_clip.clone() {
+                        let mut close = close_spec_from_lex(
+                            split.close_text.clone(),
+                            &lexed_selection,
+                        );
+                        close.log = vec![inline_dangling_clip_slot(
+                            index,
+                            clip,
+                            ClipSourceIdentity {
+                                line: parent_line.line_number,
+                                start: parent_line.raw.start,
+                                end: parent_line.raw.end,
+                                ordinal: 0,
+                            },
+                            raw_token,
+                            default_index,
+                        )];
+                        let spec = PomodoroPastSpec {
+                            raw: raw_token.to_string(),
+                            name: valid.name.clone(),
+                            name_is_literal: valid.name_is_literal,
+                            blocks: valid.blocks,
+                            blocks_typed: valid.blocks_typed,
+                            repair: split.repair,
+                            segment: valid.segment.clone(),
+                            links: Vec::new(),
+                            close,
+                            stack: PastStackPos {
+                                index: 1,
+                                size: 1,
+                                offset_blocks: 0,
+                                pin: None,
+                                lead_blocks: None,
+                            },
+                        };
+                        return Ok(Some(parsed_capture_item_outcome(
+                            item,
+                            ParsedCaptureText {
+                                body: parent_trimmed.to_string(),
+                                clip: None,
+                                route: None,
+                                kind: CaptureKind::PomodoroPast { spec },
+                                scheduled_offset: None,
+                                priority_level: None,
+                                fresh: None,
+                                off_clock: None,
+                                snooze: None,
+                                sub_bullets: Vec::new(),
+                                dependencies: Vec::new(),
+                                blocked_tasks: Vec::new(),
+                                relations: Vec::new(),
+                                dependency_target: None,
+                                type_marker: None,
+                                merge_in: None,
+                            },
+                            Vec::new(),
+                            None,
+                        )));
                     }
                     match index {
                         None => {
@@ -6738,7 +6879,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                         }
                     }
                 };
-                match lex_close_log_bullets_with_all(
+                match lex_close_log_bullets_with_clips(
                     &item.lines[1..],
                     first,
                     lexed_selection.in_progress.as_deref(),
@@ -6747,6 +6888,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                     &lexed_selection.drop,
                     lexed_selection.park_all,
                     lexed_selection.complete_all,
+                    directive_occurrences,
                 ) {
                     Err(error) => return Err(error.message),
                     Ok(lexed) => {
@@ -6881,6 +7023,48 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                             None => "- *".to_string(),
                         };
                         return Err(close_inline_mixing_error(&bullet));
+                    }
+                    if let Some(clip) = parent_clip.clone() {
+                        let mut spec = close_spec_from_lex(
+                            first.to_string(),
+                            &lexed_selection,
+                        )
+                        .with_size(size.clone());
+                        spec.log = vec![inline_dangling_clip_slot(
+                            index,
+                            clip,
+                            ClipSourceIdentity {
+                                line: parent_line.line_number,
+                                start: parent_line.raw.start,
+                                end: parent_line.raw.end,
+                                ordinal: 0,
+                            },
+                            first,
+                            default_index,
+                        )];
+                        return Ok(Some(parsed_capture_item_outcome(
+                            item,
+                            ParsedCaptureText {
+                                body: first.to_string(),
+                                clip: None,
+                                route: None,
+                                kind: CaptureKind::PomodoroClose { spec },
+                                scheduled_offset: None,
+                                priority_level: None,
+                                fresh: None,
+                                off_clock: None,
+                                snooze: None,
+                                sub_bullets: Vec::new(),
+                                dependencies: Vec::new(),
+                                blocked_tasks: Vec::new(),
+                                relations: Vec::new(),
+                                dependency_target: None,
+                                type_marker: None,
+                                merge_in: None,
+                            },
+                            Vec::new(),
+                            None,
+                        )));
                     }
                     match index {
                         None => {

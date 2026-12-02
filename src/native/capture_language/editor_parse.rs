@@ -543,15 +543,109 @@ fn attach_line_owned_clip_site_diagnostics(
         parent.raw.start,
         parent.raw.end,
     );
-    let sites = super::clip_placement::collect_clip_line_sites(
+    if parsed.mode == EditorMode::PomodoroPast
+        && parsed
+            .pomodoro_past
+            .as_ref()
+            .is_some_and(|spec| !spec.links.is_empty())
+        && parent_clip.is_some()
+    {
+        let range = clip_token_range_on_site(
+            parsed,
+            raw_item.source,
+            &super::clip_placement::ClipLineSite {
+                role: super::clip_placement::ClipLineRole::Parent,
+                depth: 0,
+                source: super::model::ClipSourceIdentity {
+                    line: parent.line_number,
+                    start: parent.raw.start,
+                    end: parent.raw.end,
+                    ordinal: 0,
+                },
+                request: parent_clip.clone(),
+                text: parsed.body.clone(),
+                is_slot: false,
+                is_checkbox: false,
+                has_nested_children: false,
+            },
+        );
+        parsed.diagnostics.push(Diagnostic {
+            severity: Severity::Error,
+            code: "clip_on_all_link_tail",
+            message: super::clip_placement::clip_on_all_link_tail_error(),
+            range,
+            rewrite: Some(super::clip_placement::all_link_tail_clip_rewrite(
+                parent.raw.text,
+            )),
+        });
+        return;
+    }
+    if let Some(message) = apply_editor_parent_close_clip(
+        parsed,
+        parent_clip.clone(),
         parent.line_number,
         parent.raw.start,
         parent.raw.end,
-        &parsed.body,
-        parent_clip,
-        super::item::parent_is_clip_list_header(raw_item),
-        &parsed.sub_bullets,
-    );
+        parent.raw.text,
+    ) {
+        let range = clip_token_range_on_site(
+            parsed,
+            raw_item.source,
+            &super::clip_placement::ClipLineSite {
+                role: super::clip_placement::ClipLineRole::Parent,
+                depth: 0,
+                source: super::model::ClipSourceIdentity {
+                    line: parent.line_number,
+                    start: parent.raw.start,
+                    end: parent.raw.end,
+                    ordinal: 0,
+                },
+                request: parent_clip.clone(),
+                text: parsed.body.clone(),
+                is_slot: true,
+                is_checkbox: false,
+                has_nested_children: false,
+            },
+        );
+        parsed.diagnostics.push(Diagnostic {
+            severity: Severity::Error,
+            code: "invalid_pomodoro_close",
+            message,
+            range,
+            rewrite: None,
+        });
+        return;
+    }
+    let log = parsed
+        .pomodoro_close
+        .as_ref()
+        .map(|spec| spec.log.as_slice())
+        .or_else(|| {
+            parsed
+                .pomodoro_past
+                .as_ref()
+                .map(|spec| spec.close.log.as_slice())
+        });
+    let sites = if let Some(log) = log {
+        super::clip_placement::collect_work_log_clip_sites(
+            parent.line_number,
+            parent.raw.start,
+            parent.raw.end,
+            &parsed.body,
+            parent_clip.clone(),
+            log,
+        )
+    } else {
+        super::clip_placement::collect_clip_line_sites(
+            parent.line_number,
+            parent.raw.start,
+            parent.raw.end,
+            &parsed.body,
+            parent_clip.clone(),
+            super::item::parent_is_clip_list_header(raw_item),
+            &parsed.sub_bullets,
+        )
+    };
     for site in &sites {
         if site.request.is_none() {
             continue;
@@ -603,6 +697,67 @@ fn attach_line_owned_clip_site_diagnostics(
             rewrite: None,
         });
     }
+}
+
+fn apply_editor_parent_close_clip(
+    parsed: &mut EditorItemParse,
+    parent_clip: Option<super::model::ClipRequest>,
+    parent_line: usize,
+    parent_start: usize,
+    parent_end: usize,
+    parent_raw: &str,
+) -> Option<String> {
+    let Some(clip) = parent_clip.clone() else {
+        return None;
+    };
+    let spec = if let Some(spec) = parsed.pomodoro_close.as_mut() {
+        spec
+    } else if let Some(past) = parsed.pomodoro_past.as_mut() {
+        if !past.links.is_empty() {
+            return None;
+        }
+        &mut past.close
+    } else {
+        return None;
+    };
+    let default_index = super::close_log::default_log_index_with_all(
+        spec.in_progress.as_deref(),
+        &spec.park,
+        &spec.complete,
+        &spec.drop,
+        spec.park_all,
+        spec.complete_all,
+    );
+    let needs_slot = spec.log.iter().all(|entry| {
+        !matches!(
+            entry.origin,
+            super::model::CloseLogOrigin::Inline { .. }
+                | super::model::CloseLogOrigin::InlineStar { .. }
+        )
+    });
+    if needs_slot && default_index.is_none() {
+        let (listed, completed) = super::close_log::not_worked_suggestions(
+            1,
+            spec.in_progress.as_deref(),
+            &spec.park,
+            &spec.complete,
+            &spec.drop,
+        );
+        return Some(super::markers::close_inline_no_default_error(
+            &spec.raw, &listed, &completed,
+        ));
+    }
+    super::close_log::attach_inline_close_clip(
+        &mut spec.log,
+        Some(clip),
+        parent_line,
+        parent_start,
+        parent_end,
+        parent_raw,
+        &spec.raw,
+        default_index,
+    );
+    None
 }
 
 /// The `%c` token span covering one clip site's line, so the `%` menu
@@ -4483,16 +4638,6 @@ fn attach_clip_incompatible_kind(parsed: &mut EditorItemParse) {
             "Pomodoro shift `++N`/`--N` cannot be combined with %c; capture the shift alone"
                 .to_string(),
         ),
-        EditorMode::PomodoroClose => (
-            "invalid_pomodoro_close",
-            "Pomodoro close `x` cannot be combined with %c; capture the close alone"
-                .to_string(),
-        ),
-        EditorMode::PomodoroPast => (
-            "invalid_pomodoro_past",
-            "Pomodoro past `x=` cannot be combined with %c; capture the past alone"
-                .to_string(),
-        ),
         EditorMode::PomodoroStart => (
             "invalid_pomodoro_start",
             "Pomodoro start `=<X>` cannot be combined with %c; capture the start alone"
@@ -5641,7 +5786,7 @@ pub(super) fn parse_editor_item_inner<'a>(
         }
         return task_complete;
     }
-    if let Some(close) = parse_editor_close_item(item) {
+    if let Some(close) = parse_editor_close_item(item, directive_occurrences) {
         return attach_operator_dependency_rejection(close, item);
     }
     if let Some(parent_task) = parse_editor_parent_task_item(item) {

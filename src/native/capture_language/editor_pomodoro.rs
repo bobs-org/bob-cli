@@ -2233,6 +2233,7 @@ fn editor_split_invalid_outcome<'a>(
 /// prose.
 pub(super) fn parse_editor_close_item<'a>(
     item: &CaptureItem<'a>,
+    occurrences: &[super::directive::DirectiveOccurrence],
 ) -> Option<EditorItemOutcome<'a>> {
     let parent = item.lines.first().expect("nonempty item");
     let parent_text = parent.raw.text;
@@ -2326,7 +2327,12 @@ pub(super) fn parse_editor_close_item<'a>(
             );
         }
         EqualsToken::Past { len } => {
-            return parse_editor_past_item(item, parent_trimmed, len);
+            return parse_editor_past_item(
+                item,
+                parent_trimmed,
+                len,
+                occurrences,
+            );
         }
         EqualsToken::Close => {}
     }
@@ -2819,7 +2825,7 @@ pub(super) fn parse_editor_close_item<'a>(
             }
         };
         let mut base_spans = selection_spans(lexed_selection);
-        match lex_close_log_bullets_with_all(
+        match lex_close_log_bullets_with_clips(
             &item.lines[1..],
             first,
             lexed_selection.in_progress.as_deref(),
@@ -2828,10 +2834,14 @@ pub(super) fn parse_editor_close_item<'a>(
             &lexed_selection.drop,
             lexed_selection.park_all,
             lexed_selection.complete_all,
+            &occurrences,
         ) {
             Ok(lexed) => {
                 for entry in &lexed.entries {
-                    if !entry.text.contains("[[") {
+                    // Empty slot text_range covers the whole bullet,
+                    // including `%c`; a summary span there would overlap
+                    // the clip span and merge_spans would drop the clip.
+                    if !entry.text.is_empty() && !entry.text.contains("[[") {
                         base_spans
                             .push(close_log_summary_span(entry.text_range));
                     }
@@ -3042,6 +3052,37 @@ pub(super) fn parse_editor_close_item<'a>(
                         range: Some(index_range),
                         rewrite: None,
                     }],
+                ));
+            }
+            if let Some(clip) = super::clip_placement::clip_request_in_range(
+                &occurrences,
+                parent.raw.start,
+                parent.raw.end,
+            ) {
+                let mut spec =
+                    close_spec_from_lex(first.to_string(), &lexed_selection)
+                        .with_size(size.clone());
+                spec.log = vec![inline_dangling_clip_slot(
+                    index,
+                    clip,
+                    ClipSourceIdentity {
+                        line: parent.line_number,
+                        start: parent.raw.start,
+                        end: parent.raw.end,
+                        ordinal: 0,
+                    },
+                    first,
+                    default_index,
+                )];
+                base_spans.sort_by_key(|span| (span.start, span.end));
+                return Some(editor_close_outcome(
+                    item,
+                    parent_trimmed,
+                    EditorMode::PomodoroClose,
+                    Some(spec),
+                    base_spans,
+                    Vec::new(),
+                    Vec::new(),
                 ));
             }
             base_spans.push(Span {
@@ -3359,10 +3400,10 @@ pub(crate) fn inline_close_parent(parent: &RawLine<'_>) -> InlineCloseParent {
 /// line after the parent line inside a close item) or an inline entry on
 /// the close line itself (from the entry's first byte through the line end).
 /// Line-based, so a chain close whose range contains later parent-line tokens
-/// still matches for bullets. Entry text is literal: marker and block-link
-/// completion stay suppressed there while note and heading wikilink completion
-/// keeps working. Named-start completion on trail tokens keeps working
-/// because the owner's line ends at the entry.
+/// still matches for bullets. Entry text is literal for `@` / `:` / drawers;
+/// `%` still opens the directive menu so `%c` can nest under an entry. Note
+/// and heading wikilink completion keeps working. Named-start completion on
+/// trail tokens keeps working because the owner's line ends at the entry.
 pub(crate) fn cursor_in_close_log_text(raw_text: &str, cursor: usize) -> bool {
     let draft = super::draft::split_capture_draft(raw_text);
     for item in &draft.items {
@@ -3372,7 +3413,7 @@ pub(crate) fn cursor_in_close_log_text(raw_text: &str, cursor: usize) -> bool {
             continue;
         };
         if line_index > 0 {
-            return parse_editor_close_item(item).is_some();
+            return parse_editor_close_item(item, &[]).is_some();
         }
         // Parent line: suppress only inside an inline entry.
         let parent = &item.lines[0];
@@ -3452,6 +3493,7 @@ fn parse_editor_past_item<'a>(
     item: &CaptureItem<'a>,
     parent_trimmed: &str,
     len: usize,
+    occurrences: &[super::directive::DirectiveOccurrence],
 ) -> Option<EditorItemOutcome<'a>> {
     use super::past::{
         split_past_token, validate_past_e, PastEOutcome, PastNeed,
@@ -3729,7 +3771,7 @@ fn parse_editor_past_item<'a>(
         ));
     }
     if single_token_parent {
-        match lex_close_log_bullets_with_all(
+        match lex_close_log_bullets_with_clips(
             &item.lines[1..],
             raw_token,
             lexed_selection.in_progress.as_deref(),
@@ -3738,12 +3780,13 @@ fn parse_editor_past_item<'a>(
             &lexed_selection.drop,
             lexed_selection.park_all,
             lexed_selection.complete_all,
+            &occurrences,
         ) {
             Ok(lexed) => {
                 let mut spans = base_past_spans.clone();
                 spans.extend(close_sub_spans.clone());
                 for entry in &lexed.entries {
-                    if !entry.text.contains("[[") {
+                    if !entry.text.is_empty() && !entry.text.contains("[[") {
                         spans.push(mk_span(
                             entry.text_range.0,
                             entry.text_range.1,
@@ -3930,7 +3973,7 @@ fn parse_editor_past_item<'a>(
             }
             let mut diagnostics = Vec::new();
             if has_bullet_child {
-                match lex_close_log_bullets_with_all(
+                match lex_close_log_bullets_with_clips(
                     &item.lines[1..],
                     raw_token,
                     lexed_selection.in_progress.as_deref(),
@@ -3939,10 +3982,13 @@ fn parse_editor_past_item<'a>(
                     &lexed_selection.drop,
                     lexed_selection.park_all,
                     lexed_selection.complete_all,
+                    &occurrences,
                 ) {
                     Ok(lexed) => {
                         for entry in &lexed.entries {
-                            if !entry.text.contains("[[") {
+                            if !entry.text.is_empty()
+                                && !entry.text.contains("[[")
+                            {
                                 spans.push(mk_span(
                                     entry.text_range.0,
                                     entry.text_range.1,
@@ -4089,6 +4135,59 @@ fn parse_editor_past_item<'a>(
                         range: Some((token_start, token_end)),
                         rewrite: None,
                     }],
+                ));
+            }
+            if let Some(clip) = super::clip_placement::clip_request_in_range(
+                &occurrences,
+                parent.raw.start,
+                parent.raw.end,
+            ) {
+                let mut close = close_spec_from_lex(
+                    split.close_text.clone(),
+                    &lexed_selection,
+                );
+                close.log = vec![inline_dangling_clip_slot(
+                    index,
+                    clip,
+                    ClipSourceIdentity {
+                        line: parent.line_number,
+                        start: parent.raw.start,
+                        end: parent.raw.end,
+                        ordinal: 0,
+                    },
+                    raw_token,
+                    default_index,
+                )];
+                let spec = PomodoroPastSpec {
+                    raw: raw_token.to_string(),
+                    name: valid.name.clone(),
+                    name_is_literal: valid.name_is_literal,
+                    blocks: valid.blocks,
+                    blocks_typed: valid.blocks_typed,
+                    repair: split.repair,
+                    segment: valid.segment.clone(),
+                    links: Vec::new(),
+                    close,
+                    stack: PastStackPos {
+                        index: 0,
+                        size: 0,
+                        offset_blocks: 0,
+                        pin: None,
+                        lead_blocks: None,
+                    },
+                };
+                let mut spans = base_past_spans.clone();
+                spans.extend(close_sub_spans.clone());
+                spans.sort_by_key(|s| (s.start, s.end));
+                return Some(editor_past_outcome(
+                    item,
+                    parent_trimmed,
+                    EditorMode::PomodoroPast,
+                    Some(spec),
+                    section,
+                    spans,
+                    Vec::new(),
+                    Vec::new(),
                 ));
             }
             let mut spans = base_past_spans.clone();

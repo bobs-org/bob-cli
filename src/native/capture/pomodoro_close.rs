@@ -627,11 +627,6 @@ pub(super) fn reject_pomodoro_close_conflicts(
             "Pomodoro close `=x` cannot be combined with --clip; capture the close alone",
         ));
     }
-    if parsed.has_clip_site() {
-        return Err(CaptureError::usage(
-            "Pomodoro close `=x` cannot be combined with %c; capture the close alone",
-        ));
-    }
     if parsed.scheduled_offset.is_some() {
         return Err(CaptureError::usage(
             "Pomodoro close `=x` cannot be combined with %s; capture the close alone",
@@ -2176,19 +2171,225 @@ pub(super) fn stage_sized_pomodoro_close(
     }))
 }
 
+pub(super) struct CloseLogClipOutcome {
+    pub(super) clip: Option<capture_clip::ClipOutput>,
+    pub(super) clips: Vec<ClipSiteJson>,
+    pub(super) clip_plans: Vec<capture_clip::ClipPlan>,
+}
+
+fn clip_body_lines(output: &capture_clip::ClipOutput) -> Vec<String> {
+    output
+        .lines
+        .iter()
+        .map(|line| {
+            let trimmed = line.trim_start();
+            trimmed
+                .strip_prefix("- ")
+                .or_else(|| trimmed.strip_prefix("* "))
+                .unwrap_or(trimmed)
+                .to_string()
+        })
+        .collect()
+}
+
+pub(super) fn plan_and_expand_close_log_clips(
+    log: &mut Vec<capture_language::CloseLogEntry>,
+    body: &str,
+    kind: &CaptureKind,
+    parent_clip: Option<ClipRequest>,
+    request: &CaptureRequest,
+    clip_snapshot: &mut ClipSnapshot,
+    clip_reservations: &mut capture_clip::ClipReservations,
+    now: chrono::NaiveDateTime,
+    warnings: &mut Vec<CaptureWarning>,
+) -> Result<CloseLogClipOutcome, CaptureError> {
+    if !log.iter().any(capture_language::CloseLogEntry::has_clip) {
+        return Ok(CloseLogClipOutcome {
+            clip: None,
+            clips: Vec::new(),
+            clip_plans: Vec::new(),
+        });
+    }
+    let sites = capture_language::clip_placement::collect_work_log_clip_sites(
+        1,
+        0,
+        0,
+        body,
+        parent_clip,
+        log,
+    );
+    let mut planned_sites = Vec::new();
+    for site in sites {
+        let Some(clip_request) = site.request.clone() else {
+            continue;
+        };
+        let plan = plan_one_clip(
+            &clip_request,
+            "",
+            capture_clip::ClipRowStyle::NewAnchor,
+            clip_snapshot,
+            clip_reservations,
+            &request.bob_dir,
+            now,
+            request.no_clip,
+            request.dry_run,
+            warnings,
+        )?;
+        planned_sites.push((site, plan));
+    }
+    let read = !request.no_clip
+        && planned_sites.iter().all(|(_, plan)| {
+            plan.output.status == capture_clip::ClipStatus::Read
+        });
+    if read {
+        apply_close_log_clip_bodies(log, &planned_sites);
+    }
+    let planned_for_json: Vec<PlannedClipSite> = planned_sites
+        .into_iter()
+        .map(|(site, plan)| {
+            let source = site.source.clone();
+            let anchor = capture_language::ClipAnchor {
+                line: source.line,
+                kind: if site.is_slot {
+                    capture_language::ClipAnchorKind::Slot
+                } else {
+                    capture_language::ClipAnchorKind::WorkLog
+                },
+                text: site.text.clone(),
+            };
+            let target = capture_language::clip_placement::clip_target_label(
+                kind, None, &site.text,
+            );
+            PlannedClipSite {
+                site: EffectiveClipSite {
+                    owner: if source.ordinal == 0 {
+                        ClipSiteOwner::Parent
+                    } else {
+                        ClipSiteOwner::Child {
+                            ordinal: source.ordinal,
+                        }
+                    },
+                    request: site
+                        .request
+                        .clone()
+                        .unwrap_or(ClipRequest::Current),
+                    row_units: site.depth as usize,
+                },
+                plan,
+                source,
+                anchor,
+                target,
+            }
+        })
+        .collect();
+    let (clip, clips) = clip_site_outputs(&planned_for_json);
+    Ok(CloseLogClipOutcome {
+        clip,
+        clips,
+        clip_plans: into_clip_plans(planned_for_json),
+    })
+}
+
+fn apply_close_log_clip_bodies(
+    log: &mut Vec<capture_language::CloseLogEntry>,
+    planned: &[(
+        capture_language::clip_placement::ClipLineSite,
+        capture_clip::ClipPlan,
+    )],
+) {
+    fn plan_for_source<'a>(
+        planned: &'a [(
+            capture_language::clip_placement::ClipLineSite,
+            capture_clip::ClipPlan,
+        )],
+        source: Option<&capture_language::ClipSourceIdentity>,
+    ) -> Option<&'a capture_clip::ClipPlan> {
+        let source = source?;
+        planned.iter().find_map(|(site, plan)| {
+            (site.source.line == source.line
+                && site.source.start == source.start
+                && site.source.end == source.end)
+                .then_some(plan)
+        })
+    }
+
+    let mut expanded = Vec::new();
+    for mut entry in log.drain(..) {
+        let mut details = Vec::new();
+        let mut detail_clips = Vec::new();
+        for (index, detail) in entry.details.iter().enumerate() {
+            let Some(info) =
+                entry.detail_clips.iter().find(|clip| clip.index == index)
+            else {
+                details.push(detail.clone());
+                continue;
+            };
+            let plan = plan_for_source(planned, info.source.as_ref());
+            if info.slot {
+                if let Some(plan) = plan {
+                    details.extend(clip_body_lines(&plan.output));
+                }
+                continue;
+            }
+            let mut info = info.clone();
+            info.index = details.len();
+            if let Some(plan) = plan {
+                info.clip_lines = clip_body_lines(&plan.output);
+            }
+            details.push(detail.clone());
+            detail_clips.push(info);
+        }
+        entry.details = details;
+        entry.detail_clips = detail_clips;
+        if entry.slot {
+            if let Some(plan) = plan_for_source(planned, entry.source.as_ref())
+            {
+                let bodies = clip_body_lines(&plan.output);
+                for body in bodies {
+                    let mut clone = entry.clone();
+                    clone.text = body;
+                    clone.slot = false;
+                    clone.clip = None;
+                    clone.clip_lines = Vec::new();
+                    expanded.push(clone);
+                }
+            }
+            continue;
+        }
+        if let Some(plan) = plan_for_source(planned, entry.source.as_ref()) {
+            entry.clip_lines = clip_body_lines(&plan.output);
+        }
+        expanded.push(entry);
+    }
+    *log = expanded;
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn plan_pomodoro_close_item(
     request: &CaptureRequest,
     parsed: ParsedCaptureText,
-    spec: PomodoroCloseSpec,
+    mut spec: PomodoroCloseSpec,
     now: chrono::NaiveDateTime,
     today: chrono::NaiveDate,
     planner: &mut CaptureBatchPlanner,
     warnings: &mut Vec<CaptureWarning>,
     dependency_ctx: &mut DependencyContext,
     task_theme_context: &mut CaptureTaskThemeContext,
+    clip_reservations: &mut capture_clip::ClipReservations,
+    clip_snapshot: &mut ClipSnapshot,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     reject_pomodoro_close_conflicts(&parsed, request)?;
+    let clip_outcome = plan_and_expand_close_log_clips(
+        &mut spec.log,
+        &parsed.body,
+        &parsed.kind,
+        parsed.clip.clone(),
+        request,
+        clip_snapshot,
+        clip_reservations,
+        now,
+        warnings,
+    )?;
     let selection = selection_from_spec(&spec);
     let day_file = pomodoro::day_file_for(&request.bob_dir);
     let rel = close_day_relative(&request.bob_dir, &day_file);
@@ -2344,8 +2545,8 @@ pub(super) fn plan_pomodoro_close_item(
                 sub_bullets: Vec::new(),
                 notes: Vec::new(),
                 drawers: Vec::new(),
-                clip: None,
-                clips: Vec::new(),
+                clip: clip_outcome.clip.clone(),
+                clips: clip_outcome.clips.clone(),
                 schedule_log: None,
                 block_id: None,
                 day_file: Some(day_file.display().to_string()),
@@ -2410,7 +2611,7 @@ pub(super) fn plan_pomodoro_close_item(
                 relation_check: None,
                 relation_groups: Vec::new(),
             },
-            clip_plans: Vec::new(),
+            clip_plans: clip_outcome.clip_plans.clone(),
             pomodoro_refs,
             task_block_refs,
             project_move_landings: Vec::new(),
@@ -2540,8 +2741,8 @@ pub(super) fn plan_pomodoro_close_item(
             sub_bullets: Vec::new(),
             notes: Vec::new(),
             drawers: Vec::new(),
-            clip: None,
-            clips: Vec::new(),
+            clip: clip_outcome.clip.clone(),
+            clips: clip_outcome.clips.clone(),
             schedule_log: None,
             block_id: None,
             day_file: Some(day_file.display().to_string()),
@@ -2606,7 +2807,7 @@ pub(super) fn plan_pomodoro_close_item(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plans: Vec::new(),
+        clip_plans: clip_outcome.clip_plans,
         pomodoro_refs,
         task_block_refs,
         project_move_landings: Vec::new(),

@@ -389,8 +389,22 @@ fn build_result_inner(
         ));
     }
 
-    let work_log_field =
-        capture_language::work_log_completion_field_at(raw_text, cursor);
+    let marker_field = capture_language::completion_field_at_with(
+        raw_text,
+        cursor,
+        Some(&notebook_policy),
+    );
+    let skip_work_log = marker_field.as_ref().is_some_and(|field| {
+        matches!(
+            field.context,
+            CompletionContext::Directive | CompletionContext::Snooze
+        )
+    });
+    let work_log_field = if skip_work_log {
+        None
+    } else {
+        capture_language::work_log_completion_field_at(raw_text, cursor)
+    };
     let mut cached_work_log: Option<(Vec<WorkLogCandidate>, Vec<String>)> =
         None;
     let field = match work_log_field {
@@ -401,11 +415,7 @@ fn build_result_inner(
             let (rows, warnings) =
                 work_log_candidates(bob_dir, &work_log.query, whole)?;
             if rows.is_empty() {
-                match capture_language::completion_field_at_with(
-                    raw_text,
-                    cursor,
-                    Some(&notebook_policy),
-                ) {
+                match marker_field {
                     Some(fallback) => fallback,
                     None => {
                         return Ok(CaptureCompleteResult::empty(cursor));
@@ -416,18 +426,12 @@ fn build_result_inner(
                 work_log
             }
         }
-        None => {
-            match capture_language::completion_field_at_with(
-                raw_text,
-                cursor,
-                Some(&notebook_policy),
-            ) {
-                Some(fallback) => fallback,
-                None => {
-                    return Ok(CaptureCompleteResult::empty(cursor));
-                }
+        None => match marker_field {
+            Some(fallback) => fallback,
+            None => {
+                return Ok(CaptureCompleteResult::empty(cursor));
             }
-        }
+        },
     };
     let transfer_role =
         capture_language::transfer_completion_role(raw_text, cursor);

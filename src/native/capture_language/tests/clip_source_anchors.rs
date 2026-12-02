@@ -327,6 +327,7 @@ fn clip_anchor_kinds_are_wire_stable() {
     assert_eq!(ClipAnchorKind::Drawer.as_str(), "drawer");
     assert_eq!(ClipAnchorKind::ExistingTask.as_str(), "existing_task");
     assert_eq!(ClipAnchorKind::Slot.as_str(), "slot");
+    assert_eq!(ClipAnchorKind::WorkLog.as_str(), "work_log");
     let anchor = ClipAnchor {
         line: 1,
         kind: ClipAnchorKind::Note,

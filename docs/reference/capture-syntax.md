@@ -1149,15 +1149,15 @@ Contract: [Choosing each Task Link's outcome](../capture.md#choosing-each-task-l
 
 ### Work Log {#x-work-log}
 
-Use one inline entry or child bullets, never both. Worked tasks are those marked
-In Progress, parked, or completed by the close. A leading number selects the
-Task Link's position; unnumbered entries follow worked-task number order, and
-one task takes all. `x!2 note` logs to task 2; `x~2 note` fails.
+Use one inline entry or child bullets, never both. A leading number
+selects the Task Link; unnumbered entries follow worked-task order, and one
+task takes all. `x!2 note` logs to task 2; `x~2 note` fails.
 Number non-star bullets all or none. `x * summary` logs to every worked task;
-`- * summary` logs to those without another entry. Two-space bullets nest
-undated details; entries gain `*YYYY-MM-DD HH:MM* —` stamps.
-Bare `x *` needs `pomodoro_close_log_text`. Mac Capture rewrites entry-start
-`.` to `*`; `bob capture` keeps it literal.
+`- * summary` logs to those without another entry. Two-space bullets and `%c`
+nest undated details; a slot (`x %c`) logs each clipboard line as a stamped
+entry. Entries gain `*YYYY-MM-DD HH:MM* —` stamps. Bare `x *` needs
+`pomodoro_close_log_text`. Mac Capture rewrites entry-start `.` to `*`;
+`bob capture` keeps it literal.
 
 ```bash
 bob capture --dry-run 'x wired the lexer'

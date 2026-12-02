@@ -2457,12 +2457,72 @@ fn stamp_clip_span_anchors(
             });
             continue;
         }
+        if let Some(anchor) =
+            clip_anchor_from_close_log(item, span.start, span.end)
+        {
+            span.anchor = Some(anchor);
+            continue;
+        }
         span.anchor = Some(capture_language::ClipAnchor {
             line: item.line_start,
             kind: clip_anchor_kind_for_mode(item.mode),
             text: item.body.clone(),
         });
     }
+}
+
+fn clip_anchor_from_close_log(
+    item: &EditorItemParse,
+    start: usize,
+    end: usize,
+) -> Option<capture_language::ClipAnchor> {
+    let log = item
+        .pomodoro_close
+        .as_ref()
+        .map(|spec| spec.log.as_slice())
+        .or_else(|| {
+            item.pomodoro_past
+                .as_ref()
+                .map(|spec| spec.close.log.as_slice())
+        })?;
+    for entry in log {
+        if let Some(source) = entry.source.as_ref()
+            && start >= source.start
+            && end <= source.end
+        {
+            return Some(capture_language::ClipAnchor {
+                line: source.line,
+                kind: if entry.slot {
+                    capture_language::ClipAnchorKind::Slot
+                } else {
+                    capture_language::ClipAnchorKind::WorkLog
+                },
+                text: entry.text.clone(),
+            });
+        }
+        for detail in &entry.detail_clips {
+            let Some(source) = detail.source.as_ref() else {
+                continue;
+            };
+            if start >= source.start && end <= source.end {
+                let text = entry
+                    .details
+                    .get(detail.index)
+                    .cloned()
+                    .unwrap_or_default();
+                return Some(capture_language::ClipAnchor {
+                    line: source.line,
+                    kind: if detail.slot {
+                        capture_language::ClipAnchorKind::Slot
+                    } else {
+                        capture_language::ClipAnchorKind::WorkLog
+                    },
+                    text,
+                });
+            }
+        }
+    }
+    None
 }
 
 fn clip_anchor_kind_for_mode(
@@ -2473,6 +2533,9 @@ fn clip_anchor_kind_for_mode(
             capture_language::ClipAnchorKind::Task
         }
         EditorMode::SubBullet => capture_language::ClipAnchorKind::ExistingTask,
+        EditorMode::PomodoroClose | EditorMode::PomodoroPast => {
+            capture_language::ClipAnchorKind::WorkLog
+        }
         _ => capture_language::ClipAnchorKind::Note,
     }
 }
@@ -6163,6 +6226,7 @@ record:
                     details: vec!["chose a hand-rolled lexer".to_string()],
                     all: false,
                     origin: Default::default(),
+                    ..Default::default()
                 },
                 CloseLogEntry {
                     index: Some(2),
@@ -6170,6 +6234,7 @@ record:
                     details: vec!["a".to_string(), "b".to_string()],
                     all: false,
                     origin: Default::default(),
+                    ..Default::default()
                 },
                 CloseLogEntry {
                     index: Some(1),
@@ -6177,6 +6242,7 @@ record:
                     details: Vec::new(),
                     all: false,
                     origin: Default::default(),
+                    ..Default::default()
                 },
             ],
         };
@@ -6221,6 +6287,7 @@ record:
                     details: Vec::new(),
                     all: false,
                     origin: Default::default(),
+                    ..Default::default()
                 },
                 CloseLogEntry {
                     index: None,
@@ -6230,6 +6297,7 @@ record:
                     origin: crate::native::capture_language::CloseLogOrigin::StarBullet {
                         position: 2,
                     },
+                    ..Default::default()
                 },
             ],
         };

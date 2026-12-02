@@ -192,7 +192,7 @@ fn chain_token_predicate_equals_claimed_for_single_tokens() {
         // A single token is never a chain.
         assert_eq!(draft.items[0].lines.len(), 1, "{token}");
         let equals =
-            parse_pomodoro_equals_item(item, &item.lines[0], None, None);
+            parse_pomodoro_equals_item(item, &item.lines[0], None, None, &[]);
         let adjust =
             parse_pomodoro_adjust_item(item, &item.lines[0], None, None);
         let claimed =

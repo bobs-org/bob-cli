@@ -17,7 +17,7 @@ use super::editor_model::DiagnosticRewrite;
 use super::model::SubBulletTarget;
 use super::model::{
     AuthoredSubBullet, CaptureKind, ClipAnchor, ClipAnchorKind, ClipRequest,
-    ClipSourceIdentity, ParsedCaptureText,
+    ClipSourceIdentity, CloseLogEntry, ParsedCaptureText,
 };
 
 /// One accepted clip site. Each line carrying `%c` resolves to one
@@ -55,6 +55,7 @@ pub(crate) enum ClipLineRole {
     Nested,
     Slot,
     ListHeader,
+    WorkLog,
 }
 
 /// One physical-line clip occurrence collected before resolution.
@@ -194,7 +195,12 @@ fn clip_anchor_kind_for_role(
         ClipLineRole::Slot => ClipAnchorKind::Slot,
         ClipLineRole::Requirement => ClipAnchorKind::Requirement,
         ClipLineRole::Drawer => ClipAnchorKind::Drawer,
-        ClipLineRole::Parent => clip_anchor_kind_for_parent(kind),
+        ClipLineRole::WorkLog => ClipAnchorKind::WorkLog,
+        ClipLineRole::Parent => match kind {
+            CaptureKind::PomodoroClose { .. }
+            | CaptureKind::PomodoroPast { .. } => ClipAnchorKind::WorkLog,
+            _ => clip_anchor_kind_for_parent(kind),
+        },
         _ => ClipAnchorKind::Note,
     }
 }
@@ -314,17 +320,8 @@ pub(crate) fn resolve_clip(
                 "Pomodoro merge `=*` cannot be combined with %c; capture the merge alone".to_string(),
             ));
         }
-        CaptureKind::PomodoroClose { .. } => {
-            return Err(ClipRefusal::new(
-                "invalid_pomodoro_close",
-                "Pomodoro close `x` cannot be combined with %c; capture the close alone".to_string(),
-            ));
-        }
-        CaptureKind::PomodoroPast { .. } => {
-            return Err(ClipRefusal::new(
-                "invalid_pomodoro_past",
-                "Pomodoro past `x=` cannot be combined with %c; capture the past alone".to_string(),
-            ));
+        CaptureKind::PomodoroPast { spec } if !spec.links.is_empty() => {
+            return Err(clip_on_all_link_tail(d.parent_raw));
         }
         CaptureKind::PomodoroStart { .. } => {
             return Err(ClipRefusal::new(
@@ -457,6 +454,44 @@ pub(crate) fn slot_with_children_error() -> String {
 pub(crate) fn task_minting_slot_error() -> String {
     "`%c` cannot mint a task: put it on a note line, or write the task text"
         .to_string()
+}
+
+/// Parent-line `%c` on an `x=` all-link tail. Child Work Log bullets accept.
+pub(crate) fn clip_on_all_link_tail_error() -> String {
+    "put `%c` on a Work Log bullet beneath `x=`".to_string()
+}
+
+fn clip_on_all_link_tail(parent_raw: &str) -> ClipRefusal {
+    ClipRefusal::with_rewrite(
+        "clip_on_all_link_tail",
+        clip_on_all_link_tail_error(),
+        all_link_tail_clip_rewrite(parent_raw),
+    )
+}
+
+pub(crate) fn all_link_tail_clip_rewrite(
+    parent_raw: &str,
+) -> DiagnosticRewrite {
+    let trimmed = parent_raw.trim();
+    let without_clip = strip_trailing_clip_token(trimmed);
+    DiagnosticRewrite {
+        start: 0,
+        end: parent_raw.len(),
+        replacement: format!("{without_clip}\n- %c"),
+        label: "Put %c on a Work Log bullet".to_string(),
+    }
+}
+
+fn strip_trailing_clip_token(text: &str) -> String {
+    let trimmed = text.trim_end();
+    let Some(start) = trimmed.rfind("%c") else {
+        return trimmed.to_string();
+    };
+    let rest = &trimmed[start + 2..];
+    if rest.bytes().all(|byte| byte.is_ascii_digit()) {
+        return trimmed[..start].trim_end().to_string();
+    }
+    trimmed.to_string()
 }
 
 /// Clip request whose token span sits inside `[start, end)`.
@@ -648,6 +683,176 @@ pub(crate) fn collect_clip_line_sites(
     sites
 }
 
+/// Collect clip sites for one item: ordinary sub-bullets, or Work Log
+/// entries when the item is a close/past.
+fn collect_item_clip_line_sites(
+    parsed: &ParsedCaptureText,
+    parent_line: usize,
+    parent_start: usize,
+    parent_end: usize,
+    parent_text: &str,
+    parent_clip: Option<ClipRequest>,
+    is_list_header: bool,
+) -> Vec<ClipLineSite> {
+    let log = match &parsed.kind {
+        CaptureKind::PomodoroClose { spec } => Some(spec.log.as_slice()),
+        CaptureKind::PomodoroPast { spec } => Some(spec.close.log.as_slice()),
+        _ => None,
+    };
+    let Some(log) = log else {
+        return collect_clip_line_sites(
+            parent_line,
+            parent_start,
+            parent_end,
+            parent_text,
+            parent_clip,
+            is_list_header,
+            &parsed.sub_bullets,
+        );
+    };
+    collect_work_log_clip_sites(
+        parent_line,
+        parent_start,
+        parent_end,
+        parent_text,
+        parent_clip,
+        log,
+    )
+}
+
+/// Work Log clip sites: the parent line (inline entry or slot) plus each
+/// child entry/detail that owns `%c`. An inline entry that already carries
+/// the parent clip is not double-counted.
+pub(crate) fn collect_work_log_clip_sites(
+    parent_line: usize,
+    parent_start: usize,
+    parent_end: usize,
+    parent_text: &str,
+    parent_clip: Option<ClipRequest>,
+    log: &[CloseLogEntry],
+) -> Vec<ClipLineSite> {
+    let mut sites = Vec::new();
+    let parent_claimed_by_inline = log.iter().any(|entry| {
+        entry.clip.is_some()
+            && entry
+                .source
+                .as_ref()
+                .is_some_and(|source| source.ordinal == 0)
+    });
+    if parent_clip.is_some() && !parent_claimed_by_inline {
+        let slot = parent_clip.is_some()
+            && (parent_text.trim().is_empty() || log.iter().any(|entry| {
+                entry.slot
+                    && matches!(
+                        entry.origin,
+                        super::model::CloseLogOrigin::Inline { .. }
+                            | super::model::CloseLogOrigin::InlineStar { .. }
+                    )
+            }));
+        sites.push(ClipLineSite {
+            role: if slot {
+                ClipLineRole::Slot
+            } else {
+                ClipLineRole::WorkLog
+            },
+            depth: 0,
+            source: ClipSourceIdentity {
+                line: parent_line,
+                start: parent_start,
+                end: parent_end,
+                ordinal: 0,
+            },
+            request: parent_clip.clone(),
+            text: parent_text.trim().to_string(),
+            is_slot: slot,
+            is_checkbox: false,
+            has_nested_children: log.iter().any(|entry| {
+                !matches!(
+                    entry.origin,
+                    super::model::CloseLogOrigin::Inline { .. }
+                        | super::model::CloseLogOrigin::InlineStar { .. }
+                )
+            }),
+        });
+    }
+    for entry in log {
+        if let Some(request) = entry.clip.clone() {
+            let source = entry.source.clone().unwrap_or(ClipSourceIdentity {
+                line: parent_line,
+                start: parent_start,
+                end: parent_end,
+                ordinal: 0,
+            });
+            if source.ordinal == 0 && parent_clip.is_some() {
+                // Already represented as the parent site or will be, once.
+                if sites.iter().any(|site| site.source.ordinal == 0) {
+                    // Parent site already pushed for an unclaimed parent clip.
+                } else {
+                    sites.push(ClipLineSite {
+                        role: if entry.slot {
+                            ClipLineRole::Slot
+                        } else {
+                            ClipLineRole::WorkLog
+                        },
+                        depth: 0,
+                        source,
+                        request: Some(request),
+                        text: entry.text.clone(),
+                        is_slot: entry.slot,
+                        is_checkbox: false,
+                        has_nested_children: !entry.details.is_empty()
+                            || !entry.detail_clips.is_empty(),
+                    });
+                }
+            } else {
+                sites.push(ClipLineSite {
+                    role: if entry.slot {
+                        ClipLineRole::Slot
+                    } else {
+                        ClipLineRole::WorkLog
+                    },
+                    depth: 1,
+                    source,
+                    request: Some(request),
+                    text: entry.text.clone(),
+                    is_slot: entry.slot,
+                    is_checkbox: false,
+                    has_nested_children: !entry.details.is_empty()
+                        || !entry.detail_clips.is_empty(),
+                });
+            }
+        }
+        for detail in &entry.detail_clips {
+            let Some(request) = detail.clip.clone() else {
+                continue;
+            };
+            let source = detail.source.clone().unwrap_or(ClipSourceIdentity {
+                line: parent_line,
+                start: 0,
+                end: 0,
+                ordinal: 0,
+            });
+            let text =
+                entry.details.get(detail.index).cloned().unwrap_or_default();
+            sites.push(ClipLineSite {
+                role: if detail.slot {
+                    ClipLineRole::Slot
+                } else {
+                    ClipLineRole::WorkLog
+                },
+                depth: 2,
+                source,
+                request: Some(request),
+                text,
+                is_slot: detail.slot,
+                is_checkbox: false,
+                has_nested_children: false,
+            });
+        }
+    }
+    sites
+}
+
 /// Line-owned clip resolution: per-line sites, slots, and coded
 /// refusals. Permanent and not-yet-enabled-context refusals still come
 /// from [`resolve_clip`] so copy and codes cannot drift.
@@ -671,8 +876,6 @@ pub(crate) fn resolve_line_owned_clips(
                 | CaptureKind::PomodoroShift { .. }
                 | CaptureKind::PomodoroSplit { .. }
                 | CaptureKind::PomodoroMerge { .. }
-                | CaptureKind::PomodoroClose { .. }
-                | CaptureKind::PomodoroPast { .. }
                 | CaptureKind::PomodoroStart { .. }
                 | CaptureKind::TaskComplete { .. }
                 | CaptureKind::TaskToggle { .. }
@@ -682,6 +885,18 @@ pub(crate) fn resolve_line_owned_clips(
         )
     {
         let _ = resolve_clip(d)?;
+    }
+    if let CaptureKind::PomodoroPast { spec } = d.kind
+        && !spec.links.is_empty()
+    {
+        for site in d.lines {
+            if site.request.is_some()
+                && (site.role == ClipLineRole::Parent
+                    || site.source.ordinal == 0)
+            {
+                return Err(clip_on_all_link_tail(d.parent_raw));
+            }
+        }
     }
     for site in d.lines {
         if site.request.is_none() {
@@ -810,21 +1025,22 @@ pub(crate) fn finish_line_owned_clips(
         .sub_bullets
         .iter()
         .any(|bullet| bullet.depth.is_first());
-    let lines = collect_clip_line_sites(
+    let lines = collect_item_clip_line_sites(
+        parsed,
         parent_line,
         parent_start,
         parent_end,
         &body,
         parent_clip.clone(),
         is_list_header,
-        &parsed.sub_bullets,
     );
     let has_clip = parent_clip.is_some()
         || parsed.clip.is_some()
         || parsed
             .sub_bullets
             .iter()
-            .any(|bullet| bullet.clip.is_some());
+            .any(|bullet| bullet.clip.is_some())
+        || parsed.has_clip_site();
     let descriptor = ClipDescriptor {
         kind: &kind,
         parent_body: &body,
@@ -886,10 +1102,8 @@ pub(crate) fn code_for_clip_message(message: &str) -> Option<&'static str> {
         Some("invalid_pomodoro_split")
     } else if message.starts_with("Pomodoro merge `=*`") {
         Some("invalid_pomodoro_merge")
-    } else if message.starts_with("Pomodoro close `x` cannot be combined with %c") {
-        Some("invalid_pomodoro_close")
-    } else if message.starts_with("Pomodoro past `x=` cannot be combined with %c") {
-        Some("invalid_pomodoro_past")
+    } else if message == clip_on_all_link_tail_error() {
+        Some("clip_on_all_link_tail")
     } else if message.starts_with("Pomodoro start `=<X>`") {
         Some("invalid_pomodoro_start")
     } else if message == "task complete cannot be combined with %c" {

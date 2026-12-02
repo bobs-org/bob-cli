@@ -443,6 +443,13 @@ fn work_log_bullet_lines_request_no_marker_completion() {
     }
     // The parent close line itself also requests nothing.
     assert_eq!(field("x\n- 1 wired", 1), None);
+    // Grammar 41: `%` on Work Log text opens the directive menu.
+    let inline = "x Fixed it %";
+    let field_inline = field(inline, inline.len()).expect("inline %");
+    assert_eq!(field_inline.context, CompletionContext::Directive);
+    let bullet = "x\n- 1 wired the lexer %";
+    let field_bullet = field(bullet, bullet.len()).expect("bullet %");
+    assert_eq!(field_bullet.context, CompletionContext::Directive);
 }
 
 #[test]

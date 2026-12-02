@@ -99,6 +99,7 @@ fn sel_detail_log(
                     details: details.into_iter().map(str::to_string).collect(),
                     all: false,
                     origin: Default::default(),
+                    ..Default::default()
                 }
             })
             .collect(),
@@ -150,6 +151,7 @@ fn sel_drop_log(
                     details: Vec::new(),
                     all: false,
                     origin: Default::default(),
+                    ..Default::default()
                 }
             })
             .collect(),
@@ -1669,6 +1671,7 @@ fn sel_positional(texts: Vec<&str>, raw: &str) -> CloseSelection {
                 origin: CloseLogOrigin::PositionalBullet {
                     position: ordinal as u32 + 1,
                 },
+                ..Default::default()
             })
             .collect(),
         raw: raw.to_string(),
@@ -1908,6 +1911,7 @@ fn lexically_resolved_positional_entry_reports_nested_wording() {
             details: Vec::new(),
             all: false,
             origin: CloseLogOrigin::PositionalBullet { position: 1 },
+            ..Default::default()
         },
         CloseLogEntry {
             index: Some(2),
@@ -1915,6 +1919,7 @@ fn lexically_resolved_positional_entry_reports_nested_wording() {
             details: Vec::new(),
             all: false,
             origin: CloseLogOrigin::PositionalBullet { position: 2 },
+            ..Default::default()
         },
     ];
     let error = apply_close_selection(&contents, &running, &selection)
@@ -1938,6 +1943,7 @@ fn close_log_entry(
         details: Vec::new(),
         all,
         origin,
+        ..Default::default()
     }
 }
 

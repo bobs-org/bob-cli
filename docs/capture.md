@@ -6085,6 +6085,19 @@ An editor can move the entry onto its own bullet, because `capture-parse`
 reports a `newline_edits` entry for the line, and Bob Mac Capture applies it
 on Ctrl+J.
 
+`%c` on the close line or on a Work Log bullet nests the clipboard as
+undated sub-bullets under that stamped entry, after any authored details.
+Those nested clip lines never count in `+N Work Log`. On a nested detail
+(`  - benchmark %c`) the clip nests under that detail; a detail slot
+(`  - %c`) splices clipboard lines as details of the owning entry at that
+position. A bare slot (`x %c`, `x 1 %c`, `- 1 %c`, `- * %c`) logs each
+clipboard line as its own stamped Work Log entry, as literal text:
+`1 fixed it` never becomes a numbered entry. `x0 %c` and drop-only closes
+refuse with the existing no-worked-task sentence. A star entry with `%c`
+nests the same clip bytes under every worked task's copy from one
+clipboard read. Session chains such as `+2 x Fixed %c =` keep the clip on
+the close item. `--clip` still cannot combine with a close.
+
 ##### Several entries on bullets
 
 Log work as child bullets under a whole-item close:
@@ -6272,7 +6285,11 @@ An optional parent-line tail can instead contain one or more bare existing-task
 links (`@route:block-id` or `^route:block-id`) and no other words. The two
 forms cannot be mixed on the parent line. Existing inline Work Log text stays
 valid; when a lineup also needs a Work Log, put it in child bullets below the
-parent. Child bullets keep the normal close-log grammar. While you type, a
+parent. Child bullets keep the normal close-log grammar, including `%c`.
+A parent-line `%c` on an `x=` all-link tail (`x= @route:id %c`) refuses
+with `put %c on a Work Log bullet beneath x=`; put `%c` on a child Work Log
+bullet instead. `x= Fixed %c` is an inline Work Log entry and accepts the
+clip. While you type, a
 `:query` token in that tail is the task picker for the next link
 (`x=lunch~1130 :lun`): the editor reports the item incomplete, completion
 offers `task_link` rows, and `bob capture` refuses the unpicked query instead
@@ -8736,7 +8753,7 @@ clip. Mixed modes fall back to `"lines"`. Additive `clips[]` lists each
 site as `{site, anchor, target, clip}` in draft order. `site` is the
 source ordinal (the parent line is `0`). `anchor` is `{line, kind, text}`
 with `kind` one of `task`, `note`, `requirement`, `drawer`,
-`existing_task`, or `slot`. A single site keeps `clip` byte-identical to
+`existing_task`, `slot`, or `work_log`. A single site keeps `clip` byte-identical to
 that site and still emits the one-element `clips[]`. Items without `%c`
 omit both.
 

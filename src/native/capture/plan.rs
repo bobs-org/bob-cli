@@ -854,6 +854,8 @@ fn plan_capture_batch_inner(
                         &super::pomodoro::day_file_for(&request.bob_dir),
                     ),
                     member_trims,
+                    &mut clip_reservations,
+                    &mut clip_snapshot,
                 )
                 .map_err(|mut error| {
                     error.message =
@@ -3231,6 +3233,8 @@ fn plan_capture_item_inner(
             warnings,
             dependency_ctx,
             task_theme_context,
+            clip_reservations,
+            clip_snapshot,
         );
     }
     if let CaptureKind::PomodoroStart {

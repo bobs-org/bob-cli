@@ -428,6 +428,7 @@ fn selection_log(
             details: Vec::new(),
             all: false,
             origin: Default::default(),
+            ..Default::default()
         })
         .collect();
     base
@@ -449,6 +450,7 @@ fn selection_detail_log(
             details: details.into_iter().map(str::to_string).collect(),
             all: false,
             origin: Default::default(),
+            ..Default::default()
         })
         .collect();
     base

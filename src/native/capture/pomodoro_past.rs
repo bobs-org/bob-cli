@@ -26,7 +26,8 @@ use super::{
     task_theme::CaptureTaskThemeContext,
 };
 use crate::native::{
-    capture_language::PomodoroPastSpec,
+    capture_clip,
+    capture_language::{self, PomodoroPastSpec},
     capture_pomodoro_close::{
         CloseSelection, LedgerClosePolicy, RunningPomodoro,
     },
@@ -1699,6 +1700,8 @@ pub(super) fn record_one_member(
     day_file: &Path,
     rel: &str,
     trims: Vec<super::output::PomodoroPastTrimJson>,
+    clip_reservations: &mut capture_clip::ClipReservations,
+    clip_snapshot: &mut super::plan::ClipSnapshot,
 ) -> Result<super::plan::PlannedCaptureItem, CaptureError> {
     let (mut target_index, resolved_name, source, suggestion_warning) = target;
     if let Some(warning) = suggestion_warning {
@@ -1854,7 +1857,21 @@ pub(super) fn record_one_member(
     }
     let day_contents = planner.read_existing(day_file)?;
     let vault = SnapshotCloseVault::from_planner(planner, &request.bob_dir);
-    let selection = close_selection_from_spec(&member.spec.close);
+    let mut close = member.spec.close.clone();
+    let clip_outcome = pomodoro_close::plan_and_expand_close_log_clips(
+        &mut close.log,
+        parsed_body,
+        &capture_language::CaptureKind::PomodoroPast {
+            spec: member.spec.clone(),
+        },
+        None,
+        request,
+        clip_snapshot,
+        clip_reservations,
+        preflight.now_truncated,
+        warnings,
+    )?;
+    let selection = close_selection_from_spec(&close);
     let types = task_theme_context.close_types_for_entry(
         planner,
         &vault,
@@ -1880,7 +1897,7 @@ pub(super) fn record_one_member(
     // Build the nested close summary JSON at the member's own clock.
     let (mut summary, extra_warnings) =
         pomodoro_close::build_close_summary_json(
-            &member.spec.close,
+            &close,
             rel,
             &plan,
             closed_at_dt,
@@ -2238,8 +2255,8 @@ pub(super) fn record_one_member(
             sub_bullets: Vec::new(),
             notes: Vec::new(),
             drawers: Vec::new(),
-            clip: None,
-            clips: Vec::new(),
+            clip: clip_outcome.clip,
+            clips: clip_outcome.clips,
             schedule_log: None,
             block_id: None,
             day_file: Some(day_file.display().to_string()),
@@ -2304,7 +2321,7 @@ pub(super) fn record_one_member(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plans: Vec::new(),
+        clip_plans: clip_outcome.clip_plans,
         pomodoro_refs,
         task_block_refs,
         project_move_landings: Vec::new(),

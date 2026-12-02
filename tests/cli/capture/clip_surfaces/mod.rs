@@ -15,6 +15,7 @@
 mod line_owned;
 mod permanent;
 mod refused;
+mod worklogs;
 mod works;
 
 use crate::support::*;

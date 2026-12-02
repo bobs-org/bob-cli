@@ -1387,26 +1387,53 @@ fn insert_close_log_entry(
     let mut end = child_block_end(&texts, target);
     end = end.min(range.end.saturating_sub(1).max(target));
     let indent = close_log_child_indent(&texts, target, end);
+    if entry.slot && entry.text.is_empty() && entry.clip_lines.is_empty() {
+        return;
+    }
     lines.insert(end + 1, format!("{indent}- {}", entry.text));
     tags.insert(end + 1, LineTag::Inserted(ordinal));
-    if !entry.details.is_empty() {
-        // Step one level deeper exactly as the entry did: the entry
-        // indent with the link indent stripped as a prefix is the unit.
-        let link_indent = lines
-            .get(target)
-            .map(|line| line[..leading_spaces_or_tabs_len(line)].to_string())
-            .unwrap_or_default();
-        let unit = indent
-            .strip_prefix(link_indent.as_str())
-            .filter(|rest| !rest.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| child_indent_unit(&indent));
-        let detail_indent = format!("{indent}{unit}");
-        for (offset, detail) in entry.details.iter().enumerate() {
-            lines
-                .insert(end + 2 + offset, format!("{detail_indent}- {detail}"));
-            tags.insert(end + 2 + offset, LineTag::InsertedDetail(ordinal));
+    let needs_nested = !entry.details.is_empty()
+        || !entry.clip_lines.is_empty()
+        || entry
+            .detail_clips
+            .iter()
+            .any(|detail| !detail.clip_lines.is_empty());
+    if !needs_nested {
+        return;
+    }
+    // Step one level deeper exactly as the entry did: the entry
+    // indent with the link indent stripped as a prefix is the unit.
+    let link_indent = lines
+        .get(target)
+        .map(|line| line[..leading_spaces_or_tabs_len(line)].to_string())
+        .unwrap_or_default();
+    let unit = indent
+        .strip_prefix(link_indent.as_str())
+        .filter(|rest| !rest.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| child_indent_unit(&indent));
+    let detail_indent = format!("{indent}{unit}");
+    let nested_indent = format!("{detail_indent}{unit}");
+    let mut insert_at = end + 2;
+    for (offset, detail) in entry.details.iter().enumerate() {
+        lines.insert(insert_at, format!("{detail_indent}- {detail}"));
+        tags.insert(insert_at, LineTag::InsertedDetail(ordinal));
+        insert_at += 1;
+        if let Some(detail_clip) =
+            entry.detail_clips.iter().find(|clip| clip.index == offset)
+        {
+            for clip_line in &detail_clip.clip_lines {
+                lines
+                    .insert(insert_at, format!("{nested_indent}- {clip_line}"));
+                tags.insert(insert_at, LineTag::InsertedDetail(ordinal));
+                insert_at += 1;
+            }
         }
+    }
+    for clip_line in &entry.clip_lines {
+        lines.insert(insert_at, format!("{detail_indent}- {clip_line}"));
+        tags.insert(insert_at, LineTag::InsertedDetail(ordinal));
+        insert_at += 1;
     }
 }
 

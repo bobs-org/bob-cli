@@ -112,6 +112,19 @@ fn work_log_completion_caps_at_eight_rows() {
 }
 
 #[test]
+fn work_log_percent_opens_the_directive_menu() {
+    let temp = work_log_vault();
+    let raw = "x auth retry %";
+    assert!(
+        capture_language::work_log_completion_field_at(raw, raw.len())
+            .is_none(),
+        "{raw:?}"
+    );
+    let menu = result(temp.path(), raw, raw.len());
+    assert_eq!(menu.context, Some(CompletionContext::Directive), "{menu:?}");
+}
+
+#[test]
 fn work_log_completion_ignores_summaries_with_wikilinks() {
     let temp = work_log_vault();
     let raw = "x auth [[retry]]";
