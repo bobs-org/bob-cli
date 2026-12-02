@@ -173,6 +173,9 @@ compare paired relative runs.
 | N vs 4N work counters < ~6× | mentions, dry-run | Added by later phases |
 | Zero drawer-catalog loads on plain drafts | parse-plain | Added by the caches phase |
 | First parse after commit rereads only written files | parse-after-commit | Added by the caches phase |
+| Unchanged drawer, relation-label, and theme TTL sweeps do not write caches | cache sweeps | Added by the caches phase |
+| Split completion loads its theme catalog at most once per call | split candidates | Added by the caches phase |
+| Drawer completion and catalog rows stay byte-identical across cold, warm, and bypass runs | drawer pickers | Added by the caches phase |
 
 ## Related
 

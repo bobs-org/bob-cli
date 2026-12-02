@@ -138,14 +138,9 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
     let notebook_policy = super::capture_notebooks::notebook_policy_for_draft(
         &bob_dir, &raw_text,
     );
-    let drawer_catalog =
-        super::capture_drawers::load_drawer_catalog(&bob_dir).ok();
-    let known_drawer_keys = drawer_catalog.as_ref().map(|catalog| {
-        catalog
-            .keys()
-            .cloned()
-            .collect::<std::collections::HashSet<_>>()
-    });
+    let known_drawer_keys = super::capture_drawers::known_drawer_keys_for_draft(
+        &bob_dir, &raw_text,
+    );
     let options = EditorParseOptions {
         url_routing: policy.as_ref(),
         has_global_destination: false,
@@ -4770,6 +4765,42 @@ mod tests {
 
     fn json(input: &str) -> serde_json::Value {
         serde_json::from_str(&success_json(&parse(input))).expect("json")
+    }
+
+    #[test]
+    fn plain_capture_parse_skips_the_drawer_catalog() {
+        let vault = tempfile::tempdir().expect("capture parse vault");
+        let cache = tempfile::tempdir().expect("capture parse cache");
+        let _env = crate::native::env::TestEnvGuard::set(&[(
+            "XDG_CACHE_HOME",
+            Some(cache.path().as_os_str()),
+        )]);
+        let before = super::super::capture_drawers::test_catalog_load_count(
+            vault.path(),
+        );
+        let keys = super::super::capture_drawers::known_drawer_keys_for_draft(
+            vault.path(),
+            "Buy milk",
+        );
+        assert!(keys.is_none());
+        assert_eq!(
+            super::super::capture_drawers::test_catalog_load_count(
+                vault.path()
+            ),
+            before,
+        );
+
+        let keys = super::super::capture_drawers::known_drawer_keys_for_draft(
+            vault.path(),
+            "- [ ] #task Parent\n  - Future\n    - note",
+        );
+        assert!(keys.is_some());
+        assert_eq!(
+            super::super::capture_drawers::test_catalog_load_count(
+                vault.path()
+            ),
+            before + 1,
+        );
     }
 
     fn write_record_album(vault: &std::path::Path) {

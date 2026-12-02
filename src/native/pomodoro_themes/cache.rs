@@ -41,7 +41,7 @@ pub(crate) struct YearFingerprint {
     pub(crate) size: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CachedFile {
     pub(crate) mtime_ns: u64,
     pub(crate) size: u64,
@@ -109,7 +109,82 @@ fn store_known_keys_file(mut cache: KnownKeysFile, keep_key: Option<&str>) {
     let Ok(text) = serde_json::to_string(&cache) else {
         return;
     };
-    let _ = collect_done::atomic_write(&path, &text);
+    write_json_if_changed(&path, &text);
+}
+
+fn write_json_if_changed(path: &Path, text: &str) -> bool {
+    if fs::read(path).is_ok_and(|existing| existing == text.as_bytes()) {
+        return false;
+    }
+    let written = collect_done::atomic_write(path, text).is_ok();
+    #[cfg(test)]
+    if written {
+        record_test_cache_write(path);
+    }
+    written
+}
+
+#[cfg(test)]
+static TEST_CACHE_WRITES: std::sync::Mutex<Vec<(PathBuf, usize)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn record_test_cache_write(path: &Path) {
+    let mut writes = TEST_CACHE_WRITES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some((_, count)) = writes.iter_mut().find(|(known, _)| known == path)
+    {
+        *count += 1;
+    } else {
+        writes.push((path.to_path_buf(), 1));
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_cache_write_count(path: &Path) -> usize {
+    TEST_CACHE_WRITES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .find_map(|(known, count)| (known == path).then_some(*count))
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+pub(crate) fn test_known_keys_path() -> PathBuf {
+    known_keys_path()
+}
+
+#[cfg(test)]
+pub(crate) fn age_sweep_views_for_test(vault: &Path, today: NaiveDate) {
+    let key = vault_key(vault);
+    let mut catalog = load();
+    if let Some(cached) = catalog.vaults.get_mut(&key) {
+        cached.last_sweep_unix = 1;
+    }
+    store(&catalog, Some(&key));
+
+    let mut known = load_known_keys_file();
+    if let Some(cached) = known.vaults.get_mut(&key) {
+        cached.last_sweep_unix = 1;
+    }
+    store_known_keys_file(known, Some(&key));
+
+    let path = completion_path(vault);
+    if let Ok(text) = fs::read_to_string(&path)
+        && let Ok(mut completion) =
+            serde_json::from_str::<CompletionCache>(&text)
+    {
+        completion.history.last_sweep_unix = 1;
+        if let Some(source) = source_fingerprint() {
+            completion.source = source;
+        }
+        completion.today = today.to_string();
+        if let Ok(text) = serde_json::to_string(&completion) {
+            write_json_if_changed(&path, &text);
+        }
+    }
 }
 
 /// Return the cached history membership when its age and vault fingerprints
@@ -264,7 +339,7 @@ pub(crate) fn store_completion(
         warnings: warnings.to_vec(),
     };
     if let Ok(text) = serde_json::to_string(&cached) {
-        let _ = collect_done::atomic_write(&completion_path(vault), &text);
+        write_json_if_changed(&completion_path(vault), &text);
     }
 }
 
@@ -292,7 +367,7 @@ pub(crate) fn store(cache: &CacheFile, keep_key: Option<&str>) {
     let Ok(text) = serde_json::to_string(&cache) else {
         return;
     };
-    let _ = collect_done::atomic_write(&path, &text);
+    write_json_if_changed(&path, &text);
     if pruned {
         sweep_orphaned_files(&cache.vaults);
     }

@@ -12,7 +12,7 @@
 //! `capture_dependency_tasks::discover`.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -36,6 +36,46 @@ const SNAPSHOT_TTL_SECS: u64 = 60;
 /// Atomic-write `.tmp` files older than this are swept with the catalog.
 const STALE_TMP_SECS: u64 = 10 * 60;
 
+#[cfg(test)]
+static NOTE_SCAN_COUNTS: std::sync::Mutex<Vec<(PathBuf, usize)>> =
+    std::sync::Mutex::new(Vec::new());
+#[cfg(test)]
+static CACHE_WRITE_COUNTS: std::sync::Mutex<Vec<(PathBuf, usize)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn bump_count(counts: &std::sync::Mutex<Vec<(PathBuf, usize)>>, key: &Path) {
+    let mut counts = counts.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some((_, count)) = counts.iter_mut().find(|(path, _)| path == key) {
+        *count += 1;
+    } else {
+        counts.push((key.to_path_buf(), 1));
+    }
+}
+
+#[cfg(test)]
+fn count(
+    counts: &std::sync::Mutex<Vec<(PathBuf, usize)>>,
+    key: &Path,
+) -> usize {
+    counts
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .find_map(|(path, count)| (path == key).then_some(*count))
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+pub(crate) fn test_note_scan_count(path: &Path) -> usize {
+    count(&NOTE_SCAN_COUNTS, path)
+}
+
+#[cfg(test)]
+pub(crate) fn test_cache_write_count(vault: &Path) -> usize {
+    count(&CACHE_WRITE_COUNTS, &cache_path(vault))
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct ScanCache {
     version: u32,
@@ -48,6 +88,8 @@ struct ScanCache {
     records: BTreeMap<String, LabelRecord>,
     #[serde(default)]
     warnings: Vec<String>,
+    #[serde(default)]
+    stale_paths: BTreeSet<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -64,6 +106,23 @@ struct CachedNote {
 pub(crate) fn load_scan(
     vault: &Path,
 ) -> io::Result<(BTreeMap<String, LabelRecord>, Vec<String>)> {
+    load_scan_with_refresh(vault, false)
+}
+
+/// Read every note before a relation rename plan so the command sees edits
+/// made outside Bob even when the cached scan is still inside its TTL.
+/// Existing cache entries stay in place and are refreshed only when their
+/// parsed facts actually differ.
+pub(crate) fn load_scan_fresh(
+    vault: &Path,
+) -> io::Result<(BTreeMap<String, LabelRecord>, Vec<String>)> {
+    load_scan_with_refresh(vault, true)
+}
+
+fn load_scan_with_refresh(
+    vault: &Path,
+    force_refresh: bool,
+) -> io::Result<(BTreeMap<String, LabelRecord>, Vec<String>)> {
     let cache_path = cache_path(vault);
     let mut cache = fs::read_to_string(&cache_path)
         .ok()
@@ -78,8 +137,11 @@ pub(crate) fn load_scan(
             files: BTreeMap::new(),
             records: BTreeMap::new(),
             warnings: Vec::new(),
+            stale_paths: BTreeSet::new(),
         });
-    if cache.last_scan_unix > 0
+    if !force_refresh
+        && cache.stale_paths.is_empty()
+        && cache.last_scan_unix > 0
         && now_unix().saturating_sub(cache.last_scan_unix) < SNAPSHOT_TTL_SECS
     {
         return Ok((cache.records, cache.warnings));
@@ -89,7 +151,7 @@ pub(crate) fn load_scan(
     relative_paths.sort();
     let previous = std::mem::take(&mut cache.files);
     let mut next = BTreeMap::new();
-    let mut cache_dirty = true;
+    let mut cache_dirty = false;
     let mut rows: BTreeMap<String, LabelRecord> = BTreeMap::new();
     let mut seen: Vec<String> = Vec::new();
     let mut malformed = 0usize;
@@ -108,13 +170,24 @@ pub(crate) fn load_scan(
             continue;
         };
         let key = display_relative(relative);
-        let note = match previous.get(&key) {
-            Some(note) if note.mtime_ns == mtime_ns && note.size == size => {
-                note.clone()
-            }
-            _ => {
+        let stale = cache.stale_paths.contains(&key);
+        let note = if force_refresh || stale {
+            let scanned = scan_note(&absolute, relative, mtime_ns, size)?;
+            if previous.get(&key) != Some(&scanned) {
                 cache_dirty = true;
-                scan_note(&absolute, relative, mtime_ns, size)?
+            }
+            scanned
+        } else {
+            match previous.get(&key) {
+                Some(note)
+                    if note.mtime_ns == mtime_ns && note.size == size =>
+                {
+                    note.clone()
+                }
+                _ => {
+                    cache_dirty = true;
+                    scan_note(&absolute, relative, mtime_ns, size)?
+                }
             }
         };
         warnings.extend(
@@ -131,6 +204,9 @@ pub(crate) fn load_scan(
         }
         next.insert(key, note);
     }
+    if previous.len() != next.len() || !cache.stale_paths.is_empty() {
+        cache_dirty = true;
+    }
     if malformed > MAX_LABEL_WARNINGS {
         warnings.push(format!(
             "skipped {malformed} unreadable or malformed relation lines"
@@ -140,12 +216,16 @@ pub(crate) fn load_scan(
         sort_spellings(record);
     }
     cache.files = next;
+    cache.stale_paths.clear();
     cache.last_scan_unix = now_unix();
     cache.records = rows.clone();
     cache.warnings = warnings.clone();
     if cache_dirty {
         if let Ok(text) = serde_json::to_string(&cache) {
-            let _ = collect_done::atomic_write(&cache_path, &text);
+            if collect_done::atomic_write(&cache_path, &text).is_ok() {
+                #[cfg(test)]
+                bump_count(&CACHE_WRITE_COUNTS, &cache_path);
+            }
         }
         // Bound the cache the way the theme catalog does: one file per
         // vault would otherwise grow without bound. A failed sweep never
@@ -169,6 +249,8 @@ fn scan_note(
     mtime_ns: u64,
     size: u64,
 ) -> io::Result<CachedNote> {
+    #[cfg(test)]
+    bump_count(&NOTE_SCAN_COUNTS, absolute);
     let contents = match fs::read(absolute) {
         Ok(contents) => contents,
         Err(error) => {
@@ -381,8 +463,36 @@ fn sweep_catalog_file(path: &Path, version_and_hash: &str, keep_vault: &str) {
     let _ = fs::remove_file(path);
 }
 
-pub(crate) fn invalidate(vault: &Path) {
-    let _ = fs::remove_file(cache_path(vault));
+/// Mark only paths a vault writer changed. The next scan re-reads those
+/// notes and recomputes the aggregate from the retained per-note facts.
+pub(crate) fn mark_stale(vault: &Path, paths: &[PathBuf]) {
+    if paths.is_empty() {
+        return;
+    }
+    let path = cache_path(vault);
+    let Ok(text) = fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(mut cache) = serde_json::from_str::<ScanCache>(&text) else {
+        return;
+    };
+    if cache.version != CACHE_VERSION || cache.vault != vault_key(vault) {
+        return;
+    }
+    let mut changed = false;
+    for written in paths {
+        let relative = written.strip_prefix(vault).unwrap_or(written);
+        changed |= cache.stale_paths.insert(display_relative(relative));
+    }
+    if !changed {
+        return;
+    }
+    if let Ok(text) = serde_json::to_string(&cache) {
+        if collect_done::atomic_write(&path, &text).is_ok() {
+            #[cfg(test)]
+            bump_count(&CACHE_WRITE_COUNTS, &path);
+        }
+    }
 }
 
 pub(crate) fn vault_key(vault: &Path) -> String {

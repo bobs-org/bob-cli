@@ -259,7 +259,10 @@ fn relation_label_suggestions_count_links_and_put_typed_spelling_first() {
         "- [ ] #task New source ^new-source\n  - 🪢 **LINKS:** prompted by [[mac_inbox#^owner]]\n",
     );
     write_file(&tasks_path, &tasks);
-    crate::native::relation_labels::invalidate_scan(temp.path());
+    crate::native::relation_labels::mark_scan_paths_stale(
+        temp.path(),
+        &[std::path::PathBuf::from("tasks.md")],
+    );
     let refreshed = result(
         temp.path(),
         "New task ~tasks:target|prompted",
@@ -719,7 +722,6 @@ fn complete_overlay_marks_rows_and_reports_source_consequence() {
         &temp.path().join(".bob/relations/test.jsonl"),
         "{\"v\":1,\"ts\":\"2026-10-24T09:41:07Z\",\"host\":\"test\",\"kind\":\"relation_label.hide\",\"key\":\"implemented by\",\"name\":\"implemented by\",\"via\":\"test\"}\n",
     );
-    crate::native::relation_labels::invalidate_scan(temp.path());
     let hidden_overlay = complete_result(
         temp.path(),
         &config,
@@ -1444,7 +1446,6 @@ fn hidden_moving_label_still_estimates_when_typed() {
         &temp.path().join(".bob/relations/test.jsonl"),
         "{\"v\":1,\"ts\":\"2026-10-24T09:41:07Z\",\"host\":\"test\",\"kind\":\"relation_label.hide\",\"key\":\"superseded by\",\"name\":\"superseded by\",\"via\":\"test\"}\n",
     );
-    crate::native::relation_labels::invalidate_scan(temp.path());
     let raw = "Use this @api+rest ~api:graphql|\"superseded by\"";
     let value = cancel_result(temp.path(), &config, cache_home.path(), raw);
     let json = cancel_json(&value);

@@ -33,7 +33,7 @@ use super::{
 };
 use crate::native::{
     capture_dependency_tasks::vault_note_paths,
-    capture_drawers::invalidate_drawer_catalog,
+    capture_drawers::mark_drawer_paths_stale,
     env as bob_env,
     host_catalog::{
         self, CommitInfo, FileEdit, PlannedTxn, ReadDependencies, TxnResult,
@@ -985,7 +985,12 @@ fn applied(
         context.warnings.push(warning);
     }
     if result.commit.is_some() {
-        invalidate_drawer_catalog(vault);
+        let changed_paths: Vec<PathBuf> = context
+            .changes
+            .iter()
+            .map(|change| PathBuf::from(&change.path))
+            .collect();
+        mark_drawer_paths_stale(vault, &changed_paths);
     }
     report.context = context;
     report.commit = result.commit;

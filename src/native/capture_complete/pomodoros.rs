@@ -1229,7 +1229,7 @@ pub(super) fn pomodoro_split_base_candidates(
             )))
         .then_some(&scan),
     );
-    let sources = match catalog {
+    let sources = match &catalog {
         Ok(catalog) => {
             warnings.extend(
                 catalog.warnings().iter().cloned().map(bounded_warning),
@@ -1242,6 +1242,7 @@ pub(super) fn pomodoro_split_base_candidates(
             crate::native::config::themes::load_theme_sources()
         }
     };
+    let catalog_for_refs = catalog.as_ref().ok();
     let merged = open_merged_entries(&scan, &sources);
     let query_lower = query.to_lowercase();
     let mut items: Vec<PomodoroNameCandidate> = Vec::new();
@@ -1280,11 +1281,7 @@ pub(super) fn pomodoro_split_base_candidates(
         }
         let entry = &scan.entries[index];
         let key = crate::native::plan_budget::normalize_component(&base);
-        let theme_catalog = crate::native::pomodoro_themes::Catalog::load(
-            bob_dir, today, false,
-        )
-        .ok();
-        let themes = theme_catalog
+        let themes = catalog_for_refs
             .as_ref()
             .map(|catalog| vec![catalog.theme_ref(&key, &base)])
             .unwrap_or_default();
@@ -1338,7 +1335,7 @@ pub(super) fn pomodoro_split_type_candidates(
             )))
         .then_some(&scan),
     );
-    let sources = match catalog {
+    let sources = match &catalog {
         Ok(catalog) => {
             warnings.extend(
                 catalog.warnings().iter().cloned().map(bounded_warning),
@@ -1351,6 +1348,7 @@ pub(super) fn pomodoro_split_type_candidates(
             crate::native::config::themes::load_theme_sources()
         }
     };
+    let catalog_for_refs = catalog.as_ref().ok();
     let item = capture_language::editor_item_at(raw_text, cursor);
     let (base, selected): (Option<String>, Vec<String>) = item
         .and_then(|item| {
@@ -1581,9 +1579,6 @@ pub(super) fn pomodoro_split_type_candidates(
                     prefix[hash + 1..].starts_with(['"', '“'])
                 })
             });
-    let catalog_for_refs =
-        crate::native::pomodoro_themes::Catalog::load(bob_dir, today, false)
-            .ok();
     let mut items = Vec::new();
     for (key, name) in merged_in {
         if selected_keys.contains(&key) {
@@ -1601,7 +1596,6 @@ pub(super) fn pomodoro_split_type_candidates(
             }
         }
         let themes = catalog_for_refs
-            .as_ref()
             .map(|catalog| vec![catalog.theme_ref(&key, &name)])
             .unwrap_or_default();
         let count = counts.get(&key).copied().unwrap_or(0);
@@ -2170,5 +2164,76 @@ mod past_segment_picker_tests {
         let rows = rows_at(contents, NOW_0913);
         assert_eq!(replacements(&rows, ""), vec!["~", "~0900", "~1", "~~"]);
         assert_eq!(replacements(&rows, "0905+"), vec!["~0905+"]);
+    }
+}
+
+#[cfg(test)]
+mod split_catalog_tests {
+    use std::{ffi::OsStr, fs};
+
+    use super::*;
+    use crate::native::{
+        env::TestEnvGuard, pomodoro_themes::test_catalog_load_count,
+    };
+
+    fn configure(cache: &Path) -> TestEnvGuard {
+        fs::write(
+            cache.join("bob-config.yml"),
+            "types:\n  BUILD: yellow\n  FIX: blue\n  READ: green\n",
+        )
+        .expect("write theme config");
+        let config = cache.join("bob-config.yml");
+        TestEnvGuard::set(&[
+            ("XDG_CACHE_HOME", Some(cache.as_os_str())),
+            ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+            ("BOB_NOW", Some(OsStr::new("2026-10-24 09:30"))),
+        ])
+    }
+
+    fn write_today(vault: &Path, contents: &str) {
+        let path = vault.join("2026/20261024.md");
+        fs::create_dir_all(path.parent().expect("day parent"))
+            .expect("create day folder");
+        fs::write(path, contents).expect("write day note");
+    }
+
+    #[test]
+    fn split_base_loads_theme_catalog_once_for_multiple_rows() {
+        let vault = tempfile::tempdir().expect("vault");
+        let cache = tempfile::tempdir().expect("cache");
+        let _env = configure(cache.path());
+        write_today(
+            vault.path(),
+            "## Pomodoros\n- [ ] () — BUILD + FIX\n- [ ] () — BUILD + READ\n",
+        );
+        let before = test_catalog_load_count(vault.path());
+        let (candidates, _) = pomodoro_split_base_candidates(vault.path(), "")
+            .expect("split base candidates");
+        let Candidates::PomodoroName(rows) = candidates else {
+            panic!("expected Pomodoro candidates");
+        };
+        assert_eq!(rows.len(), 3, "placeholder plus both merged rows");
+        assert_eq!(test_catalog_load_count(vault.path()), before + 1);
+    }
+
+    #[test]
+    fn split_type_reuses_its_completion_catalog_for_theme_refs() {
+        let vault = tempfile::tempdir().expect("vault");
+        let cache = tempfile::tempdir().expect("cache");
+        let _env = configure(cache.path());
+        write_today(
+            vault.path(),
+            "## Pomodoros\n- [ ] (**0900-1000**) — BUILD + FIX + READ\n",
+        );
+        let before = test_catalog_load_count(vault.path());
+        let raw = "=/build#";
+        let (candidates, _) =
+            pomodoro_split_type_candidates(vault.path(), raw, raw.len(), "")
+                .expect("split type candidates");
+        let Candidates::PomodoroName(rows) = candidates else {
+            panic!("expected Pomodoro candidates");
+        };
+        assert_eq!(rows.len(), 2, "the two remaining merged types");
+        assert_eq!(test_catalog_load_count(vault.path()), before + 1);
     }
 }

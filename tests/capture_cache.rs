@@ -21,6 +21,55 @@ fn target_rows(stdout: &[u8]) -> Vec<Value> {
 }
 
 #[test]
+fn drawer_completion_and_catalog_rows_match_warm_and_bypass() {
+    let harness = Harness::new();
+    harness.write(
+        "tasks.md",
+        "- [ ] #task Parent ^parent\n  - **Future Work**\n    - note\n",
+    );
+    harness.age_file(&harness.vault().join("tasks.md"));
+    let vault = harness.vault().to_str().expect("UTF-8 vault path");
+    let binary = Path::new(BOB_BIN);
+
+    let parse_draft = "note @tasks+parent#";
+    let completion_args = [
+        "capture-complete",
+        "--bob-dir",
+        vault,
+        "--cursor",
+        "19",
+        "--format",
+        "json",
+        "--",
+        parse_draft,
+    ];
+    let cold_completion = harness.run(binary, &completion_args, false);
+    assert!(cold_completion.status.success());
+    let warm_completion = harness.run(binary, &completion_args, false);
+    let bypass_completion = harness.run(binary, &completion_args, true);
+    assert_same_output(&cold_completion, &warm_completion);
+    assert_same_output(&cold_completion, &bypass_completion);
+
+    let drawers_args = [
+        "capture-drawers",
+        "--bob-dir",
+        vault,
+        "--route",
+        "tasks",
+        "--block-id",
+        "parent",
+        "--format",
+        "json",
+    ];
+    let cold_drawers = harness.run(binary, &drawers_args, false);
+    assert!(cold_drawers.status.success());
+    let warm_drawers = harness.run(binary, &drawers_args, false);
+    let bypass_drawers = harness.run(binary, &drawers_args, true);
+    assert_same_output(&cold_drawers, &warm_drawers);
+    assert_same_output(&cold_drawers, &bypass_drawers);
+}
+
+#[test]
 fn capture_targets_reuses_snapshot_facts_and_rejects_another_binary_cache() {
     let harness = Harness::new();
     harness.write("dev.md", "---\ntype: [[area]]\n---\n# Dev\n");

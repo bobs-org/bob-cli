@@ -372,8 +372,7 @@ fn plan_reverse(
 ) -> Result<PreparedReverse, ReverseFailure> {
     let old_key = relation_labels::relation_label_key(old_name);
     let new_key = relation_labels::relation_label_key(new_name);
-    relation_labels::invalidate_scan(vault);
-    let catalog = Catalog::load(vault).map_err(|error| {
+    let catalog = Catalog::load_fresh(vault).map_err(|error| {
         ReverseFailure::new(
             "io",
             format!("read relation catalog in {}: {error}", vault.display()),
@@ -2076,6 +2075,11 @@ fn run_live(matches: &ArgMatches, format: OutputFormat) -> i32 {
             let verify_inner = Rc::clone(&inner);
             let verify_vault = vault.clone();
             let invalidate_vault = vault.clone();
+            let invalidate_paths: Vec<PathBuf> = inner
+                .files
+                .iter()
+                .map(|file| PathBuf::from(&file.path))
+                .collect();
             Ok(crate::native::vault_rewrite::ReadyPlan {
                 files,
                 subject,
@@ -2087,7 +2091,10 @@ fn run_live(matches: &ArgMatches, format: OutputFormat) -> i32 {
                     verify_reversed(&verify_vault, &verify_inner)
                 }),
                 on_committed: Box::new(move || {
-                    relation_labels::invalidate_scan(&invalidate_vault);
+                    relation_labels::mark_scan_paths_stale(
+                        &invalidate_vault,
+                        &invalidate_paths,
+                    );
                 }),
                 context: inner,
             })

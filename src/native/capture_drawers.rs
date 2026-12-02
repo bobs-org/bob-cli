@@ -6,7 +6,7 @@
 //! shared selector slug grammar lives in `capture_language`.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ffi::OsString,
     fs, io, iter,
     path::{Path, PathBuf},
@@ -220,6 +220,57 @@ const DRAWER_STALE_TMP_SECS: u64 = 10 * 60;
 const DRAWER_RECENT_DAYS: u64 = 90;
 const DRAWER_MAX_RECENT: usize = 8;
 
+#[cfg(test)]
+static DRAWER_CATALOG_LOAD_COUNTS: std::sync::Mutex<Vec<(PathBuf, usize)>> =
+    std::sync::Mutex::new(Vec::new());
+#[cfg(test)]
+static DRAWER_NOTE_SCAN_COUNTS: std::sync::Mutex<Vec<(PathBuf, usize)>> =
+    std::sync::Mutex::new(Vec::new());
+#[cfg(test)]
+static DRAWER_CACHE_WRITE_COUNTS: std::sync::Mutex<Vec<(PathBuf, usize)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn bump_drawer_count(
+    counts: &std::sync::Mutex<Vec<(PathBuf, usize)>>,
+    key: &Path,
+) {
+    let mut counts = counts.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some((_, count)) = counts.iter_mut().find(|(path, _)| path == key) {
+        *count += 1;
+    } else {
+        counts.push((key.to_path_buf(), 1));
+    }
+}
+
+#[cfg(test)]
+fn drawer_count(
+    counts: &std::sync::Mutex<Vec<(PathBuf, usize)>>,
+    key: &Path,
+) -> usize {
+    counts
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .find_map(|(path, count)| (path == key).then_some(*count))
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+pub(crate) fn test_catalog_load_count(vault: &Path) -> usize {
+    drawer_count(&DRAWER_CATALOG_LOAD_COUNTS, vault)
+}
+
+#[cfg(test)]
+fn test_note_scan_count(path: &Path) -> usize {
+    drawer_count(&DRAWER_NOTE_SCAN_COUNTS, path)
+}
+
+#[cfg(test)]
+fn test_cache_write_count(vault: &Path) -> usize {
+    drawer_count(&DRAWER_CACHE_WRITE_COUNTS, &drawer_cache_path(vault))
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct DrawerScanCache {
     version: u32,
@@ -230,9 +281,11 @@ struct DrawerScanCache {
     files: BTreeMap<String, CachedDrawerNote>,
     #[serde(default)]
     records: BTreeMap<String, DrawerCatalogRecord>,
+    #[serde(default)]
+    stale_paths: BTreeSet<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct CachedDrawerNote {
     mtime_ns: u64,
     size: u64,
@@ -375,8 +428,72 @@ pub(crate) fn drawer_vault_key(vault: &Path) -> String {
         .to_string()
 }
 
-pub(crate) fn invalidate_drawer_catalog(vault: &Path) {
-    let _ = fs::remove_file(drawer_cache_path(vault));
+/// Plain drafts cannot produce the retired-plain-drawer warning. Only a
+/// nested list can contain both a candidate header and its child notes, so
+/// this lexical check lets ordinary parse keystrokes skip the catalog walk.
+pub(crate) fn drawer_catalog_needed_for_draft(draft: &str) -> bool {
+    let mut bullet_indents = Vec::new();
+    for line in draft.lines() {
+        let indent = leading_spaces_or_tabs_len(line);
+        let body = &line[indent..];
+        if !["- ", "* ", "+ "]
+            .iter()
+            .any(|marker| body.starts_with(marker))
+        {
+            continue;
+        }
+        if bullet_indents.iter().any(|parent| *parent < indent) {
+            return true;
+        }
+        bullet_indents.push(indent);
+    }
+    false
+}
+
+pub(crate) fn known_drawer_keys_for_draft(
+    vault: &Path,
+    draft: &str,
+) -> Option<HashSet<String>> {
+    if !drawer_catalog_needed_for_draft(draft) {
+        return None;
+    }
+    load_drawer_catalog(vault)
+        .ok()
+        .map(|catalog| catalog.keys().cloned().collect::<HashSet<_>>())
+}
+
+/// Mark just the notes a vault writer changed. Their drawer facts are
+/// reread on the next catalog request while unrelated cached notes survive.
+pub(crate) fn mark_drawer_paths_stale(vault: &Path, paths: &[PathBuf]) {
+    if paths.is_empty() {
+        return;
+    }
+    let path = drawer_cache_path(vault);
+    let Ok(text) = fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(mut cache) = serde_json::from_str::<DrawerScanCache>(&text) else {
+        return;
+    };
+    if cache.version != DRAWER_CATALOG_VERSION
+        || cache.vault != drawer_vault_key(vault)
+    {
+        return;
+    }
+    let mut changed = false;
+    for written in paths {
+        let relative = written.strip_prefix(vault).unwrap_or(written);
+        changed |= cache.stale_paths.insert(drawer_display_relative(relative));
+    }
+    if !changed {
+        return;
+    }
+    if let Ok(text) = serde_json::to_string(&cache) {
+        if crate::native::collect_done::atomic_write(&path, &text).is_ok() {
+            #[cfg(test)]
+            bump_drawer_count(&DRAWER_CACHE_WRITE_COUNTS, &path);
+        }
+    }
 }
 
 fn drawer_display_relative(relative: &Path) -> String {
@@ -386,6 +503,8 @@ fn drawer_display_relative(relative: &Path) -> String {
 pub(crate) fn load_drawer_catalog(
     vault: &Path,
 ) -> io::Result<BTreeMap<String, DrawerCatalogRecord>> {
+    #[cfg(test)]
+    bump_drawer_count(&DRAWER_CATALOG_LOAD_COUNTS, vault);
     let cache_path = drawer_cache_path(vault);
     let mut cache = fs::read_to_string(&cache_path)
         .ok()
@@ -400,8 +519,10 @@ pub(crate) fn load_drawer_catalog(
             last_scan_unix: 0,
             files: BTreeMap::new(),
             records: BTreeMap::new(),
+            stale_paths: BTreeSet::new(),
         });
-    if cache.last_scan_unix > 0
+    if cache.stale_paths.is_empty()
+        && cache.last_scan_unix > 0
         && drawer_now_unix().saturating_sub(cache.last_scan_unix)
             < DRAWER_SNAPSHOT_TTL_SECS
     {
@@ -412,7 +533,7 @@ pub(crate) fn load_drawer_catalog(
     relative_paths.sort();
     let previous = std::mem::take(&mut cache.files);
     let mut next = BTreeMap::new();
-    let mut cache_dirty = true;
+    let mut cache_dirty = false;
     // Per-key aggregation.
     let mut per_key_notes: BTreeMap<String, HashSet<String>> = BTreeMap::new();
     let mut per_key_recent: BTreeMap<String, HashSet<String>> = BTreeMap::new();
@@ -435,15 +556,23 @@ pub(crate) fn load_drawer_catalog(
         let key = drawer_display_relative(relative);
         let mtime_unix = mtime_ns / 1_000_000_000;
         let is_done = crate::native::done_archive::is_archive_path(relative);
-        let note = match previous.get(&key) {
-            Some(cached)
-                if cached.mtime_ns == mtime_ns && cached.size == size =>
-            {
-                cached.clone()
-            }
-            _ => {
+        let note = if cache.stale_paths.contains(&key) {
+            let scanned = scan_drawer_note(&absolute, relative, mtime_ns, size);
+            if previous.get(&key) != Some(&scanned) {
                 cache_dirty = true;
-                scan_drawer_note(&absolute, relative, mtime_ns, size)
+            }
+            scanned
+        } else {
+            match previous.get(&key) {
+                Some(cached)
+                    if cached.mtime_ns == mtime_ns && cached.size == size =>
+                {
+                    cached.clone()
+                }
+                _ => {
+                    cache_dirty = true;
+                    scan_drawer_note(&absolute, relative, mtime_ns, size)
+                }
             }
         };
         for entry in &note.drawers {
@@ -477,6 +606,9 @@ pub(crate) fn load_drawer_catalog(
         }
         next.insert(key, note);
     }
+    if previous.len() != next.len() || !cache.stale_paths.is_empty() {
+        cache_dirty = true;
+    }
     let mut records: BTreeMap<String, DrawerCatalogRecord> = BTreeMap::new();
     for (key, notes) in per_key_notes {
         let recent = per_key_recent.get(&key).map_or(0, |s| s.len() as u64);
@@ -509,12 +641,17 @@ pub(crate) fn load_drawer_catalog(
         );
     }
     cache.files = next;
+    cache.stale_paths.clear();
     cache.last_scan_unix = drawer_now_unix();
     cache.records = records.clone();
     if cache_dirty {
         if let Ok(text) = serde_json::to_string(&cache) {
-            let _ =
-                crate::native::collect_done::atomic_write(&cache_path, &text);
+            if crate::native::collect_done::atomic_write(&cache_path, &text)
+                .is_ok()
+            {
+                #[cfg(test)]
+                bump_drawer_count(&DRAWER_CACHE_WRITE_COUNTS, &cache_path);
+            }
         }
         sweep_drawer_catalog_cache(&cache.vault);
     }
@@ -545,6 +682,8 @@ fn scan_drawer_note(
     mtime_ns: u64,
     size: u64,
 ) -> CachedDrawerNote {
+    #[cfg(test)]
+    bump_drawer_count(&DRAWER_NOTE_SCAN_COUNTS, absolute);
     let contents = match fs::read(absolute) {
         Ok(bytes) => bytes,
         Err(_) => {
@@ -2633,6 +2772,7 @@ mod tests {
                 last_scan_unix: drawer_now_unix(),
                 files: BTreeMap::new(),
                 records: BTreeMap::new(),
+                stale_paths: BTreeSet::new(),
             })
             .unwrap(),
         )
@@ -2678,6 +2818,65 @@ mod tests {
             panic!("new task drawer should be created")
         };
         assert_eq!(title, "Future Work");
+    }
+
+    #[test]
+    fn stale_paths_refresh_only_written_notes_and_unchanged_sweep_is_read_only()
+    {
+        let cache_home = TempDir::new("bob-cli-drawer-cache-home");
+        let vault = TempDir::new("bob-cli-drawer-cache-vault");
+        let _env = crate::native::env::TestEnvGuard::set(&[(
+            "XDG_CACHE_HOME",
+            Some(cache_home.path().as_os_str()),
+        )]);
+        write_file(
+            &vault.path().join("one.md"),
+            "- [ ] #task Parent\n  - **First Drawer**\n    - note\n",
+        );
+        write_file(
+            &vault.path().join("two.md"),
+            "- [ ] #task Parent\n  - **Other Drawer**\n    - note\n",
+        );
+
+        load_drawer_catalog(vault.path()).expect("cold drawer catalog");
+        let one = vault.path().join("one.md");
+        let two = vault.path().join("two.md");
+        let one_reads = test_note_scan_count(&one);
+        let two_reads = test_note_scan_count(&two);
+        write_file(
+            &one,
+            "- [ ] #task Parent\n  - **Renamed Drawer**\n    - note\n",
+        );
+        mark_drawer_paths_stale(vault.path(), &[PathBuf::from("one.md")]);
+        let refreshed = load_drawer_catalog(vault.path())
+            .expect("refresh changed drawer note");
+        assert!(refreshed.contains_key("RENAMED DRAWER"));
+        assert!(!refreshed.contains_key("FIRST DRAWER"));
+        assert_eq!(test_note_scan_count(&one), one_reads + 1);
+        assert_eq!(test_note_scan_count(&two), two_reads);
+
+        let cache_path = drawer_cache_path(vault.path());
+        let mut cache: DrawerScanCache = serde_json::from_slice(
+            &fs::read(&cache_path).expect("read drawer cache"),
+        )
+        .expect("parse drawer cache");
+        cache.last_scan_unix = 1;
+        fs::write(
+            &cache_path,
+            serde_json::to_vec(&cache).expect("serialize old drawer cache"),
+        )
+        .expect("age drawer cache");
+        let writes = test_cache_write_count(vault.path());
+        load_drawer_catalog(vault.path()).expect("unchanged ttl sweep");
+        assert_eq!(test_cache_write_count(vault.path()), writes);
+    }
+
+    #[test]
+    fn plain_draft_does_not_need_the_drawer_catalog() {
+        assert!(!drawer_catalog_needed_for_draft("Buy milk"));
+        assert!(drawer_catalog_needed_for_draft(
+            "- [ ] #task Parent\n  - Future\n    - note"
+        ));
     }
 
     #[test]

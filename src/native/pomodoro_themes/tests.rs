@@ -135,6 +135,52 @@ fn known_keys_store_prunes_vanished_vaults() {
     assert!(!vaults.contains_key(&vanished_key));
 }
 
+#[test]
+fn unchanged_ttl_sweep_does_not_rewrite_theme_cache_views() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let _guard = isolate_catalog_env(cache_home.path());
+    let vault = tempfile::tempdir().expect("vault");
+    let today = NaiveDate::from_ymd_opt(2026, 10, 24).unwrap();
+    let today_path = vault
+        .path()
+        .join(today.format("%Y").to_string())
+        .join(format!("{}.md", today.format("%Y%m%d")));
+    fs::create_dir_all(today_path.parent().unwrap()).expect("today folder");
+    fs::write(
+        &today_path,
+        "## Pomodoros\n- [x] (**0900-0930** [t:: 30m]) — BUILD\n",
+    )
+    .expect("write today note");
+    let history_path = vault.path().join("2025/20251201.md");
+    fs::create_dir_all(history_path.parent().unwrap()).expect("history folder");
+    fs::write(
+        &history_path,
+        "## Pomodoros\n- [x] (**0900-0930** [t:: 30m]) — BUILD\n",
+    )
+    .expect("write history note");
+
+    let mut warnings = Vec::new();
+    super::load_records(vault.path(), today, false, false, None, &mut warnings);
+    super::cache::age_sweep_views_for_test(vault.path(), today);
+    let paths = [
+        super::cache::cache_path(),
+        super::cache::completion_path(vault.path()),
+        super::cache::test_known_keys_path(),
+    ];
+    let before: Vec<usize> = paths
+        .iter()
+        .map(|path| super::cache::test_cache_write_count(path))
+        .collect();
+
+    let mut warnings = Vec::new();
+    super::load_records(vault.path(), today, false, false, None, &mut warnings);
+    let after: Vec<usize> = paths
+        .iter()
+        .map(|path| super::cache::test_cache_write_count(path))
+        .collect();
+    assert_eq!(after, before, "unchanged sweep must not write cache views");
+}
+
 #[derive(Debug, Deserialize)]
 struct Vectors {
     components: Vec<ComponentCase>,

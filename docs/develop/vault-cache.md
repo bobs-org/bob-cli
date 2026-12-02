@@ -114,6 +114,12 @@ medians live in that epic's acceptance artifact.
   homes, archive pairing, and period briefs can hydrate without reopening unchanged
   notes. On a warm `stats show -a` run, namespace decode is about 105 ms and post-load
   hydrate/homes/journal is about 105 ms; report construction sits on top of that.
+- The drawer and relation-label catalogs are separate per-note indexes. Capture writes
+  and relation renames mark only the paths they wrote stale; the next catalog load
+  rereads those notes and retains the other cached facts. An unchanged TTL sweep stats
+  the current inventory but does not rewrite its cache. Theme-history sweeps likewise
+  reread changed daily notes only and leave the catalog, completion, and known-key cache
+  files untouched when their contents are unchanged.
 - Capture-related misses its 50 ms budget; that miss is routed to the outer latency
   epic.
 - Task-link completion is uncached (`bob-cli-sl`).

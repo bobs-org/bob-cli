@@ -5,6 +5,7 @@ use std::{
     collections::BTreeMap,
     ffi::OsStr,
     fs,
+    path::PathBuf,
     time::{Duration, SystemTime},
 };
 
@@ -28,6 +29,57 @@ fn isolate_catalog_env(cache: &std::path::Path) -> TestEnvGuard {
             Some(OsStr::new("/nonexistent/bob-cli-test-config.yml")),
         ),
     ])
+}
+
+#[test]
+fn relation_scan_marks_only_written_paths_and_unchanged_sweep_skips_writes() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let vault = tempfile::tempdir().expect("vault");
+    let _env = isolate_catalog_env(cache_home.path());
+    let one = vault.path().join("one.md");
+    let two = vault.path().join("two.md");
+    fs::write(
+        &one,
+        "- [ ] Ship it #task ^a\n  - 🪢 **LINKS:** inspired by [[other#^x]]\n",
+    )
+    .expect("write first relation note");
+    fs::write(
+        &two,
+        "- [ ] Build it #task ^b\n  - 🪢 **LINKS:** implements [[other#^y]]\n",
+    )
+    .expect("write second relation note");
+
+    let (initial, _) = scan::load_scan(vault.path()).expect("cold scan");
+    assert!(initial.contains_key("inspired by"));
+    let one_reads = scan::test_note_scan_count(&one);
+    let two_reads = scan::test_note_scan_count(&two);
+
+    fs::write(
+        &one,
+        "- [ ] Ship it #task ^a\n  - 🪢 **LINKS:** motivated by [[other#^x]]\n",
+    )
+    .expect("edit first relation note");
+    scan::mark_stale(vault.path(), &[PathBuf::from("one.md")]);
+    let (updated, _) = scan::load_scan(vault.path()).expect("refresh scan");
+    assert!(!updated.contains_key("inspired by"));
+    assert!(updated.contains_key("motivated by"));
+    assert_eq!(scan::test_note_scan_count(&one), one_reads + 1);
+    assert_eq!(scan::test_note_scan_count(&two), two_reads);
+
+    let cache_path = scan::cache_path(vault.path());
+    let mut cache: serde_json::Value = serde_json::from_slice(
+        &fs::read(&cache_path).expect("read relation cache"),
+    )
+    .expect("parse relation cache");
+    cache["last_scan_unix"] = serde_json::json!(1);
+    fs::write(
+        &cache_path,
+        serde_json::to_vec(&cache).expect("serialize aged relation cache"),
+    )
+    .expect("age relation cache");
+    let writes = scan::test_cache_write_count(vault.path());
+    scan::load_scan(vault.path()).expect("unchanged ttl sweep");
+    assert_eq!(scan::test_cache_write_count(vault.path()), writes);
 }
 
 #[derive(Debug, Deserialize)]

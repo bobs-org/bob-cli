@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use chrono::NaiveDate;
@@ -33,6 +33,33 @@ pub(crate) mod relocation_apply;
 pub(crate) mod rename;
 pub(crate) mod routing;
 pub(crate) mod scan;
+
+#[cfg(test)]
+static CATALOG_LOAD_COUNTS: std::sync::Mutex<Vec<(PathBuf, usize)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(crate) fn test_catalog_load_count(vault: &Path) -> usize {
+    CATALOG_LOAD_COUNTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .find_map(|(path, count)| (path == vault).then_some(*count))
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+fn bump_catalog_load_count(vault: &Path) {
+    let mut counts = CATALOG_LOAD_COUNTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some((_, count)) = counts.iter_mut().find(|(path, _)| path == vault)
+    {
+        *count += 1;
+    } else {
+        counts.push((vault.to_path_buf(), 1));
+    }
+}
 mod similar;
 pub(crate) mod split;
 pub(crate) mod suggest;
@@ -423,6 +450,8 @@ impl Catalog {
         live: Option<&crate::native::capture_pomodoros::PomodoroScan>,
         cached_areas: Option<BTreeMap<String, Option<Hue>>>,
     ) -> std::io::Result<Self> {
+        #[cfg(test)]
+        bump_catalog_load_count(vault);
         let sources = config::load_theme_sources();
         let (prefs, mut warnings) = journal::load_prefs(vault)?;
         if let Some(warning) = sources.warning.clone() {
@@ -977,9 +1006,23 @@ fn load_records(
     let mut cache_file = cache::load();
     let sweep = cache::needs_sweep(cache_file.vaults.get(&key), &years, fresh);
     let vault_cache = cache_file.vaults.entry(key.clone()).or_default();
-
     if sweep {
         let notes = scan::list_daily_notes(vault);
+        let previous_files = &vault_cache.files;
+        let next_years: BTreeMap<String, cache::YearFingerprint> = years
+            .iter()
+            .map(|(year, (mtime_ns, size))| {
+                (
+                    year.clone(),
+                    cache::YearFingerprint {
+                        mtime_ns: *mtime_ns,
+                        size: *size,
+                    },
+                )
+            })
+            .collect();
+        let mut cache_dirty =
+            vault_cache.last_sweep_unix == 0 || vault_cache.years != next_years;
         let mut kept: BTreeMap<String, cache::CachedFile> = BTreeMap::new();
         for (date, relative, path) in notes {
             if date > today {
@@ -991,13 +1034,14 @@ fn load_records(
             let Some((mtime_ns, size)) = cache::fingerprint(&path) else {
                 continue;
             };
-            if let Some(cached) = vault_cache.files.get(&relative)
+            if let Some(cached) = previous_files.get(&relative)
                 && cached.mtime_ns == mtime_ns
                 && cached.size == size
             {
                 kept.insert(relative, cached.clone());
                 continue;
             }
+            cache_dirty = true;
             match std::fs::read_to_string(&path) {
                 Ok(contents) => {
                     kept.insert(
@@ -1018,20 +1062,14 @@ fn load_records(
                 }
             }
         }
+        if kept.len() != previous_files.len() {
+            cache_dirty = true;
+        }
         vault_cache.files = kept;
-        vault_cache.last_sweep_unix = cache::now_unix();
-        vault_cache.years = years
-            .iter()
-            .map(|(year, (mtime_ns, size))| {
-                (
-                    year.clone(),
-                    cache::YearFingerprint {
-                        mtime_ns: *mtime_ns,
-                        size: *size,
-                    },
-                )
-            })
-            .collect();
+        if cache_dirty {
+            vault_cache.last_sweep_unix = cache::now_unix();
+            vault_cache.years = next_years;
+        }
     }
 
     let today_relative = scan::canonical_relative(today);
@@ -1041,14 +1079,14 @@ fn load_records(
     if let Some(summary) = today_summary.as_ref()
         && let Some((mtime_ns, size)) = cache::fingerprint(&today_path)
     {
-        vault_cache.files.insert(
-            today_relative,
-            cache::CachedFile {
-                mtime_ns,
-                size,
-                summary: summary.clone(),
-            },
-        );
+        let cached = cache::CachedFile {
+            mtime_ns,
+            size,
+            summary: summary.clone(),
+        };
+        if vault_cache.files.get(&today_relative) != Some(&cached) {
+            vault_cache.files.insert(today_relative, cached);
+        }
     }
 
     let (records, days) =

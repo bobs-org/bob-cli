@@ -19,7 +19,9 @@ mod journal;
 mod scan;
 
 pub(crate) use journal::Prefs;
-pub(crate) use scan::{invalidate as invalidate_scan, load_scan};
+pub(crate) use scan::{
+    load_scan, load_scan_fresh, mark_stale as mark_scan_paths_stale,
+};
 
 pub(crate) use cli::run_list;
 pub(crate) use rename::run_rename;
@@ -82,7 +84,22 @@ pub(crate) struct Catalog {
 
 impl Catalog {
     pub(crate) fn load(vault: &Path) -> io::Result<Self> {
-        let (records, mut warnings) = load_scan(vault)?;
+        let (records, warnings) = load_scan(vault)?;
+        Self::from_scan(vault, records, warnings)
+    }
+
+    /// Relation rename plans must inspect the current vault, even when an
+    /// unchanged scan is still inside its normal cache TTL.
+    pub(crate) fn load_fresh(vault: &Path) -> io::Result<Self> {
+        let (records, warnings) = load_scan_fresh(vault)?;
+        Self::from_scan(vault, records, warnings)
+    }
+
+    fn from_scan(
+        vault: &Path,
+        records: BTreeMap<String, LabelRecord>,
+        mut warnings: Vec<String>,
+    ) -> io::Result<Self> {
         let (prefs, mut journal_warnings) = journal::load_prefs(vault)?;
         warnings.append(&mut journal_warnings);
         let mut catalog = Self {

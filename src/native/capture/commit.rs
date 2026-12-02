@@ -88,8 +88,19 @@ pub(super) fn commit_capture_batch(
         }
         return Err(error);
     }
-    crate::native::relation_labels::invalidate_scan(bob_dir);
-    crate::native::capture_drawers::invalidate_drawer_catalog(bob_dir);
+    let written_paths: Vec<PathBuf> = batch
+        .text_files
+        .iter()
+        .map(|file| file.target.clone())
+        .collect();
+    crate::native::relation_labels::mark_scan_paths_stale(
+        bob_dir,
+        &written_paths,
+    );
+    crate::native::capture_drawers::mark_drawer_paths_stale(
+        bob_dir,
+        &written_paths,
+    );
     for (item, path) in created_jobs {
         let id = path
             .file_stem()
