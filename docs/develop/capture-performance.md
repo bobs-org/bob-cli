@@ -184,6 +184,8 @@ compare paired relative runs.
 | Warm `+`/`:`/`/` opens zero note bodies (`LINK_TASK_FALLBACK_READS`) | complete-plus/colon/slash | Added by the link-lanes phase |
 | Warm `[[` opens zero unchanged note bodies (`WIKILINK_FACT_PARSE_PATHS`) | complete-wikilink-note | Added by the link-lanes phase |
 | Warm/cold/bypass byte-identity for `+`, `:`, `/`, `@`, `[[` | link lanes | Added by the link-lanes phase |
+| Editor/parse updates do not parent-broadcast when shell state is unchanged | apply-parse-ui | `testHighlightPublishesEditorWithoutParentBroadcast`, `testUnchangedParseDoesNotPublishParent` |
+| `plainDraft` cache is exact at text-change boundaries and is not reconstructed on highlight or selection | editor | `testRepeatedPlainDraftReadsDoNotReconstruct`, `testSetPlainDraftCachesExactTextWithoutReconstruction`, `testDirectAttributedAssignmentCachesText`, `testHighlightAndSelectionPreservePlainDraftCache`, `testUnicodeAndProgrammaticRewriteKeepExactCache`, `testNativeStyleAttributedWriteThenActionReadsCachedDraft` |
 
 ### Mentions (this phase)
 
