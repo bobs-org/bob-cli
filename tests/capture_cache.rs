@@ -340,6 +340,98 @@ const TASK_SETTINGS: &str = r##"{
   }
 }"##;
 
+/// The link lanes (`+`, `:`, `\`, `@`, `[[`) stay byte-identical across
+/// cold, warm, and bypass runs while record, notebook, and `done/` notes
+/// carry tasks the lean scans must ignore.
+#[test]
+fn link_lanes_match_warm_and_bypass_outputs() {
+    let harness = Harness::new();
+    write_task_settings(&harness);
+    harness.write(
+        "dev.md",
+        "---\ntype: [[area]]\n---\n# Dev\n\n- [ ] #task Install UPS battery ^ups\n",
+    );
+    harness.write(
+        "ship.md",
+        "---\ntype: [[project]]\nstatus: wip\n---\n# Ship\n\n- [ ] #task Label the rack shelves ^rack\n",
+    );
+    harness.write(
+        "eat.md",
+        "---\ntype: [[album]]\nrecord: {noun: meal, label: Meal}\n---\n# Meals\n",
+    );
+    harness.write(
+        "eat/meal.md",
+        "---\ntype: [[record]]\n---\n- [ ] #task Secret record job ^rec-1\n",
+    );
+    harness.write(
+        "dev_tools.md",
+        "---\nparent: \"[[dev]]\"\ntype: [[notebook]]\n---\n# Developer tools\n\n- [ ] #task Notebook job ^nb-1\n",
+    );
+    harness.write("done/old.md", "- [ ] #task Archived job ^done-1\n");
+    age_all(
+        &harness,
+        &[
+            "dev.md",
+            "ship.md",
+            "eat.md",
+            "eat/meal.md",
+            "dev_tools.md",
+            "done/old.md",
+        ],
+    );
+    let vault = harness.vault().to_str().expect("UTF-8 vault path");
+    let binary = Path::new(BOB_BIN);
+
+    // (draft, cursor): `+` parent, `:` link, `\` goto, `@` route, `[[` note.
+    for (draft, cursor) in
+        [("+", "1"), (":", "1"), ("\\", "1"), ("@", "1"), ("[[", "2")]
+    {
+        let args = [
+            "capture-complete",
+            "--bob-dir",
+            vault,
+            "--cursor",
+            cursor,
+            "--format",
+            "json",
+            "--",
+            draft,
+        ];
+        let cold = harness.run(binary, &args, false);
+        assert!(
+            cold.status.success(),
+            "{draft}: {}",
+            String::from_utf8_lossy(&cold.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&cold.stdout);
+        assert!(
+            !stdout.contains("Secret record job"),
+            "{draft} must not list record tasks: {stdout}"
+        );
+        assert!(
+            !stdout.contains("Archived job"),
+            "{draft} must not list done/ tasks: {stdout}"
+        );
+        let warm = harness.run(binary, &args, false);
+        assert!(warm.status.success());
+        assert_same_output(&cold, &warm);
+        let bypass = harness.run(binary, &args, true);
+        assert!(bypass.status.success());
+        assert_same_output(&cold, &bypass);
+    }
+
+    // The `[[` lane persists its own namespace; the task lanes reuse the
+    // shared snapshot facts.
+    assert!(
+        harness.cache_file("wikilink-facts").exists(),
+        "[[ completion persists wikilink-facts"
+    );
+    assert!(
+        harness.cache_file("snapshot-facts").exists(),
+        "task lanes persist snapshot-facts"
+    );
+}
+
 fn write_task_settings(harness: &Harness) {
     let settings = harness.write(
         ".obsidian/plugins/obsidian-tasks-plugin/data.json",

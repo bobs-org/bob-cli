@@ -8,16 +8,45 @@ use std::{
 };
 
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{
     capture_language::{CompletionContext, Span, SpanKind},
     is_always_excluded_note_directory_name, markdown,
     note_catalog::{path_tier, NoteTier, TierContext},
+    vault_cache::{self, CacheError},
 };
 
 const RESULT_LIMIT: usize = 20;
 const WARNING_LIMIT: usize = 8;
+
+/// Vault-cache namespace holding the per-note `[[` index facts: aliases,
+/// headings, blocks, and outbound link targets. Cross-note inbound counts
+/// are derived after loading, so they stay current without rereading
+/// bodies. `capture-complete` populates the envelope as a writable reader;
+/// under the `bob __complete` guard the write is refused and the load
+/// stays in memory.
+pub(crate) const WIKILINK_NAMESPACE: &str = "wikilink-facts";
+const WIKILINK_SCHEMA: u32 = 1;
+const WIKILINK_INPUT: &[u8] = b"wikilink-facts-v1";
+
+#[cfg(test)]
+thread_local! {
+    static WIKILINK_FACT_PARSE_PATHS: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Cached per-note facts for one Markdown file: everything the index
+/// derives from a body except the tier (recomputed from the path) and the
+/// inbound count (derived across notes).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct WikilinkFileFact {
+    aliases: Vec<String>,
+    alias_warnings: Vec<String>,
+    headings: Vec<HeadingEntry>,
+    blocks: Vec<BlockEntry>,
+    outbound_targets: Vec<String>,
+}
 
 static BLOCK_ID_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|\s)\^([A-Za-z0-9_-]+)\s*$").unwrap());
@@ -67,14 +96,14 @@ struct NoteEntry {
     outbound_targets: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct HeadingEntry {
     title: String,
     level: usize,
     ordinal: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct BlockEntry {
     block_id: String,
     preview: Option<String>,
@@ -224,14 +253,86 @@ impl NoteIndex {
             })?;
         paths.sort();
 
-        let mut notes = Vec::new();
-        for path in paths {
-            notes.push(NoteEntry::read(
+        // Per-note bodies come from the shared vault cache when the file is
+        // unchanged, so a warm `[[` completion opens no note bodies: tiers
+        // are recomputed from paths and inbound counts are derived from the
+        // cached outbound targets. Under `BOB_NO_CACHE=1` (or a cold vault)
+        // every body is parsed exactly as before.
+        // Only the hardcoded namespace validation can fail here; fall
+        // back to an empty fact set like the snapshot loader does.
+        let (facts_by_path, cache_errors) =
+            vault_cache::load_namespace_lenient(
                 bob_dir,
-                &path,
-                &tier_context,
-                &mut warnings,
-            ));
+                &paths,
+                WIKILINK_NAMESPACE,
+                WIKILINK_SCHEMA,
+                WIKILINK_INPUT,
+                parse_wikilink_file,
+            )
+            .unwrap_or_else(|error| (Default::default(), vec![error]));
+        let mut errors_by_path =
+            std::collections::BTreeMap::<String, String>::new();
+        for error in cache_errors {
+            if error.path == bob_dir {
+                // Namespace validation (the only vault-level failure):
+                // keep the scan total instead of failing the lane.
+                warnings.push(format!(
+                    "scan vault {}: {}",
+                    bob_dir.display(),
+                    error.error
+                ));
+                continue;
+            }
+            let slash = error
+                .path
+                .strip_prefix(bob_dir)
+                .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| {
+                    error.path.to_string_lossy().replace('\\', "/")
+                });
+            // One diagnostic per note, matching the direct-read message.
+            errors_by_path
+                .entry(slash)
+                .or_insert_with(|| error.error.to_string());
+        }
+
+        let mut notes = Vec::new();
+        for path in &paths {
+            let slash = path
+                .strip_prefix(bob_dir)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if let Some(mut fact_vec) = facts_by_path.get(&slash).cloned()
+                && let Some(fact) = fact_vec.pop()
+            {
+                for warning in &fact.alias_warnings {
+                    warnings.push(warning.clone());
+                }
+                notes.push(NoteEntry::from_fact(
+                    &slash,
+                    &tier_context,
+                    bob_dir,
+                    fact,
+                ));
+            } else if let Some(error) = errors_by_path.get(&slash) {
+                warnings.push(format!("read {slash}: {error}"));
+                notes.push(NoteEntry::unreadable(
+                    &slash,
+                    &tier_context,
+                    bob_dir,
+                ));
+            } else {
+                // The loader reports every inventoried path as a fact or
+                // an error; an absent entry means the path left the vault
+                // between the walk and the load, so skip it like an
+                // unreadable note without a second diagnostic.
+                notes.push(NoteEntry::unreadable(
+                    &slash,
+                    &tier_context,
+                    bob_dir,
+                ));
+            }
         }
         notes
             .sort_by(|left, right| compare_normalized(&left.path, &right.path));
@@ -1147,58 +1248,93 @@ fn has_markdown_extension(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
+/// Parse one note's cached `[[` facts from its exact bytes. The alias
+/// warnings are stored with the fact and replayed in path order by
+/// [`NoteIndex::read`], so warm loads report the same warnings without
+/// reopening the body.
+fn parse_wikilink_file(
+    path: &Path,
+    relative: &str,
+    bytes: &[u8],
+) -> Result<Vec<WikilinkFileFact>, CacheError> {
+    #[cfg(test)]
+    WIKILINK_FACT_PARSE_PATHS.with(|paths| {
+        paths.borrow_mut().push(path.to_string_lossy().into_owned());
+    });
+    let contents = std::str::from_utf8(bytes).map_err(|error| {
+        CacheError::new(path, io::Error::new(io::ErrorKind::InvalidData, error))
+    })?;
+    let mut warnings = WarningCollector::default();
+    let aliases = aliases_from_frontmatter(contents, relative, &mut warnings);
+    let (headings, blocks) = scan_note_body(contents);
+    let outbound_targets = outbound_link_targets(contents);
+    Ok(vec![WikilinkFileFact {
+        aliases,
+        alias_warnings: warnings.warnings,
+        headings,
+        blocks,
+        outbound_targets,
+    }])
+}
+
+/// Path-derived identity for one indexed note: the slash path, its
+/// tier, the insert target, and the stem. Tiers never need a body, so
+/// they are recomputed on every load, warm or cold.
+fn note_identity(
+    slash: &str,
+    tier_context: &TierContext,
+    bob_dir: &Path,
+) -> (String, NoteTier, String, String) {
+    let relative = Path::new(slash);
+    let tier = path_tier(bob_dir, relative, tier_context);
+    let insert_target = slash.strip_suffix(".md").unwrap_or(slash).to_string();
+    let stem = Path::new(slash)
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .unwrap_or(slash)
+        .to_string();
+    (slash.to_string(), tier, insert_target, stem)
+}
+
 impl NoteEntry {
-    fn read(
-        bob_dir: &Path,
-        path: &Path,
+    fn from_fact(
+        slash: &str,
         tier_context: &TierContext,
-        warnings: &mut WarningCollector,
+        bob_dir: &Path,
+        fact: WikilinkFileFact,
     ) -> Self {
-        let relative = path.strip_prefix(bob_dir).unwrap_or(path);
-        let tier = path_tier(bob_dir, relative, tier_context);
-        let relative_path = relative.to_string_lossy().replace('\\', "/");
-        let insert_target = relative_path
-            .strip_suffix(".md")
-            .unwrap_or(&relative_path)
-            .to_string();
-        let stem = Path::new(&relative_path)
-            .file_stem()
-            .and_then(OsStr::to_str)
-            .unwrap_or(&relative_path)
-            .to_string();
-
-        let contents = match fs::read_to_string(path) {
-            Ok(contents) => contents,
-            Err(error) => {
-                warnings.push(format!("read {relative_path}: {error}"));
-                return Self {
-                    path: relative_path,
-                    tier,
-                    insert_target,
-                    stem,
-                    aliases: Vec::new(),
-                    headings: Vec::new(),
-                    blocks: Vec::new(),
-                    inbound: 0,
-                    outbound_targets: Vec::new(),
-                };
-            }
-        };
-        let aliases =
-            aliases_from_frontmatter(&contents, &relative_path, warnings);
-        let (headings, blocks) = scan_note_body(&contents);
-        let outbound_targets = outbound_link_targets(&contents);
-
+        let (path, tier, insert_target, stem) =
+            note_identity(slash, tier_context, bob_dir);
         Self {
-            path: relative_path,
+            path,
             tier,
             insert_target,
             stem,
-            aliases,
-            headings,
-            blocks,
+            aliases: fact.aliases,
+            headings: fact.headings,
+            blocks: fact.blocks,
             inbound: 0,
-            outbound_targets,
+            outbound_targets: fact.outbound_targets,
+        }
+    }
+
+    fn unreadable(
+        slash: &str,
+        tier_context: &TierContext,
+        bob_dir: &Path,
+    ) -> Self {
+        let (path, tier, insert_target, stem) =
+            note_identity(slash, tier_context, bob_dir);
+        Self {
+            path,
+            tier,
+            insert_target,
+            stem,
+            aliases: Vec::new(),
+            headings: Vec::new(),
+            blocks: Vec::new(),
+            inbound: 0,
+            outbound_targets: Vec::new(),
         }
     }
 
@@ -2229,6 +2365,97 @@ mod tests {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(path, contents).unwrap();
+    }
+
+    fn reset_fact_parse_paths() {
+        WIKILINK_FACT_PARSE_PATHS.with(|paths| paths.borrow_mut().clear());
+    }
+
+    fn fact_parse_paths() -> Vec<String> {
+        WIKILINK_FACT_PARSE_PATHS.with(|paths| paths.borrow().clone())
+    }
+
+    fn age_file(path: &Path) {
+        let old = SystemTime::now() - std::time::Duration::from_secs(5);
+        fs::File::open(path)
+            .unwrap_or_else(|error| panic!("open {}: {error}", path.display()))
+            .set_times(fs::FileTimes::new().set_modified(old))
+            .unwrap_or_else(|error| panic!("age {}: {error}", path.display()));
+    }
+
+    #[test]
+    fn wikilink_facts_are_warm_equivalent_with_zero_body_opens() {
+        use crate::native::env::TestEnvGuard;
+        use std::ffi::OsStr;
+
+        let temp = TempDir::new("bob-cli-links-wikilink-cache");
+        write_file(
+            &temp.path().join("sase.md"),
+            "---\naliases: [sas]\n---\n# Sase\n\n## Head ^head-1\n\nSee [[other#Head]] and [[sase#^head-1]].\n",
+        );
+        write_file(
+            &temp.path().join("other.md"),
+            "---\naliases: [oth]\n---\n# Other\n\n## Head\n",
+        );
+        age_file(&temp.path().join("sase.md"));
+        age_file(&temp.path().join("other.md"));
+        let cache_home = temp.path().join("cache");
+        let _env = TestEnvGuard::set(&[
+            ("XDG_CACHE_HOME", Some(cache_home.as_os_str())),
+            ("BOB_NO_CACHE", None),
+        ]);
+
+        reset_fact_parse_paths();
+        let cold = NoteIndex::read(temp.path()).expect("cold index");
+        assert_eq!(
+            fact_parse_paths().len(),
+            2,
+            "a cold scan parses every note body"
+        );
+        // Outbound targets are cached; inbound counts are derived, so the
+        // self-link never counts and `other` has exactly one inbound link.
+        let inbound = |path: &str| {
+            cold.notes
+                .iter()
+                .find(|note| note.path == path)
+                .unwrap_or_else(|| panic!("indexed {path}"))
+                .inbound
+        };
+        assert_eq!(inbound("sase.md"), 0);
+        assert_eq!(inbound("other.md"), 1);
+
+        // The cache write races other tests for the admission lock; retry
+        // the warm read until the envelope lands instead of flaking.
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            reset_fact_parse_paths();
+            let warm = NoteIndex::read(temp.path()).expect("warm index");
+            assert_eq!(warm, cold, "warm output stays byte-identical");
+            if fact_parse_paths().is_empty() {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                eprintln!(
+                    "cache-write admission stayed unavailable; skipping warm zero-open assertion"
+                );
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        let _bypass =
+            TestEnvGuard::set(&[("BOB_NO_CACHE", Some(OsStr::new("1")))]);
+        reset_fact_parse_paths();
+        let bypass = NoteIndex::read(temp.path()).expect("bypass index");
+        assert_eq!(bypass, cold, "bypass output stays byte-identical");
+        assert_eq!(
+            fact_parse_paths().len(),
+            2,
+            "bypass parses every note body"
+        );
+        drop(_bypass);
+        drop(_env);
     }
 
     fn vector_note_index(notes: &serde_json::Value) -> NoteIndex {

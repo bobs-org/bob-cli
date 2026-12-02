@@ -409,6 +409,191 @@ fn scan_capture_targets_inner_with_cache_policy(
     scan_capture_targets_from_snapshot(bob_dir, entries, &snapshot, &context).0
 }
 
+/// Lean task-bearing route inventory for the `+`, `:`, and `/` pickers
+/// (and the `^` lane when it needs it): inbox plus routable areas and
+/// non-terminal projects only. Unlike [`scan_capture_targets`], this never
+/// builds the album registry or the record catalog, never collects
+/// notebook routes, and never opens a record, notebook, or `done/` note.
+/// Callers take note bodies from the returned [`VaultSnapshot`] (whose
+/// area/project bodies are retained) instead of rereading them, so a warm
+/// vault pays no body opens at all. Under the `bob __complete` guard the
+/// snapshot write is refused and the load stays in memory, so this one
+/// entry point serves both `capture-complete` and shell completion.
+pub(crate) fn scan_task_bearing_targets(
+    bob_dir: &Path,
+) -> (CaptureTargetsReport, VaultSnapshot) {
+    scan_task_bearing_targets_inner(bob_dir, SnapshotCachePolicy::Writable)
+}
+
+fn scan_task_bearing_targets_inner(
+    bob_dir: &Path,
+    cache_policy: SnapshotCachePolicy,
+) -> (CaptureTargetsReport, VaultSnapshot) {
+    let entries = match read_sorted_root_directory(bob_dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            return (
+                root_directory_error(error),
+                snapshot_for_cache_policy(bob_dir, cache_policy),
+            );
+        }
+    };
+    let snapshot = snapshot_for_cache_policy(bob_dir, cache_policy);
+    let mut report = CaptureTargetsReport {
+        targets: vec![default_inbox_target()],
+        warnings: Vec::new(),
+        issues: Vec::new(),
+        alias_warnings: Vec::new(),
+    };
+    let mut areas = Vec::new();
+    let mut projects = Vec::new();
+    for entry in entries {
+        scan_task_bearing_root_entry(
+            bob_dir,
+            entry,
+            &snapshot,
+            &mut report,
+            &mut areas,
+            &mut projects,
+        );
+    }
+    sort_targets(&mut areas);
+    sort_targets(&mut projects);
+    report.targets.extend(areas);
+    report.targets.extend(projects);
+    let conflicts = alias_conflict_warnings(&report.targets);
+    report.warnings.extend(conflicts.iter().cloned());
+    report.alias_warnings.extend(conflicts);
+    (report, snapshot)
+}
+
+/// One vault-root entry for the lean inventory: the same eligible-file and
+/// routable-route predicates as [`scan_root_entry`], but classification
+/// comes from the snapshot alone and notebook routes are ignored, so no
+/// album, record, or notebook work ever runs on this path.
+fn scan_task_bearing_root_entry(
+    root: &Path,
+    entry: fs::DirEntry,
+    snapshot: &VaultSnapshot,
+    report: &mut CaptureTargetsReport,
+    areas: &mut Vec<CaptureTarget>,
+    projects: &mut Vec<CaptureTarget>,
+) {
+    let path = entry.path();
+    let relative_path = relative_or_original(root, &path);
+    let file_type = match entry.file_type() {
+        Ok(file_type) => file_type,
+        Err(error) => {
+            report.issues.push(ScanNote::path(
+                relative_path,
+                format!("failed to inspect path: {error}"),
+            ));
+            return;
+        }
+    };
+
+    if !file_type.is_file() || !is_markdown_file(&path) {
+        return;
+    }
+
+    let Some(route) = routable_route_for_root_file(&path) else {
+        report.warnings.push(ScanNote::path(
+            relative_path,
+            "skipping non-routable note; file stem must be valid UTF-8, lowercase, and contain only letters, digits, '_' or '-'",
+        ));
+        return;
+    };
+
+    if route == capture::inbox_route() {
+        return;
+    }
+
+    if let Some(file) = snapshot.files.get(&relative_path) {
+        let facts = &file.lite;
+        if facts.has_area {
+            push_alias_warnings(
+                report,
+                &relative_path,
+                facts.project_alias_warnings.clone(),
+            );
+            areas.push(target_from_route(
+                route,
+                CaptureTargetKind::Area,
+                None,
+                facts.project_name_aliases.clone(),
+            ));
+            return;
+        }
+        if !facts.has_project || facts.project_status.is_terminal() {
+            return;
+        }
+        push_alias_warnings(
+            report,
+            &relative_path,
+            facts.project_alias_warnings.clone(),
+        );
+        projects.push(target_from_route(
+            route,
+            CaptureTargetKind::Project,
+            Some(facts.project_status.label().to_string()),
+            facts.project_name_aliases.clone(),
+        ));
+        return;
+    }
+
+    // A path can appear after the snapshot inventory was collected. Keep the
+    // old direct read behavior for that race, and for unreadable paths so the
+    // capture-targets diagnostic remains specific to the source file.
+    let contents = match fs::read_to_string(&path) {
+        Ok(contents) => contents,
+        Err(error) => {
+            report.issues.push(ScanNote::path(
+                relative_path,
+                format!("failed to read file: {error}"),
+            ));
+            return;
+        }
+    };
+
+    // Unreachable in practice: the snapshot classifies every readable
+    // root file, so this fallback only serves the narrow race where a path
+    // appears after the snapshot inventory was collected.
+    let Some(frontmatter) = parse_frontmatter(&contents) else {
+        return;
+    };
+
+    if frontmatter_is_area(&frontmatter) {
+        let (aliases, alias_warnings) = project_name_aliases(&frontmatter);
+        push_alias_warnings(report, &relative_path, alias_warnings);
+        areas.push(target_from_route(
+            route,
+            CaptureTargetKind::Area,
+            None,
+            aliases,
+        ));
+        return;
+    }
+
+    if !frontmatter_is_project(&frontmatter) {
+        return;
+    }
+
+    let status =
+        ProjectStatus::parse(frontmatter_value(&frontmatter, "status"));
+    if status.is_terminal() {
+        return;
+    }
+
+    let (aliases, alias_warnings) = project_name_aliases(&frontmatter);
+    push_alias_warnings(report, &relative_path, alias_warnings);
+    projects.push(target_from_route(
+        route,
+        CaptureTargetKind::Project,
+        Some(status.label().to_string()),
+        aliases,
+    ));
+}
+
 fn root_directory_error(error: io::Error) -> CaptureTargetsReport {
     let mut report = CaptureTargetsReport {
         targets: vec![default_inbox_target()],

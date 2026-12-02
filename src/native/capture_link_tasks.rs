@@ -20,6 +20,43 @@ use super::{
     task_fields,
 };
 
+/// Test-only vault-keyed count of note bodies this scanner opens directly
+/// instead of taking from the warm vault snapshot. The lean scan serves
+/// inbox, area, and project bodies from the snapshot (whose area/project
+/// bodies are retained), so a warm vault with retained bodies reads zero
+/// files here: no record, notebook, or `done/` body is ever opened on
+/// the `+`, `:`, or `/` lanes.
+#[cfg(test)]
+pub(crate) struct LinkTaskFallbackCounter(
+    std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, usize>>,
+);
+
+#[cfg(test)]
+impl LinkTaskFallbackCounter {
+    pub(crate) const fn new() -> Self {
+        Self(std::sync::Mutex::new(std::collections::BTreeMap::new()))
+    }
+
+    pub(crate) fn bump(&self, vault: &Path) {
+        let mut map = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        *map.entry(vault.to_path_buf()).or_insert(0) += 1;
+    }
+
+    pub(crate) fn get(&self, vault: &Path) -> usize {
+        let map = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        map.get(vault).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn reset(&self, vault: &Path) {
+        let mut map = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        map.remove(vault);
+    }
+}
+
+#[cfg(test)]
+pub(crate) static LINK_TASK_FALLBACK_READS: LinkTaskFallbackCounter =
+    LinkTaskFallbackCounter::new();
+
 /// Whether a task status can be linked into a Pomodoro: Ready, Blocked,
 /// Next, or In Progress. Shared by the link resolver, the link-only
 /// block-ID candidates, and this scanner so the three can never drift
@@ -111,7 +148,11 @@ pub(crate) fn discover_at(
     today: NaiveDate,
 ) -> LinkTaskResult {
     let mut warnings = Vec::new();
-    let report = capture_targets::scan_capture_targets(bob_dir);
+    // The lean inventory never builds the album registry or the record
+    // catalog and never lists record or notebook targets, so no record,
+    // notebook, or `done/` body can be opened below.
+    let (report, snapshot) =
+        capture_targets::scan_task_bearing_targets(bob_dir);
     for issue in &report.issues {
         warnings.push(capture_active_tasks::bounded_warning(issue.display()));
     }
@@ -125,6 +166,18 @@ pub(crate) fn discover_at(
             continue;
         }
         let relative = &target.relative_path;
+        if let Some(contents) =
+            snapshot.contents(std::path::Path::new(relative))
+        {
+            notes.push((target, contents.to_string()));
+            continue;
+        }
+        // Bodies missing from the snapshot (an unretained inbox, or a path
+        // that raced the snapshot inventory) fall back to one direct open
+        // so the lane stays complete. The counter pins this to zero on a
+        // warm vault.
+        #[cfg(test)]
+        LINK_TASK_FALLBACK_READS.bump(bob_dir);
         match fs::read_to_string(bob_dir.join(relative)) {
             Ok(contents) => notes.push((target, contents)),
             Err(error)
@@ -134,7 +187,7 @@ pub(crate) fn discover_at(
                 // A missing inbox file is silent.
             }
             Err(error) => {
-                // The album registry scan already surfaces unreadable notes
+                // The snapshot inventory already surfaces unreadable notes
                 // through report.issues; don't report the same file twice.
                 let already_reported = warnings
                     .iter()
@@ -1121,6 +1174,107 @@ mod tests {
         // Queries without `^` keep today's matches.
         assert_eq!(ranked("deep"), vec!["Fix deep bug"]);
         assert_eq!(ranked("sase:deep"), vec!["Fix deep bug"]);
+    }
+
+    #[test]
+    fn lean_scan_serves_bodies_from_the_snapshot_with_zero_direct_opens() {
+        use crate::native::env::TestEnvGuard;
+        use std::{ffi::OsStr, time::Duration};
+
+        let temp = TempDir::new("link-tasks-lean-scan");
+        let root = temp.path();
+        write_settings(root);
+        write_file(
+            &root.join("mac_inbox.md"),
+            "---\ntype: [[area]]\n---\n- [ ] #task Inbox chore ^inbox-1\n",
+        );
+        write_file(
+            &root.join("work.md"),
+            "---\ntype: [[area]]\n---\n- [ ] #task Area job ^area-1\n",
+        );
+        write_file(
+            &root.join("sase.md"),
+            "---\ntype: [[project]]\nstatus: wip\n---\n- [ ] #task Project job ^proj-1\n",
+        );
+        // Record, notebook, and archive notes carry tasks the lean scan
+        // must never open: they are outside the task-bearing inventory.
+        write_file(
+            &root.join("eat.md"),
+            "---\ntype: [[album]]\nrecord: {noun: meal, label: Meal}\n---\n",
+        );
+        write_file(
+            &root.join("eat/meal.md"),
+            "---\ntype: [[record]]\n---\n- [ ] #task Secret record job ^rec-1\n",
+        );
+        write_file(
+            &root.join("notes.md"),
+            "---\nparent: \"[[work]]\"\ntype: [[notebook]]\n---\n- [ ] #task Notebook job ^nb-1\n",
+        );
+        write_file(
+            &root.join("done/old.md"),
+            "- [ ] #task Archived job ^done-1\n",
+        );
+        for name in [
+            "mac_inbox.md",
+            "work.md",
+            "sase.md",
+            "eat.md",
+            "eat/meal.md",
+            "notes.md",
+            "done/old.md",
+        ] {
+            let path = root.join(name);
+            fs::File::open(&path)
+                .unwrap_or_else(|error| {
+                    panic!("open {}: {error}", path.display())
+                })
+                .set_times(
+                    fs::FileTimes::new().set_modified(
+                        SystemTime::now() - Duration::from_secs(5),
+                    ),
+                )
+                .unwrap_or_else(|error| {
+                    panic!("age {}: {error}", path.display())
+                });
+        }
+        let day_file = day_ledger(root, "- [ ] #task Empty\n");
+        let cache_home = root.join("cache");
+        let _env = TestEnvGuard::set(&[
+            ("XDG_CACHE_HOME", Some(cache_home.as_os_str())),
+            ("BOB_NO_CACHE", None),
+        ]);
+
+        LINK_TASK_FALLBACK_READS.reset(root);
+        let cold = discover_at(root, &day_file, today());
+        assert_eq!(
+            LINK_TASK_FALLBACK_READS.get(root),
+            0,
+            "the lean scan never opens a body directly, cold or warm"
+        );
+        let mut texts = cold
+            .tasks
+            .iter()
+            .map(|task| task.text.as_str())
+            .collect::<Vec<_>>();
+        texts.sort();
+        assert_eq!(texts, vec!["Area job", "Inbox chore", "Project job"]);
+
+        LINK_TASK_FALLBACK_READS.reset(root);
+        let warm = discover_at(root, &day_file, today());
+        assert_eq!(warm, cold);
+        assert_eq!(
+            LINK_TASK_FALLBACK_READS.get(root),
+            0,
+            "a warm vault opens zero note bodies on these lanes"
+        );
+
+        let _bypass =
+            TestEnvGuard::set(&[("BOB_NO_CACHE", Some(OsStr::new("1")))]);
+        LINK_TASK_FALLBACK_READS.reset(root);
+        let bypass = discover_at(root, &day_file, today());
+        assert_eq!(bypass, cold);
+        drop(_bypass);
+        drop(_env);
     }
 
     struct TempDir {

@@ -178,6 +178,10 @@ compare paired relative runs.
 | Drawer completion and catalog rows stay byte-identical across cold, warm, and bypass runs | drawer pickers | Added by the caches phase |
 | One dry-run shares one settings read, one theme catalog, one note catalog walk, one resolver index | dry-run plain/typed/link/start | Added by the preview phase |
 | Plain new-task preview opens no more files than before (no snapshot reads, no catalog walk) | dry-run-plain | Added by the preview phase |
+| Zero record, notebook, or `done/` body opens on the `+`/`:`/`/` lanes | complete-plus/colon/slash | Added by the link-lanes phase |
+| Warm `+`/`:`/`/` opens zero note bodies (`LINK_TASK_FALLBACK_READS`) | complete-plus/colon/slash | Added by the link-lanes phase |
+| Warm `[[` opens zero unchanged note bodies (`WIKILINK_FACT_PARSE_PATHS`) | complete-wikilink-note | Added by the link-lanes phase |
+| Warm/cold/bypass byte-identity for `+`, `:`, `/`, `@`, `[[` | link lanes | Added by the link-lanes phase |
 
 ### Mentions (this phase)
 
@@ -224,6 +228,41 @@ settings read, ≤1 full theme catalog load, ≤1 note-catalog walk, ≤1 resolv
 index build; plain previews read no snapshot bytes and walk no catalog.
 Mac numbers owed: `roost` not found on this host, so the Mac re-run stays
 with `accept`.
+
+### Link lanes (this phase)
+
+Lean task-bearing scan for the `+`/`:`/`/` pickers plus a cached `[[`
+index. `capture_link_tasks::discover` now takes its target list from a
+lean inventory (no album registry, no record catalog, no notebook rows)
+and its bodies from the warm vault snapshot instead of rereading them;
+`@` route completion keeps the full inventory (its rows need records and
+notebooks) on its existing read-only policy, and `^` is untouched (the
+plan gates it on a bench overage). `NoteIndex` facts (aliases, headings,
+blocks, outbound targets) live in the new `wikilink-facts` namespace;
+tiers are recomputed from paths and inbound counts derived after load.
+
+Athena debug A/B (base vs new debug binaries, `BOB_DIR=~/bob`, 5 runs,
+1 warmup, private per-binary cache; absolute debug times are not
+comparable to the release baselines, the old-vs-new delta is the lane
+cost):
+
+- `complete-plus`: base p50 613.1 ms / p95 619.2 ms → new p50 440.0 ms /
+  p95 449.4 ms, 258003 bytes identical.
+- `complete-colon`: base p50 612.5 ms / p95 620.1 ms → new p50 430.5 ms /
+  p95 448.3 ms, 280501 bytes identical.
+- `complete-slash` (`\` Go To): base p50 612.4 ms / p95 615.1 ms → new
+  p50 435.4 ms / p95 478.5 ms, 262542 bytes identical.
+- `complete-at` (`@` route, unchanged path): base p50 499.9 ms / p95
+  512.7 ms → new p50 495.7 ms / p95 498.9 ms, 19485 bytes identical
+  (noise).
+- `complete-wikilink-note` (`[[`): base p50 8111.4 ms / p95 8181.6 ms →
+  new p50 6231.0 ms / p95 6629.3 ms, 2183 bytes identical.
+
+Counter guards: `LINK_TASK_FALLBACK_READS` stays zero on a warm vault
+(no body opens on `+`/`:`/`/`), and the `[[` warm read parses zero
+bodies. Mac numbers owed: `roost` not found on this host, so the Mac
+re-run stays with `accept`. A release-profile A/B is likewise owed; the
+numbers above are debug-profile deltas.
 
 ## Related
 
