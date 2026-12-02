@@ -222,7 +222,6 @@ pub(crate) use self::model::ClipAnchor;
 #[cfg(test)]
 pub(crate) use self::model::ClipAnchorKind;
 pub(crate) use self::model::ClipRequest;
-#[cfg(test)]
 pub(crate) use self::model::ClipSourceIdentity;
 pub(crate) use self::model::CloseLogEntry;
 pub(crate) use self::model::CloseLogOrigin;

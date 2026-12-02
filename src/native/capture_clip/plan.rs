@@ -10,7 +10,7 @@ use super::{
     model::{ClipPlanError, FileReservations},
     render::{inline_output, lines_output},
     AgreedClipboardHistory, ClipHistoryOutput, ClipMode, ClipOutput, ClipPlan,
-    ClipReservations, ClipStatus,
+    ClipReservations, ClipRowStyle, ClipStatus,
 };
 
 pub(super) const MAX_ATTACHMENT_COUNT: usize = 10;
@@ -107,15 +107,26 @@ pub(crate) fn plan(
     indent: &str,
 ) -> Result<ClipPlan, String> {
     let mut reservations = ClipReservations::default();
-    plan_with_reservations(bob_dir, clipboard, now, indent, &mut reservations)
-        .map_err(|error| error.to_string())
+    plan_with_reservations(
+        bob_dir,
+        clipboard,
+        now,
+        indent,
+        ClipRowStyle::ParentLine,
+        &mut reservations,
+    )
+    .map_err(|error| error.to_string())
 }
 
+/// Plan one site's live clipboard value. `style` decides whether a
+/// leading checkbox stays (the grammar-40 parent line) or is escaped (a
+/// new line-owned anchor).
 pub(crate) fn plan_with_reservations(
     bob_dir: &Path,
     clipboard: &str,
     now: NaiveDateTime,
     indent: &str,
+    style: ClipRowStyle,
     reservations: &mut ClipReservations,
 ) -> Result<ClipPlan, ClipPlanError> {
     plan_with_reservations_and_limits(
@@ -123,6 +134,7 @@ pub(crate) fn plan_with_reservations(
         clipboard,
         now,
         indent,
+        style,
         reservations,
         AttachmentLimits::default(),
     )
@@ -142,6 +154,7 @@ pub(crate) fn plan_with_limits(
         clipboard,
         now,
         indent,
+        ClipRowStyle::ParentLine,
         &mut reservations,
         limits,
     )
@@ -152,6 +165,7 @@ fn plan_with_reservations_and_limits(
     clipboard: &str,
     now: NaiveDateTime,
     indent: &str,
+    style: ClipRowStyle,
     reservations: &mut ClipReservations,
     limits: AttachmentLimits,
 ) -> Result<ClipPlan, ClipPlanError> {
@@ -163,6 +177,7 @@ fn plan_with_reservations_and_limits(
         clipboard,
         now,
         indent,
+        style,
         &mut reservations.files,
         limits,
     )?;
@@ -189,17 +204,20 @@ pub(crate) fn plan_history(
         clipboards,
         now,
         indent,
+        ClipRowStyle::ParentLine,
         &mut reservations,
         None,
     )
     .map_err(|error| error.to_string())
 }
 
+/// Plan one site's newest-first history values with the site's `style`.
 pub(crate) fn plan_history_with_reservations(
     bob_dir: &Path,
     history: &AgreedClipboardHistory,
     now: NaiveDateTime,
     indent: &str,
+    style: ClipRowStyle,
     reservations: &mut ClipReservations,
 ) -> Result<ClipPlan, ClipPlanError> {
     plan_history_values_with_reservations(
@@ -207,6 +225,7 @@ pub(crate) fn plan_history_with_reservations(
         &history.values,
         now,
         indent,
+        style,
         reservations,
         Some(ClipHistoryOutput::from_rows(
             history.provider,
@@ -221,6 +240,7 @@ fn plan_history_values_with_reservations(
     clipboards: &[String],
     now: NaiveDateTime,
     indent: &str,
+    style: ClipRowStyle,
     reservations: &mut ClipReservations,
     history: Option<ClipHistoryOutput>,
 ) -> Result<ClipPlan, ClipPlanError> {
@@ -236,6 +256,7 @@ fn plan_history_values_with_reservations(
                 clipboard,
                 now,
                 indent,
+                style,
                 &mut reservations.files,
                 AttachmentLimits::default(),
             )
@@ -279,6 +300,7 @@ fn plan_entry(
     clipboard: &str,
     now: NaiveDateTime,
     indent: &str,
+    style: ClipRowStyle,
     reservations: &mut FileReservations,
     limits: AttachmentLimits,
 ) -> Result<ClipOutput, ClipPlanError> {
@@ -322,7 +344,7 @@ fn plan_entry(
     }
 
     if let Some(items) = flat_unordered_list_items(&lines) {
-        return Ok(lines_output(&items, indent));
+        return Ok(lines_output(&items, indent, style));
     }
 
     if lines.len() == 1 {
@@ -330,7 +352,7 @@ fn plan_entry(
             plan_snippet(bob_dir, clipboard, now, indent, reservations)
                 .map_err(ClipPlanError::Other)
         } else {
-            Ok(inline_output(lines[0], indent))
+            Ok(inline_output(lines[0], indent, style))
         };
     }
 
@@ -342,7 +364,7 @@ fn plan_entry(
             .map_err(ClipPlanError::Other);
     }
 
-    Ok(lines_output(&lines, indent))
+    Ok(lines_output(&lines, indent, style))
 }
 
 fn flat_unordered_list_items<'a>(lines: &[&'a str]) -> Option<Vec<&'a str>> {

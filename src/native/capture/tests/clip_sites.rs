@@ -1,0 +1,712 @@
+//! Line-owned clip sites through the task and ordinary-note planners.
+//!
+//! The public parser still lowers every draft to grammar 40's single parent
+//! site, so these tests feed line-owned structured items straight to the
+//! batch planner: each site lands after its anchor's complete authored
+//! subtree (or in its slot), and `preview_rows` join to the exact block.
+
+use super::*;
+use std::ffi::OsStr;
+
+const TASKS_SETTINGS: &str = r##"{
+  "globalFilter": "#task",
+  "taskFormat": "dataview",
+  "statusSettings": {
+    "coreStatuses": [
+      {"symbol":" ","name":"Ready","nextStatusSymbol":"x","availableAsCommand":true,"type":"TODO"},
+      {"symbol":"x","name":"Done","nextStatusSymbol":" ","availableAsCommand":true,"type":"DONE"}
+    ],
+    "customStatuses": [
+      {"symbol":"/","name":"In Progress","nextStatusSymbol":"x","availableAsCommand":true,"type":"IN_PROGRESS"},
+      {"symbol":"*","name":"Next","nextStatusSymbol":"x","availableAsCommand":true,"type":"ON_HOLD"},
+      {"symbol":"?","name":"Blocked","nextStatusSymbol":" ","availableAsCommand":true,"type":"ON_HOLD"},
+      {"symbol":"-","name":"Canceled","nextStatusSymbol":" ","availableAsCommand":true,"type":"CANCELLED"}
+    ]
+  }
+}"##;
+
+const CREATED: &str = "[created::2026-07-15]";
+
+/// A temp vault plus scripted live/history clipboard commands that log
+/// every invocation, so tests can prove how often each provider ran.
+struct ClipFixture {
+    _temp: tempfile::TempDir,
+    vault: PathBuf,
+    live_log: PathBuf,
+    history_log: PathBuf,
+    _env: crate::native::env::TestEnvGuard,
+}
+
+impl ClipFixture {
+    fn new(live: &str, history: &[&str]) -> Self {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let vault = temp.path().join("vault");
+        let settings = vault.join(".obsidian/plugins/obsidian-tasks-plugin");
+        fs::create_dir_all(&settings).expect("settings dir");
+        fs::write(settings.join("data.json"), TASKS_SETTINGS)
+            .expect("tasks settings");
+        let scripts = temp.path().join("scripts");
+        fs::create_dir_all(&scripts).expect("scripts dir");
+        let live_log = temp.path().join("live.log");
+        let history_log = temp.path().join("history.log");
+        let live_value = scripts.join("live.txt");
+        fs::write(&live_value, live).expect("live value");
+        let live_script = scripts.join("live.sh");
+        fs::write(
+            &live_script,
+            format!(
+                "echo read >> '{}'\ncat '{}'\n",
+                live_log.display(),
+                live_value.display()
+            ),
+        )
+        .expect("live script");
+        let history_value = scripts.join("history.json");
+        fs::write(
+            &history_value,
+            serde_json::to_string(history).expect("history json"),
+        )
+        .expect("history value");
+        let history_script = scripts.join("history.sh");
+        fs::write(
+            &history_script,
+            format!(
+                "echo \"$1\" >> '{}'\ncat '{}'\n",
+                history_log.display(),
+                history_value.display()
+            ),
+        )
+        .expect("history script");
+        let config = temp.path().join("config.yml");
+        fs::write(&config, "").expect("config");
+        let live_command = format!("sh {}", live_script.display());
+        let history_command = format!("sh {}", history_script.display());
+        let env = crate::native::env::TestEnvGuard::set(&[
+            ("BOB_CLIPBOARD_CMD", Some(OsStr::new(&live_command))),
+            (
+                "BOB_CLIPBOARD_HISTORY_CMD",
+                Some(OsStr::new(&history_command)),
+            ),
+            ("BOB_NOW", Some(OsStr::new("2026-07-15 10:00:00"))),
+            ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+            ("BOB_DAY_FILE", None),
+        ]);
+        Self {
+            _temp: temp,
+            vault,
+            live_log,
+            history_log,
+            _env: env,
+        }
+    }
+
+    fn write_note(&self, name: &str, contents: &str) {
+        fs::write(self.vault.join(name), contents).expect("write note");
+    }
+
+    fn request(&self) -> CaptureRequest {
+        CaptureRequest {
+            bob_dir: self.vault.clone(),
+            dry_run: true,
+            forced_clip: None,
+            forced_destination_flags: Vec::new(),
+            forced_route: None,
+            forced_section: None,
+            forced_sub_bullet_target: None,
+            forced_drawer: None,
+            inbox_routes: Vec::new(),
+            move_in: None,
+            mail_close: None,
+            no_clip: false,
+            no_ref: true,
+            pull_in: None,
+            jump_offer: None,
+            complete_offers: Vec::new(),
+            cancel_offers: Vec::new(),
+            offer_verdicts: Vec::new(),
+            carry: Vec::new(),
+            refuse_override: false,
+            require_inbox_route_choice: false,
+            require_pull_in_choice: false,
+            expect_past_windows: None,
+            argv: false,
+            template_origin: None,
+            raw_text: String::new(),
+            req_choice: false,
+            req_selection: None,
+            selection: crate::native::task_complete::SuccessorSelection::None,
+        }
+    }
+
+    fn live_reads(&self) -> usize {
+        fs::read_to_string(&self.live_log)
+            .map(|log| log.lines().count())
+            .unwrap_or(0)
+    }
+
+    fn history_reads(&self) -> Vec<String> {
+        fs::read_to_string(&self.history_log)
+            .map(|log| log.lines().map(str::to_string).collect())
+            .unwrap_or_default()
+    }
+
+    /// Plan `raw` parsed with line-owned clip ownership.
+    fn plan(
+        &self,
+        request: &CaptureRequest,
+        raw: &str,
+    ) -> Result<PlannedCaptureBatch, CaptureError> {
+        plan_capture_batch_from_items(request, line_owned_items(raw))
+    }
+
+    /// Plan `raw` with line-owned ownership and return the staged bytes of
+    /// `note`.
+    fn staged(&self, raw: &str, note: &str) -> (PlannedCaptureBatch, String) {
+        let batch = self.plan(&self.request(), raw).expect("plan capture");
+        let target = self.vault.join(note);
+        let staged = batch
+            .text_files
+            .iter()
+            .find(|file| file.target == target)
+            .map(|file| file.updated_target.clone())
+            .unwrap_or_else(|| panic!("{note} was not staged"));
+        (batch, staged)
+    }
+}
+
+fn line_owned_items(raw: &str) -> Vec<ParsedCaptureItem> {
+    crate::native::capture_language::parse_capture_draft_line_owned(raw)
+        .expect("line-owned parse")
+        .into_iter()
+        .enumerate()
+        .map(|(index, parsed)| ParsedCaptureItem {
+            index,
+            start: 0,
+            end: 0,
+            line_start: 0,
+            line_end: 0,
+            parsed,
+            list: None,
+            template_row: None,
+            ref_source: None,
+            fanout: None,
+        })
+        .collect()
+}
+
+fn preview_text(item: &PlannedCaptureItem) -> String {
+    item.result
+        .preview_rows
+        .iter()
+        .map(|row| row.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn preview_roles(item: &PlannedCaptureItem) -> Vec<&'static str> {
+    item.result
+        .preview_rows
+        .iter()
+        .map(|row| match row.role {
+            output::PreviewRowRole::Parent => "parent",
+            output::PreviewRowRole::Authored => "authored",
+            output::PreviewRowRole::Clip => "clip",
+            output::PreviewRowRole::Log => "log",
+            output::PreviewRowRole::Managed => "managed",
+        })
+        .collect()
+}
+
+fn block(lines: &[&str]) -> String {
+    lines.join("\n")
+}
+
+#[test]
+fn child_site_nests_under_its_note_and_preview_rows_match() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    let (batch, inbox) =
+        fixture.staged("Fix thing\n- child note %c\n- sibling", INBOX_FILE);
+    let expected = block(&[
+        &format!("- [ ] #task Fix thing {CREATED}"),
+        "\t- child note",
+        "\t\t- pasted",
+        "\t- sibling",
+    ]);
+    assert_eq!(inbox.trim_end(), expected);
+    let item = &batch.items[0];
+    assert_eq!(preview_text(item), expected);
+    assert_eq!(
+        preview_roles(item),
+        ["parent", "authored", "clip", "authored"]
+    );
+    assert_eq!(item.result.sub_bullets, ["\t- child note", "\t- sibling"]);
+    assert_eq!(item.clip_plans.len(), 1);
+    assert_eq!(fixture.live_reads(), 1);
+}
+
+#[test]
+fn moving_the_site_to_the_parent_restores_grammar_40_bytes() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    let (_, line_owned) =
+        fixture.staged("Fix thing %c\n- child note", INBOX_FILE);
+    let mut request = fixture.request();
+    request.raw_text = "Fix thing\n- child note %c".to_string();
+    let public = plan_capture_batch(&request, None).expect("public plan");
+    let public_inbox = public.text_files[0].updated_target.clone();
+    let expected = block(&[
+        &format!("- [ ] #task Fix thing {CREATED}"),
+        "\t- child note",
+        "\t- pasted",
+    ]);
+    assert_eq!(line_owned.trim_end(), expected);
+    assert_eq!(public_inbox.trim_end(), expected);
+}
+
+#[test]
+fn site_follows_its_anchors_complete_subtree() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    let (batch, inbox) = fixture.staged(
+        "Plan trip %c\n- book flights %c\n  - window seat\n  - aisle backup\n- reserve hotel",
+        INBOX_FILE,
+    );
+    let expected = block(&[
+        &format!("- [ ] #task Plan trip {CREATED}"),
+        "\t- book flights",
+        "\t\t- window seat",
+        "\t\t- aisle backup",
+        "\t\t- pasted",
+        "\t- reserve hotel",
+        "\t- pasted",
+    ]);
+    assert_eq!(inbox.trim_end(), expected);
+    assert_eq!(preview_text(&batch.items[0]), expected);
+    assert_eq!(
+        preview_roles(&batch.items[0]),
+        [
+            "parent", "authored", "authored", "authored", "clip", "authored",
+            "clip"
+        ]
+    );
+    assert_eq!(batch.items[0].clip_plans.len(), 2);
+    assert_eq!(fixture.live_reads(), 1, "one live read serves both sites");
+}
+
+#[test]
+fn nested_sites_close_deepest_first() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    let (_, inbox) = fixture
+        .staged("Plan trip\n- outer %c\n  - inner %c\n- next", INBOX_FILE);
+    assert_eq!(
+        inbox.trim_end(),
+        block(&[
+            &format!("- [ ] #task Plan trip {CREATED}"),
+            "\t- outer",
+            "\t\t- inner",
+            "\t\t\t- pasted",
+            "\t\t- pasted",
+            "\t- next",
+        ])
+    );
+}
+
+#[test]
+fn slots_splice_in_place_at_their_own_depth() {
+    let fixture = ClipFixture::new("- one\n- two", &[]);
+    let (batch, inbox) = fixture.staged(
+        "Plan trip\n- first\n- %c\n- middle\n  - %c\n- last",
+        INBOX_FILE,
+    );
+    let expected = block(&[
+        &format!("- [ ] #task Plan trip {CREATED}"),
+        "\t- first",
+        "\t- one",
+        "\t- two",
+        "\t- middle",
+        "\t\t- one",
+        "\t\t- two",
+        "\t- last",
+    ]);
+    assert_eq!(inbox.trim_end(), expected);
+    assert_eq!(preview_text(&batch.items[0]), expected);
+    assert_eq!(
+        preview_roles(&batch.items[0]),
+        [
+            "parent", "authored", "clip", "clip", "authored", "clip", "clip",
+            "authored"
+        ]
+    );
+    // Slots leave no empty wrapper and no authored `sub_bullets` entry.
+    assert_eq!(
+        batch.items[0].result.sub_bullets,
+        ["\t- first", "\t- middle", "\t- last"]
+    );
+}
+
+#[test]
+fn new_anchors_escape_checkboxes_while_the_parent_keeps_its_bytes() {
+    let fixture =
+        ClipFixture::new("[ ] looks like a req\n**Future Work**", &[]);
+    let (_, inbox) = fixture.staged("Plan trip\n- context %c", INBOX_FILE);
+    assert_eq!(
+        inbox.trim_end(),
+        block(&[
+            &format!("- [ ] #task Plan trip {CREATED}"),
+            "\t- context",
+            "\t\t- \\[ ] looks like a req",
+            "\t\t- __Future Work__",
+        ])
+    );
+
+    let fixture = ClipFixture::new("[x] done already", &[]);
+    let (_, inbox) = fixture.staged("Plan trip %c", INBOX_FILE);
+    assert!(
+        inbox.contains("\t- [x] done already"),
+        "parent site keeps today's checkbox bytes: {inbox}"
+    );
+}
+
+#[test]
+fn requirement_sites_stay_below_their_requirement_and_parent_files_into_notes()
+{
+    // Clipboard text equal to an authored note: roles still follow rows.
+    let fixture = ClipFixture::new("same words", &[]);
+    let (batch, inbox) = fixture.staged(
+        "Ship exporter %c\n- same words\n- [ ] Handles CRLF %c\n  - same words",
+        INBOX_FILE,
+    );
+    let expected = block(&[
+        &format!("- [ ] #task Ship exporter {CREATED}"),
+        "\t- [ ] Handles CRLF",
+        "\t\t- same words",
+        "\t\t- same words",
+        "\t- **Notes**",
+        "\t\t- same words",
+        "\t\t- same words",
+    ]);
+    assert_eq!(inbox.trim_end(), expected);
+    let item = &batch.items[0];
+    assert_eq!(preview_text(item), expected);
+    assert_eq!(
+        preview_roles(item),
+        [
+            "parent", "authored", "authored", "clip", "managed", "authored",
+            "clip"
+        ]
+    );
+    assert_eq!(item.result.requirements.len(), 1);
+    assert_eq!(item.result.requirements[0].added, 1);
+    assert_eq!(item.result.requirements[0].notes_filed, 2);
+}
+
+#[test]
+fn drawer_sites_become_drawer_entries() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    let (batch, inbox) = fixture.staged(
+        "Plan trip\n- **Future Work** %c\n  - later\n- note",
+        INBOX_FILE,
+    );
+    let expected = block(&[
+        &format!("- [ ] #task Plan trip {CREATED}"),
+        "\t- **Future Work**",
+        "\t\t- later",
+        "\t\t- pasted",
+        "\t- note",
+    ]);
+    assert_eq!(inbox.trim_end(), expected);
+    assert_eq!(
+        preview_roles(&batch.items[0]),
+        ["parent", "managed", "authored", "clip", "authored"]
+    );
+
+    // A drawer holding only a clip is not empty. The line-owned parser
+    // still asks for nested notes under a bold header, so build the
+    // structured item directly.
+    let fixture = ClipFixture::new("pasted", &[]);
+    let mut items =
+        line_owned_items("Plan trip\n- **Future Work** %c\n  - dropped");
+    items[0].parsed.sub_bullets.truncate(1);
+    assert!(items[0].parsed.sub_bullets[0].drawer.is_some());
+    let batch = plan_capture_batch_from_items(&fixture.request(), items)
+        .expect("plan clip-only drawer");
+    let inbox = batch.text_files[0].updated_target.clone();
+    assert_eq!(
+        inbox.trim_end(),
+        block(&[
+            &format!("- [ ] #task Plan trip {CREATED}"),
+            "\t- **Future Work**",
+            "\t\t- pasted",
+        ])
+    );
+}
+
+#[test]
+fn a_repeated_drawer_headers_site_follows_the_merged_entries() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    let (_, inbox) = fixture.staged(
+        "Plan trip\n- **Future Work**\n  - a\n- note\n- **Future Work** %c\n  - b",
+        INBOX_FILE,
+    );
+    assert_eq!(
+        inbox.trim_end(),
+        block(&[
+            &format!("- [ ] #task Plan trip {CREATED}"),
+            "\t- **Future Work**",
+            "\t\t- a",
+            "\t\t- b",
+            "\t\t- pasted",
+            "\t- note",
+        ])
+    );
+}
+
+#[test]
+fn existing_task_notes_and_same_line_requirements_place_child_sites() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    fixture.write_note("work.md", "- [ ] #task Parent ^parent\n");
+    let (_, work) =
+        fixture.staged("@work+parent Called Morgan\n- detail %c", "work.md");
+    assert_eq!(
+        work.trim_end(),
+        block(&[
+            "- [ ] #task Parent ^parent",
+            "\t- Called Morgan",
+            "\t\t- detail",
+            "\t\t\t- pasted",
+        ])
+    );
+
+    let fixture = ClipFixture::new("[ ] pasted", &[]);
+    fixture.write_note("work.md", "- [ ] #task Parent ^parent\n");
+    let (_, work) =
+        fixture.staged("@work+parent [ ] Fix issue %c\n- detail %c", "work.md");
+    assert_eq!(
+        work.trim_end(),
+        block(&[
+            "- [ ] #task Parent ^parent",
+            "\t- [ ] Fix issue",
+            "\t\t- detail",
+            "\t\t\t- \\[ ] pasted",
+            "\t\t- [ ] pasted",
+        ])
+    );
+}
+
+#[test]
+fn sites_share_one_live_read_and_one_largest_history_read() {
+    let fixture = ClipFixture::new("newest", &["newest", "older", "oldest"]);
+    let batch = fixture
+        .plan(
+            &fixture.request(),
+            "First %c2\n- note %c\n\nSecond\n- detail %c3",
+        )
+        .expect("plan");
+    assert_eq!(fixture.live_reads(), 1);
+    assert_eq!(fixture.history_reads(), ["3"]);
+    let first = &batch.items[0];
+    let second = &batch.items[1];
+    assert_eq!(
+        preview_text(first),
+        block(&[
+            &format!("- [ ] #task First {CREATED}"),
+            "\t- note",
+            "\t\t- newest",
+            "\t- newest",
+            "\t- older",
+        ])
+    );
+    assert_eq!(
+        preview_text(second),
+        block(&[
+            &format!("- [ ] #task Second {CREATED}"),
+            "\t- detail",
+            "\t\t- newest",
+            "\t\t- older",
+            "\t\t- oldest",
+        ])
+    );
+
+    // A draft with only `%c` sites never consults history.
+    let fixture = ClipFixture::new("newest", &["newest"]);
+    fixture
+        .plan(&fixture.request(), "First %c\n- note %c")
+        .expect("plan");
+    assert_eq!(fixture.live_reads(), 1);
+    assert!(fixture.history_reads().is_empty());
+}
+
+#[test]
+fn no_clip_reports_every_site_not_read_and_refuses_a_real_capture() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    let mut request = fixture.request();
+    request.no_clip = true;
+    let batch = fixture
+        .plan(&request, "Plan trip %c\n- note %c3\n- %c")
+        .expect("dry run");
+    let plans = &batch.items[0].clip_plans;
+    assert_eq!(plans.len(), 3);
+    assert!(plans
+        .iter()
+        .all(|plan| plan.output.status == capture_clip::ClipStatus::NotRead));
+    assert_eq!(
+        preview_text(&batch.items[0]),
+        block(&[&format!("- [ ] #task Plan trip {CREATED}"), "\t- note"])
+    );
+
+    request.dry_run = false;
+    let error = fixture
+        .plan(&request, "Plan trip\n- note %c")
+        .err()
+        .expect("real no-clip refuses");
+    assert_eq!(error.code.as_deref(), Some("clip_not_read"));
+    assert_eq!(fixture.live_reads(), 0, "no provider ran");
+}
+
+#[test]
+fn forced_clip_adds_no_parent_site_when_a_child_has_one() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    let mut request = fixture.request();
+    request.forced_clip = Some(ClipRequest::Current);
+    let batch = fixture
+        .plan(&request, "Plan trip\n- note %c")
+        .expect("plan");
+    assert_eq!(batch.items[0].clip_plans.len(), 1);
+    assert_eq!(
+        preview_text(&batch.items[0]),
+        block(&[
+            &format!("- [ ] #task Plan trip {CREATED}"),
+            "\t- note",
+            "\t\t- pasted",
+        ])
+    );
+
+    let batch = fixture.plan(&request, "Plan trip\n- note").expect("plan");
+    assert_eq!(batch.items[0].clip_plans.len(), 1);
+    assert_eq!(
+        preview_text(&batch.items[0]),
+        block(&[
+            &format!("- [ ] #task Plan trip {CREATED}"),
+            "\t- note",
+            "\t- pasted",
+        ])
+    );
+}
+
+#[test]
+fn multi_note_child_sites_refuse_before_any_clipboard_read() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    fixture.write_note("work.md", "- [ ] #task Parent ^parent\n");
+    let error = fixture
+        .plan(&fixture.request(), "@work+parent\n- first\n- second %c")
+        .err()
+        .expect("multi-note refuses");
+    assert_eq!(error.code.as_deref(), Some("multi_note_marker"));
+    assert_eq!(fixture.live_reads(), 0);
+}
+
+#[test]
+fn committed_bytes_equal_the_joined_preview_rows() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    let mut request = fixture.request();
+    request.dry_run = false;
+    let raw = "Ship exporter %c\n- [ ] Handles CRLF %c\n  - detail\n- loose";
+    let mut batch = fixture.plan(&request, raw).expect("plan");
+    let preview = preview_text(&batch.items[0]);
+    commit_capture_batch(&mut batch, &fixture.vault).expect("commit");
+    let inbox =
+        fs::read_to_string(fixture.vault.join(INBOX_FILE)).expect("inbox");
+    assert_eq!(inbox.trim_end(), preview);
+}
+
+#[test]
+fn roles_survive_reorder_when_identical_text_moves() {
+    use output::PreviewRowRole::{Authored, Clip, Managed, Parent};
+    let before = block(&[
+        "- [ ] #task T",
+        "\t- same",
+        "\t\t- same",
+        "\t- [ ] req",
+        "\t\t- same",
+    ]);
+    let after = block(&[
+        "- [ ] #task T",
+        "\t- [ ] req",
+        "\t\t- same",
+        "\t- **Notes**",
+        "\t\t- same",
+        "\t\t\t- same",
+    ]);
+    let roles = roles_after_reorder(
+        &before,
+        &after,
+        &[Parent, Authored, Clip, Authored, Clip],
+    )
+    .expect("roles");
+    assert_eq!(roles, [Parent, Authored, Clip, Managed, Authored, Clip]);
+}
+
+#[test]
+fn section_bullets_place_child_sites() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    fixture.write_note("notes.md", "# Notes\n## Ideas\n");
+    let (batch, notes) = fixture
+        .staged("@notes#Ideas jot idea %c\n- angle %c\n- other", "notes.md");
+    let expected = block(&[
+        &format!("- jot idea {CREATED}"),
+        "\t- angle",
+        "\t\t- pasted",
+        "\t- other",
+        "\t- pasted",
+    ]);
+    assert!(
+        notes.trim_end().ends_with(&expected),
+        "section bullet block: {notes}"
+    );
+    assert_eq!(preview_text(&batch.items[0]), expected);
+    assert_eq!(
+        preview_roles(&batch.items[0]),
+        ["parent", "authored", "clip", "authored", "clip"]
+    );
+}
+
+#[test]
+fn pomodoro_notes_and_linked_tasks_place_child_sites() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    let day_file = fixture.vault.join("day.md");
+    fs::write(
+        &day_file,
+        "## Pomodoros\n\n- [ ] Current (0900-0930)\n  - existing child\n",
+    )
+    .expect("day file");
+    let _day = crate::native::env::TestEnvGuard::set(&[(
+        "BOB_DAY_FILE",
+        Some(day_file.as_os_str()),
+    )]);
+    let (batch, day) =
+        fixture.staged("remember this %n\n- context %c", "day.md");
+    assert_eq!(
+        day,
+        concat!(
+            "## Pomodoros\n\n",
+            "- [ ] Current (0900-0930)\n",
+            "  - existing child\n",
+            "  - remember this\n",
+            "    - context\n",
+            "      - pasted\n",
+        )
+    );
+    assert_eq!(
+        preview_roles(&batch.items[0]),
+        ["parent", "authored", "clip"]
+    );
+
+    fixture.write_note("dev.md", "# Dev\n## Tasks\n");
+    let (batch, dev) =
+        fixture.staged("Linked work @dev:linked-id\n- step %c", "dev.md");
+    let expected = block(&[
+        &format!("- [*] #task Linked work {CREATED} ^linked-id"),
+        "\t- step",
+        "\t\t- pasted",
+    ]);
+    assert_eq!(dev, format!("# Dev\n## Tasks\n\n{expected}\n"));
+    assert_eq!(preview_text(&batch.items[0]), expected);
+}

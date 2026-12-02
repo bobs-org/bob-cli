@@ -249,7 +249,7 @@ pub(super) fn reject_pomodoro_link_conflicts(
             "Pomodoro link capture cannot be combined with --route, --section, --task, --task-ref, --drawer, or --clip; capture the link alone",
         ));
     }
-    if parsed.clip.is_some() {
+    if parsed.has_clip_site() {
         return Err(CaptureError::usage(
             "Pomodoro link capture cannot be combined with %c",
         ));

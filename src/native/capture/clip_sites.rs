@@ -1,0 +1,453 @@
+//! Line-owned clip sites for the task and ordinary-note planners.
+//!
+//! One effective-site iterator, one site planner around the shared
+//! clipboard snapshot and reservations, and one assembler that splices each
+//! site's rows after its anchor's complete authored subtree, or in place of
+//! a slot. The public parser still lowers every draft to grammar 40's single
+//! parent-line site through its compatibility adapter, so public bytes are
+//! unchanged; line-owned structured input is already placed here, so the
+//! grammar cutover needs no second placement engine.
+
+use super::*;
+use std::collections::VecDeque;
+
+/// Which line of an item owns one clip site.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ClipSiteOwner {
+    /// The item's own line (`Fix thing %c`) or a `--clip` injection.
+    Parent,
+    /// An authored child line, keyed by its stable per-item source
+    /// ordinal, so siblings with identical text stay distinct.
+    Child { ordinal: usize },
+}
+
+/// One effective clip site of an item, in draft order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct EffectiveClipSite {
+    pub(super) owner: ClipSiteOwner,
+    pub(super) request: ClipRequest,
+    /// Indent units of the site's rows relative to the item's line. A child
+    /// anchor's rows nest one level below it; a slot's rows take the slot's
+    /// own level. Unused for the parent site, whose indent is the planner's
+    /// existing clip indent.
+    pub(super) row_units: usize,
+}
+
+/// One effective site plus its planned clipboard rows and files.
+pub(super) struct PlannedClipSite {
+    pub(super) site: EffectiveClipSite,
+    pub(super) plan: capture_clip::ClipPlan,
+}
+
+/// Stable per-item ordinal of a child bullet: its parsed source ordinal,
+/// or its draft position (the parent line is ordinal 0) when a structured
+/// caller built the bullet without one.
+pub(super) fn child_site_ordinal(
+    index: usize,
+    bullet: &AuthoredSubBullet,
+) -> usize {
+    bullet
+        .source
+        .as_ref()
+        .map_or(index + 1, |source| source.ordinal)
+}
+
+/// Give every child clip site or slot a source identity before planning
+/// clones or regroups the bullets, so assembly can always key a site by its
+/// ordinal. Parsed bullets already carry one; this only fills gaps left by
+/// structured callers.
+pub(super) fn stamp_child_site_sources(sub_bullets: &mut [AuthoredSubBullet]) {
+    for (index, bullet) in sub_bullets.iter_mut().enumerate() {
+        if (bullet.clip.is_some() || bullet.slot) && bullet.source.is_none() {
+            bullet.source = Some(capture_language::ClipSourceIdentity {
+                line: 0,
+                start: 0,
+                end: 0,
+                ordinal: index + 1,
+            });
+        }
+    }
+}
+
+/// Every effective clip site of one item, in draft order: the parent line
+/// first, then each child line that owns a `%c`. `--clip` injects a parent
+/// request only when no line of the item has an explicit site.
+pub(super) fn effective_clip_sites(
+    parsed: &ParsedCaptureText,
+    forced_clip: Option<&ClipRequest>,
+) -> Vec<EffectiveClipSite> {
+    let mut sites = Vec::new();
+    let parent = match parsed.clip.clone() {
+        Some(request) => Some(request),
+        None if !parsed.has_clip_site() => forced_clip.cloned(),
+        None => None,
+    };
+    if let Some(request) = parent {
+        sites.push(EffectiveClipSite {
+            owner: ClipSiteOwner::Parent,
+            request,
+            row_units: 1,
+        });
+    }
+    for (index, bullet) in parsed.sub_bullets.iter().enumerate() {
+        let Some(request) = bullet.clip.clone() else {
+            continue;
+        };
+        let level = bullet.depth.indent_units();
+        sites.push(EffectiveClipSite {
+            owner: ClipSiteOwner::Child {
+                ordinal: child_site_ordinal(index, bullet),
+            },
+            request,
+            row_units: if bullet.slot { level } else { level + 1 },
+        });
+    }
+    sites
+}
+
+/// Plan one clipboard request against the invocation's shared snapshot
+/// and reservations. `--no-clip` reports `not_read` on a dry run and
+/// refuses a real capture before any provider runs.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn plan_one_clip(
+    clip: &ClipRequest,
+    indent: &str,
+    style: capture_clip::ClipRowStyle,
+    clip_snapshot: &mut ClipSnapshot,
+    clip_reservations: &mut capture_clip::ClipReservations,
+    bob_dir: &Path,
+    now: chrono::NaiveDateTime,
+    no_clip: bool,
+    dry_run: bool,
+    warnings: &mut Vec<CaptureWarning>,
+) -> Result<capture_clip::ClipPlan, CaptureError> {
+    if no_clip {
+        if dry_run {
+            return Ok(capture_clip::ClipPlan::not_read(clip.count()));
+        }
+        return Err(CaptureError::usage_code(
+            capture_language::clip_not_read_error(),
+            "clip_not_read",
+        ));
+    }
+    let plan = match read_capture_clipboard(clip_snapshot, clip)? {
+        FanoutClipboardRead::Current(clipboard) => {
+            if !matches!(clip, ClipRequest::Current) {
+                return Err(CaptureError::io(
+                    "clipboard capture invariant failed: history clipboard read expected",
+                ));
+            }
+            capture_clip::plan_with_reservations(
+                bob_dir,
+                &clipboard,
+                now,
+                indent,
+                style,
+                clip_reservations,
+            )
+        }
+        FanoutClipboardRead::History(clipboards) => {
+            if !matches!(clip, ClipRequest::History { .. }) {
+                return Err(CaptureError::io(
+                    "clipboard capture invariant failed: current clipboard read expected",
+                ));
+            }
+            capture_clip::plan_history_with_reservations(
+                bob_dir,
+                &clipboards,
+                now,
+                indent,
+                style,
+                clip_reservations,
+            )
+        }
+    }
+    .map_err(clip_plan_error)?;
+    append_clip_plan_warnings(&plan, warnings);
+    Ok(plan)
+}
+
+/// Plan every effective site of one item in draft order. The parent site
+/// keeps the planner's existing indent and grammar-40 bytes; a child site
+/// or slot renders at its own depth below the anchor and escapes a leading
+/// checkbox, because it is a new anchor.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn plan_clip_sites(
+    sites: &[EffectiveClipSite],
+    parent_indent: &str,
+    indent_unit: &str,
+    clip_snapshot: &mut ClipSnapshot,
+    clip_reservations: &mut capture_clip::ClipReservations,
+    bob_dir: &Path,
+    now: chrono::NaiveDateTime,
+    no_clip: bool,
+    dry_run: bool,
+    warnings: &mut Vec<CaptureWarning>,
+) -> Result<Vec<PlannedClipSite>, CaptureError> {
+    let mut planned = Vec::with_capacity(sites.len());
+    for site in sites {
+        let (indent, style) = match site.owner {
+            ClipSiteOwner::Parent => (
+                parent_indent.to_string(),
+                capture_clip::ClipRowStyle::ParentLine,
+            ),
+            ClipSiteOwner::Child { .. } => (
+                indent_unit.repeat(site.row_units),
+                capture_clip::ClipRowStyle::NewAnchor,
+            ),
+        };
+        let plan = plan_one_clip(
+            &site.request,
+            &indent,
+            style,
+            clip_snapshot,
+            clip_reservations,
+            bob_dir,
+            now,
+            no_clip,
+            dry_run,
+            warnings,
+        )?;
+        planned.push(PlannedClipSite {
+            site: site.clone(),
+            plan,
+        });
+    }
+    Ok(planned)
+}
+
+/// The parent-line site's rows, if the item has one.
+pub(super) fn parent_site_lines(sites: &[PlannedClipSite]) -> &[String] {
+    sites
+        .iter()
+        .find(|planned| planned.site.owner == ClipSiteOwner::Parent)
+        .map_or(&[], |planned| planned.plan.output.lines.as_slice())
+}
+
+/// Legacy single-site `clip` output: the first site in draft order, which
+/// is the parent line's whenever the item has one, so a single site stays
+/// byte-identical.
+pub(super) fn legacy_clip_output(
+    sites: &[PlannedClipSite],
+) -> Option<capture_clip::ClipOutput> {
+    sites.first().map(|planned| planned.plan.output.clone())
+}
+
+/// The planned clip plans in draft order, for persistence and output.
+pub(super) fn into_clip_plans(
+    sites: Vec<PlannedClipSite>,
+) -> Vec<capture_clip::ClipPlan> {
+    sites.into_iter().map(|planned| planned.plan).collect()
+}
+
+/// One assembled block row and its preview provenance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct BlockRow {
+    pub(super) text: String,
+    pub(super) role: output::PreviewRowRole,
+}
+
+impl BlockRow {
+    pub(super) fn new(
+        text: impl Into<String>,
+        role: output::PreviewRowRole,
+    ) -> Self {
+        Self {
+            text: text.into(),
+            role,
+        }
+    }
+}
+
+/// Rows from `lines`, all with `role`.
+pub(super) fn rows_with_role(
+    lines: &[String],
+    role: output::PreviewRowRole,
+) -> Vec<BlockRow> {
+    lines
+        .iter()
+        .map(|line| BlockRow::new(line.clone(), role))
+        .collect()
+}
+
+/// Assemble an item's child rows: each authored bullet through `render`,
+/// each child site's clip rows right after its anchor's complete authored
+/// subtree, and each slot's rows in the slot's own place. Parent-site rows
+/// are not included; they follow every child, as they always have.
+///
+/// Drawer headers are `managed` (Bob writes the canonical title), other
+/// bullets `authored`, clip rows `clip`. A child site with no anchor, or an
+/// anchor whose site was not planned, is an invariant failure, never a
+/// silent drop.
+pub(super) fn assemble_child_rows(
+    bullets: &[AuthoredSubBullet],
+    sites: &[PlannedClipSite],
+    render: impl Fn(&AuthoredSubBullet) -> String,
+) -> Result<Vec<BlockRow>, CaptureError> {
+    let mut placed = vec![false; sites.len()];
+    let mut take_site = |ordinal: usize| -> Result<&[String], CaptureError> {
+        let index = sites
+            .iter()
+            .position(|planned| {
+                planned.site.owner == ClipSiteOwner::Child { ordinal }
+            })
+            .ok_or_else(|| {
+                CaptureError::io(format!(
+                    "clip placement invariant failed: the `%c` on child {ordinal} was not planned"
+                ))
+            })?;
+        if std::mem::replace(&mut placed[index], true) {
+            return Err(CaptureError::io(format!(
+                "clip placement invariant failed: the `%c` on child {ordinal} was placed twice"
+            )));
+        }
+        Ok(sites[index].plan.output.lines.as_slice())
+    };
+    let mut rows = Vec::new();
+    // Anchors whose subtree is still open: (level, ordinal).
+    let mut open: Vec<(u8, usize)> = Vec::new();
+    for (index, bullet) in bullets.iter().enumerate() {
+        let level = bullet.depth.level();
+        while open
+            .last()
+            .is_some_and(|(open_level, _)| *open_level >= level)
+        {
+            let (_, ordinal) = open.pop().expect("open anchor");
+            rows.extend(rows_with_role(
+                take_site(ordinal)?,
+                output::PreviewRowRole::Clip,
+            ));
+        }
+        let ordinal = child_site_ordinal(index, bullet);
+        if bullet.slot {
+            if bullet.clip.is_none() {
+                return Err(CaptureError::io(
+                    "clip placement invariant failed: a slot carries no `%c`",
+                ));
+            }
+            rows.extend(rows_with_role(
+                take_site(ordinal)?,
+                output::PreviewRowRole::Clip,
+            ));
+            continue;
+        }
+        let role = if bullet.drawer.is_some() {
+            output::PreviewRowRole::Managed
+        } else {
+            output::PreviewRowRole::Authored
+        };
+        rows.push(BlockRow::new(render(bullet), role));
+        if bullet.clip.is_some() {
+            open.push((level, ordinal));
+        }
+    }
+    while let Some((_, ordinal)) = open.pop() {
+        rows.extend(rows_with_role(
+            take_site(ordinal)?,
+            output::PreviewRowRole::Clip,
+        ));
+    }
+    for (planned, placed) in sites.iter().zip(&placed) {
+        if let ClipSiteOwner::Child { ordinal } = planned.site.owner
+            && !placed
+        {
+            return Err(CaptureError::io(format!(
+                "clip placement invariant failed: the `%c` on child {ordinal} has no anchor in this block"
+            )));
+        }
+    }
+    Ok(rows)
+}
+
+/// Join assembled rows into the block text the writers insert.
+pub(super) fn block_text(rows: &[BlockRow]) -> String {
+    rows.iter()
+        .map(|row| row.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Carry each row's provenance through the new-task canonicalization pass.
+///
+/// Canonicalization moves whole subtrees (requirements stay in their zone,
+/// loose notes file into a `Notes` drawer, logs go last) and only adds
+/// managed header rows. Rows are matched by their ancestor path of trimmed
+/// texts, first exactly, then without a newly gained top-level drawer, then
+/// by their own text. Identical text under different anchors therefore
+/// keeps its own role; rows with identical paths keep their relative order.
+pub(super) fn roles_after_reorder(
+    before: &str,
+    after: &str,
+    source_roles: &[output::PreviewRowRole],
+) -> Option<Vec<output::PreviewRowRole>> {
+    let before_lines = before.split('\n').collect::<Vec<_>>();
+    let after_lines = after.split('\n').collect::<Vec<_>>();
+    if before_lines.len() != source_roles.len() || before_lines.is_empty() {
+        return None;
+    }
+    let before_paths = row_paths(&before_lines);
+    let after_paths = row_paths(&after_lines);
+    let mut matched = vec![false; before_lines.len()];
+    let mut roles: Vec<Option<output::PreviewRowRole>> =
+        vec![None; after_lines.len()];
+    // The item's own line never moves.
+    matched[0] = true;
+    roles[0] = Some(source_roles[0]);
+    // (before key, after key) per pass: the full path; the after path
+    // without a top-level drawer the row was filed into; the own text.
+    type KeyOf = fn(&[String]) -> Option<&[String]>;
+    let full: KeyOf = |path| (!path.is_empty()).then_some(path);
+    let filed: KeyOf = |path| (path.len() > 1).then(|| &path[1..]);
+    let own: KeyOf = |path| path.last().map(std::slice::from_ref);
+    for (before_key, after_key) in [(full, full), (full, filed), (own, own)] {
+        let mut queues: HashMap<&[String], VecDeque<usize>> = HashMap::new();
+        for (index, path) in before_paths.iter().enumerate() {
+            if !matched[index]
+                && let Some(key) = before_key(path)
+            {
+                queues.entry(key).or_default().push_back(index);
+            }
+        }
+        for (index, path) in after_paths.iter().enumerate() {
+            if roles[index].is_some() {
+                continue;
+            }
+            if let Some(source) = after_key(path)
+                .and_then(|key| queues.get_mut(key))
+                .and_then(VecDeque::pop_front)
+            {
+                matched[source] = true;
+                roles[index] = Some(source_roles[source]);
+            }
+        }
+    }
+    Some(
+        roles
+            .into_iter()
+            .map(|role| role.unwrap_or(output::PreviewRowRole::Managed))
+            .collect(),
+    )
+}
+
+/// Each row's ancestor path of trimmed texts below the item's own line
+/// (which gets an empty path). Blank rows also get an empty path.
+fn row_paths(lines: &[&str]) -> Vec<Vec<String>> {
+    let depths = block_depths(lines, 0, 0..lines.len());
+    let mut stack: Vec<(usize, String)> = Vec::new();
+    lines
+        .iter()
+        .zip(depths)
+        .enumerate()
+        .map(|(index, (line, depth))| {
+            let text = line.trim();
+            if index == 0 || text.is_empty() {
+                return Vec::new();
+            }
+            while stack.last().is_some_and(|(open, _)| *open >= depth) {
+                stack.pop();
+            }
+            stack.push((depth, text.to_string()));
+            stack.iter().map(|(_, text)| text.clone()).collect()
+        })
+        .collect()
+}

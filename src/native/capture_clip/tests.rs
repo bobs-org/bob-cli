@@ -1390,6 +1390,7 @@ fn plural_plans_with_shared_reservations_reuse_destinations() {
         &source.display().to_string(),
         now,
         "  ",
+        super::ClipRowStyle::ParentLine,
         &mut reservations,
     )
     .expect("first attachment");
@@ -1398,6 +1399,7 @@ fn plural_plans_with_shared_reservations_reuse_destinations() {
         &source.display().to_string(),
         now,
         "  ",
+        super::ClipRowStyle::ParentLine,
         &mut reservations,
     )
     .expect("second attachment");
@@ -1422,6 +1424,7 @@ fn plural_plans_with_shared_reservations_reuse_destinations() {
         text,
         now,
         "  ",
+        super::ClipRowStyle::ParentLine,
         &mut reservations,
     )
     .expect("first snippet");
@@ -1430,6 +1433,7 @@ fn plural_plans_with_shared_reservations_reuse_destinations() {
         text,
         now,
         "  ",
+        super::ClipRowStyle::ParentLine,
         &mut reservations,
     )
     .expect("second snippet");
@@ -1487,6 +1491,7 @@ fn plural_save_rolls_back_earlier_files_and_keeps_reused() {
         &reused_source.display().to_string(),
         now,
         "  ",
+        super::ClipRowStyle::ParentLine,
         &mut reservations,
     )
     .expect("reused plan");
@@ -1499,6 +1504,7 @@ fn plural_save_rolls_back_earlier_files_and_keeps_reused() {
         &new_source.display().to_string(),
         now,
         "  ",
+        super::ClipRowStyle::ParentLine,
         &mut reservations,
     )
     .expect("new plan");
@@ -1507,6 +1513,7 @@ fn plural_save_rolls_back_earlier_files_and_keeps_reused() {
         &new_source.display().to_string(),
         now,
         "  ",
+        super::ClipRowStyle::ParentLine,
         &mut reservations,
     )
     .expect("shared plan");
@@ -1520,6 +1527,7 @@ fn plural_save_rolls_back_earlier_files_and_keeps_reused() {
         "# Structured\n\ncontent",
         now,
         "  ",
+        super::ClipRowStyle::ParentLine,
         &mut reservations,
     )
     .expect("failing snippet plans before save");
@@ -2030,6 +2038,7 @@ fn fanout_plan_validates_a_deduped_source_from_a_later_item() {
         &first.display().to_string(),
         test_now(),
         "",
+        super::ClipRowStyle::ParentLine,
         &mut reservations,
     )
     .expect("first fanout plan");
@@ -2038,6 +2047,7 @@ fn fanout_plan_validates_a_deduped_source_from_a_later_item() {
         &second.display().to_string(),
         test_now(),
         "",
+        super::ClipRowStyle::ParentLine,
         &mut reservations,
     )
     .expect("second fanout plan");

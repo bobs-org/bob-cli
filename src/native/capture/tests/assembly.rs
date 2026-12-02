@@ -1,27 +1,34 @@
 //! Capture assembly, managed logs, and Pomodoro selection tests.
 use super::*;
 
+fn block_rows_text(rows: &[BlockRow]) -> String {
+    block_text(rows)
+}
+
 #[test]
 fn assembles_capture_block_with_clip_children_then_schedule_log() {
     let capture_line = "- [?] #task someday idea [created::2026-08-07] [priority::lowest] [scheduled::2026-11-02]";
-    let clip_lines = vec![
-        "\t- clip child one".to_string(),
-        "\t- clip child two".to_string(),
-    ];
+    let clip_rows = rows_with_role(
+        &[
+            "\t- clip child one".to_string(),
+            "\t- clip child two".to_string(),
+        ],
+        output::PreviewRowRole::Clip,
+    );
     let schedule_log_lines = vec![
         "\t- 🗓️ **SCHEDULE LOG**".to_string(),
         "\t\t- *2026-11-02* — 🎲 P0 → P4 · in **91** (91–365) days".to_string(),
     ];
 
-    let block = assemble_capture_block(
+    let rows = assemble_capture_block(
         capture_line,
-        None,
-        Some(&clip_lines),
+        &[],
+        &clip_rows,
         Some(&schedule_log_lines),
     );
 
     assert_eq!(
-        block,
+        block_rows_text(&rows),
         [
             capture_line,
             "\t- clip child one",
@@ -31,27 +38,43 @@ fn assembles_capture_block_with_clip_children_then_schedule_log() {
         ]
         .join("\n")
     );
+    assert_eq!(
+        rows.iter().map(|row| row.role).collect::<Vec<_>>(),
+        [
+            output::PreviewRowRole::Parent,
+            output::PreviewRowRole::Clip,
+            output::PreviewRowRole::Clip,
+            output::PreviewRowRole::Log,
+            output::PreviewRowRole::Log,
+        ]
+    );
 }
 
 #[test]
 fn assembles_capture_block_with_sub_bullets_before_clip_and_schedule_log() {
     let capture_line = "- [ ] #task plan trip [created::2026-08-07]";
-    let sub_bullet_lines = vec![
-        "\t- book flights".to_string(),
-        "\t- reserve hotel".to_string(),
-    ];
-    let clip_lines = vec!["\t- clip child".to_string()];
+    let child_rows = rows_with_role(
+        &[
+            "\t- book flights".to_string(),
+            "\t- reserve hotel".to_string(),
+        ],
+        output::PreviewRowRole::Authored,
+    );
+    let clip_rows = rows_with_role(
+        &["\t- clip child".to_string()],
+        output::PreviewRowRole::Clip,
+    );
     let schedule_log_lines = vec!["\t- 🗓️ **SCHEDULE LOG**".to_string()];
 
-    let block = assemble_capture_block(
+    let rows = assemble_capture_block(
         capture_line,
-        Some(&sub_bullet_lines),
-        Some(&clip_lines),
+        &child_rows,
+        &clip_rows,
         Some(&schedule_log_lines),
     );
 
     assert_eq!(
-        block,
+        block_rows_text(&rows),
         [
             capture_line,
             "\t- book flights",
@@ -1162,8 +1185,16 @@ fn renders_new_task_sub_bullets_at_every_authored_level() {
         leveled_sub_bullet("deepest", 4),
         leveled_sub_bullet("next note", 1),
     ];
+    let rows = assemble_child_rows(&bullets, &[], |bullet| {
+        format!(
+            "{}- {}",
+            "\t".repeat(bullet.depth.indent_units()),
+            bullet.body
+        )
+    })
+    .expect("assemble");
     assert_eq!(
-        render_authored_sub_bullets(&bullets, "\t"),
+        rows.iter().map(|row| row.text.as_str()).collect::<Vec<_>>(),
         vec![
             "\t- note",
             "\t\t- nested",
@@ -1172,6 +1203,9 @@ fn renders_new_task_sub_bullets_at_every_authored_level() {
             "\t- next note",
         ]
     );
+    assert!(rows
+        .iter()
+        .all(|row| row.role == output::PreviewRowRole::Authored));
 }
 
 #[test]

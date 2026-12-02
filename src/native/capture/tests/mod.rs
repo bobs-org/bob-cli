@@ -31,6 +31,7 @@ fn insert_bullet_line(
 
 mod album_index;
 mod assembly;
+mod clip_sites;
 mod commit;
 mod grammar;
 mod placement;

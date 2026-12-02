@@ -24,7 +24,7 @@ pub(super) fn reject_project_note_conflicts(
             "project-note capture cannot be combined with --clip",
         ));
     }
-    if parsed.clip.is_some() {
+    if parsed.has_clip_site() {
         return Err(CaptureError::usage(
             "project-note capture cannot be combined with %c",
         ));

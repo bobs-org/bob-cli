@@ -627,7 +627,7 @@ pub(super) fn reject_pomodoro_close_conflicts(
             "Pomodoro close `=x` cannot be combined with --clip; capture the close alone",
         ));
     }
-    if parsed.clip.is_some() {
+    if parsed.has_clip_site() {
         return Err(CaptureError::usage(
             "Pomodoro close `=x` cannot be combined with %c; capture the close alone",
         ));

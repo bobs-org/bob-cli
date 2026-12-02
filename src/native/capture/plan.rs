@@ -2,7 +2,7 @@
 use super::keep_moving_net::KeepMovingTrace;
 use super::*;
 use crate::native::task_log_stamp::task_log_stamp;
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 
 pub(super) fn clip_plan_error(
     error: capture_clip::ClipPlanError,
@@ -54,42 +54,26 @@ pub(super) fn append_clip_plans_warnings(
     }
 }
 
-/// Ordered effective clip requests for one item, in draft order. Grammar 40
-/// admits at most the single parent-line request (plus `--clip` injection,
-/// which the caller applies before this when needed), so this yields zero
-/// or one element. Later phases extend this iterator to per-line sites
-/// without touching planners.
+/// Ordered effective clip requests for one item, in draft order: the
+/// parent line (or a `--clip` injection when no line has an explicit site),
+/// then every line-owned child site. The batch snapshot sizes its single
+/// history read from these.
 pub(super) fn effective_clip_requests(
     parsed: &ParsedCaptureText,
     request: &CaptureRequest,
 ) -> Vec<ClipRequest> {
-    parsed
-        .clip
-        .clone()
-        .or_else(|| request.forced_clip.clone())
+    effective_clip_sites(parsed, request.forced_clip.as_ref())
         .into_iter()
+        .map(|site| site.request)
         .collect()
 }
 
-/// Legacy single-site output, preserved byte-identical: the first (only)
-/// plan's output, or `None` when the item carries no clip.
-pub(super) fn clip_output_for_plans(
-    plans: &[capture_clip::ClipPlan],
-) -> Option<capture_clip::ClipOutput> {
-    plans.first().map(|plan| plan.output.clone())
-}
-
-/// Legacy single-site clip lines, preserved byte-identical.
-pub(super) fn clip_lines_for_plans(
-    plans: &[capture_clip::ClipPlan],
-) -> Option<&[String]> {
-    plans.first().map(|plan| plan.output.lines.as_slice())
-}
-
-/// Plan every effective request with the shared snapshot and reservations.
-/// One live read and at most one history read serve the whole batch; each
-/// site's files reserve into the shared `clip_reservations` so identical
-/// attachment/snippet destinations collapse to one vault path.
+/// Plan parent-line requests that all share one indent, with the shared
+/// snapshot and reservations. One live read and at most one history read
+/// serve the whole batch; each site's files reserve into the shared
+/// `clip_reservations` so identical attachment/snippet destinations
+/// collapse to one vault path. Line-owned sites go through
+/// [`plan_clip_sites`] instead.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn plan_clip_plans(
     requests: &[ClipRequest],
@@ -102,58 +86,23 @@ pub(super) fn plan_clip_plans(
     dry_run: bool,
     warnings: &mut Vec<CaptureWarning>,
 ) -> Result<Vec<capture_clip::ClipPlan>, CaptureError> {
-    let mut plans = Vec::with_capacity(requests.len());
-    for clip in requests {
-        if no_clip {
-            if dry_run {
-                plans.push(capture_clip::ClipPlan::not_read(clip.count()));
-                continue;
-            }
-            return Err(CaptureError::usage_code(
-                capture_language::clip_not_read_error(),
-                "clip_not_read",
-            ));
-        }
-        match clip {
-            ClipRequest::Current => {
-                let read = read_capture_clipboard(clip_snapshot, clip)?;
-                let FanoutClipboardRead::Current(clipboard) = read else {
-                    return Err(CaptureError::io(
-                        "clipboard capture invariant failed: current clipboard read expected",
-                    ));
-                };
-                let plan = capture_clip::plan_with_reservations(
-                    bob_dir,
-                    &clipboard,
-                    now,
-                    indent,
-                    clip_reservations,
-                )
-                .map_err(clip_plan_error)?;
-                append_clip_plan_warnings(&plan, warnings);
-                plans.push(plan);
-            }
-            ClipRequest::History { .. } => {
-                let read = read_capture_clipboard(clip_snapshot, clip)?;
-                let FanoutClipboardRead::History(clipboards) = read else {
-                    return Err(CaptureError::io(
-                        "clipboard capture invariant failed: history clipboard read expected",
-                    ));
-                };
-                let plan = capture_clip::plan_history_with_reservations(
-                    bob_dir,
-                    &clipboards,
-                    now,
-                    indent,
-                    clip_reservations,
-                )
-                .map_err(clip_plan_error)?;
-                append_clip_plan_warnings(&plan, warnings);
-                plans.push(plan);
-            }
-        }
-    }
-    Ok(plans)
+    requests
+        .iter()
+        .map(|clip| {
+            plan_one_clip(
+                clip,
+                indent,
+                capture_clip::ClipRowStyle::ParentLine,
+                clip_snapshot,
+                clip_reservations,
+                bob_dir,
+                now,
+                no_clip,
+                dry_run,
+                warnings,
+            )
+        })
+        .collect()
 }
 
 pub(super) struct PlannedCaptureBatch {
@@ -425,7 +374,7 @@ fn plan_capture_batch_inner(
                 item.parsed.kind,
                 CaptureKind::RecordNote { .. }
                     | CaptureKind::RecordUpdate { .. }
-            ) && item.parsed.clip.is_some()
+            ) && item.parsed.has_clip_site()
         }))
         && parsed_draft.items.iter().any(|item| {
             matches!(
@@ -3454,7 +3403,9 @@ fn plan_capture_item_inner(
             CaptureError::usage_code(refusal.message, refusal.code)
         })?;
     }
-    if parsed.clip.is_none()
+    // `--clip` injects a parent-line site only when no line of the item
+    // already owns one.
+    if !parsed.has_clip_site()
         && let Some(clip) = request.forced_clip.as_ref()
     {
         parsed.clip = Some(clip.clone());
@@ -4183,63 +4134,70 @@ fn plan_capture_item_inner(
             marker_theme = Some(applied.summary);
         }
     }
-    let child_indent = (parsed.clip.is_some()
+    let child_indent = (parsed.has_clip_site()
         || schedule_log_reason.is_some()
         || !parsed.sub_bullets.is_empty())
     .then(|| child_indent_unit(planner, &target))
     .transpose()?;
+    let indent_unit = child_indent.as_deref().unwrap_or("\t").to_string();
+    let is_multi_note = is_multi_note_capture(&parsed, request);
+    // The multi-note form places no clip site yet: refuse before any
+    // clipboard provider runs instead of reading and then refusing.
+    if is_multi_note && parsed.has_clip_site() {
+        refuse_multi_note_markers(&parsed, request)?;
+    }
+    stamp_child_site_sources(&mut parsed.sub_bullets);
     // A multi-note item resolves each drawer bullet against its existing
     // target inside `plan_multi_note_sub_bullet_item`; resolving them here
     // against an empty new-task drawer list would refuse `^prj` section
     // titles with the wrong scope's reason.
-    let (sub_bullet_lines, managed_sub_bullet_lines): (
-        Vec<String>,
-        std::collections::BTreeSet<String>,
-    ) = if parsed.sub_bullets.is_empty()
-        || is_multi_note_capture(&parsed, request)
+    let resolved_sub_bullets = if parsed.sub_bullets.is_empty() || is_multi_note
     {
-        (Vec::new(), std::collections::BTreeSet::new())
+        Vec::new()
     } else {
-        let indent = child_indent.as_deref().unwrap_or("\t");
-        let resolved = resolve_new_task_drawer_bullets(
+        resolve_new_task_drawer_bullets(
             &parsed.sub_bullets,
             &request.bob_dir,
             warnings,
-        )?;
-        let managed = resolved
-            .iter()
-            .filter(|bullet| bullet.drawer.is_some())
-            .map(|bullet| {
-                format!(
-                    "{}- {}",
-                    indent.repeat(bullet.depth.indent_units()),
-                    bullet.body
-                )
-            })
-            .collect();
-        (render_authored_sub_bullets(&resolved, indent), managed)
+        )?
     };
     // Clipboard notes render at the task's child level with no leading
     // indent unit (`- first line`), while a body-bearing note keeps
     // today's indent (`\t- first line`).
-    let clip_indent: &str = if is_clip_note {
-        ""
-    } else {
-        child_indent.as_deref().unwrap_or("\t")
-    };
-    let effective_requests = effective_clip_requests(&parsed, request);
-    let clip_plans = plan_clip_plans(
-        &effective_requests,
+    let clip_indent: &str = if is_clip_note { "" } else { &indent_unit };
+    let clip_sites = plan_clip_sites(
+        &effective_clip_sites(&parsed, request.forced_clip.as_ref()),
+        clip_indent,
+        &indent_unit,
         clip_snapshot,
         clip_reservations,
         &request.bob_dir,
         now,
-        clip_indent,
         request.no_clip,
         request.dry_run,
         warnings,
     )?;
-    let clip_output = clip_output_for_plans(&clip_plans);
+    // Authored children with every line-owned site spliced after its
+    // anchor's subtree (or in its slot). The parent site follows them all.
+    let child_rows =
+        assemble_child_rows(&resolved_sub_bullets, &clip_sites, |bullet| {
+            format!(
+                "{}- {}",
+                indent_unit.repeat(bullet.depth.indent_units()),
+                bullet.body
+            )
+        })?;
+    let parent_clip_rows = rows_with_role(
+        parent_site_lines(&clip_sites),
+        output::PreviewRowRole::Clip,
+    );
+    // The JSON `sub_bullets` keep reporting the authored rows only.
+    let sub_bullet_lines: Vec<String> = child_rows
+        .iter()
+        .filter(|row| row.role != output::PreviewRowRole::Clip)
+        .map(|row| row.text.clone())
+        .collect();
+    let clip_output = legacy_clip_output(&clip_sites);
     let schedule_log = schedule_log_reason.and_then(|reason| {
         scheduled.as_deref().map(|scheduled| {
             capture_schedule_log::plan(
@@ -4354,36 +4312,18 @@ fn plan_capture_item_inner(
             }
             _ => capture_line.clone(),
         };
-    let (mut block_first_line, block_child_lines, block_child_roles) =
-        match &new_task_dependencies {
-            Some((augmented, _)) => {
-                let mut children = vec![augmented.dep_child.clone()];
-                children.extend(sub_bullet_lines.iter().cloned());
-                let mut roles = vec![output::PreviewRowRole::Managed];
-                roles.extend(sub_bullet_lines.iter().map(|line| {
-                    if managed_sub_bullet_lines.contains(line) {
-                        output::PreviewRowRole::Managed
-                    } else {
-                        output::PreviewRowRole::Authored
-                    }
-                }));
-                (augmented.task_line.clone(), children, roles)
-            }
-            None => (
-                flipped_capture_line.clone(),
-                sub_bullet_lines.clone(),
-                sub_bullet_lines
-                    .iter()
-                    .map(|line| {
-                        if managed_sub_bullet_lines.contains(line) {
-                            output::PreviewRowRole::Managed
-                        } else {
-                            output::PreviewRowRole::Authored
-                        }
-                    })
-                    .collect(),
-            ),
-        };
+    let (mut block_first_line, block_child_rows) = match &new_task_dependencies
+    {
+        Some((augmented, _)) => {
+            let mut children = vec![BlockRow::new(
+                augmented.dep_child.clone(),
+                output::PreviewRowRole::Managed,
+            )];
+            children.extend(child_rows.iter().cloned());
+            (augmented.task_line.clone(), children)
+        }
+        None => (flipped_capture_line.clone(), child_rows.clone()),
+    };
     // Fresh stamping is the final transformation of the newly created root
     // task line after its fields, identity, type/clock, dependencies,
     // merge-in, and derived status are settled.
@@ -4421,26 +4361,18 @@ fn plan_capture_item_inner(
     } else {
         None
     };
-    let mut capture_block = assemble_capture_block(
+    // Requirement canonicalization and `preview_rows` read these same rows.
+    let capture_block_rows = assemble_capture_block(
         &block_first_line,
-        (!block_child_lines.is_empty()).then_some(block_child_lines.as_slice()),
-        clip_lines_for_plans(&clip_plans),
+        &block_child_rows,
+        &parent_clip_rows,
         schedule_log.as_ref().map(|log| log.lines.as_slice()),
     );
-    let mut capture_block_roles = vec![output::PreviewRowRole::Parent];
-    capture_block_roles.extend(block_child_roles);
-    if let Some(clip_lines) = clip_lines_for_plans(&clip_plans) {
-        capture_block_roles
-            .extend(clip_lines.iter().map(|_| output::PreviewRowRole::Clip));
-    }
-    if let Some(schedule_log) = schedule_log.as_ref() {
-        capture_block_roles.extend(
-            schedule_log
-                .lines
-                .iter()
-                .map(|_| output::PreviewRowRole::Log),
-        );
-    }
+    let mut capture_block = block_text(&capture_block_rows);
+    let capture_block_roles = capture_block_rows
+        .iter()
+        .map(|row| row.role)
+        .collect::<Vec<_>>();
     let preview_block_before_canonicalization = capture_block.clone();
     let mut requirement_writes = Vec::new();
     if matches!(
@@ -4779,7 +4711,7 @@ fn plan_capture_item_inner(
             };
             let kind_label = capture_kind_label(&parsed.kind);
             let created = date_string(today);
-            let clip_output = clip_output_for_plans(&clip_plans);
+            let clip_output = legacy_clip_output(&clip_sites);
             let route_label_str =
                 parsed.route.as_deref().map(route_label).unwrap_or_default();
             let relative_str = relative.to_string_lossy().into_owned();
@@ -4897,7 +4829,7 @@ fn plan_capture_item_inner(
                     relation_check: None,
                     relation_groups: Vec::new(),
                 },
-                clip_plans,
+                clip_plans: into_clip_plans(clip_sites),
                 pomodoro_refs: Vec::new(),
                 task_block_refs: vec![task_ref],
                 project_move_landings: Vec::new(),
@@ -4909,8 +4841,7 @@ fn plan_capture_item_inner(
         // clip lines already carry no leading indent unit, and the existing
         // sub-bullet writer prefixes the task's child indentation.
         block_first_line = String::new();
-        let clip_lines = clip_lines_for_plans(&clip_plans).unwrap_or(&[]);
-        capture_block = clip_lines.join("\n");
+        capture_block = parent_site_lines(&clip_sites).join("\n");
     }
     // Set when a `:` task is created unlinked below (PDG4/PDG5).
     let mut new_task_link_guard: Option<LinkGuardJson> = None;
@@ -5095,9 +5026,9 @@ fn plan_capture_item_inner(
                 let block = render_same_line_req_block(
                     &parsed.body,
                     &parsed.sub_bullets,
-                    clip_lines_for_plans(&clip_plans),
+                    &clip_sites,
                     &indent,
-                );
+                )?;
                 let (plan, report) = plan_insert_reqs_capture(
                     planner,
                     &request.bob_dir,
@@ -5897,7 +5828,7 @@ fn plan_capture_item_inner(
             relation_check: None,
             relation_groups: Vec::new(),
         },
-        clip_plans,
+        clip_plans: into_clip_plans(clip_sites),
         pomodoro_refs,
         task_block_refs: {
             let mut refs = task_block_refs;
@@ -5980,93 +5911,42 @@ fn note_pull_earlier_ownership(
     (keys, block_ids)
 }
 
-/// Join the capture line with its authored children (if any), its clip
-/// children (if any), and its schedule log lines (if any), in note order:
-/// the captured line first, then the authored bullets the user typed
-/// beneath it, then any clipboard children, and the schedule log last since
-/// it documents the whole block above it.
+/// Join the capture line with its child rows (authored bullets with their
+/// line-owned clip rows already spliced in), the parent line's clip rows,
+/// and its schedule log lines, in note order: the captured line first, then
+/// what the user typed beneath it, then the parent's clipboard children,
+/// and the schedule log last since it documents the whole block above it.
 pub(super) fn assemble_capture_block(
     capture_line: &str,
-    sub_bullet_lines: Option<&[String]>,
-    clip_lines: Option<&[String]>,
+    child_rows: &[BlockRow],
+    parent_clip_rows: &[BlockRow],
     schedule_log_lines: Option<&[String]>,
-) -> String {
-    let mut lines = vec![capture_line];
-    if let Some(sub_bullet_lines) = sub_bullet_lines {
-        lines.extend(sub_bullet_lines.iter().map(String::as_str));
-    }
-    if let Some(clip_lines) = clip_lines {
-        lines.extend(clip_lines.iter().map(String::as_str));
-    }
+) -> Vec<BlockRow> {
+    let mut rows =
+        vec![BlockRow::new(capture_line, output::PreviewRowRole::Parent)];
+    rows.extend(child_rows.iter().cloned());
+    rows.extend(parent_clip_rows.iter().cloned());
     if let Some(schedule_log_lines) = schedule_log_lines {
-        lines.extend(schedule_log_lines.iter().map(String::as_str));
+        rows.extend(rows_with_role(
+            schedule_log_lines,
+            output::PreviewRowRole::Log,
+        ));
     }
-    lines.join("\n")
+    rows
 }
 
 /// Carry authored and clipboard provenance through the new-task
-/// canonicalization pass. Equal lines keep their original role; moved lines
-/// are matched by text without indentation so filing into a drawer preserves
-/// provenance. Canonicalization-only rows such as a new Notes header are
-/// managed.
+/// canonicalization pass; see [`roles_after_reorder`]. Canonicalization-only
+/// rows such as a new Notes header are managed.
 fn preview_rows_after_reorder(
     before: &str,
     after: &str,
     source_roles: &[output::PreviewRowRole],
 ) -> Vec<output::PreviewRowJson> {
-    let before_lines = before.split('\n').collect::<Vec<_>>();
-    let after_lines = after.split('\n').collect::<Vec<_>>();
-    if before_lines.len() != source_roles.len() {
-        return Vec::new();
+    match roles_after_reorder(before, after, source_roles) {
+        Some(roles) => output::PreviewRowJson::from_block(after, &roles),
+        None => Vec::new(),
     }
-    let mut after_roles = vec![None; after_lines.len()];
-    let mut matched_before = vec![false; before_lines.len()];
-    for op in similar::capture_diff_slices(
-        similar::Algorithm::Myers,
-        &before_lines,
-        &after_lines,
-    ) {
-        if let similar::DiffOp::Equal {
-            old_index,
-            new_index,
-            len,
-        } = op
-        {
-            for offset in 0..len {
-                matched_before[old_index + offset] = true;
-                after_roles[new_index + offset] =
-                    Some(source_roles[old_index + offset]);
-            }
-        }
-    }
-    let mut moved_roles: HashMap<&str, VecDeque<output::PreviewRowRole>> =
-        HashMap::new();
-    for (index, line) in before_lines.iter().enumerate() {
-        if !matched_before[index] {
-            let key = line.trim_start();
-            if key.is_empty() {
-                continue;
-            }
-            moved_roles
-                .entry(key)
-                .or_default()
-                .push_back(source_roles[index]);
-        }
-    }
-    for (index, line) in after_lines.iter().enumerate() {
-        if after_roles[index].is_none() {
-            let key = line.trim_start();
-            after_roles[index] = moved_roles
-                .get_mut(key)
-                .and_then(VecDeque::pop_front)
-                .or(Some(output::PreviewRowRole::Managed));
-        }
-    }
-    let roles = after_roles
-        .into_iter()
-        .map(|role| role.unwrap_or(output::PreviewRowRole::Managed))
-        .collect::<Vec<_>>();
-    output::PreviewRowJson::from_block(after, &roles)
 }
 
 pub(super) fn resolve_new_task_drawer_bullets(
@@ -6123,6 +6003,12 @@ pub(super) fn resolve_new_task_drawer_bullets(
         let key = capture_drawers::drawer_key(&title);
         if let Some(&at) = key_at.get(&key) {
             groups[at].1.extend(nested);
+            // A repeated header's own `%c` still lands among that drawer's
+            // entries: it becomes a slot one level below the kept header,
+            // right after the entries it brought along.
+            if first.clip.is_some() {
+                groups[at].1.push(merged_drawer_clip_carrier(first));
+            }
             continue;
         }
         let mut header = first;
@@ -6138,6 +6024,28 @@ pub(super) fn resolve_new_task_drawer_bullets(
         out.extend(nested);
     }
     Ok(out)
+}
+
+/// The slot that carries a merged-away drawer header's `%c` into the kept
+/// drawer: no text of its own, one level below the header, keeping the
+/// header's request and source identity.
+fn merged_drawer_clip_carrier(header: AuthoredSubBullet) -> AuthoredSubBullet {
+    let depth = capture_language::AuthoredDepth::from_level(
+        header.depth.level().saturating_add(1),
+    )
+    .unwrap_or(header.depth);
+    AuthoredSubBullet {
+        body: String::new(),
+        depth,
+        task_id: None,
+        move_task: None,
+        move_choice: None,
+        drawer: None,
+        req: None,
+        clip: header.clip,
+        source: header.source,
+        slot: true,
+    }
 }
 
 /// Render a group's nested bullets beneath its head at `head` depth: each
@@ -6182,29 +6090,31 @@ fn render_existing_req_groups(
 }
 
 /// Render an admitted same-line requirement plus every authored child.
-/// Clipboard lines nest under the new requirement, after its authored
-/// children, so the vault bytes match the human preview.
+/// The requirement line's own clipboard rows nest under it after all of its
+/// authored children; a child's site follows that child's subtree, and a
+/// slot fills its own place, so the vault bytes match the human preview.
 fn render_same_line_req_block(
     item_body: &str,
     sub_bullets: &[AuthoredSubBullet],
-    clip_lines: Option<&[String]>,
+    clip_sites: &[PlannedClipSite],
     indent_unit: &str,
-) -> String {
-    let mut lines = vec![format!("- {}", item_body.trim())];
-    for bullet in sub_bullets {
-        let units = usize::from(bullet.depth.level());
-        lines.push(format!(
+) -> Result<String, CaptureError> {
+    let mut rows = vec![BlockRow::new(
+        format!("- {}", item_body.trim()),
+        output::PreviewRowRole::Parent,
+    )];
+    rows.extend(assemble_child_rows(sub_bullets, clip_sites, |bullet| {
+        format!(
             "{}- {}",
-            indent_unit.repeat(units),
+            indent_unit.repeat(bullet.depth.indent_units()),
             bullet.body.trim()
-        ));
-    }
-    if let Some(clip_lines) = clip_lines {
-        for line in clip_lines {
-            lines.push(line.clone());
-        }
-    }
-    lines.join("\n")
+        )
+    })?);
+    rows.extend(rows_with_role(
+        parent_site_lines(clip_sites),
+        output::PreviewRowRole::Clip,
+    ));
+    Ok(block_text(&rows))
 }
 
 /// Render a requirement group's bullets with indentation relative to its
@@ -6223,21 +6133,6 @@ fn render_req_subtree(
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// Render a new task's authored bullets beneath its task line: each bullet
-/// carries one `indent_unit` per authored level.
-pub(super) fn render_authored_sub_bullets(
-    sub_bullets: &[AuthoredSubBullet],
-    indent_unit: &str,
-) -> Vec<String> {
-    sub_bullets
-        .iter()
-        .map(|item| {
-            let indentation = indent_unit.repeat(item.depth.indent_units());
-            format!("{indentation}- {}", item.body)
-        })
-        .collect()
 }
 
 pub(super) fn capture_kind_label(kind: &CaptureKind) -> &'static str {
@@ -6705,26 +6600,15 @@ fn is_clip_note_capture(
     true
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn plan_multi_note_sub_bullet_item(
+/// Item-wide single-note markers never spread over every note, and the
+/// multi-note form places no clip site yet (that family is a later phase's
+/// work): refuse a schedule, a priority, any `%c` on any line, or `--clip`,
+/// in that order. Copy is personalized with the user's route (the shared
+/// resolver owns it). The item planner runs this before clipboard I/O.
+pub(super) fn refuse_multi_note_markers(
+    parsed: &ParsedCaptureText,
     request: &CaptureRequest,
-    parsed: ParsedCaptureText,
-    parsed_index: usize,
-    now: chrono::NaiveDateTime,
-    today: NaiveDate,
-    planner: &mut CaptureBatchPlanner,
-    warnings: &mut Vec<CaptureWarning>,
-    dependency_ctx: &mut DependencyContext,
-    task_theme_context: &mut CaptureTaskThemeContext,
-    sub_bullet_retype: Option<(
-        String,
-        ExistingTypeMarkerApplication,
-        Option<String>,
-        SubBulletTarget,
-    )>,
-) -> Result<PlannedCaptureItem, CaptureError> {
-    // Item-wide single-note markers never spread over every note. Copy
-    // is personalized with the user's route (shared resolver owns it).
+) -> Result<(), CaptureError> {
     if let Some(offset) = parsed.scheduled_offset {
         return Err(CaptureError::usage_code(
             crate::native::capture_language::multi_note_schedule_error_for(
@@ -6743,7 +6627,7 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             "multi_note_marker",
         ));
     }
-    if parsed.clip.is_some() {
+    if parsed.has_clip_site() {
         return Err(CaptureError::usage_code(
             crate::native::capture_language::multi_note_clip_message(
                 parsed.route.as_deref(),
@@ -6761,6 +6645,28 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             "multi_note_marker",
         ));
     }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn plan_multi_note_sub_bullet_item(
+    request: &CaptureRequest,
+    parsed: ParsedCaptureText,
+    parsed_index: usize,
+    now: chrono::NaiveDateTime,
+    today: NaiveDate,
+    planner: &mut CaptureBatchPlanner,
+    warnings: &mut Vec<CaptureWarning>,
+    dependency_ctx: &mut DependencyContext,
+    task_theme_context: &mut CaptureTaskThemeContext,
+    sub_bullet_retype: Option<(
+        String,
+        ExistingTypeMarkerApplication,
+        Option<String>,
+        SubBulletTarget,
+    )>,
+) -> Result<PlannedCaptureItem, CaptureError> {
+    refuse_multi_note_markers(&parsed, request)?;
     let CaptureKind::SubBullet {
         target: sub_bullet_target,
         section: glued_section,

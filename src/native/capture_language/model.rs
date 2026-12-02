@@ -890,6 +890,17 @@ pub(crate) struct ParsedCaptureText {
     pub(crate) merge_in: Option<MergeInClause>,
 }
 
+impl ParsedCaptureText {
+    /// True when any line of this item asks for the clipboard: the parent
+    /// line's `%c` or a line-owned child site. Planners that do not place
+    /// child sites refuse on this, never on the parent `.clip` alone, so a
+    /// child site can never be dropped silently.
+    pub(crate) fn has_clip_site(&self) -> bool {
+        self.clip.is_some()
+            || self.sub_bullets.iter().any(|bullet| bullet.clip.is_some())
+    }
+}
+
 /// One `<` merge-in clause: the arrow plus ordered sources.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MergeInClause {

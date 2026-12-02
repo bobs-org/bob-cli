@@ -37,7 +37,7 @@ pub(super) fn reject_pomodoro_merge_conflicts(
             "Pomodoro merge `=*` must be the whole capture item; remove extra text, markers, or child lines",
         ));
     }
-    if parsed.clip.is_some() {
+    if parsed.has_clip_site() {
         return Err(CaptureError::usage(
             "Pomodoro merge `=*` cannot be combined with %c; capture the merge alone",
         ));

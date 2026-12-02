@@ -31,7 +31,7 @@ pub(crate) use files::{
 pub(crate) use model::ClipHistoryEntryOutput;
 pub(crate) use model::{
     AttachmentKind, AttachmentOutput, ClipHistoryOutput, ClipMode, ClipOutput,
-    ClipPlan, ClipPlanError, ClipReservations, ClipStatus,
+    ClipPlan, ClipPlanError, ClipReservations, ClipRowStyle, ClipStatus,
 };
 pub(crate) use persist::{append_cleanup_message, cleanup_created};
 #[cfg(test)]

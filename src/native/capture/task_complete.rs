@@ -988,7 +988,7 @@ pub(super) fn reject_task_complete_conflicts(
         || request.forced_sub_bullet_target.is_some()
         || request.forced_drawer.is_some()
         || request.forced_clip.is_some()
-        || parsed.clip.is_some()
+        || parsed.has_clip_site()
         || parsed.scheduled_offset.is_some()
         || parsed.priority_level.is_some()
         || !parsed.sub_bullets.is_empty()

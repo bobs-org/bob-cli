@@ -46,7 +46,7 @@ pub(super) fn reject_task_toggle_conflicts(
             "task toggle capture cannot be combined with --clip",
         ));
     }
-    if parsed.clip.is_some() {
+    if parsed.has_clip_site() {
         return Err(CaptureError::usage(
             "task toggle capture cannot be combined with %c",
         ));
@@ -98,7 +98,7 @@ pub(super) fn reject_pomodoro_adjust_conflicts(
             "Pomodoro adjustment items must contain only the signed count (for example `+5`); remove extra text, markers, or child lines",
         ));
     }
-    if parsed.clip.is_some() {
+    if parsed.has_clip_site() {
         return Err(CaptureError::usage(
             "Pomodoro adjustment `+N`/`-N` cannot be combined with %c; capture the adjustment alone",
         ));
@@ -251,7 +251,7 @@ pub(super) fn reject_pomodoro_shift_conflicts(
             "Pomodoro shift items must contain only the operator (for example `++3` or `--`); remove extra text, markers, or child lines",
         ));
     }
-    if parsed.clip.is_some() {
+    if parsed.has_clip_site() {
         return Err(CaptureError::usage(
             "Pomodoro shift `++N`/`--N` cannot be combined with %c; capture the shift alone",
         ));

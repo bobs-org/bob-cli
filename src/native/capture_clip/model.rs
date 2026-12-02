@@ -49,6 +49,19 @@ pub(crate) struct AttachmentOutput {
     pub(crate) sha256: String,
 }
 
+/// How a site's clipboard text rows treat a leading checkbox. Bold drawer
+/// headers are defused for every style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClipRowStyle {
+    /// The grammar-40 parent-line site keeps today's documented bytes,
+    /// including a leading checkbox.
+    ParentLine,
+    /// A new line-owned anchor (note, requirement, drawer, nested bullet,
+    /// or slot) also escapes a leading checkbox, so pasted text never
+    /// becomes a requirement.
+    NewAnchor,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ClipStatus {

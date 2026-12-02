@@ -59,6 +59,7 @@ mod blocked_tasks;
 mod blocks_mirror;
 mod budget;
 pub(crate) mod cli;
+mod clip_sites;
 mod commit;
 
 #[cfg(test)]
@@ -139,6 +140,7 @@ use blocked_tasks::*;
 use blocks_mirror::*;
 use budget::*;
 use cli::*;
+use clip_sites::*;
 use commit::*;
 use dependencies::*;
 use dependency_drop::*;

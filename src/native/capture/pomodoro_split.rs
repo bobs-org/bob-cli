@@ -37,7 +37,7 @@ pub(super) fn reject_pomodoro_split_conflicts(
             "Pomodoro split `=/` must be the whole capture item; remove extra text, markers, or child lines",
         ));
     }
-    if parsed.clip.is_some() {
+    if parsed.has_clip_site() {
         return Err(CaptureError::usage(
             "Pomodoro split `=/` cannot be combined with %c; capture the split alone",
         ));

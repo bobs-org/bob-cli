@@ -389,6 +389,18 @@ fn clip_lines_for_note(
     indent: &str,
     warnings: &mut Vec<CaptureWarning>,
 ) -> Result<Vec<capture_clip::ClipPlan>, CaptureError> {
+    // Notebook notes place only their own line's `%c` until their writer
+    // adopts the shared site assembler; a child site here must never be
+    // dropped silently.
+    if parsed
+        .sub_bullets
+        .iter()
+        .any(|bullet| bullet.clip.is_some() || bullet.slot)
+    {
+        return Err(CaptureError::io(
+            "clip placement invariant failed: a notebook note places only its own line's `%c`",
+        ));
+    }
     let effective = plan::effective_clip_requests(parsed, request);
     plan::plan_clip_plans(
         &effective,
