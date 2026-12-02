@@ -173,7 +173,7 @@ fn fan_out_repeats_each_site_per_target() {
 
     let menu = super::menu_clip_disabled_per_site(&vault, draft);
     assert_eq!(menu, vec![None]);
-    let (parse_ok, parse_code, parse_anchors) =
+    let (parse_ok, parse_code, _, parse_anchors) =
         super::parse_clip(&vault, draft);
     assert!(parse_ok, "fan-out parses: {parse_code:?}");
     assert_eq!(

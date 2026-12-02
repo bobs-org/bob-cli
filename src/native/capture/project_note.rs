@@ -237,11 +237,114 @@ pub(super) fn plan_project_note_item(
     // Strip one leading tab from every planned clip line: task planning
     // nests one level below its parent task line, while a project-note
     // `## Tasks` row sits at column zero, so its children sit one tab
-    // shallower. Sections reuse the same stripped rows at their own edge.
+    // shallower.
     for site in &mut clip_sites {
         for line in &mut site.plan.output.lines {
             if let Some(stripped) = line.strip_prefix('\t') {
                 *line = stripped.to_string();
+            }
+        }
+    }
+    // Bold sections (`- **Research**`) render one level shallower than
+    // `## Tasks` rows (`nested_line(nested, owner_level + 1)`): strip one
+    // more leading tab from clips that land in a bold section so they sit
+    // at the section's edge. `## Tasks` rows keep the single strip above.
+    {
+        use std::collections::HashSet;
+        // Bullet indices that have a clip site.
+        let mut clipped: HashSet<usize> = HashSet::new();
+        for site in &clip_sites {
+            let ordinal = match site.site.owner {
+                super::clip_sites::ClipSiteOwner::Parent => continue,
+                super::clip_sites::ClipSiteOwner::Child { ordinal } => ordinal,
+            };
+            if let Some((index, _)) =
+                parsed.sub_bullets.iter().enumerate().find(|(idx, bullet)| {
+                    super::clip_sites::child_site_ordinal(*idx, bullet)
+                        == ordinal
+                })
+            {
+                clipped.insert(index);
+            }
+        }
+        // Group first-level owners with their nested lines, mirroring the
+        // renderer.
+        let mut section_indices: HashSet<usize> = HashSet::new();
+        let mut groups: Vec<(usize, Vec<usize>)> = Vec::new();
+        for (index, bullet) in parsed.sub_bullets.iter().enumerate() {
+            if bullet.depth.is_first() || groups.is_empty() {
+                groups.push((index, Vec::new()));
+            } else if let Some(last) = groups.last_mut() {
+                last.1.push(index);
+            }
+        }
+        for (owner_index, nested) in &groups {
+            let Some(owner) = parsed.sub_bullets.get(*owner_index) else {
+                continue;
+            };
+            if owner.move_task.is_some() || owner.move_choice.is_some() {
+                continue;
+            }
+            let owner_body = owner.body.trim();
+            let (checkbox, _) =
+                crate::native::capture_language::split_leading_checkbox(
+                    owner_body,
+                );
+            if owner.task_id.is_some() || checkbox.is_some() {
+                continue;
+            }
+            let bold_title =
+                crate::native::capture_drawers::drawer_body_title(owner_body)
+                    .filter(|(_, marker)| {
+                        *marker
+                    == crate::native::capture_drawers::DrawerMarker::Bold
+                    })
+                    .map(|(title, _)| title.to_string());
+            let Some(title) = bold_title else {
+                continue;
+            };
+            if crate::native::capture_project_note::normalize_project_section_title(
+                &title,
+            ) == "tasks"
+            {
+                continue;
+            }
+            let owner_has_clip = clipped.contains(owner_index);
+            if nested.is_empty() && !owner_has_clip {
+                continue;
+            }
+            section_indices.insert(*owner_index);
+            for nested_index in nested {
+                section_indices.insert(*nested_index);
+            }
+        }
+        if !section_indices.is_empty() {
+            // Map site ordinal back to bullet index to decide the extra strip.
+            for site in &mut clip_sites {
+                let ordinal = match site.site.owner {
+                    super::clip_sites::ClipSiteOwner::Parent => continue,
+                    super::clip_sites::ClipSiteOwner::Child { ordinal } => {
+                        ordinal
+                    }
+                };
+                let Some((bullet_index, _)) =
+                    parsed.sub_bullets.iter().enumerate().find(
+                        |(idx, bullet)| {
+                            super::clip_sites::child_site_ordinal(*idx, bullet)
+                                == ordinal
+                        },
+                    )
+                else {
+                    continue;
+                };
+                if !section_indices.contains(&bullet_index) {
+                    continue;
+                }
+                for line in &mut site.plan.output.lines {
+                    if let Some(stripped) = line.strip_prefix('\t') {
+                        *line = stripped.to_string();
+                    }
+                }
             }
         }
     }

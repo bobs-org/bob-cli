@@ -686,9 +686,18 @@ fn attach_line_owned_clip_site_diagnostics(
                 super::clip_placement::task_minting_slot_error(),
             )
         } else if site.role == super::clip_placement::ClipLineRole::ListHeader {
+            // Personalized teaching copy naming the header, identical to
+            // the resolver and the item parser.
+            let header_text = raw_item
+                .lines
+                .first()
+                .map(|line| {
+                    line.raw.text.split_whitespace().next().unwrap_or("")
+                })
+                .unwrap_or("");
             (
                 "list_header_marker",
-                super::clip_placement::list_header_clip_error(),
+                super::clip_placement::list_header_clip_error_for(header_text),
             )
         } else if site.role == super::clip_placement::ClipLineRole::Parent {
             // A note-less existing-task header files clip notes on the
@@ -4038,14 +4047,15 @@ fn attach_list_header_marker_diagnostic(
             (start, start + stray.len())
         })
     });
+    let message = if super::clip_placement::is_clip_token(stray) {
+        super::project_tasks::list_header_clip_marker_error(first_token)
+    } else {
+        list_header_marker_error(first_token, stray, first.body.trim())
+    };
     parsed.diagnostics.push(Diagnostic {
         severity: Severity::Error,
         code: "list_header_marker",
-        message: list_header_marker_error(
-            first_token,
-            stray,
-            first.body.trim(),
-        ),
+        message,
         range,
         rewrite: None,
     });

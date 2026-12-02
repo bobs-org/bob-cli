@@ -244,8 +244,9 @@ pub(super) fn reject_pomodoro_link_conflicts(
         CaptureKind::PomodoroLink { close: Some(_), .. }
     );
     if request.forced_clip.is_some() && link_closes {
-        return Err(CaptureError::usage(
+        return Err(CaptureError::usage_code(
             "Pomodoro link capture cannot be combined with --clip",
+            "invalid_pomodoro_link",
         ));
     }
     if request.forced_sub_bullet_target.is_some()
@@ -256,8 +257,9 @@ pub(super) fn reject_pomodoro_link_conflicts(
         ));
     }
     if parsed.has_clip_site() && link_closes {
-        return Err(CaptureError::usage(
+        return Err(CaptureError::usage_code(
             "Pomodoro link capture cannot be combined with %c",
+            "invalid_pomodoro_link",
         ));
     }
     if parsed.scheduled_offset.is_some() {

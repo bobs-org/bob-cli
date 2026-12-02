@@ -187,44 +187,60 @@ fn project_nested_requirement_clip_nests_under_the_requirement() {
 
 #[test]
 fn project_bold_section_clip_lands_under_the_section() {
-    let temp = TempDir::new("bob-cli-clip-projects-section");
-    let vault = temp.path().join("vault");
-    project_vault(&vault);
-    let sentinel = temp.path().join("sentinel");
-    let _ = fs::remove_file(&sentinel);
-    let clip = clipboard(temp.path(), &sentinel);
-    let draft = "@cash^newid@ New project\n- **Research** %c";
+    for (name, draft, destination, section) in [
+        (
+            "section-owner",
+            "@cash^newid@ New project\n- **Research** %c",
+            "## Research",
+            "## Research\n\n- hello from clipboard",
+        ),
+        (
+            "section-nested",
+            "@cash^newid@ New project\n- **Research**\n  - typed note %c",
+            "under “typed note” · note",
+            "## Research\n\n- typed note\n\t- hello from clipboard",
+        ),
+        (
+            "section-slot",
+            "@cash^newid@ New project\n- **Research**\n  - typed note\n  - %c",
+            "here, in place of this bullet",
+            "## Research\n\n- typed note\n- hello from clipboard",
+        ),
+    ] {
+        let temp =
+            TempDir::new(&format!("bob-cli-clip-projects-section-{name}"));
+        let vault = temp.path().join("vault");
+        project_vault(&vault);
+        let sentinel = temp.path().join("sentinel");
+        let _ = fs::remove_file(&sentinel);
+        let clip = clipboard(temp.path(), &sentinel);
 
-    assert_eq!(menu_enabled(&vault, draft), vec![None]);
-    assert_menu_lands(&vault, draft, "## Research");
-    let (ok, code, _) = parse_ok(&vault, draft);
-    assert!(ok, "parse refuses: {code:?}");
+        assert_eq!(menu_enabled(&vault, draft), vec![None], "{name}");
+        assert_menu_lands(&vault, draft, destination);
+        let (ok, code, _) = parse_ok(&vault, draft);
+        assert!(ok, "{name} parse refuses: {code:?}");
 
-    let mut command = bob_command();
-    command
-        .arg("capture")
-        .arg("-b")
-        .arg(&vault)
-        .arg("-f")
-        .arg("json")
-        .arg("--")
-        .arg(draft)
-        .env("BOB_CLIPBOARD_CMD", &clip)
-        .env_remove("BOB_CLIPBOARD_HISTORY_CMD")
-        .env("BOB_NOW", "2026-07-15 12:00:00");
-    let output = command.output().expect("run capture");
-    assert_success(&output);
-    let note = fs::read_to_string(vault.join("cash_newid.md"))
-        .expect("read new project note");
-    assert!(
-        note.contains("## Research") && note.contains("hello from clipboard"),
-        "clip must land under ## Research: {note}"
-    );
-    let research = note.split("## Research").nth(1).unwrap_or_default();
-    assert!(
-        research.contains("hello from clipboard"),
-        "clip must be inside the Research section: {note}"
-    );
+        let mut command = bob_command();
+        command
+            .arg("capture")
+            .arg("-b")
+            .arg(&vault)
+            .arg("-f")
+            .arg("json")
+            .arg("--")
+            .arg(draft)
+            .env("BOB_CLIPBOARD_CMD", &clip)
+            .env_remove("BOB_CLIPBOARD_HISTORY_CMD")
+            .env("BOB_NOW", "2026-07-15 12:00:00");
+        let output = command.output().expect("run capture");
+        assert_success(&output);
+        let note = fs::read_to_string(vault.join("cash_newid.md"))
+            .expect("read new project note");
+        assert!(
+            note.contains(section),
+            "{name}: clip must land at the section edge with exact bytes {section:?}: {note}"
+        );
+    }
 }
 
 #[test]

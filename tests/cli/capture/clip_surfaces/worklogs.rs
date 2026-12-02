@@ -446,10 +446,14 @@ fn all_link_tail_refuses_parent_clip() {
 #[test]
 fn link_close_stays_refused() {
     let surfaces =
-        super::assert_four_surfaces_refuse("link-close", "@bob:gap-time=x %c");
+        super::assert_four_surfaces("link-close", "@bob:gap-time=x %c", false);
     assert_eq!(
         surfaces.parse_code.as_deref(),
         Some("invalid_pomodoro_link")
+    );
+    assert_eq!(
+        surfaces.menu_disabled.as_deref(),
+        Some("Pomodoro link capture cannot be combined with %c")
     );
 }
 
@@ -540,6 +544,121 @@ fn past_inline_entry_accepts_clip() {
         "past inline day note must contain clipboard text:\n{day_after}"
     );
     assert!(sentinel.exists(), "past inline must read the clipboard");
+}
+
+#[test]
+fn human_close_prints_entry_clip_lines() {
+    let (_temp, vault, day_file) =
+        close_worked_vault("bob-cli-clip-worklog-human-entry");
+    let sentinel = vault.parent().unwrap().join("sentinel");
+    let _ = fs::remove_file(&sentinel);
+    let clipboard =
+        clipboard_with_sentinel(vault.parent().unwrap(), CLIP_BYTES, &sentinel);
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("--dry-run")
+        .arg("--")
+        .arg("x Fixed the parser panic %c")
+        .env("BOB_CLIPBOARD_CMD", &clipboard)
+        .env_remove("BOB_CLIPBOARD_HISTORY_CMD")
+        .env("BOB_NOW", CLOSE_NOW)
+        .env("BOB_DAY_FILE", &day_file)
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("run human close dry-run");
+    assert_success(&output);
+    let out = stdout(&output);
+    assert!(
+        out.contains("Fixed the parser panic"),
+        "human must print the stamped entry: {out}"
+    );
+    assert!(
+        out.contains("hello from clipboard"),
+        "human must print the entry clip line beneath it: {out}"
+    );
+    let entry_pos = out.find("Fixed the parser panic").expect("entry");
+    let clip_pos = out.find("hello from clipboard").expect("clip");
+    assert!(clip_pos > entry_pos, "clip must follow its entry: {out}");
+}
+
+#[test]
+fn human_close_prints_detail_clip_lines() {
+    let (_temp, vault, day_file) =
+        close_worked_vault("bob-cli-clip-worklog-human-detail");
+    let sentinel = vault.parent().unwrap().join("sentinel");
+    let _ = fs::remove_file(&sentinel);
+    let clipboard =
+        clipboard_with_sentinel(vault.parent().unwrap(), CLIP_BYTES, &sentinel);
+    let draft = "x\n- 1 wired the lexer\n  - benchmark %c";
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("--dry-run")
+        .arg("--")
+        .arg(draft)
+        .env("BOB_CLIPBOARD_CMD", &clipboard)
+        .env_remove("BOB_CLIPBOARD_HISTORY_CMD")
+        .env("BOB_NOW", CLOSE_NOW)
+        .env("BOB_DAY_FILE", &day_file)
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("run human detail dry-run");
+    assert_success(&output);
+    let out = stdout(&output);
+    assert!(out.contains("benchmark"), "human must print detail: {out}");
+    assert!(
+        out.contains("hello from clipboard"),
+        "human must print the detail clip beneath it: {out}"
+    );
+    let detail_pos = out.find("benchmark").expect("detail");
+    let clip_pos = out.find("hello from clipboard").expect("clip");
+    assert!(
+        clip_pos > detail_pos,
+        "detail clip must follow its detail: {out}"
+    );
+}
+
+#[test]
+fn human_past_prints_entry_clip_lines() {
+    let temp = TempDir::new("bob-cli-clip-worklog-human-past");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(vault.join("2026")).expect("create vault");
+    write_toggle_task_settings(&vault);
+    write_file(
+        &vault.join("bob.md"),
+        "## Tasks\n\n- [ ] #task First [created::2026-11-01] ^t1\n",
+    );
+    let day_file = vault.join("2026").join("20261104.md");
+    write_file(
+        &day_file,
+        "## Pomodoros\n- [ ] () — BUILD\n\t- [[bob#^t1]]\n",
+    );
+    let sentinel = temp.path().join("sentinel");
+    let clipboard = clipboard_with_sentinel(temp.path(), CLIP_BYTES, &sentinel);
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("--dry-run")
+        .arg("--")
+        .arg("x=build Fixed %c")
+        .env("BOB_CLIPBOARD_CMD", &clipboard)
+        .env_remove("BOB_CLIPBOARD_HISTORY_CMD")
+        .env("BOB_NOW", "2026-11-04 09:21:00")
+        .env("BOB_DAY_FILE", &day_file)
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("run human past dry-run");
+    assert_success(&output);
+    let out = stdout(&output);
+    assert!(out.contains("Fixed"), "past human must print entry: {out}");
+    assert!(
+        out.contains("hello from clipboard"),
+        "past human must print the clip beneath it: {out}"
+    );
 }
 
 #[test]

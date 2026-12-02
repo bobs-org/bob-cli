@@ -298,6 +298,13 @@ pub(crate) fn list_header_marker_error(
     )
 }
 
+/// A route marker plus `%c` on the header line: the header takes no clip.
+pub(crate) fn list_header_clip_marker_error(header: &str) -> String {
+    format!(
+        "`{header}` heads a list, so it takes no `%c`: put `%c` on each bullet that should clip"
+    )
+}
+
 /// A route-changing marker on a list bullet.
 pub(crate) fn list_bullet_marker_error(
     header: &str,

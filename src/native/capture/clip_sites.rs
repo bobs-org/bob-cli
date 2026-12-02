@@ -279,7 +279,8 @@ pub(super) fn plan_clip_sites(
 
 /// Fill each planned site's source identity, wire anchor, and display
 /// target from the parsed item. Call after [`plan_clip_sites`] so JSON
-/// `clips[]` and parse-span anchors share one model.
+/// `clips[]` and parse-span anchors share one model. Targets use the same
+/// shared destination core as the `%` menu, keyed by the anchor.
 pub(super) fn attach_clip_site_wires(
     sites: &mut [PlannedClipSite],
     parsed: &ParsedCaptureText,
@@ -303,12 +304,7 @@ pub(super) fn attach_clip_site_wires(
                     ),
                     text: parsed.body.clone(),
                 };
-                planned.target =
-                    capture_language::clip_placement::clip_target_label(
-                        &parsed.kind,
-                        parsed.route.as_deref(),
-                        &parsed.body,
-                    );
+                planned.target = planner_parent_target(parsed);
             }
             ClipSiteOwner::Child { ordinal } => {
                 let Some(bullet) =
@@ -338,14 +334,27 @@ pub(super) fn attach_clip_site_wires(
                     text: bullet.body.clone(),
                 };
                 planned.target =
-                    capture_language::clip_placement::clip_target_label(
-                        &parsed.kind,
-                        parsed.route.as_deref(),
-                        &bullet.body,
+                    capture_language::clip_placement::bullet_clip_destination(
+                        bullet,
+                        capture_language::clip_placement::drawer_is_note_section_kind(
+                            &parsed.kind,
+                        ),
+                        capture_language::clip_placement::is_project_note_kind(
+                            &parsed.kind,
+                        ),
                     );
             }
         }
     }
+}
+
+/// Parent `clips[].target` via the shared menu destination core.
+fn planner_parent_target(parsed: &ParsedCaptureText) -> String {
+    capture_language::clip_placement::clip_parent_target_for_kind(
+        &parsed.kind,
+        &parsed.body,
+        parsed.route.as_deref(),
+    )
 }
 
 /// Legacy `clip` plus per-site `clips[]` from one planned item. A single

@@ -922,6 +922,32 @@ pub(super) fn parse_capture_item<'a>(
                     error,
                 ));
             }
+            // Line-owned `%c` refusals decide their code at the source,
+            // matching the editor's sentence exactly (no substring table).
+            if error == POMODORO_LINK_CLIP_CONFLICT_ERROR {
+                return Err(CaptureItemParseError::coded(
+                    "invalid_pomodoro_link",
+                    error,
+                ));
+            }
+            if error == EXPLICIT_TOGGLE_ONLY_MARKER_ERROR {
+                return Err(CaptureItemParseError::coded(
+                    "unsupported_explicit_toggle",
+                    error,
+                ));
+            }
+            if error == super::snooze::snooze_existing_clip_error() {
+                return Err(CaptureItemParseError::coded(
+                    super::snooze::INVALID_SNOOZE_CODE,
+                    error,
+                ));
+            }
+            if error == super::directive::directive_not_applicable_error() {
+                return Err(CaptureItemParseError::coded(
+                    "directive_not_applicable",
+                    error,
+                ));
+            }
             // Keep the established parser's diagnostics for malformed
             // underlying forms. Marker-only items are handled above so they
             // never collapse to the generic missing-text copy.
@@ -1388,6 +1414,13 @@ fn list_header_marker_from_item(
             classify_authored_line(line.raw)
             && authored.depth.is_first()
         {
+            if super::clip_placement::is_clip_token(&stray) {
+                return Some(
+                    super::project_tasks::list_header_clip_marker_error(
+                        first.text,
+                    ),
+                );
+            }
             return Some(list_header_marker_error(
                 first.text,
                 &stray,
@@ -2148,6 +2181,11 @@ fn list_header_marker_from_resolved(
         .iter()
         .find(|sub| sub.depth.is_first())
         .map(|sub| sub.body.trim())?;
+    if super::clip_placement::is_clip_token(&stray) {
+        return Some(super::project_tasks::list_header_clip_marker_error(
+            first,
+        ));
+    }
     Some(list_header_marker_error(first, &stray, bullet))
 }
 

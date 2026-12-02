@@ -161,58 +161,6 @@ pub(crate) fn clipboard_with_sentinel(
     script
 }
 
-/// Agreement-to-refuse for permanently refused contexts whose parse and
-/// execute codes predate the single-resolver contract (explicit toggles
-/// and existing-task snooze classify differently in the editor): every
-/// surface refuses and the clipboard stays untouched, but codes are not
-/// unified yet.
-pub(crate) fn assert_four_surfaces_refuse(name: &str, draft: &str) -> Surfaces {
-    let temp = TempDir::new(&format!("bob-cli-clip-surfaces-{name}"));
-    let vault = temp.path().join("vault");
-    fixture_vault(&vault);
-    let sentinel = temp.path().join("sentinel");
-    let _ = fs::remove_file(&sentinel);
-    let clipboard = clipboard_with_sentinel(
-        temp.path(),
-        "hello from clipboard\n",
-        &sentinel,
-    );
-
-    let menu_per_site = menu_clip_disabled_per_site(&vault, draft);
-    assert!(
-        !menu_per_site.is_empty()
-            && menu_per_site.iter().all(|site| site.is_some()),
-        "{name}: every site must be menu-disabled for {draft:?} (menu: {menu_per_site:?})"
-    );
-    let (parse_ok, parse_code, parse_anchors) = parse_clip(&vault, draft);
-    let (dry_run_ok, dry_run_code, _) = dry_run_clip(&vault, draft, &clipboard);
-    let _ = fs::remove_file(&sentinel);
-    let (commit_ok, commit_code, _) = commit_clip(&vault, draft, &clipboard);
-    assert!(
-        !parse_ok && !dry_run_ok && !commit_ok,
-        "{name}: every surface must refuse {draft:?} (parse: {parse_code:?}, dry-run: {dry_run_code:?}, commit: {commit_code:?})"
-    );
-    assert!(
-        !sentinel.exists(),
-        "{name}: refused draft must never read the clipboard: {draft:?}"
-    );
-    Surfaces {
-        menu_disabled: menu_per_site.first().cloned().flatten(),
-        menu_per_site,
-        menu_details: Vec::new(),
-        block_clip_rows: Vec::new(),
-        parse_code,
-        parse_anchors,
-        dry_run_code,
-        commit_code,
-        sentinel_touched: false,
-        preview_rows: Vec::new(),
-        clip_anchors: Vec::new(),
-        committed: std::collections::BTreeMap::new(),
-        dry_run_json: None,
-    }
-}
-
 /// Byte ranges of every `%c` / `%c<N>` token in the draft.
 fn clip_token_sites(draft: &str) -> Vec<(usize, usize)> {
     let bytes = draft.as_bytes();
@@ -324,7 +272,7 @@ pub(crate) struct ClipAnchor {
 fn parse_clip(
     vault: &std::path::Path,
     draft: &str,
-) -> (bool, Option<String>, Vec<ClipAnchor>) {
+) -> (bool, Option<String>, Option<String>, Vec<ClipAnchor>) {
     let output = bob_command()
         .arg("capture-parse")
         .arg("-f")
@@ -365,11 +313,53 @@ fn parse_clip(
         })
         .unwrap_or_default();
     if errors.is_empty() {
-        (true, None, anchors)
+        (true, None, None, anchors)
     } else {
         let code = errors[0]["code"].as_str().map(str::to_string);
-        (false, code, anchors)
+        let message = errors[0]["message"].as_str().map(str::to_string);
+        (false, code, message, anchors)
     }
+}
+
+/// Strip the `capture item N starting on line M: ` prefix from dry-run and
+/// commit errors so they compare with the bare menu and parse sentences.
+fn strip_item_prefix(error: &str) -> &str {
+    if let Some(starting) = error.find("starting on line ") {
+        let after = &error[starting..];
+        if let Some(colon) = after.find(": ") {
+            return after[colon + 2..].trim();
+        }
+    }
+    error.trim()
+}
+
+/// Strip a `%` menu `%c` row `detail` to its destination: the menu detail
+/// without the leading `→ ` and without the trailing `· %cN …` count hint.
+fn strip_menu_destination(detail: &str) -> &str {
+    let without_arrow = detail.strip_prefix("→ ").unwrap_or(detail).trim();
+    if let Some(hint) = without_arrow.find(" · `%c") {
+        without_arrow[..hint].trim()
+    } else {
+        without_arrow
+    }
+}
+
+/// Every `clips[].target` across all captured items, in item then site
+/// order. Fan-out repeats the same site per target; callers compare each
+/// item's sites against the menu destinations.
+fn clip_targets(json: &serde_json::Value) -> Vec<Vec<String>> {
+    capture_items(json)
+        .into_iter()
+        .map(|item| {
+            item["clips"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|site| site["target"].as_str().unwrap_or("").to_string())
+                .collect()
+        })
+        .collect()
 }
 
 /// Every per-site `clips[]` anchor across all captured items, in order.
@@ -402,7 +392,12 @@ fn dry_run_clip(
     vault: &std::path::Path,
     draft: &str,
     clipboard: &std::path::Path,
-) -> (bool, Option<String>, Option<serde_json::Value>) {
+) -> (
+    bool,
+    Option<String>,
+    Option<String>,
+    Option<serde_json::Value>,
+) {
     let output = bob_command()
         .arg("capture")
         .arg("-b")
@@ -420,7 +415,7 @@ fn dry_run_clip(
     if output.status.success() {
         let json = serde_json::from_str(stdout(&output).trim())
             .expect("dry-run capture JSON");
-        (true, None, Some(json))
+        (true, None, None, Some(json))
     } else {
         let json =
             serde_json::from_str::<serde_json::Value>(stdout(&output).trim())
@@ -428,7 +423,10 @@ fn dry_run_clip(
         let code = json
             .as_ref()
             .and_then(|json| json["code"].as_str().map(str::to_string));
-        (false, code, json)
+        let message = json
+            .as_ref()
+            .and_then(|json| json["error"].as_str().map(str::to_string));
+        (false, code, message, json)
     }
 }
 
@@ -436,7 +434,12 @@ fn commit_clip(
     vault: &std::path::Path,
     draft: &str,
     clipboard: &std::path::Path,
-) -> (bool, Option<String>, Option<serde_json::Value>) {
+) -> (
+    bool,
+    Option<String>,
+    Option<String>,
+    Option<serde_json::Value>,
+) {
     let output = bob_command()
         .arg("capture")
         .arg("-b")
@@ -453,7 +456,7 @@ fn commit_clip(
     if output.status.success() {
         let json = serde_json::from_str(stdout(&output).trim())
             .expect("committed capture JSON");
-        (true, None, Some(json))
+        (true, None, None, Some(json))
     } else {
         let json =
             serde_json::from_str::<serde_json::Value>(stdout(&output).trim())
@@ -461,7 +464,10 @@ fn commit_clip(
         let code = json
             .as_ref()
             .and_then(|json| json["code"].as_str().map(str::to_string));
-        (false, code, json)
+        let message = json
+            .as_ref()
+            .and_then(|json| json["error"].as_str().map(str::to_string));
+        (false, code, message, json)
     }
 }
 
@@ -596,13 +602,14 @@ pub(crate) fn assert_four_surfaces_with(
         .map(|(_, detail)| detail)
         .collect::<Vec<_>>();
     let menu_disabled = menu_per_site.first().cloned().flatten();
-    let (parse_ok, parse_code, parse_anchors) = parse_clip(&vault, draft);
-    let (dry_run_ok, dry_run_code, dry_run_json) =
+    let (parse_ok, parse_code, parse_message, parse_anchors) =
+        parse_clip(&vault, draft);
+    let (dry_run_ok, dry_run_code, dry_run_message, dry_run_json) =
         dry_run_clip(&vault, draft, &clipboard);
     // The dry run already ran the scripted clipboard on accepted drafts;
     // reset the sentinel so the commit's own read is what we observe.
     let _ = fs::remove_file(&sentinel);
-    let (commit_ok, commit_code, commit_json) =
+    let (commit_ok, commit_code, commit_message, commit_json) =
         commit_clip(&vault, draft, &clipboard);
     let sentinel_touched = sentinel.exists();
 
@@ -659,10 +666,44 @@ pub(crate) fn assert_four_surfaces_with(
             "{name}: dry-run and commit block-row clip provenance differ for {draft:?}"
         );
         assert_block_rows_name_clip_sites(name, dry_run);
-        for (site, detail) in menu_details.iter().enumerate() {
-            assert!(
-                detail.starts_with("→ "),
-                "{name}: accepted site {site} must name its destination in the menu for {draft:?}: {detail:?}"
+        let menu_destinations: Vec<String> = menu_details
+            .iter()
+            .enumerate()
+            .map(|(site, detail)| {
+                assert!(
+                    detail.starts_with("→ "),
+                    "{name}: accepted site {site} must name its destination in the menu for {draft:?}: {detail:?}"
+                );
+                strip_menu_destination(detail).to_string()
+            })
+            .collect();
+        // Fan-out repeats the same site per target; list bullets split
+        // sites across items with some items carrying no clip.
+        for (which, targets) in [
+            ("dry-run", clip_targets(dry_run)),
+            ("commit", clip_targets(commit)),
+        ] {
+            if targets.iter().all(|item| item.is_empty()) {
+                assert!(
+                    menu_destinations.is_empty(),
+                    "{name}: {which} carries no clips but the menu names destinations for {draft:?}: {menu_destinations:?}"
+                );
+                continue;
+            }
+            let non_empty: Vec<&Vec<String>> =
+                targets.iter().filter(|item| !item.is_empty()).collect();
+            if non_empty.iter().all(|item| **item == menu_destinations) {
+                // Single item or fan-out: every carrying item repeats the
+                // full menu destinations.
+                continue;
+            }
+            // List split: sites spread across items; concatenated must
+            // still equal the menu destinations.
+            let concatenated: Vec<String> =
+                targets.into_iter().flatten().collect();
+            assert_eq!(
+                concatenated, menu_destinations,
+                "{name}: {which} concatenated clips[].target must equal the menu destinations for {draft:?}"
             );
         }
     } else {
@@ -673,6 +714,34 @@ pub(crate) fn assert_four_surfaces_with(
         assert_eq!(
             dry_run_code, commit_code,
             "{name}: dry-run and commit codes differ for {draft:?}"
+        );
+        let parse_sentence = parse_message.clone().unwrap_or_default();
+        assert!(
+            !parse_sentence.is_empty(),
+            "{name}: refused draft must carry a parse sentence for {draft:?}"
+        );
+        for (site, disabled) in menu_per_site.iter().enumerate() {
+            assert_eq!(
+                disabled.as_deref().unwrap_or_default(),
+                parse_sentence,
+                "{name}: menu site {site} sentence differs from parse for {draft:?}"
+            );
+        }
+        let dry_sentence = dry_run_message
+            .as_deref()
+            .map(strip_item_prefix)
+            .unwrap_or_default();
+        assert_eq!(
+            dry_sentence, parse_sentence,
+            "{name}: stripped dry-run sentence differs from parse for {draft:?} (dry: {dry_run_message:?})"
+        );
+        let commit_sentence = commit_message
+            .as_deref()
+            .map(strip_item_prefix)
+            .unwrap_or_default();
+        assert_eq!(
+            commit_sentence, parse_sentence,
+            "{name}: stripped commit sentence differs from parse for {draft:?} (commit: {commit_message:?})"
         );
         assert!(
             !sentinel_touched,

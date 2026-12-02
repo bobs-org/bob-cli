@@ -286,6 +286,123 @@ pub(super) fn map_close_plan_error(
     }
 }
 
+/// Clipboard lines for one close task's human output, aligned with its
+/// typed entries and details. Matched from the expanded `CloseLogEntries`
+/// (which carry `clip_lines`) by entry text containment and detail text
+/// equality; slots that expanded into entries already print as entries.
+fn close_task_clip_lines(
+    typed_work_log: &[String],
+    typed_work_log_details: &[Vec<String>],
+    task_index: Option<u32>,
+    log: &[capture_language::CloseLogEntry],
+) -> (Vec<Vec<String>>, Vec<Vec<Vec<String>>>) {
+    let mut entry_clips = Vec::new();
+    let mut detail_clips = Vec::new();
+    for (position, typed_entry) in typed_work_log.iter().enumerate() {
+        // Find the log entry whose text appears in the dated typed entry.
+        // Star entries (`all`) match every task by text.
+        let mut matched: Option<&capture_language::CloseLogEntry> = None;
+        for entry in log {
+            if entry.clip_lines.is_empty() {
+                // Slots that expanded have no clip_lines; they already
+                // print as entries/details.
+                let has_detail_clips = entry
+                    .detail_clips
+                    .iter()
+                    .any(|detail| !detail.clip_lines.is_empty());
+                if !has_detail_clips {
+                    // Still check details below for non-slot details?
+                    // For entries with no clips at all, skip unless this
+                    // typed entry matches by text and has detail clips.
+                    // Fall through to text matching to allow detail-only
+                    // matches.
+                    if entry.text.is_empty() {
+                        continue;
+                    }
+                }
+            }
+            // Match by index when both sides name a task number, else by
+            // text containment (dated typed entries contain the raw text).
+            let index_matches = match (task_index, entry.index) {
+                (Some(task_index), Some(entry_index)) => {
+                    task_index == entry_index
+                }
+                _ => true,
+            };
+            if !index_matches {
+                continue;
+            }
+            if typed_entry.contains(&entry.text)
+                || entry.text.contains(typed_entry.as_str())
+                || entry.all && typed_entry.contains(&entry.text)
+            {
+                matched = Some(entry);
+                break;
+            }
+        }
+        // Fall back to text-only matching when index matching found nothing
+        // (e.g. star entries with no index).
+        let matched = matched.or_else(|| {
+            log.iter().find(|entry| {
+                !entry.clip_lines.is_empty()
+                    && !entry.text.is_empty()
+                    && typed_entry.contains(&entry.text)
+            })
+        });
+        let clips = matched
+            .map(|entry| entry.clip_lines.clone())
+            .unwrap_or_default();
+        entry_clips.push(clips);
+        let typed_details = typed_work_log_details
+            .get(position)
+            .cloned()
+            .unwrap_or_default();
+        let mut detail_row = Vec::new();
+        for typed_detail in &typed_details {
+            let mut found = Vec::new();
+            if let Some(entry) = matched {
+                for detail in &entry.detail_clips {
+                    if detail.clip_lines.is_empty() {
+                        continue;
+                    }
+                    if let Some(text) = entry.details.get(detail.index) {
+                        if text == typed_detail
+                            || typed_detail.contains(text.as_str())
+                        {
+                            found = detail.clip_lines.clone();
+                            break;
+                        }
+                    }
+                }
+                // Fall back to any detail in any log entry with matching
+                // text and clips (for star/detail-only matches).
+                if found.is_empty() {
+                    for other in log {
+                        for detail in &other.detail_clips {
+                            if detail.clip_lines.is_empty() {
+                                continue;
+                            }
+                            if let Some(text) = other.details.get(detail.index)
+                            {
+                                if text == typed_detail {
+                                    found = detail.clip_lines.clone();
+                                    break;
+                                }
+                            }
+                        }
+                        if !found.is_empty() {
+                            break;
+                        }
+                    }
+                }
+            }
+            detail_row.push(found);
+        }
+        detail_clips.push(detail_row);
+    }
+    (entry_clips, detail_clips)
+}
+
 pub(super) fn build_close_summary_json(
     spec: &PomodoroCloseSpec,
     day_relative: &str,
@@ -368,26 +485,36 @@ pub(super) fn build_close_summary_json(
         .summary
         .tasks
         .iter()
-        .map(|task| PomodoroCloseTaskJson {
-            role: task.role.as_str(),
-            block_link: task.block_link.clone(),
-            ledger_line: task.ledger_line,
-            index: task.index,
-            resolved: task.resolved,
-            relative_target: task.relative_target.clone(),
-            block_id: task.block_id.clone(),
-            text: task.text.clone(),
-            previous_status_symbol: task.previous_status_symbol,
-            previous_status_name: task.previous_status_name.clone(),
-            status_symbol: task.status_symbol,
-            status_name: task.status_name.clone(),
-            status_changed: task.status_changed,
-            carried: task.carried,
-            work_log: task.work_log.clone(),
-            work_log_created: task.work_log_created,
-            typed_work_log: task.typed_work_log.clone(),
-            typed_work_log_details: task.typed_work_log_details.clone(),
-            warning: task.warning.clone(),
+        .map(|task| {
+            let (clips, detail_clips) = close_task_clip_lines(
+                &task.typed_work_log,
+                &task.typed_work_log_details,
+                task.index,
+                &spec.log,
+            );
+            PomodoroCloseTaskJson {
+                role: task.role.as_str(),
+                block_link: task.block_link.clone(),
+                ledger_line: task.ledger_line,
+                index: task.index,
+                resolved: task.resolved,
+                relative_target: task.relative_target.clone(),
+                block_id: task.block_id.clone(),
+                text: task.text.clone(),
+                previous_status_symbol: task.previous_status_symbol,
+                previous_status_name: task.previous_status_name.clone(),
+                status_symbol: task.status_symbol,
+                status_name: task.status_name.clone(),
+                status_changed: task.status_changed,
+                carried: task.carried,
+                work_log: task.work_log.clone(),
+                work_log_created: task.work_log_created,
+                typed_work_log: task.typed_work_log.clone(),
+                typed_work_log_details: task.typed_work_log_details.clone(),
+                typed_work_log_clips: clips,
+                typed_work_log_detail_clips: detail_clips,
+                warning: task.warning.clone(),
+            }
         })
         .collect();
     let mut carried_links: Vec<_> = ledger
@@ -2192,10 +2319,52 @@ fn clip_body_lines(output: &capture_clip::ClipOutput) -> Vec<String> {
         .collect()
 }
 
+/// Work Log `clips[].target` via the shared menu destination core.
+/// Detail slots replace their bullet (`here, in place of this bullet`);
+/// entry slots and empty parents name the one-entry-per-line destination;
+/// entries name `Work Log · <label>`; details name `under … · Work Log`.
+fn worklog_site_target(
+    site: &capture_language::clip_placement::ClipLineSite,
+    log: &[capture_language::CloseLogEntry],
+) -> String {
+    use capture_language::clip_placement as placement;
+    // Detail sites carry depth 2 and their detail text in `site.text`.
+    if site.depth == 2 {
+        if site.is_slot {
+            return placement::IN_PLACE_DESTINATION.to_string();
+        }
+        return placement::worklog_detail_destination(&site.text);
+    }
+    // Entry sites match an entry source; slots name the one-entry
+    // destination, others name `Work Log · <label>`.
+    for entry in log {
+        if entry.source.as_ref() == Some(&site.source) {
+            if site.is_slot || entry.slot {
+                return placement::worklog_parent_destination("");
+            }
+            let label = placement::work_log_entry_label(entry);
+            return placement::worklog_entry_destination(&label);
+        }
+        for detail in &entry.detail_clips {
+            if detail.source.as_ref() == Some(&site.source) {
+                if site.is_slot || detail.slot {
+                    return placement::IN_PLACE_DESTINATION.to_string();
+                }
+                if let Some(text) = entry.details.get(detail.index) {
+                    return placement::worklog_detail_destination(text);
+                }
+                return placement::worklog_detail_destination(&site.text);
+            }
+        }
+    }
+    // No entry or detail owns this site: it is the parent line.
+    placement::worklog_parent_destination(&site.text)
+}
+
 pub(super) fn plan_and_expand_close_log_clips(
     log: &mut Vec<capture_language::CloseLogEntry>,
     body: &str,
-    kind: &CaptureKind,
+    _kind: &CaptureKind,
     parent_clip: Option<ClipRequest>,
     request: &CaptureRequest,
     clip_snapshot: &mut ClipSnapshot,
@@ -2257,9 +2426,7 @@ pub(super) fn plan_and_expand_close_log_clips(
                 },
                 text: site.text.clone(),
             };
-            let target = capture_language::clip_placement::clip_target_label(
-                kind, None, &site.text,
-            );
+            let target = worklog_site_target(&site, log);
             PlannedClipSite {
                 site: EffectiveClipSite {
                     owner: if source.ordinal == 0 {

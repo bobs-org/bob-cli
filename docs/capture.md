@@ -8811,7 +8811,9 @@ clip. Mixed modes fall back to `"lines"`. Additive `clips[]` lists each
 site as `{site, anchor, target, clip}` in draft order. `site` is the
 source ordinal (the parent line is `0`). `anchor` is `{line, kind, text}`
 with `kind` one of `task`, `note`, `requirement`, `drawer`,
-`existing_task`, `slot`, or `work_log`. A single site keeps `clip` byte-identical to
+`existing_task`, `slot`, or `work_log`. `target` is the same destination
+the `%c` menu row names (the menu `detail` without the leading `→ ` and
+without the trailing `· %cN …` count hint). A single site keeps `clip` byte-identical to
 that site and still emits the one-element `clips[]`. Items without `%c`
 omit both. Clip rows written into an existing block carry the additive
 `clip: {item, site}` field on `task_blocks`, `pomodoro_blocks`, and

@@ -140,7 +140,7 @@ fn line_owned_child_clip_does_not_fold_onto_parent() {
     assert_eq!(anchor.kind.as_str(), "note");
     assert_eq!(anchor.text, "child note");
     assert_eq!(anchor.line, 2);
-    assert_eq!(placements[0].target_label, "under “child note”");
+    assert_eq!(placements[0].target_label, "under “child note” · note");
 }
 
 #[test]
@@ -194,7 +194,7 @@ fn line_owned_list_header_teaches_per_bullet_clip() {
     let error = line_owned("@notes %c\n- a").expect_err("header");
     assert_eq!(
         error,
-        super::super::clip_placement::list_header_clip_error()
+        super::super::clip_placement::list_header_clip_error_for("@notes")
     );
 }
 

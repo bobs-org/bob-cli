@@ -287,7 +287,10 @@ fn stage_one_candidates(
             );
         }
         if token == "%c" && has_other_clip_on_line(request) {
-            disabled = Some("`%c` may appear once per line.".to_string());
+            disabled = Some(
+                capture_language::clip_placement::same_line_clip_duplicate_error(
+                ),
+            );
         }
         let mut replacement = if disabled.is_some() {
             String::new()

@@ -29,9 +29,9 @@ fn same_line_duplicate_clip_refuses_per_line() {
     assert_eq!(surfaces.menu_per_site.len(), 2);
     for disabled in &surfaces.menu_per_site {
         let disabled = disabled.as_deref().expect("menu refuses each site");
-        assert!(
-            disabled.contains("once per line"),
-            "menu teaches the per-line rule: {disabled}"
+        assert_eq!(
+            disabled, "`%c` may appear once per line",
+            "menu teaches the per-line rule"
         );
     }
     assert!(!surfaces.sentinel_touched);

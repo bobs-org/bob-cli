@@ -157,6 +157,16 @@ pub(super) struct PomodoroCloseTaskJson {
     /// `typed_work_log`; omitted when no typed entry has details.
     #[serde(default, skip_serializing_if = "typed_work_log_details_is_empty")]
     pub(super) typed_work_log_details: Vec<Vec<String>>,
+    /// Clipboard lines each typed entry filed, aligned 1:1 with
+    /// `typed_work_log`. Skipped in JSON so the contract stays byte-identical;
+    /// the human printer renders them beneath their entry after its details.
+    #[serde(skip)]
+    pub(super) typed_work_log_clips: Vec<Vec<String>>,
+    /// Clipboard lines each typed detail filed, aligned with
+    /// `typed_work_log_details` (entry then detail). Skipped in JSON;
+    /// the human printer renders them beneath their detail.
+    #[serde(skip)]
+    pub(super) typed_work_log_detail_clips: Vec<Vec<Vec<String>>>,
     pub(super) warning: Option<String>,
 }
 
@@ -5195,13 +5205,39 @@ fn print_human_transfer_moves(result: &CaptureItemResult, styler: &Styler) {
 fn typed_work_log_lines(
     task: &PomodoroCloseTaskJson,
     log_indent: &str,
+    styler: &Styler,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     for (position, entry) in task.typed_work_log.iter().enumerate() {
         lines.push(format!("{log_indent}{entry}"));
         if let Some(details) = task.typed_work_log_details.get(position) {
-            for detail in details {
+            let detail_clips = task
+                .typed_work_log_detail_clips
+                .get(position)
+                .cloned()
+                .unwrap_or_default();
+            for (detail_index, detail) in details.iter().enumerate() {
                 lines.push(format!("{log_indent}  {detail}"));
+                if let Some(clips) = detail_clips.get(detail_index) {
+                    for clip in clips {
+                        // Clip rows nest under their detail exactly as the
+                        // day note nests them, tinted like preview clip rows.
+                        let text = clip.trim_start_matches(['\t', ' ']);
+                        lines.push(styler.metric_hue(
+                            "violet",
+                            &format!("{log_indent}    {text}"),
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(clips) = task.typed_work_log_clips.get(position) {
+            for clip in clips {
+                let text = clip.trim_start_matches(['\t', ' ']);
+                lines.push(
+                    styler
+                        .metric_hue("violet", &format!("{log_indent}  {text}")),
+                );
             }
         }
     }
@@ -5530,8 +5566,9 @@ fn print_close_body(
         println!("{prefix}{line}");
         // Typed entries print first, all of them, not dimmed, each
         // followed by its details indented two more spaces and not
-        // dimmed; up to two other entries follow, dimmed as before.
-        for line in typed_work_log_lines(task, &log_indent) {
+        // dimmed; clip rows follow their entry or detail, tinted violet;
+        // up to two other entries follow, dimmed as before.
+        for line in typed_work_log_lines(task, &log_indent, styler) {
             println!("{line}");
         }
         let mut unprinted = task.typed_work_log.clone();
@@ -8986,6 +9023,8 @@ mod tests {
             work_log_created: true,
             typed_work_log,
             typed_work_log_details,
+            typed_work_log_clips: Vec::new(),
+            typed_work_log_detail_clips: Vec::new(),
             warning: None,
         }
     }
@@ -9064,6 +9103,7 @@ mod tests {
 
     #[test]
     fn typed_entry_details_print_two_spaces_under_their_entry() {
+        let styler = Styler::plain();
         let row = task_row(
             vec![
                 "*2026-09-28* — wired the lexer".to_string(),
@@ -9072,7 +9112,7 @@ mod tests {
             vec![vec!["chose a hand-rolled lexer".to_string()], Vec::new()],
         );
         assert_eq!(
-            typed_work_log_lines(&row, "      "),
+            typed_work_log_lines(&row, "      ", &styler),
             vec![
                 "      *2026-09-28* — wired the lexer".to_string(),
                 "        chose a hand-rolled lexer".to_string(),
@@ -9085,7 +9125,7 @@ mod tests {
             Vec::new(),
         );
         assert_eq!(
-            typed_work_log_lines(&short, "    "),
+            typed_work_log_lines(&short, "    ", &styler),
             vec!["    *2026-09-28* — wired the lexer".to_string()]
         );
     }

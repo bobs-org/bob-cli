@@ -376,7 +376,7 @@ fn multi_target_bullets_place_identical_clip_bytes_on_every_target() {
         super::menu_clip_disabled_per_site(&vault, draft),
         vec![None]
     );
-    let (parse_ok, parse_code, parse_anchors) =
+    let (parse_ok, parse_code, _, parse_anchors) =
         super::parse_clip(&vault, draft);
     assert!(parse_ok, "fan-out parses: {parse_code:?}");
     assert_eq!(parse_anchors, site);
