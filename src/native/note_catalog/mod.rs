@@ -1,4 +1,4 @@
-//! Read-only note catalog for Go To Notes (`//`).
+//! Read-only note catalog for Go To Notes (`\\`).
 //!
 //! Phase `cli-note-catalog`: walks the vault once with frontmatter-only
 //! reads (first 8 KiB per file), prunes the hidden tiers, classifies kinds,

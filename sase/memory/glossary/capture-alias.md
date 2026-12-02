@@ -27,15 +27,14 @@ key. The aliases:
 - `,` → `+` wherever the Parent Task picker would open (`@cash,` → `@cash+`); glued to a
   complete `@route+id` target, it inserts ` +` for the next pick.
 - `/` → `#` wherever a `#` menu would open (task type, section, Pomodoro name,
-  wikilink heading, and the rest). Never at a line start, glued to a word, or after
-  another `/`; `/` stays literal where it is already field text (`=/`, `[[folder/`)
-  and right after an album route (`@eat/` is the record route; type `#` for the
-  section menu).
-- `\` → `#` at an empty item start (`\` → `#`; `Buy milk` then a blank-line item's
-  `\` → `#`). Stays literal elsewhere at a line start (`Buy milk\n\`), in front of
-  existing title text, or after another `\`.
+  wikilink heading, and the rest), including an empty item start. Glued to a word or
+  after another `/`, it stays literal; `/` also stays literal where it is already
+  field text (`=/`, `[[folder/`) and right after an album route (`@eat/` is the record
+  route; type `#` for the section menu).
 - `\` → `%` wherever a bare `%` would open the directive menu (`Buy milk \` →
-  `Buy milk %`). Never glued to a word or after another `\`.
+  `Buy milk %`). Never at an item start, glued to a word, or after another `\`. As a
+  whole draft, a single `\` opens Go To Tasks, and a second one opens Go To Notes.
+  Those are picker actions, not sigil aliases.
 - `-` or `.` → `~` inside an `x=` past token (`x=2-` → `x=2~`, `x=build1.` → `x=build1~`); a spaced `-` or `.` keeps its other meaning.
 - `=` → `~` after a space or tab where the Links To relation picker would open, while
   `~=` / `~~=` flip to `~~` / `~` ([[decisions:relation-equals-alias-and-flips]]).

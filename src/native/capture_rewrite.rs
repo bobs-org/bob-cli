@@ -189,18 +189,16 @@ single-`@` album route stays literal (`@eat/` keeps the record route); a \
 typed '#' still opens the section menu. Deciding that reads one album head \
 from the configured vault. Those are the command's two bounded vault reads, \
 and a draft with neither a notebook bullet nor an album-route '/' or '#' \
-reads no files. A '/' at a line \
-start, glued to a word, or right after another '/' stays literal. A \
+reads no files. A '/' at a continuation-line start, glued to a word, or right after another '/' stays literal. A \
 '/' also stays literal where bob already reads it as part of a field (Go \
 To, the '=/' split, wikilink note paths, section and Pomodoro \
 names); block-ID fields do not count. A '/' glued to a complete '@@route' \
-collapses instead (see the global collapse below). A typed '/' and a typed \
-'#' converge on the same menu. Typing '\\' at an empty item start becomes \
-'#' when the swapped '#' would open the task-type menu: '\\' becomes '#', \
-'  \\' becomes '  #', and a later blank-line item's '\\' becomes '#' too. A \
-continuation line, '\\' typed in front of existing title text, a doubled \
-'\\', and any item start where '#' would not open that menu stay literal, \
-so '\\#fix' keeps its escape when '\\' is typed in front of existing text. \
+collapses instead (see the global collapse below). A typed '/' and a typed '#' converge on the same menu. Typing '/' at an empty item start becomes \
+'#' when the swapped '#' would open the task-type menu: '/' becomes '#', \
+'  /' becomes '  #', and a later blank-line item's '/' becomes '#' too. \
+A continuation line, '/' typed in front of existing title text, a doubled \
+'/', and any item start where '#' would not open that menu stay literal. \
+A whole-draft '\\' opens Go To Tasks and a whole-draft '\\\\' opens Go To Notes. \
 Typing '\\' becomes '%' wherever a bare '%' would open the directive menu: \
 at either edge of an item line with only other markers between it and that \
 edge. A '\\' at a line start does not become '%'. Glued to a word, doubled \
@@ -298,7 +296,7 @@ Typing tips (requires --cursor): when nothing changed, the JSON \
 'sigil_alias_tip' field says whether an unshifted alias key would have typed \
 the sigil that ends at --cursor. bob proves it by swapping each candidate \
 key ('.' for '@' '^' '&', ';' for ':' '*', ',' for '+', '=' for '~', '/' \
-and '\\' for '#', '\\' for '%') in for the sigil and running the whole rewrite; a key counts \
+for '#', '\\' for '%') in for the sigil and running the whole rewrite; a key counts \
 only when that forward rewrite yields exactly TEXT with the caret unchanged. \
 The object carries the lesson 'id', the 'sigil', the preferred 'keys', the \
 sigil's UTF-8 byte 'range', and an optional 'where' phrase. An explicit null \

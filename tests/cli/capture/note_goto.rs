@@ -1,4 +1,4 @@
-//! Whole-draft `//query` Go To Notes: parse, refusal, rollback, candidates.
+//! Whole-draft `\\query` Go To Notes: parse, refusal, rollback, candidates.
 
 use crate::support::*;
 use std::fs;
@@ -123,7 +123,7 @@ fn parse_json(text: &str) -> serde_json::Value {
 fn assert_note_goto_picker(json: &serde_json::Value, end: usize) {
     assert_eq!(json["ok"], true, "{json}");
     assert_eq!(json["schema_version"], 1, "{json}");
-    assert_eq!(json["grammar"], 41, "{json}");
+    assert_eq!(json["grammar"], 42, "{json}");
     assert_eq!(json["context"], "note_goto", "{json}");
     assert_eq!(
         json["replacement"],
@@ -134,7 +134,7 @@ fn assert_note_goto_picker(json: &serde_json::Value, end: usize) {
     let picker = json["picker"].as_object().expect("picker");
     assert_eq!(picker["kind"], "note_goto", "{json}");
     assert_eq!(picker["scope"], "vault", "{json}");
-    assert_eq!(picker["scope_token"], "//", "{json}");
+    assert_eq!(picker["scope_token"], "\\\\", "{json}");
     assert_eq!(
         picker["marker_range"],
         serde_json::json!({"start": 0, "end": end}),
@@ -158,7 +158,7 @@ fn capture_note_goto_query_fails_with_the_t4_teaching_error() {
         .arg("capture")
         .arg("-b")
         .arg(&vault)
-        .arg("//cash")
+        .arg("\\\\cash")
         .env("BOB_NOW", BOB_NOW)
         .output()
         .expect("run note_goto query capture");
@@ -173,7 +173,7 @@ fn capture_note_goto_query_fails_with_the_t4_teaching_error() {
         stderr(&output).trim(),
         format!(
             "bob capture: capture item 1 starting on line 1: {}",
-            t4("//cash")
+            t4("\\\\cash")
         ),
         "unexpected teaching error:\n{}",
         format_output(&output)
@@ -185,16 +185,19 @@ fn capture_note_goto_query_fails_with_the_t4_teaching_error() {
 }
 
 #[test]
-fn capture_note_goto_refusals_cover_slash_forms_and_leave_the_vault_untouched()
-{
+fn capture_note_goto_refusals_cover_backslash_forms_and_leave_the_vault_untouched(
+) {
     let temp = TempDir::new("bob-cli-capture-note-goto-refusals");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
     write_catalog_vault(&vault);
     let before = snapshot_vault(&vault);
 
-    let cases: Vec<Vec<&str>> =
-        vec![vec!["//"], vec!["//cash"], vec!["-r", "inbox", "//cash"]];
+    let cases: Vec<Vec<&str>> = vec![
+        vec!["\\\\"],
+        vec!["\\\\cash"],
+        vec!["-r", "inbox", "\\\\cash"],
+    ];
     for args in &cases {
         let output = capture_output(&vault, args);
         assert_eq!(
@@ -259,11 +262,11 @@ fn capture_batch_with_a_double_slash_item_captures_both_items_as_usual() {
 
 #[test]
 fn capture_parse_note_goto_query_reports_incomplete_note_goto() {
-    for (text, end) in [("//", 2), ("//cash", 6)] {
+    for (text, end) in [("\\\\", 2), ("\\\\cash", 6)] {
         let json = parse_json(text);
         assert_eq!(json["ok"], true);
         assert_eq!(json["schema_version"], 1);
-        assert_eq!(json["grammar"], 41);
+        assert_eq!(json["grammar"], 42);
         assert_eq!(json["mode"], "incomplete");
         assert_eq!(json["needs"], serde_json::json!(["note_goto"]));
         assert_eq!(json["body"], "");
@@ -321,7 +324,7 @@ fn capture_complete_note_goto_reports_shape_without_query() {
         .unwrap_or_else(|_| vault.clone())
         .display()
         .to_string();
-    for (text, cursor, end) in [("//", 2, 2), ("//ca", 4, 4)] {
+    for (text, cursor, end) in [("\\\\", 2, 2), ("\\\\ca", 4, 4)] {
         let json = complete_json(&vault, cursor, text);
         assert_note_goto_picker(&json, end);
         assert_eq!(json["note_goto"]["vault_root"], expected_root, "{json}");
@@ -330,7 +333,7 @@ fn capture_complete_note_goto_reports_shape_without_query() {
         assert!(listed >= 1, "{json}");
         let candidates =
             json["candidates"].as_array().expect("candidates array");
-        if text == "//" {
+        if text == "\\\\" {
             assert_eq!(listed, candidates.len() as u64, "{json}");
             assert_eq!(
                 candidates[0]["note_path"], "2026/20261114.md",
@@ -380,7 +383,7 @@ fn complete_note_goto_candidates_carry_contract_keys() {
     fs::create_dir_all(&vault).expect("create vault");
     write_catalog_vault(&vault);
 
-    let json = complete_json(&vault, 2, "//");
+    let json = complete_json(&vault, 2, "\\\\");
     assert_eq!(json["note_goto"]["archived"], false, "{json}");
     let raw_output = bob_command()
         .arg("capture-complete")
@@ -391,7 +394,7 @@ fn complete_note_goto_candidates_carry_contract_keys() {
         .arg("-f")
         .arg("json")
         .arg("--")
-        .arg("//")
+        .arg("\\\\")
         .env("BOB_NOW", BOB_NOW)
         .output()
         .expect("run note_goto completion");
@@ -461,7 +464,7 @@ fn complete_note_goto_query_ranks_match_keys_then_path() {
     fs::create_dir_all(&vault).expect("create vault");
     write_catalog_vault(&vault);
 
-    let money = complete_json(&vault, 7, "//money");
+    let money = complete_json(&vault, 7, "\\\\money");
     let money_paths: Vec<&str> = money["candidates"]
         .as_array()
         .expect("candidates")
@@ -470,7 +473,7 @@ fn complete_note_goto_query_ranks_match_keys_then_path() {
         .collect();
     assert_eq!(money_paths.first().copied(), Some("cash.md"), "{money}");
 
-    let sparks = complete_json(&vault, 8, "//sparks");
+    let sparks = complete_json(&vault, 8, "\\\\sparks");
     let sparks_paths: Vec<&str> = sparks["candidates"]
         .as_array()
         .expect("candidates")
@@ -487,7 +490,7 @@ fn complete_note_goto_flags_do_not_change_the_catalog() {
     fs::create_dir_all(&vault).expect("create vault");
     write_catalog_vault(&vault);
 
-    let plain = complete_json(&vault, 2, "//");
+    let plain = complete_json(&vault, 2, "\\\\");
     assert_eq!(plain["note_goto"]["archived"], false, "{plain}");
     for flags in [
         &["-C"][..],
@@ -495,7 +498,7 @@ fn complete_note_goto_flags_do_not_change_the_catalog() {
         &["-n"][..],
         &["-F", "visited"][..],
     ] {
-        let flagged = complete_json_with_flags(&vault, 2, "//", flags);
+        let flagged = complete_json_with_flags(&vault, 2, "\\\\", flags);
         assert_eq!(flagged["context"], "note_goto", "{flags:?}");
         assert_eq!(flagged["candidates"], plain["candidates"], "{flags:?}");
         assert_eq!(flagged["note_goto"], plain["note_goto"], "{flags:?}");
@@ -509,8 +512,8 @@ fn complete_note_goto_archive_scope_is_explicit_and_ranked() {
     fs::create_dir_all(&vault).expect("create vault");
     write_catalog_vault(&vault);
 
-    let living = complete_json(&vault, 2, "//");
-    let archive = complete_json_with_flags(&vault, 2, "//", &["-A"]);
+    let living = complete_json(&vault, 2, "\\\\");
+    let archive = complete_json_with_flags(&vault, 2, "\\\\", &["-A"]);
     assert_eq!(living["note_goto"]["archived"], false, "{living}");
     assert_eq!(archive["note_goto"]["archived"], true, "{archive}");
     assert!(
@@ -536,7 +539,7 @@ fn complete_note_goto_archive_scope_is_explicit_and_ranked() {
     }));
 
     let filtered =
-        complete_json_with_flags(&vault, 3, "//a", &["--archived-notes"]);
+        complete_json_with_flags(&vault, 3, "\\\\a", &["--archived-notes"]);
     assert_eq!(filtered["note_goto"]["archived"], true, "{filtered}");
     assert_eq!(
         filtered["candidates"][0]["note_path"], "done/a_done.md",
@@ -574,7 +577,7 @@ fn complete_note_goto_human_lines_show_kind_title_and_path() {
         .arg("-c")
         .arg("2")
         .arg("--")
-        .arg("//")
+        .arg("\\\\")
         .env("BOB_NOW", BOB_NOW)
         .output()
         .expect("run human note_goto completion");
@@ -606,7 +609,7 @@ fn complete_note_goto_archive_human_lines_keep_the_row_format() {
         .arg("-c")
         .arg("2")
         .arg("--")
-        .arg("//")
+        .arg("\\\\")
         .env("BOB_NOW", BOB_NOW)
         .output()
         .expect("run archived note_goto completion");
@@ -634,7 +637,7 @@ fn shell_completion_serves_no_note_goto_rows() {
         .arg("--")
         .arg("bob")
         .arg("capture")
-        .arg("//")
+        .arg("\\\\")
         .env("BOB_DIR", &vault)
         .env("BOB_NOW", BOB_NOW)
         .output()
@@ -646,21 +649,21 @@ fn shell_completion_serves_no_note_goto_rows() {
 }
 
 #[test]
-fn capture_complete_bare_slash_still_advertises_notes_continuation() {
+fn capture_complete_bare_task_goto_advertises_notes_continuation() {
     let temp = TempDir::new("bob-cli-capture-note-goto-continuation");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
     write_catalog_vault(&vault);
 
-    let bare = complete_json(&vault, 1, "/");
+    let bare = complete_json(&vault, 1, "\\");
     assert_eq!(bare["context"], "task_goto", "{bare}");
     assert_eq!(
         bare["picker"]["action_continuation_keys"],
-        serde_json::json!(["/"]),
+        serde_json::json!(["\\"]),
         "{bare}"
     );
 
-    let typed = complete_json(&vault, 4, "/fix");
+    let typed = complete_json(&vault, 4, "\\fix");
     assert_eq!(typed["context"], "task_goto", "{typed}");
     assert!(
         typed["picker"]

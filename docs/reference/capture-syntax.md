@@ -35,8 +35,8 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`@route:block-id` with no other text](#link-existing) | Link an existing task into today's ledger |
 | [`^route:block-id`](#caret-active-task) | Active-task link spelling |
 | [`:<query>`](#colon-picker) | **Picker:** choose an open task to link |
-| [`/<query>`](#slash-picker) | **Picker:** choose an open task to open |
-| [`//<query>`](#double-slash-picker) | **Picker:** choose a living note |
+| [`\<query>`](#slash-picker) | **Go To:** choose an open task to open |
+| [`\\<query>`](#double-slash-picker) | **Go To:** choose a living note |
 | [`+query`](#plus-parent-picker) | **Picker:** choose a parent task |
 | [lone `+`](#lone-plus) | Editor parent picker; Escape leaves `+5m` unchanged |
 | [`&note:block-id`](#ampersand-prereq) | Add a prerequisite to the captured task |
@@ -556,36 +556,37 @@ bob capture: capture item 1 starting on line 1: `:queue` opens the task picker; 
 
 Contract: [Picking any open task with ':'](../capture.md#picking-any-open-task-with).
 
-### `/<query>` {#slash-picker}
+### `\<query>` {#slash-picker}
 
 Incomplete Go To picker (`task_goto`); accepting opens tasks in Obsidian
-without capture.
+without capture. A whole-draft `\` searches tasks and `\\` searches notes.
+The retired slash forms `/queue` and `//cash` are ordinary capture text.
 
 ```bash
-bob capture '/queue'
+bob capture '\queue'
 ```
 
 ```text { .no-copy title="Output" }
-bob capture: capture item 1 starting on line 1: `/queue` opens the Go To picker; pick a task to open it in Obsidian — it never captures
+bob capture: capture item 1 starting on line 1: `\queue` opens the Go To picker; pick a task to open it in Obsidian — it never captures
 ```
 
-Contract: [Going to a task with '/'](../capture.md#going-to-a-task-with).
+Contract: [Go To Tasks](../capture.md#going-to-a-task-with).
 
-### `//<query>` {#double-slash-picker}
+### `\\<query>` {#double-slash-picker}
 
 Whole-draft Go To Notes picker (`note_goto`). Mac Capture opens selections
 in Obsidian; `bob capture` refuses the query. `capture-complete -A` lists
 archived notes instead of living notes; hidden paths stay excluded.
 
 ```bash
-bob capture '//cash'
+bob capture '\\cash'
 ```
 
 ```text { .no-copy title="Output" }
-bob capture: capture item 1 starting on line 1: `//cash` opens the Go To Notes picker; pick a note to open it in Obsidian — it never captures
+bob capture: capture item 1 starting on line 1: `\\cash` opens the Go To Notes picker; pick a note to open it in Obsidian — it never captures
 ```
 
-Contract: [Going to a note with '//'](../capture.md#going-to-a-note-with).
+Contract: [Go To Notes](../capture.md#going-to-a-note-with).
 
 ### `+query` {#plus-parent-picker}
 
@@ -1573,9 +1574,11 @@ Contract: [Directives (`%`)](../capture.md#directives) · [Clipboard](../capture
 ### Bare `#` {#hash-picker}
 
 A bare `#` at an item edge needs a type. Completion uses configured type order
-or recent catalog order, initially selecting none. `\#` keeps a literal hash.
-Mac Capture rewrites `\` at an empty item start to `#`, or `/` where `#`
-opens a menu except at line start; doubling `/` restores one literal slash.
+or recent catalog order, initially selecting none. Within a longer draft, `\#` keeps a literal hash (for example, `Ask about \#fix`). A whole-draft `\#fix` opens Go To Tasks under the chosen lone-escape rule.
+
+`/` at an empty item start types `#` where the task-type menu opens. A blank
+whole-draft `\` opens Go To Tasks, and `\\` opens Go To Notes. Backslash no
+longer aliases `#`; it remains the alias for a directive menu.
 
 Contract: [Typing tasks with `#<type>`](../capture.md#typing-tasks-with-type).
 
@@ -1589,8 +1592,8 @@ existing task, capture refuses them; edit that task line directly.
 Type a new task at either item edge (`#fix Fix it`, `Fix it #fix`), or retype
 an existing task the item targets. Slugs start with an ASCII letter and use
 letters, digits, and hyphens; quoted literals allow spaces and punctuation
-(`#"DEEP WORK"`). A leading `# Heading text` is incomplete;
-`\# Heading text` is literal.
+(`#"DEEP WORK"`). A leading `# Heading text` is incomplete; `Ask about \# Heading text`
+keeps a literal hash in ordinary capture text.
 `#` plus a digit, `##…`, `#-…`, mid-line `#`, and glued hashes stay ordinary
 prose. `t:` is ordinary prose. Escape `\#fix` to keep the literal hash text
 in the body.

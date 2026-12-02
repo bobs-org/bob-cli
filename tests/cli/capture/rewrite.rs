@@ -1414,7 +1414,7 @@ fn capture_rewrite_json_leaves_a_continuation_line_backslash_literal() {
 }
 
 #[test]
-fn capture_rewrite_json_expands_an_item_start_backslash_hash_alias() {
+fn capture_rewrite_json_leaves_an_item_start_backslash_literal() {
     let output = bob_command()
         .arg("capture-rewrite")
         .arg("-c")
@@ -1432,21 +1432,10 @@ fn capture_rewrite_json_expands_an_item_start_backslash_hash_alias() {
         .expect("capture-rewrite JSON");
     assert_eq!(json["ok"], true);
     assert_eq!(json["input"], "\\");
-    assert_eq!(json["text"], "#");
-    assert_eq!(json["changed"], true);
-    assert_eq!(json["cursor"], 1);
-    assert_eq!(json["rule"], "expand_sigil_alias");
-    assert_eq!(
-        json["edits"],
-        serde_json::json!([
-            { "range": { "start": 0, "end": 1 }, "replacement": "#" },
-        ])
-    );
-    assert_eq!(json["summary"], "Typed # for \\");
-    assert_eq!(
-        json["alias"],
-        serde_json::json!({ "id": "hash_item_start", "key": "\\", "sigil": "#" })
-    );
+    assert_eq!(json["text"], "\\");
+    assert_eq!(json["changed"], false);
+    assert!(json.get("rule").is_none(), "{json}");
+    assert_eq!(json["edits"], serde_json::json!([]), "{json}");
 }
 
 #[test]
@@ -1756,7 +1745,7 @@ fn capture_rewrite_json_tips_name_every_key_that_would_have_typed_the_sigil() {
             Some("right after a route"),
         ),
         ("Buy milk #", "hash_menu", vec!["/"], Some("after a word")),
-        ("#", "hash_item_start", vec!["\\"], Some("at an item start")),
+        ("#", "hash_item_start", vec!["/"], Some("at an item start")),
         (
             "Buy milk %",
             "directive_menu",
@@ -1863,7 +1852,7 @@ fn capture_rewrite_json_stamps_the_alias_on_forward_sigil_aliases() {
         ("Buy milk .", "route_after_text", ".", "@"),
         (".", "route_item_start", ".", "@"),
         ("Buy milk /", "hash_menu", "/", "#"),
-        ("\\", "hash_item_start", "\\", "#"),
+        ("#", "hash_item_start", "/", "#"),
         ("Buy milk \\", "directive_menu", "\\", "%"),
         ("@errands.", "block_id_after_route", ".", "^"),
         ("@errands;", "link_after_route", ";", ":"),

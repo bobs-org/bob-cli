@@ -401,9 +401,9 @@ pub(crate) enum Need {
     SectionNotes,
     ActiveTask,
     TaskLink,
-    /// A whole-draft `/query` Go To picker is still open.
+    /// A whole-draft `\query` Go To picker is still open.
     TaskGoto,
-    /// A whole-draft `//query` Go To Notes picker is still open.
+    /// A whole-draft `\\query` Go To Notes picker is still open.
     NoteGoto,
     /// A record route with no title: name the record before capture.
     RecordTitle,

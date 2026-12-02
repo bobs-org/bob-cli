@@ -254,7 +254,7 @@ note, then writes all or nothing: a note changed on disk since planning, or any 
 item, aborts the run and rolls back anything already written. `--dry-run` runs the same
 planner without writing; the app's live preview is `bob capture --dry-run`, with `--no-clip`
 unless Bob reports a `%c` clip directive. An
-unfinished picker query (`:dee`, `/fix`, `!fix`, `&`, `Call the bank +`) is refused,
+unfinished picker query (`:dee`, `\fix`, `\\cash`, `!fix`, `&`, `Call the bank +`) is refused,
 never captured as prose. The editor-facing `capture-*` companion commands are not
 captures, nor are `bob gkeep pull`, `bob ref create`, or Obsidian keymaps. A draft with
 two or more items is a [Bulk Capture](#bulk-capture); the grammar lives in `docs/capture.md`.
@@ -286,15 +286,14 @@ key. The aliases:
 - `,` → `+` wherever the Parent Task picker would open (`@cash,` → `@cash+`); glued to a
   complete `@route+id` target, it inserts ` +` for the next pick.
 - `/` → `#` wherever a `#` menu would open (task type, section, Pomodoro name,
-  wikilink heading, and the rest). Never at a line start, glued to a word, or after
-  another `/`; `/` stays literal where it is already field text (`=/`, `[[folder/`)
-  and right after an album route (`@eat/` is the record route; type `#` for the
-  section menu).
-- `\` → `#` at an empty item start (`\` → `#`; `Buy milk` then a blank-line item's
-  `\` → `#`). Stays literal elsewhere at a line start (`Buy milk\n\`), in front of
-  existing title text, or after another `\`.
+  wikilink heading, and the rest), including an empty item start. Glued to a word or
+  after another `/`, it stays literal; `/` also stays literal where it is already
+  field text (`=/`, `[[folder/`) and right after an album route (`@eat/` is the record
+  route; type `#` for the section menu).
 - `\` → `%` wherever a bare `%` would open the directive menu (`Buy milk \` →
-  `Buy milk %`). Never glued to a word or after another `\`.
+  `Buy milk %`). Never at an item start, glued to a word, or after another `\`. As a
+  whole draft, a single `\` opens Go To Tasks, and a second one opens Go To Notes.
+  Those are picker actions, not sigil aliases.
 - `-` or `.` → `~` inside an `x=` past token (`x=2-` → `x=2~`, `x=build1.` → `x=build1~`); a spaced `-` or `.` keeps its other meaning.
 - `=` → `~` after a space or tab where the Links To relation picker would open, while
   `~=` / `~~=` flip to `~~` / `~` ([Relation Equals Alias And Flips](../develop/decisions.md#relation-equals-alias-and-flips)).
@@ -352,7 +351,7 @@ completions, rewrites, previews, and picker rows all come from `bob capture` and
 success; a failure leaves the full draft open beside an actionable error. Escape,
 `Ctrl+[`, and Ctrl+Tab hide it with the draft and caret retained; Discard clears the
 draft; Control-C, Quit, and Restart stash a nonempty draft that Control-S restores.
-It also works without capturing: Go To (`/` tasks, `//` notes) and event note mode
+It also works without capturing: Go To (`\` tasks, `\\` notes) and event note mode
 (`Command-E`) open inside it over the retained draft. Only one of it and the
 [Ref Panel](#ref-panel) is visible at a time, and Ctrl+Tab switches between them. The app's
 menus and docs call it just "Capture"; in this glossary a capture is one

@@ -467,14 +467,14 @@ fn task_goto_completion_matches_caret_address() {
     fs::create_dir_all(&vault).expect("create vault");
     write_goto_vault(&vault);
 
-    let value = complete_json(&vault, "/bob^intention", 14, None);
+    let value = complete_json(&vault, "\\bob^intention", 14, None);
     assert_eq!(value["context"], "task_goto", "{value}");
     let candidates = value["candidates"].as_array().expect("candidates");
     assert_eq!(candidates.len(), 1, "{value}");
     assert_eq!(candidates[0]["block_id"], "intention-rollovers", "{value}");
     assert_eq!(candidates[0]["route"], "bob", "{value}");
 
-    let missing = complete_json(&vault, "/bob^nothing-here", 17, None);
+    let missing = complete_json(&vault, "\\bob^nothing-here", 17, None);
     assert_eq!(
         missing["candidates"].as_array().expect("candidates").len(),
         0,

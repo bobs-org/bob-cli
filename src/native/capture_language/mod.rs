@@ -100,7 +100,10 @@ mod type_marker;
 /// request files beneath its own anchor, and a bullet holding only `%c`
 /// is a slot the clipboard rows replace; previously `%c` was item-wide
 /// and every child site folded onto the parent line.
-pub(crate) const GRAMMAR_REVISION: u32 = 41;
+/// Revision 42 claims whole-draft backslash queries for task_goto and
+/// double-backslash queries for note_goto; slash queries are prose again.
+/// An empty-item-start slash aliases #; backslash remains the % alias.
+pub(crate) const GRAMMAR_REVISION: u32 = 42;
 
 #[cfg(test)]
 mod tests;

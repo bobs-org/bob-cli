@@ -744,11 +744,11 @@ fn expand_sigil_alias(
             .or_else(|| expand_relation_equals_alias(raw_text, start, cursor));
     }
     if alias == "\\" {
-        return expand_item_start_hash_alias(raw_text, start, cursor)
-            .or_else(|| expand_directive_alias(raw_text, start, cursor));
+        return expand_directive_alias(raw_text, start, cursor);
     }
     if alias == "/" {
-        return expand_hash_alias(raw_text, start, cursor, policies);
+        return expand_item_start_hash_alias(raw_text, start, cursor)
+            .or_else(|| expand_hash_alias(raw_text, start, cursor, policies));
     }
     if alias == "," {
         let token = tokenize_with_spans(raw_text)
@@ -1847,13 +1847,13 @@ fn expand_merge_in_source_comma_alias(
     })
 }
 
-/// Typing `\` at an empty item start aliases `#` only where a bare `#`
+/// Typing `/` at an empty item start aliases `#` only where a bare `#`
 /// would open the task-type menu. The physical line must otherwise be empty
 /// (spaces or tabs may follow the caret); later lines of the same item, such
-/// as child bullets, may exist. A continuation line, `\` in front of existing
-/// title text, a doubled `\`, and any item start where the swapped `#` would
-/// not open `task_type` stay literal. The existing `\` -> `%` directive alias
-/// never fires at a line start, so the two rules never compete.
+/// as child bullets, may exist. A continuation line, `/` before existing
+/// title text, a doubled `/`, and any item start where the swapped `#` would
+/// not open `task_type` stay literal. The existing `\` -> `%` directive
+/// alias never fires at a line start, so the two rules never compete.
 fn expand_item_start_hash_alias(
     raw_text: &str,
     start: usize,
@@ -1882,22 +1882,19 @@ fn expand_item_start_hash_alias(
         &candidate,
         start,
         cursor,
-        AliasStamp::new(AliasId::HashItemStart, "\\", '#')
+        AliasStamp::new(AliasId::HashItemStart, "/", '#')
             .at("at an item start"),
     ))
 }
 
-/// Typing `/` where a real `#` would open a completion menu swaps
-/// that byte to `#`. A `/` with only whitespace before it on its
-/// physical line never aliases, so a blank-draft `/` keeps opening Go To and a
-/// later line's leading `/` stays literal. Line-start `\` types `#` at an
-/// empty item start (see [`expand_item_start_hash_alias`]) and stays literal
-/// elsewhere at a line start. A `/` also stays literal where bob already
-/// reads it as part of a field (Go To, the `=/` split, wikilink note paths,
-/// `@@` routes, section and Pomodoro names), and when it is glued to a
-/// single-`@` album route (`@eat/` keeps the record route). The candidate is
-/// checked by the ordinary completion grammar: wikilink headings first
-/// (matching the engine's precedence), then the marker grammar's `#` menus.
+/// Typing `/` where a real `#` would open a completion menu swaps that byte
+/// to `#`. The empty-item-start rule runs first; elsewhere, a `/` with only
+/// whitespace before it on its physical line stays literal. A `/` also stays
+/// literal where bob reads it as part of a field (Go To, the `=/` split,
+/// wikilink note paths, `@@` routes, section and Pomodoro names), and when it
+/// is glued to a single-`@` album route (`@eat/` keeps the record route). The
+/// candidate is checked by the ordinary completion grammar: wikilink
+/// headings first, then the marker grammar's `#` menus.
 ///
 /// Typing `\` where a bare `%` would open the directive menu swaps that byte
 /// to `%` instead (see [`expand_directive_alias`]).

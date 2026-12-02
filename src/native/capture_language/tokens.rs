@@ -462,11 +462,12 @@ pub(super) fn task_link_query_token<'a>(
     token.text.starts_with(':').then_some(*token)
 }
 
-/// A whole-draft `/query` Go To claim: a single-line, single-token item
-/// whose token starts with `/`, holds no second `/`, and is the whole
-/// draft (`item.source` trimmed). The returned token covers the whole
-/// query including the sigil. Execution, the editor parse, and completion
-/// all call this one predicate; nothing else re-derives the rule.
+/// A whole-draft `\query` Go To claim: a single-line, single-token item
+/// whose token starts with exactly one `\` and is the whole draft
+/// (`item.source` trimmed). The query may begin with an escaped capture
+/// sigil, and later slashes are ordinary query text. The returned token
+/// covers the whole query including the sigil. Execution, the editor parse,
+/// and completion all call this one predicate; nothing else re-derives it.
 pub(super) fn task_goto_query_token<'a>(
     item: &CaptureItem<'a>,
 ) -> Option<Token<'a>> {
@@ -477,14 +478,14 @@ pub(super) fn task_goto_query_token<'a>(
     let [token] = tokens.as_slice() else {
         return None;
     };
-    if !token.text.starts_with('/') {
+    if !token.text.starts_with('\\') {
         return None;
     }
     if token
         .text
         .as_bytes()
         .iter()
-        .filter(|byte| **byte == b'/')
+        .filter(|byte| **byte == b'\\')
         .count()
         != 1
     {
@@ -493,13 +494,12 @@ pub(super) fn task_goto_query_token<'a>(
     (item.source.trim() == token.text).then_some(*token)
 }
 
-/// A whole-draft `//query` Go To Notes claim: a single-line, single-token
-/// item whose token starts with `//`, whose third byte (if any) is not
-/// `/`, and which is the whole draft (`item.source` trimmed). The
-/// returned token covers the whole query including the sigil. The query
-/// is everything after `//` and may contain further slashes. Execution,
-/// the editor parse, and completion all call this one predicate;
-/// `task_goto_query_token` already rejects any token with a second `/`.
+/// A whole-draft `\\query` Go To Notes claim: a single-line,
+/// single-token item whose token starts with `\\`, whose third byte (if
+/// any) is not `\\`, and which is the whole draft (`item.source` trimmed).
+/// The returned token covers the whole query including the sigil. The query
+/// is everything after `\\` and may contain further backslashes. Execution,
+/// the editor parse, and completion all call this one predicate.
 pub(super) fn note_goto_query_token<'a>(
     item: &CaptureItem<'a>,
 ) -> Option<Token<'a>> {
@@ -510,10 +510,10 @@ pub(super) fn note_goto_query_token<'a>(
     let [token] = tokens.as_slice() else {
         return None;
     };
-    if !token.text.starts_with("//") {
+    if !token.text.starts_with("\\\\") {
         return None;
     }
-    if token.text.as_bytes().get(2) == Some(&b'/') {
+    if token.text.as_bytes().get(2) == Some(&b'\\') {
         return None;
     }
     (item.source.trim() == token.text).then_some(*token)

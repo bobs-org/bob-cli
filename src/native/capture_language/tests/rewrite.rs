@@ -2344,15 +2344,16 @@ fn rewrite_draft_leaves_backslash_directive_alias_literal() {
 }
 
 #[test]
-fn rewrite_draft_expands_item_start_backslash_hash_alias() {
+fn rewrite_draft_expands_item_start_slash_hash_alias() {
     for (raw, expected) in [
-        ("\\", "#"),
-        ("  \\", "  #"),
-        ("\t\\", "\t#"),
-        ("Buy milk\n\n\\", "Buy milk\n\n#"),
+        ("/", "#"),
+        ("  /", "  #"),
+        ("\t/", "\t#"),
+        ("Buy milk\n\n/", "Buy milk\n\n#"),
+        ("/  ", "#  "),
+        ("/\n- note", "#\n- note"),
     ] {
-        let cursor = raw.len();
-        assert!(raw.is_char_boundary(cursor), "{raw:?}");
+        let cursor = raw.find('/').expect("item-start slash") + 1;
         let rewrite = rewrite_draft(raw, Some(cursor));
         assert_eq!(
             assert_alias_applied(raw, &rewrite),
@@ -2363,64 +2364,17 @@ fn rewrite_draft_expands_item_start_backslash_hash_alias() {
         assert_eq!(rewrite.cursor, Some(cursor), "{raw:?}");
         assert_eq!(
             rewrite.summary.as_deref(),
-            Some("Typed # for \\"),
-            "{raw:?}"
-        );
-        assert_eq!(
-            rewrite.edits,
-            vec![TextEdit {
-                start: cursor - 1,
-                end: cursor,
-                replacement: "#".to_string(),
-            }],
+            Some("Typed # for /"),
             "{raw:?}"
         );
         let again = rewrite_draft(&rewrite.text, rewrite.cursor);
         assert_eq!(again.rule, None, "idempotent {raw:?}");
         assert_eq!(again.text, expected, "idempotent {raw:?}");
     }
-
-    let raw = "\\  ";
-    let cursor = 1;
-    let rewrite = rewrite_draft(raw, Some(cursor));
-    assert_eq!(assert_alias_applied(raw, &rewrite), AliasId::HashItemStart);
-    assert_eq!(rewrite.text, "#  ");
-    assert_eq!(rewrite.cursor, Some(cursor));
-    assert_eq!(rewrite.summary.as_deref(), Some("Typed # for \\"));
-    assert_eq!(
-        rewrite.edits,
-        vec![TextEdit {
-            start: 0,
-            end: 1,
-            replacement: "#".to_string(),
-        }]
-    );
-    let again = rewrite_draft(&rewrite.text, rewrite.cursor);
-    assert_eq!(again.rule, None);
-    assert_eq!(again.text, "#  ");
-
-    let raw = "\\\n- note";
-    let cursor = 1;
-    let rewrite = rewrite_draft(raw, Some(cursor));
-    assert_eq!(assert_alias_applied(raw, &rewrite), AliasId::HashItemStart);
-    assert_eq!(rewrite.text, "#\n- note");
-    assert_eq!(rewrite.cursor, Some(cursor));
-    assert_eq!(rewrite.summary.as_deref(), Some("Typed # for \\"));
-    assert_eq!(
-        rewrite.edits,
-        vec![TextEdit {
-            start: 0,
-            end: 1,
-            replacement: "#".to_string(),
-        }]
-    );
-    let again = rewrite_draft(&rewrite.text, rewrite.cursor);
-    assert_eq!(again.rule, None);
-    assert_eq!(again.text, "#\n- note");
 }
 
 #[test]
-fn rewrite_draft_leaves_item_start_backslash_hash_alias_literal() {
+fn rewrite_draft_never_uses_backslash_as_the_item_start_hash_alias() {
     for (raw, cursor) in [
         ("Buy milk\n\\", "Buy milk\n\\".len()),
         ("\\ foo", 1),
@@ -2502,8 +2456,10 @@ fn rewrite_draft_expands_slash_hash_alias() {
 }
 
 #[test]
-fn rewrite_draft_leaves_note_goto_and_task_goto_slashes_literal() {
-    for (raw, cursor) in [("//", 2), ("//cash", 6), ("/", 1)] {
+fn rewrite_draft_leaves_backslash_goto_drafts_literal() {
+    for (raw, cursor) in
+        [("\\", 1), ("\\cash", 5), ("\\\\", 2), ("\\\\cash", 6)]
+    {
         let rewrite = rewrite_draft(raw, Some(cursor));
         assert_eq!(rewrite.rule, None, "{raw:?}");
         assert_eq!(rewrite.text, raw, "{raw:?}");
@@ -2514,10 +2470,7 @@ fn rewrite_draft_leaves_note_goto_and_task_goto_slashes_literal() {
 #[test]
 fn rewrite_draft_leaves_slash_hash_alias_literal() {
     for raw in [
-        "/",
-        "  /",
         "Buy milk\n/",
-        "Buy milk\n\n/",
         "=/",
         "=/fix/",
         "=*fix/",

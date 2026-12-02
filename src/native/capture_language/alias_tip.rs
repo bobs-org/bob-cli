@@ -43,7 +43,7 @@ alias_ids! {
     RouteItemStart => "route_item_start",
     /// `/` -> `#` wherever a `#` menu would open.
     HashMenu => "hash_menu",
-    /// `\` -> `#` at an empty item start.
+    /// `/` -> `#` at an empty item start.
     HashItemStart => "hash_item_start",
     /// `\` -> `%` wherever the directive menu would open.
     DirectiveMenu => "directive_menu",
@@ -173,7 +173,7 @@ pub(crate) struct SigilAliasTip {
 /// forward rewrite decides.
 const CANDIDATES: &[(char, &[&str])] = &[
     ('@', &["."]),
-    ('#', &["/", "\\"]),
+    ('#', &["/"]),
     ('%', &["\\"]),
     ('^', &["."]),
     (':', &[";"]),

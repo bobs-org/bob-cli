@@ -1366,7 +1366,7 @@ fn route_completion_beside_a_type_marker_keeps_original_ranges() {
 fn query_and_caret_completion_survive_a_neighboring_marker() {
     // Every whole-item query still claims through the masked view.
     assert_eq!(field(":query #fix", 3), field(":query", 3));
-    assert_eq!(field("/fix #fix", 2), field("/fix", 2));
+    assert_eq!(field("\\fix #fix", 2), field("\\fix", 2));
     assert_eq!(field("!fix #fix", 2), field("!fix", 2));
     assert_eq!(field("+fix #fix", 2), field("+fix", 2));
     // Caret completion on an existing-task link is unchanged.

@@ -1767,7 +1767,7 @@ pub(super) fn parse_editor_caret_goto_item<'a>(
     })
 }
 
-/// A whole-draft `//query` Go To Notes picker search: a single-line,
+/// A whole-draft `\\query` Go To Notes picker search: a single-line,
 /// single-token item holding the whole draft reports `incomplete` needing
 /// `note_goto` with one `interactive_placeholder` span over the whole
 /// token (sigil included) and no diagnostics. A `@@` declaration never
@@ -1825,7 +1825,7 @@ pub(super) fn parse_editor_note_goto_item<'a>(
     })
 }
 
-/// A whole-draft `/query` Go To picker search: a single-line,
+/// A whole-draft `\query` Go To picker search: a single-line,
 /// single-token item holding the whole draft reports `incomplete` needing
 /// `task_goto` with one `interactive_placeholder` span over the whole token
 /// (sigil included) and no diagnostics. A `@@` declaration never applies
