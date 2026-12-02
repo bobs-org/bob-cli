@@ -27,6 +27,7 @@ pub(crate) enum NoteKind {
     Record,
     Album,
     Bank,
+    Root,
     Area,
     Project,
     Notebook,
@@ -45,6 +46,7 @@ impl NoteKind {
             Self::Record => "record",
             Self::Album => "album",
             Self::Bank => "bank",
+            Self::Root => "root",
             Self::Area => "area",
             Self::Project => "project",
             Self::Notebook => "notebook",
@@ -112,6 +114,24 @@ pub(crate) struct RoleContext {
 
 impl RoleContext {
     pub(crate) fn classify(&self, key: &str) -> PropertyRole {
+        if self.note_kind == NoteKind::Root {
+            if key == "type" {
+                let mut role = loose();
+                role.diagnostic = Some(
+                    "root.md is the untyped vault root; identity is its path — remove `type:`"
+                        .to_owned(),
+                );
+                return role;
+            }
+            if key == "parent" {
+                let mut role = loose();
+                role.diagnostic = Some(
+                    "root.md is where every parent chain ends — remove `parent:`"
+                        .to_owned(),
+                );
+                return role;
+            }
+        }
         if key == "type" {
             return locked(
                 Role::Identity,
@@ -287,6 +307,9 @@ pub(crate) fn resolve_note_context_without_discovery(
     if relative_path.replace('\\', "/") == "bank.md" {
         return Some(temporal_context(NoteKind::Bank));
     }
+    if crate::native::vault_root::is_vault_root_path(relative_path) {
+        return Some(temporal_context(NoteKind::Root));
+    }
 
     let frontmatter = parse_frontmatter(markdown)?;
     if frontmatter_is_album(&frontmatter) {
@@ -350,6 +373,14 @@ pub(crate) fn resolve_note_context(
     if relative_path.replace('\\', "/") == "bank.md" {
         return RoleContext {
             note_kind: NoteKind::Bank,
+            record_fields: None,
+            reference_has_task: false,
+            diagnostics,
+        };
+    }
+    if crate::native::vault_root::is_vault_root_path(relative_path) {
+        return RoleContext {
+            note_kind: NoteKind::Root,
             record_fields: None,
             reference_has_task: false,
             diagnostics,
@@ -832,6 +863,59 @@ mod tests {
         assert_eq!(NoteKind::AllTime.wire_name(), "all_time");
         assert_eq!(NoteKind::Reference.wire_name(), "reference");
         assert_eq!(NoteKind::Bank.wire_name(), "bank");
+        assert_eq!(NoteKind::Root.wire_name(), "root");
+    }
+
+    #[test]
+    fn vault_root_matches_by_exact_path_before_frontmatter() {
+        let temp = tempfile::tempdir().expect("fixture vault");
+        let vault = temp.path();
+        let ref_dir = vault.join("ref");
+        let records = RecordContext::discover(vault);
+        // An area-typed `root.md` is still the vault root.
+        let typed =
+            "---\ntype: \"[[area]]\"\nparent: \"[[area]]\"\n---\n# Root\n";
+        let resolved =
+            resolve_note_context(vault, &ref_dir, "root.md", typed, &records);
+        assert_eq!(resolved.note_kind, NoteKind::Root);
+        assert_eq!(resolved.classify("summary").role, Some(Role::Loose));
+        assert_eq!(resolved.classify("aliases").role, Some(Role::Loose));
+        let type_role = resolved.classify("type");
+        assert!(type_role.diagnostic.is_some(), "{type_role:?}");
+        assert_eq!(
+            type_role.diagnostic.as_deref(),
+            Some("root.md is the untyped vault root; identity is its path — remove `type:`")
+        );
+        let parent_role = resolved.classify("parent");
+        assert!(parent_role.diagnostic.is_some(), "{parent_role:?}");
+        assert_eq!(
+            parent_role.diagnostic.as_deref(),
+            Some("root.md is where every parent chain ends — remove `parent:`")
+        );
+        // A nested namesake never claims the root.
+        let nested = resolve_note_context(
+            vault,
+            &ref_dir,
+            "sub/root.md",
+            typed,
+            &records,
+        );
+        assert_ne!(nested.note_kind, NoteKind::Root);
+
+        // The discovery-free classifier agrees.
+        let plain = resolve_note_context_without_discovery(
+            vault, &ref_dir, "root.md", typed,
+        )
+        .expect("path identity needs no discovery");
+        assert_eq!(plain.note_kind, NoteKind::Root);
+        let nested_plain = resolve_note_context_without_discovery(
+            vault,
+            &ref_dir,
+            "sub/root.md",
+            typed,
+        );
+        assert!(nested_plain
+            .is_none_or(|context| context.note_kind != NoteKind::Root));
     }
 
     #[test]

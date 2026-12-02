@@ -140,13 +140,15 @@ body, spacing, comment, and order changes; semantic changes alter the digest.
 
 `roles` is the authority for both `show` and every update operation. Kinds
 resolve from canonical subjects, canonical records and albums through the
-existing rules, bank from the bank hub rule, and area/project/notebook through
+existing rules, bank from the bank hub rule, root by its exact `root.md` path
+beside the bank check and before any frontmatter classification,
+and area/project/notebook through
 the existing predicates. A `type: [[ref]]` note is `reference` only when it is
 a Markdown member of the configured reference-library coverage used by
 `bob ref list`; hubs outside that directory, `ref_history/`, and excluded
 `.assets/` content remain ordinary notes. Otherwise the kind is `note`. The wire
 kind names are `day`, `week`, `quarter`, `year`, `all_time`, `record`,
-`album`, `bank`, `area`, `project`, `notebook`, `reference`, and `note`.
+`album`, `bank`, `root`, `area`, `project`, `notebook`, `reference`, and `note`.
 
 | Role     | Keys/context                                                                                                            | Owner or action           |
 | -------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------- |
@@ -199,6 +201,15 @@ legacy values do not prevent another property from being edited.
 its `bank` key stays card-owned with editor `=`, and it exposes no settings contract.
 The Bank Card is gated by `props_v1` and ignores any legacy Area contract. `setting.*`
 ops on `bank.md` refuse with `prop_setting_disabled`.
+
+`root.md` is the untyped, parentless, taskless vault root: its `note_kind` is
+`root`, matched by path — an area-typed `root.md` is still `root`, and
+`sub/root.md` never is. `summary` and `aliases` stay loose. A `type` or
+`parent` key on the root keeps its value and carries a diagnostic
+("root.md is the untyped vault root; identity is its path — remove `type:`",
+"root.md is where every parent chain ends — remove `parent:`"). Root exposes
+no settings contract, so `setting.*` ops refuse through the existing refusal
+for kinds without settings.
 
 ## Reference settings
 

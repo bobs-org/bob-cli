@@ -180,6 +180,7 @@ pub(crate) mod vault_git;
 mod vault_links;
 mod vault_merge_union;
 mod vault_rewrite;
+pub(crate) mod vault_root;
 mod vault_sync;
 pub(crate) use vault_sync::{
     LARGE_FILE_LIMIT_BYTES as VAULT_SYNC_LARGE_FILE_LIMIT_BYTES,

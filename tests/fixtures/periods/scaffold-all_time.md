@@ -1,5 +1,5 @@
 ---
-parent: "[[org]]"
+parent: "[[root]]"
 type: "[[day]]"
 id: all_time
 aliases:
@@ -10,7 +10,7 @@ tags:
 
 # All time
 
-[[org|↑ org]]
+[[root|↑ root]]
 
 ```bob-stats-strip
 

@@ -65,6 +65,10 @@ pub(crate) const ALBUM_HOLDS_NO_TASKS_CODE: &str = "album_holds_no_tasks";
 /// path-canonical hub under cash and holds no tasks; money tasks go to
 /// `@cash`.
 pub(crate) const BANK_HOLDS_NO_TASKS_CODE: &str = "bank_holds_no_tasks";
+/// Teaching refusal for the vault-root route. `root.md` is the untyped,
+/// parentless, taskless terminus of every parent chain and holds no tasks;
+/// the rewrite points at the inbox.
+pub(crate) const ROOT_HOLDS_NO_TASKS_CODE: &str = "root_holds_no_tasks";
 /// Additive assist contract for named-field addressing and `record.edit`.
 /// Present on parse record objects and record completion metadata.
 pub(crate) const RECORD_ASSIST_VERSION: u32 = 1;

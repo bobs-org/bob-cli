@@ -756,7 +756,7 @@ fn report_base(
     links.insert(
         "parent".to_string(),
         parent.unwrap_or_else(
-            || json!({ "id": "org", "path": "org.md", "label": "↑ org" }),
+            || json!({ "id": "root", "path": "root.md", "label": "↑ root" }),
         ),
     );
     links.insert("prev".to_string(), prev.unwrap_or(Value::Null));
@@ -2502,6 +2502,27 @@ mod tests {
                 .unwrap()
                 .start,
             date(2024, 1, 1)
+        );
+    }
+
+    #[test]
+    fn all_time_parent_link_falls_back_to_the_vault_root() {
+        let vault = tempfile::tempdir().unwrap();
+        let today = date(2026, 11, 3);
+        let now = today.and_hms_opt(10, 42, 0).unwrap();
+        let span = period_span(PeriodId::AllTime, vault.path(), today).unwrap();
+        let report = report_base(
+            vault.path(),
+            PeriodId::AllTime,
+            span,
+            today,
+            now,
+            PeriodId::AllTime.state(today),
+        )
+        .unwrap();
+        assert_eq!(
+            report["links"]["parent"],
+            json!({ "id": "root", "path": "root.md", "label": "↑ root" })
         );
     }
 

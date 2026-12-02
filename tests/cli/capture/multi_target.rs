@@ -473,17 +473,17 @@ fn dependency_and_blocking_relationships_apply_to_each_target() {
     let (_temp, vault, day) = setup("bob-cli-capture-multi-target-edges");
     write_relation_settings(&vault);
     let note = vault.join("cash.md");
-    let root = vault.join("root.md");
+    let hub = vault.join("hub.md");
     let job = vault.join("job.md");
     write_file(&note, "- [ ] #task Alpha ^a\n- [ ] #task Beta ^b\n");
-    write_file(&root, "- [ ] #task Prerequisite ^root\n");
+    write_file(&hub, "- [ ] #task Prerequisite ^hub\n");
     write_file(&job, "- [ ] #task Cleanup ^cleanup\n");
 
-    let dependency = capture_json(&vault, &day, "@cash+a @cash+b &root:root");
+    let dependency = capture_json(&vault, &day, "@cash+a @cash+b &hub:hub");
     assert_eq!(dependency["captures"].as_array().unwrap().len(), 2);
     let targets = fs::read_to_string(&note).expect("read targets");
-    assert!(targets.contains("[dependsOn:: root__root]"), "{targets}");
-    assert_eq!(targets.matches("[[root#^root]]").count(), 2, "{targets}");
+    assert!(targets.contains("[dependsOn:: hub__hub]"), "{targets}");
+    assert_eq!(targets.matches("[[hub#^hub]]").count(), 2, "{targets}");
 
     let blocked = capture_json(&vault, &day, "@cash+a @cash+b *job:cleanup");
     assert_eq!(blocked["captures"].as_array().unwrap().len(), 2);
@@ -495,7 +495,7 @@ fn dependency_and_blocking_relationships_apply_to_each_target() {
     let targets_after_block =
         fs::read_to_string(&note).expect("read targets after block");
     assert!(
-        targets_after_block.contains("[dependsOn:: root__root]"),
+        targets_after_block.contains("[dependsOn:: hub__hub]"),
         "the blocker edge leaves each target's own prerequisite intact: {targets_after_block}"
     );
     assert_eq!(targets_after_block.matches("[[job#^cleanup]]").count(), 2);

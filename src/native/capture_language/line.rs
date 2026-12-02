@@ -353,6 +353,18 @@ pub(crate) fn is_bank_hub_route(route: &str) -> bool {
     route.eq_ignore_ascii_case("bank")
 }
 
+pub(crate) fn root_holds_no_tasks_error() -> String {
+    "root.md is the vault root and holds no tasks — capture to an area, a project, or @mac_inbox"
+        .to_owned()
+}
+
+/// The vault-root route (`root`), whatever `root.md`'s frontmatter says
+/// and whether or not the file exists. Root identity is path-canonical,
+/// never type-based, so `@root` can never fall through to the tag page.
+pub(crate) fn is_vault_root_route(route: &str) -> bool {
+    crate::native::vault_root::is_vault_root_route(route)
+}
+
 pub(super) fn notebook_marker_unsupported_error(
     marker: &str,
     route: &str,

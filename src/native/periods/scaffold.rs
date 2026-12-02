@@ -52,7 +52,7 @@ fn frontmatter_year(id: PeriodId) -> String {
 }
 
 fn frontmatter_all_time() -> String {
-    "---\nparent: \"[[org]]\"\ntype: \"[[day]]\"\nid: all_time\naliases:\n  - \"All time\"\ntags:\n  - all-time\n---"
+    "---\nparent: \"[[root]]\"\ntype: \"[[day]]\"\nid: all_time\naliases:\n  - \"All time\"\ntags:\n  - all-time\n---"
         .to_string()
 }
 
@@ -202,7 +202,7 @@ fn render_all_time() -> String {
     let parts = vec![
         frontmatter_all_time(),
         "# All time".to_string(),
-        "[[org|↑ org]]".to_string(),
+        "[[root|↑ root]]".to_string(),
         "```bob-stats-strip\n\n```".to_string(),
         "## Years\n\n```bob-period-parts\n\n```".to_string(),
         "## Notes".to_string(),

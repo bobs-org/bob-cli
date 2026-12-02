@@ -128,6 +128,7 @@ mod reqs_new;
 mod reqs_refusals;
 mod retype_closeout;
 mod rewrite;
+mod root_home;
 mod routing;
 mod sections;
 mod snooze;

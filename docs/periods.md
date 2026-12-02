@@ -1,7 +1,7 @@
 # Period Notes
 
 Every daily note's parent is its ISO week note, and the tree climbs
-week → quarter → year → all_time → org with no dangling links. bob
+week → quarter → year → all_time → root with no dangling links. bob
 creates each period note ahead of time from a deterministic scaffold
 and never edits a note it did not just create.
 
@@ -57,7 +57,7 @@ Parents:
 - week → its quarter;
 - quarter → `[[YYYY]]`;
 - year → `[[all_time]]`;
-- all_time → `[[org]]`.
+- all_time → `[[root]]`.
 
 Range labels use an en dash with spaces:
 
@@ -75,7 +75,7 @@ Titles:
 Short labels are `W45` (no leading zero: `W1`), `Q4`, `2026`,
 `All time`. Nav labels use the long id when a neighbour is in another
 ISO year (`‹ 2025-W52`, `2027-W01 ›`). Up labels read `↑ 2026-Q4`,
-`↑ 2026`, `↑ All time`, `↑ org`. Day labels read `Mon 2`, with the
+`↑ 2026`, `↑ All time`, `↑ root`. Day labels read `Mon 2`, with the
 month on the week's first day and on the 1st of any month
 (`Mon Nov 2`, `Sun Nov 1`).
 
@@ -106,9 +106,9 @@ the title with its week count, nav, the quarter child links, the strip
 fence, `## Quarters` with the parts fence,
 `## Review`, and the yearly callout.
 
-All time: frontmatter (`parent: [[org]]`, `type: [[day]]`,
+All time: frontmatter (`parent: [[root]]`, `type: [[day]]`,
 `id: all_time`, alias `All time`, tag `all-time`), `# All time`,
-`[[org|↑ org]]`, the strip fence, `## Years` with the parts fence,
+`[[root|↑ root]]`, the strip fence, `## Years` with the parts fence,
 `## Notes`, and the all-time callout.
 
 Ownership:

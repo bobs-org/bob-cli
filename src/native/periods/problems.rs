@@ -163,16 +163,25 @@ pub(crate) fn collect_problems(
             });
         }
         let parsed = note::parse(contents);
+        let is_all_time = matches!(id, PeriodId::AllTime);
         let expected_parent = match id.parent() {
             Some(parent) => format!("[[{}]]", parent.link_target()),
-            None => "[[org]]".to_string(),
+            None => "[[root]]".to_string(),
         };
         let parent = parsed
             .frontmatter
             .get("parent")
             .cloned()
             .unwrap_or_default();
-        if parent != expected_parent {
+        // Temporary: accept the legacy `[[org]]` parent for `all_time`
+        // while hosts migrate. Owned by the `finish` phase, which removes
+        // this allowance once a published release contains `cli-root`.
+        let legacy_parent =
+            format!("[[{}]]", super::super::vault_root::LEGACY_VAULT_ROOT_STEM);
+        if is_all_time && (parent == expected_parent || parent == legacy_parent)
+        {
+            // Accepted: `[[root]]`, or temporarily `[[org]]`.
+        } else if parent != expected_parent {
             problems.push(Problem {
                 kind: ProblemKind::WrongParent,
                 path: path.clone(),
@@ -181,7 +190,11 @@ pub(crate) fn collect_problems(
                 } else {
                     format!("parent is {parent} (expected {expected_parent})")
                 },
-                fix: "run bob periods migrate".to_string(),
+                fix: if is_all_time {
+                    "set parent: \"[[root]]\" (bob periods migrate does not rewrite all_time's parent)".to_string()
+                } else {
+                    "run bob periods migrate".to_string()
+                },
             });
         }
         if has_task_row(contents) {
@@ -907,6 +920,42 @@ mod tests {
         assert!(kinds.contains("task_rows"), "{problems:?}");
         assert!(kinds.contains("stale_instructions"), "{problems:?}");
         let _ = fs::remove_dir_all(&vault);
+    }
+
+    #[test]
+    fn all_time_accepts_root_and_legacy_org_but_names_root_in_the_fix() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 3).unwrap();
+        for (tag, parent, expected_problems) in [
+            ("root", "[[root]]", 0usize),
+            ("legacy-org", "[[org]]", 0usize),
+            ("other", "[[journal]]", 1usize),
+        ] {
+            let vault = temp_vault(&format!("all-time-{tag}"));
+            fs::write(
+                vault.join("all_time.md"),
+                format!(
+                    "---\nparent: \"{parent}\"\ntype: \"[[day]]\"\nid: all_time\n---\n\n# All time\n\n[[root|↑ root]]\n\n## Years\n\n## Notes\n"
+                ),
+            )
+            .unwrap();
+            let problems = collect_problems(&vault, today).expect("scan");
+            let wrong: Vec<_> = problems
+                .iter()
+                .filter(|problem| {
+                    problem.kind == ProblemKind::WrongParent
+                        && problem.path == "all_time.md"
+                })
+                .collect();
+            assert_eq!(wrong.len(), expected_problems, "{tag}: {problems:?}");
+            if let Some(problem) = wrong.first() {
+                assert!(
+                    problem.fix.contains("[[root]]"),
+                    "fix names root: {}",
+                    problem.fix
+                );
+            }
+            let _ = fs::remove_dir_all(&vault);
+        }
     }
 
     #[test]

@@ -136,6 +136,7 @@ mod tests {
             "record" => NoteKind::Record,
             "album" => NoteKind::Album,
             "bank" => NoteKind::Bank,
+            "root" => NoteKind::Root,
             "area" => NoteKind::Area,
             "project" => NoteKind::Project,
             "notebook" => NoteKind::Notebook,

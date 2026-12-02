@@ -402,6 +402,9 @@ fn plan_capture_batch_inner(
         if let Some(error) = bank_task_home_refusal(route) {
             return Err(error);
         }
+        if let Some(error) = root_task_home_refusal(route) {
+            return Err(error);
+        }
     }
     if let Some(global) = parsed_draft.global.as_ref() {
         let inherits = parsed_items.iter().any(|item| {
@@ -417,6 +420,9 @@ fn plan_capture_batch_inner(
                 return Err(error);
             }
             if let Some(error) = bank_task_home_refusal(&global.route) {
+                return Err(error);
+            }
+            if let Some(error) = root_task_home_refusal(&global.route) {
                 return Err(error);
             }
         }
@@ -2285,6 +2291,20 @@ fn bank_task_home_refusal(route: &str) -> Option<CaptureError> {
     ))
 }
 
+/// Refuse a task routed at the vault root (`root.md`). Identity is the
+/// route `root`, whatever `root.md`'s frontmatter says and whether or not
+/// the file exists, so `@root` can never fall through to the tag page.
+/// The root holds no tasks; the one-key fix sends the capture to the inbox.
+fn root_task_home_refusal(route: &str) -> Option<CaptureError> {
+    if !capture_language::is_vault_root_route(route) {
+        return None;
+    }
+    Some(CaptureError::usage_code(
+        capture_language::root_holds_no_tasks_error(),
+        capture_language::ROOT_HOLDS_NO_TASKS_CODE,
+    ))
+}
+
 /// Whether an item kind writes its body to its route's note (or targets
 /// tasks in it). Record, notebook, transfer, ref-parent, project-note,
 /// and note-pull items own their destinations elsewhere and are excluded
@@ -2912,6 +2932,9 @@ pub(super) fn plan_capture_item(
                 if let Some(error) = bank_task_home_refusal(route) {
                     return Err(error);
                 }
+                if let Some(error) = root_task_home_refusal(route) {
+                    return Err(error);
+                }
             }
             return super::snooze::plan_existing(
                 request,
@@ -3110,6 +3133,9 @@ fn plan_capture_item_inner(
             return Err(error);
         }
         if let Some(error) = bank_task_home_refusal(route) {
+            return Err(error);
+        }
+        if let Some(error) = root_task_home_refusal(route) {
             return Err(error);
         }
     }

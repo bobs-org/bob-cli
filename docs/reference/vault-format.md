@@ -772,25 +772,30 @@ Contract: [Reference library](../ref.md),
 
 ### Period notes
 
-Daily notes belong to ISO weeks (Monday–Sunday), then quarters, ISO
-week-years, `all_time`, and `org`. Daily folders use the calendar year;
-`YYYY` below is the ISO week-year. Quarters group weeks 1–13, 14–26,
-27–39, and 40–52/53, rather than calendar months.
+Daily notes belong to ISO weeks (Monday–Sunday), then quarters,
+week-years, `all_time`, and `root`. Folders use the calendar year; `YYYY`
+is the ISO week-year. Quarters group weeks 1–13, 14–26, 27–39, 40–52/53,
+not calendar months.
 
 | Period | Path | Parent |
 | --- | --- | --- |
 | Week | `YYYY/YYYY-Www.md` | Its quarter |
 | Quarter | `YYYY/YYYY-Qn.md` | `YYYY.md` |
 | Year | `YYYY.md` | `all_time.md` |
-| All time | `all_time.md` | `org.md` |
+| All time | `all_time.md` | `root.md` |
 
 These notes use `type: "[[day]]"` and hold no tasks. `bob periods ensure`
 creates missing notes and fills empty or frontmatter-only stubs; existing
-body content stays intact. `bob periods draft` writes a day's summary, or splits a period draft
-into `summary` plus only the `## Review` body, for a closed subject
-the shared eligibility decision allows. All time has no Review.
-Intentions, reflection, and Notes are user-owned. See
+body content stays intact. `bob periods draft` writes a day's summary, or a
+closed period's `summary` plus `## Review` body when eligibility allows. All
+time has no Review. Intentions, reflection, and Notes are user-owned. See
 [Period notes](../periods.md) for scaffolds and review states.
+
+### Vault root
+
+`root.md` is the vault root: the untyped, parentless, taskless hub where every
+`parent:` chain ends. Path-identified, with `aliases: [org]`; `@root` refuses
+tasks (`root_holds_no_tasks` → `@mac_inbox`).
 
 ### Mail notes
 
@@ -801,13 +806,12 @@ configured timezone. Filename collisions add `_2`, `_3`, etc. Identity is
 After `messages`, Bob writes `turn` (`yours` when the newest counted message is
 theirs or a bounce, `theirs` when Bryan wrote last) and `turn_since` (that
 message's local time), omitting both when nobody has moved or the order is
-unknown. The root `mail.base` adds a Waiting for reply view of the
-`turn: theirs` notes and an Archived by Bob view of the notes with a nonempty
-`gmail_archived`, newest first. An archived thread's note carries
+unknown. The root `mail.base` adds Waiting-for-reply (`turn: theirs`) and
+Archived-by-Bob (nonempty `gmail_archived`) views, newest first. An archived thread's note carries
 `gmail_archived` (its newest still-owned receipt's archive time) plus one
 managed banner line above the first card.
-Messages are inert content inside Bob's managed region, with user notes
-outside it. Tasks link to the mail note rather than copying its body.
+Messages stay inert inside Bob's managed region; user notes live outside
+it. Tasks link to the mail note rather than copying its body.
 Local compose notes and Reply
 sections supply outgoing drafts. See [Bob Gmail](../gmail.md) for ownership,
 attachments, and confirmed sending.
@@ -832,7 +836,8 @@ vault/
 ├── 2026/2026-W43.md         # ISO week note
 ├── 2026/2026-Q4.md          # 13-week quarter (plus W53 in Q4)
 ├── 2026.md                 # ISO year note
-├── all_time.md             # period-tree root beneath org.md
+├── all_time.md             # period-tree root beneath root.md
+├── root.md                 # vault root: untyped, parentless, taskless hub
 ├── dash.md                  # dashboard (not a capture route)
 ├── done/                    # bob task archive
 ├── ref/                     # generated reference notes

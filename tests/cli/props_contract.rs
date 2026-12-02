@@ -122,6 +122,57 @@ fn bank_no_contract_and_refused_batches_never_write() {
 }
 
 #[test]
+fn root_kind_matches_by_path_with_stray_key_diagnostics() {
+    let vault = vault("root-kind");
+    homes(vault.path());
+    let root = "---\ntype: '[[area]]'\nparent: '[[area]]'\nsummary: Every chain ends here.\naliases:\n  - org\n---\n# Root\n";
+    write_note(vault.path(), "root.md", root);
+    let shown = report(&show(vault.path(), "root.md", &[]));
+    assert_eq!(shown["note_kind"], "root");
+    assert_eq!(shown["capabilities"], json!(["props_v1"]));
+    assert!(shown.get("contract").is_none(), "{shown}");
+    let properties = shown["properties"].as_array().unwrap();
+    for key in ["summary", "aliases"] {
+        let property = properties
+            .iter()
+            .find(|property| property["key"] == key)
+            .unwrap_or_else(|| panic!("{key} property: {shown}"));
+        assert_eq!(property["role"], "loose", "{property}");
+        assert!(property.get("diagnostic").is_none(), "{property}");
+    }
+    let typed = properties
+        .iter()
+        .find(|property| property["key"] == "type")
+        .expect("type property");
+    assert_eq!(
+        typed["diagnostic"],
+        "root.md is the untyped vault root; identity is its path — remove `type:`",
+        "{typed}"
+    );
+    let parent = properties
+        .iter()
+        .find(|property| property["key"] == "parent")
+        .expect("parent property");
+    assert_eq!(
+        parent["diagnostic"],
+        "root.md is where every parent chain ends — remove `parent:`",
+        "{parent}"
+    );
+    let input = envelope(
+        vault.path(),
+        "root.md",
+        json!([{"op":"setting.set","setting":"summary","value":"Elsewhere"}]),
+    );
+    let output = update(vault.path(), "root.md", &input, &["-f", "json"]);
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    assert_eq!(report(&output)["error"]["code"], "prop_setting_disabled");
+    assert_eq!(
+        fs::read_to_string(vault.path().join("root.md")).unwrap(),
+        root
+    );
+}
+
+#[test]
 fn reference_contract_is_scoped_to_library_and_title_undo_restores_body() {
     let vault = vault("reference-contract");
     let reference = "---\ntype: '[[ref]]'\ntitle: Old\nhighlights_marker_base: marker-v1\n---\r\n# Old\r\n\r\nBody\r\n";
@@ -334,7 +385,7 @@ fn show_contract_covers_root_blocked_and_terminal_projects() {
     );
     write_note(
         vault.path(),
-        "root.md",
+        "hub.md",
         "---\ntype: '[[project]]'\nparent: '[[sase]]'\nroot: true\nstatus: wip\n---\n- [ ] #task #prj Root work ^prj\n",
     );
     write_note(
@@ -347,7 +398,7 @@ fn show_contract_covers_root_blocked_and_terminal_projects() {
         "done.md",
         "---\ntype: '[[project]]'\nparent: '[[dev]]'\nstatus: done\n---\n- [x] #task #prj Shipped [completion:: 2026-11-22] ^prj\n",
     );
-    let root = report(&show(vault.path(), "root.md", &[]));
+    let root = report(&show(vault.path(), "hub.md", &[]));
     assert_eq!(setting(&root, "root")["effective"]["value"], true);
     assert_eq!(setting(&root, "root")["disabled"], false);
     assert_eq!(root["contract"]["prj"]["criterion"], "Root work");

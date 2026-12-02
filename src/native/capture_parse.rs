@@ -3778,6 +3778,25 @@ fn collection_route_diagnostics(
                     }),
                 });
             }
+            // Vault root refuses as a task home before policy logic:
+            // identity is the `root` route, whatever `root.md`'s
+            // frontmatter says and whether or not the file exists, so
+            // `@root` can never fall through to the tag page.
+            if capture_language::is_vault_root_route(route) {
+                return Some(Diagnostic {
+                    severity: Severity::Error,
+                    code: capture_language::ROOT_HOLDS_NO_TASKS_CODE,
+                    message: capture_language::root_holds_no_tasks_error(),
+                    range: Some((span.start, span.end)),
+                    rewrite: Some(DiagnosticRewrite {
+                        start: span.start,
+                        end: span.end,
+                        replacement: "@mac_inbox".to_owned(),
+                        label: "Capture to the inbox with @mac_inbox"
+                            .to_owned(),
+                    }),
+                });
+            }
             let policy = policy.as_ref()?;
             // Album bare routes refuse as task homes before config logic:
             // the album owns its stem entirely.

@@ -141,12 +141,12 @@ pub(crate) fn next_label(neighbour: PeriodId, current_year: i32) -> String {
     }
 }
 
-/// Up label: `↑ 2026-Q4`, `↑ 2026`, `↑ All time`, or `↑ org`.
+/// Up label: `↑ 2026-Q4`, `↑ 2026`, `↑ All time`, or `↑ root`.
 pub(crate) fn up_label(parent: Option<PeriodId>) -> String {
     match parent {
         Some(PeriodId::AllTime) => "↑ All time".to_string(),
         Some(id) => format!("↑ {id}"),
-        None => "↑ org".to_string(),
+        None => "↑ root".to_string(),
     }
 }
 
@@ -227,7 +227,7 @@ mod tests {
             "↑ 2026-Q4"
         );
         assert_eq!(up_label(Some(PeriodId::AllTime)), "↑ All time");
-        assert_eq!(up_label(None), "↑ org");
+        assert_eq!(up_label(None), "↑ root");
     }
 
     #[test]
