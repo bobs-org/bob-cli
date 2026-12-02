@@ -812,6 +812,12 @@ const TABLE: &[Entry] = &[
         arg: "expect-past-windows",
         kind: Kind::FreeText,
     },
+    // Internal clipboard digest guard; hex text, never completed.
+    Entry {
+        path: &["capture"],
+        arg: "expect-clip-sha256",
+        kind: Kind::FreeText,
+    },
     Entry {
         path: &["capture-templates", "show"],
         arg: "template",

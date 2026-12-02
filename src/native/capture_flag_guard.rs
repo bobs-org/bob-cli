@@ -85,6 +85,7 @@ pub(crate) fn capture_spec() -> GuardSpec {
         long("req-choice", false),
         long("require-inbox-route-choice", false),
         long("require-pull-in-choice", false),
+        long("expect-clip-sha256", true),
         long("expect-past-windows", true),
         long("route", true),
         long("section", true),

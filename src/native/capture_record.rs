@@ -911,7 +911,7 @@ pub(crate) fn record_note_inputs_with_clip_rows(
         });
     }
     if let Some(rows) = clip_rows.get(&intent.parent_source.ordinal) {
-        inputs.extend(rows.iter().map(|row| RecordNoteInput::bullet(row)));
+        inputs.extend(rows.iter().map(RecordNoteInput::bullet));
     }
     for group in &intent.notes {
         if let Some(section) = group.section.as_deref() {
@@ -932,9 +932,7 @@ pub(crate) fn record_note_inputs_with_clip_rows(
             for line in &group.lines {
                 if line.slot {
                     if let Some(rows) = clip_rows.get(&line.source.ordinal) {
-                        inputs.extend(
-                            rows.iter().map(|row| RecordNoteInput::bullet(row)),
-                        );
+                        inputs.extend(rows.iter().map(RecordNoteInput::bullet));
                     }
                     continue;
                 }
