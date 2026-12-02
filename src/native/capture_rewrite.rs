@@ -203,7 +203,8 @@ Typing '\\' becomes '%' wherever a bare '%' would open the directive menu: \
 at either edge of an item line with only other markers between it and that \
 edge. A '\\' at a line start does not become '%'. Glued to a word, doubled \
 after another '\\', or anywhere the swapped '%' would not open that menu \
-stays literal. For example, 'Buy milk \\' becomes 'Buy milk %'. For example, '@cash,' \
+stays literal. Work Log text keeps a typed backslash literal. For example, \
+'Buy milk \\' becomes 'Buy milk %'. For example, '@cash,' \
 becomes '@cash+', '@cash+goog-exit,' becomes '@cash+goog-exit +', and \
 'Buy milk ,' becomes 'Buy milk +'; '@errands.' and '@errands;' still become \
 '@errands^' and '@errands:'. Bob's completion grammar decides when a \

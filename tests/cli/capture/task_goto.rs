@@ -221,6 +221,8 @@ fn capture_goto_refusals_cover_backslash_forms_and_leave_the_vault_untouched() {
     let cases: Vec<Vec<&str>> = vec![
         vec!["\\"],
         vec!["\\fix"],
+        vec!["\\#fix"],
+        vec!["\\+bank"],
         vec!["\\a&b"],
         vec!["-r", "inbox", "\\fix"],
     ];

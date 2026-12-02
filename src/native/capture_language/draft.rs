@@ -1094,6 +1094,12 @@ pub(crate) fn parse_capture_text_with_options(
     // draft parser but keeps ordinary items on the unfanned singleton parser.
     let mut item_outcomes = Vec::new();
     for item in &draft.items {
+        if let Some(token) = note_goto_query_token(item) {
+            return Err(note_goto_picker_error(token.text));
+        }
+        if let Some(token) = task_goto_query_token(item) {
+            return Err(task_goto_picker_error(token.text));
+        }
         if let Some(outcomes) = super::notebook::claim_notebook_members(
             item,
             forced_route,
@@ -1673,6 +1679,15 @@ fn parse_capture_item_members<'a>(
     forced_section: Option<&str>,
     options: &CaptureParseOptions<'_>,
 ) -> Result<Vec<ParsedCaptureItemOutcome<'a>>, CaptureItemParseError> {
+    // Refuse whole-draft Go To searches before notebook, record, transfer,
+    // and merge claims inspect their contents. This must use the raw item so
+    // an escaped query marker such as `\#fix` stays part of the query.
+    if let Some(token) = note_goto_query_token(item) {
+        return Err(super::markers::note_goto_picker_error(token.text).into());
+    }
+    if let Some(token) = task_goto_query_token(item) {
+        return Err(super::markers::task_goto_picker_error(token.text).into());
+    }
     if let Some(outcomes) = super::notebook::claim_notebook_members(
         item,
         forced_route,

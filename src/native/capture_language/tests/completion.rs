@@ -1318,7 +1318,6 @@ fn parent_task_plus_preserves_operator_and_protected_text_boundaries() {
         "+2 x",
         "C++",
         "a+b",
-        "\\+bank",
         "https://example.test/+",
         "@route^id@",
         "@@route +",
@@ -1331,6 +1330,9 @@ fn parent_task_plus_preserves_operator_and_protected_text_boundaries() {
             "unexpected picker for {raw:?}"
         );
     }
+    let backslash_query = field("\\+bank", 6).expect("Go To query");
+    assert_eq!(backslash_query.context, CompletionContext::TaskGoto);
+    assert_eq!(backslash_query.query, "+bank");
 }
 
 #[test]

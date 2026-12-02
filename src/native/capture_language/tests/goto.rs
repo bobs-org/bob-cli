@@ -109,7 +109,7 @@ fn goto_claim_leaves_nonclaims_byte_identical() {
         "\\x\n\nBuy milk",
         "@@work\n\\x",
     ] {
-        execute(raw).expect(&format!("{raw} stays prose"));
+        execute_draft(raw).expect(&format!("{raw} stays prose"));
         let parsed = editor(raw);
         assert_ne!(parsed.needs, vec![Need::TaskGoto], "{raw}");
         let completion = field(raw, raw.len());

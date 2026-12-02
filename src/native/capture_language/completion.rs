@@ -233,7 +233,7 @@ pub(super) fn task_link_completion_field_at(
 /// text between the sigil and the cursor (empty at or just after the
 /// sigil), and the replacement covers the whole token including the sigil,
 /// because refetching at `replacement.start` returns the unfiltered list
-/// and Backspace on an empty filter can remove the `/`. The cursor may sit
+/// and Backspace on an empty filter can remove the `\`. The cursor may sit
 /// anywhere in `[token.start, token.end]`, including just before the sigil
 /// so clients can refetch the full list at `replacement.start`.
 /// Multi-token drafts, multi-item drafts, and second-`\` tokens stay prose
@@ -2366,6 +2366,19 @@ pub(crate) fn completion_field_at_with(
         };
         (&header_item, 0, header_raw)
     };
+    // Whole-draft Go To claims need the raw item: type-marker masking would
+    // otherwise consume an escaped query such as `\#fix` before the
+    // completion predicates see it.
+    if line_index == 0
+        && let Some(field) = note_goto_completion_field_at(item, cursor)
+    {
+        return Some(field);
+    }
+    if line_index == 0
+        && let Some(field) = task_goto_completion_field_at(item, cursor)
+    {
+        return Some(field);
+    }
     // `%z<partial>` is a snooze picker, not the generic directive menu.
     // Dispatch before `%` name completion so a typed `%z15` still offers
     // times. The parent line owns snoozing; child `%z` stays a refusal.
@@ -2509,21 +2522,13 @@ pub(crate) fn completion_field_at_with(
         return field;
     }
 
-    // A whole-draft `\\` token completes Go To Notes instead of offering
-    // `@` route completion. This runs before `\`, `!`, `:`, and `^`;
-    // those claims are disjoint, and `task_goto_query_token` already
-    // rejects any token with a second `\`.
+    // Neighboring type markers are transparent to whole-item picker
+    // completion. The raw claims above already handled escaped query sigils;
+    // this masked-view check preserves the established marker behavior.
     if leading && let Some(field) = note_goto_completion_field_at(item, cursor)
     {
         return Some(field);
     }
-
-    // A whole-draft `\` token completes Go To searches instead of
-    // offering `@` route completion. This runs before the `!`, `:`, and
-    // `^` paths; all four only fire on the item's leading line and their
-    // claims are disjoint. A whole-draft `@route^` / `@route^id` caret
-    // address stays `task_block_id` completion; `capture_block_ids` adds
-    // its additive `block_id.goto` Go rows (`caret_browse_route_at`).
     if leading && let Some(field) = task_goto_completion_field_at(item, cursor)
     {
         return Some(field);

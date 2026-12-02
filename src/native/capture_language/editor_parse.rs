@@ -3528,6 +3528,14 @@ fn parse_editor_item_singleton_with_target_run<'a>(
     options: &EditorParseOptions<'_>,
     target_run: Option<&super::item::TargetRunContext>,
 ) -> EditorItemOutcome<'a> {
+    // Keep whole-draft picker claims ahead of marker masking so a query such
+    // as `\#fix` remains a Go To draft in the editor, matching execution.
+    if let Some(outcome) = parse_editor_note_goto_item(item) {
+        return outcome;
+    }
+    if let Some(outcome) = parse_editor_task_goto_item(item) {
+        return outcome;
+    }
     let occurrences = super::type_marker::collect_item(item);
     let type_masked_source =
         super::type_marker::masked_source(item, &occurrences);

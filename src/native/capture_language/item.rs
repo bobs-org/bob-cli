@@ -639,6 +639,16 @@ pub(super) fn parse_capture_item<'a>(
     options: &CaptureParseOptions<'_>,
     target_run: Option<&TargetRunContext>,
 ) -> Result<ParsedCaptureItemOutcome<'a>, CaptureItemParseError> {
+    // Whole-draft picker claims must see the raw item before type-marker and
+    // directive masking can consume an escaped query sigil such as `\#`.
+    // Keep these refusals ahead of every other item parser, including
+    // notebook and record claims.
+    if let Some(token) = note_goto_query_token(item) {
+        return Err(note_goto_picker_error(token.text).into());
+    }
+    if let Some(token) = task_goto_query_token(item) {
+        return Err(task_goto_picker_error(token.text).into());
+    }
     if let Some(outcome) = super::notebook::claim_strict_notebook(
         item,
         forced_route,
@@ -2722,11 +2732,10 @@ fn parse_capture_item_masked<'a>(
         }
     }
     // A whole-draft `@route^id` caret Go To is never executable: it
-    // rejects with the T5 teaching error before any other item parser --
-    // beside the T3 `/` and T4 `//` checks, before the `&` dependency
-    // scan. Forced flags do not change this. The refusal is lexical and
-    // never reads the vault; notebook wording uses the already-loaded
-    // policy when it is present.
+    // rejects with the T5 teaching error before the `&` dependency scan.
+    // Forced flags do not change this. The refusal is lexical and never
+    // reads the vault; notebook wording uses the already-loaded policy
+    // when it is present.
     if let Some(claimed) = caret_goto_token(item) {
         let notebook = options.notebook_policy.is_some_and(|policy| {
             !matches!(
@@ -2742,20 +2751,6 @@ fn parse_capture_item_masked<'a>(
             claimed.block_id,
             notebook,
         ));
-    }
-    // A whole-draft `\\query` Go To Notes search is never executable: it
-    // rejects with the T4 teaching error before any other item parser --
-    // beside the T3 `\` check, before the `&` dependency scan, and so
-    // before the `:` refusal. Forced flags do not change this.
-    if let Some(token) = note_goto_query_token(item) {
-        return Err(note_goto_picker_error(token.text));
-    }
-    // A whole-draft `\query` Go To search is never executable: it
-    // rejects with the T3 teaching error before any other item parser --
-    // before the `&` dependency scan, and so before the `:` refusal.
-    // Forced flags do not change this.
-    if let Some(token) = task_goto_query_token(item) {
-        return Err(task_goto_picker_error(token.text));
     }
     // `&note:block-id` prerequisites and `*note:block-id` blocked tasks
     // are staged for the writer:

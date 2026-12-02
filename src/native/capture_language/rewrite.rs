@@ -2029,6 +2029,9 @@ fn expand_directive_alias(
     start: usize,
     cursor: usize,
 ) -> Option<DraftRewrite> {
+    if super::cursor_in_close_log_text(raw_text, cursor) {
+        return None;
+    }
     let line_start = raw_text[..start].rfind('\n').map_or(0, |index| index + 1);
     if raw_text
         .get(line_start..start)
