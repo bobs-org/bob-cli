@@ -10,7 +10,7 @@ vault. It is read-only on the vault (Git status is checked around every
 command) and never touches the live Bob CLI cache. DATE and BOB_NOW are unset
 so the environment matches Bob Mac Capture's sanitized process env.
 
-This page is the runbook. Later phases add counter guards here. The numeric
+This page is the runbook. Each phase adds its guards here. The numeric
 Mac p95 budgets stay provisional until the accept phase freezes them against
 a post-change Mac run.
 
@@ -188,6 +188,26 @@ compare paired relative runs.
 | `plainDraft` cache is exact at text-change boundaries and is not reconstructed on highlight or selection | editor | `testRepeatedPlainDraftReadsDoNotReconstruct`, `testSetPlainDraftCachesExactTextWithoutReconstruction`, `testDirectAttributedAssignmentCachesText`, `testHighlightAndSelectionPreservePlainDraftCache`, `testUnicodeAndProgrammaticRewriteKeepExactCache`, `testNativeStyleAttributedWriteThenActionReadsCachedDraft` |
 | Preview output and held-state changes stay in the preview owner; the panel publishes only when preview visibility changes | preview | `testPreviewUpdatesStayInPreviewOwnerExceptForShellVisibility`; stale held outputs still fail current-draft and analysis-generation guards |
 | Completion selection, picker filter, and presentation refreshes stay in the completion owner; the panel publishes only deduplicated visibility and layout inputs | picker-index | `testCompletionSelectionAndPickerFilterStayInCompletionOwner` |
+| Initial picker indexes and presentations, large-list filtering, and parse-need selection run away from the main actor; only one pending job per lane survives | presentation worker | `testEveryPickerSourceKeepsSynchronousPresentationParity`, `testPreparationRunsOffMainAndMainActorRemainsAvailable`, `testNewPickerRequestReplacesThePendingRequest`, `testStaleDraftRejectsFinishedPickerPreparation`, `testClosedAndReopenedPickerAcceptsOnlyTheNewPreparation`, `testBobIdentityChangeRejectsFinishedPickerPreparation` |
+
+### Presentation worker (this phase)
+
+`CapturePresentationWorker` builds immutable source indexes and the first
+filtered row presentation away from the main actor. It also resolves parse
+picker-need priority from a small Sendable snapshot. The worker permits one
+active job and one replaceable pending job for each lane. It rechecks picker
+revision, generation, exact draft/caret, Bob identity, source, replacement
+range, filter, and source-specific scope before publishing. Revision-tagged
+cancellation leaves a newer request intact if it races with a close or draft
+change. Picker filters of
+80 candidates or fewer remain synchronous; larger lists use the worker. The
+`picker-index` signpost covers index construction and filtering on the worker.
+
+The deterministic hosted tests pin presentation parity for every picker
+source, off-main execution while the MainActor stays responsive, pending-job
+replacement, stale draft/client rejection, and cancel/reopen behavior. Existing
+panel tests retain the New ID type-through path. Mac paint latency has not been
+remeasured for this phase; the existing Mac values above remain the baseline.
 
 ### Mentions (this phase)
 
