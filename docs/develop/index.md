@@ -20,6 +20,8 @@ pages remain beside the code they specify.
   `bob task reconcile --dry-run` and measure note-local churn.
 - [Vault fact cache](vault-cache.md) for the shared incremental cache used by
   read-only note scanners.
+- [Capture performance](capture-performance.md) for the capture-lane
+  benchmark, host baselines, and provisional Mac p95 budgets.
 - Follow [Writing docs](writing-docs.md) when adding or changing a page.
 - [Migration notes](migration-notes.md) for old command spellings and retired
   capture tokens.

@@ -330,6 +330,7 @@ nav:
       - CI: develop/ci.md
       - Reconcile drift meter: develop/reconcile-drift.md
       - Vault fact cache: develop/vault-cache.md
+      - Capture performance: develop/capture-performance.md
       - Build: develop/build.md
       - Writing docs: develop/writing-docs.md
       - Reader testing: develop/reader-testing.md

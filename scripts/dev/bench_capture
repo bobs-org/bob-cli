@@ -1,0 +1,1000 @@
+#!/usr/bin/env python3
+"""Benchmark Bob's capture-panel keystroke lanes."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import shlex
+import shutil
+import socket
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Dict, List, Optional, Sequence, Tuple
+
+
+MEASURE_HELPER = r"""
+from __future__ import annotations
+
+import json
+import os
+import resource
+import subprocess
+import sys
+import time
+
+
+def maxrss_to_bytes(value: int) -> int:
+    if sys.platform == "darwin":
+        return int(value)
+    return int(value) * 1024
+
+
+cmd = json.loads(os.environ["BENCH_CAPTURE_CMD"])
+cwd = os.environ["BENCH_CAPTURE_CWD"]
+out_path = os.environ["BENCH_CAPTURE_OUT"]
+timeout = float(os.environ.get("BENCH_CAPTURE_TIMEOUT", "180"))
+child_env = os.environ.copy()
+for key in (
+    "BENCH_CAPTURE_CMD",
+    "BENCH_CAPTURE_CWD",
+    "BENCH_CAPTURE_OUT",
+    "BENCH_CAPTURE_TIMEOUT",
+):
+    child_env.pop(key, None)
+
+started = time.perf_counter_ns()
+error = ""
+try:
+    result = subprocess.run(
+        cmd,
+        cwd=cwd,
+        env=child_env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+        check=False,
+    )
+    returncode = result.returncode
+    stdout = result.stdout
+    stderr = result.stderr
+except subprocess.TimeoutExpired as exc:
+    error = "timeout"
+    returncode = -1
+    stdout = exc.stdout or b""
+    stderr = exc.stderr or b""
+except OSError as exc:
+    error = str(exc)
+    returncode = -1
+    stdout = b""
+    stderr = str(exc).encode("utf-8", errors="replace")
+
+elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
+rss = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+payload = {
+    "returncode": returncode,
+    "error": error,
+    "elapsed_ms": elapsed_ms,
+    "peak_rss_bytes": maxrss_to_bytes(rss),
+    "stdout": stdout.decode("utf-8", errors="replace"),
+    "stderr": stderr.decode("utf-8", errors="replace"),
+    "stdout_bytes": len(stdout),
+}
+with open(out_path, "w", encoding="utf-8") as handle:
+    json.dump(payload, handle)
+"""
+
+
+@dataclass(frozen=True)
+class CaptureLane:
+    name: str
+    kind: str
+    draft_attr: Optional[str] = None
+    sigil: Optional[str] = None
+    strip_commit_caches: bool = False
+
+
+# Fixed shapes for the capture-panel keystroke lanes. Vault-specific ids are
+# filled in at run time from capture-complete output. complete-eq uses `=#`
+# because a bare `=` is a start action and returns an empty completion.
+LANES = (
+    CaptureLane("parse-plain", "parse", "plain"),
+    CaptureLane("parse-typed", "parse", "typed"),
+    CaptureLane("parse-link", "parse", "link"),
+    CaptureLane("complete-hash", "complete", sigil="#"),
+    CaptureLane("complete-eq", "complete", sigil="=#"),
+    CaptureLane("complete-plus", "complete", sigil="+"),
+    CaptureLane("complete-colon", "complete", sigil=":"),
+    CaptureLane("complete-slash", "complete", "goto"),
+    CaptureLane("complete-at", "complete", sigil="@"),
+    CaptureLane("complete-caret", "complete", sigil="^"),
+    CaptureLane("complete-amp", "complete", sigil="&"),
+    CaptureLane("complete-tilde", "complete", sigil="~"),
+    CaptureLane("complete-bang", "complete", sigil="!"),
+    CaptureLane("complete-star", "complete", "star"),
+    CaptureLane("complete-wikilink-task", "complete", sigil="(("),
+    CaptureLane("complete-wikilink-note", "complete", sigil="[["),
+    CaptureLane("rewrite-alias", "rewrite", "rewrite"),
+    CaptureLane("dry-run-plain", "dry-run", "plain"),
+    CaptureLane("dry-run-routed", "dry-run", "routed"),
+    CaptureLane("dry-run-typed", "dry-run", "typed"),
+    CaptureLane("dry-run-start", "dry-run", "start"),
+    CaptureLane("dry-run-link", "dry-run", "link"),
+    CaptureLane("capture-related", "related", "related"),
+    CaptureLane("capture-targets", "targets"),
+    CaptureLane(
+        "parse-after-commit",
+        "parse",
+        "plain",
+        strip_commit_caches=True,
+    ),
+)
+LANE_BY_NAME = {lane.name: lane for lane in LANES}
+COMMAND_TIMEOUT_SECONDS = 180
+PLAIN_DRAFT = "buy milk"
+REWRITE_DRAFT = "/"
+RELATED_DRAFT = "buy milk"
+STAR_DRAFT = "buy milk *"
+GOTO_SIGILS = ("/", "\\")
+COMMIT_CACHE_DIRS = ("drawers", "relations")
+
+
+class BenchError(Exception):
+    """An actionable benchmark setup or command failure."""
+
+
+@dataclass
+class Sample:
+    elapsed_ms: float
+    peak_rss_bytes: int
+    stdout_bytes: int
+    row_count: int
+
+
+@dataclass
+class DiscoveredDrafts:
+    plain: str
+    typed: str
+    routed: str
+    start: str
+    link: str
+    rewrite: str
+    related: str
+    star: str
+    goto: str
+    route: str
+    block_id: str
+    type_name: str
+    pomodoro_name: str
+
+
+def percentile(values: Sequence[float], quantile: float) -> float:
+    """Return the nearest-rank percentile (p95 is max for five samples)."""
+    if not values:
+        raise ValueError("percentile needs at least one value")
+    if not 0 < quantile <= 1:
+        raise ValueError("quantile must be in (0, 1]")
+    ordered = sorted(values)
+    rank = math.ceil(quantile * len(ordered))
+    return ordered[rank - 1]
+
+
+def utf8_len(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+
+def cache_directory(env: Dict[str, str]) -> Path:
+    cache_home = env.get("XDG_CACHE_HOME") or ""
+    if cache_home:
+        root = Path(cache_home).expanduser()
+    elif env.get("HOME"):
+        root = Path(env["HOME"]).expanduser() / ".cache"
+    else:
+        uid = os.getuid() if hasattr(os, "getuid") else os.getpid()
+        root = Path(tempfile.gettempdir()) / f"bob-cli-cache-{uid}"
+    return root / "bob-cli"
+
+
+def _refuse_cache_inside_vault(cache: Path, vault: Path, action: str) -> Path:
+    if cache.is_symlink():
+        raise BenchError(f"refusing to {action} a symlinked Bob CLI cache: {cache}")
+    resolved_vault = vault.resolve()
+    resolved_cache = cache.resolve()
+    try:
+        resolved_cache.relative_to(resolved_vault)
+    except ValueError:
+        return resolved_cache
+    raise BenchError(
+        f"refusing to {action} Bob CLI cache inside BOB_DIR: {resolved_cache}"
+    )
+
+
+def clear_cli_cache(env: Dict[str, str], vault: Path) -> None:
+    cache = cache_directory(env)
+    _refuse_cache_inside_vault(cache, vault, "clear")
+    if cache.exists():
+        if not cache.is_dir():
+            raise BenchError(f"refusing to clear non-directory Bob CLI cache: {cache}")
+        shutil.rmtree(cache)
+
+
+def remove_commit_caches(env: Dict[str, str], vault: Path) -> None:
+    cache = cache_directory(env)
+    _refuse_cache_inside_vault(cache, vault, "strip")
+    for name in COMMIT_CACHE_DIRS:
+        path = cache / name
+        if path.is_symlink():
+            raise BenchError(f"refusing to strip symlinked cache path: {path}")
+        if path.is_dir():
+            shutil.rmtree(path)
+        elif path.is_file():
+            path.unlink()
+
+
+def seed_private_cache(private_env: Dict[str, str], source_env: Dict[str, str], vault: Path) -> None:
+    source = cache_directory(source_env)
+    destination = cache_directory(private_env)
+    if not source.exists():
+        return
+    _refuse_cache_inside_vault(source, vault, "copy")
+    _refuse_cache_inside_vault(destination, vault, "seed")
+    if source.resolve() == destination.resolve():
+        raise BenchError("private cache must not be the live Bob CLI cache")
+    if destination.exists():
+        shutil.rmtree(destination)
+    shutil.copytree(source, destination, symlinks=False)
+
+
+def git_status(vault: Path) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(vault), "status", "--porcelain"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"git exited {result.returncode}"
+        raise BenchError(f"cannot check vault Git status: {detail}")
+    return result.stdout
+
+
+def command_label(binary: str, argv: Sequence[str]) -> str:
+    return shlex.join([binary, *argv])
+
+
+def row_count(stdout: str) -> int:
+    try:
+        payload = json.loads(stdout) if stdout.strip() else None
+    except json.JSONDecodeError:
+        return 0
+    if not isinstance(payload, dict):
+        return 0
+    for key in ("candidates", "targets"):
+        value = payload.get(key)
+        if isinstance(value, list):
+            return len(value)
+    items = payload.get("items")
+    if isinstance(items, list):
+        total = 0
+        for item in items:
+            if isinstance(item, dict) and isinstance(item.get("matches"), list):
+                total += len(item["matches"])
+            else:
+                total += 1
+        return total
+    count = payload.get("count")
+    if isinstance(count, int):
+        return count
+    return 0
+
+
+def first_string(rows: Sequence[dict], *keys: str, skip_create: bool = False) -> Optional[str]:
+    for row in rows:
+        if skip_create and (
+            row.get("creates_pomodoro") is True or row.get("creates") is True
+        ):
+            continue
+        if row.get("refused"):
+            continue
+        for key in keys:
+            value = row.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return None
+
+
+def is_inbox_route(route: str) -> bool:
+    return route == "inbox" or route.endswith("_inbox")
+
+
+def pick_route(rows: Sequence[dict]) -> Optional[str]:
+    fallback = None
+    for row in rows:
+        if row.get("refused"):
+            continue
+        route = row.get("route") or row.get("replacement")
+        if not isinstance(route, str) or not route.strip():
+            continue
+        route = route.strip().lstrip("@")
+        if is_inbox_route(route):
+            if fallback is None:
+                fallback = route
+            continue
+        return route
+    return fallback
+
+
+def first_link(rows: Sequence[dict]) -> Optional[Tuple[str, str, str]]:
+    for row in rows:
+        if row.get("requires_block_id") is True or row.get("refused"):
+            continue
+        route = row.get("route")
+        block_id = row.get("block_id")
+        if not (
+            isinstance(route, str)
+            and route.strip()
+            and isinstance(block_id, str)
+            and block_id.strip()
+        ):
+            continue
+        route = route.strip()
+        block_id = block_id.strip()
+        replacement = row.get("replacement")
+        if isinstance(replacement, str) and replacement.startswith("@"):
+            token = replacement.strip()
+            if f"+{block_id}" in token or f":{block_id}" in token:
+                return route, block_id, token
+        return route, block_id, f"@{route}+{block_id}"
+    return None
+
+
+class MeasuredResult:
+    def __init__(self, stdout: str, stderr: str, returncode: int):
+        self.stdout = stdout
+        self.stderr = stderr
+        self.returncode = returncode
+
+
+def invoke(
+    binary: str,
+    argv: Sequence[str],
+    vault: Path,
+    env: Dict[str, str],
+    *,
+    cold: bool = False,
+    strip_commit: bool = False,
+    measure: bool = True,
+    expected_status: Optional[str] = None,
+) -> Tuple[MeasuredResult, Sample]:
+    label = command_label(binary, argv)
+    before = git_status(vault)
+    if cold:
+        clear_cli_cache(env, vault)
+    if strip_commit:
+        remove_commit_caches(env, vault)
+
+    def finish(after: str, error: Optional[BaseException] = None) -> None:
+        if after != before or (expected_status is not None and after != expected_status):
+            raise BenchError(
+                "vault Git status changed while running "
+                f"{label}; benchmark stopped before another command"
+            ) from error
+
+    if not measure:
+        start = time.perf_counter_ns()
+        try:
+            result = subprocess.run(
+                [binary, *argv],
+                cwd=vault,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+                timeout=COMMAND_TIMEOUT_SECONDS,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            finish(git_status(vault), error)
+            raise BenchError(f"{label} failed: {error}") from error
+        finish(git_status(vault))
+        if result.returncode != 0:
+            detail = result.stderr.strip().splitlines()
+            summary = "\n".join(detail[:8]) or f"exit code {result.returncode}"
+            raise BenchError(f"{label} failed:\n{summary}")
+        elapsed_ms = (time.perf_counter_ns() - start) / 1_000_000
+        return MeasuredResult(result.stdout, result.stderr, result.returncode), Sample(
+            elapsed_ms=elapsed_ms,
+            peak_rss_bytes=0,
+            stdout_bytes=len(result.stdout.encode("utf-8")),
+            row_count=row_count(result.stdout),
+        )
+
+    with tempfile.TemporaryDirectory(prefix="bob-cli-bench-capture-run-") as tmp:
+        out_path = Path(tmp) / "measure.json"
+        helper_env = env.copy()
+        helper_env["BENCH_CAPTURE_CMD"] = json.dumps([binary, *argv])
+        helper_env["BENCH_CAPTURE_CWD"] = str(vault)
+        helper_env["BENCH_CAPTURE_OUT"] = str(out_path)
+        helper_env["BENCH_CAPTURE_TIMEOUT"] = str(COMMAND_TIMEOUT_SECONDS)
+        try:
+            helper = subprocess.run(
+                [sys.executable, "-c", MEASURE_HELPER],
+                env=helper_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+                timeout=COMMAND_TIMEOUT_SECONDS + 10,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            finish(git_status(vault), error)
+            raise BenchError(f"{label} failed: {error}") from error
+        finish(git_status(vault))
+        if not out_path.is_file():
+            detail = helper.stderr.strip() or helper.stdout.strip() or f"exit code {helper.returncode}"
+            raise BenchError(f"{label} failed to write measurement:\n{detail}")
+        payload = json.loads(out_path.read_text(encoding="utf-8"))
+        stdout = payload.get("stdout") or ""
+        stderr = payload.get("stderr") or ""
+        returncode = int(payload.get("returncode") or 0)
+        error = payload.get("error") or ""
+        if error == "timeout":
+            raise BenchError(f"{label} failed: timed out after {COMMAND_TIMEOUT_SECONDS}s")
+        if error:
+            raise BenchError(f"{label} failed: {error}")
+        if returncode != 0:
+            detail = stderr.strip().splitlines()
+            summary = "\n".join(detail[:8]) or f"exit code {returncode}"
+            raise BenchError(f"{label} failed:\n{summary}")
+        sample = Sample(
+            elapsed_ms=float(payload.get("elapsed_ms") or 0.0),
+            peak_rss_bytes=int(payload.get("peak_rss_bytes") or 0),
+            stdout_bytes=int(payload.get("stdout_bytes") or 0),
+            row_count=row_count(stdout),
+        )
+        return MeasuredResult(stdout, stderr, returncode), sample
+
+
+def complete(
+    binary: str,
+    draft: str,
+    vault: Path,
+    env: Dict[str, str],
+    *,
+    expected_status: Optional[str] = None,
+) -> Tuple[MeasuredResult, Sample]:
+    argv = complete_argv(draft)
+    return invoke(
+        binary,
+        argv,
+        vault,
+        env,
+        measure=False,
+        expected_status=expected_status,
+    )
+
+
+def complete_argv(draft: str) -> Tuple[str, ...]:
+    return (
+        "capture-complete",
+        "--all-tasks",
+        "--cursor",
+        str(utf8_len(draft)),
+        "--format",
+        "json",
+        "--",
+        draft,
+    )
+
+
+def rewrite_argv(draft: str) -> Tuple[str, ...]:
+    return (
+        "capture-rewrite",
+        "--cursor",
+        str(utf8_len(draft)),
+        "--format",
+        "json",
+        "--",
+        draft,
+    )
+
+
+def parse_argv(draft: str) -> Tuple[str, ...]:
+    return ("capture-parse", "--format", "json", "--", draft)
+
+
+def dry_run_argv(draft: str) -> Tuple[str, ...]:
+    return (
+        "capture",
+        "--dry-run",
+        "--no-clip",
+        "--format",
+        "json",
+        "--",
+        draft,
+    )
+
+
+def related_argv(draft: str) -> Tuple[str, ...]:
+    return ("capture-related", "--format", "json", "--", draft)
+
+
+def targets_argv() -> Tuple[str, ...]:
+    return ("capture-targets", "--format", "json")
+
+
+def lane_argv(lane: CaptureLane, drafts: DiscoveredDrafts) -> Tuple[str, ...]:
+    draft = getattr(drafts, lane.draft_attr) if lane.draft_attr else None
+    if lane.kind == "complete":
+        return complete_argv(lane.sigil or draft or "")
+    if lane.kind == "rewrite":
+        return rewrite_argv(draft or REWRITE_DRAFT)
+    if lane.kind == "parse":
+        return parse_argv(draft or PLAIN_DRAFT)
+    if lane.kind == "dry-run":
+        return dry_run_argv(draft or PLAIN_DRAFT)
+    if lane.kind == "related":
+        return related_argv(draft or RELATED_DRAFT)
+    if lane.kind == "targets":
+        return targets_argv()
+    raise BenchError(f"unknown lane kind: {lane.kind}")
+
+
+def lane_needs(lane: CaptureLane) -> Tuple[str, ...]:
+    if lane.draft_attr == "typed":
+        return ("type_name",)
+    if lane.draft_attr == "routed":
+        return ("route",)
+    if lane.draft_attr == "start":
+        return ("pomodoro_name",)
+    if lane.draft_attr == "link":
+        return ("route", "block_id")
+    if lane.draft_attr == "goto":
+        return ("goto",)
+    return ()
+
+
+def discover_drafts(
+    binary: str,
+    vault: Path,
+    env: Dict[str, str],
+    selected: Sequence[CaptureLane],
+    *,
+    expected_status: Optional[str] = None,
+) -> DiscoveredDrafts:
+    needed = {field for lane in selected for field in lane_needs(lane)}
+    route = ""
+    block_id = ""
+    type_name = ""
+    pomodoro_name = ""
+    link = ""
+    goto = ""
+
+    def load_payload(draft: str) -> dict:
+        result, _ = complete(
+            binary, draft, vault, env, expected_status=expected_status
+        )
+        label = command_label(binary, complete_argv(draft))
+        try:
+            payload = json.loads(result.stdout) if result.stdout.strip() else {}
+        except json.JSONDecodeError as error:
+            raise BenchError(f"{label} returned invalid JSON") from error
+        return payload if isinstance(payload, dict) else {}
+
+    def load(draft: str) -> List[dict]:
+        payload = load_payload(draft)
+        rows = payload.get("candidates")
+        if not isinstance(rows, list):
+            return []
+        return [row for row in rows if isinstance(row, dict)]
+
+    if "block_id" in needed or "route" in needed:
+        found = first_link(load(":")) or first_link(load("+"))
+        if found is not None:
+            route, block_id, link = found
+    if "route" in needed and not route:
+        route = pick_route(load("@")) or ""
+    if "type_name" in needed:
+        type_name = first_string(load("#"), "replacement", "key", "name") or ""
+        if type_name.startswith("#"):
+            type_name = type_name.lstrip("#").strip()
+    if "pomodoro_name" in needed:
+        pomodoro_name = (
+            first_string(load("=#"), "replacement", "name", skip_create=True)
+            or first_string(load("=#"), "replacement", "name")
+            or ""
+        )
+        if pomodoro_name.startswith("="):
+            pomodoro_name = pomodoro_name.lstrip("=").strip()
+        if pomodoro_name.startswith("#"):
+            pomodoro_name = pomodoro_name.lstrip("#").strip()
+    if "goto" in needed:
+        for sigil in GOTO_SIGILS:
+            payload = load_payload(sigil)
+            rows = payload.get("candidates")
+            if payload.get("context") == "task_goto" or (
+                isinstance(rows, list) and rows
+            ):
+                goto = sigil
+                break
+        if not goto:
+            goto = "/"
+
+    missing = []
+    if "route" in needed and not route:
+        missing.append("route from capture-complete :/+/@")
+    if "type_name" in needed and not type_name:
+        missing.append("type from capture-complete #")
+    if "pomodoro_name" in needed and not pomodoro_name:
+        missing.append("pomodoro name from capture-complete =#")
+    if "block_id" in needed and not block_id:
+        missing.append("task id from capture-complete : or +")
+    if "goto" in needed and not goto:
+        missing.append("task_goto sigil from capture-complete / or \\")
+    if missing:
+        raise BenchError(
+            "could not discover vault-specific capture ids ("
+            + "; ".join(missing)
+            + ")"
+        )
+
+    typed = f"#{type_name} {PLAIN_DRAFT}" if type_name else PLAIN_DRAFT
+    routed = f"@{route} new task" if route else PLAIN_DRAFT
+    start = f"={pomodoro_name}" if pomodoro_name else PLAIN_DRAFT
+    if not link:
+        link = f"@{route}+{block_id}" if route and block_id else PLAIN_DRAFT
+    return DiscoveredDrafts(
+        plain=PLAIN_DRAFT,
+        typed=typed,
+        routed=routed,
+        start=start,
+        link=link,
+        rewrite=REWRITE_DRAFT,
+        related=RELATED_DRAFT,
+        star=STAR_DRAFT,
+        goto=goto or "/",
+        route=route,
+        block_id=block_id,
+        type_name=type_name,
+        pomodoro_name=pomodoro_name,
+    )
+
+
+def selected_lanes(values: Optional[Sequence[str]]) -> Tuple[CaptureLane, ...]:
+    if not values:
+        return LANES
+    requested = {
+        name.strip()
+        for value in values
+        for name in value.split(",")
+        if name.strip()
+    }
+    unknown = sorted(requested - LANE_BY_NAME.keys())
+    if unknown:
+        choices = ", ".join(lane.name for lane in LANES)
+        raise BenchError(
+            f"unknown --only lane(s): {', '.join(unknown)}; choose from {choices}"
+        )
+    return tuple(lane for lane in LANES if lane.name in requested)
+
+
+def parse_positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be an integer") from error
+    if number < 0:
+        raise argparse.ArgumentTypeError("must be zero or greater")
+    return number
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Compare Bob's capture-panel keystroke lanes across binaries. Set "
+            "BOB_DIR to the tracked vault; each command is checked for Git-status "
+            "changes. Unless --date-env is supplied, DATE and BOB_NOW are unset "
+            "so the environment matches Bob Mac Capture's sanitized process env. "
+            "The suite is read-only on the vault and never touches the live "
+            "Bob CLI cache."
+        ),
+        epilog=(
+            "Lanes: parse-plain, parse-typed, parse-link, complete-hash, "
+            "complete-eq, complete-plus, complete-colon, complete-slash, "
+            "complete-at, complete-caret, complete-amp, complete-tilde, "
+            "complete-bang, complete-star, complete-wikilink-task, "
+            "complete-wikilink-note, rewrite-alias, dry-run-plain, "
+            "dry-run-routed, dry-run-typed, dry-run-start, dry-run-link, "
+            "capture-related, capture-targets, parse-after-commit. "
+            "Vault-specific ids are taken from capture-complete before timing. "
+            "complete-slash uses `/` or `\\` depending on which still opens "
+            "task_goto. complete-star uses 'buy milk *' because a bare `*` is "
+            "not completable. "
+            "parse-after-commit deletes only the private copy of the drawer and "
+            "relation caches. --cold empties a private per-binary Bob CLI cache "
+            "before each warmup and measured invocation; your own cache is never "
+            "touched. It never clears OS caches. p50 and p95 use nearest-rank "
+            "percentiles. Peak RSS is the child's ru_maxrss in bytes."
+        ),
+    )
+    parser.add_argument(
+        "-b",
+        "--bob",
+        action="append",
+        metavar="PATH",
+        help="Bob executable to benchmark; repeat for an A/B comparison (default: bob)",
+    )
+    parser.add_argument(
+        "-c",
+        "--cold",
+        action="store_true",
+        help=(
+            "empty a private per-binary Bob CLI cache before every warmup and "
+            "measured invocation; your own cache is never touched"
+        ),
+    )
+    parser.add_argument(
+        "-d",
+        "--date-env",
+        choices=("gdate",),
+        help="set DATE=gdate for every command (default: unset DATE)",
+    )
+    parser.add_argument(
+        "-j",
+        "--json",
+        action="store_true",
+        help="write machine-readable results as JSON",
+    )
+    parser.add_argument(
+        "-o",
+        "--only",
+        action="append",
+        metavar="LANE[,LANE...]",
+        help="run selected lane names; repeat or give a comma-separated list",
+    )
+    parser.add_argument(
+        "-r",
+        "--runs",
+        type=parse_positive_int,
+        default=5,
+        metavar="N",
+        help="measured runs per lane and binary (must be at least 1; default: 5)",
+    )
+    parser.add_argument(
+        "-w",
+        "--warmup",
+        type=parse_positive_int,
+        default=1,
+        metavar="N",
+        help="unreported warmup runs per lane and binary (default: 1)",
+    )
+    return parser
+
+
+def format_rss(bytes_value: int) -> str:
+    if bytes_value >= 1024 * 1024:
+        return f"{bytes_value / (1024 * 1024):.1f} MiB"
+    if bytes_value >= 1024:
+        return f"{bytes_value / 1024:.1f} KiB"
+    return f"{bytes_value} B"
+
+
+def result_object(
+    host: str,
+    vault: Path,
+    binaries: Sequence[str],
+    selected: Sequence[CaptureLane],
+    runs: int,
+    warmup: int,
+    cold: bool,
+    date_env: Optional[str],
+    samples: Dict[str, Dict[str, List[Sample]]],
+    command_argvs: Dict[str, Tuple[str, ...]],
+    drafts: DiscoveredDrafts,
+) -> Dict[str, object]:
+    lanes = {}
+    for lane in selected:
+        lane_result = {}
+        for binary in binaries:
+            values = samples[lane.name][binary]
+            elapsed = [sample.elapsed_ms for sample in values]
+            rss = [sample.peak_rss_bytes for sample in values]
+            sizes = [sample.stdout_bytes for sample in values]
+            rows = [sample.row_count for sample in values]
+            last = values[-1]
+            lane_result[binary] = {
+                "median_ms": round(statistics.median(elapsed), 3),
+                "p50_ms": round(percentile(elapsed, 0.50), 3),
+                "p95_ms": round(percentile(elapsed, 0.95), 3),
+                "max_ms": round(max(elapsed), 3),
+                "peak_rss_bytes": max(rss),
+                "stdout_bytes": last.stdout_bytes,
+                "row_count": last.row_count,
+                "samples_ms": [round(value, 3) for value in elapsed],
+                "samples_peak_rss_bytes": rss,
+                "samples_stdout_bytes": sizes,
+                "samples_row_count": rows,
+                "argv": list(command_argvs[lane.name]),
+            }
+        lanes[lane.name] = lane_result
+    return {
+        "schema_version": 1,
+        "host": host,
+        "measured_at": datetime.now(timezone.utc).isoformat(),
+        "bob_dir": str(vault),
+        "cache": "private-per-binary",
+        "runs": runs,
+        "warmup": warmup,
+        "cold": cold,
+        "date_env": date_env,
+        "drafts": {
+            "plain": drafts.plain,
+            "typed": drafts.typed,
+            "routed": drafts.routed,
+            "start": drafts.start,
+            "link": drafts.link,
+            "rewrite": drafts.rewrite,
+            "related": drafts.related,
+            "star": drafts.star,
+            "goto": drafts.goto,
+            "route": drafts.route,
+            "block_id": drafts.block_id,
+            "type_name": drafts.type_name,
+            "pomodoro_name": drafts.pomodoro_name,
+        },
+        "lanes": lanes,
+    }
+
+
+def format_text(results: Dict[str, object]) -> str:
+    lines = [
+        f"Bob capture benchmark on {results['host']} ({results['bob_dir']})",
+        "cache: private-per-binary",
+        f"runs={results['runs']} warmup={results['warmup']} "
+        f"cold={str(results['cold']).lower()} DATE={results['date_env'] or '(unset)'}",
+        "",
+    ]
+    lanes = results["lanes"]
+    assert isinstance(lanes, dict)
+    for name, binaries in lanes.items():
+        lines.append(f"{name}")
+        assert isinstance(binaries, dict)
+        for binary, stats in binaries.items():
+            assert isinstance(stats, dict)
+            lines.append(
+                f"  {binary}: p50 {stats['p50_ms']:.1f} ms, "
+                f"p95 {stats['p95_ms']:.1f} ms, max {stats['max_ms']:.1f} ms, "
+                f"rss {format_rss(int(stats['peak_rss_bytes']))}, "
+                f"{int(stats['stdout_bytes'])} bytes, "
+                f"{int(stats['row_count'])} rows"
+            )
+    return "\n".join(lines)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.runs < 1:
+        parser.error("--runs must be at least 1")
+    try:
+        selected = selected_lanes(args.only)
+        vault_text = os.environ.get("BOB_DIR", "").strip()
+        if not vault_text:
+            raise BenchError("BOB_DIR must name the tracked Bob vault")
+        vault = Path(vault_text).expanduser().resolve()
+        if not vault.is_dir():
+            raise BenchError(f"BOB_DIR is not a directory: {vault}")
+        initial_status = git_status(vault)
+        binaries = args.bob or ["bob"]
+        source_env = os.environ.copy()
+        base_env = source_env.copy()
+        base_env["BOB_DIR"] = str(vault)
+        base_env.pop("DATE", None)
+        base_env.pop("BOB_NOW", None)
+        if args.date_env:
+            base_env["DATE"] = args.date_env
+
+        samples: Dict[str, Dict[str, List[Sample]]] = {
+            lane.name: {binary: [] for binary in binaries} for lane in selected
+        }
+        command_argvs: Dict[str, Tuple[str, ...]] = {}
+        drafts: Optional[DiscoveredDrafts] = None
+        for binary in binaries:
+            with tempfile.TemporaryDirectory(
+                prefix="bob-cli-bench-capture-cache-"
+            ) as cache_home:
+                run_env = base_env.copy()
+                run_env["XDG_CACHE_HOME"] = cache_home
+                if not args.cold:
+                    try:
+                        seed_private_cache(run_env, source_env, vault)
+                    except BenchError:
+                        raise
+                    except OSError:
+                        pass
+                binary_drafts = discover_drafts(
+                    binary,
+                    vault,
+                    run_env,
+                    selected,
+                    expected_status=initial_status,
+                )
+                if drafts is None:
+                    drafts = binary_drafts
+                elif (
+                    binary_drafts.route != drafts.route
+                    or binary_drafts.block_id != drafts.block_id
+                    or binary_drafts.type_name != drafts.type_name
+                    or binary_drafts.pomodoro_name != drafts.pomodoro_name
+                    or binary_drafts.goto != drafts.goto
+                ):
+                    raise BenchError(
+                        "binaries selected different capture drafts; benchmark "
+                        "stopped before comparing unlike commands"
+                    )
+                for lane in selected:
+                    lane_command = lane_argv(lane, drafts)
+                    previous = command_argvs.setdefault(lane.name, lane_command)
+                    if previous != lane_command:
+                        raise BenchError(
+                            "binaries selected different capture drafts; benchmark "
+                            "stopped before comparing unlike commands"
+                        )
+                    for _ in range(args.warmup):
+                        invoke(
+                            binary,
+                            lane_command,
+                            vault,
+                            run_env,
+                            cold=args.cold,
+                            strip_commit=lane.strip_commit_caches,
+                            measure=False,
+                            expected_status=initial_status,
+                        )
+                    for _ in range(args.runs):
+                        _, sample = invoke(
+                            binary,
+                            lane_command,
+                            vault,
+                            run_env,
+                            cold=args.cold,
+                            strip_commit=lane.strip_commit_caches,
+                            expected_status=initial_status,
+                        )
+                        samples[lane.name][binary].append(sample)
+
+        assert drafts is not None
+        results = result_object(
+            socket.gethostname(),
+            vault,
+            binaries,
+            selected,
+            args.runs,
+            args.warmup,
+            args.cold,
+            args.date_env,
+            samples,
+            command_argvs,
+            drafts,
+        )
+        if args.json:
+            print(json.dumps(results, indent=2, sort_keys=True))
+        else:
+            print(format_text(results))
+        return 0
+    except BenchError as error:
+        print(f"bench_capture: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,181 @@
+---
+title: Capture performance
+description: Benchmark capture-panel keystroke lanes, record host baselines, and keep the provisional Mac p95 budgets.
+---
+
+# Capture performance
+
+`scripts/dev/bench_capture` times the capture-panel keystroke lanes on a real
+vault. It is read-only on the vault (Git status is checked around every
+command) and never touches the live Bob CLI cache. DATE and BOB_NOW are unset
+so the environment matches Bob Mac Capture's sanitized process env.
+
+This page is the runbook. Later phases add counter guards here. The numeric
+Mac p95 budgets stay provisional until the accept phase freezes them against
+a post-change Mac run.
+
+## Run the bench
+
+Athena, against the installed bob:
+
+```bash
+BOB_DIR=~/bob scripts/dev/bench_capture --json -b "$(command -v bob)"
+```
+
+A/B a new binary against the installed one:
+
+```bash
+BOB_DIR=~/bob scripts/dev/bench_capture --json \
+  -b "$(command -v bob)" -b ./target/release/bob
+```
+
+Mac, piping the script over Tailscale SSH. The Mac's installed
+`~/.cargo/bin/bob` is the baseline binary there:
+
+```bash
+ssh mac 'BOB_DIR=$HOME/bob python3 - --json -b $HOME/.cargo/bin/bob' \
+  < scripts/dev/bench_capture
+```
+
+Useful flags: `-b/--bob` (repeat for A/B), `-r/--runs` (default 5),
+`-w/--warmup` (default 1), `-o/--only LANE[,LANE...]`, `-j/--json`,
+`-c/--cold` (empty the private per-binary cache before every invocation).
+
+Self-test:
+
+```bash
+python3 -B scripts/dev/test_bench_capture.py
+```
+
+`just check-scripts` includes that test.
+
+Vault-specific ids (route, block id, type, pomodoro name, Go To sigil) come
+from `capture-complete` before timing, so the same suite runs on any vault.
+`complete-slash` uses `/` or `\` depending on which still opens `task_goto`.
+`complete-star` uses `buy milk *` because a bare `*` is not completable.
+`parse-after-commit` deletes only the private copy of the drawer and relation
+caches, then runs `capture-parse`.
+
+## Provisional Mac budgets
+
+Acceptance is Mac p95, warm, real vault, release bob. athena numbers are
+floors, never acceptance. The Today column for bob subprocess lanes is the
+2026-12-02 Mac baseline from this phase. In-app paint spans
+(`panel-order`, keystroke-to-paint) stay on the research signpost figures
+until the mac-signposts phase records them.
+
+| Interaction (Mac, warm, real vault, p95) | Today | Budget |
+| --- | ---: | ---: |
+| Hotkey → panel painted (`panel-order`) | 186–303 ms (signposts) | ≤ 60 ms |
+| Type or name menu keystroke → rows painted | bob `complete-hash` 48 ms, `complete-eq` 49 ms | ≤ 50 ms |
+| Picker first open → rows painted (vault-scale sigils) | 288–1618 ms bob (`@` 288, `:` 320, `\` 330, `+` 347, `((` 609, `*` 804, `~` 810, `&` 1618) | ≤ 100 ms (goal ≤ 16 ms from a warm snapshot) |
+| Picker filter keystroke (local) | ~1 frame | ≤ 16 ms (unchanged) |
+| Last edit → preview settled (ordinary, new task, link) | dry-run plain 25 ms, typed 63 ms, link 140 ms, start 262 ms, routed `@bob new task` 1729 ms | ≤ 150 ms |
+| First parse after a commit | 3702 ms | ≤ 25 ms |
+| `capture-related` (settled) | 370 ms | ≤ 50 ms (existing gate) |
+| Default completion payload | 2.82 MB (`((`, 5709 rows) | < 300 KB (with opt-in open-first) |
+| Processes per keystroke per lane | up to 2, plus kills (app) | ≤ 1, latest-wins |
+
+Called out against the research table this phase re-baselined:
+
+- First parse after a commit measured 3.70 s on this Mac run, above the
+  research 2.75 s. The lane still deletes whole drawer and relation caches.
+- `&` completion p95 was 1.62 s this run, above the research 248–834 ms
+  band. Payload stayed 2.44 MB / 5709 rows.
+- `((` payload is 2.82 MB, slightly above the research 2.75 MB cap.
+- Go To on the Mac bob measured here is `\`. athena's installed bob still
+  uses `/`. The bench discovers which sigil opens `task_goto`.
+- This bench is bob wall time, peak RSS, and stdout bytes. It does not
+  include SwiftUI paint or debounce.
+
+## Measured baselines (2026-12-02)
+
+Drafts on both hosts: plain `buy milk`, typed `#build buy milk`, routed
+`@bob new task`, start `=build`, link `@bob:gap-notes`, rewrite `/`,
+star `buy milk *`. Mac Go To `\`; athena Go To `/`. Five measured runs,
+one warmup, DATE unset, private per-binary cache.
+
+### Mac (Kellys-MacBook-Pro.local) — acceptance host
+
+| Lane | p50 (ms) | p95 (ms) | max (ms) | peak RSS | bytes | rows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| rewrite-alias | 16.1 | 17.5 | 17.5 | 12.0 MiB | 247 | 0 |
+| parse-plain | 21.3 | 25.9 | 25.9 | 16.6 MiB | 178 | 0 |
+| parse-typed | 28.7 | 32.9 | 32.9 | 18.4 MiB | 338 | 0 |
+| parse-link | 22.3 | 28.2 | 28.2 | 16.9 MiB | 284 | 0 |
+| parse-after-commit | 3188 | 3702 | 3702 | 22.5 MiB | 178 | 0 |
+| complete-hash | 26.3 | 48.2 | 48.2 | 17.9 MiB | 2674 | 7 |
+| complete-eq | 24.4 | 48.7 | 48.7 | 18.5 MiB | 2552 | 7 |
+| complete-caret | 52.2 | 60.0 | 60.0 | 19.4 MiB | 4805 | 15 |
+| complete-at | 280 | 288 | 288 | 58.2 MiB | 19485 | 109 |
+| complete-colon | 309 | 320 | 320 | 56.4 MiB | 279234 | 614 |
+| complete-slash | 316 | 330 | 330 | 57.3 MiB | 262533 | 614 |
+| complete-plus | 293 | 347 | 347 | 57.1 MiB | 256787 | 614 |
+| complete-bang | 499 | 547 | 547 | 27.5 MiB | 277176 | 616 |
+| complete-wikilink-task | 562 | 609 | 609 | 33.4 MiB | 2817214 | 5709 |
+| complete-star | 742 | 804 | 804 | 29.4 MiB | 261313 | 615 |
+| complete-tilde | 787 | 810 | 810 | 34.0 MiB | 2546561 | 5709 |
+| complete-amp | 1312 | 1618 | 1618 | 31.9 MiB | 2435997 | 5709 |
+| complete-wikilink-note | 1568 | 1648 | 1648 | 47.8 MiB | 2183 | 20 |
+| dry-run-plain | 15.1 | 24.7 | 24.7 | 20.0 MiB | 898 | 0 |
+| dry-run-typed | 54.7 | 63.2 | 63.2 | 23.5 MiB | 1302 | 0 |
+| dry-run-link | 123 | 140 | 140 | 32.3 MiB | 1789 | 0 |
+| dry-run-start | 227 | 262 | 262 | 31.7 MiB | 1739 | 0 |
+| dry-run-routed | 1554 | 1729 | 1729 | 30.0 MiB | 877 | 0 |
+| capture-related | 349 | 370 | 370 | 60.7 MiB | 184 | 0 |
+| capture-targets | 210 | 319 | 319 | 56.0 MiB | 26641 | 109 |
+
+`capture-related` against `buy milk` returned no similar-task rows; the
+timing is still the settled scan.
+
+### athena — floor
+
+| Lane | p50 (ms) | p95 (ms) | max (ms) | peak RSS | bytes | rows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| rewrite-alias | 5.2 | 5.4 | 5.4 | 15.6 MiB | 115 | 0 |
+| parse-plain | 9.7 | 10.5 | 10.5 | 21.5 MiB | 178 | 0 |
+| parse-typed | 11.9 | 12.1 | 12.1 | 25.3 MiB | 338 | 0 |
+| parse-link | 9.8 | 14.3 | 14.3 | 22.1 MiB | 284 | 0 |
+| parse-after-commit | 2474 | 2484 | 2484 | 26.2 MiB | 178 | 0 |
+| complete-hash | 9.9 | 10.1 | 10.1 | 25.4 MiB | 2674 | 7 |
+| complete-eq | 9.7 | 10.2 | 10.2 | 25.9 MiB | 2552 | 7 |
+| complete-caret | 22.6 | 25.4 | 25.4 | 23.1 MiB | 4805 | 15 |
+| complete-at | 184 | 201 | 201 | 44.6 MiB | 19485 | 109 |
+| complete-plus | 200 | 211 | 211 | 50.4 MiB | 256787 | 614 |
+| complete-slash | 201 | 216 | 216 | 50.0 MiB | 261303 | 614 |
+| complete-colon | 203 | 225 | 225 | 50.1 MiB | 279234 | 614 |
+| complete-wikilink-task | 219 | 224 | 224 | 37.0 MiB | 2817214 | 5709 |
+| complete-amp | 224 | 230 | 230 | 36.3 MiB | 2435997 | 5709 |
+| complete-bang | 200 | 204 | 204 | 31.6 MiB | 277176 | 616 |
+| complete-star | 345 | 347 | 347 | 32.6 MiB | 261313 | 615 |
+| complete-tilde | 368 | 374 | 374 | 38.5 MiB | 2546561 | 5709 |
+| capture-targets | 198 | 212 | 212 | 44.2 MiB | 26639 | 109 |
+| capture-related | 325 | 342 | 342 | 51.3 MiB | 184 | 0 |
+| dry-run-plain | 10.0 | 10.9 | 10.9 | 28.1 MiB | 894 | 0 |
+| dry-run-typed | 38.4 | 43.4 | 43.4 | 32.2 MiB | 1298 | 0 |
+| dry-run-link | 92.4 | 433 | 433 | 36.8 MiB | 1783 | 0 |
+| dry-run-start | 170 | 184 | 184 | 36.9 MiB | 1735 | 0 |
+| dry-run-routed | 1209 | 1226 | 1226 | 37.7 MiB | 873 | 0 |
+| complete-wikilink-note | 1367 | 1385 | 1385 | 52.2 MiB | 2183 | 20 |
+
+athena `dry-run-link` p95 equals max (nearest-rank with five samples).
+
+## Guards
+
+Later phases extend this catalog with counter and scaling assertions. Absolute
+wall-clock CI bounds are forbidden; they flake under load. Timing checks
+compare paired relative runs.
+
+| Guard | Lane | Status |
+| --- | --- | --- |
+| `capture-related` 50 ms Mac p95 (accepted) | capture-related | Missed: 370 ms this baseline |
+| Byte-identical default JSON unless a phase adds an opt-in | all | Unchanged this phase |
+| N vs 4N work counters < ~6× | mentions, dry-run | Added by later phases |
+| Zero drawer-catalog loads on plain drafts | parse-plain | Added by the caches phase |
+| First parse after commit rereads only written files | parse-after-commit | Added by the caches phase |
+
+## Related
+
+- [Vault fact cache](vault-cache.md)
+- [bob-cli CI](ci.md)
+- [Capture](../capture.md)

@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""Offline tests for the stdlib capture-lane benchmark harness."""
+
+import importlib.machinery
+import importlib.util
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+SCRIPT = Path(__file__).with_name("bench_capture")
+LOADER = importlib.machinery.SourceFileLoader("bench_capture", str(SCRIPT))
+SPEC = importlib.util.spec_from_loader(LOADER.name, LOADER)
+bench_capture = importlib.util.module_from_spec(SPEC)
+sys.modules[LOADER.name] = bench_capture
+LOADER.exec_module(bench_capture)
+
+
+class BenchCaptureTests(unittest.TestCase):
+    def make_vault(self, root: Path) -> Path:
+        vault = root / "vault"
+        vault.mkdir()
+        subprocess.run(
+            ["git", "init", "--quiet", str(vault)],
+            check=True,
+            capture_output=True,
+        )
+        return vault
+
+    def make_fake_binary(self, path: Path) -> None:
+        path.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, sys\n"
+            "argv = sys.argv[1:]\n"
+            "cache = pathlib.Path(os.environ['XDG_CACHE_HOME']) / 'bob-cli'\n"
+            "drawers = cache / 'drawers'\n"
+            "with open(os.environ['CACHE_LOG'], 'a', encoding='utf-8') as log:\n"
+            "    log.write(json.dumps({\n"
+            "        'binary': pathlib.Path(sys.argv[0]).name,\n"
+            "        'argv': argv,\n"
+            "        'cache': os.environ['XDG_CACHE_HOME'],\n"
+            "        'date': os.environ.get('DATE'),\n"
+            "        'bob_now': os.environ.get('BOB_NOW'),\n"
+            "        'drawers_existed': drawers.exists(),\n"
+            "    }) + '\\n')\n"
+            "if argv[:1] == ['capture-complete']:\n"
+            "    draft = argv[-1]\n"
+            "    if draft == '@':\n"
+            "        rows = [{'replacement': 'sase', 'route': 'sase', 'kind': 'area'}]\n"
+            "    elif draft == '#':\n"
+            "        rows = [{'replacement': '#focus', 'name': 'FOCUS', 'key': 'focus'}]\n"
+            "    elif draft in ('/', '\\\\'):\n"
+            "        rows = [{'replacement': draft, 'route': 'sase'}]\n"
+            "        print(json.dumps({'ok': True, 'schema_version': 1, "
+            "'context': 'task_goto', 'candidates': rows}))\n"
+            "        raise SystemExit(0)\n"
+            "    elif draft == '=#':\n"
+            "        rows = [{'replacement': 'write', 'name': 'WRITE', 'creates_pomodoro': False}]\n"
+            "    elif draft in ('+', ':'):\n"
+            "        rows = [{'replacement': '@sase+deep-fix', 'route': 'sase',\n"
+            "                 'block_id': 'deep-fix', 'requires_block_id': False}]\n"
+            "    else:\n"
+            "        rows = [{'replacement': draft}]\n"
+            "    print(json.dumps({'ok': True, 'schema_version': 1, 'candidates': rows}))\n"
+            "elif argv[:1] == ['capture-parse']:\n"
+            "    drawers.mkdir(parents=True, exist_ok=True)\n"
+            "    (drawers / 'catalog-v1-test.json').write_text('{}', encoding='utf-8')\n"
+            "    print(json.dumps({'ok': True, 'schema_version': 1, 'items': []}))\n"
+            "elif argv[:1] == ['capture-rewrite']:\n"
+            "    print(json.dumps({'ok': True, 'schema_version': 1, 'changed': True,\n"
+            "                     'text': '#', 'rule': 'expand_sigil_alias'}))\n"
+            "elif argv[:1] == ['capture']:\n"
+            "    print(json.dumps({'ok': True, 'schema_version': 1, 'items': [{}]}))\n"
+            "elif argv[:1] == ['capture-related']:\n"
+            "    print(json.dumps({'ok': True, 'schema_version': 1,\n"
+            "                     'items': [{'matches': [{}, {}]}]}))\n"
+            "elif argv[:1] == ['capture-targets']:\n"
+            "    print(json.dumps({'ok': True, 'count': 2, 'targets': [{}, {}]}))\n"
+            "elif os.environ.get('FAIL_ON_PARSE') == '1' and argv[:1] == ['capture-parse']:\n"
+            "    print('intentional failure', file=sys.stderr)\n"
+            "    raise SystemExit(7)\n"
+            "else:\n"
+            "    print('{}')\n",
+            encoding="utf-8",
+        )
+        path.chmod(0o755)
+
+    def run_main(self, extra_env, argv):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with patch.dict(os.environ, extra_env, clear=False), redirect_stdout(
+            stdout
+        ), redirect_stderr(stderr):
+            result = bench_capture.main(argv)
+        return result, stdout.getvalue(), stderr.getvalue()
+
+    def test_complete_argv_matches_the_app(self):
+        self.assertEqual(
+            bench_capture.complete_argv("@"),
+            (
+                "capture-complete",
+                "--all-tasks",
+                "--cursor",
+                "1",
+                "--format",
+                "json",
+                "--",
+                "@",
+            ),
+        )
+        self.assertEqual(
+            bench_capture.complete_argv("(("),
+            (
+                "capture-complete",
+                "--all-tasks",
+                "--cursor",
+                "2",
+                "--format",
+                "json",
+                "--",
+                "((",
+            ),
+        )
+        self.assertEqual(
+            bench_capture.dry_run_argv("buy milk"),
+            (
+                "capture",
+                "--dry-run",
+                "--no-clip",
+                "--format",
+                "json",
+                "--",
+                "buy milk",
+            ),
+        )
+        self.assertEqual(
+            bench_capture.parse_argv("buy milk"),
+            ("capture-parse", "--format", "json", "--", "buy milk"),
+        )
+        self.assertEqual(
+            bench_capture.rewrite_argv("/"),
+            (
+                "capture-rewrite",
+                "--cursor",
+                "1",
+                "--format",
+                "json",
+                "--",
+                "/",
+            ),
+        )
+        self.assertEqual(
+            bench_capture.related_argv("buy milk"),
+            ("capture-related", "--format", "json", "--", "buy milk"),
+        )
+        self.assertEqual(
+            bench_capture.targets_argv(),
+            ("capture-targets", "--format", "json"),
+        )
+
+    def test_percentile_uses_nearest_rank_and_median_is_standard(self):
+        self.assertEqual(bench_capture.percentile([5, 1, 3, 4, 2], 0.95), 5)
+        self.assertEqual(bench_capture.percentile([1, 2, 3, 4], 0.95), 4)
+        self.assertEqual(bench_capture.percentile([5, 1, 3, 4, 2], 0.50), 3)
+        self.assertEqual(bench_capture.statistics.median([1, 2, 3, 4]), 2.5)
+
+    def test_row_count_reads_complete_related_and_targets(self):
+        self.assertEqual(
+            bench_capture.row_count('{"candidates": [{}, {}, {}]}'), 3
+        )
+        self.assertEqual(
+            bench_capture.row_count(
+                '{"items": [{"matches": [{}, {}]}, {"matches": [{}]}]}'
+            ),
+            3,
+        )
+        self.assertEqual(
+            bench_capture.row_count('{"count": 4, "targets": [{}, {}]}'), 2
+        )
+
+    def test_only_selection_keeps_canonical_order(self):
+        selected = bench_capture.selected_lanes(
+            ["capture-targets,parse-plain", "complete-plus"]
+        )
+        self.assertEqual(
+            [lane.name for lane in selected],
+            ["parse-plain", "complete-plus", "capture-targets"],
+        )
+        with self.assertRaises(bench_capture.BenchError):
+            bench_capture.selected_lanes(["not-a-lane"])
+
+    def test_help_is_available_without_a_vault(self):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--help"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--date-env", result.stdout)
+        self.assertIn("--cold", result.stdout)
+        self.assertIn("your own cache is never touched", result.stdout)
+        self.assertIn("nearest-rank percentiles", result.stdout.replace("\n", " "))
+        self.assertIn("parse-after-commit", result.stdout)
+        self.assertIn("DATE and BOB_NOW are unset", result.stdout)
+
+    def test_status_change_reports_the_command_that_caused_it(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            vault = root / "vault"
+            vault.mkdir()
+            subprocess.run(["git", "init", str(vault)], check=True, capture_output=True)
+            subprocess.run(
+                ["git", "-C", str(vault), "config", "user.email", "bench@example.test"],
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(vault), "config", "user.name", "Benchmark Test"],
+                check=True,
+            )
+            (vault / "tracked.md").write_text("tracked\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(vault), "add", "tracked.md"], check=True)
+            subprocess.run(
+                ["git", "-C", str(vault), "commit", "-m", "seed"],
+                check=True,
+                capture_output=True,
+            )
+
+            binary = root / "bob"
+            binary.write_text(
+                "#!/usr/bin/env python3\n"
+                "from pathlib import Path\n"
+                "Path.cwd().joinpath('changed.md').write_text('changed\\n')\n",
+                encoding="utf-8",
+            )
+            binary.chmod(0o755)
+            with self.assertRaisesRegex(
+                bench_capture.BenchError,
+                r"status changed while running .*/bob capture-parse",
+            ):
+                bench_capture.invoke(
+                    str(binary),
+                    ("capture-parse", "--format", "json", "--", "buy milk"),
+                    vault,
+                    {},
+                    measure=False,
+                )
+
+    def test_end_to_end_discovers_ids_and_isolates_cache(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            vault = self.make_vault(root)
+            home = root / "home"
+            home_cache = home / ".cache" / "bob-cli"
+            home_cache.mkdir(parents=True)
+            (home_cache / "sentinel").write_text("keep", encoding="utf-8")
+            drawers = home_cache / "drawers"
+            drawers.mkdir()
+            (drawers / "live.json").write_text("live", encoding="utf-8")
+            user_xdg = root / "user-xdg"
+            user_cache = user_xdg / "bob-cli"
+            user_cache.mkdir(parents=True)
+            (user_cache / "sentinel").write_text("keep", encoding="utf-8")
+            cache_log = root / "cache-log.jsonl"
+            binary = root / "bob-a"
+            self.make_fake_binary(binary)
+
+            result, stdout, stderr = self.run_main(
+                {
+                    "BOB_DIR": str(vault),
+                    "HOME": str(home),
+                    "XDG_CACHE_HOME": str(user_xdg),
+                    "CACHE_LOG": str(cache_log),
+                    "DATE": "gdate",
+                    "BOB_NOW": "2026-01-01 00:00:00",
+                },
+                [
+                    "--only",
+                    "parse-plain,parse-typed,dry-run-link,complete-plus,complete-slash,complete-star,parse-after-commit",
+                    "--runs",
+                    "1",
+                    "--warmup",
+                    "1",
+                    "--bob",
+                    str(binary),
+                    "--json",
+                ],
+            )
+
+            self.assertEqual(result, 0, stderr)
+            self.assertEqual(
+                (home_cache / "sentinel").read_text(encoding="utf-8"), "keep"
+            )
+            self.assertEqual(
+                (user_cache / "sentinel").read_text(encoding="utf-8"), "keep"
+            )
+            self.assertEqual((drawers / "live.json").read_text(encoding="utf-8"), "live")
+            payload = json.loads(stdout)
+            self.assertEqual(payload["cache"], "private-per-binary")
+            self.assertIsNone(payload["date_env"])
+            self.assertEqual(payload["drafts"]["route"], "sase")
+            self.assertEqual(payload["drafts"]["block_id"], "deep-fix")
+            self.assertEqual(payload["drafts"]["type_name"], "focus")
+            self.assertEqual(payload["drafts"]["link"], "@sase+deep-fix")
+            self.assertEqual(payload["drafts"]["typed"], "#focus buy milk")
+            self.assertEqual(payload["drafts"]["star"], "buy milk *")
+            self.assertEqual(payload["drafts"]["goto"], "/")
+            self.assertEqual(
+                payload["lanes"]["complete-slash"][str(binary)]["argv"][-1],
+                "/",
+            )
+            self.assertEqual(
+                payload["lanes"]["complete-star"][str(binary)]["argv"][-1],
+                "buy milk *",
+            )
+            self.assertEqual(
+                payload["lanes"]["complete-plus"][str(binary)]["argv"][:4],
+                ["capture-complete", "--all-tasks", "--cursor", "1"],
+            )
+            self.assertGreater(
+                payload["lanes"]["parse-plain"][str(binary)]["peak_rss_bytes"], 0
+            )
+            self.assertEqual(
+                payload["lanes"]["dry-run-link"][str(binary)]["row_count"], 1
+            )
+
+            records = [json.loads(line) for line in cache_log.read_text().splitlines()]
+            self.assertTrue(records)
+            self.assertTrue(all(row["date"] is None for row in records))
+            self.assertTrue(all(row["bob_now"] is None for row in records))
+            self.assertTrue(
+                all(row["cache"] != str(user_xdg) for row in records)
+            )
+            self.assertTrue(
+                all(row["cache"] != str(home / ".cache") for row in records)
+            )
+            after_commit = [
+                row
+                for row in records
+                if row["argv"][:1] == ["capture-parse"]
+                and row["argv"][-1] == "buy milk"
+            ]
+            # Discovery does not parse. Warmup + measured for parse-plain and
+            # parse-after-commit each run parse twice (warmup, measured).
+            self.assertGreaterEqual(len(after_commit), 4)
+            stripped = [row for row in after_commit if not row["drawers_existed"]]
+            self.assertTrue(stripped, "parse-after-commit should strip drawer caches")
+
+    def test_private_cache_is_removed_after_benchmark_failure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            vault = self.make_vault(root)
+            cache_log = root / "cache-log.jsonl"
+            binary = root / "bob-failing"
+            binary.write_text(
+                f"#!{sys.executable}\n"
+                "import json, os, pathlib, sys\n"
+                "argv = sys.argv[1:]\n"
+                "with open(os.environ['CACHE_LOG'], 'a', encoding='utf-8') as log:\n"
+                "    log.write(json.dumps({'cache': os.environ['XDG_CACHE_HOME'],"
+                " 'argv': argv}) + '\\n')\n"
+                "if argv[:1] == ['capture-complete']:\n"
+                "    print(json.dumps({'ok': True, 'candidates': "
+                "[{'route': 'sase', 'replacement': 'sase'}]}))\n"
+                "else:\n"
+                "    print('intentional failure', file=sys.stderr)\n"
+                "    raise SystemExit(7)\n",
+                encoding="utf-8",
+            )
+            binary.chmod(0o755)
+            result, _stdout, stderr = self.run_main(
+                {
+                    "BOB_DIR": str(vault),
+                    "CACHE_LOG": str(cache_log),
+                },
+                [
+                    "--only",
+                    "parse-plain",
+                    "--runs",
+                    "1",
+                    "--warmup",
+                    "0",
+                    "--bob",
+                    str(binary),
+                ],
+            )
+            self.assertEqual(result, 1)
+            self.assertIn("intentional failure", stderr)
+            records = [json.loads(line) for line in cache_log.read_text().splitlines()]
+            cache = Path(records[-1]["cache"])
+            self.assertTrue(cache.is_absolute())
+            self.assertFalse(cache.exists())
+
+    def test_cold_cache_refuses_a_cache_inside_the_vault(self):
+        with tempfile.TemporaryDirectory() as temp:
+            vault = Path(temp)
+            cache = vault / ".cache" / "bob-cli"
+            cache.mkdir(parents=True)
+            with self.assertRaisesRegex(bench_capture.BenchError, "inside BOB_DIR"):
+                bench_capture.clear_cli_cache(
+                    {"XDG_CACHE_HOME": str(vault / ".cache")}, vault
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
