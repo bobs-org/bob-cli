@@ -109,15 +109,15 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
 - Description: Accepted architecture and policy decisions for bob-cli, bob-plugins, Bob
   Mac Capture, and the Bob vault — the choice, its rejected alternatives, and what would
   reopen it.
-- Lines: 468
-- Approx. tokens: 8159
+- Lines: 471
+- Approx. tokens: 8213
 
 ### `sase/memory/glossary.md`
 
 - Kind: memory web descriptor
 - Description: No description set.
-- Lines: 47
-- Approx. tokens: 805
+- Lines: 48
+- Approx. tokens: 812
 
 ### `sase/memory/task_types.md`
 
@@ -178,8 +178,8 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
 - Core notes: 2
 - Reference notes: 5
 - Web descriptor notes: 3
-- Total lines: 1008
-- Total approx. tokens: 14994
+- Total lines: 1012
+- Total approx. tokens: 15055
 
 ## Commands
 

@@ -464,5 +464,8 @@ place.
      - _[superseded by `decisions:off-clock-pomodoros-count-apart`]_ A timed ledger row
        without [t::] is an untracked session; writers decide trackedness when they write
        a span and readers only look at the row.
+101. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
+     - The untyped, parentless, taskless root.md hub is identified by its exact path,
+       with one Root Card owner, and @root refuses tasks.
 
 <!-- /sase:strands -->

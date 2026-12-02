@@ -15,7 +15,7 @@ A Bob vault note for one period above the day, in whole ISO weeks:
 - `all_time.md`: the singleton.
 
 Each `parent` is the next period up (a daily note's is its week, a year's is
-`all_time`, and `all_time`'s is `org`), so the tree is also an exact partition of
+`all_time`, and `all_time`'s is `root`), so the tree is also an exact partition of
 days. bob creates them, create-only and one week ahead (`bob periods ensure`).
 
 Each opens with a [[stats-strip]] and a live parts table that summarizes every child

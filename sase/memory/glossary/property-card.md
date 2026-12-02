@@ -5,7 +5,7 @@ aliases:
 ---
 
 The shared family of title-slot album, record, day, period, [[area-card]],
-[[project-card]], [[bank-card]], [[notebook-card]], [[prose-card]], and
+[[project-card]], [[bank-card]], [[root-card]], [[notebook-card]], [[prose-card]], and
 [[ref-card]] views,
 built on the bob-ledger-tools kit.
 The kit owns `.bob-property-card` chrome, the `=` species-editor dispatcher,
@@ -17,7 +17,8 @@ Ref Card also gates on `props_v1` alone; its `=` extension opens the Reference
 editor under `props_ref_contract_v1`, else focus-or-add on `title`. The
 path-canonical `bank.md` hub is
 untyped and taskless; its one Bank Card uses `props_v1` and never has Area
-semantics. The foot is the Properties [[cabinet]]: `created` and every
+semantics. The path-canonical `root.md` vault root is untyped and taskless;
+its one Root Card gates on `props_v1`, and `=` focuses `summary`. The foot is the Properties [[cabinet]]: `created` and every
 top-level key. In Live Preview Vim normal mode, `-` always arms the cabinet
 pick; `-0` toggles Properties, `-1` through `-9` toggle numbered cabinets
 above it, and `--` takes one step through the stack. It closes open Properties
