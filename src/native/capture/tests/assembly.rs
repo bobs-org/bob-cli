@@ -1,6 +1,17 @@
 //! Capture assembly, managed logs, and Pomodoro selection tests.
 use super::*;
 
+fn hermetic_name_guard() -> (tempfile::TempDir, crate::native::env::TestEnvGuard)
+{
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = dir.path().join("config.yml");
+    let guard = crate::native::env::TestEnvGuard::set(&[(
+        "BOB_CONFIG_FILE",
+        Some(config.as_os_str()),
+    )]);
+    (dir, guard)
+}
+
 fn block_rows_text(rows: &[BlockRow]) -> String {
     block_text(rows)
 }
@@ -556,6 +567,7 @@ fn named_pomodoro_link_first_duplicate_wins() {
 
 #[test]
 fn named_pomodoro_link_creates_placeholder_on_no_open_match() {
+    let (_temp, _guard) = hermetic_name_guard();
     let completed = concat!(
         "## Pomodoros\n",
         "- [x] () — BUGS\n",
@@ -675,6 +687,7 @@ fn named_pomodoro_link_creates_placeholder_on_no_open_match() {
 
 #[test]
 fn named_pomodoro_link_creates_in_empty_and_crlf_sections() {
+    let (_temp, _guard) = hermetic_name_guard();
     let empty = concat!("## Pomodoros\n", "## Later\n");
     let (updated, placement, selected, text) = insert_pomodoro_child_block(
         empty,
@@ -731,6 +744,7 @@ fn named_pomodoro_link_creates_in_empty_and_crlf_sections() {
 
 #[test]
 fn named_pomodoro_creation_ignores_cancelled_nested_and_fenced_entries() {
+    let (_temp, _guard) = hermetic_name_guard();
     let contents = concat!(
         "```md\n",
         "## Pomodoros\n",
@@ -1110,6 +1124,7 @@ fn pomodoro_note_timed_ambiguity_wins_over_completed_fallback() {
 
 #[test]
 fn completed_multiword_reuse_keeps_spelling() {
+    let (_temp, _guard) = hermetic_name_guard();
     // bob-cli-bb: reusing a completed multi-word name through the link
     // form keeps its spelling (`deep-work` → `DEEP WORK`, never
     // `DEEP-WORK`).
@@ -1134,6 +1149,7 @@ fn completed_multiword_reuse_keeps_spelling() {
 
 #[test]
 fn exact_name_literal_creates_exact_spelling() {
+    let (_temp, _guard) = hermetic_name_guard();
     let contents = concat!(
         "## Pomodoros\n",
         "- [x] (**0800-0830** [t:: 30m]) — SASE V18\n",

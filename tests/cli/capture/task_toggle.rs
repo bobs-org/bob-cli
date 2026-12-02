@@ -472,7 +472,7 @@ fn capture_task_toggle_batch_uses_staged_snapshots_and_rolls_back() {
         ),
     );
 
-    let draft = "New work @dev:first#deep-work\n\n@cash+alpha #deep-work\n\n@cash+beta #deep-work\n";
+    let draft = "New work @dev:first#\"DEEP WORK\"\n\n@cash+alpha #deep-work\n\n@cash+beta #deep-work\n";
     let output = run_with_stdin(
         bob_command()
             .arg("capture")
@@ -501,10 +501,9 @@ fn capture_task_toggle_batch_uses_staged_snapshots_and_rolls_back() {
             "## Pomodoros\n",
             "- [ ] (**1330-1400** [t:: 30m]) — CURRENT\n",
             "- [ ] () — DEEP WORK\n",
+            "  - [[dev#^first]]\n",
             "  - [[cash#^alpha]]\n",
             "  - [[cash#^beta]]\n",
-            "- [ ] () — DEEP-WORK\n",
-            "  - [[dev#^first]]\n",
         )
     );
     assert_eq!(

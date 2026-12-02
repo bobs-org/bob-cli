@@ -115,6 +115,67 @@ fn configured_vocab_refuses_non_type_mints_and_accepts_composites() {
 }
 
 #[test]
+fn refusal_copy_echoes_grammatical_tokens_and_suggests_mintable_literals() {
+    let temp = TempDir::new("bob-cli-name-closure-copy");
+    let vault = temp.path().join("vault");
+    let config = temp.path().join("config.yml");
+    let day_file = vault.join("2026/20261024.md");
+    write_capture_task_settings(&vault);
+    write_file(&config, "types:\n  \"DEEP WORK\": green\n  FIX: blue\n");
+    write_file(&vault.join("sase.md"), "- [ ] #task Work ^foo1\n");
+    write_file(
+        &day_file,
+        "## Pomodoros\n- [x] (**0800-0825** [t:: 25m]) — FIX\n",
+    );
+
+    let link_literal =
+        capture_refused(&vault, &day_file, &config, &[r#"@sase:foo1#"SNACK""#]);
+    let link_literal_error = link_literal["error"].as_str().expect("error");
+    assert!(
+        link_literal_error.contains(r#"`#"SNACK"` is not one of your types"#),
+        "{link_literal}"
+    );
+    assert!(link_literal_error.contains("add SNACK"), "{link_literal}");
+
+    let link_plain =
+        capture_refused(&vault, &day_file, &config, &["@sase:foo1#deep-work"]);
+    let link_plain_error = link_plain["error"].as_str().expect("error");
+    assert!(
+        link_plain_error.contains("`#deep-work` is not one of your types"),
+        "{link_plain}"
+    );
+    assert!(
+        link_plain_error.contains(r#"did you mean `#"DEEP WORK"`?"#),
+        "{link_plain}"
+    );
+    assert!(link_plain_error.contains("Add DEEP-WORK"), "{link_plain}");
+
+    let start = capture_refused(&vault, &day_file, &config, &["=#deep-work"]);
+    let start_error = start["error"].as_str().expect("error");
+    assert!(
+        start_error.contains("`=#deep-work` is not one of your types"),
+        "{start}"
+    );
+    assert!(
+        start_error.contains(r#"did you mean `=#"DEEP WORK"`?"#),
+        "{start}"
+    );
+    assert!(start_error.contains("Add DEEP-WORK"), "{start}");
+
+    let past = capture_refused(&vault, &day_file, &config, &["x=#deep-work"]);
+    let past_error = past["error"].as_str().expect("error");
+    assert!(
+        past_error.contains("`x=#deep-work` is not one of your types"),
+        "{past}"
+    );
+    assert!(
+        past_error.contains(r#"did you mean `x=#"DEEP WORK"`?"#),
+        "{past}"
+    );
+    assert!(past_error.contains("Add DEEP-WORK"), "{past}");
+}
+
+#[test]
 fn configured_vocab_still_selects_open_legacy_and_works_without_types() {
     let (_temp, vault, config, day_file) =
         fixture("bob-cli-name-closure-select");

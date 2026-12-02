@@ -428,7 +428,10 @@ fn capture_stale_strict_key_allows_session_starts() {
     let config = temp.path().join("config.yml");
     write_file(&target, "# Dev\n## Tasks\n- [ ] #task Existing\n");
     write_file(&day_file, three_theme_day());
-    write_file(&config, "plan:\n  strict: true\ntypes:\n  NEWT: magenta\n");
+    write_file(
+        &config,
+        "plan:\n  strict: true\ntypes:\n  NEWT: magenta\n  FRESH: green\n",
+    );
 
     // A start that creates a fourth theme past the cap still succeeds.
     let output = capture_json(

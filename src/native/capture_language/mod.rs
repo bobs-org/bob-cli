@@ -107,6 +107,7 @@ pub(crate) use self::alias_tip::SigilAliasTip;
 pub(crate) use self::bare_name::can_spell_bare;
 pub(crate) use self::bare_name::glued_named_start;
 pub(crate) use self::bare_name::named_start_token;
+pub(crate) use self::bare_name::start_name_spelling;
 pub(crate) use self::bare_name::trailing_glued_timing;
 pub(crate) use self::clip_placement::multi_note_clip_message;
 pub(crate) use self::close_log::assign_log_positions;

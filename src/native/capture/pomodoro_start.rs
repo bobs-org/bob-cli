@@ -1,8 +1,7 @@
 //! Pomodoro start planning and placement.
 use super::*;
 
-/// Composed start token for a suggested existing Pomodoro, with timing
-/// glued to bare names and before `#` names.
+/// Refuse a user-authored Pomodoro name that is not a configured type.
 pub(super) fn refuse_unmintable_pomodoro_name(
     canonical: &str,
     selector: &str,
@@ -29,6 +28,8 @@ pub(super) fn refuse_unmintable_pomodoro_name(
     })
 }
 
+/// Composed start token for a suggested existing Pomodoro, with timing
+/// glued to bare names and before `#` names.
 fn named_start_suggestion(raw: &str, slug: &str) -> String {
     if raw.is_empty() {
         crate::native::capture_language::named_start_token(slug)

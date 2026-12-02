@@ -1069,6 +1069,11 @@ mod tests {
     #[test]
     fn names_a_placeholder_with_a_plus_and_returns_a_selectable_slug() {
         let temp = TempDir::new("bob-cli-capture-pomodoro-name-plus");
+        let config = temp.path().join("config.yml");
+        let _guard = crate::native::env::TestEnvGuard::set(&[(
+            "BOB_CONFIG_FILE",
+            Some(config.as_os_str()),
+        )]);
         let day_file = temp.path().join("2026/20260828.md");
         let original = "## Pomodoros\n- [ ] ()\n";
         write_file(&day_file, original);
@@ -1092,6 +1097,11 @@ mod tests {
     #[test]
     fn names_a_placeholder_on_an_lf_note_and_returns_the_updated_ref() {
         let temp = TempDir::new("bob-cli-capture-pomodoro-name-lf");
+        let config = temp.path().join("config.yml");
+        let _guard = crate::native::env::TestEnvGuard::set(&[(
+            "BOB_CONFIG_FILE",
+            Some(config.as_os_str()),
+        )]);
         let day_file = temp.path().join("2026/20260828.md");
         let original = concat!(
             "# Day\n",
@@ -1135,6 +1145,11 @@ mod tests {
     #[test]
     fn names_a_crlf_note_without_touching_other_bytes() {
         let temp = TempDir::new("bob-cli-capture-pomodoro-name-crlf");
+        let config = temp.path().join("config.yml");
+        let _guard = crate::native::env::TestEnvGuard::set(&[(
+            "BOB_CONFIG_FILE",
+            Some(config.as_os_str()),
+        )]);
         let day_file = temp.path().join("2026/20260828.md");
         let original = concat!(
             "# Day  \r\n",
@@ -1165,6 +1180,11 @@ mod tests {
     #[test]
     fn dry_run_returns_the_plan_without_writing() {
         let temp = TempDir::new("bob-cli-capture-pomodoro-name-dry");
+        let config = temp.path().join("config.yml");
+        let _guard = crate::native::env::TestEnvGuard::set(&[(
+            "BOB_CONFIG_FILE",
+            Some(config.as_os_str()),
+        )]);
         let day_file = temp.path().join("2026/20260828.md");
         let original = "## Pomodoros\n- [ ] ()\n";
         write_file(&day_file, original);
@@ -1185,6 +1205,11 @@ mod tests {
     #[test]
     fn recovers_a_shifted_line_and_repairs_an_untypeable_name() {
         let temp = TempDir::new("bob-cli-capture-pomodoro-name-repair");
+        let config = temp.path().join("config.yml");
+        let _guard = crate::native::env::TestEnvGuard::set(&[(
+            "BOB_CONFIG_FILE",
+            Some(config.as_os_str()),
+        )]);
         let day_file = temp.path().join("2026/20260828.md");
         let original = "## Pomodoros\n- [ ] () — SNAKE_CASE\n";
         let original_ref = pomodoro_ref_for(original, 2);
@@ -1212,6 +1237,36 @@ mod tests {
                 "- [ ] () — DEEP WORK\n",
                 "- keep me\n",
             )
+        );
+    }
+
+    #[test]
+    fn hermetic_config_refuses_unconfigured_name() {
+        let temp = TempDir::new("bob-cli-capture-pomodoro-name-gated");
+        let config = temp.path().join("config.yml");
+        write_file(&config, "types:\n  FIX: red\n");
+        let _guard = crate::native::env::TestEnvGuard::set(&[(
+            "BOB_CONFIG_FILE",
+            Some(config.as_os_str()),
+        )]);
+        let day_file = temp.path().join("2026/20260828.md");
+        let original = "## Pomodoros\n- [ ] ()\n";
+        write_file(&day_file, original);
+        let pomodoro_ref = pomodoro_ref_for(original, 2);
+
+        let error = assign_at(
+            &day_file,
+            request(temp.path(), pomodoro_ref, "SNACK", false),
+        )
+        .expect_err("SNACK is not configured");
+        assert_eq!(
+            error.code,
+            Some(crate::native::pomodoro_themes::POMODORO_NAME_NOT_CONFIGURED)
+        );
+        assert_eq!(
+            fs::read_to_string(&day_file).expect("read"),
+            original,
+            "refusal must not write"
         );
     }
 

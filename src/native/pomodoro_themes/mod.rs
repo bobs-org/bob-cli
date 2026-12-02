@@ -9,7 +9,7 @@ use chrono::NaiveDate;
 use serde::Serialize;
 
 use crate::native::{
-    capture_language::selector_slug,
+    capture_language::{selector_slug, start_name_spelling},
     config,
     plan_budget::{normalize_component, split_components},
     pomodoro_homes::Hue,
@@ -81,9 +81,54 @@ pub(crate) fn authored_pomodoro_token(
     if form_prefix.is_empty() {
         selector.to_string()
     } else if is_literal {
-        format!("{form_prefix}#\"{selector}\"")
-    } else {
+        literal_token(form_prefix, selector)
+    } else if form_prefix == "#" {
         format!("{form_prefix}{selector}")
+    } else {
+        format!(
+            "{form_prefix}{}",
+            start_name_spelling(&selector_slug(selector))
+        )
+    }
+}
+
+/// Quoted literal token in the user's form: `#"NAME"`, `=#"NAME"`,
+/// `x=#"NAME"`, and the bare name for `""`.
+fn literal_token(form_prefix: &str, name: &str) -> String {
+    if form_prefix.is_empty() {
+        return name.to_string();
+    }
+    let escaped = name.replace('\\', "\\\\").replace('"', "\\\"");
+    if form_prefix == "#" {
+        format!("#\"{escaped}\"")
+    } else {
+        format!("{form_prefix}#\"{escaped}\"")
+    }
+}
+
+/// Suggestion token that mints: the plain slug only when it
+/// canonicalizes back to the configured type, otherwise the quoted
+/// literal. Literal refusals keep suggesting literals.
+fn suggestion_token(form_prefix: &str, name: &str, is_literal: bool) -> String {
+    if form_prefix.is_empty() {
+        return name.to_string();
+    }
+    if is_literal {
+        return literal_token(form_prefix, name);
+    }
+    let slug = selector_slug(name);
+    let round_trips =
+        crate::native::capture_pomodoros::canonicalize_pomodoro_name(&slug)
+            .as_deref()
+            == Some(name);
+    if round_trips {
+        if form_prefix == "#" {
+            format!("{form_prefix}{slug}")
+        } else {
+            format!("{form_prefix}{}", start_name_spelling(&slug))
+        }
+    } else {
+        literal_token(form_prefix, name)
     }
 }
 
@@ -140,13 +185,7 @@ pub(crate) fn pomodoro_name_not_configured_message(
         .iter()
         .take(2)
         .map(|name| {
-            if form_prefix.is_empty() {
-                format!("`{name}`")
-            } else if is_literal {
-                format!("`{form_prefix}#\"{name}\"`")
-            } else {
-                format!("`{form_prefix}{}`", selector_slug(name))
-            }
+            format!("`{}`", suggestion_token(form_prefix, name, is_literal))
         })
         .collect();
     let add = if suggestions.is_empty() { "add" } else { "Add" };

@@ -1097,3 +1097,94 @@ fn pomodoro_name_not_configured_message_uses_user_form() {
         literal.contains("`=#\"SNACK\"` is not one of your types; add SNACK")
     );
 }
+
+#[test]
+fn authored_pomodoro_token_uses_grammatical_form() {
+    use super::authored_pomodoro_token;
+    assert_eq!(authored_pomodoro_token("=", "snack", false), "=snack");
+    assert_eq!(authored_pomodoro_token("=", "SNACK", false), "=snack");
+    assert_eq!(authored_pomodoro_token("=", "deep", false), "=deep");
+    assert_eq!(authored_pomodoro_token("=", "DEEP", false), "=deep");
+    assert_eq!(
+        authored_pomodoro_token("=", "deep-work", false),
+        "=#deep-work"
+    );
+    assert_eq!(
+        authored_pomodoro_token("=", "DEEP WORK", false),
+        "=#deep-work"
+    );
+    assert_eq!(
+        authored_pomodoro_token("x=", "deep-work", false),
+        "x=#deep-work"
+    );
+    assert_eq!(authored_pomodoro_token("x=", "fix", false), "x=fix");
+    assert_eq!(authored_pomodoro_token("#", "snack", false), "#snack");
+    assert_eq!(
+        authored_pomodoro_token("#", "deep-work", false),
+        "#deep-work"
+    );
+    assert_eq!(authored_pomodoro_token("", "SNACK", false), "SNACK");
+    assert_eq!(authored_pomodoro_token("#", "SNACK", true), "#\"SNACK\"");
+    assert_eq!(authored_pomodoro_token("=", "SNACK", true), "=#\"SNACK\"");
+    assert_eq!(
+        authored_pomodoro_token("x=", "DEEP WORK", true),
+        "x=#\"DEEP WORK\""
+    );
+    assert_eq!(authored_pomodoro_token("", "FIX", true), "FIX");
+}
+
+#[test]
+fn pomodoro_name_not_configured_message_suggests_mintable_tokens() {
+    use super::pomodoro_name_not_configured_message;
+    let fixed = pomodoro_name_not_configured_message(
+        "=snack",
+        "SNACK",
+        &["FIX".to_string()],
+        "=",
+        false,
+    );
+    assert!(fixed.contains("did you mean `=fix`?"), "{fixed}");
+    let multi = pomodoro_name_not_configured_message(
+        "=#deep-work",
+        "DEEP-WORK",
+        &["DEEP WORK".to_string()],
+        "=",
+        false,
+    );
+    assert!(multi.contains("did you mean `=#\"DEEP WORK\"`?"), "{multi}");
+    let link = pomodoro_name_not_configured_message(
+        "#deep-work",
+        "DEEP-WORK",
+        &["DEEP WORK".to_string()],
+        "#",
+        false,
+    );
+    assert!(link.contains("did you mean `#\"DEEP WORK\"`?"), "{link}");
+    let past = pomodoro_name_not_configured_message(
+        "x=#deep-work",
+        "DEEP-WORK",
+        &["DEEP WORK".to_string()],
+        "x=",
+        false,
+    );
+    assert!(past.contains("did you mean `x=#\"DEEP WORK\"`?"), "{past}");
+    let bare = pomodoro_name_not_configured_message(
+        "SNACK",
+        "SNACK",
+        &["FIX".to_string()],
+        "",
+        false,
+    );
+    assert!(bare.contains("did you mean `FIX`?"), "{bare}");
+    let literal = pomodoro_name_not_configured_message(
+        "#\"SNACK\"",
+        "SNACK",
+        &["DEEP WORK".to_string()],
+        "#",
+        true,
+    );
+    assert!(
+        literal.contains("did you mean `#\"DEEP WORK\"`?"),
+        "{literal}"
+    );
+}
