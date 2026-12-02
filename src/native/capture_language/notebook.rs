@@ -1245,6 +1245,9 @@ fn body_without_marker(item: &CaptureItem<'_>, marker: &RouteMarker) -> String {
 fn notebook_sub_bullets(
     item: &CaptureItem<'_>,
 ) -> Result<Vec<AuthoredSubBullet>, CaptureItemParseError> {
+    // Split list items already own the first-level bullet as their
+    // parent line. Remaining lines are that note's children, so a draft
+    // nested `  - …` is FIRST relative to the split item.
     let list = item.list.is_some();
     let occurrences = super::directive::collect_item(item);
     let mut sub_bullets = Vec::new();
@@ -1580,6 +1583,58 @@ fn strip_clip_tokens(body: &str) -> String {
         .map(|token| token.text)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Apply grammar-41 line-owned clip resolution to a notebook claim so
+/// slot-with-children and list-header refusals fire on the same path as
+/// ordinary items. Notebook members skip `parse_capture_item`.
+fn finish_notebook_line_owned_clips(
+    item: &CaptureItem<'_>,
+    parsed: &mut ParsedCaptureText,
+) -> Result<(), CaptureItemParseError> {
+    let occurrences = super::directive::collect_item(item);
+    for line in &item.lines {
+        super::directive::refuse_same_line_clip_duplicate(
+            &occurrences,
+            line.raw.start,
+            line.raw.end,
+        )
+        .map_err(|(message, code, _)| {
+            CaptureItemParseError::coded(code, message)
+        })?;
+    }
+    let parent = item.lines.first();
+    let parent_clip = parent.and_then(|line| {
+        super::clip_placement::clip_request_in_range(
+            &occurrences,
+            line.raw.start,
+            line.raw.end,
+        )
+    });
+    let (line, start, end, raw) = parent
+        .map(|line| {
+            (
+                line.line_number,
+                line.raw.start,
+                line.raw.end,
+                line.raw.text,
+            )
+        })
+        .unwrap_or((1, 0, 0, ""));
+    super::clip_placement::finish_line_owned_clips(
+        parsed,
+        line,
+        start,
+        end,
+        raw,
+        parent_clip,
+        super::item::parent_is_clip_list_header(item),
+        false,
+    )
+    .map_err(|refusal| {
+        CaptureItemParseError::coded(refusal.code, refusal.message)
+    })?;
+    Ok(())
 }
 
 pub(crate) fn strip_trailing_caret_id(body: &str) -> (String, Option<String>) {
@@ -1966,7 +2021,7 @@ fn finish_notebook_claim<'a>(
                 .map(|text| text.trim().to_string())
         })
     };
-    Ok(super::item::parsed_capture_item_outcome(
+    let mut outcome = super::item::parsed_capture_item_outcome(
         item,
         ParsedCaptureText {
             body: claim.body,
@@ -1988,7 +2043,9 @@ fn finish_notebook_claim<'a>(
         },
         Vec::new(),
         local_marker,
-    ))
+    );
+    finish_notebook_line_owned_clips(item, &mut outcome.parsed)?;
+    Ok(outcome)
 }
 
 fn claim_forced_notebook<'a>(
@@ -2497,12 +2554,14 @@ fn complete_notebook_create_shape(
 }
 
 fn strip_note_tokens(body: &str) -> String {
-    super::model::tokenize_with_spans(body)
-        .into_iter()
-        .filter(|token| token.text != "%n")
-        .map(|token| token.text)
-        .collect::<Vec<_>>()
-        .join(" ")
+    strip_clip_tokens(
+        &super::model::tokenize_with_spans(body)
+            .into_iter()
+            .filter(|token| token.text != "%n")
+            .map(|token| token.text)
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
 }
 
 fn provisional_create_title(id: &str) -> String {
@@ -2553,13 +2612,6 @@ fn refuse_notebook_create_markers(
             ));
         }
     };
-    if directives.clip.is_some() {
-        return Err(CaptureItemParseError::coded_at(
-            "notebook_create_unsupported",
-            "notebook creation cannot be combined with %c".to_string(),
-            Some(token_range),
-        ));
-    }
     if directives.listen {
         return Err(CaptureItemParseError::coded_at(
             "notebook_create_unsupported",
@@ -2836,15 +2888,23 @@ fn claim_notebook_create<'a>(
     )?;
     refuse_notebook_create_plan(item)?;
     let sub_bullets = notebook_sub_bullets(item)?;
+    let occurrences = super::directive::collect_item(item);
+    let parent_clip = item.lines.first().and_then(|parent| {
+        super::clip_placement::clip_request_in_range(
+            &occurrences,
+            parent.raw.start,
+            parent.raw.end,
+        )
+    });
     let local_marker = item
         .source
         .get(claim.token_range.0..claim.token_range.1)
         .map(|text| text.trim().to_string());
-    Ok(Some(super::item::parsed_capture_item_outcome(
+    let mut outcome = super::item::parsed_capture_item_outcome(
         item,
         ParsedCaptureText {
             body: claim.body,
-            clip: None,
+            clip: parent_clip,
             route: Some(claim.parent.clone()),
             kind: CaptureKind::NotebookCreate {
                 parent: claim.parent,
@@ -2865,7 +2925,9 @@ fn claim_notebook_create<'a>(
         },
         Vec::new(),
         local_marker,
-    )))
+    );
+    finish_notebook_line_owned_clips(item, &mut outcome.parsed)?;
+    Ok(Some(outcome))
 }
 
 fn notebook_create_editor_view(

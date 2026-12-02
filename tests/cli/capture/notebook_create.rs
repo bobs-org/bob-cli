@@ -263,3 +263,134 @@ fn test_hash_section_bullets_seed_before_plain_siblings() {
     let later_at = later_md.find("- Later into git").expect("later note");
     assert!(git_at < later_at);
 }
+
+fn clipboard_script(temp: &TempDir, bytes: &str) -> std::path::PathBuf {
+    let script = temp.path().join("clipboard");
+    write_executable(
+        &script,
+        &format!("#!/bin/sh\nprintf '{}'\n", bytes.replace('\'', "'\"'\"'")),
+    );
+    script
+}
+
+fn run_clip(
+    vault: &std::path::Path,
+    draft: &str,
+    clipboard: &std::path::Path,
+    write: bool,
+) -> std::process::Output {
+    let mut command = bob_command();
+    command
+        .arg("capture")
+        .arg("-b")
+        .arg(vault)
+        .arg("-f")
+        .arg("json");
+    if !write {
+        command.arg("--dry-run");
+    }
+    command
+        .arg("--")
+        .arg(draft)
+        .env("BOB_NOW", NOW)
+        .env("TZ", "UTC0")
+        .env("BOB_CLIPBOARD_CMD", clipboard)
+        .env_remove("BOB_CLIPBOARD_HISTORY_CMD");
+    command.output().expect("run notebook create clip")
+}
+
+#[test]
+fn test_create_parent_clip_seeds_stamped_notes() {
+    let temp = TempDir::new("bob-cli-capture-notebook-create-clip");
+    let vault = vault_with_area(&temp);
+    let clipboard = clipboard_script(&temp, "COPIED EVIDENCE\\n");
+    let draft = "Neovim config notes @dev^nvim@ %n %c";
+    let output = run_clip(&vault, draft, &clipboard, true);
+    assert_success(&output);
+    let created = fs::read_to_string(vault.join("dev_nvim.md")).expect("read");
+    assert!(
+        created.contains(&format!("- COPIED EVIDENCE [created::{DATE}]\n")),
+        "parent `%c` should seed a stamped top-level note: {created}"
+    );
+    assert!(
+        !created.contains("%c"),
+        "no literal %c should remain: {created}"
+    );
+}
+
+#[test]
+fn test_create_seed_tip_clip_nests_unstamped() {
+    let temp = TempDir::new("bob-cli-capture-notebook-create-tip-clip");
+    let vault = vault_with_area(&temp);
+    let clipboard = clipboard_script(&temp, "COPIED EVIDENCE\\n");
+    let draft = "Neovim config notes @dev^nvim@ %n\n- Tip %c";
+    let output = run_clip(&vault, draft, &clipboard, true);
+    assert_success(&output);
+    let created = fs::read_to_string(vault.join("dev_nvim.md")).expect("read");
+    assert!(
+        created.contains(&format!(
+            "- Tip [created::{DATE}]\n\t- COPIED EVIDENCE\n"
+        )),
+        "Tip `%c` should nest unstamped detail: {created}"
+    );
+}
+
+#[test]
+fn test_create_seed_slot_splices_stamped_notes() {
+    let temp = TempDir::new("bob-cli-capture-notebook-create-slot");
+    let vault = vault_with_area(&temp);
+    let clipboard = clipboard_script(&temp, "COPIED EVIDENCE\\n");
+    let draft = "Neovim config notes @dev^nvim@ %n\n- authored\n- %c";
+    let output = run_clip(&vault, draft, &clipboard, true);
+    assert_success(&output);
+    let created = fs::read_to_string(vault.join("dev_nvim.md")).expect("read");
+    let authored = format!("- authored [created::{DATE}]");
+    let clipped = format!("- COPIED EVIDENCE [created::{DATE}]");
+    let authored_at = created.find(&authored).expect("authored note");
+    let clipped_at = created.find(&clipped).expect("slot note");
+    assert!(
+        authored_at < clipped_at,
+        "parent-line slots splice after authored top notes: {created}"
+    );
+}
+
+#[test]
+fn test_create_bold_section_slot_lands_under_heading() {
+    let temp = TempDir::new("bob-cli-capture-notebook-create-keys-clip");
+    let vault = vault_with_area(&temp);
+    let clipboard = clipboard_script(&temp, "COPIED EVIDENCE\\n");
+    let draft = "Neovim config notes @dev^nvim@ %n\n- **Keys**\n  - %c";
+    let output = run_clip(&vault, draft, &clipboard, true);
+    assert_success(&output);
+    let created = fs::read_to_string(vault.join("dev_nvim.md")).expect("read");
+    let heading_at = created.find("## Keys").expect("Keys heading");
+    let clip_at = created
+        .find(&format!("- COPIED EVIDENCE [created::{DATE}]"))
+        .expect("section slot note");
+    assert!(
+        heading_at < clip_at,
+        "section slot under ## Keys: {created}"
+    );
+}
+
+#[test]
+fn test_create_parent_clip_checkbox_still_refuses() {
+    let temp = TempDir::new("bob-cli-capture-notebook-create-clip-check");
+    let vault = vault_with_area(&temp);
+    let clipboard = temp.path().join("clipboard");
+    write_executable(
+        &clipboard,
+        "#!/bin/sh\nprintf '%s\\n' '- [ ] clipped checkbox'\n",
+    );
+    let output = run_clip(
+        &vault,
+        "Neovim config notes @dev^nvim@ %n %c",
+        &clipboard,
+        true,
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let json: Value =
+        serde_json::from_str(stdout(&output).trim()).expect("refusal JSON");
+    assert_eq!(json["code"], "notebook_holds_no_tasks");
+    assert!(!vault.join("dev_nvim.md").exists());
+}

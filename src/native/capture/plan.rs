@@ -3083,6 +3083,8 @@ fn plan_capture_item_inner(
             today,
             planner,
             notebook_policy,
+            clip_reservations,
+            clip_snapshot,
             warnings,
         );
     }

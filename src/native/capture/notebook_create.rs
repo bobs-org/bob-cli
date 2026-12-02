@@ -7,7 +7,7 @@ use crate::native::capture_language::notebook::{
     NotebookSection,
 };
 use crate::native::capture_language::section_bullet::{
-    plan_from_sub_bullets, NotebookBodyPlan, NotebookPlannedNote,
+    plan_from_sub_bullets, NotebookPlannedNote,
 };
 use crate::native::notebooks::{plan_create, CreateRefusal, CreateRequest};
 
@@ -19,9 +19,14 @@ pub(super) fn plan_notebook_create_item(
     today: NaiveDate,
     planner: &mut CaptureBatchPlanner,
     policy: &mut NotebookRoutePolicy,
+    clip_reservations: &mut capture_clip::ClipReservations,
+    clip_snapshot: &mut plan::ClipSnapshot,
     warnings: &mut Vec<CaptureWarning>,
 ) -> Result<PlannedCaptureItem, CaptureError> {
-    let parsed = parsed_item.parsed;
+    let clip_parent_line = parsed_item.line_start;
+    let clip_parent_start = parsed_item.start;
+    let clip_parent_end = parsed_item.end;
+    let mut parsed = parsed_item.parsed;
     let CaptureKind::NotebookCreate {
         parent,
         notebook_id,
@@ -32,7 +37,29 @@ pub(super) fn plan_notebook_create_item(
         ));
     };
     let created = plan::date_string(today);
-    let seed = seed_body(&parsed.sub_bullets, &created);
+    stamp_child_site_sources(&mut parsed.sub_bullets);
+    let mut clip_sites = plan_clip_sites(
+        &effective_clip_sites(&parsed, request.forced_clip.as_ref()),
+        "",
+        "\t",
+        "",
+        clip_snapshot,
+        clip_reservations,
+        &request.bob_dir,
+        now,
+        request.no_clip,
+        request.dry_run,
+        warnings,
+    )?;
+    attach_clip_site_wires(
+        &mut clip_sites,
+        &parsed,
+        clip_parent_line,
+        clip_parent_start,
+        clip_parent_end,
+    );
+    let rows = seed_rows(&parsed, &clip_sites, &created)?;
+    let seed = seed_from_rows(&rows);
     if crate::native::notebooks::rules::contains_checkbox_rows(&seed) {
         return Err(CaptureError::usage_code(
             capture_language::notebook_holds_no_tasks_error(
@@ -110,7 +137,7 @@ pub(super) fn plan_notebook_create_item(
         source: None,
         album: None,
         properties: Vec::new(),
-        body: seed,
+        body: seed.clone(),
         markdown: plan.contents.clone(),
         lines: Vec::new(),
     };
@@ -124,6 +151,19 @@ pub(super) fn plan_notebook_create_item(
         parent_block_id: None,
         note_file: Some(note_file),
     };
+    let preview_roles: Vec<_> = rows.iter().map(|row| row.role).collect();
+    let block = rows
+        .iter()
+        .map(|row| row.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let preview_rows =
+        crate::native::capture::output::PreviewRowJson::from_block(
+            &block,
+            &preview_roles,
+        );
+    let (clip_output, clips) = clip_site_outputs(&clip_sites);
+    let clip_plans = into_clip_plans(clip_sites);
     let mut result = super::notebook_note::notebook_item_result(
         request,
         &plan.stem,
@@ -131,10 +171,10 @@ pub(super) fn plan_notebook_create_item(
         &new_abs,
         &parsed.body,
         &parsed.body,
+        preview_rows,
         Vec::new(),
-        Vec::new(),
-        None,
-        Vec::new(),
+        clip_output,
+        clips,
         summary,
         "notebook_create",
     );
@@ -142,7 +182,7 @@ pub(super) fn plan_notebook_create_item(
     result.created = created;
     Ok(PlannedCaptureItem {
         result,
-        clip_plans: Vec::new(),
+        clip_plans,
         pomodoro_refs: Vec::new(),
         task_block_refs: Vec::new(),
         project_move_landings: Vec::new(),
@@ -179,28 +219,129 @@ fn map_create_refusal(refusal: CreateRefusal) -> CaptureError {
     CaptureError::usage_code(message, refusal.code)
 }
 
-fn seed_body(sub_bullets: &[AuthoredSubBullet], created: &str) -> String {
-    format_seed_plan(&plan_from_sub_bullets(sub_bullets, true), created)
-}
-
-fn format_seed_plan(plan: &NotebookBodyPlan, created: &str) -> String {
-    let mut out = String::new();
-    for note in &plan.top_notes {
-        out.push_str(&format_planned_note(note, created, true));
+fn seed_from_rows(rows: &[BlockRow]) -> String {
+    if rows.is_empty() {
+        return String::new();
     }
-    for section in &plan.sections {
-        if !out.is_empty() && !out.ends_with("\n\n") {
-            out.push('\n');
-        }
-        out.push_str(&format!("## {}\n\n", section.selector));
-        for note in &section.notes {
-            out.push_str(&format_planned_note(note, created, true));
-        }
-    }
+    let mut out = rows
+        .iter()
+        .map(|row| row.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    out.push('\n');
     out
 }
 
-fn format_planned_note(
+fn seed_rows(
+    parsed: &ParsedCaptureText,
+    clip_sites: &[PlannedClipSite],
+    created: &str,
+) -> Result<Vec<BlockRow>, CaptureError> {
+    let plan = plan_from_sub_bullets(&parsed.sub_bullets, true);
+    let mut placed = vec![false; clip_sites.len()];
+    let mut rows = Vec::new();
+    for note in &plan.top_notes {
+        rows.extend(seed_note_rows(
+            note,
+            true,
+            clip_sites,
+            &mut placed,
+            created,
+        )?);
+    }
+    if let Some(index) = clip_sites
+        .iter()
+        .position(|planned| planned.site.owner == ClipSiteOwner::Parent)
+    {
+        if std::mem::replace(&mut placed[index], true) {
+            return Err(CaptureError::io(
+                "clip placement invariant failed: the parent `%c` was placed twice",
+            ));
+        }
+        rows.extend(stamp_clip_rows(
+            &clip_sites[index].plan.output.lines,
+            created,
+        ));
+    }
+    for section in &plan.sections {
+        if rows.last().is_some_and(|row| !row.text.is_empty()) {
+            rows.push(BlockRow::new(
+                String::new(),
+                output::PreviewRowRole::Authored,
+            ));
+        }
+        rows.push(BlockRow::new(
+            format!("## {}", section.selector),
+            output::PreviewRowRole::Managed,
+        ));
+        rows.push(BlockRow::new(
+            String::new(),
+            output::PreviewRowRole::Authored,
+        ));
+        for note in &section.notes {
+            rows.extend(seed_note_rows(
+                note,
+                true,
+                clip_sites,
+                &mut placed,
+                created,
+            )?);
+        }
+        if let Some(ordinal) = section.clip_ordinal {
+            rows.extend(stamp_clip_rows(
+                take_child_clip(clip_sites, &mut placed, ordinal)?,
+                created,
+            ));
+        }
+    }
+    for (planned, placed) in clip_sites.iter().zip(&placed) {
+        if let ClipSiteOwner::Child { ordinal } = planned.site.owner
+            && !placed
+        {
+            return Err(CaptureError::io(format!(
+                "clip placement invariant failed: the `%c` on child {ordinal} has no anchor in this block"
+            )));
+        }
+    }
+    Ok(rows)
+}
+
+fn seed_note_rows(
+    note: &NotebookPlannedNote,
+    stamp: bool,
+    clip_sites: &[PlannedClipSite],
+    placed: &mut [bool],
+    created: &str,
+) -> Result<Vec<BlockRow>, CaptureError> {
+    if note.slot {
+        let ordinal = note.clip_ordinal.ok_or_else(|| {
+            CaptureError::io(
+                "clip placement invariant failed: a slot carries no `%c`",
+            )
+        })?;
+        let lines = take_child_clip(clip_sites, placed, ordinal)?;
+        return Ok(if stamp {
+            stamp_clip_rows(lines, created)
+        } else {
+            nest_clip_rows(lines, 1)
+        });
+    }
+    let mut rows = vec![BlockRow::new(
+        format_note_line(note, created, stamp),
+        output::PreviewRowRole::Authored,
+    )];
+    for child in &note.detail {
+        rows.extend(seed_note_rows(child, false, clip_sites, placed, created)?);
+    }
+    if let Some(ordinal) = note.clip_ordinal {
+        let lines = take_child_clip(clip_sites, placed, ordinal)?;
+        let units = if stamp { 1 } else { 2 };
+        rows.extend(nest_clip_rows(lines, units));
+    }
+    Ok(rows)
+}
+
+fn format_note_line(
     note: &NotebookPlannedNote,
     created: &str,
     stamp: bool,
@@ -213,12 +354,63 @@ fn format_planned_note(
     if let Some(block_id) = &note.block_id {
         plan::append_block_id(&mut line, block_id);
     }
-    line.push('\n');
-    let mut out = line;
-    for child in &note.detail {
-        out.push_str(&format_planned_note(child, created, false));
+    line
+}
+
+fn clip_item_text(line: &str) -> &str {
+    let trimmed = line.trim_start();
+    trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("-\t"))
+        .unwrap_or(trimmed)
+}
+
+fn stamp_clip_rows(lines: &[String], created: &str) -> Vec<BlockRow> {
+    lines
+        .iter()
+        .map(|line| {
+            BlockRow::new(
+                format!("- {} [created::{created}]", clip_item_text(line)),
+                output::PreviewRowRole::Clip,
+            )
+        })
+        .collect()
+}
+
+fn nest_clip_rows(lines: &[String], units: usize) -> Vec<BlockRow> {
+    let indent = "\t".repeat(units);
+    lines
+        .iter()
+        .map(|line| {
+            BlockRow::new(
+                format!("{indent}- {}", clip_item_text(line)),
+                output::PreviewRowRole::Clip,
+            )
+        })
+        .collect()
+}
+
+fn take_child_clip<'a>(
+    sites: &'a [PlannedClipSite],
+    placed: &mut [bool],
+    ordinal: usize,
+) -> Result<&'a [String], CaptureError> {
+    let index = sites
+        .iter()
+        .position(|planned| {
+            planned.site.owner == ClipSiteOwner::Child { ordinal }
+        })
+        .ok_or_else(|| {
+            CaptureError::io(format!(
+                "clip placement invariant failed: the `%c` on child {ordinal} was not planned"
+            ))
+        })?;
+    if std::mem::replace(&mut placed[index], true) {
+        return Err(CaptureError::io(format!(
+            "clip placement invariant failed: the `%c` on child {ordinal} was placed twice"
+        )));
     }
-    out
+    Ok(sites[index].plan.output.lines.as_slice())
 }
 
 fn seed_sections(sub_bullets: &[AuthoredSubBullet]) -> Vec<NotebookSection> {

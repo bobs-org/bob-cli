@@ -891,8 +891,67 @@ fn incomplete_or_colon_seals_keep_the_pomodoro_note_conflict() {
 }
 
 #[test]
+fn create_clip_is_line_owned_on_the_summary() {
+    let parsed = strict("Keep @dev^nvim@ %n %c")
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert!(matches!(
+        parsed.kind,
+        CaptureKind::NotebookCreate {
+            notebook_id,
+            ..
+        } if notebook_id == "nvim"
+    ));
+    assert_eq!(parsed.body, "Keep");
+    assert_eq!(parsed.clip, Some(ClipRequest::Current));
+    let editor = editor_parse("Keep @dev^nvim@ %n %c");
+    assert_eq!(editor.mode, EditorMode::NotebookCreate);
+    assert!(editor.diagnostics.is_empty(), "{:?}", editor.diagnostics);
+    assert_eq!(
+        editor
+            .spans
+            .iter()
+            .filter(|span| span.kind == SpanKind::Directive)
+            .count(),
+        2,
+        "create keeps both %n and %c directive spans: {:?}",
+        editor.spans
+    );
+}
+
+#[test]
+fn create_seed_child_clip_stays_on_the_child() {
+    let parsed = strict("Keep @dev^nvim@ %n\n- Tip %c")
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert!(matches!(parsed.kind, CaptureKind::NotebookCreate { .. }));
+    assert_eq!(parsed.clip, None, "parent owns no site");
+    assert_eq!(parsed.sub_bullets.len(), 1);
+    assert_eq!(parsed.sub_bullets[0].body, "Tip");
+    assert_eq!(
+        parsed.sub_bullets[0].clip,
+        Some(ClipRequest::Current),
+        "child owns the site"
+    );
+}
+
+#[test]
+fn create_slot_with_children_is_refused() {
+    assert_code("Keep @dev^nvim@ %n\n- %c\n  - nested", "slot_with_children");
+}
+
+#[test]
+fn list_slot_with_children_is_refused() {
+    assert_code("@dev\n- %c\n  - nested", "slot_with_children");
+    let editor = editor_parse("@dev\n- %c\n  - nested");
+    assert_eq!(
+        editor.diagnostics.first().map(|diagnostic| diagnostic.code),
+        Some("slot_with_children"),
+        "{:?}",
+        editor.diagnostics
+    );
+}
+
+#[test]
 fn create_refusals_name_the_unsupported_marker() {
-    assert_code("Keep @dev^nvim@ %n %c", "notebook_create_unsupported");
     assert_code("Keep @dev^nvim@ %n %l", "notebook_create_unsupported");
     assert_code("Keep @dev^nvim@ %n %s3", "notebook_create_unsupported");
     assert_code("Keep @dev^nvim@ %n %p2", "notebook_create_unsupported");

@@ -7782,6 +7782,18 @@ with `notebook_summary_required`. A colon seal, incomplete caret, or
 `#name` suffix plus `%n` stays `pomodoro_note_conflict`. `@parent^id@`
 without `%n` stays a project-note create or `notebook_project_seal`.
 
+`%c` is line-owned on notebook notes, lists, sub-notes, and creation.
+`@nb %c` and a first-level `@nb` / `- %c` splice clipboard lines as
+stamped notes; `@nb#Git %c` and `- #Git` / `  - %c` file them in that
+section; a sub-note slot `@nb+id` / `- %c` replaces the slot. On create,
+`@parent^id@ Summary %n %c` seeds those clipboard lines as top-level notes
+after authored top notes and before sections; `- Tip %c` nests unstamped
+detail under Tip; `- %c` splices stamped top notes; `- **Keys**` /
+`  - %c` lands stamped notes under `## Keys`. `--clip` injects a parent-line
+site when no line already has `%c`. Clipboard leading checkboxes still
+refuse with `notebook_holds_no_tasks`; a `%c` slot with nested children
+refuses with `slot_with_children`.
+
 Forced destinations follow the same resolver: `bob capture -r dev_tools`,
 `--section T`, `--task ID`, and clipboard composition all land as notebook
 notes. See [Notebooks](notebooks.md#capture) for the full destination table

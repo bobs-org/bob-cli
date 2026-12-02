@@ -2450,9 +2450,23 @@ fn stamp_clip_span_anchors(
             })
         }) {
             let source = bullet.source.as_ref().expect("matched source");
+            // Marker-only notebook items (`@nb+id` plus bullets, or a
+            // `#Section` list bullet) fan out each child into its own
+            // note, whose parent-line `%c` wire kind is `note`. Stamp
+            // the same kind here so parse-span anchors match `clips[]`.
+            let kind = if bullet.slot
+                && item.body.trim().is_empty()
+                && matches!(
+                    item.mode,
+                    EditorMode::NotebookNote | EditorMode::NotebookSubNote
+                ) {
+                capture_language::ClipAnchorKind::Note
+            } else {
+                capture_language::clip_anchor_kind_for_bullet(bullet)
+            };
             span.anchor = Some(capture_language::ClipAnchor {
                 line: source.line,
-                kind: capture_language::clip_anchor_kind_for_bullet(bullet),
+                kind,
                 text: bullet.body.clone(),
             });
             continue;

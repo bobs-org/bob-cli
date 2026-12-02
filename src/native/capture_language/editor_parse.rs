@@ -662,7 +662,20 @@ fn attach_line_owned_clip_site_diagnostics(
                     super::clip_placement::list_header_clip_error(),
                 )
             } else if site.role == super::clip_placement::ClipLineRole::Parent {
-                if parsed.list.is_some() && site.is_slot {
+                if site.is_slot && site.has_nested_children {
+                    (
+                        "slot_with_children",
+                        super::clip_placement::slot_with_children_error(),
+                    )
+                } else if parsed.list.is_some()
+                    && site.is_slot
+                    && !matches!(
+                        parsed.mode,
+                        EditorMode::NotebookNote
+                            | EditorMode::NotebookSubNote
+                            | EditorMode::NotebookCreate
+                    )
+                {
                     (
                         "task_minting_slot",
                         super::clip_placement::task_minting_slot_error(),
@@ -2326,10 +2339,40 @@ fn record_editor_outcome<'a>(
     }
 }
 
+fn push_notebook_clip_directive_spans(
+    spans: &mut Vec<Span>,
+    item: &CaptureItem<'_>,
+) {
+    for occurrence in super::directive::collect_item(item) {
+        if occurrence.clip_request().is_none() {
+            continue;
+        }
+        let span = occurrence.span();
+        if spans.iter().any(|existing| {
+            existing.kind == SpanKind::Directive
+                && existing.start == span.start
+                && existing.end == span.end
+        }) {
+            continue;
+        }
+        spans.push(Span {
+            start: span.start,
+            end: span.end,
+            kind: SpanKind::Directive,
+            project_note: None,
+            title: None,
+            key: None,
+            section_action: None,
+        });
+    }
+}
+
 fn notebook_editor_outcome<'a>(
     item: &CaptureItem<'a>,
-    view: super::notebook::NotebookEditorView,
+    mut view: super::notebook::NotebookEditorView,
 ) -> EditorItemOutcome<'a> {
+    push_notebook_clip_directive_spans(&mut view.spans, item);
+    view.spans.sort_by_key(|span| (span.start, span.end));
     EditorItemOutcome {
         item: EditorItemParse {
             index: item.index,

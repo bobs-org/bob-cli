@@ -156,6 +156,10 @@ pub(crate) struct NotebookPlannedNote {
     pub(crate) source_range: Range<usize>,
     pub(crate) line_number: usize,
     pub(crate) escaped: bool,
+    /// True when this note is a `%c` slot the clipboard rows replace.
+    pub(crate) slot: bool,
+    /// Child-site ordinal when this line owns `%c`.
+    pub(crate) clip_ordinal: Option<usize>,
 }
 
 /// One section group collected by the shared body plan.
@@ -167,6 +171,8 @@ pub(crate) struct NotebookPlannedSection {
     pub(crate) selector_span: Range<usize>,
     pub(crate) line_number: usize,
     pub(crate) notes: Vec<NotebookPlannedNote>,
+    /// Child-site ordinal when the section header line owns `%c`.
+    pub(crate) clip_ordinal: Option<usize>,
 }
 
 /// Date-independent seed/body: top notes in source order, then section
@@ -243,18 +249,17 @@ pub(crate) fn plan_from_sub_bullets(
             index += 1;
         }
         let children = &sub_bullets[nested_start..index];
-        let notes = children
-            .iter()
-            .map(|child| note_from_body(&child.body, 0..0, 0, false))
-            .collect();
-        groups.push(group_from_first_level(
+        let notes = children.iter().map(note_from_sub_bullet).collect();
+        let mut group = group_from_first_level(
             &bullet.body,
             0,
             0..bullet.body.len(),
             0,
             notes,
             bold_as_section,
-        ));
+        );
+        attach_line_clip(&mut group, bullet);
+        groups.push(group);
     }
     merge_groups(groups, &[])
 }
@@ -313,6 +318,7 @@ fn plan_list_lines(item: &CaptureItem<'_>, route: &str) -> NotebookBodyOutcome {
                     selector_span: span,
                     line_number: first.line_number,
                     notes: nested.notes,
+                    clip_ordinal: None,
                 }],
             })
         }
@@ -586,6 +592,7 @@ fn group_from_first_level(
                 selector_span: span,
                 line_number,
                 notes,
+                clip_ordinal: None,
             })
         }
         Some(SectionBulletHit::Escaped { .. }) => {
@@ -620,6 +627,7 @@ fn group_from_first_level(
                 selector_span: parts.title_range,
                 line_number,
                 notes,
+                clip_ordinal: None,
             })
         }
         None => {
@@ -667,6 +675,7 @@ fn merge_groups(
                 selector_span: 0..0,
                 line_number: heading.line_index,
                 notes: Vec::new(),
+                clip_ordinal: None,
             })
             .collect(),
     })
@@ -771,6 +780,41 @@ fn note_from_body(
         source_range,
         line_number,
         escaped,
+        slot: false,
+        clip_ordinal: None,
+    }
+}
+
+fn note_from_sub_bullet(bullet: &AuthoredSubBullet) -> NotebookPlannedNote {
+    let mut note = note_from_body(&bullet.body, 0..0, 0, false);
+    attach_bullet_clip(&mut note, bullet);
+    note
+}
+
+fn attach_bullet_clip(
+    note: &mut NotebookPlannedNote,
+    bullet: &AuthoredSubBullet,
+) {
+    note.slot = bullet.slot;
+    note.clip_ordinal = bullet
+        .clip
+        .as_ref()
+        .and_then(|_| bullet.source.as_ref().map(|source| source.ordinal));
+}
+
+fn attach_line_clip(group: &mut PlannedGroup, bullet: &AuthoredSubBullet) {
+    let ordinal = bullet
+        .clip
+        .as_ref()
+        .and_then(|_| bullet.source.as_ref().map(|source| source.ordinal));
+    match group {
+        PlannedGroup::Top(note) => {
+            attach_bullet_clip(note, bullet);
+        }
+        PlannedGroup::Section(section) => {
+            section.clip_ordinal = ordinal;
+        }
+        _ => {}
     }
 }
 

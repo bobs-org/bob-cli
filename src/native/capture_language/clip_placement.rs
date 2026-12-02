@@ -257,19 +257,6 @@ pub(crate) fn resolve_clip(
             "a template can't capture the clipboard: `%c` would repeat once per row".to_string(),
         ));
     }
-    // Notebook creation carries its own coded refusal.
-    if matches!(d.kind, CaptureKind::ProjectNote { .. }) {
-        // ProjectNote here covers `@parent^id@ %n` notebook creation only
-        // when the caller marks it so; the project-note `%c` refusal below
-        // is the answer for project notes. Notebook creation
-        // is distinguished by the caller passing parent_raw with `%n`.
-        if d.parent_raw.contains("%n") {
-            return Err(ClipRefusal::new(
-                "notebook_create_unsupported",
-                "notebook creation cannot be combined with %c".to_string(),
-            ));
-        }
-    }
     // Existing-task snooze takes no clipboard.
     if d.is_existing_snooze {
         return Err(ClipRefusal::new(
@@ -420,8 +407,9 @@ pub(crate) fn resolve_clip(
             ));
         }
     }
-    // Notebook notes accept `%c` today (stripped and filed item-wide until
-    // grammar 41); notebook creation already refused above.
+    // Notebook notes and notebook creation accept `%c` through the
+    // line-owned resolver; this parent-only fallback stays for kinds
+    // that have not switched yet.
     Ok(vec![ClipSitePlacement::parent_only(clip_target_label(
         d.kind,
         d.route,
@@ -641,9 +629,10 @@ pub(crate) fn collect_clip_line_sites(
         text: parent_text.trim().to_string(),
         is_slot: parent_clip.is_some() && parent_text.trim().is_empty(),
         is_checkbox: false,
-        has_nested_children: sub_bullets
-            .first()
-            .is_some_and(|bullet| bullet.depth.is_nested()),
+        // A parent-line slot (`- %c` after list split, or a bodyless
+        // `%c` item) owns every remaining child. FIRST-depth children
+        // of a split list item are still nested under that slot.
+        has_nested_children: !sub_bullets.is_empty(),
     });
     for (index, bullet) in sub_bullets.iter().enumerate() {
         let has_nested_children = sub_bullets

@@ -125,6 +125,12 @@ sections plus sections earlier valid items in the same draft create. Human
 selectors. A first-level `- #` under a notebook
 note opens no drawer. A route-only `@nb` list's `- #Section` with nested
 one-line notes files those notes under `## Section`.
+`%c` is line-owned: `@nb` / `- %c` splices stamped notes, `- #Git` /
+`  - %c` files them in that section, and `@parent^id@ Summary %n %c` seeds
+top-level notes in the new notebook (`- Tip %c` nests, `- %c` splices,
+`- **Keys**` / `  - %c` lands under `## Keys`). Clipboard checkboxes still
+refuse with `notebook_holds_no_tasks`; a `%c` slot with nested children
+refuses with `slot_with_children`.
 
 ```text
 @dev_tools

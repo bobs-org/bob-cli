@@ -13,6 +13,7 @@
 //! clipboard bytes everywhere.
 
 mod line_owned;
+mod notebooks;
 mod permanent;
 mod refused;
 mod worklogs;
@@ -50,6 +51,14 @@ pub(crate) fn fixture_vault(vault: &std::path::Path) {
     );
     write_file(&vault.join("work.md"), "# Work\n## Tasks\n");
     write_file(&vault.join("notes.md"), "# Notes\n## Ideas\n");
+    write_file(
+        &vault.join("dev.md"),
+        "---\ntype: \"[[area]]\"\n---\n# Dev\n",
+    );
+    write_file(
+        &vault.join("dev_tools.md"),
+        "---\nparent: \"[[dev]]\"\ntype: \"[[notebook]]\"\nsummary: Tools.\n---\n\n# Developer tools\n\n## Git\n\n- Existing note [created::2026-07-14] ^existing\n",
+    );
 }
 
 /// A scripted clipboard that prints `bytes` and touches `sentinel`.
@@ -372,6 +381,7 @@ fn assert_preview_rows_match_commit_and_bytes(
                 | "pomodoro_note"
                 | "notebook_note"
                 | "notebook_sub_note"
+                | "notebook_create"
         );
         let rows = planned["preview_rows"].as_array();
         if writes_block {
