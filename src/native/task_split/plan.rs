@@ -1046,6 +1046,7 @@ fn select_candidates(
                 return validate_candidates(candidates, vec![candidate]);
             }
             if let Some(raw) = lines.get(index) {
+                let raw = strip_ending(raw);
                 let kind =
                     task_children::classify_task_child_with_filter_and_gmail_folder(
                         raw,

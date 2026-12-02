@@ -252,6 +252,48 @@ fn finds_the_earliest_direct_child_managed_log() {
 }
 
 #[test]
+fn finds_the_direct_child_schedule_log_only() {
+    let work_before_schedule = concat!(
+        "- [ ] #task Parent\n",
+        "\t- 🛠️ **WORK LOG**\n",
+        "\t\t- *2026-08-15* — work\n",
+        "\t- 🗓️ **SCHEDULE LOG**\n",
+        "\t\t- *2026-08-01* — scheduled\n",
+    );
+    let lines = line_spans(work_before_schedule);
+    assert_eq!(
+        first_direct_schedule_log_start(&lines, 0, work_before_schedule.len()),
+        Some(
+            work_before_schedule
+                .find("\t- 🗓️ **SCHEDULE LOG**")
+                .expect("schedule log")
+        ),
+    );
+
+    let reopen_only = concat!(
+        "- [ ] #task Parent\n",
+        "\t- 📬 **REOPEN LOG**\n",
+        "\t\t- _2026-08-01 09:00_ — bounced\n",
+    );
+    let lines = line_spans(reopen_only);
+    assert_eq!(
+        first_direct_schedule_log_start(&lines, 0, reopen_only.len()),
+        None
+    );
+
+    let rotten_only = concat!(
+        "- [ ] #task Parent\n",
+        "\t- 🥀 **ROTTEN LOG**\n",
+        "\t\t- *2026-10-16* — old reason · kept 2×\n",
+    );
+    let lines = line_spans(rotten_only);
+    assert_eq!(
+        first_direct_schedule_log_start(&lines, 0, rotten_only.len()),
+        None
+    );
+}
+
+#[test]
 fn sub_bullet_insertion_keeps_dependency_lines_first() {
     // A Depends-On line is neither a section title nor a managed log, so
     // capture inserts new sub-bullets after it: the managed-log anchor

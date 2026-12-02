@@ -2,7 +2,7 @@
 
 `vectors.json` is the single source of truth for the recursive requirement
 recognizer in bob-cli (`src/native/task_reqs.rs`, contract
-`docs/task-requirements.md` §1–§2). Its cases are `RQ1`–`RQ23`, covering:
+`docs/task-requirements.md` §1–§2). Its cases are `RQ1`–`RQ25`, covering:
 
 - every positive and negative position (notes, drawers, managed lines, logs,
   notebook-adjacent rows, fences inside list items, quotes, pasted checklists);
@@ -18,6 +18,8 @@ recognizer in bob-cli (`src/native/task_reqs.rs`, contract
 - whole-token `#task` matching (`#tasks` and `#taskbar` are not tasks).
 - bold drawer headers that keep their checkbox children out of reqs.
 - checkboxes below direct Gmail wires, which remain ordinary checklists.
+- a checkbox nested under a REOPEN LOG entry, which is not a req.
+- a link-only mail bullet under a req, which is a wire rather than a req note.
 
 Bob-cli owns this file; the Obsidian twins copy it byte for byte. A behavior
 change edits the contract and this fixture together.

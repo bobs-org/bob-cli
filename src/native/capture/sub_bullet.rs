@@ -513,14 +513,45 @@ pub(crate) fn first_direct_managed_log_start(
     parent_line_index: usize,
     block_end: usize,
 ) -> Option<usize> {
+    first_direct_managed_log_start_matching(
+        lines,
+        parent_line_index,
+        block_end,
+        None,
+    )
+}
+
+/// First direct-child `🗓️ **SCHEDULE LOG**` only. Pull-forward uses this so
+/// a Work, Rotten, or Reopen log never receives a schedule entry.
+pub(crate) fn first_direct_schedule_log_start(
+    lines: &[LineSpan<'_>],
+    parent_line_index: usize,
+    block_end: usize,
+) -> Option<usize> {
+    first_direct_managed_log_start_matching(
+        lines,
+        parent_line_index,
+        block_end,
+        Some(ManagedTaskLogKind::Schedule),
+    )
+}
+
+fn first_direct_managed_log_start_matching(
+    lines: &[LineSpan<'_>],
+    parent_line_index: usize,
+    block_end: usize,
+    kind: Option<ManagedTaskLogKind>,
+) -> Option<usize> {
     let mut line_start = lines[parent_line_index].end;
     for (offset, line) in lines[parent_line_index + 1..].iter().enumerate() {
         if line.end > block_end {
             break;
         }
         let line_index = parent_line_index + 1 + offset;
+        let matches_kind = parse_managed_task_log_marker(line.text)
+            .is_some_and(|found| kind.is_none_or(|want| found == want));
         if !line.text.trim().is_empty()
-            && parse_managed_task_log_marker(line.text).is_some()
+            && matches_kind
             && nearest_shallower_list_item_parent(lines, line_index)
                 == Some(parent_line_index)
         {

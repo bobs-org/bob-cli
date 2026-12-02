@@ -310,6 +310,104 @@ fn capture_task_toggle_named_creation_dry_run_and_pull_forward() {
 }
 
 #[test]
+fn capture_task_toggle_pull_forward_writes_only_under_schedule_log() {
+    let temp = TempDir::new("bob-cli-capture-task-toggle-schedule-only");
+    let vault = temp.path().join("vault");
+    let target = vault.join("cash.md");
+    let day_file = vault.join("day.md");
+    let config = temp.path().join("config.yml");
+    write_file(&config, "types:\n  \"DEEP WORK\": green\n");
+    let target_before = concat!(
+        "- [?] #task Work first [scheduled::2026-07-20] ^workfirst\n",
+        "  - 🛠️ **WORK LOG**\n",
+        "    - *2026-07-01* — earlier work\n",
+        "  - 🗓️ **SCHEDULE LOG**\n",
+        "    - *2026-07-01* — older\n",
+        "- [?] #task Reopen only [scheduled::2026-07-25] ^reopen\n",
+        "  - 📬 **REOPEN LOG**\n",
+        "    - _2026-07-01 09:00_ — bounced\n",
+    );
+    let day_before = concat!(
+        "## Pomodoros\n",
+        "- [ ] (**1330-1400** [t:: 30m]) — CURRENT\n",
+        "  - [[cash#^workfirst]]\n",
+        "  - [[cash#^reopen]]\n",
+    );
+    write_toggle_task_settings(&vault);
+    write_file(&target, target_before);
+    write_file(&day_file, day_before);
+
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg("@cash+workfirst #deep-work")
+        .env("BOB_DAY_FILE", &day_file)
+        .env("BOB_CONFIG_FILE", &config)
+        .env("BOB_NOW", "2026-07-10 13:40:00")
+        .output()
+        .expect("pull-forward past a work log");
+    assert_success(&output);
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("toggle JSON");
+    assert_eq!(json["removed_scheduled"], "2026-07-20");
+    assert_eq!(
+        json["schedule_log"]["lines"][0],
+        "    - _2026-07-10 13:40 · 2026-07-20 → 2026-07-10_ — 🍅 pulled into today's Pomodoro"
+    );
+    assert_eq!(
+        fs::read_to_string(&target).expect("read target"),
+        concat!(
+            "- [*] #task Work first [type:: DEEP WORK] [fresh:: 2026-07-10] ^workfirst\n",
+            "  - 🛠️ **WORK LOG**\n",
+            "    - *2026-07-01* — earlier work\n",
+            "  - 🗓️ **SCHEDULE LOG**\n",
+            "    - _2026-07-10 13:40 · 2026-07-20 → 2026-07-10_ — 🍅 pulled into today's Pomodoro\n",
+            "    - *2026-07-01* — older\n",
+            "- [?] #task Reopen only [scheduled::2026-07-25] ^reopen\n",
+            "  - 📬 **REOPEN LOG**\n",
+            "    - _2026-07-01 09:00_ — bounced\n",
+        )
+    );
+
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg("@cash+reopen #deep-work")
+        .env("BOB_DAY_FILE", &day_file)
+        .env("BOB_CONFIG_FILE", &config)
+        .env("BOB_NOW", "2026-07-10 13:45:00")
+        .output()
+        .expect("pull-forward with only a reopen log");
+    assert_success(&output);
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("toggle JSON");
+    assert_eq!(json["removed_scheduled"], "2026-07-25");
+    assert!(json.get("schedule_log").is_none(), "{json}");
+    assert_eq!(
+        fs::read_to_string(&target).expect("read target"),
+        concat!(
+            "- [*] #task Work first [type:: DEEP WORK] [fresh:: 2026-07-10] ^workfirst\n",
+            "  - 🛠️ **WORK LOG**\n",
+            "    - *2026-07-01* — earlier work\n",
+            "  - 🗓️ **SCHEDULE LOG**\n",
+            "    - _2026-07-10 13:40 · 2026-07-20 → 2026-07-10_ — 🍅 pulled into today's Pomodoro\n",
+            "    - *2026-07-01* — older\n",
+            "- [*] #task Reopen only [type:: DEEP WORK] [fresh:: 2026-07-10] ^reopen\n",
+            "  - 📬 **REOPEN LOG**\n",
+            "    - _2026-07-01 09:00_ — bounced\n",
+        )
+    );
+}
+
+#[test]
 fn capture_task_toggle_can_edit_task_in_daily_note() {
     let temp = TempDir::new("bob-cli-capture-task-toggle-same-file");
     let vault = temp.path().join("vault");

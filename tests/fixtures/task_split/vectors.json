@@ -2483,6 +2483,129 @@
           "path": "db.md"
         }
       }
+    },
+    {
+      "id": "SP53",
+      "title": "managed REOPEN LOG is not splittable",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - 📬 **REOPEN LOG**\n    - _2026-11-01 09:00_ — bounced\n  - Ping Alice about the cutover window\n"
+        },
+        "owner": {
+          "path": "db.md",
+          "line": 1
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "split_managed_line",
+        "message": "Managed line — Bob writes it; split a note or drawer entry instead"
+      }
+    },
+    {
+      "id": "SP54",
+      "title": "Gmail wire is not splittable",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - [[mail/2026/thread.md|✉️ Reply thread]]\n  - Ping Alice about the cutover window\n"
+        },
+        "owner": {
+          "path": "db.md",
+          "line": 1
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "split_managed_line",
+        "message": "Managed line — Bob writes it; split a note or drawer entry instead"
+      }
+    },
+    {
+      "id": "SP55",
+      "title": "count splits notes and leaves the REOPEN LOG subtree and Gmail wire on the owner",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - 📬 **REOPEN LOG**\n    - _2026-11-01 09:00_ — bounced\n  - [[mail/2026/thread.md|✉️ Reply thread]]\n  - Ping Alice about the cutover window\n  - Write the rollback runbook\n"
+        },
+        "owner": {
+          "path": "db.md",
+          "line": 1
+        },
+        "selection": {
+          "kind": "count",
+          "line": 5,
+          "count": 2
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - 📬 **REOPEN LOG**\n    - _2026-11-01 09:00_ — bounced\n  - [[mail/2026/thread.md|✉️ Reply thread]]\n  - [[#^ping-alice-about|Ping Alice about the cutover window]]\n  - [[#^write-rollback|Write the rollback runbook]]\n- [ ] #task Ping Alice about the cutover window [created:: 2026-11-03] ^ping-alice-about\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n- [ ] #task Write the rollback runbook [created:: 2026-11-03] ^write-rollback\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "ping-alice-about",
+            "title": "Ping Alice about the cutover window",
+            "anchor_reused": false,
+            "child_lines": 0
+          },
+          {
+            "path": "db.md",
+            "block_id": "write-rollback",
+            "title": "Write the rollback runbook",
+            "anchor_reused": false,
+            "child_lines": 0
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 5,
+            "text": "- [[#^ping-alice-about|Ping Alice about the cutover window]]"
+          },
+          {
+            "path": "db.md",
+            "line": 6,
+            "text": "- [[#^write-rollback|Write the rollback runbook]]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 7
+        },
+        "notice": "✂ Split 2 notes into tasks · ◯ Ping Alice about the cutover window · ◯ Write the rollback runbook",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
     }
   ]
 }

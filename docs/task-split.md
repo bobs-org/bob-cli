@@ -47,7 +47,7 @@ These are never splittable, and each gets a teaching notice or code:
 | a `#task` line | `split_already_task` |
 | a stub (a bullet whose only content is one task link) | `split_stub` |
 | a drawer title | it opens the picker instead |
-| any managed line (Depends-On, BLOCKS, LINKS, LINKED FROM, any log) | `split_managed_line` |
+| any managed line (Depends-On, BLOCKS, LINKS, LINKED FROM, any log, a Gmail wire) | `split_managed_line` |
 | a Pomodoro line | `split_managed_line` |
 | a checked checkbox, including a hand-ticked `[x]` requirement | `split_not_splittable` |
 | a dropped `[-]` requirement | `split_not_splittable` |
@@ -310,3 +310,6 @@ bob-plugins copies the file byte-for-byte; bob-cli is authoritative.
 | SP50 | A requirement's kept Cancel Log stays the new task's first child |
 | SP51 | A note with children lands directly below P's block when more follows |
 | SP52 | A bold note under a drawer remains splittable note content |
+| SP53 | Managed REOPEN LOG refused as `split_managed_line` |
+| SP54 | Gmail wire refused as `split_managed_line` |
+| SP55 | Count splits notes and leaves the REOPEN LOG subtree and Gmail wire on the owner |

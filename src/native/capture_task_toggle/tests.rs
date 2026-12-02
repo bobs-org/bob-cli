@@ -3,7 +3,8 @@ use super::{
     links::LinkInsertionPlan,
     relocation::LinkRelocationPlan,
     task_update::{
-        plan_task_next, pull_forward_entry_text, PULL_FORWARD_REASON,
+        plan_task_link, plan_task_next, pull_forward_entry_text,
+        PULL_FORWARD_REASON,
     },
 };
 use chrono::NaiveDate;
@@ -144,6 +145,126 @@ fn no_schedule_log_marker_means_no_entry_even_when_field_removed() {
             .expect("plan");
     assert_eq!(plan.removed_scheduled.as_deref(), Some("2026-11-02"));
     assert!(plan.schedule_log.is_none());
+}
+
+fn assert_reopen_only_retires_without_log_entry(
+    plan: super::task_update::TaskTogglePlan,
+    expected_content: &str,
+) {
+    assert_eq!(plan.removed_scheduled.as_deref(), Some("2026-11-02"));
+    assert!(plan.schedule_log.is_none());
+    assert_eq!(plan.content, expected_content);
+}
+
+#[test]
+fn reopen_log_alone_does_not_receive_a_pull_forward_entry() {
+    let contents = concat!(
+        "- [ ] Ship it [scheduled:: 2026-11-02] ^task1\n",
+        "\t- 📬 **REOPEN LOG**\n",
+        "\t\t- _2026-06-01 08:00_ — reply bounced\n",
+    );
+    let next =
+        plan_task_next(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
+            .expect("plan");
+    assert_reopen_only_retires_without_log_entry(
+        next,
+        concat!(
+            "- [*] Ship it ^task1\n",
+            "\t- 📬 **REOPEN LOG**\n",
+            "\t\t- _2026-06-01 08:00_ — reply bounced\n",
+        ),
+    );
+    let link =
+        plan_task_link(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
+            .expect("plan");
+    assert_reopen_only_retires_without_log_entry(
+        link,
+        concat!(
+            "- [*] Ship it [fresh:: 2026-06-15] ^task1\n",
+            "\t- 📬 **REOPEN LOG**\n",
+            "\t\t- _2026-06-01 08:00_ — reply bounced\n",
+        ),
+    );
+}
+
+#[test]
+fn work_log_before_schedule_log_still_writes_under_schedule_log() {
+    let contents = concat!(
+        "- [ ] Ship it [scheduled:: 2026-11-02] ^task1\n",
+        "\t- 🛠️ **WORK LOG**\n",
+        "\t\t- *2026-06-01* — earlier work\n",
+        "\t- 🗓️ **SCHEDULE LOG**\n",
+        "\t\t- *2026-08-01 → 2026-07-01* — some other reason\n",
+    );
+    let expected_entry = "\t\t- _2026-06-15 09:05 · 2026-11-02 → 2026-06-15_ — 🍅 pulled into today's Pomodoro";
+    let next =
+        plan_task_next(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
+            .expect("plan");
+    let schedule_log = next.schedule_log.expect("schedule log");
+    assert_eq!(schedule_log.reason, PULL_FORWARD_REASON);
+    assert_eq!(schedule_log.lines, vec![expected_entry.to_string()]);
+    assert_eq!(
+        next.content,
+        concat!(
+            "- [*] Ship it ^task1\n",
+            "\t- 🛠️ **WORK LOG**\n",
+            "\t\t- *2026-06-01* — earlier work\n",
+            "\t- 🗓️ **SCHEDULE LOG**\n",
+            "\t\t- _2026-06-15 09:05 · 2026-11-02 → 2026-06-15_ — 🍅 pulled into today's Pomodoro\n",
+            "\t\t- *2026-08-01 → 2026-07-01* — some other reason\n",
+        )
+    );
+    let link =
+        plan_task_link(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
+            .expect("plan");
+    let schedule_log = link.schedule_log.expect("schedule log");
+    assert_eq!(schedule_log.lines, vec![expected_entry.to_string()]);
+    assert_eq!(
+        link.content,
+        concat!(
+            "- [*] Ship it [fresh:: 2026-06-15] ^task1\n",
+            "\t- 🛠️ **WORK LOG**\n",
+            "\t\t- *2026-06-01* — earlier work\n",
+            "\t- 🗓️ **SCHEDULE LOG**\n",
+            "\t\t- _2026-06-15 09:05 · 2026-11-02 → 2026-06-15_ — 🍅 pulled into today's Pomodoro\n",
+            "\t\t- *2026-08-01 → 2026-07-01* — some other reason\n",
+        )
+    );
+}
+
+#[test]
+fn rotten_log_alone_does_not_receive_a_pull_forward_entry() {
+    let contents = concat!(
+        "- [ ] Ship it [scheduled:: 2026-11-02] ^task1\n",
+        "\t- 🥀 **ROTTEN LOG**\n",
+        "\t\t- *2026-06-01* — kept\n",
+    );
+    let next =
+        plan_task_next(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
+            .expect("plan");
+    assert_eq!(next.removed_scheduled.as_deref(), Some("2026-11-02"));
+    assert!(next.schedule_log.is_none());
+    assert_eq!(
+        next.content,
+        concat!(
+            "- [*] Ship it ^task1\n",
+            "\t- 🥀 **ROTTEN LOG**\n",
+            "\t\t- *2026-06-01* — kept\n",
+        )
+    );
+    let link =
+        plan_task_link(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
+            .expect("plan");
+    assert_eq!(link.removed_scheduled.as_deref(), Some("2026-11-02"));
+    assert!(link.schedule_log.is_none());
+    assert_eq!(
+        link.content,
+        concat!(
+            "- [*] Ship it [fresh:: 2026-06-15] ^task1\n",
+            "\t- 🥀 **ROTTEN LOG**\n",
+            "\t\t- *2026-06-01* — kept\n",
+        )
+    );
 }
 
 #[test]

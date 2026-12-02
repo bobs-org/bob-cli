@@ -216,10 +216,10 @@ pub(crate) use sections::{
 };
 pub(crate) use sub_bullet::{
     dominant_indent_unit, first_child_indentation,
-    first_direct_managed_log_start, leading_spaces_or_tabs_len,
-    leading_whitespace, list_item_body, list_marker_len,
-    nearest_shallower_list_item_parent, parse_managed_task_log_marker,
-    ManagedTaskLogKind, MANAGED_TASK_LOG_LABELS,
+    first_direct_managed_log_start, first_direct_schedule_log_start,
+    leading_spaces_or_tabs_len, leading_whitespace, list_item_body,
+    list_marker_len, nearest_shallower_list_item_parent,
+    parse_managed_task_log_marker, ManagedTaskLogKind, MANAGED_TASK_LOG_LABELS,
 };
 pub(crate) use task_theme::CaptureTaskThemeContext;
 

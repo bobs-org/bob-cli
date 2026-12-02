@@ -1,7 +1,7 @@
 # Task-split vectors
 
 `vectors.json` is the single source of truth for split-bullet planners in
-bob-cli and bob-plugins (`docs/task-split.md` §6). Its cases are `SP1`–`SP52`,
+bob-cli and bob-plugins (`docs/task-split.md` §6). Its cases are `SP1`–`SP55`,
 covering cursor, count, clamped count, line-range, non-contiguous `nth`, and
 `match` selection; anchor reuse; silent owner mint; alias flattening (`|`,
 `]]`, `#`, links, emphasis); 80-character truncation; bold drawers;
@@ -37,6 +37,8 @@ collapse whitespace, truncate at 80 characters on a word boundary with `…`).
 | `SP40`–`SP43`, `SP49` | requirement refusals `split_not_splittable` (dropped, carried), `split_req_excluded`, and `split_overlap` |
 | `SP51` | a split with children lands directly below the owner's block when more follows |
 | `SP52` | a bold note under a drawer remains splittable note content |
+| `SP53`–`SP54` | cursor on a REOPEN LOG or Gmail wire refused as `split_managed_line` |
+| `SP55` | a count split moves only the notes; the REOPEN LOG subtree and wire stay |
 
 ## Selection kinds
 

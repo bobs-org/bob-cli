@@ -2,7 +2,7 @@ use chrono::NaiveDate;
 
 use crate::native::{
     capture::{
-        first_child_indentation, first_direct_managed_log_start,
+        first_child_indentation, first_direct_schedule_log_start,
         leading_spaces_or_tabs_len, line_spans, list_marker_len,
     },
     capture_schedule_log::{
@@ -59,7 +59,7 @@ pub(crate) struct TaskTogglePlan {
 /// Ready `[ ]` or Blocked `[?]` -> Next `[*]`: retire a single strictly
 /// future `scheduled` field when present, force the status to Next, and
 /// prepend a pull-forward Schedule Log entry when the task already owns a
-/// direct-child log marker. Returns `None` when `task_line_index` is out of
+/// direct-child Schedule Log. Returns `None` when `task_line_index` is out of
 /// range or the line is not an Obsidian task/checkbox line.
 pub(crate) fn plan_task_next(
     contents: &str,
@@ -93,7 +93,7 @@ pub(crate) fn plan_task_next(
         let lines_after = line_spans(&content_after_status);
         let task_end_line = child_block_end_line(&lines_after, task_line_index);
         let task_end_offset = lines_after[task_end_line].end;
-        if let Some(marker_offset) = first_direct_managed_log_start(
+        if let Some(marker_offset) = first_direct_schedule_log_start(
             &lines_after,
             task_line_index,
             task_end_offset,
@@ -147,8 +147,8 @@ pub(crate) fn plan_task_next(
 /// Link policy: Ready `[ ]`/`Blocked `[?]` -> Next `[*]`; Next `[*]` and In
 /// Progress `[/]` keep their status. Every eligible status still retires a
 /// single strictly future `scheduled` field and writes the pull-forward
-/// Schedule Log entry when a log already exists, using the Ensure Next
-/// rules. Returns `None` for the same reasons as [`plan_task_next`].
+/// Schedule Log entry when a Schedule Log already exists, using the Ensure
+/// Next rules. Returns `None` for the same reasons as [`plan_task_next`].
 pub(crate) fn plan_task_link(
     contents: &str,
     task_line_index: usize,
@@ -197,7 +197,7 @@ pub(crate) fn plan_task_link(
         let lines_after = line_spans(&content_after_status);
         let task_end_line = child_block_end_line(&lines_after, task_line_index);
         let task_end_offset = lines_after[task_end_line].end;
-        if let Some(marker_offset) = first_direct_managed_log_start(
+        if let Some(marker_offset) = first_direct_schedule_log_start(
             &lines_after,
             task_line_index,
             task_end_offset,
