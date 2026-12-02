@@ -293,7 +293,8 @@ key. The aliases:
 - `\` → `%` wherever a bare `%` would open the directive menu (`Buy milk \` →
   `Buy milk %`). Never at an item start, glued to a word, or after another `\`. As a
   whole draft, a single `\` opens Go To Tasks, and a second one opens Go To Notes.
-  Those are picker actions, not sigil aliases.
+  Those are picker actions, not sigil aliases. A backslash typed in Work Log text
+  stays literal.
 - `-` or `.` → `~` inside an `x=` past token (`x=2-` → `x=2~`, `x=build1.` → `x=build1~`); a spaced `-` or `.` keeps its other meaning.
 - `=` → `~` after a space or tab where the Links To relation picker would open, while
   `~=` / `~~=` flip to `~~` / `~` ([Relation Equals Alias And Flips](../develop/decisions.md#relation-equals-alias-and-flips)).
@@ -991,8 +992,11 @@ that is only `^<id>` or `:<id>` moves an existing open top-level task out of the
 note (`:` also links it), and `- ^^` chooses several from a Move card before writing.
 The new note, the moved blocks, and today's ledger write in one all-or-nothing batch.
 
-`%c`, `--clip`, `=<X>` and `=x` session suffixes, `!`, and `@@` declarations are
-refused, and the retired `+` seals (`@route^id+`, `@route:id+`) teach the `@` spelling.
+A parent-line `%c` and `--clip` are refused, while `%c` on a `## Tasks` row, its nested
+lines, or a bold section clips beneath that line
+([Capture Clip Lands On The Line It Is Typed On](../develop/decisions.md#capture-clip-is-line-owned)). `=<X>` and `=x` session suffixes, `!`, and
+`@@` declarations are refused, and the retired `+` seals (`@route^id+`, `@route:id+`)
+teach the `@` spelling.
 Not `@route^id` (an ordinary task with a block ID), `@route:id` (a task linked into a
 Pomodoro), `@route+id` (a note under an existing task), or record-note capture
 (`@dir/^stem`). `capture-parse` reports mode `project_note`, or `pomodoro_project_note`

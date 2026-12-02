@@ -431,7 +431,7 @@ one under the running MEET. See
 
 ## Capture Bullets Mirror The Task Block {#capture-bullets-mirror-the-task-block}
 
-**Status:** Superseded in part by [Task Requirements Are Met With Their Task](#task-reqs-are-met-with-their-task), [Existing-Task Links Carry Note Bullets](#existing-task-links-carry-notes), [Drawers Keep Their Real Names](#drawers-keep-their-names)
+**Status:** Superseded in part by [Task Requirements Are Met With Their Task](#task-reqs-are-met-with-their-task), [Existing-Task Links Carry Note Bullets](#existing-task-links-carry-notes), [Drawers Keep Their Real Names](#drawers-keep-their-names), [Capture Clip Lands On The Line It Is Typed On](#capture-clip-is-line-owned)
 
 A first-level capture bullet is its task's child: ALL-CAPS with notes is a drawer, a leading # names one, and note-less @file+id files each bullet as a note.
 
@@ -480,6 +480,69 @@ and non-drawer capture rules remain in force — see
 [Drawers Keep Their Real Names](#drawers-keep-their-names).
 
 Superseded in part: a note-less existing-task link `@route:id` followed by bullets is also an under-task position — see [Existing-Task Links Carry Note Bullets](#existing-task-links-carry-notes).
+
+Superseded in part: multi-note items no longer refuse `%c`; each line's `%c` files the clipboard beneath that line — see [Capture Clip Lands On The Line It Is Typed On](#capture-clip-is-line-owned).
+
+## Capture Clip Lands On The Line It Is Typed On {#capture-clip-is-line-owned}
+
+**Status:** Accepted
+
+`%c` files the clipboard beneath the line it is typed on, a bullet holding only `%c` is a slot the clip lines replace, and lines that write nothing refuse alike on every surface.
+
+**Applies to.** bob-cli capture and Bob Mac Capture (thin client: Bob computes every
+clip placement and preview row; the Mac only renders them).
+
+**Claim.** `%c` files the clipboard beneath the line it is typed on. A bullet that holds
+only `%c` is a slot: the clipboard lines take its place, at its own depth and position,
+with no wrapper and no nested children. `%c` and `%c<N>` sit at either edge of any
+physical line under the same edge rule as the task directives. Clip lines nest under
+their anchor after that anchor's own authored children. The anchor can be a new-task
+parent line (into `- **Notes**` when requirements are present), an existing-task or
+non-close link header, a note, requirement, drawer title, nested bullet, list or section
+bullet, notebook note, project-note `## Tasks` row, or Pomodoro note. Each line takes
+one `%c`, an item may hold many, and all sites share one live read and one history
+read. The `%` family teaches three scopes: item directives (`%n` `%t` `%l`) shape the
+whole item, `%c` (content) lands where you type it, and task directives (`%f` `%s` `%z`
+`%p` `%o`) configure the task their line writes. A line that writes nothing refuses with
+one coded, personalized sentence in the `%` menu, `capture-parse`, the dry-run preview,
+and the commit. `%c<N>` stays a count (live value plus history, newest first), never a
+history index.
+
+**Why.** Item scope only looked line-placed. `directive::resolve` folded every `%c` into
+one item slot, so multi-note items refused, a child-line `%c` silently landed under the
+parent, a `- %c` bullet was dropped, and the surfaces disagreed, down to silent clip
+loss on `@route+id [ ] text %c` (`bob-cli-so`). One line-owned rule covers every
+context and matches [Capture Task Directives Are Line-Owned](#capture-task-directives-are-line-owned). It is not the
+spreading [Capture Bullets Mirror The Task Block](#capture-bullets-mirror-the-task-block) rejected: each `%c` puts
+its clip exactly where it is typed. Rejected alternatives:
+
+- A longer allowlist of contexts regrows the placement matrix and leaves no rule a user
+  can hold in their head.
+- A minimal interim (item-wide `%c` on exactly one child bullet) invites the two-bullet
+  ask at once and keeps the mental-model split.
+- The grammar-40 status quo already let the menu, parse, preview, and commit disagree
+  and lose data.
+
+**Cost.** One grammar-41 `feat(capture)!` break on the release train
+([bob-cli Releases Ride a Daily Train](#bob-cli-releases-ride-a-daily-train)): a child-line `%c` under a new task
+moves from the parent to its own line, and `Fix thing %c` restores the old placement in
+one edit. Making the `%` menu, `capture-parse`, the dry-run preview, and the commit
+agree took one shared clip placement resolver behind every surface, plus exact Bob
+preview rows the Mac renders instead of stitching.
+
+**Reopens when.** Bryan wants history-slot indexing (a specific history entry per
+bullet), names a home for a project draft's parent-line `%c`, or restores item scope for
+`%c`.
+
+**Evidence.** `research:202612/capture_clip_line_owned/capture_clip_line_owned.md`;
+`plan:202612/capture_clip_line_owned.md` (epic `bob-cli-sr`); bob-cli `52db8a37`
+(`feat(capture)!`, grammar 41), with `a1668b17` (shared clip placement resolver) and
+`ee2dd35e` (exact preview rows). See also
+[Existing-Task Links Carry Note Bullets](#existing-task-links-carry-notes) and [Project Note Capture](../reference/glossary.md#project-note-capture).
+
+Supersedes in part [Capture Bullets Mirror The Task Block](#capture-bullets-mirror-the-task-block) (multi-note items
+no longer refuse `%c`) and [Capture Sigils Say Where, What, and How](#capture-sigils-say-where-what-how) (`%c` is no
+longer an item-edge item directive).
 
 ## Capture Expands Unique Type Prefixes {#capture-expands-unique-type-prefixes}
 
@@ -675,7 +738,7 @@ Superseded in part by [Capture Percent O Writes Off](#capture-percent-o-writes-o
 
 ## Capture Sigils Say Where, What, and How {#capture-sigils-say-where-what-how}
 
-**Status:** Superseded in part by [Capture Reserves Clock Tags](#capture-reserves-clock-tags), [Capture Bullets Mirror The Task Block](#capture-bullets-mirror-the-task-block), [A Notebook Route Writes Notes; `@@` Stays Draft-Wide](#notebook-routes-write-notes), [Capture Task Directives Are Line-Owned](#capture-task-directives-are-line-owned)
+**Status:** Superseded in part by [Capture Reserves Clock Tags](#capture-reserves-clock-tags), [Capture Bullets Mirror The Task Block](#capture-bullets-mirror-the-task-block), [A Notebook Route Writes Notes; `@@` Stays Draft-Wide](#notebook-routes-write-notes), [Capture Task Directives Are Line-Owned](#capture-task-directives-are-line-owned), [Capture Clip Lands On The Line It Is Typed On](#capture-clip-is-line-owned)
 
 '@' says where, glued '#' names a place and free '#' a type, '%' says how.
 
@@ -719,6 +782,7 @@ Superseded in part: a `#` at a first-level bullet start now names a drawer, not 
 Superseded in part: free clock tags at capture item edges are literal task tags, not task types; see [Capture Reserves Clock Tags](#capture-reserves-clock-tags).
 `%n` on a `^`-sealed project capture now creates a notebook; see [A Notebook Route Writes Notes; `@@` Stays Draft-Wide](#notebook-routes-write-notes).
 Superseded in part: the `%`-says-how directive list is now line-owned task directives `%s` / `%z` / `%p` (plus `%f` at birth); trailing `s:` / `z:` / `$` refuse with rewrites; see [Capture Task Directives Are Line-Owned](#capture-task-directives-are-line-owned).
+Superseded in part: `%c` is no longer an item-edge item directive; it is line-owned content that files the clipboard beneath its own line — see [Capture Clip Lands On The Line It Is Typed On](#capture-clip-is-line-owned).
 
 ## Capture `*` Blocks Existing Tasks {#capture-star-blocks-existing-tasks}
 

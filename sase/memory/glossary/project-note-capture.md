@@ -36,8 +36,11 @@ that is only `^<id>` or `:<id>` moves an existing open top-level task out of the
 note (`:` also links it), and `- ^^` chooses several from a Move card before writing.
 The new note, the moved blocks, and today's ledger write in one all-or-nothing batch.
 
-`%c`, `--clip`, `=<X>` and `=x` session suffixes, `!`, and `@@` declarations are
-refused, and the retired `+` seals (`@route^id+`, `@route:id+`) teach the `@` spelling.
+A parent-line `%c` and `--clip` are refused, while `%c` on a `## Tasks` row, its nested
+lines, or a bold section clips beneath that line
+([[decisions:capture-clip-is-line-owned]]). `=<X>` and `=x` session suffixes, `!`, and
+`@@` declarations are refused, and the retired `+` seals (`@route^id+`, `@route:id+`)
+teach the `@` spelling.
 Not `@route^id` (an ordinary task with a block ID), `@route:id` (a task linked into a
 Pomodoro), `@route+id` (a note under an existing task), or record-note capture
 (`@dir/^stem`). `capture-parse` reports mode `project_note`, or `pomodoro_project_note`
