@@ -3165,9 +3165,10 @@ label stays byte-identical. Names below are final.
 
 ### MD8 Architecture and atomicity
 
-*Status: Rust planner and capture composition implemented with staged,
-preimage-checked atomicity. `bob task relate`, Obsidian delegation, Mac,
-and plugin work remain contract only.*
+*Status: Rust planner, capture composition, `bob task relate`, and
+Obsidian moving-label delegation are implemented with staged,
+preimage-checked atomicity. Mac remains a thin renderer of bob's flags
+and strings.*
 
 1. **One Rust planner** extracted from
    `src/native/task_merge/retirement.rs` into
