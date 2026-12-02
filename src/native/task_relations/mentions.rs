@@ -17,8 +17,8 @@ use super::super::{
         DependencyLine,
     },
     task_status_hooks::{
-        fenced_lines, leading_indentation_width, logical_lines,
-        nearest_parent_list_item, FileScan, TaskLine,
+        after_list_marker, fenced_lines, leading_indentation_width,
+        logical_lines, nearest_parent_list_item, FileScan, TaskLine,
     },
     vault_links::NoteIndex,
 };
@@ -48,19 +48,114 @@ pub(crate) struct MentionScan {
 /// Find task-owned block-link occurrences across an already parsed note set.
 /// `files` may include active notes, the previous daily note, and `done/`
 /// archives. The caller applies the existing writability and precedence rules.
+///
+/// Linear in total lines: comment spans, malformed Depends-On owners, and
+/// per-note block-ID counts are derived once per file, not once per task
+/// or per link.
 pub(crate) fn scan_mentions<'a>(
     files: impl IntoIterator<Item = &'a FileScan>,
     note_index: &NoteIndex,
 ) -> MentionScan {
     let files: Vec<&FileScan> = files.into_iter().collect();
-    let mut tasks_by_path: BTreeMap<PathBuf, &FileScan> = BTreeMap::new();
-    for file in &files {
-        tasks_by_path.insert(file.relative_path.clone(), *file);
+    scan_mentions_inner(&files, &files, note_index, None)
+}
+
+/// Source-restricted variant for capture mirror planning: only `sources`
+/// are scanned as mention sources, while `targets` (sources plus
+/// extra link targets) stay available for block-ID resolution. This avoids
+/// scanning vault-wide extra targets as sources only to filter them out.
+pub(crate) fn scan_mention_sources<'a>(
+    sources: &[&'a FileScan],
+    targets: &[&'a FileScan],
+    note_index: &NoteIndex,
+) -> MentionScan {
+    scan_mentions_inner(sources, targets, note_index, None)
+}
+
+#[cfg(test)]
+pub(crate) fn scan_mentions_counted<'a>(
+    files: impl IntoIterator<Item = &'a FileScan>,
+    note_index: &NoteIndex,
+    work: &mut usize,
+) -> MentionScan {
+    let files: Vec<&FileScan> = files.into_iter().collect();
+    scan_mentions_inner(&files, &files, note_index, Some(work))
+}
+
+#[cfg(test)]
+pub(crate) fn scan_mention_sources_counted<'a>(
+    sources: &[&'a FileScan],
+    targets: &[&'a FileScan],
+    note_index: &NoteIndex,
+    work: &mut usize,
+) -> MentionScan {
+    scan_mentions_inner(sources, targets, note_index, Some(work))
+}
+
+fn scan_mentions_inner(
+    sources: &[&FileScan],
+    targets: &[&FileScan],
+    note_index: &NoteIndex,
+    mut work: Option<&mut usize>,
+) -> MentionScan {
+    let mut bump = |n: usize| {
+        if let Some(counter) = work.as_mut() {
+            **counter += n;
+        }
+    };
+    // Per-note block-ID and task-ID counts, computed once per note.
+    // Previously `id_counts_for` reran `block_ids_in_markdown` per link.
+    let mut id_counts_by_path: BTreeMap<PathBuf, BTreeMap<String, usize>> =
+        BTreeMap::new();
+    let mut task_counts_by_path: BTreeMap<PathBuf, BTreeMap<String, usize>> =
+        BTreeMap::new();
+    let mut files_by_path: BTreeMap<PathBuf, &FileScan> = BTreeMap::new();
+    for file in targets {
+        files_by_path.insert(file.relative_path.clone(), *file);
     }
+    for file in targets {
+        if id_counts_by_path.contains_key(&file.relative_path) {
+            continue;
+        }
+        let mut id_counts = BTreeMap::<String, usize>::new();
+        for id in block_ids_in_markdown(&file.contents) {
+            *id_counts.entry(id).or_default() += 1;
+        }
+        bump(file.contents.lines().count());
+        let mut task_counts = BTreeMap::<String, usize>::new();
+        for task in &file.tasks {
+            if let Some(id) = task.block_id.as_ref() {
+                *task_counts.entry(id.clone()).or_default() += 1;
+            }
+        }
+        id_counts_by_path.insert(file.relative_path.clone(), id_counts);
+        task_counts_by_path.insert(file.relative_path.clone(), task_counts);
+    }
+    // Sources may repeat a target path; ensure every source has counts.
+    for file in sources {
+        if id_counts_by_path.contains_key(&file.relative_path) {
+            continue;
+        }
+        let mut id_counts = BTreeMap::<String, usize>::new();
+        for id in block_ids_in_markdown(&file.contents) {
+            *id_counts.entry(id).or_default() += 1;
+        }
+        bump(file.contents.lines().count());
+        let mut task_counts = BTreeMap::<String, usize>::new();
+        for task in &file.tasks {
+            if let Some(id) = task.block_id.as_ref() {
+                *task_counts.entry(id.clone()).or_default() += 1;
+            }
+        }
+        files_by_path.insert(file.relative_path.clone(), *file);
+        id_counts_by_path.insert(file.relative_path.clone(), id_counts);
+        task_counts_by_path.insert(file.relative_path.clone(), task_counts);
+    }
+
     let mut pairs: BTreeMap<(PathBuf, usize, PathBuf, String), MentionPair> =
         BTreeMap::new();
 
-    for file in files {
+    for file in sources {
         if !file.contents.contains("#^") {
             continue;
         }
@@ -68,17 +163,22 @@ pub(crate) fn scan_mentions<'a>(
         let refs: Vec<&str> = lines.to_vec();
         let fenced = fenced_lines(&refs, 0..refs.len());
         let unclosed_fence = has_unclosed_fence(&refs);
-        let all_ids = block_ids_in_markdown(&file.contents);
-        let mut id_counts = BTreeMap::<String, usize>::new();
-        for id in all_ids {
-            *id_counts.entry(id).or_default() += 1;
-        }
+        let empty_counts: BTreeMap<String, usize> = BTreeMap::new();
+        let id_counts = id_counts_by_path
+            .get(&file.relative_path)
+            .unwrap_or(&empty_counts);
         let tasks_by_line: BTreeMap<usize, &TaskLine> = file
             .tasks
             .iter()
             .map(|task| (task.line_index, task))
             .collect();
-
+        // Once per file: comment spans and malformed owners.
+        let comment_per_line = comment_spans_for_file(&refs, &fenced);
+        bump(refs.len());
+        let malformed_owners = malformed_owners_for_file(&refs, &fenced);
+        bump(refs.len());
+        // Filter to tasks that can own mentions; the set is already
+        // restricted to written notes by the caller when applicable.
         for task in &file.tasks {
             if task.line_index >= refs.len()
                 || fenced.contains(&task.line_index)
@@ -94,7 +194,7 @@ pub(crate) fn scan_mentions<'a>(
                     .iter()
                     .any(|child| matches!(child.parsed, LinksLine::Malformed));
             let malformed_dependencies =
-                malformed_dependency_child(&refs, &fenced, task.line_index);
+                malformed_owners.contains(&task.line_index);
             let duplicate_source_id =
                 task.block_id.as_ref().is_some_and(|id| {
                     id_counts.get(id).copied().unwrap_or_default() > 1
@@ -113,6 +213,7 @@ pub(crate) fn scan_mentions<'a>(
                 {
                     break;
                 }
+                bump(1);
                 if fenced.contains(&line_index)
                     || is_blockquote_line(refs[line_index])
                 {
@@ -126,7 +227,10 @@ pub(crate) fn scan_mentions<'a>(
 
                 let ignored = ignored_spans(
                     refs[line_index],
-                    comment_spans(&refs, &fenced, line_index),
+                    comment_per_line
+                        .get(line_index)
+                        .cloned()
+                        .unwrap_or_default(),
                     dataview_field_spans(refs[line_index]),
                 );
                 for span in block_link_spans(refs[line_index]) {
@@ -140,12 +244,21 @@ pub(crate) fn scan_mentions<'a>(
                     else {
                         continue;
                     };
-                    let Some(target_file) = tasks_by_path.get(&target_path)
-                    else {
+                    if !files_by_path.contains_key(&target_path) {
                         continue;
-                    };
-                    if id_counts_for(target_file, &span.block_id) != 1
-                        || task_id_count(target_file, &span.block_id) != 1
+                    }
+                    let target_ids = id_counts_by_path
+                        .get(&target_path)
+                        .unwrap_or(&empty_counts);
+                    let target_tasks = task_counts_by_path
+                        .get(&target_path)
+                        .unwrap_or(&empty_counts);
+                    if target_ids.get(&span.block_id).copied().unwrap_or(0) != 1
+                        || target_tasks
+                            .get(&span.block_id)
+                            .copied()
+                            .unwrap_or(0)
+                            != 1
                     {
                         continue;
                     }
@@ -186,18 +299,101 @@ pub(crate) fn scan_mentions<'a>(
     }
 }
 
-fn id_counts_for(file: &FileScan, id: &str) -> usize {
-    block_ids_in_markdown(&file.contents)
-        .iter()
-        .filter(|candidate| candidate.as_str() == id)
-        .count()
+/// `%%` comment spans for every line in one forward pass.
+///
+/// Previously `comment_spans` rescanned `lines[0..=line_index]` for every
+/// owned line, making the whole scan quadratic. This derives the same
+/// per-line spans once per file.
+fn comment_spans_for_file(
+    lines: &[&str],
+    fenced: &BTreeSet<usize>,
+) -> Vec<Vec<std::ops::Range<usize>>> {
+    let mut per_line: Vec<Vec<std::ops::Range<usize>>> =
+        vec![Vec::new(); lines.len()];
+    let mut open = false;
+    for (index, line) in lines.iter().enumerate() {
+        if fenced.contains(&index) {
+            if open {
+                per_line[index].push(0..line.len());
+            }
+            continue;
+        }
+        let code = inline_code_spans(line);
+        let mut cursor = 0;
+        let mut start = open.then_some(0);
+        while let Some(offset) = line[cursor..].find("%%") {
+            let delimiter = cursor + offset;
+            if code.iter().any(|range| {
+                delimiter < range.end && delimiter + 2 > range.start
+            }) {
+                cursor = delimiter + 2;
+                continue;
+            }
+            if open {
+                let begin = start.unwrap_or(0);
+                per_line[index].push(begin..delimiter + 2);
+                open = false;
+                start = None;
+            } else {
+                open = true;
+                start = Some(delimiter);
+            }
+            cursor = delimiter + 2;
+        }
+        if open {
+            per_line[index].push(start.unwrap_or(0)..line.len());
+        }
+    }
+    per_line
 }
 
-fn task_id_count(file: &FileScan, id: &str) -> usize {
-    file.tasks
-        .iter()
-        .filter(|task| task.block_id.as_deref() == Some(id))
-        .count()
+/// Task lines owning a malformed Depends-On child, collected in one forward
+/// pass with an indentation stack.
+///
+/// Previously `malformed_dependency_child` scanned to the end of the file
+/// per task (`continue` on dedent instead of `break`), making the scan
+/// quadratic. This visits each line once.
+fn malformed_owners_for_file(
+    lines: &[&str],
+    fenced: &BTreeSet<usize>,
+) -> BTreeSet<usize> {
+    let mut owners = BTreeSet::new();
+    // Indentation and list-item shape per line, computed once.
+    let mut indents: Vec<usize> = Vec::with_capacity(lines.len());
+    let mut is_item: Vec<bool> = Vec::with_capacity(lines.len());
+    for line in lines {
+        let indent = leading_indentation_width(line);
+        indents.push(indent);
+        let byte_indent = line
+            .bytes()
+            .take_while(|byte| matches!(byte, b' ' | b'\t'))
+            .count();
+        is_item.push(after_list_marker(line, byte_indent).is_some());
+    }
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    for index in 0..lines.len() {
+        let indent = indents[index];
+        while stack.last().is_some_and(|(_, top)| *top >= indent) {
+            stack.pop();
+        }
+        let parent = stack.last().map(|(line, _)| *line);
+        if !fenced.contains(&index)
+            && !lines[index].trim().is_empty()
+            && matches!(
+                parse_dependency_line(lines[index]),
+                DependencyLine::Malformed
+            )
+            && let Some(owner) = parent
+            && let Some(owner_line) = lines.get(owner)
+            && has_task_tag(owner_line)
+        {
+            owners.insert(owner);
+        }
+        if is_item[index] {
+            stack.push((index, indent));
+        }
+    }
+    owners
 }
 
 fn owner_and_edge_ancestry(
@@ -224,38 +420,6 @@ fn is_edge_line(line: &str) -> bool {
     is_managed_dependency_line(line)
         || is_relation_line(line)
         || is_subprojects_line(line)
-}
-
-fn malformed_dependency_child(
-    lines: &[&str],
-    fenced: &BTreeSet<usize>,
-    task_line: usize,
-) -> bool {
-    let Some(owner) = lines.get(task_line) else {
-        return false;
-    };
-    if !has_task_tag(owner) {
-        return false;
-    }
-    let owner_indent = leading_indentation_width(owner);
-    for index in task_line + 1..lines.len() {
-        if lines[index].trim().is_empty()
-            || fenced.contains(&index)
-            || leading_indentation_width(lines[index]) <= owner_indent
-        {
-            continue;
-        }
-        if nearest_parent_list_item(lines, index) != Some(task_line) {
-            continue;
-        }
-        if matches!(
-            parse_dependency_line(lines[index]),
-            DependencyLine::Malformed
-        ) {
-            return true;
-        }
-    }
-    false
 }
 
 fn is_proxy_task(line: &str, task: &TaskLine) -> bool {
@@ -340,51 +504,6 @@ fn dataview_field_spans(line: &str) -> Vec<std::ops::Range<usize>> {
             index = end;
         } else {
             index += 1;
-        }
-    }
-    spans
-}
-
-fn comment_spans(
-    lines: &[&str],
-    fenced: &BTreeSet<usize>,
-    line_index: usize,
-) -> Vec<std::ops::Range<usize>> {
-    let mut open = false;
-    let mut spans = Vec::new();
-    for (index, line) in lines.iter().enumerate().take(line_index + 1) {
-        if fenced.contains(&index) {
-            if index == line_index && open {
-                spans.push(0..line.len());
-            }
-            continue;
-        }
-        let code = inline_code_spans(line);
-        let mut cursor = 0;
-        let mut start = open.then_some(0);
-        while let Some(offset) = line[cursor..].find("%%") {
-            let delimiter = cursor + offset;
-            if code.iter().any(|range| {
-                delimiter < range.end && delimiter + 2 > range.start
-            }) {
-                cursor = delimiter + 2;
-                continue;
-            }
-            if open {
-                let begin = start.unwrap_or(0);
-                if index == line_index {
-                    spans.push(begin..delimiter + 2);
-                }
-                open = false;
-                start = None;
-            } else {
-                open = true;
-                start = Some(delimiter);
-            }
-            cursor = delimiter + 2;
-        }
-        if index == line_index && open {
-            spans.push(start.unwrap_or(0)..line.len());
         }
     }
     spans
@@ -584,6 +703,46 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn scaling_files(task_count: usize) -> (Vec<FileScan>, NoteIndex) {
+        let settings = settings();
+        let mut contents = String::new();
+        for i in 0..task_count {
+            let next = (i + 1) % task_count;
+            contents.push_str(&format!(
+                "- [ ] #task Task {i} ^t{i}\n  - see [[#^t{next}]]\n  - %% note {i} %%\n"
+            ));
+        }
+        let relative_path = PathBuf::from("note.md");
+        let files = vec![FileScan {
+            path: PathBuf::from("/vault/note.md"),
+            relative_path: relative_path.clone(),
+            contents: contents.clone(),
+            tasks: parse_tasks(&contents, &settings),
+        }];
+        let index = NoteIndex::from_paths(
+            files.iter().map(|f| f.relative_path.clone()),
+        );
+        (files, index)
+    }
+
+    #[test]
+    fn mention_scan_scales_linearly_from_n_to_4n() {
+        let (small_files, small_index) = scaling_files(20);
+        let (large_files, large_index) = scaling_files(80);
+        let mut small_work = 0;
+        let small =
+            scan_mentions_counted(&small_files, &small_index, &mut small_work);
+        let mut large_work = 0;
+        let large =
+            scan_mentions_counted(&large_files, &large_index, &mut large_work);
+        assert_eq!(small.pairs.len(), 20);
+        assert_eq!(large.pairs.len(), 80);
+        assert!(
+            large_work < small_work * 6,
+            "mention scan work must stay linear: small={small_work} large={large_work}"
+        );
     }
 
     #[test]

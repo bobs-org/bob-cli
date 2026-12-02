@@ -681,61 +681,97 @@ pub(crate) fn dependency_graph(
     bob_dir: &Path,
     discovered: &DependencyTaskResult,
 ) -> HashMap<TaskIdentity, HashSet<TaskIdentity>> {
-    let mut contents_by_note: HashMap<&str, Option<String>> = HashMap::new();
-    let mut graph = HashMap::new();
+    dependency_graph_inner(bob_dir, discovered, None)
+}
+
+#[cfg(test)]
+pub(crate) fn dependency_graph_counted(
+    bob_dir: &Path,
+    discovered: &DependencyTaskResult,
+    work: &mut usize,
+) -> HashMap<TaskIdentity, HashSet<TaskIdentity>> {
+    dependency_graph_inner(bob_dir, discovered, Some(work))
+}
+
+fn dependency_graph_inner(
+    bob_dir: &Path,
+    discovered: &DependencyTaskResult,
+    mut work: Option<&mut usize>,
+) -> HashMap<TaskIdentity, HashSet<TaskIdentity>> {
+    let mut bump = |n: usize| {
+        if let Some(counter) = work.as_mut() {
+            **counter += n;
+        }
+    };
+    // Group tasks by note so each note is split and fenced once.
+    // Previously the split and `fenced_lines` ran once per task.
+    let mut by_note: HashMap<&str, Vec<&DependencyTask>> = HashMap::new();
     for task in &discovered.tasks {
-        let Some(block_id) = task.block_id.as_deref() else {
+        if task.block_id.is_none() {
             continue;
-        };
-        let contents = contents_by_note
+        }
+        by_note
             .entry(task.note_path.as_str())
-            .or_insert_with(|| {
-                fs::read_to_string(bob_dir.join(&task.note_path)).ok()
-            });
-        let Some(contents) = contents.as_deref() else {
+            .or_default()
+            .push(task);
+    }
+    let mut graph = HashMap::new();
+    for (note_path, tasks) in by_note {
+        let Ok(contents) = fs::read_to_string(bob_dir.join(note_path)) else {
             continue;
         };
         let lines: Vec<&str> = contents.lines().collect();
-        let Some(task_line) = task.line.checked_sub(1) else {
-            continue;
-        };
-        if task_line >= lines.len() {
-            continue;
-        }
+        bump(lines.len());
         let fenced = super::markdown::fenced_lines(&lines, 0..lines.len());
-        let Some(child) = task_dependencies::parse::dependency_child_of(
-            &lines, &fenced, task_line,
-        ) else {
-            graph
-                .entry((task.note_path.clone(), block_id.to_string()))
-                .or_insert_with(HashSet::new);
-            continue;
-        };
-        let task_dependencies::parse::DependencyLine::Accepted {
-            links, ..
-        } = &child.parsed
-        else {
-            graph
-                .entry((task.note_path.clone(), block_id.to_string()))
-                .or_insert_with(HashSet::new);
-            continue;
-        };
-        let dependent_path = Path::new(&task.note_path);
-        let prerequisites = links
-            .iter()
-            .filter_map(|link| {
-                let resolved = if link.target.is_empty() {
-                    Some(dependent_path.to_path_buf())
-                } else {
-                    discovered.index.resolve(Some(dependent_path), &link.target)
-                }?;
-                Some((display_path(&resolved), link.block_id.clone()))
-            })
-            .collect();
-        graph.insert(
-            (task.note_path.clone(), block_id.to_string()),
-            prerequisites,
-        );
+        bump(lines.len());
+        let dependent_path = Path::new(note_path);
+        for task in tasks {
+            let Some(block_id) = task.block_id.as_deref() else {
+                continue;
+            };
+            bump(1);
+            let Some(task_line) = task.line.checked_sub(1) else {
+                continue;
+            };
+            if task_line >= lines.len() {
+                continue;
+            }
+            let Some(child) = task_dependencies::parse::dependency_child_of(
+                &lines, &fenced, task_line,
+            ) else {
+                graph
+                    .entry((task.note_path.clone(), block_id.to_string()))
+                    .or_insert_with(HashSet::new);
+                continue;
+            };
+            let task_dependencies::parse::DependencyLine::Accepted {
+                links,
+                ..
+            } = &child.parsed
+            else {
+                graph
+                    .entry((task.note_path.clone(), block_id.to_string()))
+                    .or_insert_with(HashSet::new);
+                continue;
+            };
+            let prerequisites = links
+                .iter()
+                .filter_map(|link| {
+                    let resolved = if link.target.is_empty() {
+                        Some(dependent_path.to_path_buf())
+                    } else {
+                        discovered
+                            .index
+                            .resolve(Some(dependent_path), &link.target)
+                    }?;
+                    Some((display_path(&resolved), link.block_id.clone()))
+                })
+                .collect();
+            graph.insert(
+                (task.note_path.clone(), block_id.to_string()),
+                prerequisites,
+            );
+        }
     }
     graph
 }
@@ -1081,6 +1117,44 @@ mod tests {
         assert_eq!(group("Beta ref"), "open");
         assert_eq!(group("Done deed"), "completed");
         assert_eq!(group("Old kept"), "completed");
+    }
+
+    #[test]
+    fn dependency_graph_scales_linearly_from_n_to_4n() {
+        fn vault_with_tasks(task_count: usize) -> tempfile::TempDir {
+            let temp = vault_fixture();
+            let mut contents = String::new();
+            for i in 0..task_count {
+                let next = (i + 1) % task_count;
+                contents.push_str(&format!(
+                    "- [ ] #task Task {i} ^t{i}\n  - ⛓️ **DEPENDS ON:** [[#^t{next}]]\n"
+                ));
+            }
+            write_file(&temp.path().join("tasks.md"), &contents);
+            temp
+        }
+        let small = vault_with_tasks(20);
+        let large = vault_with_tasks(80);
+        let small_discovered = discover(small.path());
+        let large_discovered = discover(large.path());
+        let mut small_work = 0;
+        let small_graph = dependency_graph_counted(
+            small.path(),
+            &small_discovered,
+            &mut small_work,
+        );
+        let mut large_work = 0;
+        let large_graph = dependency_graph_counted(
+            large.path(),
+            &large_discovered,
+            &mut large_work,
+        );
+        assert_eq!(small_graph.len(), 20);
+        assert_eq!(large_graph.len(), 80);
+        assert!(
+            large_work < small_work * 6,
+            "dependency graph work must stay linear: small={small_work} large={large_work}"
+        );
     }
 
     #[test]

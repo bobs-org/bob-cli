@@ -303,7 +303,7 @@ impl DependencyContext {
 
     /// Mention-mirror kill switch (`docs/task-relations.md` §12 / §19),
     /// read once per batch: `relations.linked_from_mentions`, defaulting
-    /// to `false`. An invalid value falls back to `false`; the warning
+    /// to `true`. An invalid value falls back to `true`; the warning
     /// surfaces once per batch through
     /// [`Self::linked_from_mentions_warning`].
     pub(super) fn linked_from_mentions_enabled(&self) -> bool {
@@ -1806,6 +1806,14 @@ impl DependencyGraph {
             );
         }
         for (relative, (_, lines, scan)) in &scans {
+            // Split and fence once per note; previously both ran once per task.
+            let line_refs: Vec<&str> =
+                lines.iter().map(String::as_str).collect();
+            let fenced = if line_refs.is_empty() {
+                BTreeSet::new()
+            } else {
+                task_status_hooks::fenced_lines(&line_refs, 0..line_refs.len())
+            };
             for task in scan.tasks() {
                 let Some(block_id) = task.block_id.as_deref() else {
                     continue;
@@ -1825,15 +1833,9 @@ impl DependencyGraph {
                     task_status_hooks::task_metadata(task_line, Some(block_id))
                         .scheduled,
                 );
-                let line_refs: Vec<&str> =
-                    lines.iter().map(String::as_str).collect();
                 if line_refs.is_empty() {
                     continue;
                 }
-                let fenced = task_status_hooks::fenced_lines(
-                    &line_refs,
-                    0..line_refs.len(),
-                );
                 let Some(child) = dependency_parse::dependency_child_of(
                     &line_refs,
                     &fenced,

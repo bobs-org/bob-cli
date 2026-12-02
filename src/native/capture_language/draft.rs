@@ -5,6 +5,7 @@ use super::item::*;
 use super::line::*;
 use super::markers::*;
 use super::model::*;
+use super::tokens::{note_goto_query_token, task_goto_query_token};
 use crate::native::url_routing::is_url_list_line;
 
 /// Split `raw` into physical lines on LF, CRLF, and bare CR alike, so pasted

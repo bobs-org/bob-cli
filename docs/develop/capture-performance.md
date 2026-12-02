@@ -169,13 +169,32 @@ compare paired relative runs.
 | Guard | Lane | Status |
 | --- | --- | --- |
 | `capture-related` 50 ms Mac p95 (accepted) | capture-related | Missed: 370 ms this baseline |
-| Byte-identical default JSON unless a phase adds an opt-in | all | Unchanged this phase |
-| N vs 4N work counters < ~6× | mentions, dry-run | Added by later phases |
+| Byte-identical default JSON unless a phase adds an opt-in | all | Holds: mention vectors, reconcile parity, dry-run-link bytes identical |
+| N vs 4N work counters < ~6× | mentions (`scan_mentions_counted`), `dependency_graph_counted`, link mirror (`scan_mention_sources_counted`) | Added by the mentions phase |
 | Zero drawer-catalog loads on plain drafts | parse-plain | Added by the caches phase |
 | First parse after commit rereads only written files | parse-after-commit | Added by the caches phase |
 | Unchanged drawer, relation-label, and theme TTL sweeps do not write caches | cache sweeps | Added by the caches phase |
 | Split completion loads its theme catalog at most once per call | split candidates | Added by the caches phase |
 | Drawer completion and catalog rows stay byte-identical across cold, warm, and bypass runs | drawer pickers | Added by the caches phase |
+
+### Mentions (this phase)
+
+Linearized the mention scan and scoped mirrors to the edit. Athena
+release A/B (old installed bob vs new release, `BOB_DIR=~/bob`, 5 runs):
+
+- `dry-run-link`: old p50 170.5 ms / p95 224.4 ms → new p50 94.7 ms / p95
+  125.0 ms, 1783 bytes identical.
+- `dry-run-typed`: old p50 71.8 ms / p95 90.2 ms → new p50 44.2 ms / p95
+  48.5 ms, 1298 bytes identical.
+- `complete-at`: old p50 182.2 ms / p95 193.6 ms → new p50 184.4 ms / p95
+  186.8 ms, 19485 bytes identical (noise).
+- `dry-run-plain`, `parse-plain`, `parse-link`: unchanged within noise,
+  bytes identical.
+
+Full A/B across all lanes was not possible: the installed bob predates the
+backslash Go To break (`a5d1823b`), so `complete-slash` drafts differ and the
+bench stops before comparing. Mac numbers owed: `roost` not found on this
+host, so the Mac re-run stays with `accept`.
 
 ## Related
 

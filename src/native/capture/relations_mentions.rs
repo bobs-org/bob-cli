@@ -10,12 +10,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::*;
+#[cfg(test)]
+use crate::native::task_relations::mentions::scan_mentions;
 use crate::native::{
+    collect_done::block_ids_in_markdown,
     task_dependencies::{
         self, block_link_spans, parse as dependency_parse, DependencyLine,
     },
     task_relations::{
-        mentions::{has_unclosed_fence, scan_mentions, MentionPair},
+        mentions::{has_unclosed_fence, scan_mention_sources, MentionPair},
         parse as relation_parse, MENTION_LABEL,
     },
     task_status_hooks::{self, FileScan},
@@ -66,10 +69,30 @@ pub(super) fn plan_mention_mirrors(
         return Ok(());
     }
 
-    let index = super::dependencies::staged_note_index(ctx, planner, bob_dir);
-    let extra_targets =
-        collect_link_targets(&written, &index, bob_dir, planner);
-    let index = index.with_additional(extra_targets.iter().cloned());
+    // Edit-scope short-circuit: skip mirror planning when no written note
+    // can change a mention pair (no #^-bearing line added/removed/edited
+    // and no insertion/removal inside a caret-owning task range).
+    if can_skip_mention_mirrors(&written, planner, bob_dir, ctx.settings()) {
+        return Ok(());
+    }
+
+    // Narrow index without a vault walk when every link target in the
+    // written notes resolves to an exact on-disk or staged path. Exact
+    // matches take precedence over basename fallback, so the narrow index
+    // resolves identically to the full walk in that case.
+    let (index, extra_targets) =
+        match try_narrow_mention_index(&written, planner, bob_dir) {
+            Some((narrow, extras)) => (narrow, extras),
+            None => {
+                let full = super::dependencies::staged_note_index(
+                    ctx, planner, bob_dir,
+                );
+                let extras =
+                    collect_link_targets(&written, &full, bob_dir, planner);
+                let full = full.with_additional(extras.iter().cloned());
+                (full, extras)
+            }
+        };
     let settings = ctx.settings().clone();
     let pre_files =
         scan_files(&written, &extra_targets, planner, bob_dir, &settings, true);
@@ -275,6 +298,246 @@ fn written_notes(
         .collect()
 }
 
+/// Edit-scope short-circuit: true when no written note can change a mention
+/// pair, so the narrowed scan can be skipped entirely.
+///
+/// Skips only when every written note proves both halves:
+/// no `#^`-bearing line was added, removed, or edited, and no
+/// inserted/removed line lies inside a caret-owning task range.
+/// Block-ID counts and the unclosed-fence flag must also match (they feed
+/// `source_uncertain` and target uniqueness), and any brand-new staged note
+/// forces the scan (new basenames can flip basename fallback).
+/// When in doubt, returns false and the caller runs the narrowed scan.
+fn can_skip_mention_mirrors(
+    written: &[WrittenNote],
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+    settings: &note_tasks::NoteTaskSettings,
+) -> bool {
+    // New staged notes can flip basename resolution for existing targets.
+    for file in &planner.files {
+        let Ok(relative) = file.path.strip_prefix(bob_dir) else {
+            continue;
+        };
+        if !relative
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        {
+            continue;
+        }
+        if !file.present {
+            return false;
+        }
+        if !file.existed {
+            return false;
+        }
+    }
+    for note in written {
+        if !can_skip_note(&note.original, &note.current, settings) {
+            return false;
+        }
+    }
+    true
+}
+
+fn can_skip_note(
+    original: &str,
+    current: &str,
+    settings: &note_tasks::NoteTaskSettings,
+) -> bool {
+    if original == current {
+        return true;
+    }
+    let before_has_caret = original.contains("#^");
+    let after_has_caret = current.contains("#^");
+    if !before_has_caret && !after_has_caret {
+        // Still a target candidate: block IDs must match.
+        return block_id_counts(original) == block_id_counts(current);
+    }
+    // No #^-bearing line may be added, removed, or edited.
+    let before_carets: Vec<&str> = original
+        .lines()
+        .filter(|line| line.contains("#^"))
+        .collect();
+    let after_carets: Vec<&str> =
+        current.lines().filter(|line| line.contains("#^")).collect();
+    if before_carets != after_carets {
+        return false;
+    }
+    if block_id_counts(original) != block_id_counts(current) {
+        return false;
+    }
+    let before_lines: Vec<&str> = original.lines().collect();
+    let after_lines: Vec<&str> = current.lines().collect();
+    if has_unclosed_fence(&before_lines) != has_unclosed_fence(&after_lines) {
+        return false;
+    }
+    // Protected ranges: task-owned ranges containing a caret line. Any
+    // insertion/removal inside them could change ownership or malformed
+    // status, so only skips when the diff avoids them entirely.
+    let before_protected = caret_protected_ranges(&before_lines, settings);
+    let after_protected = caret_protected_ranges(&after_lines, settings);
+    let (old_to_new, new_to_old) = line_maps(&before_lines, &after_lines);
+    // Every caret line must survive as an unchanged line.
+    for (index, line) in before_lines.iter().enumerate() {
+        if !line.contains("#^") {
+            continue;
+        }
+        match old_to_new.get(&index) {
+            Some(mapped) if after_lines.get(*mapped) == Some(line) => {}
+            _ => return false,
+        }
+    }
+    for (index, line) in after_lines.iter().enumerate() {
+        if !line.contains("#^") {
+            continue;
+        }
+        match new_to_old.get(&index) {
+            Some(mapped) if before_lines.get(*mapped) == Some(line) => {}
+            _ => return false,
+        }
+    }
+    // Any removed/changed line inside a protected range vetoes the skip.
+    for index in 0..before_lines.len() {
+        if old_to_new.contains_key(&index) {
+            continue;
+        }
+        if range_contains(&before_protected, index) {
+            return false;
+        }
+    }
+    for index in 0..after_lines.len() {
+        if new_to_old.contains_key(&index) {
+            continue;
+        }
+        if range_contains(&after_protected, index) {
+            return false;
+        }
+    }
+    true
+}
+
+fn block_id_counts(contents: &str) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for id in block_ids_in_markdown(contents) {
+        *counts.entry(id).or_default() += 1;
+    }
+    counts
+}
+
+fn caret_protected_ranges(
+    lines: &[&str],
+    settings: &note_tasks::NoteTaskSettings,
+) -> Vec<(usize, usize)> {
+    let fenced = task_status_hooks::fenced_lines(lines, 0..lines.len());
+    let tasks = task_status_hooks::parse_tasks(&lines.join("\n"), settings);
+    // Task ranges use the same break rule as the mention scan: a non-blank
+    // line at or above the task indent ends the owned range.
+    let mut ranges = Vec::new();
+    for task in &tasks {
+        if task.line_index >= lines.len() {
+            continue;
+        }
+        let indent = task_status_hooks::leading_indentation_width(
+            lines[task.line_index],
+        );
+        let mut end = lines.len();
+        for index in task.line_index + 1..lines.len() {
+            if lines[index].trim().is_empty() {
+                continue;
+            }
+            if task_status_hooks::leading_indentation_width(lines[index])
+                <= indent
+            {
+                end = index;
+                break;
+            }
+        }
+        ranges.push((task.line_index, end));
+    }
+    // Keep only ranges containing a caret line (conservative: any caret in
+    // the raw range protects the whole range, even if ownership would
+    // attribute it to a nested task).
+    let mut protected = Vec::new();
+    for (start, end) in ranges {
+        let mut has_caret = false;
+        for index in start..end.min(lines.len()) {
+            if fenced.contains(&index) {
+                continue;
+            }
+            if lines[index].contains("#^") {
+                has_caret = true;
+                break;
+            }
+        }
+        if has_caret {
+            protected.push((start, end));
+        }
+    }
+    protected
+}
+
+fn range_contains(ranges: &[(usize, usize)], index: usize) -> bool {
+    ranges
+        .iter()
+        .any(|(start, end)| index >= *start && index < *end)
+}
+
+/// Narrow mention index without a vault walk: returns a note index built
+/// only from written notes plus exact on-disk or staged targets, when every
+/// block-link target in the written notes resolves to an exact path.
+///
+/// Exact matches take precedence over basename fallback in `NoteIndex`,
+/// so the narrow index resolves identically to the full walk in that case.
+/// Returns `None` when any target needs basename fallback (exact path
+/// missing) and the caller must fall back to `staged_note_index`.
+fn try_narrow_mention_index(
+    written: &[WrittenNote],
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+) -> Option<(NoteIndex, BTreeSet<PathBuf>)> {
+    use std::collections::BTreeSet as Set;
+    let written_set: Set<PathBuf> =
+        written.iter().map(|note| note.relative.clone()).collect();
+    let mut exact_targets: Set<PathBuf> = Set::new();
+    for note in written {
+        for contents in [&note.original, &note.current] {
+            for line in contents.lines() {
+                for span in block_link_spans(line) {
+                    if span.target.is_empty() {
+                        continue;
+                    }
+                    let Some(candidate) = target_to_markdown_path(&span.target)
+                    else {
+                        continue;
+                    };
+                    if written_set.contains(&candidate) {
+                        exact_targets.insert(candidate);
+                        continue;
+                    }
+                    let absolute = bob_dir.join(&candidate);
+                    if planner.peek_text(&absolute).is_some()
+                        || absolute.is_file()
+                    {
+                        exact_targets.insert(candidate);
+                        continue;
+                    }
+                    // Exact path missing: basename fallback could resolve
+                    // elsewhere, so the full walk is required.
+                    return None;
+                }
+            }
+        }
+    }
+    let mut paths: Set<PathBuf> = written_set;
+    for target in &exact_targets {
+        paths.insert(target.clone());
+    }
+    let index = NoteIndex::from_paths(paths);
+    let extras = exact_targets;
+    Some((index, extras))
+}
+
 fn collect_link_targets(
     written: &[WrittenNote],
     index: &NoteIndex,
@@ -402,6 +665,9 @@ fn tracked_pairs(
     let mut mapped_lines = BTreeMap::new();
     if let Some(post_files) = post_files {
         for file in files {
+            if !written.contains(&file.relative_path) {
+                continue;
+            }
             if let Some(post) = post_files
                 .iter()
                 .find(|post| post.relative_path == file.relative_path)
@@ -415,11 +681,16 @@ fn tracked_pairs(
             }
         }
     }
+    // Only written notes are mention sources; extra targets stay available
+    // for block-ID resolution. Previously the full file set was scanned as
+    // sources and filtered afterwards.
+    let sources: Vec<&FileScan> = files
+        .iter()
+        .filter(|file| written.contains(&file.relative_path))
+        .collect();
+    let targets: Vec<&FileScan> = files.iter().collect();
     let mut out = BTreeMap::new();
-    for pair in scan_mentions(files, index).pairs {
-        if !written.contains(&pair.source_path) {
-            continue;
-        }
+    for pair in scan_mention_sources(&sources, &targets, index).pairs {
         // Titles are not identities: two id-less tasks with identical text
         // must remain two sources. Map unchanged old rows into the postimage
         // so an insertion elsewhere does not turn an existing pair into new work.
@@ -1020,5 +1291,134 @@ mod snoozed_mention_tests {
             PathBuf::from("jobs.md"),
         ]);
         assert_eq!(scan_mentions(&control, &control_index).pairs.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod mention_mirror_scaling_tests {
+    use super::*;
+    use crate::native::task_relations::mentions::scan_mention_sources_counted;
+
+    fn test_settings() -> note_tasks::NoteTaskSettings {
+        task_status_hooks::TasksSettings {
+            global_filter: "#task".into(),
+            gmail_folder: crate::native::gmail::config::DEFAULT_FOLDER
+                .to_string(),
+            done_statuses: BTreeSet::from(['x']),
+            status_types: BTreeMap::from([(
+                ' ',
+                note_tasks::TaskStatusType::Todo,
+            )]),
+            status_definitions: Vec::new(),
+            status_settings_error: None,
+        }
+    }
+
+    fn link_scaling_case(
+        task_count: usize,
+    ) -> (Vec<FileScan>, Vec<FileScan>, NoteIndex) {
+        let settings = test_settings();
+        let mut source_contents = String::new();
+        let mut target_contents = String::new();
+        for i in 0..task_count {
+            source_contents.push_str(&format!(
+                "- [ ] #task Source {i} ^s{i}\n  - see [[tgt#^t{i}]]\n"
+            ));
+            target_contents
+                .push_str(&format!("- [ ] #task Target {i} ^t{i}\n"));
+        }
+        let source = file_scan(
+            Path::new("src.md"),
+            Path::new("src.md"),
+            &source_contents,
+            &settings,
+        );
+        let target = file_scan(
+            Path::new("tgt.md"),
+            Path::new("tgt.md"),
+            &target_contents,
+            &settings,
+        );
+        let files = vec![source, target];
+        let index = NoteIndex::from_paths([
+            PathBuf::from("src.md"),
+            PathBuf::from("tgt.md"),
+        ]);
+        let sources = vec![files[0].clone()];
+        (sources, files, index)
+    }
+
+    #[test]
+    fn link_dry_run_mirror_work_scales_linearly() {
+        let (small_sources, small_targets, small_index) = link_scaling_case(20);
+        let (large_sources, large_targets, large_index) = link_scaling_case(80);
+        let small_refs: Vec<&FileScan> = small_sources.iter().collect();
+        let small_all: Vec<&FileScan> = small_targets.iter().collect();
+        let large_refs: Vec<&FileScan> = large_sources.iter().collect();
+        let large_all: Vec<&FileScan> = large_targets.iter().collect();
+        let mut small_work = 0;
+        let small = scan_mention_sources_counted(
+            &small_refs,
+            &small_all,
+            &small_index,
+            &mut small_work,
+        );
+        let mut large_work = 0;
+        let large = scan_mention_sources_counted(
+            &large_refs,
+            &large_all,
+            &large_index,
+            &mut large_work,
+        );
+        assert_eq!(small.pairs.len(), 20);
+        assert_eq!(large.pairs.len(), 80);
+        assert!(
+            large_work < small_work * 6,
+            "link mirror work must stay linear: small={small_work} large={large_work}"
+        );
+    }
+
+    #[test]
+    fn short_circuit_covers_capture_shapes() {
+        let settings = test_settings();
+        let base = concat!(
+            "- [ ] #task Keep ^keep\n",
+            "  - see [[tgt#^t0]]\n",
+            "- [ ] #task Other ^other\n",
+        );
+        // New plain task appended after all mention ranges: skippable.
+        let with_new_task = format!("{base}- [ ] #task Brand new\n");
+        assert!(
+            super::can_skip_note(base, &with_new_task, &settings),
+            "new task outside protected ranges must skip"
+        );
+        // New link with a #^ line: must scan.
+        let with_new_link =
+            format!("{base}- [ ] #task Linked ^linked\n  - see [[tgt#^t1]]\n");
+        assert!(
+            !super::can_skip_note(base, &with_new_link, &settings),
+            "new #^ link must not skip"
+        );
+        // Project-note move shape: editing a #^ line must not skip.
+        let moved = base.replace("[[tgt#^t0]]", "[[tgt#^t9]]");
+        assert!(
+            !super::can_skip_note(base, &moved, &settings),
+            "edited #^ line must not skip"
+        );
+        // Note bullet inside the caret-owning range: must not skip.
+        let with_bullet = base.replace(
+            "  - see [[tgt#^t0]]\n",
+            "  - see [[tgt#^t0]]\n  - plain bullet\n",
+        );
+        assert!(
+            !super::can_skip_note(base, &with_bullet, &settings),
+            "insertion inside protected range must not skip"
+        );
+        // Plain bullet far after all tasks: skippable (outside ranges).
+        let with_far_bullet = format!("{base}\nPlain prose bullet\n");
+        assert!(
+            super::can_skip_note(base, &with_far_bullet, &settings),
+            "bullet outside protected ranges must skip"
+        );
     }
 }
