@@ -186,6 +186,7 @@ compare paired relative runs.
 | Warm/cold/bypass byte-identity for `+`, `:`, `/`, `@`, `[[` | link lanes | Added by the link-lanes phase |
 | Editor/parse updates do not parent-broadcast when shell state is unchanged | apply-parse-ui | `testHighlightPublishesEditorWithoutParentBroadcast`, `testUnchangedParseDoesNotPublishParent` |
 | `plainDraft` cache is exact at text-change boundaries and is not reconstructed on highlight or selection | editor | `testRepeatedPlainDraftReadsDoNotReconstruct`, `testSetPlainDraftCachesExactTextWithoutReconstruction`, `testDirectAttributedAssignmentCachesText`, `testHighlightAndSelectionPreservePlainDraftCache`, `testUnicodeAndProgrammaticRewriteKeepExactCache`, `testNativeStyleAttributedWriteThenActionReadsCachedDraft` |
+| Preview output and held-state changes stay in the preview owner; the panel publishes only when preview visibility changes | preview | `testPreviewUpdatesStayInPreviewOwnerExceptForShellVisibility`; stale held outputs still fail current-draft and analysis-generation guards |
 
 ### Mentions (this phase)
 
