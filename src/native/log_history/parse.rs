@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::native::{
     capture::{self, ManagedTaskLogKind},
+    gap_notes::parse as gap_parse,
     markdown,
     task_dependencies::blocks::is_cancel_log,
     task_log_stamp::{parse_task_log_stamp, split_schedule_log_lead},
@@ -30,11 +31,18 @@ pub(crate) struct NoteScan {
     pub(crate) warnings: Vec<String>,
 }
 
-pub(crate) fn scan_note(contents: &str, today: NaiveDate) -> NoteScan {
+pub(crate) fn scan_note(
+    contents: &str,
+    today: NaiveDate,
+    daily_date: Option<NaiveDate>,
+) -> NoteScan {
     let spans = capture::line_spans(contents);
     let lines = spans.iter().map(|line| line.text).collect::<Vec<_>>();
     let fenced = markdown::fenced_lines(&lines, 0..lines.len());
     let mut scan = NoteScan::default();
+    if let Some(date) = daily_date {
+        scan_gap_rows(&mut scan, contents, date);
+    }
     for marker_index in 0..spans.len() {
         if fenced.contains(&marker_index) {
             continue;
@@ -77,6 +85,60 @@ pub(crate) fn scan_note(contents: &str, today: NaiveDate) -> NoteScan {
         scan.warnings.truncate(8);
     }
     scan
+}
+
+/// Scan the `## Gaps` rows of one canonical daily note dated `date`.
+///
+/// Only the first-line text of note rows feeds the `gap` catalog; child
+/// bullets are detail and never scan, and every real `## Gaps` section reads
+/// (writers touch only the first). `last_used` is the note's date plus the
+/// row's pin at minute precision. Normalization, the 200-character cap, and
+/// `(kind, stamp, key)` deduplication match the other kinds; machine-text
+/// filtering does not apply to authored gap prose.
+fn scan_gap_rows(scan: &mut NoteScan, contents: &str, date: NaiveDate) {
+    let lines: Vec<&str> = contents.lines().collect();
+    for section in gap_parse::parse_all_sections(&lines) {
+        for row in &section.rows {
+            if row.kind != gap_parse::GapRowKind::Note {
+                excluded_mut(&mut scan.excluded, LogKind::Gap).unparsed += 1;
+                continue;
+            }
+            let Some(text) = row.text.as_deref() else {
+                excluded_mut(&mut scan.excluded, LogKind::Gap).unparsed += 1;
+                continue;
+            };
+            let body = collapse_whitespace(text);
+            if body.is_empty() {
+                excluded_mut(&mut scan.excluded, LogKind::Gap).blank += 1;
+                continue;
+            }
+            if row.too_long || body.chars().count() > gap_parse::MAX_NOTE_CHARS
+            {
+                excluded_mut(&mut scan.excluded, LogKind::Gap).too_long += 1;
+                continue;
+            }
+            let key = rank::normalize(&body);
+            if key.is_empty() {
+                excluded_mut(&mut scan.excluded, LogKind::Gap).blank += 1;
+                continue;
+            }
+            let minutes = row.minutes.unwrap_or(0);
+            let stamp = format!(
+                "{} {:02}:{:02}",
+                date.format("%Y-%m-%d"),
+                minutes / 60,
+                minutes % 60
+            );
+            scan.uses.push(LogUse {
+                kind: LogKind::Gap,
+                stamp: stamp.clone(),
+                text: body,
+                key,
+                last_used: stamp.clone(),
+                sort_key: stamp,
+            });
+        }
+    }
 }
 
 fn marker_kind(line: &str) -> Option<LogKind> {
@@ -148,6 +210,9 @@ fn parse_stamp(
     today: NaiveDate,
 ) -> Option<(String, String, String)> {
     match kind {
+        // Gap rows carry no `*STAMP* —` lead; their stamp is the note's date
+        // plus the pin, built by `scan_gap_rows`, so this path never runs.
+        LogKind::Gap => None,
         LogKind::Work | LogKind::Rotten | LogKind::Cancel => {
             let (date, time) = parse_task_log_stamp(stamp)?;
             let date_text = format_date(date);

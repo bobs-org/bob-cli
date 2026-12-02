@@ -77,9 +77,9 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
 
 pub(crate) fn build_cli() -> ClapCommand {
     ClapCommand::new(COMMAND_NAME)
-        .about("List reusable phrases from task logs (default)")
+        .about("List reusable phrases from task logs and Gap Notes (default)")
         .long_about(
-            "List human-written summaries from the vault's Schedule, Work, Rotten, and Cancel Logs. The catalog is derived on each call and never writes to the vault. Matching uses exact, prefix, word-prefix, then substring tiers; the newest match is pinned before frecency ranking.\n\nBare `bob logs` runs this command. Human output shows 10 phrases per log by default; JSON shows 200.",
+            "List human-written summaries from the vault's Schedule, Work, Rotten, and Cancel Logs plus Gap Notes from canonical daily notes. The catalog is derived on each call and never writes to the vault. Matching uses exact, prefix, word-prefix, then substring tiers; the newest match is pinned before frecency ranking.\n\nBare `bob logs` runs this command. Human output shows 10 phrases per log by default; JSON shows 200.",
         )
         .disable_help_flag(true)
         .arg(bob_dir_arg())
@@ -92,6 +92,7 @@ pub(crate) fn build_cli() -> ClapCommand {
             "Examples:\n  \\
              bob logs\n  \\
              bob logs list -l work\n  \\
+             bob logs -l gap\n  \\
              bob logs -l work -q 'athena' -n 25\n  \\
              bob logs -l schedule -f json\n  \\
              bob logs -l work -l cancel -b ~/bob -f json\n\nEnvironment:\n  \\
@@ -135,9 +136,9 @@ fn log_arg() -> Arg {
         .long("log")
         .short('l')
         .value_name("KIND")
-        .value_parser(["schedule", "work", "rotten", "cancel"])
+        .value_parser(["schedule", "work", "rotten", "cancel", "gap"])
         .action(ArgAction::Append)
-        .help("Show one log kind; repeat to select several (default: all four)")
+        .help("Show one log kind; repeat to select several (default: all five)")
 }
 
 fn limit_arg() -> Arg {
@@ -314,6 +315,17 @@ mod tests {
             .try_get_matches_from(["logs", "-l", "cancel", "-l", "work"])
             .unwrap();
         assert_eq!(selected_kinds(&matches), [LogKind::Work, LogKind::Cancel]);
+    }
+
+    #[test]
+    fn gap_kind_selects_alone_and_defaults_to_all_five() {
+        let command = build_cli();
+        let matches =
+            command.try_get_matches_from(["logs", "-l", "gap"]).unwrap();
+        assert_eq!(selected_kinds(&matches), [LogKind::Gap]);
+        let command = build_cli();
+        let matches = command.try_get_matches_from(["logs"]).unwrap();
+        assert_eq!(selected_kinds(&matches), LogKind::ALL.to_vec());
     }
 
     #[test]

@@ -82,5 +82,161 @@
     "Move this to next week",
     "The wording has a · middle dot",
     "Café 東京"
+  ],
+  "gap_scan": [
+    {
+      "name": "pins become minute last_used",
+      "daily_date": "2026-11-19",
+      "note": "## Gaps\n\n- **0845** coffee with Sam\n- **11:15** lunch + school pickup\n",
+      "expected": [
+        {
+          "text": "coffee with Sam",
+          "key": "coffee with sam",
+          "last_used": "2026-11-19 08:45"
+        },
+        {
+          "text": "lunch + school pickup",
+          "key": "lunch + school pickup",
+          "last_used": "2026-11-19 11:15"
+        }
+      ],
+      "expected_excluded": {
+        "machine": 0,
+        "blank": 0,
+        "too_long": 0,
+        "copies": 0,
+        "unparsed": 0
+      }
+    },
+    {
+      "name": "children are detail, not phrases",
+      "daily_date": "2026-11-19",
+      "note": "## Gaps\n\n- **0845** coffee\n  - decaf, oat milk\n  - Abby paid\n- **0915** standup\n",
+      "expected": [
+        {
+          "text": "coffee",
+          "key": "coffee",
+          "last_used": "2026-11-19 08:45"
+        },
+        {
+          "text": "standup",
+          "key": "standup",
+          "last_used": "2026-11-19 09:15"
+        }
+      ],
+      "expected_excluded": {
+        "machine": 0,
+        "blank": 0,
+        "too_long": 0,
+        "copies": 0,
+        "unparsed": 0
+      }
+    },
+    {
+      "name": "duplicate sections all read",
+      "daily_date": "2026-11-19",
+      "note": "## Gaps\n\n- **0845** coffee\n\n## Gaps\n\n- **1115** lunch\n",
+      "expected": [
+        {
+          "text": "coffee",
+          "key": "coffee",
+          "last_used": "2026-11-19 08:45"
+        },
+        {
+          "text": "lunch",
+          "key": "lunch",
+          "last_used": "2026-11-19 11:15"
+        }
+      ],
+      "expected_excluded": {
+        "machine": 0,
+        "blank": 0,
+        "too_long": 0,
+        "copies": 0,
+        "unparsed": 0
+      }
+    },
+    {
+      "name": "duplicate pins both scan",
+      "daily_date": "2026-11-19",
+      "note": "## Gaps\n\n- **0845** coffee\n- **0845** tea\n",
+      "expected": [
+        {
+          "text": "coffee",
+          "key": "coffee",
+          "last_used": "2026-11-19 08:45"
+        },
+        {
+          "text": "tea",
+          "key": "tea",
+          "last_used": "2026-11-19 08:45"
+        }
+      ],
+      "expected_excluded": {
+        "machine": 0,
+        "blank": 0,
+        "too_long": 0,
+        "copies": 0,
+        "unparsed": 0
+      }
+    },
+    {
+      "name": "overlong rows are excluded",
+      "daily_date": "2026-11-19",
+      "note": "## Gaps\n\n- **0845** yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n",
+      "expected": [],
+      "expected_excluded": {
+        "machine": 0,
+        "blank": 0,
+        "too_long": 1,
+        "copies": 0,
+        "unparsed": 0
+      }
+    },
+    {
+      "name": "malformed and indented rows are unparsed",
+      "daily_date": "2026-11-19",
+      "note": "## Gaps\n\n- **2500** bad pin\n- **0845**\n\nA prose line.\n\n  - **0900** indented lookalike\n",
+      "expected": [],
+      "expected_excluded": {
+        "machine": 0,
+        "blank": 0,
+        "too_long": 0,
+        "copies": 0,
+        "unparsed": 3
+      }
+    },
+    {
+      "name": "gap rows need a canonical daily note",
+      "daily_date": null,
+      "note": "## Gaps\n\n- **0845** coffee\n- **2500** bad pin\n\n- [ ] Task ^work\n  - 🛠️ **WORK LOG**\n    - *2026-11-19 10:00* — Keep this\n",
+      "expected": [],
+      "expected_excluded": {
+        "machine": 0,
+        "blank": 0,
+        "too_long": 0,
+        "copies": 0,
+        "unparsed": 0
+      }
+    },
+    {
+      "name": "work and gap phrases stay in their own kind",
+      "daily_date": "2026-11-19",
+      "note": "- [ ] Task ^work\n  - 🛠️ **WORK LOG**\n    - *2026-11-19 10:00* — shared phrase\n\n## Gaps\n\n- **0845** shared phrase\n",
+      "expected": [
+        {
+          "text": "shared phrase",
+          "key": "shared phrase",
+          "last_used": "2026-11-19 08:45"
+        }
+      ],
+      "expected_excluded": {
+        "machine": 0,
+        "blank": 0,
+        "too_long": 0,
+        "copies": 0,
+        "unparsed": 0
+      }
+    }
   ]
 }

@@ -1,7 +1,8 @@
-//! Vault-derived history for the four task log kinds.
+//! Vault-derived history for the four task log kinds and Gap Notes.
 //!
 //! `bob logs list` is a read-only report. The scan keeps only each managed
-//! marker's direct entry summaries; no phrase store is written to the vault.
+//! marker's direct entry summaries plus each canonical daily note's `## Gaps`
+//! row summaries; no phrase store is written to the vault.
 
 use std::{collections::BTreeMap, io, path::Path, time::Duration};
 
@@ -40,11 +41,17 @@ pub(crate) enum LogKind {
     Work,
     Rotten,
     Cancel,
+    Gap,
 }
 
 impl LogKind {
-    pub(crate) const ALL: [Self; 4] =
-        [Self::Schedule, Self::Work, Self::Rotten, Self::Cancel];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Schedule,
+        Self::Work,
+        Self::Rotten,
+        Self::Cancel,
+        Self::Gap,
+    ];
 
     pub(crate) fn as_str(self) -> &'static str {
         match self {
@@ -52,6 +59,7 @@ impl LogKind {
             Self::Work => "work",
             Self::Rotten => "rotten",
             Self::Cancel => "cancel",
+            Self::Gap => "gap",
         }
     }
 
@@ -61,6 +69,7 @@ impl LogKind {
             Self::Work => "Work Log",
             Self::Rotten => "Rotten Log",
             Self::Cancel => "Cancel Log",
+            Self::Gap => "Gap Notes",
         }
     }
 
@@ -70,6 +79,7 @@ impl LogKind {
             Self::Work => "🛠️",
             Self::Rotten => "🥀",
             Self::Cancel => "❌",
+            Self::Gap => "◦",
         }
     }
 

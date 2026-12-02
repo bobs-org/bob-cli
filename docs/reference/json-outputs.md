@@ -218,7 +218,7 @@ sets `one_off: true`.
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
-| `bob logs list` | `-f json` | Phrase catalog, matching, frecency, exclusions, warnings; `recency_precision`=`minute`; `last_used`=minute/date | `schema_version: 1` | [Log Recall](../log-recall.md) |
+| `bob logs list` | `-f json` | Schedule/work/rotten/cancel/gap phrase catalog, matching, frecency, exclusions, warnings; `recency_precision`=`minute`; `last_used`=minute/date | `schema_version: 1` | [Log Recall](../log-recall.md) |
 
 Capture may include `project_note.parent_catalog` (`path`, `action`) when the
 parent catalog changes; dry runs set `dry_run: true`. See

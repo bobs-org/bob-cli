@@ -5,32 +5,39 @@ description: Vault-derived phrase history and the log recall behavior shared by 
 
 # Log Recall
 
-Log Recall gives Schedule, Work, Rotten, and Cancel Log prompts a shared history
-of human-written phrases. Each history is derived from the vault; Bob does not
-keep a separate phrase database. `bob logs list` is the read-only catalog
-interface used by Bob clients.
+Log Recall gives Schedule, Work, Rotten, Cancel, and Gap Notes prompts a
+shared history of human-written phrases. Each history is derived from the
+vault; Bob does not keep a separate phrase database. `bob logs list` is the
+read-only catalog interface used by Bob clients.
 
 ## Catalog sources
 
 The scanner walks Markdown notes in the vault, including `done/`, and skips
-dot-directories and Bob's standard excluded note directories. It reads only
-direct child entries under these managed markers:
+dot-directories and Bob's standard excluded note directories. Task phrases come
+only from direct child entries under these managed markers; Gap Notes come only
+from `## Gaps` rows in canonical daily notes:
 
-| Kind | Marker | `last_used` precision |
+| Kind | Source | `last_used` precision |
 | --- | --- | --- |
 | Schedule | `🗓️ **SCHEDULE LOG**` | minute |
 | Work | `🛠️ **WORK LOG**` | minute |
 | Rotten | `🥀 **ROTTEN LOG**` | minute |
 | Cancel | `❌ **CANCEL LOG**` | minute |
+| Gap | `## Gaps` in `YYYY/YYYYMMDD.md` | minute |
 
-An entry is `*STAMP* — BODY`, with one space on each side of the em dash. Fenced
-code and detail sub-bullets are ignored. Work, Rotten, and Cancel accept
+A task entry is `*STAMP* — BODY`, with one space on each side of the em dash.
+Fenced code and detail sub-bullets are ignored. Work, Rotten, and Cancel accept
 `YYYY-MM-DD HH:MM` and the legacy `YYYY-MM-DD` stamp. Schedule accepts the
 stamped lead `STAMP · FROM → TO`, `STAMP · TO`, or `STAMP`, plus legacy
 `FROM → TO` and `TO` leads. A stamped entry's `last_used` is its minute stamp;
 a legacy Schedule entry keeps the earlier transition date, capped at today.
 Other legacy date-only entries keep their date in `last_used` and use midnight
 for scoring and ordering.
+
+A Gap Note row is `- **HHMM** TEXT` at column 0; readers also accept `HH:MM`
+and `H:MM` pins, and every real `## Gaps` section reads. Child bullets hold
+detail and never scan, and rows outside a canonical daily note never scan. A
+Gap Note's `last_used` is its note's date plus its pin, at minute precision.
 
 Bob collapses body whitespace and trims both ends. Rotten entries remove only
 the known trailing keep-count text (`· kept N×`, `· kept N× in|at <Rung>`, the
@@ -58,7 +65,7 @@ a scan up to 30 seconds.
 | --- | --- |
 | `-b`, `--bob-dir DIR` | Vault root; defaults to `BOB_DIR` or `~/bob` |
 | `-f`, `--format human\|json` | Output format; default `human` |
-| `-l`, `--log KIND` | Select `schedule`, `work`, `rotten`, or `cancel`; repeatable; default all four |
+| `-l`, `--log KIND` | Select `schedule`, `work`, `rotten`, `cancel`, or `gap`; repeatable; default all five |
 | `-n`, `--limit N` | Maximum phrases per log; default 10 for human output and 200 for JSON |
 | `-q`, `--query TEXT` | Filter and rank phrases by literal match |
 
@@ -92,8 +99,12 @@ Bob computes frecency as the sum across deduplicated uses of
 `0.5^(age_days / 7)`. `HALF_LIFE_DAYS` is 7.0. Every kind uses minute-age
 scoring; legacy date-only entries are interpreted at midnight. `recency_rank`
 is computed across the whole kind catalog before applying the result limit.
-Shared ranking vectors live at `tests/fixtures/log_recall/vectors.json` so the
-Rust, JavaScript, and Swift implementations can stay aligned.
+Gap Notes share the same normalization, 200-character cap, and
+`(kind, stamp, key)` deduplication, and ranking is kind-agnostic: a gap phrase
+never suggests into a Work prompt, and a Work phrase never suggests into a gap
+prompt. Shared ranking and gap-scan vectors live at
+`tests/fixtures/log_recall/vectors.json` so the Rust, JavaScript, and Swift
+implementations can stay aligned.
 
 ## Client behavior
 
@@ -139,6 +150,9 @@ Merging a later scan is idempotent.
 | Successor picker inline cancel reason | Cancel |
 | Mac Capture pull-in cancel reason | Cancel |
 | Mac inline Work Log completion | Work |
+| `bob gaps note` TEXT completion | Gap |
+| Obsidian Gap Note card USED BEFORE band | Gap |
+| Mac gap note card recall band | Gap |
 
 For inline Work Log completion, `capture-parse` marks only the entry summary
 without `[[` with `pomodoro_close_log_summary`. `capture-complete` returns

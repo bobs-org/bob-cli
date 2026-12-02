@@ -13,7 +13,7 @@ use crate::native::env::TestEnvGuard;
 
 use super::{
     classify::{self, is_machine_text},
-    parse, rank, scan, LogKind, Phrase,
+    parse, rank, scan, Excluded, LogKind, Phrase,
 };
 
 #[derive(Debug, Deserialize)]
@@ -24,6 +24,33 @@ struct Vectors {
     rank: Vec<RankCase>,
     machine_samples: Vec<Sample>,
     human_samples: Vec<String>,
+    #[serde(default)]
+    gap_scan: Vec<GapScanCase>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GapScanCase {
+    name: String,
+    daily_date: Option<String>,
+    note: String,
+    expected: Vec<GapExpectedUse>,
+    expected_excluded: GapExpectedExcluded,
+}
+
+#[derive(Debug, Deserialize)]
+struct GapExpectedUse {
+    text: String,
+    key: String,
+    last_used: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GapExpectedExcluded {
+    machine: usize,
+    blank: usize,
+    too_long: usize,
+    copies: usize,
+    unparsed: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -295,7 +322,7 @@ fn parses_direct_children_and_all_four_log_kinds() {
         "    - *2026-11-19 08:00* — Ignore me\r\n",
         "```\r\n",
     );
-    let scan = parse::scan_note(text, today);
+    let scan = parse::scan_note(text, today, None);
     assert_eq!(scan.uses.len(), 4);
     assert!(scan.uses.iter().any(
         |entry| entry.kind == LogKind::Work && entry.key == "athena agent"
@@ -336,7 +363,7 @@ fn reads_stamped_and_legacy_task_log_entries() {
         "    - *2026-11-28 14:32* — Minute cancel\n",
         "    - *2026-10-25* — Legacy cancel\n",
     );
-    let scan = parse::scan_note(text, today);
+    let scan = parse::scan_note(text, today, None);
     let entry = |kind, key: &str| {
         scan.uses
             .iter()
@@ -411,7 +438,7 @@ fn rejects_noncanonical_minute_stamps_in_log_entries() {
         "  - 🗓️ **SCHEDULE LOG**\n",
         "    - *2026-11-28 9:05 · 2026-11-06* — short hour\n",
     );
-    let scan = parse::scan_note(text, today);
+    let scan = parse::scan_note(text, today, None);
     assert!(scan.uses.is_empty());
     assert_eq!(scan.excluded[&LogKind::Work].unparsed, 3);
     assert_eq!(scan.excluded[&LogKind::Schedule].unparsed, 1);
@@ -424,7 +451,7 @@ fn excludes_machine_blank_overlong_and_unparsed_entries() {
     let text = format!(
         "- [ ] Task ^t\n  - 🛠️ **WORK LOG**\n    - *2026-11-19 10:00* — 🎲 automatic\n    - *2026-11-19 09:00* —   \n    - *2026-11-19 08:00* — {long}\n    - malformed log row\n"
     );
-    let scan = parse::scan_note(&text, today);
+    let scan = parse::scan_note(&text, today, None);
     let counts = scan.excluded.get(&LogKind::Work).unwrap();
     assert_eq!(counts.machine, 1);
     assert_eq!(counts.blank, 1);
@@ -531,4 +558,135 @@ fn phrase(text: &str, key: &str, recency_rank: usize, score: f64) -> Phrase {
         score,
         recency_rank,
     }
+}
+
+#[test]
+fn shared_gap_scan_vectors_match() {
+    let vectors = vectors();
+    assert!(!vectors.gap_scan.is_empty(), "gap_scan must carry cases");
+    let today = NaiveDate::from_ymd_opt(2026, 11, 19).unwrap();
+    for case in &vectors.gap_scan {
+        let daily_date = case.daily_date.as_deref().map(|date| {
+            NaiveDate::parse_from_str(date, "%Y-%m-%d").expect("gap daily_date")
+        });
+        let scan = parse::scan_note(&case.note, today, daily_date);
+        let gap_uses = scan
+            .uses
+            .iter()
+            .filter(|entry| entry.kind == LogKind::Gap)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            gap_uses.len(),
+            case.expected.len(),
+            "{}: gap use count",
+            case.name
+        );
+        for (entry, expected) in gap_uses.iter().zip(case.expected.iter()) {
+            assert_eq!(entry.text, expected.text, "{}: text", case.name);
+            assert_eq!(entry.key, expected.key, "{}: key", case.name);
+            assert_eq!(
+                entry.last_used, expected.last_used,
+                "{}: last_used",
+                case.name
+            );
+            assert_eq!(
+                entry.sort_key, expected.last_used,
+                "{}: sort_key",
+                case.name
+            );
+            assert_eq!(entry.stamp, expected.last_used, "{}: stamp", case.name);
+        }
+        let excluded: Excluded = scan
+            .excluded
+            .get(&LogKind::Gap)
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(
+            excluded.machine, case.expected_excluded.machine,
+            "{}: machine",
+            case.name
+        );
+        assert_eq!(
+            excluded.blank, case.expected_excluded.blank,
+            "{}: blank",
+            case.name
+        );
+        assert_eq!(
+            excluded.too_long, case.expected_excluded.too_long,
+            "{}: too_long",
+            case.name
+        );
+        assert_eq!(
+            excluded.copies, case.expected_excluded.copies,
+            "{}: copies",
+            case.name
+        );
+        assert_eq!(
+            excluded.unparsed, case.expected_excluded.unparsed,
+            "{}: unparsed",
+            case.name
+        );
+        if case.name == "gap rows need a canonical daily note" {
+            // Marker entries still scan without a daily date; only gap rows
+            // are gated.
+            assert_eq!(scan.uses.len(), 1, "work entry still scans");
+            assert_eq!(scan.uses[0].kind, LogKind::Work);
+        }
+        if case.name == "work and gap phrases stay in their own kind" {
+            let work = scan
+                .uses
+                .iter()
+                .find(|entry| entry.kind == LogKind::Work)
+                .expect("work phrase");
+            assert_eq!(work.key, "shared phrase");
+            assert_ne!(work.last_used, gap_uses[0].last_used);
+        }
+    }
+}
+
+#[test]
+fn gap_notes_scan_only_canonical_daily_notes_and_dedupe_copies() {
+    let vault = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let _env = TestEnvGuard::set(&[
+        ("XDG_CACHE_HOME", Some(cache.path().as_os_str())),
+        (
+            "BOB_CONFIG_FILE",
+            Some(OsStr::new("/nonexistent/log-recall-gap-test.yml")),
+        ),
+    ]);
+    fs::create_dir_all(vault.path().join("2026")).unwrap();
+    // Two identical rows share one (kind, stamp, key): the second is a copy.
+    // A matching Work Log entry keeps its own kind entry.
+    fs::write(
+        vault.path().join("2026/20261119.md"),
+        concat!(
+            "- [ ] Task ^work\n",
+            "  - 🛠️ **WORK LOG**\n",
+            "    - *2026-11-19 10:00* — shared phrase\n",
+            "\n## Gaps\n\n",
+            "- **0845** shared phrase\n",
+            "- **0845** shared phrase\n",
+        ),
+    )
+    .unwrap();
+    // The same rows outside a canonical daily note never scan.
+    fs::write(
+        vault.path().join("scratch.md"),
+        "## Gaps\n\n- **0845** shared phrase\n",
+    )
+    .unwrap();
+    let catalog = scan::load(vault.path(), None).unwrap();
+    let gap = catalog.phrases_for(LogKind::Gap);
+    assert_eq!(gap.len(), 1);
+    assert_eq!(gap[0].key, "shared phrase");
+    assert_eq!(gap[0].text, "shared phrase");
+    assert_eq!(gap[0].uses, 1);
+    assert_eq!(gap[0].last_used, "2026-11-19 08:45");
+    assert_eq!(catalog.excluded_for(LogKind::Gap).copies, 1);
+    let work = catalog.phrases_for(LogKind::Work);
+    assert!(work.iter().any(|row| row.key == "shared phrase"));
+    // A second load hits the versioned cache and keeps the gap catalog.
+    let cached = scan::load(vault.path(), None).unwrap();
+    assert_eq!(cached.phrases_for(LogKind::Gap), gap);
 }

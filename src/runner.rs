@@ -786,7 +786,7 @@ const RELATIONS_MEMBERS: &[Member] = &[
 
 const LOGS_MEMBERS: &[Member] = &[Member {
     name: "list",
-    about: "List reusable phrases from task logs (default)",
+    about: "List reusable phrases from task logs and Gap Notes (default)",
     leaf: Leaf {
         native_command: NativeCommand::LogsList,
         script_command: None,
@@ -1216,7 +1216,7 @@ const SUBCOMMANDS: &[Subcommand] = &[
     },
     Subcommand {
         name: "logs",
-        about: "List and search phrase history from task logs",
+        about: "List and search phrase history from task logs and Gap Notes",
         section: Section::TasksAndProjects,
         target: Target::Group(Group {
             members: LOGS_MEMBERS,

@@ -9,14 +9,17 @@ use chrono::{Local, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::native::{capture_dependency_tasks, collect_done, env as bob_env};
+use crate::native::{
+    capture_dependency_tasks, collect_done, env as bob_env,
+    task_status_hooks::canonical_daily_date,
+};
 
 use super::{
     parse::{self, LogUse, NoteScan},
     rank, Excluded, LogCatalog, LogKind, Phrase,
 };
 
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
 const STALE_TMP_SECS: u64 = 10 * 60;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -91,9 +94,11 @@ pub(crate) fn load(
             _ => {
                 let scan = match fs::read(&absolute) {
                     Ok(contents) => match String::from_utf8(contents) {
-                        Ok(text) => {
-                            parse::scan_note(&text, Local::now().date_naive())
-                        }
+                        Ok(text) => parse::scan_note(
+                            &text,
+                            Local::now().date_naive(),
+                            canonical_daily_date(&relative),
+                        ),
                         Err(_) => NoteScan {
                             excluded: BTreeMap::new(),
                             warnings: vec![format!(
