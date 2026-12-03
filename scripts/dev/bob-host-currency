@@ -36,7 +36,9 @@ Probes:
 
 Hosts are queried through the configured Tailscale SSH aliases athena, apollo,
 and mac. Each SSH attempt is limited to 10 seconds. An unreachable host is
-reported as unknown and causes a nonzero exit.
+reported as unknown and causes a nonzero exit. The remote check appends
+~/.cargo/bin, where just install puts bob, to the non-interactive SSH PATH,
+so a host whose login shell omits it is still probed.
 
 Examples:
   bob-host-currency --commit 37b2080e --plugin bob-ledger-tools=bob-task-drawer-dual-read-v1
@@ -280,8 +282,14 @@ version_at_least() {
 }
 
 # The remote script is POSIX sh read from stdin, so it runs the same under
-# every login shell. Plugin ids and markers are validated above.
-remote_script='version=$(bob --version 2>/dev/null) || version=
+# every login shell. Non-interactive SSH may omit ~/.cargo/bin, where
+# just install puts bob, so append it as a fallback; a bob earlier on PATH
+# still wins. Plugin ids and markers are validated above.
+remote_script='case ":$PATH:" in
+    *":$HOME/.cargo/bin:"*) ;;
+    *) PATH="$PATH:$HOME/.cargo/bin"; export PATH ;;
+esac
+version=$(bob --version 2>/dev/null) || version=
 printf "VERSION=%s\n" "$version"
 '
 for plugin in "${plugins[@]}"; do
