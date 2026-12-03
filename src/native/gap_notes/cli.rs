@@ -705,6 +705,10 @@ fn execute_check(matches: &ArgMatches) -> Result<CheckReport, GapError> {
             .count();
         let (day, join, _) = read_day(&contents, date, today, now, threshold);
         let policy = day_policy(date, today, now);
+        let vault_flag = matches
+            .get_one::<OsString>("bob-dir")
+            .is_some()
+            .then(|| vault.clone());
         let findings = check_findings(
             &contents,
             &sections,
@@ -713,6 +717,7 @@ fn execute_check(matches: &ArgMatches) -> Result<CheckReport, GapError> {
             &policy,
             date,
             today,
+            vault_flag.as_deref(),
         );
         days.push(CheckDay {
             date: date.format("%Y-%m-%d").to_string(),
@@ -761,6 +766,7 @@ fn check_findings(
     policy: &DaySpanPolicy,
     date: NaiveDate,
     today: NaiveDate,
+    vault: Option<&Path>,
 ) -> Vec<CheckFinding> {
     let mut findings = Vec::new();
     let source_lines = contents.lines().collect::<Vec<_>>();
@@ -778,15 +784,30 @@ fn check_findings(
             if let Some(movement) = &move_to {
                 message.push_str(&format!("; can move to {}", movement.at));
             }
-            let fix = if let Some(movement) = &move_to {
-                Some(fix_move_command(
-                    date,
-                    today,
-                    note.at,
-                    movement.at.as_str(),
-                ))
+            // A fix command must address the exact inspected row. Rows
+            // that `bob gaps note` cannot target (duplicates or later
+            // sections) get hand-edit guidance instead of a command.
+            let writable =
+                finding_row_is_writable(sections, note.at, note.line);
+            let fix = if writable {
+                if let Some(movement) = &move_to {
+                    Some(fix_move_command(
+                        date,
+                        today,
+                        note.at,
+                        movement.at.as_str(),
+                        vault,
+                    ))
+                } else {
+                    Some(fix_clear_command(date, today, note.at, vault))
+                }
             } else {
-                Some(fix_clear_command(date, today, note.at))
+                message.push_str(&format!(
+                    "; {} — edit line {} by hand",
+                    unwritable_reason(sections, note.at),
+                    note.line
+                ));
+                None
             };
             findings.push(CheckFinding {
                 code: "covered".to_string(),
@@ -808,14 +829,32 @@ fn check_findings(
         for note in &join.outside {
             let code = note.reason.as_str();
             let severity = if code == "future" { "warning" } else { "error" };
+            let writable =
+                finding_row_is_writable(sections, note.at, note.line);
+            let (message, fix) = if writable {
+                (
+                    outside_reason(code).to_string(),
+                    Some(fix_clear_command(date, today, note.at, vault)),
+                )
+            } else {
+                (
+                    format!(
+                        "{}; {} — edit line {} by hand",
+                        outside_reason(code),
+                        unwritable_reason(sections, note.at),
+                        note.line
+                    ),
+                    None,
+                )
+            };
             findings.push(CheckFinding {
                 code: code.to_string(),
                 severity: severity.to_string(),
                 line: note.line,
                 at: Some(format_hhmm(note.at)),
                 text: note.text.clone(),
-                message: outside_reason(code).to_string(),
-                fix: Some(fix_clear_command(date, today, note.at)),
+                message,
+                fix,
                 session: None,
                 move_to: None,
             });
@@ -861,8 +900,109 @@ fn check_findings(
     findings
 }
 
-fn fix_clear_command(date: NaiveDate, today: NaiveDate, at: i64) -> String {
+/// Whether `bob gaps note -a PIN` addresses the exact inspected row:
+/// the pin is unique across every `## Gaps` section, lives in the first
+/// section, is not a duplicate, and the finding line is that row.
+fn finding_row_is_writable(
+    sections: &[super::parse::GapsSection],
+    pin: i64,
+    line: usize,
+) -> bool {
+    let Ok(needle) = u16::try_from(pin) else {
+        return false;
+    };
+    let Some(first) = sections.first() else {
+        return false;
+    };
+    let Some(hit) = first.rows.iter().find(|row| {
+        row.kind == super::parse::GapRowKind::Note
+            && row.minutes == Some(needle)
+    }) else {
+        return false;
+    };
+    if hit.duplicate_pin || hit.line != line {
+        return false;
+    }
+    let mut count = 0;
+    for section in sections {
+        for row in &section.rows {
+            if row.kind == super::parse::GapRowKind::Note
+                && row.minutes == Some(needle)
+            {
+                count += 1;
+            }
+        }
+    }
+    count == 1
+}
+
+/// Line-specific reason when a row cannot be addressed safely.
+fn unwritable_reason(
+    sections: &[super::parse::GapsSection],
+    pin: i64,
+) -> &'static str {
+    let Ok(needle) = u16::try_from(pin) else {
+        return "unaddressable pin";
+    };
+    for (index, section) in sections.iter().enumerate() {
+        for row in &section.rows {
+            if row.kind == super::parse::GapRowKind::Note
+                && row.minutes == Some(needle)
+                && (row.duplicate_pin || index != 0)
+            {
+                if row.duplicate_pin {
+                    return "duplicate pin";
+                }
+                return "row is in a later ## Gaps section";
+            }
+        }
+    }
+    "row is not in the first ## Gaps section"
+}
+
+fn shell_quote(value: &str) -> String {
+    let is_safe = !value.is_empty()
+        && value.bytes().all(|byte| {
+            matches!(
+                byte,
+                b'A'..=b'Z'
+                    | b'a'..=b'z'
+                    | b'0'..=b'9'
+                    | b'_'
+                    | b'.'
+                    | b'/'
+                    | b':'
+                    | b'@'
+                    | b'%'
+                    | b'+'
+                    | b'='
+                    | b','
+                    | b'-'
+            )
+        });
+    if is_safe {
+        return value.to_string();
+    }
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn vault_flag(vault: Option<&Path>) -> String {
+    match vault {
+        Some(path) => {
+            format!(" -b {}", shell_quote(&path.to_string_lossy()))
+        }
+        None => String::new(),
+    }
+}
+
+fn fix_clear_command(
+    date: NaiveDate,
+    today: NaiveDate,
+    at: i64,
+    vault: Option<&Path>,
+) -> String {
     let mut command = String::from("bob gaps note");
+    command.push_str(&vault_flag(vault));
     if date != today {
         command.push_str(&format!(" -D {}", date.format("%Y-%m-%d")));
     }
@@ -875,8 +1015,10 @@ fn fix_move_command(
     today: NaiveDate,
     from: i64,
     to: &str,
+    vault: Option<&Path>,
 ) -> String {
     let mut command = String::from("bob gaps note");
+    command.push_str(&vault_flag(vault));
     if date != today {
         command.push_str(&format!(" -D {}", date.format("%Y-%m-%d")));
     }

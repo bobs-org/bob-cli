@@ -71,13 +71,13 @@ A note row never creates a task mention: it is note prose.
 The writer API covers four operations. `upsert(pin, text)` replaces the
 text when the pin already exists, keeping the children, and otherwise
 inserts sorted. `clear(pin)` removes the row and its children, and removes
-the heading when the section empties. `move_pin(from, to)` rewrites the
-row's bold pin to canonical `**HHMM**`, keeps the text and child subtree
-byte for byte, and moves the subtree to its sorted slot with the same
-`insert_index` rule `upsert` uses. It preserves CRLF and the section's
-line count. `create` happens implicitly on the first upsert: the section
-is appended at end of file, separated from the content above by one blank
-line.
+the heading when the section empties. `move_pin(from, to)` replaces only
+the row's bold clock token with canonical `**HHMM**`, preserving the
+suffix after the closing bold marker, children, CRLF/LF, and the original
+final-newline state byte for byte, and moves the subtree to its sorted
+slot with the same `insert_index` rule `upsert` uses. `create` happens
+implicitly on the first upsert: the section is appended at end of file,
+separated from the content above by one blank line.
 
 Placement keeps the section trailing on purpose: writers insert right
 after `## Pomodoros` only for Snoozed, so Gaps stays last either way.
@@ -112,8 +112,13 @@ or warning-only report, and 2 for usage errors.
 
 Each finding includes its code, severity, source line, pin when available,
 text, and explanation. Covered notes include their session; a ledger-proven
-move also includes `move_to` and an exact `bob gaps note -a FROM -m TO`
-command. Other covered and outside notes offer an exact clear command.
+move also includes `move_to` and an exact fix command
+(`bob gaps note [-b DIR] [-D DAY] -a FROM -m TO`). Other covered and
+outside notes offer an exact clear command with the same vault and date
+qualification. The vault flag appears only when `-b/--bob-dir` was
+supplied, shell-quoted when it contains spaces. Rows that `bob gaps note`
+cannot address safely — duplicates or rows in a later `## Gaps` section —
+offer no destructive fix and name their line for a hand edit instead.
 Row errors name the line and require a hand edit. `future`, `too_long`, and
 `duplicate_section` are warnings; covered, outside, duplicate-pin, malformed,
 and indented-row findings are errors. Reconcile moves today's proven notes
@@ -261,9 +266,13 @@ that was attached before the write and is covered after it:
    pass.
 2. The note moves to `m` when all of these hold:
    - `m` is before the stretch's pre-write end.
-   - The note would own at least 5 minutes from `m`. The 5-minute floor
-     does not apply when the note continues today's live open tail (its
-     pre-write stretch ran to the tail's live edge, which keeps growing).
+   - The slice the note would actually own after the write — from `m`
+     to the next session, the next attached pin in the same post-write
+     gap or live tail, and the pre-write stretch end — is at least 5
+     minutes. The 5-minute floor does not apply only when the note
+     continues its original live-edge stretch into the actual post-write
+     live tail. A short closed gap is never skipped to reach a later
+     one, and a note never moves past its old stretch.
    - The pin has no duplicate row, and the row is in the first `## Gaps`
      section.
 3. Otherwise the note is **spent**. It stays covered, and capture keeps
@@ -282,8 +291,11 @@ hold:
 
 1. No session starts strictly inside `(pin, q)`.
 2. `q` starts a gap segment or today's live open tail.
-3. The destination has no attached note.
-4. The destination is a real gap.
+3. The destination pin is not taken, and the destination gap holds no
+   attached notes anywhere inside it — including a later first pin that
+   owns its head and any notes in the live tail.
+4. The destination is a real gap: a numbered gap of at least 5 minutes,
+   or today's live open tail.
 5. No later covered pin inside `S` also qualifies; the latest pin wins.
 6. The pin has no duplicate row, and the row is in the first section.
 
@@ -335,8 +347,8 @@ Capture follows before staging `-g`, so `-g` and the offer engine see
 the followed ledger. The follow step runs only when the day file changed,
 with the write basis, and writes the move back into the staged day file
 so it commits atomically. It reuses the before/after joins that
-`gap_note_covered` already computes, so the lane gains no extra day-span
-work.
+`gap_note_covered` already computes and reuses the post-write day for
+move receipts, so the lane gains no extra day-span work.
 
 Human output prints one dim line per move after the success lines and
 before the offer hint: `◦ gap note 11:55 → 12:10 · More procrastinating

@@ -335,3 +335,212 @@ fn list_shows_proven_move_hint_and_checker_help() {
     assert!(text.contains("-D, --date"));
     assert!(text.contains("-r, --range"));
 }
+
+#[test]
+fn check_and_list_agree_mid_gap_owned_destination_is_not_movable() {
+    let vault = vault();
+    let body = concat!(
+        "## Pomodoros\n\n",
+        "- [x] (**0800-0900** [t:: 60m]) — MEET\n",
+        "- [x] (**1100-1200** [t:: 60m]) — BUILD\n\n",
+        "## Gaps\n\n",
+        "- **0830** covered\n",
+        "- **0930** owns head\n",
+    );
+    write_day(vault.path(), "2026-12-01", body);
+    let check = run(
+        vault.path(),
+        &["gaps", "check", "-D", "2026-12-01", "-f", "json"],
+    );
+    assert_eq!(check.status.code(), Some(1));
+    let report = parse_json(&check);
+    let finding = report["days"][0]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|finding| finding["at"] == "08:30")
+        .expect("covered 08:30 finding");
+    assert_eq!(finding["code"], "covered");
+    assert!(finding.get("move_to").is_none(), "{finding}");
+    assert!(
+        finding["fix"]
+            .as_str()
+            .is_some_and(|fix| fix.contains("-a 0830 -c")),
+        "covered without a proven move clears: {finding}"
+    );
+
+    let list = run(
+        vault.path(),
+        &["gaps", "list", "-D", "2026-12-01", "-f", "json"],
+    );
+    assert_success(&list);
+    let list_report = parse_json(&list);
+    let covered = list_report["covered"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["at"] == "08:30")
+        .expect("covered 08:30 entry");
+    assert!(covered.get("move_to").is_none(), "{covered}");
+}
+
+#[test]
+fn move_preserves_authored_bytes_with_noncanonical_spacing() {
+    let vault = vault();
+    let date = "2026-12-01";
+    let body = "## Pomodoros\n\n- [x] (**0800-0900** [t:: 60m]) — MEET\n- [x] (**1100-1200** [t:: 60m]) — BUILD\n\n## Gaps\n\n- **8:30**  coffee  \n  - oat milk\n- **1115** lunch";
+    write_day(vault.path(), date, body);
+    let path = vault.path().join("2026/20261201.md");
+    let before = std::fs::read_to_string(&path).expect("read day");
+    assert!(!before.ends_with('\n'), "fixture has no final newline");
+
+    let moved = run(
+        vault.path(),
+        &[
+            "gaps", "note", "-D", date, "-a", "0830", "-m", "0900", "-f",
+            "json",
+        ],
+    );
+    assert_success(&moved);
+    let after = std::fs::read_to_string(&path).expect("read day");
+    assert!(
+        after.contains("- **0900**  coffee  \n  - oat milk"),
+        "suffix spacing and children travel byte for byte:\n{after}"
+    );
+    assert!(
+        !after.ends_with('\n'),
+        "original missing final newline is preserved:\n{after:?}"
+    );
+    assert!(!after.contains("- **0830**") && !after.contains("- **8:30**"));
+    assert!(after.contains("- **1115** lunch"));
+}
+
+#[test]
+fn check_fix_with_spaced_vault_targets_only_the_inspected_row() {
+    let base = vault();
+    let spaced = base.path().join("vault with spaces");
+    std::fs::create_dir_all(&spaced).expect("spaced vault dir");
+    write_file(
+        &spaced.join(".obsidian/plugins/obsidian-tasks-plugin/data.json"),
+        r##"{"taskFormat":"dataview","globalFilter":"#task"}"##,
+    );
+    write_file(
+        &spaced.join("bob-config.yml"),
+        "timezone: America/New_York\n",
+    );
+    let body = movable_body("");
+    write_day(&spaced, "2026-12-01", &body);
+
+    let output = bob_command()
+        .args([
+            "gaps",
+            "check",
+            "-b",
+            &spaced.to_string_lossy(),
+            "-D",
+            "2026-12-01",
+            "-f",
+            "json",
+        ])
+        .env("BOB_NOW", NOW)
+        .env("BOB_CONFIG_FILE", spaced.join("bob-config.yml"))
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("run bob");
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value =
+        serde_json::from_str(stdout(&output).trim()).expect("valid JSON");
+    let finding = &report["days"][0]["findings"][0];
+    let fix = finding["fix"].as_str().expect("fix command");
+    assert!(
+        fix.contains("-b '") && fix.contains("vault with spaces"),
+        "spaced vault is shell-quoted in the fix: {fix}"
+    );
+    assert!(
+        fix.contains("-D 2026-12-01") && fix.contains("-a 0830 -m 0900"),
+        "fix keeps the date qualification and exact pins: {fix}"
+    );
+
+    let path = spaced.join("2026/20261201.md");
+    let before = std::fs::read_to_string(&path).expect("read day");
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            "{} gaps note -b '{}' -D 2026-12-01 -a 0830 -m 0900",
+            env!("CARGO_BIN_EXE_bob"),
+            spaced.to_string_lossy().replace('\'', "'\\''")
+        ))
+        .env("BOB_NOW", NOW)
+        .env("BOB_CONFIG_FILE", spaced.join("bob-config.yml"))
+        .env("NO_COLOR", "1")
+        .status()
+        .expect("run fix through sh");
+    assert!(status.success());
+    let after = std::fs::read_to_string(&path).expect("read day");
+    assert!(after.contains("- **0900** procrastinating"), "{after}");
+    assert!(!after.contains("- **0830** procrastinating"), "{after}");
+    assert!(
+        after.contains("keep this detail"),
+        "the fix keeps the moved row's children:\n{before}\n{after}"
+    );
+}
+
+#[test]
+fn check_duplicate_and_later_section_rows_offer_no_destructive_fix() {
+    let vault = vault();
+    let body = concat!(
+        "## Pomodoros\n\n",
+        "- [x] (**0800-0900** [t:: 60m]) — MEET\n",
+        "- [x] (**1100-1200** [t:: 60m]) — BUILD\n\n",
+        "## Gaps\n\n",
+        "- **0830** first\n",
+        "- **0830** duplicate\n",
+        "\n## Gaps\n\n",
+        "- **0845** later section\n",
+    );
+    write_day(vault.path(), "2026-12-01", body);
+    let output = run(
+        vault.path(),
+        &["gaps", "check", "-D", "2026-12-01", "-f", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let report = parse_json(&output);
+    let findings = report["days"][0]["findings"].as_array().unwrap();
+    let duplicate_rows = findings
+        .iter()
+        .filter(|finding| {
+            (finding["line"] == 10 || finding["line"] == 11)
+                && finding["code"] == "covered"
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        duplicate_rows.len() == 2,
+        "duplicate rows are reported: {findings:?}"
+    );
+    for finding in &duplicate_rows {
+        assert!(
+            finding.get("fix").is_none_or(|fix| fix.is_null()),
+            "duplicate rows offer no destructive fix: {finding}"
+        );
+        assert!(
+            finding["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("by hand")),
+            "duplicate rows get hand-edit guidance: {finding}"
+        );
+    }
+    let later = findings
+        .iter()
+        .find(|finding| finding["line"] == 15)
+        .expect("later-section row");
+    assert!(
+        later.get("fix").is_none_or(|fix| fix.is_null()),
+        "later-section rows offer no destructive fix: {later}"
+    );
+    assert!(
+        later["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("by hand")),
+        "later-section rows get hand-edit guidance: {later}"
+    );
+}

@@ -23,7 +23,8 @@ pub(crate) struct AttachedNote {
     pub(crate) minutes: i64,
 }
 
-/// A pin that a session interval covers. Kept, never moved.
+/// A pin that a session interval covers. The follow engine may move
+/// it forward to the rest of its stretch; otherwise it stays covered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CoveredNote {
     pub(crate) at: i64,

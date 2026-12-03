@@ -151,6 +151,37 @@ fn settled_meet_moves_a_gap_note_on_the_write_basis() {
 }
 
 #[test]
+fn reconcile_agrees_mid_gap_owned_destination_is_not_movable() {
+    let temp = TempDir::new("bob-cli-reconcile-gap-note-mid-owned");
+    let vault = temp.path().join("vault");
+    let daily = vault.join("2026/20260716.md");
+    write_config(&vault);
+    write_file(
+        &daily,
+        concat!(
+            "# Daily\n\n",
+            "## Pomodoros\n\n",
+            "- [x] (**0800-0900** [t:: 60m]) — MEET\n",
+            "- [x] (**1100-1200** [t:: 60m]) — BUILD\n",
+            "\n## Gaps\n\n",
+            "- **0830** covered\n",
+            "- **0930** owns head\n",
+        ),
+    );
+
+    let output =
+        run_reconcile(&vault, &daily, "2026-07-16 14:00", "json", true);
+    assert_success(&output);
+    let json: serde_json::Value =
+        serde_json::from_slice(stdout(&output).trim().as_bytes())
+            .expect("mid-gap reconcile JSON");
+    assert!(
+        json["gap_notes_moved"].as_array().unwrap().is_empty(),
+        "a destination gap with a later pin owns its head: {json}"
+    );
+}
+
+#[test]
 fn reconcile_leaves_unprovable_covered_gap_notes_and_respects_quiet_period() {
     let temp = TempDir::new("bob-cli-reconcile-gap-note-unproven");
     let vault = temp.path().join("vault");

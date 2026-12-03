@@ -254,8 +254,29 @@ fn coverage_bp(tracked: i64, span: i64) -> Option<u32> {
     u32::try_from(bp).ok()
 }
 
+thread_local! {
+    /// Day-span `compute` calls on this thread. The Gap Note follow
+    /// stage reuses the caller's day and must not add to it.
+    static COMPUTE_CALLS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Number of `compute` calls on this thread. Test-only guard for the
+/// follow stage's zero-additional-work contract.
+#[cfg(test)]
+pub(crate) fn test_compute_calls() -> usize {
+    COMPUTE_CALLS.with(|slot| slot.get())
+}
+
+/// Reset the thread-local `compute` counter. Test-only.
+#[cfg(test)]
+pub(crate) fn test_reset_compute_calls() {
+    COMPUTE_CALLS.with(|slot| slot.set(0));
+}
+
 /// Canonical computation over explicit rows and policy.
 pub(crate) fn compute(rows: &[SpanRow], policy: &DaySpanPolicy) -> DaySpan {
+    COMPUTE_CALLS.with(|slot| slot.set(slot.get().saturating_add(1)));
     let now = policy.now_minutes.clamp(0, 1440);
     let mut warnings: Vec<Warning> = Vec::new();
 

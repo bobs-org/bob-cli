@@ -7,7 +7,7 @@
 //! and the follow fixture).
 
 pub(crate) mod follow;
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) mod follow_vectors;
 pub(crate) mod insight;
 pub(crate) mod join;
@@ -16,7 +16,7 @@ pub(crate) mod parse;
 // Shared fixture loader stays test-only until the JavaScript twin wires
 // the join group.
 pub(crate) mod cli;
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) mod vectors;
 pub(crate) mod write;
 

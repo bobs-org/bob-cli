@@ -13,8 +13,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::NaiveDate;
-
 use super::join::{self, Join};
 use super::parse::{parse_all_sections, GapsSection};
 use super::write;
@@ -34,9 +32,7 @@ pub(crate) enum FollowScope {
     /// Exact rule only, for a writer that knows before and after.
     Write,
     /// Exact rule for notes attached before, then the ledger rule for
-    /// every other covered note. Used by `bob task reconcile` (phase 3);
-    /// allowed until that phase lands.
-    #[allow(dead_code)]
+    /// every other covered note. Used by `bob task reconcile`.
     Repair,
 }
 
@@ -48,9 +44,7 @@ pub(crate) enum FollowBasis {
 }
 
 impl FollowBasis {
-    /// Basis name for JSON and vectors. Phase 3 reports it; allowed until
-    /// that phase lands.
-    #[allow(dead_code)]
+    /// Basis name for JSON and vectors.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Write => "write",
@@ -94,10 +88,7 @@ pub(crate) struct FollowPlan {
 /// `policy` is the day's span policy at the pinned now both ledgers
 /// share. `Write` applies the exact rule only; `Repair` applies the
 /// exact rule to notes attached in `before`, then the ledger rule to
-/// every other covered note. Phase 3 (reconcile) calls this with
-/// `Repair`; the vector tests call it with both scopes. Allowed until
-/// those callers land.
-#[allow(dead_code)]
+/// every other covered note.
 pub(crate) fn plan(
     before: Option<&str>,
     after: &str,
@@ -114,13 +105,14 @@ pub(crate) fn plan(
         &after_join,
         &after_sections,
         scope,
-        policy,
     )
 }
 
 /// Plan with precomputed joins, sharing the caller's day-span work.
 /// `before` carries the pre-write day and join under the same policy;
-/// `after_*` are computed from `after` under `policy`.
+/// `after_*` are computed from `after` under that policy. Pin moves
+/// never change sessions, so this reuses `after_day` without any new
+/// day-span computation.
 pub(crate) fn plan_with_joins(
     before: Option<(&DaySpan, &Join)>,
     after: &str,
@@ -130,6 +122,7 @@ pub(crate) fn plan_with_joins(
     policy: &DaySpanPolicy,
     scope: FollowScope,
 ) -> FollowPlan {
+    let _ = policy;
     plan_with_computed_ref(
         before,
         after,
@@ -137,14 +130,11 @@ pub(crate) fn plan_with_joins(
         after_join,
         after_sections,
         scope,
-        policy,
     )
 }
 
 /// The ledger-basis answer for one pin, proven from the current ledger
-/// alone. Used by `bob gaps check` and `bob gaps list` without writing
-/// (phase 2); allowed until those callers land.
-#[allow(dead_code)]
+/// alone. Used by `bob gaps check` and `bob gaps list` without writing.
 pub(crate) fn proven_move(
     contents: &str,
     policy: &DaySpanPolicy,
@@ -184,7 +174,6 @@ fn plan_with_computed_ref(
     after_join: &Join,
     after_sections: &[GapsSection],
     scope: FollowScope,
-    policy: &DaySpanPolicy,
 ) -> FollowPlan {
     let mut moves: Vec<(i64, i64, FollowBasis)> = Vec::new();
     let mut spent: Vec<FollowSpent> = Vec::new();
@@ -208,14 +197,46 @@ fn plan_with_computed_ref(
                 // Pin is not covered after all (no containing session).
                 continue;
             };
-            let tail_continues = info.live
-                && before_live_end.is_some_and(|live_end| info.end == live_end);
+            if end >= info.end {
+                spent.push(FollowSpent {
+                    at: *pin,
+                    text: covered.text.clone(),
+                    line: covered.line,
+                });
+                continue;
+            }
+            if !pin_movable(after_sections, *pin) {
+                spent.push(FollowSpent {
+                    at: *pin,
+                    text: covered.text.clone(),
+                    line: covered.line,
+                });
+                continue;
+            }
+            // The slice the note would actually own after the write,
+            // bounded by the next session, the next attached pin, and
+            // the pre-write stretch end. Never skip a short gap to
+            // reach a later one or move past the old stretch.
+            let Some((slice_end, is_live_slice)) =
+                write_slice_end(after_day, after_join, end, info.end)
+            else {
+                spent.push(FollowSpent {
+                    at: *pin,
+                    text: covered.text.clone(),
+                    line: covered.line,
+                });
+                continue;
+            };
+            // The floor is exempt only when the note continues its
+            // original live-edge stretch into the actual post-write
+            // live tail.
+            let continues_tail = info.live
+                && before_live_end.is_some_and(|live_end| info.end == live_end)
+                && is_live_slice
+                && live_contains(after_day, end);
             let owns_floor =
-                (info.end - end) >= FOLLOW_FLOOR_MINUTES || tail_continues;
-            let movable = end < info.end
-                && owns_floor
-                && pin_movable(after_sections, *pin);
-            if movable {
+                (slice_end - end) >= FOLLOW_FLOOR_MINUTES || continues_tail;
+            if owns_floor {
                 moves.push((*pin, end, FollowBasis::Write));
             } else {
                 spent.push(FollowSpent {
@@ -226,7 +247,7 @@ fn plan_with_computed_ref(
             }
         }
         if scope == FollowScope::Write {
-            return apply_moves(after, after_day, moves, spent, policy);
+            return apply_moves(after, after_day, moves, spent);
         }
         // Repair scope continues to the ledger rule for the rest.
         let mut ledger = ledger_moves_for(
@@ -240,7 +261,7 @@ fn plan_with_computed_ref(
         for candidate in ledger {
             moves.push((candidate.from, candidate.to, FollowBasis::Ledger));
         }
-        return apply_moves(after, after_day, moves, spent, policy);
+        return apply_moves(after, after_day, moves, spent);
     }
 
     // No before ledger: Write scope plans nothing, Repair scope is
@@ -256,7 +277,7 @@ fn plan_with_computed_ref(
     for candidate in ledger {
         moves.push((candidate.from, candidate.to, FollowBasis::Ledger));
     }
-    apply_moves(after, after_day, moves, spent, policy)
+    apply_moves(after, after_day, moves, spent)
 }
 
 fn attached_map(join: &Join) -> BTreeMap<i64, StretchInfo> {
@@ -346,17 +367,85 @@ fn pin_movable(sections: &[GapsSection], pin: i64) -> bool {
     hits.len() == 1 && hits[0] == 0 && !sections.is_empty()
 }
 
-fn attached_at(join: &Join) -> BTreeSet<i64> {
-    let mut set = BTreeSet::new();
-    for (_, _, notes) in &join.attached {
-        for note in notes {
-            set.insert(note.at);
+fn live_contains(day: &DaySpan, at: i64) -> bool {
+    match &day.live {
+        Some(LiveView::OpenGap { since, minutes, .. }) => {
+            *since <= at && at < *since + *minutes
+        }
+        _ => false,
+    }
+}
+
+fn next_session_start(sessions: &[(i64, i64)], after: i64) -> Option<i64> {
+    sessions
+        .iter()
+        .filter_map(|(start, _)| (*start > after).then_some(*start))
+        .min()
+}
+
+/// The slice a write-basis candidate at `candidate` would actually own
+/// after the write: from `candidate` to the next session, the next
+/// attached pin in the same post-write gap or live tail, and the
+/// pre-write stretch end. Returns the slice end and whether the slice
+/// is the live tail.
+fn write_slice_end(
+    after_day: &DaySpan,
+    after_join: &Join,
+    candidate: i64,
+    pre_end: i64,
+) -> Option<(i64, bool)> {
+    if live_contains(after_day, candidate) {
+        let (since, live_end) = match &after_day.live {
+            Some(LiveView::OpenGap { since, minutes, .. }) => {
+                (*since, *since + *minutes)
+            }
+            _ => return None,
+        };
+        let _ = since;
+        let next_pin = after_join
+            .live
+            .iter()
+            .filter_map(|note| (note.at > candidate).then_some(note.at))
+            .min();
+        let mut slice_end = live_end.min(pre_end);
+        if let Some(pin) = next_pin {
+            slice_end = slice_end.min(pin);
+        }
+        return Some((slice_end, true));
+    }
+    // A session end is the next gap's start; fall back to containing
+    // the candidate when the ledger merged or trimmed around it.
+    let mut gap_hit: Option<(i64, i64)> = None;
+    for segment in &after_day.segments {
+        if let Segment::Gap(gap) = segment {
+            if gap.start == candidate {
+                gap_hit = Some((gap.start, gap.end));
+                break;
+            }
+            if gap_hit.is_none()
+                && gap.start <= candidate
+                && candidate < gap.end
+            {
+                gap_hit = Some((gap.start, gap.end));
+            }
         }
     }
-    for note in &join.live {
-        set.insert(note.at);
+    let (gap_start, gap_end) = gap_hit?;
+    let next_pin = after_join
+        .notes_for_gap(gap_start, gap_end)
+        .iter()
+        .filter_map(|note| (note.at > candidate).then_some(note.at))
+        .min();
+    let sessions = sessions_of(after_day);
+    let next_session = next_session_start(&sessions, candidate);
+    let mut slice_end = gap_end.min(pre_end);
+    if let Some(start) = next_session {
+        slice_end = slice_end.min(start);
     }
-    set
+    if let Some(pin) = next_pin {
+        slice_end = slice_end.min(pin);
+    }
+    Some((slice_end, false))
 }
 
 fn gap_at_start(day: &DaySpan, at: i64) -> Option<(i64, i64, i64)> {
@@ -392,7 +481,6 @@ fn ledger_moves_for(
     exclude: &BTreeSet<i64>,
 ) -> Vec<FollowMove> {
     let sessions = sessions_of(day);
-    let attached = attached_at(join);
     // Group covered pins by their proving session so the latest pin
     // inside one session wins.
     let mut by_session: BTreeMap<(i64, i64, usize), Vec<i64>> = BTreeMap::new();
@@ -439,7 +527,7 @@ fn ledger_moves_for(
                     session_end,
                     &sessions,
                     day,
-                    &attached,
+                    join,
                     sections,
                 )
             })
@@ -476,14 +564,13 @@ fn ledger_moves_for(
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn ledger_proven(
     pin: i64,
     session_start: i64,
     session_end: i64,
     sessions: &[(i64, i64)],
     day: &DaySpan,
-    attached: &BTreeSet<i64>,
+    join: &Join,
     sections: &[GapsSection],
 ) -> bool {
     let _ = session_start;
@@ -499,28 +586,40 @@ fn ledger_proven(
     // The destination starts a gap segment or today's live tail.
     let gap = gap_at_start(day, destination);
     let live = live_since(day);
-    let dest_gap_minutes = if let Some((_, _, minutes)) = gap {
-        Some(minutes)
-    } else {
-        None
-    };
     let starts_gap = gap.is_some();
     let starts_live = live.is_some_and(|since| since == destination);
     if !starts_gap && !starts_live {
         return false;
     }
-    // The destination holds no attached note.
-    if attached.contains(&destination) {
-        return false;
+    // The destination pin is not taken by any note row. The follow
+    // engine never plans onto a taken pin; the CLI refuses instead.
+    if let Ok(dest_u16) = u16::try_from(destination) {
+        let taken =
+            sections
+                .iter()
+                .flat_map(|section| &section.rows)
+                .any(|row| {
+                    row.kind == super::parse::GapRowKind::Note
+                        && row.minutes == Some(dest_u16)
+                });
+        if taken {
+            return false;
+        }
     }
-    // The destination is a real gap: a numbered gap of at least five
-    // minutes, or today's live open tail.
-    let real = if starts_live {
-        true
-    } else {
-        dest_gap_minutes.is_some_and(|minutes| minutes >= MIN_FILL_GAP_MINUTES)
-    };
-    if !real {
+    // The destination gap holds no attached notes anywhere inside it,
+    // including a later first pin that owns its head and any notes in
+    // the live tail. Stealing that time would hide another note's
+    // stretch.
+    if starts_gap {
+        let (gap_start, gap_end, minutes) =
+            gap.expect("starting gap has geometry");
+        if !join.notes_for_gap(gap_start, gap_end).is_empty() {
+            return false;
+        }
+        if minutes < MIN_FILL_GAP_MINUTES {
+            return false;
+        }
+    } else if !join.live.is_empty() {
         return false;
     }
     // The pin is unique and lives in the first section.
@@ -532,16 +631,43 @@ fn apply_moves(
     after_day: &DaySpan,
     planned: Vec<(i64, i64, FollowBasis)>,
     mut spent: Vec<FollowSpent>,
-    policy: &DaySpanPolicy,
 ) -> FollowPlan {
-    let mut ordered = planned;
-    ordered.sort_by_key(|left| left.0);
-    let mut updated = after.to_string();
-    let mut accepted: Vec<(i64, i64, FollowBasis)> = Vec::new();
-    for (from, to, basis) in ordered {
+    // Write-basis decisions are authoritative: two accepted moves never
+    // claim one destination. Keep the write move on a collision.
+    let mut by_destination: BTreeMap<i64, (i64, FollowBasis)> = BTreeMap::new();
+    for (from, to, basis) in planned {
         if from == to {
             continue;
         }
+        match by_destination.get(&to) {
+            None => {
+                by_destination.insert(to, (from, basis));
+            }
+            Some((_, existing)) => {
+                if *existing == FollowBasis::Ledger
+                    && basis == FollowBasis::Write
+                {
+                    by_destination.insert(to, (from, basis));
+                }
+            }
+        }
+    }
+    let mut ordered: Vec<(i64, i64, FollowBasis)> = by_destination
+        .into_iter()
+        .map(|(to, (from, basis))| (from, to, basis))
+        .collect();
+    ordered.sort_by_key(|left| left.0);
+    if ordered.is_empty() {
+        spent.sort_by_key(|entry| entry.at);
+        return FollowPlan {
+            updated: after.to_string(),
+            moves: Vec::new(),
+            spent,
+        };
+    }
+    let mut updated = after.to_string();
+    let mut accepted: Vec<(i64, i64, FollowBasis)> = Vec::new();
+    for (from, to, basis) in ordered {
         let Ok(from_u16) = u16::try_from(from) else {
             continue;
         };
@@ -575,10 +701,17 @@ fn apply_moves(
             }
         }
     }
-    // Re-join the postimage under the caller's policy so each move
-    // carries its post-move line and the stretch it now owns.
+    // Re-join the postimage reusing the caller's day: pin moves never
+    // change sessions, so no new day-span computation is needed. Only
+    // the note rows are reparsed for final line and slice receipts.
     let mut moves: Vec<FollowMove> = Vec::new();
-    let (_, final_join, _) = join_for(&updated, policy);
+    let updated_lines: Vec<&str> = updated.lines().collect();
+    let updated_sections = parse_all_sections(&updated_lines);
+    let final_join = join::join_sections(
+        after_day,
+        &updated_sections,
+        join::NUMBERING_THRESHOLD_MINUTES,
+    );
     let mut final_slices: BTreeMap<i64, (usize, i64, i64, i64, bool)> =
         BTreeMap::new();
     for (_, _, notes) in &final_join.attached {
@@ -699,14 +832,10 @@ fn gap_geometry(day: &DaySpan, at: i64) -> Option<(i64, i64, bool)> {
     None
 }
 
-#[allow(dead_code)]
-fn _date() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2000, 1, 1).expect("date")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::NaiveDate;
 
     fn policy_today(now: i64) -> DaySpanPolicy {
         DaySpanPolicy::today(
@@ -979,5 +1108,122 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn join_with_policy(
+        contents: &str,
+        policy: &DaySpanPolicy,
+    ) -> (DaySpan, Join, Vec<GapsSection>) {
+        use crate::native::day_span::adapter::adapt_contents;
+        use crate::native::day_span::compute::compute;
+        let rows = adapt_contents(contents);
+        let day = compute(&rows, policy);
+        let lines: Vec<&str> = contents.lines().collect();
+        let sections = parse_all_sections(&lines);
+        let join = join::join_sections(
+            &day,
+            &sections,
+            join::NUMBERING_THRESHOLD_MINUTES,
+        );
+        (day, join, sections)
+    }
+
+    #[test]
+    fn plan_with_joins_adds_no_day_span_work_on_no_move_path() {
+        use crate::native::day_span::compute::{
+            test_compute_calls, test_reset_compute_calls,
+        };
+        let before = concat!(
+            "## Pomodoros\n",
+            "- [x] (**0800-0900** [t:: 60m]) — MEET\n",
+            "## Gaps\n",
+            "- **0900** lunch\n",
+        );
+        let after = concat!(
+            "## Pomodoros\n",
+            "- [x] (**0800-0900** [t:: 60m]) — MEET\n",
+            "- [x] (**0900-1200** [t:: 180m]) — READ\n",
+            "## Gaps\n",
+            "- **0900** lunch\n",
+        );
+        let policy = policy_today(12 * 60);
+        let (after_day, after_join, after_sections) =
+            join_with_policy(after, &policy);
+        let (before_day, before_join, _) = join_with_policy(before, &policy);
+        test_reset_compute_calls();
+        let planned = plan_with_joins(
+            Some((&before_day, &before_join)),
+            after,
+            &after_day,
+            &after_join,
+            &after_sections,
+            &policy,
+            FollowScope::Write,
+        );
+        assert!(planned.moves.is_empty());
+        assert_eq!(
+            test_compute_calls(),
+            0,
+            "follow must reuse the caller day span on a no-move path"
+        );
+    }
+
+    #[test]
+    fn plan_with_joins_adds_no_day_span_work_on_moving_path() {
+        use crate::native::day_span::compute::{
+            test_compute_calls, test_reset_compute_calls,
+        };
+        let before = concat!(
+            "## Pomodoros\n",
+            "- [x] (**1000-1155** [t:: 115m]) — MEET\n",
+            "- [x] (**1300-1330** [t:: 30m]) — BUILD\n",
+            "## Gaps\n",
+            "- **1155** lunch\n",
+        );
+        let after = concat!(
+            "## Pomodoros\n",
+            "- [x] (**1000-1155** [t:: 115m]) — MEET\n",
+            "- [x] (**1155-1210** [t:: 15m]) — READ\n",
+            "- [x] (**1300-1330** [t:: 30m]) — BUILD\n",
+            "## Gaps\n",
+            "- **1155** lunch\n",
+        );
+        let policy = policy_today(13 * 60 + 30);
+        let (after_day, after_join, after_sections) =
+            join_with_policy(after, &policy);
+        let (before_day, before_join, _) = join_with_policy(before, &policy);
+        test_reset_compute_calls();
+        let planned = plan_with_joins(
+            Some((&before_day, &before_join)),
+            after,
+            &after_day,
+            &after_join,
+            &after_sections,
+            &policy,
+            FollowScope::Write,
+        );
+        assert_eq!(planned.moves.len(), 1);
+        assert_eq!(
+            test_compute_calls(),
+            0,
+            "follow must reuse the caller day span on a moving path"
+        );
+    }
+
+    #[test]
+    fn write_and_ledger_plans_are_idempotent() {
+        let after = concat!(
+            "## Pomodoros\n",
+            "- [x] (**1000-1155** [t:: 115m]) — MEET\n",
+            "- [x] (**1155-1210** [t:: 15m]) — READ\n",
+            "- [x] (**1300-1330** [t:: 30m]) — BUILD\n",
+            "## Gaps\n",
+            "- **1210** lunch\n",
+        );
+        let policy = policy_today(13 * 60 + 30);
+        let first = plan(None, after, &policy, FollowScope::Repair);
+        assert!(first.moves.is_empty());
+        assert!(first.spent.is_empty());
+        assert_eq!(first.updated, after);
     }
 }

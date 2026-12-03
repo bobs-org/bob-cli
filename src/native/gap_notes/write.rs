@@ -109,11 +109,12 @@ pub(crate) fn upsert(
 }
 
 /// Move the row pinned at `from` to `to` (minutes since midnight) in
-/// the first real `## Gaps` section. The row's bold pin is rewritten to
-/// canonical `**HHMM**`; its text and child subtree travel byte for byte
-/// to the sorted slot `upsert` would use. CRLF and the section's line
-/// count are preserved. Refusals are `missing` (no exact row at `from`)
-/// and `taken` (`to` already holds a row). `from == to` is a no-op.
+/// the first real `## Gaps` section. Only the bold clock token is
+/// replaced with canonical `**HHMM**`; the suffix after the closing
+/// bold marker, children, CRLF/LF, and original final-newline state
+/// travel byte for byte to the sorted slot `upsert` would use.
+/// Refusals are `missing` (no exact row at `from`) and `taken` (`to`
+/// already holds a row). `from == to` is a no-op.
 pub(crate) fn move_pin(
     note: &str,
     from: u16,
@@ -148,24 +149,40 @@ pub(crate) fn move_pin(
     if taken {
         return Err(MoveRefusal::Taken);
     }
-    let text = hit.text.clone().unwrap_or_default();
+    let fallback_text = hit.text.clone().unwrap_or_default();
     let (start, end) = (hit.line_index, hit.children_end);
     let end = end.min(buf.lines.len());
+    let original_row = buf.lines[start].clone();
+    let replacement_row = replace_bold_pin(&original_row, to)
+        .unwrap_or_else(|| format_row(to, &fallback_text));
     let children: Vec<String> = buf.lines[start + 1..end].to_vec();
     buf.lines.drain(start..end);
     let reparsed: Vec<&str> = buf.lines.iter().map(String::as_str).collect();
     let Some(section) = parse::parse_section(&reparsed) else {
         return Err(MoveRefusal::Missing);
     };
-    let replacement = format_row(to, &text);
     let insert_at = insert_index(&section, &buf.lines, to);
     let mut insert: Vec<String> = Vec::with_capacity(children.len() + 1);
-    insert.push(replacement);
+    insert.push(replacement_row);
     insert.extend(children);
     let at = insert_at.min(buf.lines.len());
     buf.lines.splice(at..at, insert);
-    buf.trailing = true;
     Ok(buf.render())
+}
+
+/// Replace only the first `**...**` clock token in a gap row with the
+/// canonical pin, preserving every byte before and after it (including
+/// extra spaces, noncanonical source spelling, and trailing spaces).
+fn replace_bold_pin(line: &str, to: u16) -> Option<String> {
+    let open = line.find("**")?;
+    let after_open = open + 2;
+    let close_rel = line[after_open..].find("**")?;
+    let close_end = after_open + close_rel + 2;
+    let mut out = String::with_capacity(line.len() + 2);
+    out.push_str(&line[..open]);
+    out.push_str(&format!("**{:02}{:02}**", to / 60, to % 60));
+    out.push_str(&line[close_end..]);
+    Some(out)
 }
 
 /// Remove the row pinned at `pin` (minutes since midnight) from the first
