@@ -1024,6 +1024,7 @@ setup path.
 
 - [Capture](capture.md#record-notes)
 - [Capture syntax](reference/capture-syntax.md#record-notes)
+- [Highlights create: album editions](highlights-create.md#album-editions)
 - [JSON outputs](reference/json-outputs.md#album-reports)
 - [JSON outputs](reference/json-outputs.md#record-reports)
 - [JSON outputs](reference/json-outputs.md#record-notes)

@@ -279,6 +279,7 @@ const COMMON_USER_FIELDS: &[&str] = &[
     FIELD_SOURCE_NOTE,
     "author",
     "published",
+    "summary",
     FIELD_CAPTURED,
     FIELD_RETURN_LINKS,
 ];

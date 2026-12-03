@@ -1,5 +1,6 @@
 //! Highlights reference tests.
 
+mod album_create;
 mod annotation_relation;
 mod continuations;
 mod corpus_gate;

@@ -3,7 +3,7 @@ set -uo pipefail
 
 usage() {
     cat <<'EOF'
-Render every root area/project note and dry-run every vault Markdown note.
+Render every root area/project note and every album note, and dry-run every vault Markdown note.
 
 Usage: scripts/dev/note_snapshot_corpus_gate [BOB_DIR] [OUTPUT_DIR]
 
@@ -55,6 +55,7 @@ after_status="$out_dir/vault-status.after"
 git -C "$bob_dir" status --porcelain --untracked-files=all >"$before_status" || fail "cannot read vault git status"
 
 declare -a render_notes=()
+declare -a album_notes=()
 declare -a render_rows=()
 declare -a dry_rows=()
 declare -a render_warnings=()
@@ -98,6 +99,23 @@ frontmatter_kind() {
             sub(/[[:space:]]+#.*/, "", value)
             gsub(/["\047[:space:]]/, "", value)
             if (value == "[[area]]" || value == "[[project]]") {
+                print value
+                exit
+            }
+        }
+    ' "$1"
+}
+
+album_frontmatter_kind() {
+    awk '
+        NR == 1 && $0 ~ /^---[[:space:]]*$/ { frontmatter = 1; next }
+        frontmatter && $0 ~ /^---[[:space:]]*$/ { exit }
+        frontmatter && $0 ~ /^[[:space:]]*type:[[:space:]]*/ {
+            value = $0
+            sub(/^[[:space:]]*type:[[:space:]]*/, "", value)
+            sub(/[[:space:]]+#.*/, "", value)
+            gsub(/["\047[:space:]]/, "", value)
+            if (value == "[[album]]") {
                 print value
                 exit
             }
@@ -316,7 +334,15 @@ while IFS= read -r -d '' note; do
     render_notes+=("$rel")
 done < <(find "$bob_dir" -maxdepth 1 -type f -name '*.md' -print0 | sort -z)
 
-((${#render_notes[@]} > 0)) || fail "no root area/project notes found in $bob_dir"
+while IFS= read -r -d '' note; do
+    [[ -n $(album_frontmatter_kind "$note") ]] || continue
+    rel=${note#"$bob_dir"/}
+    album_notes+=("$rel")
+done < <(find "$bob_dir" \
+    \( -type d \( -name '.*' -o -name '_conflicts' -o -name '_generated' -o -name '_templates' -o -name 'xlib' -o -name 'lib' -o -name 'lit_review' \) -prune \) -o \
+    \( -type f -name '*.md' ! -name '.md' -print0 \))
+
+((${#render_notes[@]} + ${#album_notes[@]} > 0)) || fail "no root area/project or album notes found in $bob_dir"
 
 # Ordinary notes without a usable parent still need one for a complete dry-run.
 # Keep the note's own/ancestor default under test first; retry only the notes for
@@ -334,10 +360,10 @@ if [[ -z $dry_run_parent ]]; then
     done
 fi
 
-printf 'Rendering %d root area/project notes; dry-running all vault Markdown notes.\n' "${#render_notes[@]}"
+printf 'Rendering %d root area/project notes and %d album notes; dry-running all vault Markdown notes.\n' "${#render_notes[@]}" "${#album_notes[@]}"
 printf 'Scratch output: %s\n' "$out_dir"
 
-for rel in "${render_notes[@]}"; do
+for rel in "${render_notes[@]}" "${album_notes[@]}"; do
     ((note_index += 1))
     note="$bob_dir/$rel"
     stem=${rel##*/}
@@ -537,6 +563,7 @@ cat >"$summary" <<EOF
 - Vault: \`$bob_dir\`
 - Output: \`$out_dir\`
 - Area/project notes rendered: ${#render_notes[@]}
+- Album notes rendered: ${#album_notes[@]}
 - Markdown notes dry-run: $dry_index
 - Render failures: $render_failures
 - Dry-run failures: $dry_failures

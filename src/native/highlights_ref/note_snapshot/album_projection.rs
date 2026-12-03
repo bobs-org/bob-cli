@@ -33,6 +33,10 @@ pub(crate) struct AlbumEditionSummary {
     pub kind: EditionKind,
     pub counters: AlbumCounters,
     pub record_anchor_ids: Vec<String>,
+    pub plural: String,
+    pub group_plural: Option<String>,
+    pub shown_members: usize,
+    pub total_members: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -95,10 +99,16 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         Some(index) => vec![index],
         None => (0..edition.members.len()).collect(),
     };
+    if kind == EditionKind::Record && !section_names.is_empty() {
+        return Err(
+            "a record edition has no groups; -S selects album groups only"
+                .to_string(),
+        );
+    }
     if kind == EditionKind::Album && !section_names.is_empty() {
         let requested = section_names
             .iter()
-            .map(|name| name.trim().to_lowercase())
+            .map(|name| normalize_group_key(name))
             .collect::<HashSet<_>>();
         if requested.contains("") {
             return Err("section names cannot be empty".to_string());
@@ -109,10 +119,14 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
             .enumerate()
             .filter(|(_, member)| {
                 member.group_label.as_ref().is_some_and(|label| {
-                    requested.contains(&label.to_lowercase())
+                    requested.contains(&normalize_group_key(label))
                 }) || member.group_value.as_ref().is_some_and(|value| {
-                    requested.contains(&value.to_lowercase())
-                }) || (member.needs_group && requested.contains("needs"))
+                    requested.contains(&normalize_group_key(value))
+                }) || (member.needs_group
+                    && (requested.contains("needs")
+                        || member.group_label.as_ref().is_some_and(|label| {
+                            requested.contains(&normalize_group_key(label))
+                        })))
             })
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
@@ -437,10 +451,21 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         .iter()
         .map(|record| record.anchor.id.clone())
         .collect();
+    let group_plural = edition.group_field_label.as_deref().map(|label| {
+        if label.ends_with('s') {
+            label.to_string()
+        } else {
+            format!("{label}s")
+        }
+    });
     let album_summary = AlbumEditionSummary {
         kind,
         counters: edition.counters.clone(),
         record_anchor_ids,
+        plural: edition.plural.clone(),
+        group_plural,
+        shown_members: selected_indices.len(),
+        total_members: original_member_count,
     };
     let source_digest = edition.digest.clone();
     let source_kind = kind.as_str();
@@ -603,6 +628,20 @@ fn slug(value: &str) -> String {
     } else {
         output
     }
+}
+
+/// Normalize a group label or value for `-S` matching: case-insensitive,
+/// ignoring a leading emoji run and variation selectors.
+fn normalize_group_key(value: &str) -> String {
+    let trimmed = value.trim();
+    // Strip leading non-alphanumeric symbols (emoji, punctuation, spaces)
+    // and variation selector-16, then lowercase the remainder.
+    let stripped: String = trimmed
+        .chars()
+        .skip_while(|ch| !ch.is_alphanumeric())
+        .filter(|ch| *ch != '\u{fe0f}')
+        .collect();
+    stripped.trim().to_lowercase()
 }
 
 fn render_fields(

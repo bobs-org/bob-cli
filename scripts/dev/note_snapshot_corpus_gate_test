@@ -214,6 +214,13 @@ write_note "$pass_vault/elsewhere/Last.md" <<'EOF'
 
 <!-- corpus-gate-warning: no vault attachment named 'img/absent.png' -->
 EOF
+write_note "$pass_vault/eats.md" <<'EOF'
+---
+type: "[[album]]"
+parent: "[[area]]"
+---
+# Eats
+EOF
 commit_vault "$pass_vault"
 
 pass_out=$root/pass-out
@@ -225,6 +232,7 @@ assert_contains "$pass_summary" "False unresolved file warnings: 0"
 assert_contains "$pass_summary" "Render failures: 0"
 assert_contains "$pass_summary" "Dry-run failures: 0"
 assert_contains "$pass_summary" "Vault git status unchanged: yes"
+assert_contains "$pass_summary" "Album notes rendered: 1"
 assert_contains "$pass_summary" "notes/Host.md: warning: no file or vault note named 'old/Missing' — explanation: Genuinely missing: no exact path, matching .md path, or unique non-dot-directory basename exists."
 assert_contains "$pass_summary" "elsewhere/Last.md: warning: no vault attachment named 'img/absent.png' — explanation: Genuinely missing: no exact path, matching .md path, or unique non-dot-directory basename exists."
 assert_not_contains "$pass_summary" "FAIL:"

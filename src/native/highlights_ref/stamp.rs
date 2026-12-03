@@ -74,6 +74,7 @@ pub(super) const MARKER_EXTRA_ORDER: &[&str] = &[
     FIELD_SOURCE_NOTE,
     "author",
     "published",
+    "summary",
     "captured",
     "return_links",
 ];

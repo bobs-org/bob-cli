@@ -176,6 +176,54 @@ bob ref create harbor_cranes -M
 bob ref create harbor_cranes -L
 ```
 
+### Album editions
+
+A vault note with `type: "[[album]]"` frontmatter creates a dated album
+edition: one `ref_type: notes` reference whose PDF prints every folder member
+once as a card or row, in the album's own `[!records]` index order, with a
+Contents list and PDF bookmarks. A note with `type: "[[record]]"` whose parent
+album resolves creates a record edition: the same card for that one record,
+without Contents or groups.
+
+Cards show the record title, meta strip, featured fields, and projected body.
+Records with no featured prose and no body print as compact rows; records with
+no displayable fields print as bare title rows. Field display follows schema
+order: choices become chips, the grouping field is hidden on cards, dates
+print as `Mon D, YYYY`, and links to members of the same album jump inside
+the PDF. Record bodies project through the ordinary Obsidian pipeline with
+walk lines, frontmatter, and legacy `## Source` dumps removed.
+
+Ordering equals the index: grouping field, declared choice order,
+`index_by` subgroups, `title_order`, and the trailing needs group. Group
+headings are omitted when the album has no grouping field or exactly one
+occupied group.
+
+`-S/--section` keeps only the named album groups (match by label or value,
+case-insensitive, ignoring a leading emoji). `-C/--closed` also restores
+legacy `## Source` sections. `-M/--plain` prints the album note as written.
+A dry run prints `source: <note> (album · sha256 <8> · N records)`,
+`album: N <plural> · <occupied> of <declared> <groups> · <full> full ·
+<rows> rows · <bare> bare · <needs> need a section`, and
+`omitted: N legacy Source sections (-C restores) · N hidden keys` (segments
+only when non-zero).
+
+Creation fails closed: an invalid album, an unreadable member, a damaged
+Records region, or a clipped page refuses before anything is installed. After
+the render, a coverage check requires every record destination in the PDF and
+refuses with `album edition lost N records (<first 5>)` when any are missing.
+The snapshot `source_note_sha256` is the composite edition digest. A same-day
+repeat overwrites in place with `-f overwrite` (see Recapture); a new day
+mints a fresh dated edition.
+
+```bash
+bob ref create sase_blog_zettel -d
+bob ref create sase_blog_zettel
+bob ref create sase_blog_zettel -S Memory
+bob ref create eat -C
+bob ref create sase_blog_zettel -M
+bob ref create sase_blog_zettel/memory
+```
+
 ## Other single targets
 
 Markdown outside the vault, local PDFs, and URLs continue to require

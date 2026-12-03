@@ -315,6 +315,7 @@ struct CreatePlan {
     title_source: &'static str,
     author: Option<String>,
     published: Option<String>,
+    summary: Option<String>,
     source_url: Option<String>,
     source_note: Option<String>,
     source_markdown: Option<String>,
@@ -494,7 +495,7 @@ pub(crate) fn command() -> ClapCommand {
                 .action(ArgAction::SetTrue)
                 .conflicts_with("plain")
                 .help_heading("Vault notes")
-                .help("Also print closed tasks (a Closed tasks appendix) and full task logs"),
+                .help("Also print closed tasks (a Closed tasks appendix) and full task logs; for albums also print legacy ## Source sections"),
         )
         .arg(
             Arg::new("audio")
@@ -590,7 +591,7 @@ pub(crate) fn command() -> ClapCommand {
                 .action(ArgAction::Append)
                 .conflicts_with("plain")
                 .help_heading("Vault notes")
-                .help("Keep only this projected section; repeat to select several"),
+                .help("Keep only this projected section (for albums, this group); repeat to select several"),
         )
         .arg(
             Arg::new("published")
@@ -633,7 +634,7 @@ pub(crate) fn command() -> ClapCommand {
         )
         .arg(xlib_dir_arg())
         .after_help(
-            "Targets:\n  Vault note route, wikilink, or in-vault Markdown path -> projected reading snapshot (default ref type notes)\n  Other Markdown file (.md) -> rendered with pandoc (default ref type chat)\n  Local PDF file (.pdf or %PDF- magic) -> stamped as-is (default ref type papers)\n  PDF URL (Content-Type PDF or sniffed %PDF-) -> downloaded, stamped as-is (default ref type papers)\n  arXiv paper URL (abs/html/pdf) -> PDF fetched from arxiv.org/pdf/<id>, metadata from the API (default ref type papers)\n  Spotify episode (open.spotify.com/episode/…, spotify:episode:…, spotify.link) -> episode dossier from Spotify's public metadata (default ref type podcasts); other Spotify links refuse\n  Web article URL (HTML 2xx or 403/429/503) -> captured with the web-article engine into a Highlights-ready PDF (default ref type blogs)\n\nVault notes:\n  `TARGET` resolves like an Obsidian note link: exact vault-relative path, then a unique case-insensitive basename; `[[route|alias]]` is accepted. Existing filesystem paths keep precedence. Dot-directories, `_conflicts/`, `xlib/`, `lib/`, `lit_review/`, and shared excluded note directories are not snapshot notes. The default parent is the note itself when it is an eligible area/project, otherwise the nearest eligible area/project in its `parent:` chain (up to eight links); if none exists, pass `-P`. Names default to `<note-stem>_<YYMMDD>` using `BOB_NOW` when set. Titles use `-T`, frontmatter `title`, the first H1 outside fences/comments, then a humanized stem; the first H1 is removed only when it supplies the title. Closed tasks are counted and omitted, and schedule/work logs are condensed; `-C` restores closed tasks and full logs. Date-only `[?]` ticklers become a compact Scheduled lane (This week / This month / Later); other blocked tasks stay under Waiting on. `-M` keeps today's plain Markdown renderer while retaining the vault-note parent, dated name, and `source_note` provenance. `-C` and `-M` require one vault-note TARGET and conflict with each other. `-S` keeps only named projected sections (repeatable; an unknown name exits 2). Dry run lists earlier snapshots of this note newest-first as `earlier: <stem> (<status>, N highlights)`; both dry run and a real create print `hint: earlier snapshot <stem> is still unread (0 highlights)` for each earlier snapshot that is still `ready` with 0 highlights, and never change those notes. Dry run (`-d`) shows the selected identity, parent, target, projection summary, and warnings without running pandoc, xelatex, or listen; it ends with `writes: none`. Set BOB_HIGHLIGHTS_KEEP_WORKDIR=1 to retain projected Markdown, TeX, logs, fonts, and staged assets for debugging.\n  Examples: `bob ref create harbor_cranes`; `bob ref create '[[harbor_cranes]]' -d`; `bob ref create zk/some_idea -N idea_261016`; `bob ref create harbor_cranes -S Requirements`; `bob ref create harbor_cranes -C`; `bob ref create harbor_cranes -M`; `bob ref create harbor_cranes -L`; `bob ref create harbor_cranes -o ~/Desktop/harbor_cranes.pdf`\n\nSeveral URLs:\n  With several URLs and no -N, bob names the reference after the words every URL's slug starts with, or failing that the folder they all share, ignoring dates, ids, part numbers, and filler. It needs two meaningful words (or one when the pages differ only by a part or page number); otherwise pass -N or -T. Several URLs must all be web article URLs. Collection capture is all-or-nothing and follows argument order; one reference takes at most 20 URLs. Merge material you'll read as one unit; capture an ongoing series part by part under the same -P.\n\nWeb articles:\n  Captures the article in reader mode and re-typesets it with a Bob-owned print template; it never prints the live page. The printed article is also saved as Markdown with its code/link catalog, so `bob ref code` and `bob ref links` work for web articles exactly as for Markdown-born references. A successful create files the PDF, reference note, and reading task now. If intake is kept or cannot run, `bob ref scan` can file the queued PDF later. A site that blocks headless browsers is retried headed automatically: on Linux under a private Xvfb display or in an off-screen window on macOS; hosts with no browser fail closed with a hint. `-H, --html FILE` replays a page saved from a real browser instead of fetching (`-` reads stdin) and forces the web-article route; Spotify links refuse it (exit 2) because bob reads episodes from Spotify's public episode metadata. `-A, --author` and `-p, --published` override the derived author/publish date on every route. Environment: BOB_WEB_CLIP_ADAPTER replaces the adapter invocation; BOB_CHROME selects the browser executable; BOB_WEB_CLIP_TIMEOUT_SECS sets the adapter timeout in seconds (default 300); BOB_WEB_CLIP_KEEP_WORKDIR=1 keeps the scratch directory for debugging.\n\nListen:\n  `-L, --listen` narrates TARGET with `highlights.listen_command` (`BOB_HIGHLIGHTS_LISTEN_COMMAND` overrides), which must be `sase listen render ...` and write MP3 audio to `{audio}`; bob passes `{target}`, `{pdf}`, `{audio}`, and `{title}` as single arguments to `sase` itself — do not quote them — and streams the command output unchanged. A direct `sase-listen render ...` setting migrates automatically; wrappers, shell programs, chains, pipelines, redirections, and expansions need conversion to plain SASE render arguments. Preflights run first, the PDF is produced in private scratch, then the episode is bound beside the PDF; if the listen command fails nothing is written, and a failure after the episode exists keeps the scratch audio with a `kept:` line. If TARGET is already captured, `--listen` attaches the new episode and files it into the library with the existing PDF, or leaves it queued in `xlib/` when `-k` is set or intake cannot run. Vault-note `-L` passes the rendered `projected.md` as `{target}` and the rendered snapshot PDF as `{pdf}`; `-M` narrates the original Markdown. If this or an earlier episode is still queued for feed publishing, bob ends with a podcast-feed warning and recovery hint.\n\nAudio:\n  Create discovers audio as `--audio PATH`, then frontmatter `audio.episode_id` in the sase-listen library (Markdown only), then a sibling `<stem>_narration.md` hash matched against library manifests (`BOB_HIGHLIGHTS_AUDIO_LIBRARY`, then `highlights.audio_library`, then `$XDG_DATA_HOME/sase-listen/library`, then `~/.local/share/sase-listen/library`); `--no-audio` skips discovery. The copy lands beside the PDF with the source extension lowercased before the PDF is installed, reuses identical bytes, refuses different bytes without `--force`, and refuses when the mirrored library audio already exists. Only a companion already at the target's `<stem>.<ext>` counts as reused; audio beside the source is copied through the same rules.\n\nOutput:\n  Default target `<xlib-dir>/<ref-type>/<stem>.pdf`, becoming `<stem>_2`, `<stem>_3`, … when the name is taken by a different reference; the same reference refuses (`already captured` / `already queued`), and `-o, --output` keeps the exact path. `-o, --output` selects the complete path instead, including the filename (`.pdf` required, `~` expanded, cwd-relative). `--output` cannot be combined with `--ref-type` or `--name` because those only participate in default target derivation. For vault notes `-N` overrides the dated stem and `-i` follows the final collision-resolved stem; `-T` sets the exact identity title. Pandoc renders TOC/bookmarks for the legacy Markdown route and embeds the page-1 scan marker. Create files managed intake and library PDFs inline; `bob ref scan` drains queued PDFs and repairs notes or annotations. Other paths need `bob ref sync`. A `<div class=\"listen\">` card becomes a callout with a Play link when audio is bound. Same-document `#` links get a raised letter tag and a matching `↩ p. N` return pill under their target, dead ones render as plain text with a warning, and frontmatter `bob-return-links: false` turns this off. Tables whose cells hold prose print as single-column row records under `highlights.table_layout`, with a `tables:` line beside `links:`. Callouts print as tinted boxes; folds print open.\n\nRecapture:\n  `-f [MODE]`, `--force[=MODE]` changes what a repeated capture does. Bare `-f` means `--force=reread`; an explicit mode needs `=`: `--force=overwrite` or `-f=overwrite` (a glued `-foverwrite` is not a mode; it parses as `-f -o verwrite`). A `reread` or `overwrite` word directly after a bare `-f` is adopted as the mode (`-f overwrite URL` captures URL with overwrite); an explicit `=` value never adopts a following word. A bare TARGET that equals a mode, or is within edit distance 2 of one, refuses with exit 2: write `./overwrite` for a file and `[[overwrite]]` for a vault note. Bare `-f` on an already-captured source reads it again as `<stem>__vN` beside the earlier readings: the newest reading's parent and type become the defaults (explicit `-P`/`-t` win), `id` is stamped to the new stem, earlier audio is never inherited, and a `reread:` line prints where `renamed:` would; if the newest reading is ready with 0 highlights, both real and dry runs print `hint: <stem> is still ready with 0 highlights; -f overwrite would replace it instead`. An exact-URL-set collection rereads the same way in any URL order (several readings sharing one set count as one family); any partial overlap refuses under every mode. Bare `-f` on a fresh source captures it as usual. Without force the refusal names the next stem (`hint: -f read it again as <stem>__vN`). `-N` must name a reading of the same family (a free `-N` stays an ordinary capture) and selects the reading a later overwrite recaptures in place; `-o` on a captured reread exits 2. A library PDF as TARGET refuses even with `-f`: reread from its recorded `source_url` or the original file instead. `-L` without force still attaches to the captured set, while `-f -L` narrates the new reading and `-f overwrite -L` narrates the in-place replacement. `-f overwrite` on a filed Markdown file, original local PDF, same-day vault-note snapshot, or single-URL web capture (article, saved HTML, PDF URL, arXiv) replaces that reading in place, keeping the note, stem, id, and reading task; companion audio is preserved unless `-a` or `-L` replaces it, and `--no-audio` leaves it in place. `-s` is preserved unless passed explicitly. An exact collection URL-set overwrite replaces the selected reading in place in any URL order; use -N to select a reading. It uses that reading's parent and type by default, preserves its task and companion audio unless -a or -L replaces audio, and moves authored prose to ref_history/. A filed overwrite requires ingest to be enabled and a `-b` vault that matches `BOB_DIR`; otherwise it refuses with `intake_unavailable` instead of queueing. -o, -k, or a differing explicit -P or -t refuses before fetching; partial overlap still refuses under every mode. An explicit open -s cannot reopen an archived task, and a status overwrite cannot stamp refuses before rendering. Without a filed match overwrite exits 1. No force is needed for a URL recorded only by legacy notes without a Highlights PDF (it warns and captures a fresh copy) or for a new-day vault-note snapshot (an ordinary dated create). Queued-PDF, exact-output (`-o`), and companion-audio replacement keep working under either mode.\n\nExamples:\n  bob ref create report.md -P sase\n  bob ref create harbor_cranes\n  bob ref create harbor_cranes -d\n  bob ref create zk/some_idea -M\n  bob ref create paper.pdf -t papers -P sase\n  bob ref create https://example.com/paper.pdf -N my_paper -P sase\n  bob ref create https://arxiv.org/abs/1706.03762 -d -P bob\n  bob ref create https://arxiv.org/abs/1706.03762 -L -P bob\n  bob ref create https://open.spotify.com/episode/4UgVFWty2I8hGAgSvT7pjC -d -P sase\n  bob ref create https://example.com/essay -H saved.html -P sase\n  bob ref create https://example.com/essay -A \"Jane Doe\" -p 2026-01-02 -d -P sase\n  bob ref create https://example.com/2024/01/tokio-internals-part-1 https://example.com/2024/02/tokio-internals-part-2 -L -P sase\n  bob ref create URL1 URL2 URL3 -N spotify_bg_agents -P sase",
+            "Targets:\n  Vault note route, wikilink, or in-vault Markdown path -> projected reading snapshot (default ref type notes)\n  Other Markdown file (.md) -> rendered with pandoc (default ref type chat)\n  Local PDF file (.pdf or %PDF- magic) -> stamped as-is (default ref type papers)\n  PDF URL (Content-Type PDF or sniffed %PDF-) -> downloaded, stamped as-is (default ref type papers)\n  arXiv paper URL (abs/html/pdf) -> PDF fetched from arxiv.org/pdf/<id>, metadata from the API (default ref type papers)\n  Spotify episode (open.spotify.com/episode/…, spotify:episode:…, spotify.link) -> episode dossier from Spotify's public metadata (default ref type podcasts); other Spotify links refuse\n  Web article URL (HTML 2xx or 403/429/503) -> captured with the web-article engine into a Highlights-ready PDF (default ref type blogs)\n\nVault notes:\n  `TARGET` resolves like an Obsidian note link: exact vault-relative path, then a unique case-insensitive basename; `[[route|alias]]` is accepted. Existing filesystem paths keep precedence. Dot-directories, `_conflicts/`, `xlib/`, `lib/`, `lit_review/`, and shared excluded note directories are not snapshot notes. The default parent is the note itself when it is an eligible area/project, otherwise the nearest eligible area/project in its `parent:` chain (up to eight links); if none exists, pass `-P`. Names default to `<note-stem>_<YYMMDD>` using `BOB_NOW` when set. Titles use `-T`, frontmatter `title`, the first H1 outside fences/comments, then a humanized stem; the first H1 is removed only when it supplies the title. Closed tasks are counted and omitted, and schedule/work logs are condensed; `-C` restores closed tasks and full logs, and for albums also restores legacy `## Source` sections. Date-only `[?]` ticklers become a compact Scheduled lane (This week / This month / Later); other blocked tasks stay under Waiting on. `-M` keeps today's plain Markdown renderer while retaining the vault-note parent, dated name, and `source_note` provenance. `-C` and `-M` require one vault-note TARGET and conflict with each other. `-S` keeps only named projected sections (for albums, this group; repeatable; an unknown name exits 2). Dry run lists earlier snapshots of this note newest-first as `earlier: <stem> (<status>, N highlights)`; both dry run and a real create print `hint: earlier snapshot <stem> is still unread (0 highlights)` for each earlier snapshot that is still `ready` with 0 highlights, and never change those notes. Dry run (`-d`) shows the selected identity, parent, target, projection summary, and warnings without running pandoc, xelatex, or listen; it ends with `writes: none`. Set BOB_HIGHLIGHTS_KEEP_WORKDIR=1 to retain projected Markdown, TeX, logs, fonts, and staged assets for debugging.\n  Examples: `bob ref create harbor_cranes`; `bob ref create '[[harbor_cranes]]' -d`; `bob ref create zk/some_idea -N idea_261016`; `bob ref create harbor_cranes -S Requirements`; `bob ref create harbor_cranes -C`; `bob ref create harbor_cranes -M`; `bob ref create harbor_cranes -L`; `bob ref create harbor_cranes -o ~/Desktop/harbor_cranes.pdf`\n\nSeveral URLs:\n  With several URLs and no -N, bob names the reference after the words every URL's slug starts with, or failing that the folder they all share, ignoring dates, ids, part numbers, and filler. It needs two meaningful words (or one when the pages differ only by a part or page number); otherwise pass -N or -T. Several URLs must all be web article URLs. Collection capture is all-or-nothing and follows argument order; one reference takes at most 20 URLs. Merge material you'll read as one unit; capture an ongoing series part by part under the same -P.\n\nWeb articles:\n  Captures the article in reader mode and re-typesets it with a Bob-owned print template; it never prints the live page. The printed article is also saved as Markdown with its code/link catalog, so `bob ref code` and `bob ref links` work for web articles exactly as for Markdown-born references. A successful create files the PDF, reference note, and reading task now. If intake is kept or cannot run, `bob ref scan` can file the queued PDF later. A site that blocks headless browsers is retried headed automatically: on Linux under a private Xvfb display or in an off-screen window on macOS; hosts with no browser fail closed with a hint. `-H, --html FILE` replays a page saved from a real browser instead of fetching (`-` reads stdin) and forces the web-article route; Spotify links refuse it (exit 2) because bob reads episodes from Spotify's public episode metadata. `-A, --author` and `-p, --published` override the derived author/publish date on every route. Environment: BOB_WEB_CLIP_ADAPTER replaces the adapter invocation; BOB_CHROME selects the browser executable; BOB_WEB_CLIP_TIMEOUT_SECS sets the adapter timeout in seconds (default 300); BOB_WEB_CLIP_KEEP_WORKDIR=1 keeps the scratch directory for debugging.\n\nListen:\n  `-L, --listen` narrates TARGET with `highlights.listen_command` (`BOB_HIGHLIGHTS_LISTEN_COMMAND` overrides), which must be `sase listen render ...` and write MP3 audio to `{audio}`; bob passes `{target}`, `{pdf}`, `{audio}`, and `{title}` as single arguments to `sase` itself — do not quote them — and streams the command output unchanged. A direct `sase-listen render ...` setting migrates automatically; wrappers, shell programs, chains, pipelines, redirections, and expansions need conversion to plain SASE render arguments. Preflights run first, the PDF is produced in private scratch, then the episode is bound beside the PDF; if the listen command fails nothing is written, and a failure after the episode exists keeps the scratch audio with a `kept:` line. If TARGET is already captured, `--listen` attaches the new episode and files it into the library with the existing PDF, or leaves it queued in `xlib/` when `-k` is set or intake cannot run. Vault-note `-L` passes the rendered `projected.md` as `{target}` and the rendered snapshot PDF as `{pdf}`; `-M` narrates the original Markdown. If this or an earlier episode is still queued for feed publishing, bob ends with a podcast-feed warning and recovery hint.\n\nAudio:\n  Create discovers audio as `--audio PATH`, then frontmatter `audio.episode_id` in the sase-listen library (Markdown only), then a sibling `<stem>_narration.md` hash matched against library manifests (`BOB_HIGHLIGHTS_AUDIO_LIBRARY`, then `highlights.audio_library`, then `$XDG_DATA_HOME/sase-listen/library`, then `~/.local/share/sase-listen/library`); `--no-audio` skips discovery. The copy lands beside the PDF with the source extension lowercased before the PDF is installed, reuses identical bytes, refuses different bytes without `--force`, and refuses when the mirrored library audio already exists. Only a companion already at the target's `<stem>.<ext>` counts as reused; audio beside the source is copied through the same rules.\n\nOutput:\n  Default target `<xlib-dir>/<ref-type>/<stem>.pdf`, becoming `<stem>_2`, `<stem>_3`, … when the name is taken by a different reference; the same reference refuses (`already captured` / `already queued`), and `-o, --output` keeps the exact path. `-o, --output` selects the complete path instead, including the filename (`.pdf` required, `~` expanded, cwd-relative). `--output` cannot be combined with `--ref-type` or `--name` because those only participate in default target derivation. For vault notes `-N` overrides the dated stem and `-i` follows the final collision-resolved stem; `-T` sets the exact identity title. Pandoc renders TOC/bookmarks for the legacy Markdown route and embeds the page-1 scan marker. Create files managed intake and library PDFs inline; `bob ref scan` drains queued PDFs and repairs notes or annotations. Other paths need `bob ref sync`. A `<div class=\"listen\">` card becomes a callout with a Play link when audio is bound. Same-document `#` links get a raised letter tag and a matching `↩ p. N` return pill under their target, dead ones render as plain text with a warning, and frontmatter `bob-return-links: false` turns this off. Tables whose cells hold prose print as single-column row records under `highlights.table_layout`, with a `tables:` line beside `links:`. Callouts print as tinted boxes; folds print open.\n\nRecapture:\n  `-f [MODE]`, `--force[=MODE]` changes what a repeated capture does. Bare `-f` means `--force=reread`; an explicit mode needs `=`: `--force=overwrite` or `-f=overwrite` (a glued `-foverwrite` is not a mode; it parses as `-f -o verwrite`). A `reread` or `overwrite` word directly after a bare `-f` is adopted as the mode (`-f overwrite URL` captures URL with overwrite); an explicit `=` value never adopts a following word. A bare TARGET that equals a mode, or is within edit distance 2 of one, refuses with exit 2: write `./overwrite` for a file and `[[overwrite]]` for a vault note. Bare `-f` on an already-captured source reads it again as `<stem>__vN` beside the earlier readings: the newest reading's parent and type become the defaults (explicit `-P`/`-t` win), `id` is stamped to the new stem, earlier audio is never inherited, and a `reread:` line prints where `renamed:` would; if the newest reading is ready with 0 highlights, both real and dry runs print `hint: <stem> is still ready with 0 highlights; -f overwrite would replace it instead`. An exact-URL-set collection rereads the same way in any URL order (several readings sharing one set count as one family); any partial overlap refuses under every mode. Bare `-f` on a fresh source captures it as usual. Without force the refusal names the next stem (`hint: -f read it again as <stem>__vN`). `-N` must name a reading of the same family (a free `-N` stays an ordinary capture) and selects the reading a later overwrite recaptures in place; `-o` on a captured reread exits 2. A library PDF as TARGET refuses even with `-f`: reread from its recorded `source_url` or the original file instead. `-L` without force still attaches to the captured set, while `-f -L` narrates the new reading and `-f overwrite -L` narrates the in-place replacement. `-f overwrite` on a filed Markdown file, original local PDF, same-day vault-note snapshot, or single-URL web capture (article, saved HTML, PDF URL, arXiv) replaces that reading in place, keeping the note, stem, id, and reading task; companion audio is preserved unless `-a` or `-L` replaces it, and `--no-audio` leaves it in place. `-s` is preserved unless passed explicitly. An exact collection URL-set overwrite replaces the selected reading in place in any URL order; use -N to select a reading. It uses that reading's parent and type by default, preserves its task and companion audio unless -a or -L replaces audio, and moves authored prose to ref_history/. A filed overwrite requires ingest to be enabled and a `-b` vault that matches `BOB_DIR`; otherwise it refuses with `intake_unavailable` instead of queueing. -o, -k, or a differing explicit -P or -t refuses before fetching; partial overlap still refuses under every mode. An explicit open -s cannot reopen an archived task, and a status overwrite cannot stamp refuses before rendering. Without a filed match overwrite exits 1. No force is needed for a URL recorded only by legacy notes without a Highlights PDF (it warns and captures a fresh copy) or for a new-day vault-note snapshot (an ordinary dated create). Queued-PDF, exact-output (`-o`), and companion-audio replacement keep working under either mode.\n\nExamples:\n  bob ref create report.md -P sase\n  bob ref create harbor_cranes\n  bob ref create harbor_cranes -d\n  bob ref create zk/some_idea -M\n  bob ref create paper.pdf -t papers -P sase\n  bob ref create https://example.com/paper.pdf -N my_paper -P sase\n  bob ref create https://arxiv.org/abs/1706.03762 -d -P bob\n  bob ref create https://arxiv.org/abs/1706.03762 -L -P bob\n  bob ref create https://open.spotify.com/episode/4UgVFWty2I8hGAgSvT7pjC -d -P sase\n  bob ref create https://example.com/essay -H saved.html -P sase\n  bob ref create https://example.com/essay -A \"Jane Doe\" -p 2026-01-02 -d -P sase\n  bob ref create https://example.com/2024/01/tokio-internals-part-1 https://example.com/2024/02/tokio-internals-part-2 -L -P sase\n  bob ref create URL1 URL2 URL3 -N spotify_bg_agents -P sase",
         )
 }
 
@@ -2316,6 +2317,7 @@ fn overwrite_markdown(
         title_source: "markdown",
         author: author.clone(),
         published: published.clone(),
+        summary: None,
         source_url: None,
         source_note: None,
         source_markdown: Some(markdown.clone()),
@@ -2447,12 +2449,16 @@ fn overwrite_vault_note(
     }
     let author = options.author.clone().filter(|value| !value.is_empty());
     let published = options.published.clone().filter(|value| !value.is_empty());
+    let summary = vault_note_summary(&snapshot);
     let mut extras = Vec::new();
     if let Some(author) = &author {
         extras.push(("author", MarkerValue::String(author.clone())));
     }
     if let Some(published) = &published {
         extras.push(("published", MarkerValue::String(published.clone())));
+    }
+    if let Some(summary) = &summary {
+        extras.push(("summary", MarkerValue::String(summary.clone())));
     }
     extras.push((FIELD_SOURCE_NOTE, MarkerValue::String(source_note.clone())));
     let info = PdfInfo {
@@ -2469,116 +2475,131 @@ fn overwrite_vault_note(
     } else {
         snapshot.projected_markdown.clone()
     };
-    let (render_path, store_catalog, overwrite_reports, overwrite_diagrams) =
-        if options.plain {
-            let dummy_target = scratch.path().join("overwrite.pdf");
-            let create_plan = CreatePlan {
-                source: snapshot.note.canonical_path.display().to_string(),
-                source_kind: "vault note",
-                target: dummy_target.clone(),
-                sidecar: dummy_target.with_extension("md"),
-                workflow: TargetWorkflow::External,
-                stem: plan.member.stem.clone(),
-                renamed_from: None,
-                title: title.clone(),
-                title_source: snapshot.title_source.as_str(),
-                author: author.clone(),
-                published: published.clone(),
-                source_url: None,
-                source_note: Some(source_note.clone()),
-                source_markdown: Some(snapshot.source_markdown.clone()),
-                captured: Some(super::note::capture_clock().stamp),
-                id: Some(plan.member.stem.clone()),
-                marker: String::new(),
-                audio: None,
-                page_count_hint: None,
-            };
-            let pandoc = pandoc_command().ok_or_else(|| {
+    let (
+        render_path,
+        store_catalog,
+        overwrite_reports,
+        overwrite_diagrams,
+        overwrite_render_warnings,
+        overwrite_snapshot_warnings,
+        overwrite_projected,
+    ) = if options.plain {
+        let dummy_target = scratch.path().join("overwrite.pdf");
+        let create_plan = CreatePlan {
+            source: snapshot.note.canonical_path.display().to_string(),
+            source_kind: "vault note",
+            target: dummy_target.clone(),
+            sidecar: dummy_target.with_extension("md"),
+            workflow: TargetWorkflow::External,
+            stem: plan.member.stem.clone(),
+            renamed_from: None,
+            title: title.clone(),
+            title_source: snapshot.title_source.as_str(),
+            author: author.clone(),
+            published: published.clone(),
+            summary: vault_note_summary(&snapshot),
+            source_url: None,
+            source_note: Some(source_note.clone()),
+            source_markdown: Some(snapshot.source_markdown.clone()),
+            captured: Some(super::note::capture_clock().stamp),
+            id: Some(plan.member.stem.clone()),
+            marker: String::new(),
+            audio: None,
+            page_count_hint: None,
+        };
+        let pandoc = pandoc_command().ok_or_else(|| {
             CommandError::new(format!(
                 "pandoc command not found; install pandoc or set {ENV_PANDOC_COMMAND}"
             ))
         })?;
-            let render_path = scratch.path().join("render.pdf");
-            let frozen_source =
-                freeze_markdown_source(&create_plan, scratch.path())?;
-            let (layout_default, prose_words) = table_layout_settings()?;
-            let mut filters = write_render_filters(
-                scratch.path(),
-                &layout_default,
-                prose_words,
-            )?;
-            let diagram_pass = super::diagrams::prepare(
-                Some(pandoc.as_os_str()),
-                super::diagrams::DiagramSource::Path(&frozen_source),
-                super::diagrams::DiagramRoute {
-                    reader: super::diagrams::DiagramReader::Inferred,
-                    text_width_pt: GENERIC_DIAGRAM_TEXT_WIDTH_PT,
-                    text_height_pt: GENERIC_DIAGRAM_TEXT_HEIGHT_PT,
-                },
-                scratch.path(),
-                Path::new(&create_plan.source).parent(),
-            );
-            filters.diagrams = diagram_pass.filter.clone();
-            let reports = render_temp_pdf_from(
-                &pandoc,
-                &create_plan,
-                &render_path,
-                &filters,
-                audio_uri.as_deref(),
-                Some(&frozen_source),
-            )?;
-            let catalog = reports.code_catalog.clone();
-            let image_guard = reports.image_guard.clone();
-            // Keep the original source directory (the vault note's parent)
-            // for the report lines below; the frozen scratch copy must not
-            // leak into user-visible diagnostics.
-            (render_path, catalog, Some(image_guard), Some(diagram_pass))
-        } else {
-            let mut snapshot = snapshot;
-            let asset_preparation =
-                note_snapshot::assets::prepare(&mut snapshot)
-                    .map_err(CommandError::new)?;
-            stage_snapshot_assets(&asset_preparation, scratch.path())?;
-            let (layout_default, prose_words) = table_layout_settings()?;
-            let mut filters = write_render_filters(
-                scratch.path(),
-                &layout_default,
-                prose_words,
-            )?;
-            let diagram_pass = super::diagrams::prepare(
-                pandoc_command().as_deref(),
-                super::diagrams::DiagramSource::Text(
-                    &snapshot.projected_markdown,
-                ),
-                super::diagrams::DiagramRoute {
-                    reader: super::diagrams::DiagramReader::Snapshot,
-                    text_width_pt:
-                        note_snapshot::profile::SNAPSHOT_DIAGRAM_TEXT_WIDTH_PT,
-                    text_height_pt:
-                        note_snapshot::profile::SNAPSHOT_DIAGRAM_TEXT_HEIGHT_PT,
-                },
-                scratch.path(),
-                None,
-            );
-            filters.diagrams = diagram_pass.filter.clone();
-            let outcome = note_snapshot::profile::render_note_pdf(
-                &snapshot.projected_markdown,
-                scratch.path(),
-                &filters,
-                &note_snapshot::profile::NoteMeta {
-                    identity_title: snapshot.identity_title.clone(),
-                    source_path: snapshot
-                        .note
-                        .identity
-                        .vault_relative_path
-                        .clone(),
-                    kind: snapshot.source_kind.to_string(),
-                    listen_uri: audio_uri,
-                },
-            )?;
-            let _ = diagram_pass;
-            (outcome.pdf, outcome.code_catalog, None, None)
-        };
+        let render_path = scratch.path().join("render.pdf");
+        let frozen_source =
+            freeze_markdown_source(&create_plan, scratch.path())?;
+        let (layout_default, prose_words) = table_layout_settings()?;
+        let mut filters =
+            write_render_filters(scratch.path(), &layout_default, prose_words)?;
+        let diagram_pass = super::diagrams::prepare(
+            Some(pandoc.as_os_str()),
+            super::diagrams::DiagramSource::Path(&frozen_source),
+            super::diagrams::DiagramRoute {
+                reader: super::diagrams::DiagramReader::Inferred,
+                text_width_pt: GENERIC_DIAGRAM_TEXT_WIDTH_PT,
+                text_height_pt: GENERIC_DIAGRAM_TEXT_HEIGHT_PT,
+            },
+            scratch.path(),
+            Path::new(&create_plan.source).parent(),
+        );
+        filters.diagrams = diagram_pass.filter.clone();
+        let reports = render_temp_pdf_from(
+            &pandoc,
+            &create_plan,
+            &render_path,
+            &filters,
+            audio_uri.as_deref(),
+            Some(&frozen_source),
+        )?;
+        let catalog = reports.code_catalog.clone();
+        let image_guard = reports.image_guard.clone();
+        // Keep the original source directory (the vault note's parent)
+        // for the report lines below; the frozen scratch copy must not
+        // leak into user-visible diagnostics.
+        (
+            render_path,
+            catalog,
+            Some(image_guard),
+            Some(diagram_pass),
+            Vec::new(),
+            Vec::new(),
+            String::new(),
+        )
+    } else {
+        let mut snapshot = snapshot;
+        let asset_preparation = note_snapshot::assets::prepare(&mut snapshot)
+            .map_err(CommandError::new)?;
+        stage_snapshot_assets(&asset_preparation, scratch.path())?;
+        let (layout_default, prose_words) = table_layout_settings()?;
+        let mut filters =
+            write_render_filters(scratch.path(), &layout_default, prose_words)?;
+        let diagram_pass = super::diagrams::prepare(
+            pandoc_command().as_deref(),
+            super::diagrams::DiagramSource::Text(&snapshot.projected_markdown),
+            super::diagrams::DiagramRoute {
+                reader: super::diagrams::DiagramReader::Snapshot,
+                text_width_pt:
+                    note_snapshot::profile::SNAPSHOT_DIAGRAM_TEXT_WIDTH_PT,
+                text_height_pt:
+                    note_snapshot::profile::SNAPSHOT_DIAGRAM_TEXT_HEIGHT_PT,
+            },
+            scratch.path(),
+            None,
+        );
+        filters.diagrams = diagram_pass.filter.clone();
+        let outcome = note_snapshot::profile::render_note_pdf(
+            &snapshot.projected_markdown,
+            scratch.path(),
+            &filters,
+            &note_snapshot::profile::NoteMeta {
+                identity_title: snapshot.identity_title.clone(),
+                source_path: snapshot.note.identity.vault_relative_path.clone(),
+                kind: snapshot.source_kind.to_string(),
+                listen_uri: audio_uri,
+            },
+        )?;
+        check_album_coverage(&snapshot, &outcome.pdf)?;
+        let render_warnings = outcome.warnings.clone();
+        let snapshot_warnings = snapshot.warnings.clone();
+        let projected = snapshot.projected_markdown.clone();
+        let _ = diagram_pass;
+        (
+            outcome.pdf,
+            outcome.code_catalog,
+            None,
+            None,
+            render_warnings,
+            snapshot_warnings,
+            projected,
+        )
+    };
     let stamped = stamp_overwrite_source(
         config,
         &plan,
@@ -2638,6 +2659,30 @@ fn overwrite_vault_note(
         let styler = Styler::detect();
         super::image_guard::emit_outcome(&image_guard, &styler);
         diagram_pass.emit(&styler);
+    }
+    if !overwrite_snapshot_warnings.is_empty()
+        || !overwrite_render_warnings.is_empty()
+    {
+        for warning in &overwrite_snapshot_warnings {
+            println!("warning: {}", warning.message);
+        }
+        match glyph_coverage(&overwrite_projected) {
+            Ok(uncovered) if !uncovered.is_empty() => println!(
+                "warning: uncovered glyphs: {}",
+                uncovered
+                    .iter()
+                    .map(|ch| format!("U+{:04X} {ch}", u32::from(*ch)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Err(error) => {
+                println!("warning: glyph coverage unavailable: {error}")
+            }
+            _ => {}
+        }
+        for warning in &overwrite_render_warnings {
+            println!("warning: {}", warning.message());
+        }
     }
     Ok(())
 }
@@ -2954,6 +2999,7 @@ fn create_vault_note_route(
     let options = &owned;
     let author = options.author.clone().filter(|value| !value.is_empty());
     let published = options.published.clone().filter(|value| !value.is_empty());
+    let summary = vault_note_summary(&snapshot);
     let marker = compose_markdown_marker(
         &options.status,
         &options.parent,
@@ -2961,6 +3007,7 @@ fn create_vault_note_route(
         id.as_deref(),
         author.as_deref(),
         published.as_deref(),
+        summary.as_deref(),
         Some(&source_note),
         Some(&clock_stamp),
         false,
@@ -2984,6 +3031,7 @@ fn create_vault_note_route(
         title_source: snapshot.title_source.as_str(),
         author,
         published,
+        summary,
         source_url: None,
         source_note: Some(source_note),
         source_markdown: Some(snapshot.source_markdown.clone()),
@@ -3106,6 +3154,7 @@ fn create_snapshot_plan(
             listen_uri: audio_uri,
         },
     )?;
+    check_album_coverage(&snapshot, &outcome.pdf)?;
     let marker = stamp_marker_for_outcome(&plan, options, &outcome.report)?;
     let info = PdfInfo {
         title: Some(snapshot.identity_title.clone()),
@@ -3157,12 +3206,7 @@ fn create_snapshot_plan(
 
     let styler = Styler::detect();
     println!("{} created note snapshot", styler.success_prefix(false));
-    println!(
-        "source: {} ({} · sha256 {})",
-        plan.source,
-        snapshot.source_kind,
-        &snapshot.source_digest[..8]
-    );
+    print_snapshot_plan_source(&plan, &snapshot);
     print_reread_or_renamed(&plan.target_plan(), options);
     println!("pdf: {}", plan.target.display());
     if let Some(audio) = &plan.audio {
@@ -3182,7 +3226,7 @@ fn create_snapshot_plan(
     println!("pages: {page_count}");
     let source_pointer =
         persist_snapshot_store(config, &plan, &snapshot, &outcome.code_catalog);
-    print_snapshot_shown_omitted(&snapshot.summary);
+    print_snapshot_shown_omitted(&snapshot);
     emit_snapshot_warnings(
         &snapshot,
         &snapshot.projected_markdown,
@@ -3325,12 +3369,7 @@ fn print_snapshot_plan(
         "dry-run: {} would create note snapshot",
         styler.success_prefix(true)
     );
-    println!(
-        "source: {} ({} · sha256 {})",
-        plan.source,
-        snapshot.source_kind,
-        &snapshot.source_digest[..8]
-    );
+    print_snapshot_plan_source(plan, snapshot);
     print_reread_or_renamed(&plan.target_plan(), options);
     println!("pdf: {}", plan.target.display());
     println!("sidecar_guard: {}", plan.sidecar.display());
@@ -3543,10 +3582,160 @@ fn normalize_source_note(value: &str) -> String {
         .to_lowercase()
 }
 
+fn album_edition_line(
+    snapshot: &note_snapshot::SnapshotPlan,
+) -> Option<String> {
+    let album = snapshot.album.as_ref()?;
+    if album.kind != note_snapshot::EditionKind::Album {
+        return None;
+    }
+    let counters = &album.counters;
+    let mut parts = vec![format!("{} {}", counters.records, album.plural)];
+    if counters.declared_groups > 0 {
+        let group_noun = album
+            .group_plural
+            .clone()
+            .unwrap_or_else(|| "groups".to_string());
+        parts.push(format!(
+            "{} of {} {}",
+            counters.occupied_groups, counters.declared_groups, group_noun
+        ));
+    }
+    parts.push(format!("{} full", counters.full));
+    parts.push(format!("{} rows", counters.row));
+    parts.push(format!("{} bare", counters.bare));
+    parts.push(format!("{} need a section", counters.needs));
+    Some(parts.join(" · "))
+}
+
+fn album_omitted_line(
+    snapshot: &note_snapshot::SnapshotPlan,
+) -> Option<String> {
+    let album = snapshot.album.as_ref()?;
+    if album.kind != note_snapshot::EditionKind::Album {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if album.counters.legacy_sources_omitted > 0 {
+        parts.push(format!(
+            "{} legacy Source sections (-C restores)",
+            album.counters.legacy_sources_omitted
+        ));
+    }
+    if album.counters.hidden_keys > 0 {
+        parts.push(format!("{} hidden keys", album.counters.hidden_keys));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+fn album_source_suffix(
+    snapshot: &note_snapshot::SnapshotPlan,
+) -> Option<String> {
+    let album = snapshot.album.as_ref()?;
+    match album.kind {
+        note_snapshot::EditionKind::Album => {
+            Some(format!(" · {} records", album.counters.records))
+        }
+        note_snapshot::EditionKind::Record => None,
+    }
+}
+
+fn print_large_album_warning(snapshot: &note_snapshot::SnapshotPlan) {
+    let Some(album) = &snapshot.album else {
+        return;
+    };
+    if album.kind != note_snapshot::EditionKind::Album {
+        return;
+    }
+    if album.counters.records > 200
+        || snapshot.projected_markdown.len() > 512 * 1024
+    {
+        println!(
+            "warning: large album edition ({} records, {} KiB projected); rendering continues",
+            album.counters.records,
+            snapshot.projected_markdown.len() / 1024
+        );
+    }
+}
+
+fn print_snapshot_plan_source(
+    plan: &CreatePlan,
+    snapshot: &note_snapshot::SnapshotPlan,
+) {
+    let suffix = album_source_suffix(snapshot).unwrap_or_default();
+    println!(
+        "source: {} ({} · sha256 {}{})",
+        plan.source,
+        snapshot.source_kind,
+        &snapshot.source_digest[..8],
+        suffix
+    );
+}
+
 fn print_snapshot_projection_summary(
     snapshot: &note_snapshot::SnapshotPlan,
     assets: &note_snapshot::assets::AssetPreparation,
 ) {
+    if let Some(line) = album_edition_line(snapshot) {
+        println!("album: {line}");
+        if let Some(album) = &snapshot.album
+            && album.shown_members != album.total_members
+        {
+            let noun = album
+                .group_plural
+                .clone()
+                .unwrap_or_else(|| album.plural.clone());
+            println!(
+                "showing: {} of {} {}",
+                album.shown_members, album.total_members, noun
+            );
+        }
+        if let Some(omitted) = album_omitted_line(snapshot) {
+            println!("omitted: {omitted}");
+        }
+        print_large_album_warning(snapshot);
+        println!(
+            "embeds: {} images ({} missing) · {} transclusions · {} guarded omissions",
+            snapshot.summary.assets,
+            snapshot.summary.missing_images,
+            snapshot.summary.transclusions,
+            snapshot.summary.guarded_omissions
+        );
+        println!(
+            "links: {} resolved · {} unresolved",
+            snapshot.summary.links.resolved, snapshot.summary.links.unresolved
+        );
+        match glyph_coverage(&snapshot.projected_markdown) {
+            Ok(uncovered) if uncovered.is_empty() => {
+                println!("glyphs: all covered")
+            }
+            Ok(uncovered) => println!(
+                "glyphs: uncovered {}",
+                uncovered
+                    .iter()
+                    .map(|ch| format!("U+{:04X}", u32::from(*ch)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Err(error) => println!("glyphs: unavailable ({error})"),
+        }
+        return;
+    }
+    if snapshot.album.is_some() {
+        print_large_album_warning(snapshot);
+        println!(
+            "embeds: {} images ({} missing) · {} transclusions · {} guarded omissions",
+            snapshot.summary.assets,
+            snapshot.summary.missing_images,
+            snapshot.summary.transclusions,
+            snapshot.summary.guarded_omissions
+        );
+        println!(
+            "links: {} resolved · {} unresolved",
+            snapshot.summary.links.resolved, snapshot.summary.links.unresolved
+        );
+        return;
+    }
     let sections = snapshot
         .projection
         .view
@@ -3626,7 +3815,18 @@ fn print_snapshot_projection_summary(
     }
 }
 
-fn print_snapshot_shown_omitted(summary: &note_snapshot::SnapshotSummary) {
+fn print_snapshot_shown_omitted(snapshot: &note_snapshot::SnapshotPlan) {
+    if let Some(line) = album_edition_line(snapshot) {
+        println!("shown: {line}");
+        if let Some(omitted) = album_omitted_line(snapshot) {
+            println!("omitted: {omitted}");
+        }
+        return;
+    }
+    if snapshot.album.is_some() {
+        return;
+    }
+    let summary = &snapshot.summary;
     println!("shown: {}", task_summary(summary));
     println!(
         "omitted: {} closed · {} self-snapshot · {} sections",
@@ -3693,6 +3893,61 @@ fn emit_snapshot_warnings(
     for warning in render_warnings {
         println!("warning: {}", warning.message());
     }
+}
+
+/// Expected `rec-*` ids missing from the rendered PDF destinations.
+fn missing_album_destinations(
+    expected: &[String],
+    dests: &std::collections::BTreeMap<String, u32>,
+) -> Vec<String> {
+    expected
+        .iter()
+        .filter(|id| !dests.contains_key(*id))
+        .cloned()
+        .collect()
+}
+
+/// Fail closed when the rendered album PDF drops any record. Runs after the
+/// XeLaTeX render and before stamping or installing, so a short PDF leaves
+/// no installed PDF, store, or intake behind.
+fn check_album_coverage(
+    snapshot: &note_snapshot::SnapshotPlan,
+    pdf: &Path,
+) -> Result<()> {
+    let Some(album) = &snapshot.album else {
+        return Ok(());
+    };
+    check_album_destinations(&album.record_anchor_ids, pdf)
+}
+
+/// Coverage check over explicit expected destination ids, so unit tests can
+/// feed a PDF that lacks one destination without building a snapshot plan.
+fn check_album_destinations(expected: &[String], pdf: &Path) -> Result<()> {
+    if expected.is_empty() {
+        return Ok(());
+    }
+    let document = lopdf::Document::load(pdf).map_err(|error| {
+        CommandError::new(format!(
+            "album edition coverage check could not read {}: {error}",
+            pdf.display()
+        ))
+    })?;
+    let dests = super::pdf_dests::named_dest_pages(&document);
+    let missing = missing_album_destinations(expected, &dests);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let preview = missing
+        .iter()
+        .take(5)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(CommandError::new(format!(
+        "album edition lost {} records ({})",
+        missing.len(),
+        preview
+    )))
 }
 
 fn create_markdown_route(
@@ -5559,6 +5814,7 @@ fn plan_markdown(
         author.as_deref(),
         published.as_deref(),
         None,
+        None,
         Some(&clock.stamp),
         false,
     )?;
@@ -5578,6 +5834,7 @@ fn plan_markdown(
         title_source: "markdown",
         author,
         published,
+        summary: None,
         source_url: None,
         source_note: None,
         source_markdown: Some(markdown),
@@ -5593,6 +5850,22 @@ fn plan_markdown(
 /// with the capture stamp for dry runs; `create_markdown_route` recomposes
 /// with `return_links: true` after a render whose report says links were
 /// paired, reusing the plan's stamp so the two differ only by return links.
+/// Vault-note `summary:` frontmatter that rides into the marker and the ref
+/// note. Only a scalar string counts; other shapes are ignored.
+fn vault_note_summary(
+    snapshot: &note_snapshot::SnapshotPlan,
+) -> Option<String> {
+    snapshot
+        .projection
+        .parsed_source
+        .frontmatter
+        .as_ref()
+        .and_then(|front| front.metadata.get("summary"))
+        .and_then(|value| value.as_str())
+        .filter(|summary| !summary.trim().is_empty())
+        .map(str::to_string)
+}
+
 fn compose_markdown_marker(
     status: &str,
     parent: &str,
@@ -5600,6 +5873,7 @@ fn compose_markdown_marker(
     id: Option<&str>,
     author: Option<&str>,
     published: Option<&str>,
+    summary: Option<&str>,
     source_note: Option<&str>,
     captured: Option<&str>,
     return_links: bool,
@@ -5610,6 +5884,9 @@ fn compose_markdown_marker(
     }
     if let Some(published) = published.filter(|value| !value.is_empty()) {
         extras.push(("published", MarkerValue::String(published.to_string())));
+    }
+    if let Some(summary) = summary.filter(|value| !value.is_empty()) {
+        extras.push(("summary", MarkerValue::String(summary.to_string())));
     }
     if let Some(source_note) = source_note.filter(|value| !value.is_empty()) {
         extras.push((
@@ -5662,6 +5939,7 @@ fn stamp_marker_for_outcome(
         plan.id.as_deref(),
         plan.author.as_deref(),
         plan.published.as_deref(),
+        plan.summary.as_deref(),
         plan.source_note.as_deref(),
         plan.captured.as_deref(),
         true,
@@ -6562,6 +6840,103 @@ mod tests {
     }
 
     #[test]
+    fn markdown_marker_carries_summary_in_extra_order() {
+        let marker = compose_markdown_marker(
+            "ready",
+            "sase",
+            "Report",
+            Some("report"),
+            Some("Jane Doe"),
+            Some("2026-01-02"),
+            Some("A useful dek."),
+            None,
+            Some("2026-10-16T12:00-0400"),
+            false,
+        )
+        .expect("compose marker");
+        let published_pos = marker
+            .find("- published: 2026-01-02")
+            .expect("published line");
+        let summary_pos = marker
+            .find("- summary: A useful dek.")
+            .expect("summary line");
+        let captured_pos = marker
+            .find("- captured: 2026-10-16T12:00-0400")
+            .expect("captured line");
+        assert!(
+            published_pos < summary_pos && summary_pos < captured_pos,
+            "summary rides between published and captured per MARKER_EXTRA_ORDER: {marker}"
+        );
+        let parsed =
+            parse_marker_with_normalization(&marker).expect("parse marker");
+        assert_eq!(
+            parsed.projection.get("summary"),
+            Some(&MarkerValue::String("A useful dek.".to_string()))
+        );
+    }
+
+    #[test]
+    fn missing_album_destinations_reports_absent_ids() {
+        use std::collections::BTreeMap;
+        let expected = vec![
+            "rec-a".to_string(),
+            "rec-b".to_string(),
+            "rec-c".to_string(),
+        ];
+        let mut dests = BTreeMap::new();
+        dests.insert("rec-a".to_string(), 1);
+        dests.insert("rec-c".to_string(), 3);
+        assert_eq!(
+            missing_album_destinations(&expected, &dests),
+            vec!["rec-b".to_string()]
+        );
+        assert!(missing_album_destinations(&expected, &{
+            let mut all = BTreeMap::new();
+            for id in &expected {
+                all.insert(id.clone(), 1);
+            }
+            all
+        })
+        .is_empty());
+    }
+
+    #[test]
+    fn album_coverage_check_refuses_pdf_missing_destination() {
+        use lopdf::dictionary;
+        let temp = TempDir::new("album-coverage-missing");
+        let pdf = temp.path.join("empty.pdf");
+        let mut document = lopdf::Document::with_version("1.7");
+        let pages_id = document.new_object_id();
+        let pages = dictionary! {
+            "Type" => "Pages",
+            "Kids" => Vec::<lopdf::Object>::new(),
+            "Count" => 0,
+        };
+        document
+            .objects
+            .insert(pages_id, lopdf::Object::Dictionary(pages));
+        let catalog_id = document.new_object_id();
+        let catalog = dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        };
+        document
+            .objects
+            .insert(catalog_id, lopdf::Object::Dictionary(catalog));
+        document.trailer.set("Root", catalog_id);
+        document.save(&pdf).expect("save empty pdf");
+        let expected = vec!["rec-alpha".to_string(), "rec-beta".to_string()];
+        let error = check_album_destinations(&expected, &pdf)
+            .expect_err("coverage must refuse a PDF without destinations");
+        assert!(
+            error.message.contains("album edition lost 2 records")
+                && error.message.contains("rec-alpha"),
+            "unexpected coverage error: {}",
+            error.message
+        );
+    }
+
+    #[test]
     fn markdown_marker_carries_minute_captured_in_extra_order() {
         let marker = compose_markdown_marker(
             "ready",
@@ -6570,6 +6945,7 @@ mod tests {
             Some("report"),
             Some("Jane Doe"),
             Some("2026-01-02"),
+            None,
             None,
             Some("2026-10-16T12:00-0400"),
             false,
@@ -7094,6 +7470,7 @@ mod tests {
             title_source: "markdown",
             author: None,
             published: None,
+            summary: None,
             source_url: None,
             source_note: None,
             source_markdown: Some(LONE_H1_SOURCE.to_string()),
@@ -7285,6 +7662,7 @@ mod tests {
             title_source: "markdown",
             author: None,
             published: None,
+            summary: None,
             source_url: None,
             source_note: None,
             source_markdown: Some("# Report".to_string()),
@@ -7595,6 +7973,7 @@ mod tests {
             title_source: "markdown",
             author: None,
             published: None,
+            summary: None,
             source_url: None,
             source_note: None,
             source_markdown: Some(source.clone()),
@@ -7819,6 +8198,7 @@ mod tests {
             title_source: "markdown",
             author: None,
             published: None,
+            summary: None,
             source_url: None,
             source_note: None,
             source_markdown: Some(mermaid_markdown()),
