@@ -56,13 +56,16 @@ from `capture-complete` before timing, so the same suite runs on any vault.
 `parse-after-commit` deletes only the private copy of the drawer and relation
 caches, then runs `capture-parse`.
 
-## Provisional Mac budgets
+## Frozen Mac budgets (accept 2026-12-03)
 
 Acceptance is Mac p95, warm, real vault, release bob. athena numbers are
 floors, never acceptance. The Today column for bob subprocess lanes is the
-2026-12-02 Mac baseline from this phase. In-app paint spans
+2026-12-02 Mac baseline from the bench phase. The accept phase froze the
+Budget column unchanged and recorded post-change athena floors below; the
+Mac post-change re-run is owed (the Mac was unreachable over Tailscale SSH
+during accept, `roost` absent on athena). In-app paint spans
 (`panel-order`, keystroke-to-paint) stay on the research signpost figures
-until the mac-signposts phase records them.
+until a Mac signpost report re-measures them.
 
 | Interaction (Mac, warm, real vault, p95) | Today | Budget |
 | --- | ---: | ---: |
@@ -294,6 +297,57 @@ Counter guards: `LINK_TASK_FALLBACK_READS` stays zero on a warm vault
 bodies. Mac numbers owed: `roost` not found on this host, so the Mac
 re-run stays with `accept`. A release-profile A/B is likewise owed; the
 numbers above are debug-profile deltas.
+
+### Accept (this phase)
+
+Release A/B on athena: installed `bob 0.6.0` (pre-epic) versus a release
+build of the landed master SHA, `BOB_DIR=~/bob`, 5 runs, 1 warmup,
+private per-binary cache. Excluded from the scripted A/B and measured
+separately with `DATE=2026-12-02` (today's daily note does not exist yet,
+so the discovered `=plan`/`@bob:dot-for-hash-at-start` drafts fail on both
+binaries): `dry-run-start` (`=build`), `dry-run-link`
+(`@bob:dot-for-hash-at-start`), and `complete-slash` (old bob uses `/`,
+new bob uses `\` after the backslash Go To break at `a5d1823b`, so the
+bench refuses to compare them). All byte counts identical except
+`rewrite-alias` (115 → 247 bytes: item-start `/` now expands to `#` under
+the backslash Go To aliases, intended master behavior that predates this
+epic, not an epic change).
+
+| Lane | Old p50 / p95 (ms) | New p50 / p95 (ms) |
+| --- | ---: | ---: |
+| `parse-plain` | 9.6 / 9.7 | 6.5 / 7.2 |
+| `parse-typed` | 12.1 / 12.3 | 8.8 / 9.4 |
+| `parse-link` | 10.0 / 10.9 | 6.6 / 6.8 |
+| `parse-after-commit` (invalidated path) | 2399.2 / 2437.7 | 7.4 / 10.9 |
+| `complete-hash` | 10.0 / 10.1 | 9.6 / 9.8 |
+| `complete-eq` | 10.6 / 11.0 | 8.7 / 9.5 |
+| `complete-caret` | 23.3 / 25.3 | 21.6 / 22.6 |
+| `complete-at` | 184.4 / 192.7 | 183.7 / 199.8 |
+| `complete-plus` | 205.2 / 213.2 | 140.3 / 152.4 |
+| `complete-colon` | 209.1 / 212.0 | 138.5 / 140.6 |
+| `complete-slash` (`/` old, `\` new) | 202.6 / 205.9 | 145.7 / 146.0 |
+| `complete-bang` | 200.5 / 200.9 | 92.0 / 94.1 |
+| `complete-star` | 337.2 / 345.0 | 92.0 / 100.1 |
+| `complete-amp` | 224.2 / 230.1 | 126.7 / 130.3 |
+| `complete-tilde` | 363.3 / 366.9 | 132.0 / 136.1 |
+| `complete-wikilink-task` (`((`) | 217.5 / 219.3 | 129.3 / 133.5 |
+| `complete-wikilink-note` (`[[`) | 1314.8 / 1342.9 | 697.1 / 738.9 |
+| `rewrite-alias` | 5.1 / 5.3 | 5.0 / 5.1 |
+| `dry-run-plain` | 9.8 / 10.1 | 9.7 / 10.9 |
+| `dry-run-typed` | 36.1 / 39.0 | 19.6 / 20.5 |
+| `dry-run-link` | 269.0 / 275.7 | 56.4 / 59.0 |
+| `dry-run-start` (`=build`) | 183.4 / 188.7 | 22.5 / 24.4 |
+| `dry-run-routed` | 1136.8 / 1192.4 | 16.3 / 18.3 |
+| `capture-related` | 329.9 / 332.7 | 302.2 / 316.3 |
+| `capture-targets` | 193.1 / 217.3 | 190.6 / 196.8 |
+
+Headline deltas: first parse after a commit 2.44 s → 11 ms (caches),
+routed dry-run 1.19 s → 18 ms (preview request context), link dry-run
+276 ms → 59 ms (mentions + preview), `*` 345 ms → 100 ms and `~`
+367 ms → 136 ms (task-facts open paths), `[[` 1.34 s → 739 ms
+(link-lanes cached index). `capture-related` moved 333 ms → 316 ms and
+still misses its 50 ms gate; see the session-gate verdict on the phase
+bead. The Mac post-change re-run against these floors is owed.
 
 ## Related
 

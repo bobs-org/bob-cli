@@ -540,6 +540,34 @@ completion and parking do not select a not-started meeting. See
 An Event Task is a daily-note residence exception beside `^gtd`. See the
 [Area Note](#area-note), [Pomodoro](#pomodoro), [Task Link](#task-link), and [Root Parent](#root-parent).
 
+### Gap Note {#gap-note}
+
+*Aliases: noted gap, gap annotation.*
+
+One short line saying what filled an uncovered stretch of a day's
+[Gap Time](#gap-time) ("lunch + school pickup", "Slack rabbit hole"). A Gap Note is a
+column-0 `- **HHMM** TEXT` row in the daily note's trailing, lazy `## Gaps`
+section. The bold minute is a pin, the same clock identity an `x=~HHMM` fill
+uses. Bob joins each pin to the gap containing it at read time, so the note
+follows its gap through renumbering, a growing open tail, and later fills.
+Several pins may split one long gap; each owns the minutes up to the next.
+Indented children hold detail.
+
+A Gap Note explains time; it never records it. Span, tracked time, Gap Time,
+coverage, and Worked are identical with or without notes. To record the time,
+fill the gap, usually with an [Off-Clock Pomodoro](#off-clock-pomodoro); the note card offers both.
+A pin that a later session covers is kept, shown muted, and never moved.
+
+After a start or unplaced `x=` tail record settles a gap, or a late close leaves
+an open tail, Bob offers one optional card after the write lands when the gap is
+at least `gaps.note_prompt` minutes (default 15) and has no note. USED BEFORE
+suggestions come from the Log Recall `gap` kind. Esc or blank Enter skips and
+writes nothing. Noted gaps wear a hollow ring (`◦`) on ribbons that draw
+individual gaps. `bob gaps` lists and writes notes for any day.
+
+Not a [Work Log](#work-log) entry, a Pomodoro note (`%n`), a [Note Bullet](#note-bullet), a
+[Snoozed Task](#snoozed-task) row, a private event note, or a fill. See `docs/gap-notes.md`.
+
 ### Gap Time {#gap-time}
 
 *Aliases: untracked time.*
@@ -549,7 +577,8 @@ runs from the first timed session's start to the last timed session's end,
 including on-clock and [Off-Clock Pomodoro](#off-clock-pomodoro) sessions. **Tracked time** is the
 union of those intervals, so overlaps count once. **Gap Time** is span minus
 tracked time; **coverage** is tracked time divided by span. These are computed
-from the ledger at read time and never written as gap rows or counters.
+from the ledger at read time; the values are never written. [Gap Note](#gap-note) rows
+annotate gaps without storing their geometry.
 
 While a session runs, it counts as tracked through now. Between sessions, the
 time after the last session is shown as a live open gap but enters the counted
