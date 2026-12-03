@@ -174,8 +174,8 @@ pub(crate) fn collect_problems(
             .cloned()
             .unwrap_or_default();
         // Temporary: accept the legacy `[[org]]` parent for `all_time`
-        // while hosts migrate. Owned by the `finish` phase, which removes
-        // this allowance once a published release contains `cli-root`.
+        // while hosts migrate. Task bob-cli-tm removes this allowance once
+        // a published release contains `cli-root`.
         let legacy_parent =
             format!("[[{}]]", super::super::vault_root::LEGACY_VAULT_ROOT_STEM);
         if is_all_time && (parent == expected_parent || parent == legacy_parent)

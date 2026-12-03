@@ -4,15 +4,15 @@
 //! (`/`-normalized) in every repo. Never resolve it by basename: the
 //! unique-basename fallback would pick the
 //! `_generated/tag_pages/topic/root.md` tag page. Name things
-//! `vault_root` in Rust (see `decisions:vault-root-is-path-canonical`
-//! once the `finish` phase records it).
+//! `vault_root` in Rust (see `decisions:vault-root-is-path-canonical`).
 
 /// Stem of the vault root note.
 pub(crate) const VAULT_ROOT_STEM: &str = "root";
 /// Exact vault-relative path of the vault root note.
 pub(crate) const VAULT_ROOT_PATH: &str = "root.md";
-/// Legacy vault-root stem, accepted only by the temporary problems
-/// allowance that the `finish` phase owns and removes.
+/// Legacy vault-root stem, accepted only by the temporary periods problems
+/// allowance; task bob-cli-tm removes both once a published release
+/// contains `cli-root`.
 pub(crate) const LEGACY_VAULT_ROOT_STEM: &str = "org";
 
 /// Exact-match identity after separator normalization. `sub/root.md`
