@@ -196,6 +196,8 @@ The offer JSON is precomputed by bob:
 }
 ```
 
+Bead `name` and `hue` appear only when known and `running` only when true, so clients treat an absent `running` as false.
+
 For an open tail, `open` is `true`, `after` is `null`, and the kicker
 reads `OPEN GAP · since 10:25 · 25m`. `fill` is present only when the pin
 resolves to exactly that stretch.
