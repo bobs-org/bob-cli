@@ -15,7 +15,13 @@ use super::super::project_dependencies::{
 use super::super::projects::edits::normalize_prj_is_blocked_tag;
 use super::super::task_complete::is_recurring_task_line;
 use super::snapshot_inputs;
+use crate::native::day_span::compute::DaySpanPolicy;
+use crate::native::gap_notes::{
+    follow::{self, FollowScope},
+    offer::format_colon,
+};
 use crate::native::pomodoro_homes::HomeResolver;
+use chrono::Timelike;
 
 pub(crate) fn daily_anchor_date(
     daily_path: &Path,
@@ -1411,6 +1417,18 @@ pub(super) fn plan_pending(
         &relation_archives,
         home_resolver,
     );
+    // Repair Gap Notes against the final composed ledger. Moves are
+    // structural and share this plan's guarded snapshot, recovery,
+    // dry-run, and quiet-period write path.
+    let gap_notes_moved = apply_gap_note_follow(
+        &mut compose,
+        &daily_path,
+        canonical_daily_path.as_ref(),
+        &daily_contents,
+        &normalized_daily,
+        anchor,
+        planning_now,
+    );
     if let Some(error) = home_store.take_error() {
         return Err(error);
     }
@@ -1492,6 +1510,7 @@ pub(super) fn plan_pending(
             plan_budget: None,
             settled: settled_events,
             coalesced_pomodoros,
+            gap_notes_moved,
             type_agreement,
             type_agreement_unrepaired,
             lock: LockTimings::default(),
@@ -1503,6 +1522,74 @@ pub(super) fn plan_pending(
         planning_now,
         anchor,
     })
+}
+
+/// Follow Gap Notes against the selected daily ledger's composed
+/// postimage, or its normalized contents when no write has been staged.
+/// The original bytes and composed postimage let the follow engine apply
+/// exact write-basis moves first and ledger-basis repairs to other covered
+/// notes. Any move makes the daily output structural.
+fn apply_gap_note_follow(
+    compose: &mut ComposeResult,
+    daily_path: &Path,
+    canonical_daily_path: Option<&PathBuf>,
+    daily_contents: &str,
+    normalized_daily: &str,
+    daily_date: NaiveDate,
+    planning_now: NaiveDateTime,
+) -> Vec<GapNoteMoved> {
+    let daily_output_index = compose.outputs.iter().position(|output| {
+        output.path == daily_path
+            || canonical_daily_path.is_some_and(|daily| {
+                output.path.canonicalize().ok().as_ref() == Some(daily)
+            })
+    });
+    let daily_text = daily_output_index
+        .map(|index| compose.outputs[index].contents.clone())
+        .unwrap_or_else(|| normalized_daily.to_string());
+    let policy = if daily_date == planning_now.date() {
+        DaySpanPolicy::today(
+            daily_date,
+            i64::from(planning_now.hour()) * 60
+                + i64::from(planning_now.minute()),
+            None,
+        )
+    } else {
+        DaySpanPolicy::past(daily_date)
+    };
+    let planned = follow::plan(
+        Some(daily_contents),
+        &daily_text,
+        &policy,
+        FollowScope::Repair,
+    );
+    if planned.updated != daily_text {
+        if let Some(index) = daily_output_index {
+            compose.outputs[index].contents = planned.updated;
+            compose.outputs[index].structural_regrouping = true;
+        } else if planned.updated != daily_contents {
+            compose.outputs.push(ComposedOutput {
+                path: daily_path.to_path_buf(),
+                contents: planned.updated,
+                structural_regrouping: true,
+            });
+        }
+    }
+    planned
+        .moves
+        .into_iter()
+        .map(|item| GapNoteMoved {
+            from: format_colon(item.from),
+            at: format_colon(item.to),
+            text: item.text,
+            line: item.line,
+            start: format_colon(item.start),
+            end: format_colon(item.end),
+            minutes: item.minutes,
+            open: item.open,
+            basis: item.basis.as_str().to_string(),
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

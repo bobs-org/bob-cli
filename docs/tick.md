@@ -33,7 +33,8 @@ the vault after every other step has written. Intake steps still pull
 `projects` and `tasks` forward; tidy keeps its own cadence and is never pulled
 forward by intake. Snooze keeps its own 5-minute cadence. The `gkeep` step is
 manual by default because it can clip web pages. Run `bob tick gkeep` or
-`bob tick -a` when you want it to run.
+`bob tick -a` when you want it to run. The `tasks` step also keeps today's
+Gap Notes on their stretch.
 
 ## Configuration
 

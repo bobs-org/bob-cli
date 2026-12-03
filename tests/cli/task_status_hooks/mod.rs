@@ -6,6 +6,7 @@ mod coalesce;
 mod consume;
 mod dependency_line_writes;
 mod dependency_lines;
+mod gap_notes;
 mod relations;
 mod retry;
 mod section_gap;

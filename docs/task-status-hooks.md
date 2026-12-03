@@ -35,6 +35,9 @@ In practice it:
   placeholder into closed `[off:: Nm]` MEETs, trimmed around on-clock
   sessions, and completes their task rows (see
   [Settled off-clock events](#settled-off-clock-events))
+- Keeps today's Gap Notes on the unrecorded part of their stretch, repairing
+  covered pins when the ledger proves the move (see
+  [Gap Notes follow their stretch](#gap-notes-follow-their-stretch))
 - Coalesces eligible closed, continuous, same-type Pomodoros in the selected
   daily ledger when task and type attribution stays exact (see
   [Coalesced continuous sessions](#coalesced-continuous-sessions))
@@ -297,6 +300,28 @@ Human output prints `◌ settled {title} {span} off the clock` per event
 (`would settle` under `--dry-run`); JSON adds a `settled[]` array with the
 event `title`, one-based `line_number`, `span`, `block_id`, created
 `entry_line`, and `minutes`.
+
+### Gap Notes follow their stretch
+
+After type agreement, reconcile plans Gap Note follows against the selected
+daily ledger's composed postimage. A note attached before a settled write and
+covered by that write follows the exact write-basis rule. Other covered notes
+move only when the current ledger proves an unambiguous destination, using the
+ledger-basis rule. Today's ledgers use the pinned planning time; a selected
+past ledger uses the past-day policy. Unprovable covered notes stay in place
+for `bob gaps check` to explain.
+
+A move is staged in the same guarded daily-note write as the other reconcile
+changes. It is structural, so the quiet period, stale-input guard, recovery
+copies, and dry-run behavior apply. Reconcile reports moves only; it does not
+repeat unprovable notes on each tick. A second run after a successful move is
+a no-op.
+
+Human output prints `◦ moved gap note 11:55 → 12:10 · Lunch` (or `would move`
+under `--dry-run`); ledger-basis moves append a dimmed `(ledger)`. JSON adds
+`gap_notes_moved[]`, with `from`, `at`, `text`, one-based `line`, `start`,
+`end`, `minutes`, `open`, and `basis` (`write` or `ledger`). The schema version
+stays 1.
 
 ### Coalesced continuous sessions
 
@@ -1384,6 +1409,19 @@ Task under an unstarted placeholder. The value is an RFC 3339 timestamp.
       "block_id": "lunch-with-kelly",
       "entry_line": 9,
       "minutes": 60
+    }
+  ],
+  "gap_notes_moved": [
+    {
+      "from": "11:55",
+      "at": "12:10",
+      "text": "Lunch",
+      "line": 22,
+      "start": "12:10",
+      "end": "13:00",
+      "minutes": 50,
+      "open": false,
+      "basis": "ledger"
     }
   ],
   "coalesced_pomodoros": [

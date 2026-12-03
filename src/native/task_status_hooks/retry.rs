@@ -656,6 +656,7 @@ mod tests {
             plan_budget: None,
             settled: Vec::new(),
             coalesced_pomodoros: Vec::new(),
+            gap_notes_moved: Vec::new(),
             type_agreement: Vec::new(),
             type_agreement_unrepaired: Vec::new(),
             lock: LockTimings::default(),

@@ -823,7 +823,7 @@ mod tests {
                 hhmm_to_minutes(id, str_field(id, &vector.input, "from"));
             let to = hhmm_to_minutes(
                 id,
-                &vector.input["to"]
+                vector.input["to"]
                     .as_str()
                     .unwrap_or_else(|| panic!("{id}: missing to")),
             );

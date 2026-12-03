@@ -847,6 +847,7 @@ pub(super) fn tasks(output: &RawRunOutput, reason: &str) -> Adapted {
         "blocks_line_updates",
         "settled",
         "coalesced_pomodoros",
+        "gap_notes_moved",
     ] {
         total += value
             .get(key)
@@ -1554,6 +1555,37 @@ mod tests {
         let adapted = tasks(&older, "due");
         assert_eq!(adapted.outcome, Outcome::Ok);
         assert_eq!(adapted.detail, "");
+    }
+
+    #[test]
+    fn tasks_summary_counts_gap_note_moves() {
+        let output = RawRunOutput {
+            status: Some(0),
+            stdout: serde_json::json!({
+                "ok": true,
+                "gap_notes_moved": [{
+                    "from": "11:55",
+                    "at": "12:10",
+                    "text": "Lunch",
+                    "line": 8,
+                    "start": "12:10",
+                    "end": "13:00",
+                    "minutes": 50,
+                    "open": false,
+                    "basis": "ledger"
+                }]
+            })
+            .to_string()
+            .into_bytes(),
+            stderr: Vec::new(),
+            timed_out: false,
+            interrupted: false,
+            stdout_truncated: false,
+            output_incomplete: false,
+        };
+        let adapted = tasks(&output, "due");
+        assert_eq!(adapted.outcome, Outcome::Ok);
+        assert_eq!(adapted.summary, "1 status change");
     }
 
     fn tasks_failed_reason(

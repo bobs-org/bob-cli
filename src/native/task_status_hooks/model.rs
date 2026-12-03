@@ -324,6 +324,7 @@ pub(super) struct SyncResult {
     pub(super) plan_budget: Option<plan_budget::PlanReport>,
     pub(super) settled: Vec<SettledEvent>,
     pub(super) coalesced_pomodoros: Vec<CoalescedPomodoro>,
+    pub(super) gap_notes_moved: Vec<GapNoteMoved>,
     pub(super) type_agreement: Vec<TypeAgreementRename>,
     pub(super) type_agreement_unrepaired: Vec<TypeAgreementUnrepaired>,
     /// Additive lock timings for this invocation. Dry-run and failures
@@ -396,6 +397,20 @@ pub(super) struct CoalescedPomodoro {
 pub(super) struct CoalescedPomodoroSource {
     pub(super) span: String,
     pub(super) minutes: u32,
+}
+
+/// One Gap Note whose pin followed its remaining stretch during reconcile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct GapNoteMoved {
+    pub(super) from: String,
+    pub(super) at: String,
+    pub(super) text: String,
+    pub(super) line: usize,
+    pub(super) start: String,
+    pub(super) end: String,
+    pub(super) minutes: i64,
+    pub(super) open: bool,
+    pub(super) basis: String,
 }
 
 /// One settled off-clock Event Task: the completed event row plus the

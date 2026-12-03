@@ -46,7 +46,8 @@ pub(super) fn print_human_result(result: &SyncResult) {
         + result.linked_from_line_updates.len()
         + result.minted_relation_source_block_ids.len()
         + result.settled.len()
-        + result.coalesced_pomodoros.len();
+        + result.coalesced_pomodoros.len()
+        + result.gap_notes_moved.len();
     let prefix = if result.dry_run {
         styler.success_prefix(true)
     } else {
@@ -154,6 +155,7 @@ pub(super) fn print_human_result(result: &SyncResult) {
     print_duplicate_line_section(result);
     print_empty_pomodoro_section(result);
     print_settled_section(result);
+    print_gap_notes_moved_section(&styler, result);
     print_coalesced_section(result);
     print_type_agreement_section(result);
     print_dependency_projection_sections(&styler, result);
@@ -299,6 +301,32 @@ pub(super) fn print_settled_section(result: &SyncResult) {
                 item.title, item.span
             );
         }
+    }
+}
+
+pub(super) fn print_gap_notes_moved_section(
+    styler: &Styler,
+    result: &SyncResult,
+) {
+    if result.gap_notes_moved.is_empty() {
+        return;
+    }
+    println!();
+    for item in &result.gap_notes_moved {
+        let action = if result.dry_run {
+            "would move"
+        } else {
+            "moved"
+        };
+        let basis = if item.basis == "ledger" {
+            format!(" {}", styler.dim("(ledger)"))
+        } else {
+            String::new()
+        };
+        println!(
+            "    ◦ {action} gap note {} → {} · {}{basis}",
+            item.from, item.at, item.text
+        );
     }
 }
 
