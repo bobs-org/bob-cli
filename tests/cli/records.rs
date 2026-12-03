@@ -4136,7 +4136,7 @@ fn tidy_restamps_dated_album_notes_with_additive_json_and_one_commit() {
     assert!(contents.contains("- *2026-11-15 00:00* — Seeded the garden\n"));
     assert!(contents.contains("- *2026-11-15 08:05* — Call from Pat\n"));
     assert_eq!(
-        stdout(&git_in(&vault, ["log", "-1", "--format=%s"])),
+        stdout(&git_in(&vault, ["log", "-1", "--format=%s"])).trim(),
         real_json["commit"]["subject"].as_str().unwrap()
     );
 }
