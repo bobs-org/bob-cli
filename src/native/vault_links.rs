@@ -170,6 +170,8 @@ thread_local! {
     /// shares a single lazily built basename index across the budget's
     /// before/after close vaults and every `SnapshotCloseVault` the
     /// planner builds, while separate batches and threads never share.
+    /// Serve and store only while a `RequestScope` is active; outside a
+    /// scope every resolver builds its own index and stores nothing.
     /// Staged-batch overlays stay in the vault structs; this index is
     /// disk-only, so sharing it never hides staged text.
     static REQUEST_RESOLVER_INDEX: std::cell::RefCell<
@@ -213,6 +215,9 @@ pub(crate) fn clear_request_resolver_index() {
 }
 
 fn shared_resolver_index(root: &Path) -> Option<std::sync::Arc<NoteIndex>> {
+    if !crate::native::request_scope::is_active() {
+        return None;
+    }
     REQUEST_RESOLVER_INDEX.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -226,10 +231,12 @@ fn store_shared_resolver_index(
     index: NoteIndex,
 ) -> std::sync::Arc<NoteIndex> {
     let shared = std::sync::Arc::new(index);
-    REQUEST_RESOLVER_INDEX.with(|slot| {
-        *slot.borrow_mut() =
-            Some((root.to_path_buf(), std::sync::Arc::clone(&shared)));
-    });
+    if crate::native::request_scope::is_active() {
+        REQUEST_RESOLVER_INDEX.with(|slot| {
+            *slot.borrow_mut() =
+                Some((root.to_path_buf(), std::sync::Arc::clone(&shared)));
+        });
+    }
     shared
 }
 

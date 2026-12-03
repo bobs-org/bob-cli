@@ -122,7 +122,7 @@ mod relations_mirror;
 mod req_choice;
 mod req_close;
 mod req_placement;
-mod request_context;
+pub(crate) mod request_context;
 pub(crate) mod sections;
 pub(crate) mod shell_guard;
 mod snooze;
@@ -441,6 +441,11 @@ fn capture(
     mut request: CaptureRequest,
     expected_clip_sha256: Option<&str>,
 ) -> Result<CaptureResult, CaptureError> {
+    // Hold the request caches for the whole capture, including the
+    // planner and the budget's before/after close vaults. Nested
+    // `plan_capture_batch` scopes keep these facts; drop clears them
+    // so a later resolve on this thread cannot reuse them.
+    let _request_scope = request_context::RequestScope::enter();
     let routing = load_capture_routing(request.no_ref);
     let (mut batch, pull_in) =
         plan_with_pull_in(&mut request, routing.as_ref())?;

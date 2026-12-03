@@ -124,6 +124,12 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         );
     }
 
+    // Hold request caches for this parse only. Typed `#type` drafts
+    // load the theme catalog more than once; the scope shares that
+    // load, and drop clears so a later resolve on this thread cannot
+    // reuse it.
+    let _request_scope = super::capture::request_context::RequestScope::enter();
+
     // A config error stays silent here and keeps parse JSON
     // unchanged: routing turns off and the URL stays a task.
     let no_ref = matches.get_flag("no-ref");

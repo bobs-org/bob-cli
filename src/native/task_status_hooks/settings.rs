@@ -3,11 +3,11 @@ use super::*;
 use std::cell::RefCell;
 
 thread_local! {
-    /// Per-thread request-scoped Tasks settings cache. `plan_capture_batch`
-    /// clears it at batch start so one `capture --dry-run` shares a single
-    /// settings read across the planner, the budget's before/after vaults,
-    /// and every link-clock context, while separate batches and threads
-    /// never observe each other's vaults.
+    /// Per-thread request-scoped Tasks settings cache. One
+    /// `capture --dry-run` shares a single settings read across the
+    /// planner, the budget's before/after vaults, and every link-clock
+    /// context. Serve and store only while a `RequestScope` is active;
+    /// outside a scope every read hits disk and stores nothing.
     static REQUEST_SETTINGS_CACHE: RefCell<Option<(PathBuf, TasksSettings)>> =
         const { RefCell::new(None) };
 }
@@ -49,12 +49,14 @@ pub(crate) fn clear_request_settings_cache() {
 }
 
 pub(crate) fn read_tasks_settings(vault: &Path) -> TasksSettings {
-    if let Some(cached) = REQUEST_SETTINGS_CACHE.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .filter(|(path, _)| path == vault)
-            .map(|(_, settings)| settings.clone())
-    }) {
+    if crate::native::request_scope::is_active()
+        && let Some(cached) = REQUEST_SETTINGS_CACHE.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .filter(|(path, _)| path == vault)
+                .map(|(_, settings)| settings.clone())
+        })
+    {
         return cached;
     }
     #[cfg(test)]
@@ -64,9 +66,11 @@ pub(crate) fn read_tasks_settings(vault: &Path) -> TasksSettings {
         Ok(contents) => parse_tasks_settings(&path, Some(&contents)),
         Err(_) => parse_tasks_settings(&path, None),
     };
-    REQUEST_SETTINGS_CACHE.with(|slot| {
-        *slot.borrow_mut() = Some((vault.to_path_buf(), settings.clone()));
-    });
+    if crate::native::request_scope::is_active() {
+        REQUEST_SETTINGS_CACHE.with(|slot| {
+            *slot.borrow_mut() = Some((vault.to_path_buf(), settings.clone()));
+        });
+    }
     settings
 }
 

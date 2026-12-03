@@ -580,27 +580,6 @@ impl super::model::OutputFormat {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::build_cli;
-
-    #[test]
-    fn open_first_conflicts_with_closed_history() {
-        let error = build_cli()
-            .try_get_matches_from([
-                "capture-complete",
-                "--cursor",
-                "1",
-                "--open-first",
-                "--closed-tasks",
-                "--",
-                "x",
-            ])
-            .expect_err("open-first and closed-history are exclusive");
-        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
-    }
-}
-
 pub(super) fn bob_dir_from_matches(matches: &ArgMatches) -> PathBuf {
     matches
         .get_one::<OsString>("bob-dir")
@@ -639,4 +618,25 @@ pub(super) fn raw_text_from_matches(
         return Ok(stripped.to_string());
     }
     Ok(text.strip_suffix('\n').unwrap_or(&text).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_cli;
+
+    #[test]
+    fn open_first_conflicts_with_closed_history() {
+        let error = build_cli()
+            .try_get_matches_from([
+                "capture-complete",
+                "--cursor",
+                "1",
+                "--open-first",
+                "--closed-tasks",
+                "--",
+                "x",
+            ])
+            .expect_err("open-first and closed-history are exclusive");
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
 }

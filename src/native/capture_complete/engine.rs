@@ -81,6 +81,11 @@ pub(super) fn build_result(
 pub(super) fn build_result_for(
     request: &CompleteRequest<'_>,
 ) -> Result<CaptureCompleteResult, CompleteError> {
+    // Hold request caches for this completion only. `#` and `=#`
+    // catalogs load more than once per keystroke; the scope shares
+    // those loads, and drop clears so a later resolve on this thread
+    // cannot reuse them.
+    let _request_scope = capture::request_context::RequestScope::enter();
     if request.links_only {
         let mut result = links_only_result(request)?;
         result.initial_selection = initial_selection(request.raw_text, &result);

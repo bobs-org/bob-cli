@@ -488,11 +488,11 @@ pub(crate) fn mark_drawer_paths_stale(vault: &Path, paths: &[PathBuf]) {
     if !changed {
         return;
     }
-    if let Ok(text) = serde_json::to_string(&cache) {
-        if crate::native::collect_done::atomic_write(&path, &text).is_ok() {
-            #[cfg(test)]
-            bump_drawer_count(&DRAWER_CACHE_WRITE_COUNTS, &path);
-        }
+    if let Ok(text) = serde_json::to_string(&cache)
+        && crate::native::collect_done::atomic_write(&path, &text).is_ok()
+    {
+        #[cfg(test)]
+        bump_drawer_count(&DRAWER_CACHE_WRITE_COUNTS, &path);
     }
 }
 
@@ -533,7 +533,7 @@ pub(crate) fn load_drawer_catalog(
     relative_paths.sort();
     let previous = std::mem::take(&mut cache.files);
     let mut next = BTreeMap::new();
-    let mut cache_dirty = false;
+    let mut cache_dirty = cache.last_scan_unix == 0;
     // Per-key aggregation.
     let mut per_key_notes: BTreeMap<String, HashSet<String>> = BTreeMap::new();
     let mut per_key_recent: BTreeMap<String, HashSet<String>> = BTreeMap::new();
@@ -645,13 +645,12 @@ pub(crate) fn load_drawer_catalog(
     cache.last_scan_unix = drawer_now_unix();
     cache.records = records.clone();
     if cache_dirty {
-        if let Ok(text) = serde_json::to_string(&cache) {
-            if crate::native::collect_done::atomic_write(&cache_path, &text)
+        if let Ok(text) = serde_json::to_string(&cache)
+            && crate::native::collect_done::atomic_write(&cache_path, &text)
                 .is_ok()
-            {
-                #[cfg(test)]
-                bump_drawer_count(&DRAWER_CACHE_WRITE_COUNTS, &cache_path);
-            }
+        {
+            #[cfg(test)]
+            bump_drawer_count(&DRAWER_CACHE_WRITE_COUNTS, &cache_path);
         }
         sweep_drawer_catalog_cache(&cache.vault);
     }
@@ -2897,6 +2896,26 @@ mod tests {
         let writes = test_cache_write_count(vault.path());
         load_drawer_catalog(vault.path()).expect("unchanged ttl sweep");
         assert_eq!(test_cache_write_count(vault.path()), writes);
+    }
+
+    #[test]
+    fn cold_empty_vault_persists_drawer_cache() {
+        let cache_home = TempDir::new("bob-cli-drawer-empty-cache-home");
+        let vault = TempDir::new("bob-cli-drawer-empty-vault");
+        let _env = crate::native::env::TestEnvGuard::set(&[(
+            "XDG_CACHE_HOME",
+            Some(cache_home.path().as_os_str()),
+        )]);
+        let cache_path = drawer_cache_path(vault.path());
+        assert!(
+            !cache_path.is_file(),
+            "cold vault starts with no cache file"
+        );
+        load_drawer_catalog(vault.path()).expect("cold empty drawer catalog");
+        assert!(
+            cache_path.is_file(),
+            "a load with no existing cache file must persist even for a vault with zero notes"
+        );
     }
 
     #[test]

@@ -391,6 +391,20 @@ fn inverse_phrases_match_the_shared_vectors() {
 }
 
 #[test]
+fn cold_empty_vault_persists_relation_cache() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let _guard = isolate_catalog_env(cache_home.path());
+    let vault = tempfile::tempdir().expect("empty vault");
+    let cache = scan::cache_path(vault.path());
+    assert!(!cache.is_file(), "cold vault starts with no cache file");
+    Catalog::load(vault.path()).expect("cold empty load");
+    assert!(
+        cache.is_file(),
+        "a load with no existing cache file must persist even for a vault with zero notes"
+    );
+}
+
+#[test]
 fn catalog_scan_prunes_vanished_vaults_and_sweeps_orphan_files() {
     let cache_home = tempfile::tempdir().expect("cache home");
     let _guard = isolate_catalog_env(cache_home.path());

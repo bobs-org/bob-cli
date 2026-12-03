@@ -41,7 +41,9 @@ thread_local! {
     /// threads never share. The cached catalog is disk-only; staged text
     /// is layered by the callers, so sharing never hides staged edits.
     /// Only full (`fresh == false`, unrestricted-area) loads are cached;
-    /// key-narrowed and fresh loads always read through.
+    /// key-narrowed and fresh loads always read through. Serve and store
+    /// only while a `RequestScope` is active; outside a scope every load
+    /// builds a catalog and stores nothing.
     static REQUEST_CATALOG_CACHE: std::cell::RefCell<
         Option<(PathBuf, NaiveDate, Catalog)>,
     > = const { std::cell::RefCell::new(None) };
@@ -56,6 +58,9 @@ pub(crate) fn clear_request_catalog_cache() {
 }
 
 fn shared_catalog(vault: &Path, today: NaiveDate) -> Option<Catalog> {
+    if !crate::native::request_scope::is_active() {
+        return None;
+    }
     REQUEST_CATALOG_CACHE.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -65,6 +70,9 @@ fn shared_catalog(vault: &Path, today: NaiveDate) -> Option<Catalog> {
 }
 
 fn store_shared_catalog(vault: &Path, today: NaiveDate, catalog: &Catalog) {
+    if !crate::native::request_scope::is_active() {
+        return;
+    }
     REQUEST_CATALOG_CACHE.with(|slot| {
         *slot.borrow_mut() =
             Some((vault.to_path_buf(), today, catalog.clone()));
@@ -1069,6 +1077,7 @@ fn load_records(
                 )
             })
             .collect();
+        let today_relative = scan::canonical_relative(today);
         let mut cache_dirty =
             vault_cache.last_sweep_unix == 0 || vault_cache.years != next_years;
         let mut kept: BTreeMap<String, cache::CachedFile> = BTreeMap::new();
@@ -1110,7 +1119,12 @@ fn load_records(
                 }
             }
         }
-        if kept.len() != previous_files.len() {
+        if kept.len()
+            != previous_files
+                .keys()
+                .filter(|relative| *relative != &today_relative)
+                .count()
+        {
             cache_dirty = true;
         }
         vault_cache.files = kept;

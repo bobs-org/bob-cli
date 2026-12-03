@@ -78,6 +78,7 @@ fn preview_vault(
 }
 
 fn plan_and_budget(vault: &Path, raw_text: &str) -> PlannedCaptureBatch {
+    let _request_scope = super::super::request_context::RequestScope::enter();
     let request = preview_request(vault, raw_text);
     let mut batch =
         plan_capture_batch(&request, None).expect("plan preview capture");
@@ -245,5 +246,181 @@ fn link_preview_shares_one_resolver_build() {
         batch.catalog_walks <= 1,
         "link preview must walk the note catalog at most once, got {}",
         batch.catalog_walks
+    );
+}
+
+fn owner_resolution(
+    vault: &Path,
+) -> crate::native::vault_links::LinkResolution {
+    crate::native::vault_links::VaultLinkResolver::new(vault)
+        .resolve(Path::new("20261024.md"), "owner")
+}
+
+fn write_owner_note(vault: &Path) {
+    std::fs::create_dir_all(vault.join("areas")).expect("areas dir");
+    std::fs::write(vault.join("areas/owner.md"), "# Owner\n")
+        .expect("owner note");
+}
+
+#[test]
+fn outside_request_scope_a_new_resolver_sees_a_note_written_after_the_previous()
+{
+    let (_temp, vault, _day, _guard) = preview_vault(true);
+    let first = crate::native::vault_links::VaultLinkResolver::new(&vault);
+    let _ = first.note_index();
+    write_owner_note(&vault);
+    assert_eq!(
+        owner_resolution(&vault),
+        crate::native::vault_links::LinkResolution::Found(PathBuf::from(
+            "areas/owner.md"
+        )),
+        "outside a request scope a new resolver must not reuse the previous index"
+    );
+}
+
+#[test]
+fn resolver_after_finished_capture_batch_does_not_reuse_that_batch_index() {
+    let (_temp, vault, _day, _guard) = preview_vault(true);
+    let _batch = plan_and_budget(&vault, "@sase+foo new task");
+    write_owner_note(&vault);
+    assert_eq!(
+        owner_resolution(&vault),
+        crate::native::vault_links::LinkResolution::Found(PathBuf::from(
+            "areas/owner.md"
+        )),
+        "a resolver built after a finished capture batch must not reuse that batch's index"
+    );
+}
+
+#[test]
+fn nested_request_scope_keeps_the_outer_resolver_index() {
+    let (_temp, vault, _day, _guard) = preview_vault(true);
+    let before =
+        crate::native::vault_links::test_resolver_index_build_count(&vault);
+    let outer = super::super::request_context::RequestScope::enter();
+    let first = crate::native::vault_links::VaultLinkResolver::new(&vault);
+    let _ = first.note_index();
+    let after_outer =
+        crate::native::vault_links::test_resolver_index_build_count(&vault);
+    assert_eq!(after_outer, before + 1, "outer scope builds the index once");
+    {
+        let _inner = super::super::request_context::RequestScope::enter();
+        let nested = crate::native::vault_links::VaultLinkResolver::new(&vault);
+        let _ = nested.note_index();
+        assert_eq!(
+            crate::native::vault_links::test_resolver_index_build_count(&vault),
+            after_outer,
+            "nested scope must not clear the outer resolver index"
+        );
+    }
+    let after_inner =
+        crate::native::vault_links::VaultLinkResolver::new(&vault);
+    let _ = after_inner.note_index();
+    assert_eq!(
+        crate::native::vault_links::test_resolver_index_build_count(&vault),
+        after_outer,
+        "dropping the inner scope must leave the outer facts in place"
+    );
+    drop(outer);
+    let after_drop = crate::native::vault_links::VaultLinkResolver::new(&vault);
+    let _ = after_drop.note_index();
+    assert_eq!(
+        crate::native::vault_links::test_resolver_index_build_count(&vault),
+        after_outer + 1,
+        "dropping the outer scope must stop serving the batch index"
+    );
+}
+
+#[test]
+fn outside_request_scope_settings_read_sees_a_write_on_the_same_thread() {
+    let (_temp, vault, _day, _guard) = preview_vault(true);
+    let first = crate::native::task_status_hooks::read_tasks_settings(&vault);
+    assert_eq!(first.global_filter, "#task");
+    let settings = vault.join(".obsidian/plugins/obsidian-tasks-plugin");
+    std::fs::write(
+        settings.join("data.json"),
+        r##"{"globalFilter":"#work","statusSettings":{"coreStatuses":[{"symbol":" ","name":"Todo","type":"TODO"},{"symbol":"x","name":"Done","type":"DONE"}],"customStatuses":[]}}"##,
+    )
+    .expect("rewrite tasks settings");
+    let second = crate::native::task_status_hooks::read_tasks_settings(&vault);
+    assert_eq!(
+        second.global_filter, "#work",
+        "outside a request scope settings must not reuse a previous read"
+    );
+}
+
+#[test]
+fn settings_after_finished_capture_batch_do_not_reuse_that_batch_cache() {
+    let (_temp, vault, _day, _guard) = preview_vault(true);
+    let _batch = plan_and_budget(&vault, "buy milk");
+    let settings = vault.join(".obsidian/plugins/obsidian-tasks-plugin");
+    std::fs::write(
+        settings.join("data.json"),
+        r##"{"globalFilter":"#work","statusSettings":{"coreStatuses":[{"symbol":" ","name":"Todo","type":"TODO"},{"symbol":"x","name":"Done","type":"DONE"}],"customStatuses":[]}}"##,
+    )
+    .expect("rewrite tasks settings");
+    let after = crate::native::task_status_hooks::read_tasks_settings(&vault);
+    assert_eq!(
+        after.global_filter, "#work",
+        "settings read after a finished capture batch must not reuse that batch's cache"
+    );
+}
+
+#[test]
+fn outside_request_scope_catalog_load_sees_a_theme_written_after_the_previous()
+{
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let (_temp, vault, _day, _guard) = preview_vault(true);
+    let _cache = crate::native::env::TestEnvGuard::set(&[(
+        "XDG_CACHE_HOME",
+        Some(cache_home.path().as_os_str()),
+    )]);
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 10, 24).unwrap();
+    let first =
+        crate::native::pomodoro_themes::Catalog::load(&vault, today, false)
+            .expect("first catalog load");
+    assert!(
+        first.get("snack").is_none(),
+        "snack must be absent before the history note exists"
+    );
+    let history = vault.join("2025/20251201.md");
+    std::fs::create_dir_all(history.parent().unwrap()).expect("year dir");
+    std::fs::write(
+        &history,
+        "## Pomodoros\n- [x] (**0900-0930** [t:: 30m]) — SNACK\n",
+    )
+    .expect("history note");
+    let second =
+        crate::native::pomodoro_themes::Catalog::load(&vault, today, false)
+            .expect("second catalog load");
+    assert!(
+        second.get("snack").is_some(),
+        "outside a request scope a catalog load must not reuse the previous catalog"
+    );
+}
+
+#[test]
+fn catalog_after_finished_capture_batch_does_not_reuse_that_batch_catalog() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let (_temp, vault, _day, _guard) = preview_vault(true);
+    let _cache = crate::native::env::TestEnvGuard::set(&[(
+        "XDG_CACHE_HOME",
+        Some(cache_home.path().as_os_str()),
+    )]);
+    let _batch = plan_and_budget(&vault, "#BUILD buy milk");
+    let history = vault.join("2025/20251201.md");
+    std::fs::create_dir_all(history.parent().unwrap()).expect("year dir");
+    std::fs::write(
+        &history,
+        "## Pomodoros\n- [x] (**0900-0930** [t:: 30m]) — SNACK\n",
+    )
+    .expect("history note");
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 10, 24).unwrap();
+    let after =
+        crate::native::pomodoro_themes::Catalog::load(&vault, today, false)
+            .expect("catalog after batch");
+    assert!(
+        after.get("snack").is_some(),
+        "a catalog load after a finished capture batch must not reuse that batch's catalog"
     );
 }

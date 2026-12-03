@@ -151,7 +151,7 @@ fn load_scan_with_refresh(
     relative_paths.sort();
     let previous = std::mem::take(&mut cache.files);
     let mut next = BTreeMap::new();
-    let mut cache_dirty = false;
+    let mut cache_dirty = cache.last_scan_unix == 0;
     let mut rows: BTreeMap<String, LabelRecord> = BTreeMap::new();
     let mut seen: Vec<String> = Vec::new();
     let mut malformed = 0usize;
@@ -221,11 +221,11 @@ fn load_scan_with_refresh(
     cache.records = rows.clone();
     cache.warnings = warnings.clone();
     if cache_dirty {
-        if let Ok(text) = serde_json::to_string(&cache) {
-            if collect_done::atomic_write(&cache_path, &text).is_ok() {
-                #[cfg(test)]
-                bump_count(&CACHE_WRITE_COUNTS, &cache_path);
-            }
+        if let Ok(text) = serde_json::to_string(&cache)
+            && collect_done::atomic_write(&cache_path, &text).is_ok()
+        {
+            #[cfg(test)]
+            bump_count(&CACHE_WRITE_COUNTS, &cache_path);
         }
         // Bound the cache the way the theme catalog does: one file per
         // vault would otherwise grow without bound. A failed sweep never
@@ -487,11 +487,11 @@ pub(crate) fn mark_stale(vault: &Path, paths: &[PathBuf]) {
     if !changed {
         return;
     }
-    if let Ok(text) = serde_json::to_string(&cache) {
-        if collect_done::atomic_write(&path, &text).is_ok() {
-            #[cfg(test)]
-            bump_count(&CACHE_WRITE_COUNTS, &path);
-        }
+    if let Ok(text) = serde_json::to_string(&cache)
+        && collect_done::atomic_write(&path, &text).is_ok()
+    {
+        #[cfg(test)]
+        bump_count(&CACHE_WRITE_COUNTS, &path);
     }
 }
 

@@ -182,6 +182,11 @@ compare paired relative runs.
 | Split completion loads its theme catalog at most once per call | split candidates | Added by the caches phase |
 | Drawer completion and catalog rows stay byte-identical across cold, warm, and bypass runs | drawer pickers | Added by the caches phase |
 | One dry-run shares one settings read, one theme catalog, one note catalog walk, one resolver index | dry-run plain/typed/link/start | Added by the preview phase |
+| Request caches serve and store only while a `RequestScope` is active; outside a scope they build per caller and store nothing | dry-run / capture batch | Added by bob-repair (`preview_context.rs` outside-scope and after-batch guards) |
+| `capture-parse` and `capture-complete` hold a `RequestScope` for the invocation so typed parse and `#`/`=` complete still share one catalog | parse-typed, complete-hash, complete-eq | Added by bob-repair |
+| Nested or re-entrant capture batches keep the outer scope's facts | dry-run | Added by bob-repair (`nested_request_scope_keeps_the_outer_resolver_index`) |
+| A resolver, settings read, or theme catalog built after a finished capture batch does not reuse that batch's values | dry-run | Added by bob-repair |
+| Cold relation-label and drawer catalog loads persist even for a vault with zero notes | cache sweeps | Added by bob-repair |
 | Plain new-task preview opens no more files than before (no snapshot reads, no catalog walk) | dry-run-plain | Added by the preview phase |
 | Zero record, notebook, or `done/` body opens on the `+`/`:`/`/` lanes | complete-plus/colon/slash | Added by the link-lanes phase |
 | Warm `+`/`:`/`/` opens zero note bodies (`LINK_TASK_FALLBACK_READS`) | complete-plus/colon/slash | Added by the link-lanes phase |
