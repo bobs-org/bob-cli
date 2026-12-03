@@ -10,7 +10,8 @@ runs from the first timed session's start to the last timed session's end,
 including on-clock and [[off-clock-pomodoro]] sessions. **Tracked time** is the
 union of those intervals, so overlaps count once. **Gap Time** is span minus
 tracked time; **coverage** is tracked time divided by span. These are computed
-from the ledger at read time and never written as gap rows or counters.
+from the ledger at read time; the values are never written. [[gap-note]] rows
+annotate gaps without storing their geometry.
 
 While a session runs, it counts as tracked through now. Between sessions, the
 time after the last session is shown as a live open gap but enters the counted
