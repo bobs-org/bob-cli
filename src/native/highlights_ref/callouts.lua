@@ -1,11 +1,11 @@
 -- Shared callout renderer for `bob ref create` Markdown PDFs.
 --
--- Turns GitHub/Obsidian callout blockquotes (`> [!kind] Title`) into a flat
--- block sequence for LaTeX output: a `BobCallout` begin marker carrying the
--- tone and icon names, a title `Plain`, the body blocks, and an end marker.
--- Plain blockquotes pass through unchanged. Only tone and icon names from
--- the fixed table are ever interpolated into TeX; author text stays AST so
--- pandoc escapes it.
+-- Turns GitHub/Obsidian blockquote callouts and snapshot callout Divs into a
+-- flat block sequence for LaTeX output: a `BobCallout` begin marker carrying
+-- the tone and icon names, a title `Plain`, the body blocks, and an end marker.
+-- Plain blockquotes pass through unchanged. Only tone and icon names from the
+-- fixed table are ever interpolated into TeX; author text stays AST so pandoc
+-- escapes it.
 --
 -- Header split: the first block must be a `Para` or `Plain` whose first
 -- inline is a `Str` starting with `[!`. `Str` and `Space` are accumulated
@@ -290,6 +290,57 @@ local function subhead_from_header(header)
   return pandoc.Plain(out)
 end
 
+local function render_callout(kind, title, blocks)
+  if type(kind) ~= "string" or not kind:match("^[A-Za-z0-9_%-]+$") then
+    kind = "note"
+  end
+  local tone, icon = lookup_kind(kind)
+  if title == nil or #title == 0 then
+    title = { pandoc.Str(default_title(kind)) }
+  end
+  local out = {
+    pandoc.RawBlock(
+      "latex",
+      "\\begin{BobCallout}{" .. tone .. "}{" .. icon .. "}"
+    ),
+  }
+  local title_row = { pandoc.RawInline("latex", "\\BobCalloutTitleBegin{}") }
+  for _, inline in ipairs(title) do
+    title_row[#title_row + 1] = inline
+  end
+  title_row[#title_row + 1] = pandoc.RawInline("latex", "\\BobCalloutTitleEnd{}")
+  out[#out + 1] = pandoc.Plain(title_row)
+  for _, block in ipairs(blocks) do
+    if block.t == "Header" then
+      out[#out + 1] = subhead_from_header(block)
+    else
+      out[#out + 1] = block
+    end
+  end
+  out[#out + 1] = pandoc.RawBlock("latex", "\\end{BobCallout}")
+  return out
+end
+
+local function has_class(classes, wanted)
+  for _, class in ipairs(classes or {}) do
+    if class == wanted then
+      return true
+    end
+  end
+  return false
+end
+
+local function title_div_inlines(div)
+  if div == nil or div.t ~= "Div" or #div.content ~= 1 then
+    return nil
+  end
+  local block = div.content[1]
+  if block.t == "Para" or block.t == "Plain" then
+    return block.content
+  end
+  return nil
+end
+
 function BlockQuote(blockquote)
   if not is_latex() then
     return nil
@@ -301,33 +352,61 @@ function BlockQuote(blockquote)
   if kind == nil then
     return nil
   end
-  local tone, icon = lookup_kind(kind)
-  if #title == 0 then
-    title = { pandoc.Str(default_title(kind)) }
-  end
-  local out = {}
-  out[#out + 1] = pandoc.RawBlock(
-    "latex",
-    "\\begin{BobCallout}{" .. tone .. "}{" .. icon .. "}"
-  )
-  local title_row = { pandoc.RawInline("latex", "\\BobCalloutTitleBegin{}") }
-  for _, inline in ipairs(title) do
-    title_row[#title_row + 1] = inline
-  end
-  title_row[#title_row + 1] = pandoc.RawInline("latex", "\\BobCalloutTitleEnd{}")
-  out[#out + 1] = pandoc.Plain(title_row)
-  local start = 2
+  local body = {}
   if body_lead ~= nil then
-    out[#out + 1] = body_lead
+    body[#body + 1] = body_lead
   end
-  for index = start, #blockquote.content do
-    local block = blockquote.content[index]
-    if block.t == "Header" then
-      out[#out + 1] = subhead_from_header(block)
-    else
-      out[#out + 1] = block
+  for index = 2, #blockquote.content do
+    body[#body + 1] = blockquote.content[index]
+  end
+  return render_callout(kind, title, body)
+end
+
+function Div(div)
+  if not is_latex() then
+    return nil
+  end
+  local classes = div.classes or {}
+  local is_snapshot_callout = has_class(classes, "callout")
+  local native_kind = nil
+  if not is_snapshot_callout then
+    for _, kind in ipairs({ "note", "tip", "important", "warning", "caution" }) do
+      if has_class(classes, kind) then
+        native_kind = kind
+        break
+      end
+    end
+    if native_kind == nil then
+      return nil
     end
   end
-  out[#out + 1] = pandoc.RawBlock("latex", "\\end{BobCallout}")
-  return out
+
+  local title = nil
+  local first_title = div.content[1]
+  local title_class = is_snapshot_callout and "callout-title" or "title"
+  if first_title ~= nil
+    and first_title.t == "Div"
+    and has_class(first_title.classes, title_class)
+  then
+    title = title_div_inlines(first_title)
+    if title ~= nil then
+      local body = {}
+      for index = 2, #div.content do
+        body[#body + 1] = div.content[index]
+      end
+      local kind = native_kind
+      if is_snapshot_callout then
+        kind = div.attributes and div.attributes.kind or "note"
+      end
+      return render_callout(kind, title, body)
+    end
+  end
+
+  if is_snapshot_callout then
+    local kind = div.attributes and div.attributes.kind or "note"
+    return render_callout(kind, title, div.content)
+  end
+  -- Native alert Divs become callouts only when Pandoc supplied their title
+  -- child; an unrelated `.note` or `.warning` Div remains untouched.
+  return nil
 end

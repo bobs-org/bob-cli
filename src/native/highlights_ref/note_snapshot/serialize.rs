@@ -292,12 +292,23 @@ fn render_block(view: &SnapshotView, block: &Block, indent: usize) -> String {
             title,
             blocks,
         } => {
-            let title = plain_inlines(title);
-            render_div(
-                view,
+            let mut content = Vec::new();
+            if !title.is_empty() {
+                content.push(render_div(
+                    view,
+                    "callout-title",
+                    &[],
+                    &[Block::Paragraph(title.clone())],
+                ));
+            }
+            let body = render_blocks(view, blocks, 0);
+            if !body.is_empty() {
+                content.push(body);
+            }
+            render_div_content(
                 "callout",
-                &[("kind", kind.as_str()), ("title", title.as_str())],
-                blocks,
+                &[("kind", kind.as_str())],
+                &content.join("\n\n"),
             )
         }
         Block::Compact { blocks } => render_div(view, "compact", &[], blocks),
@@ -485,12 +496,20 @@ fn render_div(
     attributes: &[(&str, &str)],
     blocks: &[Block],
 ) -> String {
+    let body = render_blocks(view, blocks, 0);
+    render_div_content(class, attributes, &body)
+}
+
+fn render_div_content(
+    class: &str,
+    attributes: &[(&str, &str)],
+    body: &str,
+) -> String {
     let mut classes = format!(".{}", safe_class(class));
     for (name, value) in attributes {
         classes.push_str(&format!(" {name}=\"{}\"", escape_attribute(value)));
     }
-    let body = render_blocks(view, blocks, 0);
-    let fence = ":".repeat(dynamic_fence_len(&body, ':'));
+    let fence = ":".repeat(dynamic_fence_len(body, ':'));
     if body.is_empty() {
         format!("{fence} {{{classes}}}\n{fence}")
     } else {

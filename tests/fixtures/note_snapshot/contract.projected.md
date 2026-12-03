@@ -82,9 +82,13 @@ Embedded prose\.
 [Open live query](<https://example.test/query>)
 :::
 
-::: {.callout kind="note" title="A &quot;note&quot; {title}"}
-Callout body\.
+:::: {.callout kind="note"}
+::: {.callout-title}
+A \"note\" \{title\}
 :::
+
+Callout body\.
+::::
 
 ::: {.compact}
 - []{.st .st-done} Compact closed row

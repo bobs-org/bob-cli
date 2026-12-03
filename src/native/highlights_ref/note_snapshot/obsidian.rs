@@ -1484,11 +1484,18 @@ fn parse_callout_header(line: &str) -> Option<(String, String)> {
     let kind = kind.strip_prefix('!')?.split('|').next()?;
     if kind.is_empty()
         || !kind.chars().all(|character| {
-            character.is_ascii_alphanumeric() || character == '-'
+            character.is_ascii_alphanumeric()
+                || character == '-'
+                || character == '_'
         })
     {
         return None;
     }
+    let title = title.trim();
+    let title = title
+        .strip_prefix('+')
+        .or_else(|| title.strip_prefix('-'))
+        .map_or(title, str::trim_start);
     Some((kind.to_ascii_lowercase(), title.trim().to_string()))
 }
 
@@ -4709,6 +4716,14 @@ mod tests {
         assert_eq!(
             parse_callout_header("[!quote|Page 11] Head piece"),
             Some(("quote".to_string(), "Head piece".to_string()))
+        );
+        assert_eq!(
+            parse_callout_header("[!mail]- Re: x"),
+            Some(("mail".to_string(), "Re: x".to_string()))
+        );
+        assert_eq!(
+            parse_callout_header("[!MAIL_sent|meta]- Re: x"),
+            Some(("mail_sent".to_string(), "Re: x".to_string()))
         );
     }
 

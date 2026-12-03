@@ -368,7 +368,7 @@ mod tests {
         ));
     }
 
-    fn pandoc_latex(source: &str) -> Option<String> {
+    fn pandoc_latex_with_reader(source: &str, reader: &str) -> Option<String> {
         let pandoc = crate::native::highlights_ref::create::pandoc_command()?;
         let dir = std::env::temp_dir().join(format!(
             "bob-callouts-{}-{}",
@@ -385,7 +385,7 @@ mod tests {
         let output = std::process::Command::new(&pandoc)
             .arg(dir.join("source.md"))
             .arg("-f")
-            .arg(crate::native::highlights_ref::code_catalog::MARKDOWN_PANDOC_READER)
+            .arg(reader)
             .arg("-t")
             .arg("latex")
             .arg("--lua-filter")
@@ -400,6 +400,13 @@ mod tests {
             );
         }
         Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    fn pandoc_latex(source: &str) -> Option<String> {
+        pandoc_latex_with_reader(
+            source,
+            crate::native::highlights_ref::code_catalog::MARKDOWN_PANDOC_READER,
+        )
     }
 
     fn require_pandoc(source: &str) -> Option<String> {
@@ -532,6 +539,42 @@ mod tests {
         assert!(latex.contains(r"\begin{BobCallout}{Blue}{note}"), "{latex}");
         assert!(latex.contains(r"\begin{BobCallout}{Teal}{tip}"), "{latex}");
         assert!(!latex.contains("[!"), "{latex}");
+    }
+
+    #[test]
+    fn filter_snapshot_and_native_alert_divs() {
+        let snapshot = "::: {.callout kind=\"mail\"}\n::: {.callout-title}\nMail _sent_ with `code`\n:::\n\nSnapshot body.\n:::\n";
+        let Some(latex) = require_pandoc(snapshot) else {
+            return;
+        };
+        assert!(
+            latex.contains(r"\begin{BobCallout}{Gray}{custom}"),
+            "{latex}"
+        );
+        assert!(latex.contains("Mail \\emph{sent}"), "{latex}");
+        assert!(latex.contains(r"\texttt{code}"), "{latex}");
+        assert!(latex.contains("Snapshot body"), "{latex}");
+
+        let native = "> [!IMPORTANT]\n>\n> Alert body.\n";
+        let Some(latex) =
+            pandoc_latex_with_reader(native, "commonmark_x+alerts")
+        else {
+            eprintln!("skipping native alert filter test: pandoc is required");
+            return;
+        };
+        assert!(
+            latex.contains(r"\begin{BobCallout}{Purple}{important}"),
+            "{latex}"
+        );
+        assert!(latex.contains("Important"), "{latex}");
+        assert!(latex.contains("Alert body"), "{latex}");
+
+        let unrelated = "::: {.note}\nOrdinary note div.\n:::\n";
+        let Some(latex) = require_pandoc(unrelated) else {
+            return;
+        };
+        assert!(!latex.contains("BobCallout"), "{latex}");
+        assert!(latex.contains("Ordinary note div"), "{latex}");
     }
 
     #[test]

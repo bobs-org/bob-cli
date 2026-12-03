@@ -31,7 +31,7 @@ pub(crate) const NOTE_FILTER: &str = include_str!("note.lua");
 /// so those two invocations cannot drift. `autolink_bare_uris` makes bare
 /// URLs clickable links so `L` lists them too.
 pub(crate) const SNAPSHOT_PANDOC_READER: &str =
-    "commonmark_x-tex_math_dollars-emoji+autolink_bare_uris";
+    "commonmark_x-tex_math_dollars-emoji+autolink_bare_uris+alerts";
 /// Text box for budgeted scale warnings. Matches
 /// `-V geometry:top=0.9in,bottom=1in,left=1.1in,right=1.1in,letterpaper`
 /// in [`render_note_pdf`]: `612 - 2×1.1×72` by `792 - (0.9+1)×72`.
@@ -197,6 +197,7 @@ pub(crate) fn render_profile_pdf(
     let code_catalog = resolve_path_for_cwd(&filters.code_catalog);
     let code_break = resolve_path_for_cwd(&filters.code_break);
     let return_links = resolve_path_for_cwd(&filters.return_links);
+    let callouts = resolve_path_for_cwd(&filters.callouts);
     let code_catalog_report_filter =
         resolve_path_for_cwd(&filters.code_catalog_report_filter);
     let report = resolve_path_for_cwd(&filters.report);
@@ -232,6 +233,8 @@ pub(crate) fn render_profile_pdf(
         .arg("--lua-filter")
         .arg(&return_links)
         .arg("--lua-filter")
+        .arg(&callouts)
+        .arg("--lua-filter")
         .arg(&note_filter_path)
         .arg("--lua-filter")
         .arg(&code_catalog_report_filter)
@@ -252,12 +255,13 @@ pub(crate) fn render_profile_pdf(
         .arg("geometry:top=0.9in,bottom=1in,left=1.1in,right=1.1in,letterpaper")
         .arg("-V")
         .arg(format!(
-            "header-includes={}\n{}\n{}\n{}\n{}",
+            "header-includes={}\n{}\n{}\n{}\n{}\n{}",
             super::super::create::PANDOC_HEADER_INCLUDES,
             super::super::return_links::HEADER_INCLUDES,
             super::super::diagrams::HEADER_INCLUDES,
             super::super::code_catalog::HEADER_INCLUDES,
-            super::super::table_layout::HEADER_INCLUDES
+            super::super::table_layout::HEADER_INCLUDES,
+            super::super::callouts::HEADER_INCLUDES
         ))
         .arg("--metadata")
         .arg(format!("title={}", profile.title))
@@ -850,6 +854,10 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
         let catalog = log.find("code-catalog.lua").expect("catalog filter");
         let cb = log.find("code-break.lua").expect("code-break");
         let rl = log.find("return-links.lua").expect("return-links");
+        let callouts = log
+            .find("scratch/callouts.lua")
+            .or_else(|| log.find("/callouts.lua"))
+            .expect("callouts.lua");
         // The note filter path ends with scratch/note.lua; avoid matching
         // return-links.lua's directory prefix by searching for the trailing
         // scratch filter name explicitly.
@@ -864,7 +872,8 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             tables < catalog
                 && catalog < cb
                 && cb < rl
-                && rl < nl
+                && rl < callouts
+                && callouts < nl
                 && nl < report,
             "filter order: {log}"
         );
@@ -1048,6 +1057,9 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
         fs::write(&header, NOTE_HEADER).expect("header");
         let note_filter = scratch.join("note.lua");
         fs::write(&note_filter, NOTE_FILTER).expect("note filter");
+        let callouts_filter = scratch.join("callouts.lua");
+        fs::write(&callouts_filter, super::super::super::callouts::FILTER)
+            .expect("callouts filter");
         let code_break = scratch.join("code-break.lua");
         fs::write(
             &code_break,
@@ -1078,6 +1090,8 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             .arg(&code_break)
             .arg("--lua-filter")
             .arg(&return_filter)
+            .arg("--lua-filter")
+            .arg(&callouts_filter)
             .arg("--lua-filter")
             .arg(&note_filter)
             .arg("--include-in-header")
@@ -1674,9 +1688,24 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
              bob-return-links: false\n\
              ---\n\n\
              # Framed content\n\n\
-             ::: {{.callout kind=\"note\" title=\"Long callout\"}}\n\
-             {callout}\n\
+             :::: {{.callout kind=\"mail\"}}\n\
+             ::: {{.callout-title}}\n\
+             Mail _sent_ with code [reference](<https://example.test/mail>) [tag]{{.chip}}\n\
              :::\n\n\
+             {callout}\n\
+             :::: {{.callout kind=\"tip\"}}\n\
+             ::: {{.callout-title}}\n\
+             Nested _tip_\n\
+             :::\n\n\
+             NESTED_CALLOUT\n\
+             ::::\n\n\
+             :::: {{.callout kind=\"projects\"}}\n\
+             ::: {{.callout-title}}\n\
+             Projects catalog\n\
+             :::\n\n\
+             CATALOG_CALLOUT\n\
+             ::::\n\n\
+             ::::\n\n\
              ::: {{.embed source=\"Long embedded note\"}}\n\
              {embed}\n\
              :::\n"
@@ -1715,6 +1744,18 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
                 let expected = format!("{marker}{index:03}");
                 assert!(text.contains(&expected), "missing {expected}");
             }
+        }
+        for marker in [
+            "Mail sent",
+            "code",
+            "reference",
+            "tag",
+            "Nested tip",
+            "NESTED_CALLOUT",
+            "Projects catalog",
+            "CATALOG_CALLOUT",
+        ] {
+            assert!(text.contains(marker), "missing {marker}");
         }
         let document = lopdf::Document::load(&outcome.pdf).expect("load PDF");
         assert!(

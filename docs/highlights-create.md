@@ -131,8 +131,10 @@ canceled catalog rows are omitted even with `-C/--closed`, which restores
 closed tasks, not catalog rows. A catalog with no open rows is omitted from
 the PDF. `-M/--plain` bypasses this catalog filtering and chip conversion.
 
-Callouts and embedded notes keep their left rule and can continue across page
-breaks. Images, including tall images, are scaled to fit the page. If TeX
+Vault-note snapshots print callouts with the same tinted, iconed, page-breakable
+style as the generic Markdown route. Embedded notes keep their left rule and
+can continue across page breaks. Images, including tall images, are scaled to
+fit the page. If TeX
 reports a page box clipped by more than 2 pt, snapshot creation refuses before
 installing the PDF and suggests `-M/--plain` as an escape hatch. `bob-bank`
 fences print as live-query placeholders; Bob does not run the query.
@@ -585,8 +587,9 @@ new layout, and nothing bulk re-renders.
 
 ## Callouts
 
-Markdown-born PDFs (plain `.md` and `-M` vault-note renders) print Obsidian
-and GitHub callouts as tinted, iconed boxes that break across pages.
+Markdown-born PDFs (plain `.md`, `-M`/`--plain` vault-note renders, and
+vault-note snapshots) print Obsidian and GitHub callouts as tinted, iconed
+boxes that break across pages.
 
 A blockquote is a callout when the first thing on its first line is
 `[!kind]`:
@@ -731,7 +734,7 @@ Footnote links count at their reference position.
 
 Pandoc reads these sources with `--preserve-tabs` plus
 `markdown+autolink_bare_uris` for the plain `.md` and `-M` routes and
-`commonmark_x-tex_math_dollars-emoji+autolink_bare_uris` for snapshots, so
+`commonmark_x-tex_math_dollars-emoji+autolink_bare_uris+alerts` for snapshots, so
 bare URLs render as clickable `BobLinkInk` links, breakable at slashes,
 instead of unbreakable plain text. A render filter expands tabs
 to four-column stops in code blocks and inline code, preserving the current

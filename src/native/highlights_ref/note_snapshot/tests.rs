@@ -538,6 +538,63 @@ fn serializer_matches_the_hand_authored_complete_contract() {
 }
 
 #[test]
+fn callout_titles_keep_inline_markdown_in_a_child_div() {
+    let mut view = contract_view();
+    view.sections[0].blocks.push(Block::Callout {
+        kind: "mail".to_string(),
+        title: vec![
+            text("Mail "),
+            Inline::Emphasis(vec![text("sent")]),
+            text(" with "),
+            Inline::Code("bob ref".to_string()),
+            text(" "),
+            Inline::Link {
+                label: vec![text("reference")],
+                target: LinkTarget::Url(
+                    "https://example.test/reference".to_string(),
+                ),
+            },
+            text(" "),
+            Inline::Chip(Chip {
+                content: vec![text("Keep")],
+                kind: ChipKind::Normal,
+                target: None,
+            }),
+        ],
+        blocks: Vec::new(),
+    });
+    view.sections[0].blocks.push(Block::Callout {
+        kind: "note".to_string(),
+        title: Vec::new(),
+        blocks: Vec::new(),
+    });
+
+    let projected =
+        serialize_projected_markdown(&view).expect("serialize callouts");
+    assert!(
+        projected
+            .contains(":::: {.callout kind=\"mail\"}\n::: {.callout-title}\n"),
+        "formatted title child: {projected}"
+    );
+    assert!(projected.contains("Mail *sent*"), "{projected}");
+    let tick = char::from(96);
+    assert!(
+        projected.contains(&format!("{tick}bob ref{tick}")),
+        "{projected}"
+    );
+    assert!(
+        projected.contains("[reference](<https://example.test/reference>)"),
+        "{projected}"
+    );
+    assert!(projected.contains("[Keep]{.chip}"), "{projected}");
+    assert!(!projected.contains("kind=\"mail\" title="), "{projected}");
+    assert!(
+        projected.contains("::: {.callout kind=\"note\"}\n:::"),
+        "untitled callout has no title child: {projected}"
+    );
+}
+
+#[test]
 fn generated_view_golden_has_an_explicit_update_switch() {
     let actual = serialize_projected_markdown(&generated_view())
         .expect("serialize view");
@@ -695,7 +752,10 @@ fn pandoc_parses_the_complete_contract_as_markdown_ast_when_available() {
     let projected = serialize_projected_markdown(&contract_view())
         .expect("serialize complete contract");
     let mut child = match Command::new("pandoc")
-        .args(["--from=commonmark_x-tex_math_dollars-emoji", "--to=json"])
+        .args([
+            "--from=commonmark_x-tex_math_dollars-emoji+alerts",
+            "--to=json",
+        ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

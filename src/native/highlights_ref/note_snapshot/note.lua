@@ -1,6 +1,6 @@
 -- Bob note snapshot print profile (see docs/highlights-create.md).
 --
--- Third --lua-filter after code-break/listen and return-links. It maps the
+-- Profile-specific --lua-filter after the shared callouts filter. It maps the
 -- projected-Markdown contract to note.tex macros by wrapping AST content
 -- with fixed RawInline/RawBlock delimiters. It never stringifies user
 -- content into a TeX string with pandoc.write. Links, emphasis, code,
@@ -770,22 +770,6 @@ function process_blocks(blocks)
         out[#out + 1] = raw_block("\\begin{BobLiveQuery}")
         for _, b in ipairs(content) do out[#out + 1] = b end
         out[#out + 1] = raw_block("\\end{BobLiveQuery}")
-      elseif classes["callout"] then
-        local kind = "note"
-        if blk.attributes and blk.attributes["kind"] then
-          local raw_kind = blk.attributes["kind"]
-          if raw_kind:match("^[A-Za-z0-9_-]+$") then kind = raw_kind end
-        end
-        out[#out + 1] = raw_block("\\begin{BobCallout}{" .. kind .. "}")
-        if blk.attributes and blk.attributes["title"] and blk.attributes["title"] ~= "" then
-          local title_inlines = process_inlines(parse_inlines(blk.attributes["title"]))
-          local para = { raw_latex("\\BobCalloutTitleBegin{}") }
-          for _, n in ipairs(title_inlines) do para[#para + 1] = n end
-          para[#para + 1] = raw_latex("\\BobCalloutTitleEnd{}")
-          out[#out + 1] = pandoc.Para(para)
-        end
-        for _, b in ipairs(content) do out[#out + 1] = b end
-        out[#out + 1] = raw_block("\\end{BobCallout}")
       elseif classes["compact"] then
         out[#out + 1] = raw_block("\\begin{BobCompact}")
         for _, b in ipairs(content) do out[#out + 1] = b end
