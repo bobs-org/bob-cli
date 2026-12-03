@@ -122,6 +122,7 @@ plugins:
           - periods.md
           - stats.md
           - gap-time.md
+          - gap-notes.md
           - task-dependencies.md
           - task-requirements.md
           - task-drawers.md
