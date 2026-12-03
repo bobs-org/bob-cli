@@ -30,6 +30,9 @@ Probes:
                        bob prose extract previews moving ## Intro out of an
                        area note in a throwaway vault under the host's
                        temp directory
+  areas-vault-root     bob areas list reports root.md as the area-graph
+                       sentinel with one top-level area in a throwaway
+                       vault under the host's temp directory
 
 Hosts are queried through the configured Tailscale SSH aliases athena, apollo,
 and mac. Each SSH attempt is limited to 10 seconds. An unreachable host is
@@ -145,6 +148,30 @@ esac
 exit 1
 PROBE
             ;;
+        areas-vault-root)
+            cat <<'PROBE'
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/bob-host-currency.XXXXXX") || exit 1
+trap 'rm -rf "$tmp"' EXIT
+vault=$tmp/vault
+mkdir -p "$vault" || exit 1
+printf '%s\n' '# Root' >"$vault/root.md" || exit 1
+printf '%s\n' '---' 'type: "[[area]]"' 'parent: "[[root]]"' '---' '' \
+    '# Probe' >"$vault/probe.md" || exit 1
+out=$(BOB_CONFIG_FILE="$tmp/missing-config.toml" BOB_DIR="$vault" \
+    XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$tmp/cache" \
+    BOB_VAULT_SYNC_LOCK_FILE="$tmp/sync.lock" BOB_VAULT_SYNC_NOTIFY=0 \
+    BOB_REF_JOBS_KICK=off BOB_GMAIL_KICK=off \
+    bob areas list -b "$vault" -f json 2>/dev/null) || exit 1
+case $out in
+    *'"path":"root.md"'*) ;;
+    *) exit 1 ;;
+esac
+case $out in
+    *'"top_level":1'*) exit 0 ;;
+esac
+exit 1
+PROBE
+            ;;
         *)
             return 1
             ;;
@@ -156,12 +183,13 @@ probe_detail() {
         bold-drawer-read) printf 'capture-drawers lists **API Design** as marker=bold' ;;
         prose-type-read) printf 'bob prose outline lists Intro from a [[prose]] note' ;;
         prose-extract-preview) printf 'bob prose extract previews ## Intro out of an area note' ;;
+        areas-vault-root) printf 'bob areas list reports root.md with top_level 1' ;;
     esac
 }
 
 for probe in "${probes[@]}"; do
     if ! probe_body "$probe" >/dev/null; then
-        printf 'Unknown probe: %s (known: bold-drawer-read prose-type-read prose-extract-preview)\n' "$probe" >&2
+        printf 'Unknown probe: %s (known: bold-drawer-read prose-type-read prose-extract-preview areas-vault-root)\n' "$probe" >&2
         exit 2
     fi
 done

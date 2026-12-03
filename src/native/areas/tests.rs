@@ -46,15 +46,15 @@ fn callout(contents: &str) -> String {
 }
 
 fn real_shape(root: &Path) {
-    write(root, "area.md", "# Area root\n\nThe untyped root note.\n");
+    write(root, "root.md", "# Root\n\nThe vault root.\n");
     for (name, parent) in [
-        ("body", "area"),
-        ("cash", "area"),
-        ("dev", "area"),
-        ("gtd", "area"),
-        ("job", "area"),
-        ("love", "area"),
-        ("meet", "area"),
+        ("body", "root"),
+        ("cash", "root"),
+        ("dev", "root"),
+        ("gtd", "root"),
+        ("job", "root"),
+        ("love", "root"),
+        ("meet", "root"),
         ("garden", "cash"),
         ("recur", "cash"),
         ("gtd_daily", "gtd"),
@@ -88,17 +88,17 @@ fn real_vault_shape_plans_the_five_nested_catalogs() {
             .map(|host| host.path.to_string_lossy().into_owned())
             .collect::<Vec<_>>(),
         vec![
-            "area.md".to_string(),
             "cash.md".to_string(),
             "gtd.md".to_string(),
             "inbox.md".to_string(),
             "love.md".to_string(),
+            "root.md".to_string(),
         ]
     );
 
     let expected = [
         (
-            "area.md",
+            "root.md",
             "> [!areas]\n>\n> - **[[body]]**\n> - **[[cash]]**\n>   - **[[garden]]**\n>   - **[[recur]]**\n> - **[[dev]]**\n> - **[[gtd]]**\n>   - **[[gtd_daily]]**\n>   - **[[inbox]]**\n>     - **[[gkeep_inbox]]**\n>     - **[[gmail_inbox]]**\n>     - **[[mac_inbox]]**\n> - **[[job]]**\n> - **[[love]]**\n>   - **[[abby]]**\n>   - **[[family]]**\n>   - **[[fun]]**\n>   - **[[kelly]]**\n>   - **[[vacation]]**\n> - **[[meet]]**",
         ),
         (
@@ -166,11 +166,12 @@ fn real_vault_shape_plans_the_five_nested_catalogs() {
 }
 
 #[test]
-fn root_resolution_prefers_exact_area_and_retains_untyped_root_bytes() {
+fn sentinel_is_the_exact_root_and_retains_its_bytes() {
     let temp = tempfile::tempdir().unwrap();
-    write(temp.path(), "area.md", "# Untyped root\n\nBody\n");
-    write(temp.path(), "sub/area.md", &area("area", ""));
-    write(temp.path(), "top.md", &area("area", ""));
+    write(temp.path(), "root.md", "# Vault root\n\nBody\n");
+    write(temp.path(), "sub/root.md", "# Nested namesake\n");
+    write(temp.path(), "top.md", &area("root", ""));
+    write(temp.path(), "nested_user.md", &area("sub/root", ""));
     write(
         temp.path(),
         "type.md",
@@ -180,36 +181,118 @@ fn root_resolution_prefers_exact_area_and_retains_untyped_root_bytes() {
     let (snapshot, graph, plan) = build(temp.path());
     assert_eq!(
         graph.root.as_ref().unwrap().path.as_deref(),
-        Some(Path::new("area.md"))
+        Some(Path::new("root.md"))
     );
     assert_eq!(
-        snapshot.contents(Path::new("area.md")),
-        Some("# Untyped root\n\nBody\n")
+        snapshot.contents(Path::new("root.md")),
+        Some("# Vault root\n\nBody\n")
     );
-    assert!(!graph.areas.contains_key(Path::new("area.md")));
+    assert!(!graph.areas.contains_key(Path::new("root.md")));
+    assert!(!graph.areas.contains_key(Path::new("sub/root.md")));
+    // The nested namesake is not the sentinel: a parent that resolves to
+    // it is judged like any other note and reports a kind error.
+    assert!(graph
+        .findings
+        .iter()
+        .any(|f| f.path == Path::new("nested_user.md")
+            && f.code == "area_parent_kind"));
+    assert_eq!(
+        graph.areas[Path::new("top.md")].parent.as_deref(),
+        Some(Path::new("root.md"))
+    );
     assert_eq!(plan.hosts.len(), 1);
-    assert_eq!(plan.hosts[0].path, Path::new("area.md"));
+    assert_eq!(plan.hosts[0].path, Path::new("root.md"));
     assert!(plan.host(Path::new("type.md")).is_none());
 
     let typed = tempfile::tempdir().unwrap();
     write(
         typed.path(),
-        "area.md",
-        "---\ntype: \"[[area]]\"\nparent: \"[[area]]\"\n---\n# Sentinel\n",
+        "root.md",
+        "---\nsummary: Vault root\n---\n\n# Root\n",
     );
-    write(typed.path(), "top.md", &area("area", ""));
+    write(
+        typed.path(),
+        "area.md",
+        "---\ntype: \"[[area]]\"\nparent: \"[[root]]\"\n---\n# Sentinel\n",
+    );
+    write(typed.path(), "top.md", &area("root", ""));
     let (_, graph, plan) = build(typed.path());
-    assert!(!graph.areas.contains_key(Path::new("area.md")));
+    assert!(!graph.areas.contains_key(Path::new("root.md")));
     assert!(!graph.findings.iter().any(|f| f.code == "area_parent_self"));
     assert_eq!(plan.hosts.len(), 1);
     assert_eq!(plan.hosts[0].kind.as_str(), "root");
 }
 
 #[test]
-fn missing_or_ambiguous_root_reports_once_without_top_level_noise() {
+fn legacy_area_parents_attach_with_a_soft_warning() {
     let temp = tempfile::tempdir().unwrap();
-    write(temp.path(), "top.md", &area("area", ""));
+    write(temp.path(), "root.md", "# Vault root\n");
+    write(temp.path(), "area.md", "# Old catalog host\n");
+    write(temp.path(), "cash.md", &area("area", ""));
+    write(temp.path(), "dev.md", &area("area", ""));
+
+    let (snapshot, graph, plan) = build(temp.path());
+    assert_eq!(graph.root.as_ref().unwrap().state.as_str(), "found");
+    assert_eq!(graph.root_children.len(), 2);
+    for top in ["cash.md", "dev.md"] {
+        assert_eq!(
+            graph.areas[Path::new(top)].parent.as_deref(),
+            Some(Path::new("root.md")),
+            "{top}"
+        );
+        assert!(
+            graph.findings.iter().any(|f| f.path == Path::new(top)
+                && f.code == "area_parent_legacy_root"),
+            "{top}"
+        );
+    }
+    // The catalog lands on the vault root; the legacy host is untouched.
+    let root_host = plan.host(Path::new("root.md")).expect("root host");
+    assert_eq!(root_host.kind.as_str(), "root");
+    assert!(plan.host(Path::new("area.md")).is_none());
+    assert_eq!(
+        snapshot.contents(Path::new("area.md")),
+        None,
+        "legacy area.md bytes are not retained"
+    );
+}
+
+#[test]
+fn missing_root_reports_once_without_top_level_noise() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), "top.md", &area("root", ""));
+    write(temp.path(), "legacy.md", &area("area", ""));
     let (_, graph, _) = build(temp.path());
+    assert_eq!(graph.root.as_ref().unwrap().state.as_str(), "missing");
+    assert_eq!(
+        graph
+            .findings
+            .iter()
+            .filter(|f| f.code == "area_root_missing")
+            .count(),
+        1
+    );
+    assert_eq!(
+        graph.findings[0].path,
+        Path::new("root.md"),
+        "warning covers the vault root"
+    );
+    assert!(!graph
+        .findings
+        .iter()
+        .any(|f| f.code == "area_parent_unresolved"));
+}
+
+#[test]
+fn missing_root_with_tag_page_never_reports_a_sentinel() {
+    let temp = tempfile::tempdir().unwrap();
+    write(
+        temp.path(),
+        "_generated/tag_pages/topic/root.md",
+        "# Topic tag\n",
+    );
+    write(temp.path(), "top.md", &area("root", ""));
+    let (_, graph, plan) = build(temp.path());
     assert_eq!(graph.root.as_ref().unwrap().state.as_str(), "missing");
     assert_eq!(
         graph
@@ -223,48 +306,51 @@ fn missing_or_ambiguous_root_reports_once_without_top_level_noise() {
         .findings
         .iter()
         .any(|f| f.code == "area_parent_unresolved"));
-
-    let ambiguous = tempfile::tempdir().unwrap();
-    write(ambiguous.path(), "a/area.md", &area("absent", ""));
-    write(ambiguous.path(), "b/area.md", &area("absent", ""));
-    write(ambiguous.path(), "top.md", &area("area", ""));
-    let (_, graph, _) = build(ambiguous.path());
-    assert_eq!(graph.root.as_ref().unwrap().state.as_str(), "ambiguous");
-    assert_eq!(
-        graph
-            .findings
-            .iter()
-            .filter(|f| f.code == "area_root_ambiguous")
-            .count(),
-        1
-    );
-    assert!(!graph
-        .findings
-        .iter()
-        .any(|f| f.code == "area_parent_unresolved"));
+    assert!(plan.hosts.is_empty());
 }
 
 #[test]
+fn nested_root_namesake_is_never_the_sentinel() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), "root.md", "# Vault root\n");
+    write(temp.path(), "sub/root.md", "# Nested namesake\n");
+    write(temp.path(), "top.md", &area("sub/root", ""));
+    let (_, graph, _) = build(temp.path());
+    assert_eq!(
+        graph.root.as_ref().unwrap().path.as_deref(),
+        Some(Path::new("root.md"))
+    );
+    // A parent that resolves to the nested namesake is an ordinary note.
+    assert!(
+        graph
+            .findings
+            .iter()
+            .any(|f| f.path == Path::new("top.md")
+                && f.code == "area_parent_kind")
+    );
+    assert!(graph.root_children.is_empty());
+}
+#[test]
 fn parent_findings_cover_lists_missing_ambiguous_self_kind_and_unresolved() {
     let temp = tempfile::tempdir().unwrap();
-    write(temp.path(), "area.md", "untyped\n");
+    write(temp.path(), "root.md", "# Vault root\n");
     write(
         temp.path(),
         "listed.md",
-        "---\ntype: \"[[area]]\"\nparent:\n  - \"[[area]]\"\n---\n",
+        "---\ntype: \"[[area]]\"\nparent:\n  - \"[[root]]\"\n---\n",
     );
-    write(temp.path(), "duplicate.md", "---\ntype: \"[[area]]\"\nparent: \"[[area]]\"\nparent: \"[[other]]\"\n---\n");
+    write(temp.path(), "duplicate.md", "---\ntype: \"[[area]]\"\nparent: \"[[root]]\"\nparent: \"[[other]]\"\n---\n");
     write(temp.path(), "missing.md", "---\ntype: \"[[area]]\"\n---\n");
     write(temp.path(), "unresolved.md", &area("no_such_note", ""));
     write(temp.path(), "self.md", &area("self", ""));
     write(
         temp.path(),
         "project.md",
-        "---\ntype: \"[[project]]\"\nparent: \"[[area]]\"\n---\n",
+        "---\ntype: \"[[project]]\"\nparent: \"[[root]]\"\n---\n",
     );
     write(temp.path(), "wrong_kind.md", &area("project", ""));
-    write(temp.path(), "one/duplicate_name.md", &area("area", ""));
-    write(temp.path(), "two/duplicate_name.md", &area("area", ""));
+    write(temp.path(), "one/duplicate_name.md", &area("root", ""));
+    write(temp.path(), "two/duplicate_name.md", &area("root", ""));
     write(temp.path(), "ambiguous.md", &area("duplicate_name", ""));
 
     let (_, graph, _) = build(temp.path());
@@ -289,8 +375,8 @@ fn parent_findings_cover_lists_missing_ambiguous_self_kind_and_unresolved() {
 #[test]
 fn parent_alias_path_heading_and_unquoted_forms_resolve() {
     let temp = tempfile::tempdir().unwrap();
-    write(temp.path(), "area.md", "root\n");
-    write(temp.path(), "nested/parent.md", &area("area", ""));
+    write(temp.path(), "root.md", "# Vault root\n");
+    write(temp.path(), "nested/parent.md", &area("root", ""));
     write(
         temp.path(),
         "alias.md",
@@ -309,7 +395,7 @@ fn parent_alias_path_heading_and_unquoted_forms_resolve() {
     write(
         temp.path(),
         "unquoted.md",
-        "---\ntype: \"[[area]]\"\nparent: [[area]]\n---\n",
+        "---\ntype: \"[[area]]\"\nparent: [[root]]\n---\n",
     );
 
     let (_, graph, _) = build(temp.path());
@@ -322,7 +408,7 @@ fn parent_alias_path_heading_and_unquoted_forms_resolve() {
     }
     assert_eq!(
         graph.areas[Path::new("unquoted.md")].parent.as_deref(),
-        Some(Path::new("area.md"))
+        Some(Path::new("root.md"))
     );
     assert!(graph
         .findings
@@ -334,7 +420,7 @@ fn parent_alias_path_heading_and_unquoted_forms_resolve() {
 #[test]
 fn cycle_edges_drop_but_valid_children_below_broken_areas_remain() {
     let temp = tempfile::tempdir().unwrap();
-    write(temp.path(), "area.md", "root\n");
+    write(temp.path(), "root.md", "# Vault root\n");
     write(temp.path(), "a.md", &area("b", ""));
     write(temp.path(), "b.md", &area("a", ""));
     write(temp.path(), "child.md", &area("a", ""));
@@ -371,15 +457,15 @@ fn cycle_edges_drop_but_valid_children_below_broken_areas_remain() {
 #[test]
 fn hop_limit_breaks_the_overlong_chain_and_links_keep_path_aliases() {
     let temp = tempfile::tempdir().unwrap();
-    write(temp.path(), "area.md", "root\n");
-    let mut parent = "area".to_string();
+    write(temp.path(), "root.md", "# Vault root\n");
+    let mut parent = "root".to_string();
     for index in 0..17 {
         let name = format!("a{index}");
         write(temp.path(), &format!("{name}.md"), &area(&parent, ""));
         parent = name;
     }
-    write(temp.path(), "outer/ambiguous.md", &area("area", ""));
-    write(temp.path(), "other/ambiguous.md", &area("area", ""));
+    write(temp.path(), "outer/ambiguous.md", &area("root", ""));
+    write(temp.path(), "other/ambiguous.md", &area("root", ""));
     write(temp.path(), "child.md", &area("outer/ambiguous", ""));
 
     let (_, graph, plan) = build(temp.path());
@@ -402,7 +488,7 @@ fn hop_limit_breaks_the_overlong_chain_and_links_keep_path_aliases() {
         .clone();
     assert!(linked_row.contains("[[child]]"));
     let root_after = &plan
-        .host(Path::new("area.md"))
+        .host(Path::new("root.md"))
         .unwrap()
         .edit
         .as_ref()
@@ -415,8 +501,8 @@ fn hop_limit_breaks_the_overlong_chain_and_links_keep_path_aliases() {
 #[test]
 fn summaries_are_inert_and_non_hosts_clean_up_only_owned_regions() {
     let temp = tempfile::tempdir().unwrap();
-    write(temp.path(), "area.md", "root\n");
-    write(temp.path(), "parent.md", &area("area", ""));
+    write(temp.path(), "root.md", "# Vault root\n");
+    write(temp.path(), "parent.md", &area("root", ""));
     write(
         temp.path(),
         "child.md",
@@ -455,4 +541,17 @@ fn summaries_are_inert_and_non_hosts_clean_up_only_owned_regions() {
         .findings
         .iter()
         .any(|f| f.code == "area_summary_multiline"));
+}
+
+#[test]
+fn props_lint_covers_the_legacy_root_warning() {
+    let issue = crate::native::props::contract::issues::from_area_codes(
+        "area_parent_legacy_root",
+        "warning",
+        Some(3),
+        "top-level areas hang from the vault root",
+    )
+    .expect("legacy code is a contract lint");
+    assert_eq!(issue.code, "area_parent_legacy_root");
+    assert_eq!(issue.severity, "warning");
 }

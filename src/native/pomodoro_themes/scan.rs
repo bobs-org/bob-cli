@@ -247,6 +247,10 @@ fn scan_root_areas_matching(
 /// Shared with the explicit list's note-facts cache. `None` when the note
 /// is not a top-level area; `Some(None)` for a grey area (R8). An invalid
 /// `color:` still hashes the stem.
+///
+/// A top-level area is an area note at the vault root directory whose parent
+/// target is exactly `root` or `root.md` with no folder, plus the legacy
+/// `area` spelling for one train.
 pub(crate) fn root_area_hue(stem: &str, contents: &str) -> Option<Option<Hue>> {
     let frontmatter = parse_frontmatter(contents)?;
     if !frontmatter_is_area(&frontmatter) {
@@ -254,8 +258,16 @@ pub(crate) fn root_area_hue(stem: &str, contents: &str) -> Option<Option<Hue>> {
     }
     let parent = frontmatter_value(&frontmatter, "parent")
         .and_then(wikilink_path_target)?;
-    let parent_stem = parent.strip_suffix(".md").unwrap_or(&parent);
-    if !parent_stem.eq_ignore_ascii_case("area") {
+    if parent.contains('/') || parent.contains('\\') {
+        return None;
+    }
+    let parent_stem = parent
+        .strip_suffix(".md")
+        .or_else(|| parent.strip_suffix(".MD"))
+        .unwrap_or(&parent);
+    if !(parent_stem.eq_ignore_ascii_case("root")
+        || parent_stem.eq_ignore_ascii_case("area"))
+    {
         return None;
     }
     Some(match NoteColor::from_frontmatter(&frontmatter) {

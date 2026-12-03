@@ -15,6 +15,7 @@ use crate::native::{
     },
     projects::wikilink_path_target,
     vault_links::{LinkResolution, NoteIndex},
+    vault_root::VAULT_ROOT_PATH,
 };
 
 #[derive(Debug, Clone)]
@@ -26,41 +27,36 @@ struct ParentEdge {
 
 /// Build the root resolution, validated parent edges, findings, and rooted
 /// tree fields for one immutable vault snapshot.
+///
+/// The area-graph sentinel is the snapshot file at the exact vault-relative
+/// path `root.md`, the same identity as `vault_root::VAULT_ROOT_PATH`. It is
+/// never found by resolving `[[root]]`: an edge reaches the sentinel only
+/// when the parent resolves to exactly `root.md`.
 pub(crate) fn build_area_graph(snapshot: &VaultSnapshot) -> AreaGraph {
     let index = snapshot.index();
-    let root_resolution = index.resolve_detailed(None, "area");
-    let (root, mut findings) = match root_resolution {
-        LinkResolution::Found(path) => (
+    let root_candidate = PathBuf::from(VAULT_ROOT_PATH);
+    let (root, mut findings) = if snapshot.discovered.contains(&root_candidate)
+    {
+        (
             AreaRoot {
                 state: RootState::Found,
-                path: Some(path),
+                path: Some(root_candidate),
             },
             Vec::new(),
-        ),
-        LinkResolution::Missing => (
+        )
+    } else {
+        (
             AreaRoot {
                 state: RootState::Missing,
                 path: None,
             },
             vec![AreaIssue::warning(
-                "area.md",
+                VAULT_ROOT_PATH,
                 "area_root_missing",
                 None,
-                "the bare `[[area]]` link does not resolve to a root note",
+                "the vault root root.md does not exist",
             )],
-        ),
-        LinkResolution::Ambiguous => (
-            AreaRoot {
-                state: RootState::Ambiguous,
-                path: None,
-            },
-            vec![AreaIssue::warning(
-                "area.md",
-                "area_root_ambiguous",
-                None,
-                "the bare `[[area]]` link resolves to several notes; add an exact `area.md` root",
-            )],
-        ),
+        )
     };
     let root_path = root.path.clone();
     let mut root_children = Vec::new();
@@ -69,12 +65,13 @@ pub(crate) fn build_area_graph(snapshot: &VaultSnapshot) -> AreaGraph {
     let mut nodes = BTreeMap::new();
     let mut edges = BTreeMap::new();
     for (path, file) in &snapshot.files {
-        // Every possible `[[area]]` target is a root candidate, never a
-        // regular area: the resolved root is a terminal sentinel, and its
-        // unresolved namesakes stay out of the graph so one root finding
-        // covers them instead of per-area parent noise.
+        // The exact vault root is a terminal sentinel, never a regular
+        // area, even with a stray area type. `area`-stem files stay out of
+        // the graph so one root finding covers them instead of per-area
+        // parent noise.
         if file.lite.kind != LiteKind::Area
             || root_path.as_ref() == Some(path)
+            || path == Path::new(VAULT_ROOT_PATH)
             || file.lite.stem.eq_ignore_ascii_case("area")
         {
             continue;
@@ -278,6 +275,33 @@ pub(crate) fn build_area_graph(snapshot: &VaultSnapshot) -> AreaGraph {
     }
 }
 
+/// A `root`/`root.md` target with no folder, the vault-root spelling.
+/// `sub/root.md` and the tag page never count: an edge reaches the sentinel
+/// only when the parent resolves to exactly `root.md`.
+fn is_root_target(target: &str) -> bool {
+    if target.contains('/') || target.contains('\\') {
+        return false;
+    }
+    target
+        .strip_suffix(".md")
+        .or_else(|| target.strip_suffix(".MD"))
+        .unwrap_or(target)
+        .eq_ignore_ascii_case("root")
+}
+
+/// A legacy `area`/`area.md` target with no folder, accepted for one train
+/// while the vault root exists.
+fn is_legacy_target(target: &str) -> bool {
+    if target.contains('/') || target.contains('\\') {
+        return false;
+    }
+    target
+        .strip_suffix(".md")
+        .or_else(|| target.strip_suffix(".MD"))
+        .unwrap_or(target)
+        .eq_ignore_ascii_case("area")
+}
+
 fn resolve_edge(
     current: &Path,
     header: &str,
@@ -336,10 +360,7 @@ fn resolve_edge(
         };
     };
     if root_finding_fired
-        && target
-            .strip_suffix(".md")
-            .unwrap_or(&target)
-            .eq_ignore_ascii_case("area")
+        && (is_root_target(&target) || is_legacy_target(&target))
     {
         return ParentEdge {
             parent: None,
@@ -395,6 +416,19 @@ fn resolve_edge(
                     unquoted,
                 };
             }
+            if !root_finding_fired && parent == Path::new("area.md") {
+                issues.push(AreaIssue::warning(
+                    current,
+                    "area_parent_legacy_root",
+                    line,
+                    "top-level areas hang from the vault root; set parent to `\"[[root]]\"`",
+                ));
+                return ParentEdge {
+                    parent: root_path.map(Path::to_path_buf),
+                    line,
+                    unquoted,
+                };
+            }
             if files
                 .get(&parent)
                 .is_some_and(|file| file.lite.kind == LiteKind::Area)
@@ -409,7 +443,7 @@ fn resolve_edge(
                 current,
                 "area_parent_kind",
                 line,
-                "parent is neither the `[[area]]` root note nor an area note",
+                "parent is neither the vault root nor an area note",
             ));
             ParentEdge {
                 parent: None,

@@ -259,14 +259,14 @@ elsewhere never moves the task.
 
 Frontmatter `type: "[[area]]"`. An ongoing sphere of responsibility with no
 end state and no `^prj` task. `parent` names the area it sits under
-(`"[[area]]"` for a top-level area). Root-level area notes are `@route`
+(`"[[root]]"` for a top-level area). Root-level area notes are `@route`
 capture targets.
 
 ```yaml
 ---
 type: "[[area]]"
 title: Work
-parent: "[[area]]"
+parent: "[[root]]"
 ---
 ```
 
@@ -275,7 +275,7 @@ contents. A missing summary is never a finding; `area_summary_long` and
 `area_summary_multiline` warn when a summary exceeds 140 characters or spans
 lines.
 
-The untyped root note that `[[area]]` resolves to (today `area.md`) is a
+The untyped vault root at the exact path `root.md` is a
 terminal sentinel: its own `parent:` is never followed and it is never a
 catalog row. When it has at least one top-level area, it hosts a generated
 `## Areas` catalog covering the whole forest. Every area note with a valid

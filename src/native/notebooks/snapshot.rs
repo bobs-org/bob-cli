@@ -2,7 +2,7 @@
 //!
 //! One sorted discovery pass indexes every included note, reads its
 //! frontmatter facts, and retains original bytes for notebooks, areas, albums,
-//! projects, and every possible `[[area]]` root (the catalogs and records
+//! projects, and the exact vault root (the catalogs and records
 //! indexes read or rewrite).
 //! Analysis then runs on the snapshot alone, so a caller can overlay staged
 //! files (a new notebook, a changed host) and plan catalogs without touching
@@ -367,12 +367,12 @@ pub(crate) fn parse_local_fact(
     relative: &Path,
     contents: &str,
 ) -> SnapshotFileFact {
-    let stem = stem_of(relative);
-    let is_area_root_name = stem.eq_ignore_ascii_case("area");
+    let is_vault_root =
+        crate::native::vault_root::is_vault_root_path(&display_slash(relative));
     let Some(frontmatter) = parse_frontmatter(contents) else {
         return SnapshotFileFact {
             header: "---\n---\n".to_string(),
-            retained_body: is_area_root_name.then(|| contents.to_string()),
+            retained_body: is_vault_root.then(|| contents.to_string()),
             parent_raw: None,
             parent_line: None,
             parent_count: 0,
@@ -409,7 +409,7 @@ pub(crate) fn parse_local_fact(
         frontmatter_value(&frontmatter, "summary").map(str::to_string);
     let aliases_first = first_alias(contents);
     let header = reconstruct_header(&frontmatter);
-    let retain = is_area_root_name
+    let retain = is_vault_root
         || (!has_album && has_area)
         || (!has_album && has_project)
         || has_album

@@ -1403,9 +1403,20 @@ fn parent_label<L: SourceLoader>(
     let parsed = super::resolve::parse_link_target(&raw);
     // The generic root `[[area]]` parent is never printed; match the
     // parsed note part case-insensitively, the same way `projects`
-    // treats the root type notes.
+    // treats the root type notes. A `root`/`root.md` target with no
+    // folder is the exact vault root and is never printed either.
     if parsed.note.eq_ignore_ascii_case("area") {
         return None;
+    }
+    if !parsed.note.contains('/') && !parsed.note.contains('\\') {
+        let stem = parsed
+            .note
+            .strip_suffix(".md")
+            .or_else(|| parsed.note.strip_suffix(".MD"))
+            .unwrap_or(&parsed.note);
+        if stem.eq_ignore_ascii_case("root") {
+            return None;
+        }
     }
     if let Some(alias) = parsed
         .alias
@@ -4578,6 +4589,25 @@ parent: \"[[area]]\"\n\
             ),
             "AREA"
         );
+        // The exact vault root is never printed either.
+        for parent in ["[[root]]", "[[root.md]]", "[[ROOT]]"] {
+            let vault_root = vault(&[(
+                "Cash.md",
+                &format!(
+                    "---\ntype: [[area]]\nparent: '{parent}'\n---\n# Cash\n"
+                ),
+            )]);
+            assert_eq!(
+                plain_inline_text(
+                    &project_bob(&vault_root, "Cash.md", false, true)
+                        .view
+                        .masthead
+                        .kicker
+                ),
+                "AREA",
+                "{parent}"
+            );
+        }
     }
 
     #[test]

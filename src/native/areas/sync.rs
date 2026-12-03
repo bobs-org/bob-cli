@@ -504,8 +504,8 @@ mod tests {
     fn stale_preimage_is_refused_without_a_commit() {
         let dir = tempfile::tempdir().expect("tempdir");
         let vault = dir.path();
-        write(vault, "area.md", "# Area root\n");
-        write(vault, "cash.md", &area("area"));
+        write(vault, "root.md", "# Vault root\n");
+        write(vault, "cash.md", &area("root"));
         write(vault, "garden.md", &area("cash"));
         let snapshot = VaultSnapshot::load(vault);
         assert!(snapshot.io_errors.is_empty());

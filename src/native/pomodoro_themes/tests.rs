@@ -1234,3 +1234,28 @@ fn pomodoro_name_not_configured_message_suggests_mintable_tokens() {
         "{literal}"
     );
 }
+
+#[test]
+fn top_level_area_hue_accepts_vault_root_and_legacy_parents() {
+    use super::scan::root_area_hue;
+    let body = |parent: &str| {
+        format!("---\ntype: \"[[area]]\"\nparent: \"[[{parent}]]\"\ncolor: blue\n---\n")
+    };
+    // New vault-root spellings count as top-level.
+    for parent in ["root", "root.md", "ROOT", "ROOT.MD"] {
+        assert!(root_area_hue("dev", &body(parent)).is_some(), "{parent}");
+    }
+    // Legacy train still counts.
+    for parent in ["area", "area.md", "AREA"] {
+        assert!(root_area_hue("dev", &body(parent)).is_some(), "{parent}");
+    }
+    // Nested namesakes never count.
+    for parent in ["sub/root", "sub/root.md", "sub/area", "other"] {
+        assert!(root_area_hue("dev", &body(parent)).is_none(), "{parent}");
+    }
+}
+
+#[test]
+fn note_defaults_cache_version_is_three() {
+    assert_eq!(super::defaults::VERSION, 3);
+}

@@ -119,7 +119,7 @@ In order:
    it (and is not an inventory label), the type is muted: `hue: null`,
    `hue_source: "unconfigured"`.
 5. Else a key equal to a **top-level area note's stem** (an area whose
-   `parent` is `[[area]]`) wears that area's resolved hue
+   `parent` is `[[root]]`) wears that area's resolved hue
    (`hue_source: "area"`): a frontmatter `color:` palette slot, else the stem
    hash (an invalid value also hashes). A `grey` (or `gray`) slot mutes the
    type: `hue: null`, `hue_source: "area"`.

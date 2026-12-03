@@ -26,7 +26,6 @@ pub(crate) fn slash(path: &Path) -> String {
 pub(crate) enum RootState {
     Found,
     Missing,
-    Ambiguous,
 }
 
 impl RootState {
@@ -34,7 +33,6 @@ impl RootState {
         match self {
             Self::Found => "found",
             Self::Missing => "missing",
-            Self::Ambiguous => "ambiguous",
         }
     }
 }

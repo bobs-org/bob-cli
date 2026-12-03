@@ -156,6 +156,7 @@ pub(crate) fn from_area_codes(
         "area_parent_ambiguous",
         "area_parent_self",
         "area_parent_kind",
+        "area_parent_legacy_root",
         "area_parent_unquoted",
         "area_cycle",
         "area_summary_long",

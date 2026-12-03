@@ -101,10 +101,11 @@ fn tier_vault() -> TempDir {
     md(root, "all_time.md", "---\ntype: \"[[day]]\"\n---\n");
     md(root, "202511.md", "---\ntype: \"[[day]]\"\n---\n");
     md(root, "area.md", "---\ntype: \"[[area]]\"\n---\n");
+    md(root, "root.md", "# Vault root\n");
     md(
         root,
         "life.md",
-        "---\ntype: \"[[area]]\"\ncolor: green\nparent: \"[[area]]\"\n---\n",
+        "---\ntype: \"[[area]]\"\ncolor: green\nparent: \"[[root]]\"\n---\n",
     );
     md(
         root,
@@ -294,6 +295,7 @@ fn golden_listed_set_and_canonical_order() {
             "legacy_article.md",
             "mail/2026/m.md",
             "prose.md",
+            "root.md",
             "solo.md",
             "Untitled.md",
             "x.base",

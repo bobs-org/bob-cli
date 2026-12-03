@@ -2,28 +2,34 @@
 
 An area is an ongoing sphere of responsibility with no end state. It is a
 vault Markdown file with frontmatter `type: "[[area]]"`. Children name their
-parent through `parent:`; every area note with sub-areas, and the root note
-`[[area]]` resolves to, carries a bob-owned nested [`## Areas`](#the-catalog)
+parent through `parent:`; every area note with sub-areas, and the vault
+root, carries a bob-owned nested [`## Areas`](#the-catalog)
 catalog that `bob areas list` and `bob areas check` report.
 
 ## The root
 
-The root is the note that the bare `[[area]]` link resolves to through the
-vault's note index (exact `area.md`, then a unique case-insensitive
-basename), outside `done/` and excluded directories. It has no frontmatter
-requirement. It is a terminal sentinel: its own `parent:` is never followed
+The root is the snapshot file at the exact vault-relative path `root.md`,
+the same identity as the vault root. It has no frontmatter requirement.
+It is a terminal sentinel: its own `parent:` is never followed
 and it is never a catalog row, even when a fixture types it
 `type: "[[area]]"`.
 
-- If nothing resolves, `bob areas` reports one `area_root_missing` warning.
-- If several notes match, it reports one `area_root_ambiguous` warning.
-- In either case no root catalog is planned, and top-level areas whose
-  parent targets `area` get no per-area parent finding: the single root
-  finding covers them.
+- If `root.md` is missing, `bob areas` reports one `area_root_missing`
+  warning on `root.md`.
+- While the root is missing, parents that target `root`/`root.md` or
+  `area`/`area.md` get no per-area finding: the single root finding
+  covers them.
+- While the root is found, a parent that resolves to exact `area.md`
+  still counts as a top-level edge to the sentinel, plus a soft
+  `area_parent_legacy_root` warning for one train.
+- An edge reaches the sentinel only when the parent resolves to exactly
+  `root.md`. Any other `root.md` (the tag page, `sub/root.md`) is judged
+  like any other note.
 - Bob never creates the root file. `type.md` and other type notes never
   host.
 
-Today's vault uses untyped `area.md`.
+Today's vault uses untyped `root.md` with the six top-level areas
+parented to `[[root]]`.
 
 ## Hosts and membership
 
@@ -56,10 +62,10 @@ Hard errors:
 | --- | --- |
 | `area_parent_missing` | No `parent:` value |
 | `area_parent_list` | List-form or duplicate `parent:` keys (more than one parent) |
-| `area_parent_unresolved` | Target resolves to no note (suppressed for `area` when the root finding fired) |
+| `area_parent_unresolved` | Target resolves to no note (suppressed for `root`/`area` targets when the root is missing) |
 | `area_parent_ambiguous` | Target matches several notes |
 | `area_parent_self` | Target is the area itself |
-| `area_parent_kind` | Target is neither the root nor an area note |
+| `area_parent_kind` | Target is neither the vault root nor an area note |
 | `area_cycle` | The resolved area-to-area walk revisits a note or exceeds 16 hops |
 | `area_catalog_damaged` | Malformed `> [!areas` opener; carries the opener's line number |
 
@@ -67,8 +73,8 @@ Soft warnings:
 
 | Code | Trigger |
 | --- | --- |
-| `area_root_missing` | The bare `[[area]]` link does not resolve |
-| `area_root_ambiguous` | The bare `[[area]]` link matches several notes |
+| `area_root_missing` | The vault root `root.md` does not exist |
+| `area_parent_legacy_root` | Parent resolves to legacy `area.md`; set parent to `"[[root]]"` |
 | `area_parent_unquoted` | Parent otherwise resolves, but uses the unquoted `[[x]]` spelling |
 | `area_summary_long` | Summary exceeds 140 characters |
 | `area_summary_multiline` | Summary spans multiple lines |
@@ -206,7 +212,7 @@ human preamble. List and check share one report shape; `check` uses
   "schema_version": 1,
   "ok": true,
   "command": "list",
-  "root": { "path": "area.md", "stem": "area", "state": "found" },
+  "root": { "path": "root.md", "stem": "root", "state": "found" },
   "areas": [
     {
       "path": "cash.md",
@@ -215,8 +221,8 @@ human preamble. List and check share one report shape; `check` uses
       "title": "Cash",
       "titled": false,
       "summary": null,
-      "parent": "area.md",
-      "parent_raw": "[[area]]",
+      "parent": "root.md",
+      "parent_raw": "[[root]]",
       "depth": 1,
       "top": "cash",
       "hue": "magenta",
@@ -252,7 +258,7 @@ human preamble. List and check share one report shape; `check` uses
 }
 ```
 
-- `root.state` is `found`, `missing`, or `ambiguous`; `root.path` is null
+- `root.state` is `found` or `missing`; `root.path` is null
   unless the state is `found`.
 - `areas[]` is tree order (depth-first from the root, siblings A–Z),
   followed by unplaced areas A–Z. `depth` is 1 for top-level areas;

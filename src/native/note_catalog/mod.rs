@@ -1495,7 +1495,8 @@ fn frontmatter_aliases(frontmatter: &Frontmatter<'_>) -> Vec<String> {
 
 /// The ancestor chain from the home walk, excluding the note itself:
 /// root first, at most the nearest three ancestors, never the `area`
-/// type root, labelled by stem and joined with `›`.
+/// type root and never the exact vault root, labelled by stem and joined
+/// with `›`.
 fn breadcrumb_for(residence_chain: &[String]) -> Option<String> {
     if residence_chain.len() < 2 {
         return None;
@@ -1505,6 +1506,9 @@ fn breadcrumb_for(residence_chain: &[String]) -> Option<String> {
         .rev()
         .map(String::as_str)
         .filter(|ancestor| {
+            if crate::native::vault_root::is_vault_root_path(ancestor) {
+                return false;
+            }
             Path::new(ancestor)
                 .file_stem()
                 .and_then(|stem| stem.to_str())

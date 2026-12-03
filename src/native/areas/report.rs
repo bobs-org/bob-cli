@@ -545,10 +545,10 @@ mod tests {
     fn tree_order_is_depth_first_then_unplaced() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        write(root, "area.md", "# Area root\n");
-        write(root, "cash.md", &area("area", "color: magenta\n"));
+        write(root, "root.md", "# Vault root\n");
+        write(root, "cash.md", &area("root", "color: magenta\n"));
         write(root, "garden.md", &area("cash", ""));
-        write(root, "body.md", &area("area", ""));
+        write(root, "body.md", &area("root", ""));
         write(root, "orphan.md", &area("missing", ""));
         let report = report_of(root);
         let stems: Vec<_> = report
@@ -571,10 +571,10 @@ mod tests {
     fn unplaced_areas_follow_the_tree() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        write(root, "area.md", "# Area root\n");
+        write(root, "root.md", "# Vault root\n");
         write(root, "zeta.md", &area("gone", ""));
         write(root, "alpha.md", &area("gone", ""));
-        write(root, "meet.md", &area("area", ""));
+        write(root, "meet.md", &area("root", ""));
         let report = report_of(root);
         let stems: Vec<_> = report
             .areas
@@ -588,13 +588,13 @@ mod tests {
     fn hue_sources_cover_color_muted_hash_and_a_null_root() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        write(root, "area.md", "# Area root\n");
-        write(root, "cash.md", &area("area", "color: magenta\n"));
-        write(root, "job.md", &area("area", "color: grey\n"));
-        write(root, "body.md", &area("area", ""));
+        write(root, "root.md", "# Vault root\n");
+        write(root, "cash.md", &area("root", "color: magenta\n"));
+        write(root, "job.md", &area("root", "color: grey\n"));
+        write(root, "body.md", &area("root", ""));
         let report = report_of(root);
         assert_eq!(report.root.state, RootState::Found);
-        assert!(report.areas.iter().all(|entry| entry.stem != "area"));
+        assert!(report.areas.iter().all(|entry| entry.stem != "root"));
         let cash = entry(&report, "cash");
         assert_eq!(cash.hue, Some(Hue::Magenta));
         assert_eq!(cash.hue_source, Some(HomeHueSource::Color));
@@ -610,8 +610,8 @@ mod tests {
     fn project_rollup_counts_nearest_area_and_skips_terminal() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        write(root, "area.md", "# Area root\n");
-        write(root, "cash.md", &area("area", ""));
+        write(root, "root.md", "# Vault root\n");
+        write(root, "cash.md", &area("root", ""));
         write(root, "garden.md", &area("cash", ""));
         write(root, "direct.md", &project("cash", "wip"));
         write(root, "nested.md", &project("direct", "wip"));
@@ -630,9 +630,9 @@ mod tests {
     fn today_rollup_counts_area_project_root_override_and_missing_daily() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        write(root, "area.md", "# Area root\n");
-        write(root, "cash.md", &area("area", ""));
-        write(root, "meet.md", &area("area", ""));
+        write(root, "root.md", "# Vault root\n");
+        write(root, "cash.md", &area("root", ""));
+        write(root, "meet.md", &area("root", ""));
         write(root, "spend.md", &project("cash", "wip"));
         write(
             root,

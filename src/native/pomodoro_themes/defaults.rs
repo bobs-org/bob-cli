@@ -19,7 +19,9 @@ use crate::native::{
 
 /// v2: `area_hue` distinguishes a grey area (`Some(None)`) from a
 /// non-area note (`None`); v1 caches hashed `grey` as an invalid value.
-const VERSION: u32 = 2;
+/// v3: a top-level area's parent is the vault root (`root`/`root.md`), with
+/// the legacy `area` spelling still accepted for one train.
+pub(crate) const VERSION: u32 = 3;
 type Fingerprint = (u64, u64);
 
 #[derive(Default, Serialize, Deserialize)]

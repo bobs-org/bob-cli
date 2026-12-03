@@ -20,7 +20,7 @@ pub(crate) fn print_list(report: &AreaReport) {
             let stem = path
                 .file_stem()
                 .and_then(|stem| stem.to_str())
-                .unwrap_or("area");
+                .unwrap_or("root");
             println!("{}", styler.bold(stem));
         }
         print_tree(report, &styler);
