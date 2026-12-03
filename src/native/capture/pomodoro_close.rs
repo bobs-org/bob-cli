@@ -365,13 +365,12 @@ fn close_task_clip_lines(
                     if detail.clip_lines.is_empty() {
                         continue;
                     }
-                    if let Some(text) = entry.details.get(detail.index) {
-                        if text == typed_detail
-                            || typed_detail.contains(text.as_str())
-                        {
-                            found = detail.clip_lines.clone();
-                            break;
-                        }
+                    if let Some(text) = entry.details.get(detail.index)
+                        && (text == typed_detail
+                            || typed_detail.contains(text.as_str()))
+                    {
+                        found = detail.clip_lines.clone();
+                        break;
                     }
                 }
                 // Fall back to any detail in any log entry with matching
@@ -383,11 +382,10 @@ fn close_task_clip_lines(
                                 continue;
                             }
                             if let Some(text) = other.details.get(detail.index)
+                                && text == typed_detail
                             {
-                                if text == typed_detail {
-                                    found = detail.clip_lines.clone();
-                                    break;
-                                }
+                                found = detail.clip_lines.clone();
+                                break;
                             }
                         }
                         if !found.is_empty() {

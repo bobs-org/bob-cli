@@ -486,12 +486,11 @@ pub(crate) fn bullet_clip_destination(
     }
     // A bold bullet of a new project note, notebook, or record is a
     // `## Section` of that note.
-    if is_note_section {
-        if let Some(parts) =
+    if is_note_section
+        && let Some(parts) =
             super::drawer_bullet::bold_container_parts(&bullet.body, 0)
-        {
-            return format!("## {}", short_body(&parts.title));
-        }
+    {
+        return format!("## {}", short_body(&parts.title));
     }
     if bullet.drawer.is_some() {
         let body = bullet.body.trim();
