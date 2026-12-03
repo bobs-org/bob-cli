@@ -59,25 +59,27 @@ caches, then runs `capture-parse`.
 ## Frozen Mac budgets (accept 2026-12-03)
 
 Acceptance is Mac p95, warm, real vault, release bob. athena numbers are
-floors, never acceptance. The Today column for bob subprocess lanes is the
-2026-12-02 Mac baseline from the bench phase. The accept phase froze the
-Budget column unchanged and recorded post-change athena floors below; the
-Mac post-change re-run is owed (the Mac was unreachable over Tailscale SSH
-during accept, `roost` absent on athena). In-app paint spans
-(`panel-order`, keystroke-to-paint) stay on the research signpost figures
-until a Mac signpost report re-measures them.
+floors, never acceptance. The 2026-12-02 column for bob subprocess lanes is
+the Mac baseline from the bench phase. The accept phase froze the Budget
+column unchanged and recorded post-change athena floors below. The
+mac-accept phase took the Mac post-change bench on 2026-12-03 against
+landed bob-cli master `1b566fd6` (release `bob` built from a scratch copy
+on the Mac, artifact `file:explicit:6091c23139c9cd56cba49a34`; baseline
+`file:explicit:3e7c8382ada5351168a964ac`). The in-app signpost report
+(`panel-order`, keystroke-to-paint, local filter, per-keystroke process
+count) is still owed — no Mac app session ran in this phase.
 
-| Interaction (Mac, warm, real vault, p95) | Today | Budget |
-| --- | ---: | ---: |
-| Hotkey → panel painted (`panel-order`) | 186–303 ms (signposts) | ≤ 60 ms |
-| Type or name menu keystroke → rows painted | bob `complete-hash` 48 ms, `complete-eq` 49 ms | ≤ 50 ms |
-| Picker first open → rows painted (vault-scale sigils) | 288–1618 ms bob (`@` 288, `:` 320, `\` 330, `+` 347, `((` 609, `*` 804, `~` 810, `&` 1618) | ≤ 100 ms (goal ≤ 16 ms from a warm snapshot) |
-| Picker filter keystroke (local) | ~1 frame | ≤ 16 ms (unchanged) |
-| Last edit → preview settled (ordinary, new task, link) | dry-run plain 25 ms, typed 63 ms, link 140 ms, start 262 ms, routed `@bob new task` 1729 ms | ≤ 150 ms |
-| First parse after a commit | 3702 ms | ≤ 25 ms |
-| `capture-related` (settled) | 370 ms | ≤ 50 ms (existing gate) |
-| Default completion payload | 2.82 MB (`((`, 5709 rows) | < 300 KB (with opt-in open-first) |
-| Processes per keystroke per lane | up to 2, plus kills (app) | ≤ 1, latest-wins |
+| Interaction (Mac, warm, real vault, p95) | 2026-12-02 Mac | Post-change Mac (2026-12-03, `1b566fd6`) | Budget | Verdict |
+| --- | ---: | ---: | ---: | --- |
+| Hotkey → panel painted (`panel-order`) | 186–303 ms (signposts) | not re-measured (in-app owed) | ≤ 60 ms | Owed |
+| Type or name menu keystroke → rows painted | bob `complete-hash` 48 ms, `complete-eq` 49 ms | `complete-hash` 20 ms, `complete-eq` 18 ms | ≤ 50 ms | Met |
+| Picker first open → rows painted (vault-scale sigils) | 288–1618 ms bob (`@` 288, `:` 320, `\` 330, `+` 347, `((` 609, `*` 804, `~` 810, `&` 1618) | `@` 147, `:` 105, `\` 102, `+` 106, `((` 87, `*` 77, `~` 97, `&` 85 | ≤ 100 ms (goal ≤ 16 ms from a warm snapshot) | Mixed: `((` `*` `~` `&` met; `@` `:` `\` `+` miss |
+| Picker filter keystroke (local) | ~1 frame | not re-measured (in-app owed) | ≤ 16 ms (unchanged) | Owed |
+| Last edit → preview settled (ordinary, new task, link) | dry-run plain 25 ms, typed 63 ms, link 140 ms, start 262 ms, routed `@bob new task` 1729 ms | plain 11 ms, typed 45 ms, link 54 ms, start 17 ms, routed `@sase new task` 16 ms | ≤ 150 ms | Met |
+| First parse after a commit | 3702 ms | 9 ms | ≤ 25 ms | Met |
+| `capture-related` (settled) | 370 ms | 230 ms | ≤ 50 ms (existing gate) | Missed |
+| Default completion payload | 2.82 MB (`((`, 5709 rows) | 2.84 MB (`((`, 5745 rows; `&` 2.45 MB) | < 300 KB (with opt-in open-first) | Missed |
+| Processes per keystroke per lane | up to 2, plus kills (app) | not re-measured (in-app owed) | ≤ 1, latest-wins | Owed |
 
 Called out against the research table this phase re-baselined:
 
@@ -130,6 +132,62 @@ one warmup, DATE unset, private per-binary cache.
 
 `capture-related` against `buy milk` returned no similar-task rows; the
 timing is still the settled scan.
+
+### Mac post-change (mac-accept 2026-12-03)
+
+Release `bob` built on the Mac from a scratch copy of landed master
+`1b566fd6`, run from that scratch prefix (`BOB_DIR=$HOME/bob`,
+`~/bob` vault, Kellys-MacBook-Pro.local). Artifact
+`file:explicit:6091c23139c9cd56cba49a34`; baseline for comparison
+`file:explicit:3e7c8382ada5351168a964ac`.
+
+Drafts (vault-discovered, so ids differ from the 2026-12-02 run): plain
+`buy milk`, typed `#build buy milk`, routed `@sase new task`, start
+`=fix`, link `@sase:fix-hijack-provider-disabled`, rewrite `/`, star
+`buy milk *`. Mac Go To `\`. Five measured runs, one warmup, DATE unset,
+private per-binary cache.
+
+| Lane | p50 (ms) | p95 (ms) | max (ms) | peak RSS | bytes | rows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| rewrite-alias | 7.2 | 7.3 | 7.3 | 12.0 MiB | 247 | 0 |
+| parse-plain | 8.3 | 8.5 | 8.5 | 14.5 MiB | 178 | 0 |
+| parse-typed | 33.2 | 34.7 | 34.7 | 19.4 MiB | 338 | 0 |
+| parse-link | 8.5 | 8.6 | 8.6 | 14.9 MiB | 324 | 0 |
+| parse-after-commit | 8.0 | 8.5 | 8.5 | 14.5 MiB | 178 | 0 |
+| complete-hash | 18.4 | 19.6 | 19.6 | 19.8 MiB | 2674 | 7 |
+| complete-eq | 17.7 | 18.0 | 18.0 | 20.4 MiB | 2589 | 7 |
+| complete-caret | 30.8 | 32.6 | 32.6 | 19.0 MiB | 2549 | 8 |
+| complete-at | 138.5 | 147.0 | 147.0 | 58.3 MiB | 19485 | 109 |
+| complete-colon | 102.3 | 105.4 | 105.4 | 57.3 MiB | 273979 | 603 |
+| complete-slash | 101.7 | 101.9 | 101.9 | 57.4 MiB | 257531 | 603 |
+| complete-plus | 99.2 | 106.2 | 106.2 | 57.3 MiB | 251843 | 603 |
+| complete-bang | 68.2 | 69.4 | 69.4 | 38.8 MiB | 272792 | 607 |
+| complete-wikilink-task | 81.7 | 86.5 | 86.5 | 47.6 MiB | 2836744 | 5745 |
+| complete-star | 64.4 | 76.7 | 76.7 | 38.6 MiB | 256382 | 604 |
+| complete-tilde | 85.0 | 96.7 | 96.7 | 49.4 MiB | 2564245 | 5745 |
+| complete-amp | 81.3 | 84.7 | 84.7 | 48.6 MiB | 2453018 | 5745 |
+| complete-wikilink-note | 516.2 | 526.9 | 526.9 | 69.1 MiB | 2183 | 20 |
+| dry-run-plain | 10.1 | 11.3 | 11.3 | 19.5 MiB | 898 | 0 |
+| dry-run-typed | 33.7 | 44.5 | 44.5 | 23.5 MiB | 1302 | 0 |
+| dry-run-link | 53.3 | 53.8 | 53.8 | 31.2 MiB | 1992 | 0 |
+| dry-run-start | 16.4 | 17.0 | 17.0 | 22.0 MiB | 2038 | 0 |
+| dry-run-routed | 15.4 | 15.7 | 15.7 | 21.5 MiB | 886 | 0 |
+| capture-related | 226.6 | 230.3 | 230.3 | 66.2 MiB | 184 | 0 |
+| capture-targets | 137.6 | 139.6 | 139.6 | 55.6 MiB | 26641 | 109 |
+
+Headline deltas vs the 2026-12-02 Mac baseline: first parse after a
+commit 3702 ms → 9 ms, routed dry-run 1729 ms → 16 ms, `&` 1618 ms →
+85 ms, `~` 810 ms → 97 ms, `*` 804 ms → 77 ms, `((` 609 ms → 87 ms,
+`\` 330 ms → 102 ms, `+` 347 ms → 106 ms, `:` 320 ms → 105 ms, `@`
+288 ms → 147 ms. `capture-related` 370 ms → 230 ms, still above its
+50 ms gate. Vault-scale first opens for `@` `:` `\` `+` (102–147 ms)
+still miss the 100 ms budget; `((` `*` `~` `&` (77–97 ms) now meet it.
+Payload bytes are stable (`((` 2.84 MB / 5745 rows; row growth is vault
+growth, not an epic change). `parse-typed` is flat within noise
+(33 ms vs 33 ms). This bench is bob wall time, peak RSS, and stdout
+bytes; SwiftUI paint, local-filter frames, and per-keystroke process
+counts are not covered — they stay with the owed in-app signpost
+report.
 
 ### athena — floor
 

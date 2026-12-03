@@ -86,10 +86,16 @@ changes materially; Bryan accepts a slower lane for a feature.
 Evidence: `research:202612/capture_panel_latency/capture_panel_latency.md`;
 `plan:202612/capture_panel_latency.md`; epic `bob-cli-t1` phases
 `bob-cli-t1.1`–`bob-cli-t1.13` (bob-cli `5b575c3d`, `4c25ad6d`,
-`cbf6980a`, `4bba3521`, `c8974a5f`, `d6bbf9bd`, `f895e94f` plus the
+`cbf6980a`, `4bba3521`, `c8974a5f`, `d6bbf9bd`, `f895e94e` plus the
 Mac-side `mac-signposts`–`mac-snapshots` phases); the 2026-12-02 Mac and
 athena baselines plus the 2026-12-03 athena post-change A/B in
-`docs/develop/capture-performance.md`; guard tests
+`docs/develop/capture-performance.md`; child epic `bob-cli-t1.15` repairs
+(bob-cli `1157a309` scoping the request caches, bob-mac-capture master
+`22e0d5e2` with the snapshot-store and lane-turn fixes); the 2026-12-03
+Mac post-change bench against landed master `1b566fd6` (artifact
+`file:explicit:6091c23139c9cd56cba49a34` vs baseline
+`file:explicit:3e7c8382ada5351168a964ac`, frozen in the runbook's budget
+table); guard tests
 (`tests/cli/capture/related.rs` same-title smoke replacing the
 wall-clock gate, `scan_mentions_counted` / `dependency_graph_counted` /
 `scan_mention_sources_counted` N-vs-4N scaling guards,
@@ -97,9 +103,9 @@ wall-clock gate, `scan_mentions_counted` / `dependency_graph_counted` /
 `LINK_TASK_FALLBACK_READS`, `WIKILINK_FACT_PARSE_PATHS`,
 `RELATED_BODY_OPENS` / `PAIR_FACT_PARSE_PATHS` / `PAIR_CENSUS_WALKS`,
 and the Mac hosted latest-wins / hold / presentation-worker suites named
-in the runbook). Open: Mac post-change re-run and the in-app signpost
-report (Mac unreachable during accept) — owed, tracked on bead
-`bob-cli-t1.14`.
+in the runbook). Open: the in-app signpost report — no Mac app session
+ran in phase `bob-cli-t1.15.3`; owed, tracked as a `PROPOSED FOLLOW-UP:`
+note on that bead.
 
 [[decisions:mac-capture-is-a-thin-client]]
 
