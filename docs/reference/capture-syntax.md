@@ -178,6 +178,11 @@ Clock pins preserve exact minutes and planned placeholders, creating fresh rows.
 The pin must lie in or border uncovered time before now; today needs timed rows.
 Explicit durations use the `!` trimming rule. Completion offers whole-gap clock rows.
 
+To annotate a gap without recording time, use `bob gaps note -- lunch`.
+An eligible start or late close offers a note; `bob capture -g 'lunch' '=focus'`
+writes it with the capture. Without an offer, `-g` refuses. See
+[Gap Notes](../gap-notes.md#capture).
+
 A recording can end with existing-task links (`@route:id` or `^route:id`).
 With links, Work Logs use child bullets; `:query` opens the task picker.
 `x=lunch~1130=* @love:lunch` fills uncovered time from 11:30; `=*` parks
@@ -193,6 +198,7 @@ off-clock. See the
 Write a `#task` into `<route>.md` at the vault root, or a plain note when
 the destination is a [notebook](../notebooks.md#capture). Route names are
 `A–Z a–z 0–9 _ -`, lower-cased; the default is `mac_inbox`.
+`@root` refuses tasks (`root_holds_no_tasks`); use `@mac_inbox`.
 
 ```bash
 bob capture 'Review the queue input'
@@ -285,12 +291,10 @@ Contract: [Command-line options](../capture.md#command-line-options) and
 
 #### Inbox task destinations
 
-A capture that changes an existing inbox task's status reports its top-level
-task block as a route candidate; a nested change routes that whole block.
-Unanswered candidates stay in place. Repeatable
-`-i N=note` or `--inbox-route KEY=note` moves a candidate after the capture action;
-`-i N=` keeps one, and `-i keep` keeps every otherwise unanswered candidate.
-Numbers and keys come from that draft's `inbox_route` preview.
+A status change to an existing inbox task offers its whole top-level block
+for routing. Repeatable `-i N=note` or `--inbox-route KEY=note` moves it after
+the action; `-i N=` keeps one and `-i keep` keeps all unanswered candidates.
+Use numbers or keys from the draft's `inbox_route` preview.
 
 For an existing Ready task `^triage` in `mac_inbox.md`:
 
@@ -299,9 +303,8 @@ bob capture --dry-run -f json -- '@mac_inbox:triage'
 bob capture --dry-run -i 'mac_inbox.md#^triage=work' -- '@mac_inbox:triage'
 ```
 
-Both preview. The second plans the link, then the move to `work.md`;
-dropping `--dry-run` commits them together. Do not commit the first
-before answering. New tasks and unchanged blocks produce no candidates.
+The second preview links and moves together; remove `--dry-run` to commit.
+Unanswered candidates stay put. New tasks and unchanged blocks offer nothing.
 Destinations exclude inboxes; stale keys or refused moves abort the batch.
 
 Contract: [Routing inbox tasks out](../capture.md#routing-inbox-tasks-out).
@@ -371,11 +374,9 @@ Contract: [Saving links to your reading queue](../capture.md#saving-links-to-you
 
 ### `%t` {#template}
 
-`%t` at either edge of any line of the draft's first item makes that item a
-template. The `{N}` placeholders in it capture exactly like its expansion: one
-item per nonblank row after the first blank line (`{0}`-only templates can pack
-several values on one line). `-E, --expand` prints the expansion and exits
-before vault access.
+`%t` at a line edge in the first item makes it a template. `{N}` placeholders
+expand once per nonblank row after the first blank line (`{0}`-only templates
+also accept several values per line). `-E, --expand` prints without vault access.
 
 ```bash
 printf '%s\n' 'Call {0} @work %t' '' 'Alex' 'Sam' | bob capture -E
@@ -387,9 +388,8 @@ Call Alex @work
 Call Sam @work
 ```
 
-A successful real `%t` capture shelves the template block, not the rows;
-manage it with `bob capture-templates`. A `%t` anywhere but the first
-item is refused (`template_directive_misplaced`).
+Successful capture shelves the template in `bob capture-templates`.
+`%t` outside the first item refuses (`template_directive_misplaced`).
 
 Contract: [Bulk templates](../capture.md#bulk-templates).
 
@@ -573,7 +573,7 @@ Contract: [Go To Tasks](../capture.md#going-to-a-task-with).
 
 ### `\\<query>` {#double-slash-picker}
 
-Mac Capture opens the note; `bob capture` refuses queries. `capture-complete -A`
+The `note_goto` picker opens notes in Mac Capture; `bob capture` refuses queries. `capture-complete -A`
 lists archived notes; hidden paths stay excluded.
 
 ```bash
@@ -914,15 +914,14 @@ Contract: [Shifting the current Pomodoro](../capture.md#shifting-the-current-pom
 
 ### `=` / `=<X>` {#equals-start}
 
-`=` starts or restarts today's next future Pomodoro with `se<X>` timing: it
-defaults to 25 minutes and fits before the next event; `=5` keeps 25 minutes,
-`=3` is 15, and `=-2`/`=+2` shift a 25-minute start 10 minutes earlier/later.
-Restarts warn. Use the start token alone. An empty-suffix start of
-a `MEET` session takes the span of its next back-to-back Event Tasks instead
-and writes `[off:: Nm]` when that run is off-clock: see [MEET starts follow
-the calendar](../capture.md#meet-starts-follow-the-calendar). Every other
-start stamps `[t::]` or `[off::]` from the counted-links rule: see
-[Which clock a session is on](../capture.md#which-clock-a-session-is-on).
+`=` starts or restarts today's next future Pomodoro, defaulting to 25 minutes.
+An uncounted non-MEET start shortens to whole five-minute blocks before an
+event or its buffer when at least five minutes fit. `=5` explicitly keeps
+25 minutes; `=3` gives 15. `=-2`/`=+2` shift the start 10 minutes earlier/later.
+Restarts warn; use the token alone. An empty-suffix `MEET` start uses its
+[Event Tasks' span](../capture.md#meet-starts-follow-the-calendar).
+The [counted-links rule](../capture.md#which-clock-a-session-is-on) selects
+`[t::]` or `[off::]`.
 
 ```bash
 bob capture '=3'
@@ -948,6 +947,11 @@ in place (whole slug before prefix); a completed match starts a new session
 different name swaps in: no `<X>` keeps its clock, `<X>` supplies fresh
 timing.
 
+With `types:` configured, creating or recreating a named session requires
+every `+` component to be configured (`pomodoro_name_not_configured`).
+This includes quoted names, link destinations, and `x=` records. Existing
+open matches remain usable.
+
 ```bash
 bob capture '=focus'
 ```
@@ -960,11 +964,10 @@ bob capture '=focus'
 
 #### Exact Pomodoro names
 
-`#"NAME"` matches the complete normalized name, preserving spaces and
-supported punctuation instead of using slug/prefix matching. For example,
-`DEEP WORK` and `DEEP-WORK` stay distinct. The literal also works in link
-suffixes. Whitespace collapses and ASCII letters become uppercase. Straight
-or curly double quotes are accepted; an unclosed quote is incomplete input.
+`#"NAME"` matches the full normalized name, including spaces and punctuation:
+`DEEP WORK` differs from `DEEP-WORK`. It also works in link suffixes.
+Whitespace collapses; ASCII letters uppercase. Straight or curly double
+quotes work; an unclosed quote is incomplete.
 
 ```bash
 bob capture --dry-run '=#"DEEP WORK"'
@@ -1544,19 +1547,20 @@ bob capture '%o Lunch @love^lunch %s2'
 
 ### Bare `%` {#percent-picker}
 
-Bare `%` opens the directive picker. It opens item rows (`%c`, `%n`, `%t`, `%l`), task rows (`%f`, `%s`, `%z`, `%p`, `%o`). `%c` is content scope but stays first in the Item group; unavailable rows carry the commit's sentence. In Mac Capture, `\` where `%` would open the menu becomes `%`.
+The `%` directive menu lists item directives (`%c`, `%n`, `%t`, `%l`) and task directives
+(`%f`, `%s`, `%z`, `%p`, `%o`). `%c` names its destination; disabled rows
+explain the refusal. Mac Capture rewrites `\` to `%` in these positions.
 
 Contract: [Directives (`%`)](../capture.md#directives).
 
 ### `%c` / `%c<N>` {#percent-clipboard}
 
-`%c` is line-owned; a lone `%c` is a replaced slot,
-once per line (`duplicate_capture_marker`). Since grammar 41 a child `%c`
-stays put — `Fix thing %c` restores the parent.
-
-`%c`/`%c3` read live/newest-first three. `-c, --clip` adds a parent `%c`
-unless one exists. With `-n, --no-clip`, previews report `not_read`;
-captures fail. Paths import to `img/`, `vid/`, `file/`. `50%` stays prose:
+`%c` places clipboard content beneath its own line. A bullet containing only
+`%c` is replaced in place; each line permits one marker
+(`duplicate_capture_marker`). `%c` reads the live clipboard; `%c3` reads it
+plus the two newest history values. `-c, --clip` adds a parent marker unless
+one exists. With `-n, --no-clip`, previews report `not_read`; captures fail.
+Paths import to `img/`, `vid/`, or `file/`. `50%` stays prose:
 
 ```bash
 bob capture 'Keep 50% @work'

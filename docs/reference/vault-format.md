@@ -270,18 +270,15 @@ parent: "[[root]]"
 ---
 ```
 
-Optional `summary:` is one plain line describing the area's scope, not its
-contents. A missing summary is never a finding; `area_summary_long` and
-`area_summary_multiline` warn when a summary exceeds 140 characters or spans
-lines.
+Optional `summary:` describes the area's scope in one plain line.
+Missing summaries are valid; `area_summary_long` and `area_summary_multiline`
+warn above 140 characters or across lines.
 
-The untyped vault root at the exact path `root.md` is a
-terminal sentinel: its own `parent:` is never followed and it is never a
-catalog row. When it has at least one top-level area, it hosts a generated
-`## Areas` catalog covering the whole forest. Every area note with a valid
-child area also hosts a nested catalog of its descendant forest. Bob owns
-the `> [!areas]` callout; the heading and every other byte belong to the
-note. Contract: [Areas](../areas.md).
+The untyped `root.md` ends area ancestry: its `parent:` is ignored and it
+never becomes a catalog row. With top-level areas, it hosts a `## Areas`
+catalog of the whole forest. Areas with valid child areas host descendant
+catalogs. Bob owns only the `> [!areas]` callout.
+Contract: [Areas](../areas.md).
 
 Optional `ready_cap: N` or `ready_cap: off` overrides
 `plan.max_ready_per_note` (default 5) for that note's whole Ready lane.
@@ -699,7 +696,9 @@ Contract: [Snoozed tasks](../snooze.md).
 
 ### Gaps section
 
-Trailing `## Gaps` holds `- **HHMM** TEXT` rows. Sparse, last; never stores ranges or durations.
+The optional, trailing `## Gaps` holds `- **HHMM** TEXT` rows, with indented
+detail. The minute pins text to a gap at read time; rows store no duration
+and change no time totals. Covered pins remain in place.
 
 Contract: [Gap Notes](../gap-notes.md).
 

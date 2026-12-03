@@ -44,6 +44,7 @@ archive:
 types:
   PLAN: blue
   BUILD: yellow
+  CHORE: green
 ```
 
 Missing files use optional-section defaults. `%p<N>` and `bob task reroll`
@@ -66,9 +67,8 @@ the configured timezone. See the
 
 ### `properties` and priority windows
 
-`properties` is a sequence of property descriptions. The CLI locates the entry
-whose `values` scalar is exactly `priority`; other entries describe names and
-value kinds consumed by Bob integrations.
+The CLI finds priority settings by exact `values: priority`.
+Other `properties` entries describe fields for integrations.
 
 | Key | Type and rules | Default or effect |
 | --- | --- | --- |
@@ -179,16 +179,17 @@ planning. See the [archive contract](../task-archive.md#command).
 | --- | --- | --- | --- |
 | `types` | Mapping from task type name to palette slot, `auto`, or empty | Unset (no configured types) | Declares the task type vocabulary and each type's color. `themes` remains a legacy alias with the same shape. |
 
-Each key must be a valid single type name (YAML strings only; quote names
-YAML reads as numbers or booleans). Each value is a palette slot (`blue`,
-`orange`, `aqua`, `yellow`, `magenta`, `green`, `violet`, `red`,
-case-insensitive), `auto`, or empty/null. `auto` and null mean configured
-with no fixed color: the hue falls through to pin, exempt, area, then hash.
-A value of anything else, a duplicate normalized name, or a non-mapping
-`types` / `themes` block is invalid. Configuring both keys is also invalid;
-the whole vocabulary is ignored as if no types were configured (`bob types list` carries the warning; `bob plan` and
-`bob capture` surface it on their own). Colors win over `bob types color`
-pins: coloring a configured type refuses with `config_color`.
+Keys are single type names; quote YAML numbers and booleans. Values are
+case-insensitive palette slots (`blue`, `orange`, `aqua`, `yellow`, `magenta`,
+`green`, `violet`, `red`), `auto`, or null. `auto` and null fall through to
+pin, exempt, area, then hash. Invalid values, duplicate normalized names,
+non-mappings, or both `types` and `themes` discard the vocabulary with warnings
+in `bob types list`, `bob plan`, and `bob capture`. Configured colors override
+pins; `bob types color` refuses them with `config_color`.
+
+When configured, this vocabulary also restricts new Pomodoro names, including
+every `+` component. Existing open names remain selectable; see
+[named starts](capture-syntax.md#equals-named).
 
 See [task type suggestions](../task-types.md#pt12-type-vocabulary-and-display).
 

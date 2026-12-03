@@ -29,6 +29,8 @@ BOB_TUTORIAL_VAULT="$BOB_TUTORIAL_TMP/vault"
 mkdir -p "$BOB_TUTORIAL_VAULT"
 cp -R "$BOB_TUTORIAL_SOURCE/." "$BOB_TUTORIAL_VAULT/"
 export BOB_DIR="$BOB_TUTORIAL_VAULT"
+export BOB_CONFIG_FILE="$BOB_TUTORIAL_TMP/config.yml"
+printf '{}\n' > "$BOB_CONFIG_FILE"
 printf 'Using demo vault: %s\n' "$BOB_DIR"
 ```
 <!-- tutorial-test: checkpoint fixture-copy -->
@@ -37,9 +39,9 @@ printf 'Using demo vault: %s\n' "$BOB_DIR"
 Using demo vault: /temporary/path/bob-first-day.xxxxxx/vault
 ```
 
-The output path is new for this run. Bob will use that copy rather than your
-default vault. The fixture includes two areas, a project, and a synthetic
-reference; your captures will add two tasks.
+The temporary vault and empty configuration isolate this exercise from your
+vault and configured task types. The fixture includes two areas, a project,
+and a synthetic reference; your captures will add two tasks.
 
 ## 2. Capture an inbox task
 
