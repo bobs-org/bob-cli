@@ -32,13 +32,13 @@ fn area_note(parent: &str, extra: &str, title: &str) -> String {
 }
 
 fn tree_vault(vault: &Path) {
-    write_note(vault, "area.md", "# Area root\n");
-    write_note(vault, "body.md", &area_note("area", "", "Body"));
+    write_note(vault, "root.md", "# Vault root\n");
+    write_note(vault, "body.md", &area_note("root", "", "Body"));
     write_note(
         vault,
         "cash.md",
         &area_note(
-            "area",
+            "root",
             "color: magenta\nsummary: Money and bills.\n",
             "Cash",
         ),
@@ -160,8 +160,8 @@ fn areas_list_json_golden_shape() {
     assert_eq!(payload["schema_version"], 1);
     assert_eq!(payload["ok"], true);
     assert_eq!(payload["command"], "list");
-    assert_eq!(payload["root"]["path"], "area.md");
-    assert_eq!(payload["root"]["stem"], "area");
+    assert_eq!(payload["root"]["path"], "root.md");
+    assert_eq!(payload["root"]["stem"], "root");
     assert_eq!(payload["root"]["state"], "found");
     let areas = payload["areas"].as_array().unwrap();
     assert_eq!(areas.len(), 3);
@@ -173,7 +173,7 @@ fn areas_list_json_golden_shape() {
     assert_eq!(areas[1]["title"], "Cash");
     assert_eq!(areas[1]["titled"], true);
     assert_eq!(areas[1]["summary"], "Money and bills.");
-    assert_eq!(areas[1]["parent"], "area.md");
+    assert_eq!(areas[1]["parent"], "root.md");
     assert_eq!(areas[1]["depth"], 1);
     assert_eq!(areas[1]["top"], "cash");
     assert_eq!(areas[1]["hue"], "magenta");
@@ -185,11 +185,11 @@ fn areas_list_json_golden_shape() {
     assert_eq!(areas[2]["top"], "cash");
     let catalogs = payload["catalogs"].as_array().unwrap();
     assert_eq!(catalogs.len(), 2);
-    assert_eq!(catalogs[0]["host"], "area");
-    assert_eq!(catalogs[0]["kind"], "root");
+    assert_eq!(catalogs[0]["host"], "cash");
+    assert_eq!(catalogs[0]["kind"], "area");
     assert_eq!(catalogs[0]["state"], "missing");
-    assert_eq!(catalogs[1]["host"], "cash");
-    assert_eq!(catalogs[1]["kind"], "area");
+    assert_eq!(catalogs[1]["host"], "root");
+    assert_eq!(catalogs[1]["kind"], "root");
     assert_eq!(catalogs[1]["state"], "missing");
     assert_eq!(payload["counts"]["areas"], 3);
     assert_eq!(payload["counts"]["top_level"], 2);
@@ -201,7 +201,7 @@ fn areas_list_json_golden_shape() {
 #[test]
 fn areas_check_exits_zero_when_clean() {
     let (_temp, vault) = vault_fixture("areas-clean");
-    write_note(&vault, "area.md", "# Area root\n");
+    write_note(&vault, "root.md", "# Vault root\n");
     let output = areas_command(&vault)
         .arg("check")
         .output()
@@ -214,7 +214,7 @@ fn areas_check_exits_zero_when_clean() {
 #[test]
 fn areas_check_exits_one_on_error_finding() {
     let (_temp, vault) = vault_fixture("areas-error");
-    write_note(&vault, "area.md", "# Area root\n");
+    write_note(&vault, "root.md", "# Vault root\n");
     write_note(
         &vault,
         "orphan.md",
@@ -243,10 +243,10 @@ fn areas_check_exits_one_on_damaged_catalog() {
     let (_temp, vault) = vault_fixture("areas-damaged");
     write_note(
         &vault,
-        "area.md",
-        "# Area root\n\n## Areas\n\n> [!areas\n> - partial\n",
+        "root.md",
+        "# Vault root\n\n## Areas\n\n> [!areas\n> - partial\n",
     );
-    write_note(&vault, "cash.md", &area_note("area", "", "Cash"));
+    write_note(&vault, "cash.md", &area_note("root", "", "Cash"));
     let output = areas_command(&vault)
         .args(["check", "-f", "json"])
         .output()
@@ -293,7 +293,7 @@ fn areas_check_exits_zero_with_only_warnings() {
 #[test]
 fn areas_list_exits_zero_with_error_findings() {
     let (_temp, vault) = vault_fixture("areas-list-errors");
-    write_note(&vault, "area.md", "# Area root\n");
+    write_note(&vault, "root.md", "# Vault root\n");
     write_note(
         &vault,
         "orphan.md",
@@ -349,27 +349,27 @@ fn sync_vault(temp: &TempDir, name: &str) -> PathBuf {
 }
 
 fn write_realistic_tree(vault: &Path) {
-    write_note(vault, "area.md", "# Area root\n");
+    write_note(vault, "root.md", "# Vault root\n");
     for (stem, parent) in [
-        ("body", "area"),
-        ("cash", "area"),
+        ("body", "root"),
+        ("cash", "root"),
         ("bank", "cash"),
         ("recur", "cash"),
-        ("dev", "area"),
-        ("gtd", "area"),
+        ("dev", "root"),
+        ("gtd", "root"),
         ("gtd_daily", "gtd"),
         ("inbox", "gtd"),
         ("gkeep_inbox", "inbox"),
         ("gmail_inbox", "inbox"),
         ("mac_inbox", "inbox"),
-        ("job", "area"),
-        ("love", "area"),
+        ("job", "root"),
+        ("love", "root"),
         ("abby", "love"),
         ("family", "love"),
         ("fun", "love"),
         ("kelly", "love"),
         ("vacation", "love"),
-        ("meet", "area"),
+        ("meet", "root"),
     ] {
         write_note(vault, &format!("{stem}.md"), &area_note(parent, "", stem));
     }
@@ -433,7 +433,7 @@ fn read_note(vault: &Path, name: &str) -> String {
 }
 
 const SYNC_HOSTS: [&str; 5] =
-    ["area.md", "cash.md", "gtd.md", "inbox.md", "love.md"];
+    ["cash.md", "gtd.md", "inbox.md", "love.md", "root.md"];
 
 #[test]
 fn areas_sync_writes_five_hosts_in_one_commit_then_noops() {
@@ -461,7 +461,7 @@ fn areas_sync_writes_five_hosts_in_one_commit_then_noops() {
     assert_eq!(commits_since(&vault, &base), 1, "one catalog commit");
     assert_eq!(vault_subject(&vault), "areas: sync catalogs (5 notes)");
 
-    let area = read_note(&vault, "area.md");
+    let root = read_note(&vault, "root.md");
     for row in [
         "> - **[[body]]**",
         "> - **[[cash]]**",
@@ -470,7 +470,7 @@ fn areas_sync_writes_five_hosts_in_one_commit_then_noops() {
         "> - **[[love]]**",
         ">   - **[[abby]]**",
     ] {
-        assert!(area.contains(row), "area.md missing {row}:\n{area}");
+        assert!(root.contains(row), "root.md missing {row}:\n{root}");
     }
     let love = read_note(&vault, "love.md");
     assert!(love.contains("## Areas"), "{love}");
@@ -505,16 +505,58 @@ fn areas_sync_writes_five_hosts_in_one_commit_then_noops() {
 }
 
 #[test]
+fn areas_sync_legacy_train_preserves_area_catalog_and_uses_root() {
+    let temp = TempDir::new("areas-sync-legacy-root");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+    write_note(&vault, "root.md", "# Vault root\n");
+    let legacy = concat!(
+        "---\n",
+        "type: \"[[area]]\"\n",
+        "---\n\n",
+        "# Legacy Area\n\n",
+        "## Areas\n\n",
+        "> [!areas]\n",
+        "> - **[[old-child]]**\n",
+    );
+    write_note(&vault, "area.md", legacy);
+    write_note(&vault, "body.md", &area_note("area", "", "Body"));
+    git_in(&vault, ["add", "-A"]);
+    git_in(&vault, ["commit", "-q", "-m", "legacy areas fixture"]);
+    git_in(&vault, ["push", "-q"]);
+
+    let output = sync_run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_success(&output);
+    let payload = sync_json(&output);
+    assert!(
+        payload["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| {
+                finding["code"] == "area_parent_legacy_root"
+                    && finding["path"] == "body.md"
+            }),
+        "findings: {:?}",
+        payload["findings"]
+    );
+    assert_eq!(payload["changed"], serde_json::json!(["root.md"]));
+    let root = read_note(&vault, "root.md");
+    assert!(root.contains("## Areas\n\n> [!areas]"), "{root}");
+    assert!(root.contains("> - **[[body]]**"), "{root}");
+    assert_eq!(read_note(&vault, "area.md"), legacy);
+}
+
+#[test]
 fn areas_sync_dry_run_prints_diffs_and_writes_nothing() {
     let temp = TempDir::new("areas-sync-dry");
     let vault = sync_vault(&temp, "areas-sync-dry");
     let head_before = vault_head(&vault);
-    let area_before = read_note(&vault, "area.md");
+    let root_before = read_note(&vault, "root.md");
 
     let output = sync_run(&vault, &temp, &["sync", "-d"]);
     assert_success(&output);
     let text = stdout(&output);
-    assert!(text.contains("+++ b/area.md"), "{text}");
+    assert!(text.contains("+++ b/root.md"), "{text}");
     assert!(text.contains("> [!areas]"), "{text}");
     assert!(text.contains("dry run: 5 catalogs would change"), "{text}");
 
@@ -526,15 +568,15 @@ fn areas_sync_dry_run_prints_diffs_and_writes_nothing() {
     let changes = payload["changes"].as_array().unwrap();
     assert_eq!(changes.len(), 5);
     assert!(
-        changes[0]["diff"]
+        changes.last().unwrap()["diff"]
             .as_str()
             .unwrap()
-            .contains("+++ b/area.md"),
+            .contains("+++ b/root.md"),
         "{changes:?}"
     );
 
     assert_eq!(vault_head(&vault), head_before);
-    assert_eq!(read_note(&vault, "area.md"), area_before);
+    assert_eq!(read_note(&vault, "root.md"), root_before);
     assert_eq!(stdout(&git_in(&vault, ["status", "--porcelain"])), "");
 }
 
@@ -542,8 +584,8 @@ fn areas_sync_dry_run_prints_diffs_and_writes_nothing() {
 fn areas_sync_skips_damaged_host_and_applies_the_rest() {
     let temp = TempDir::new("areas-sync-damaged");
     let vault = sync_vault(&temp, "areas-sync-damaged");
-    let damaged = format!("{}\n> [!areas\n", read_note(&vault, "area.md"));
-    write_file(&vault.join("area.md"), &damaged);
+    let damaged = format!("{}\n> [!areas\n", read_note(&vault, "root.md"));
+    write_file(&vault.join("root.md"), &damaged);
     git_in(&vault, ["add", "-A"]);
     git_in(&vault, ["commit", "-q", "-m", "damage area"]);
     let base = vault_head(&vault);
@@ -558,9 +600,9 @@ fn areas_sync_skips_damaged_host_and_applies_the_rest() {
         .iter()
         .find(|finding| finding["code"] == "area_catalog_damaged")
         .expect("damaged finding");
-    assert_eq!(finding["path"], "area.md");
+    assert_eq!(finding["path"], "root.md");
     assert_eq!(
-        read_note(&vault, "area.md"),
+        read_note(&vault, "root.md"),
         damaged,
         "damaged host untouched"
     );
@@ -590,7 +632,7 @@ fn areas_sync_reparents_kelly_under_family_in_one_commit() {
     let payload = sync_json(&output);
     assert_eq!(
         payload["changed"],
-        serde_json::json!(["area.md", "family.md", "love.md"])
+        serde_json::json!(["family.md", "love.md", "root.md"])
     );
     assert_eq!(commits_since(&vault, &base), 1);
     let family = read_note(&vault, "family.md");
@@ -608,8 +650,8 @@ fn areas_and_projects_catalogs_share_one_section_order() {
     ] {
         let temp = TempDir::new(name);
         let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
-        write_note(&vault, "area.md", "# Area root\n");
-        write_note(&vault, "cash.md", &area_note("area", "", "cash"));
+        write_note(&vault, "root.md", "# Vault root\n");
+        write_note(&vault, "cash.md", &area_note("root", "", "cash"));
         write_note(&vault, "bank.md", &area_note("cash", "", "bank"));
         write_note(
             &vault,
