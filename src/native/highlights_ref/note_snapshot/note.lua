@@ -782,6 +782,12 @@ function process_blocks(blocks)
         out[#out + 1] = raw_block("\\begin{BobCompact}")
         for _, b in ipairs(content) do out[#out + 1] = b end
         out[#out + 1] = raw_block("\\end{BobCompact}")
+      elseif classes["quote"] then
+        -- Plain (untyped) quotes keep the pre-callout untitled ruled
+        -- container: no synthesized title or icon.
+        out[#out + 1] = raw_block("\\begin{BobRuled}")
+        for _, b in ipairs(content) do out[#out + 1] = b end
+        out[#out + 1] = raw_block("\\end{BobRuled}")
       else
         blk.content = content
         out[#out + 1] = blk

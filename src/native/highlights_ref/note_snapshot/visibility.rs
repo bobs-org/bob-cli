@@ -177,7 +177,8 @@ impl<'a, L: SourceLoader> VisibilityPass<'a, L> {
                 }
                 Block::Embed { blocks, .. }
                 | Block::LiveQuery { blocks }
-                | Block::Compact { blocks } => {
+                | Block::Compact { blocks }
+                | Block::Quote { blocks } => {
                     self.convert_logs_in_blocks(blocks);
                 }
                 Block::Callout { title, blocks, .. } => {
@@ -537,6 +538,11 @@ impl<'a, L: SourceLoader> VisibilityPass<'a, L> {
                     surviving.push(Block::Compact { blocks });
                     extracted.extend(nested);
                 }
+                Block::Quote { blocks: inner } => {
+                    let (blocks, nested) = self.filter_blocks(inner);
+                    surviving.push(Block::Quote { blocks });
+                    extracted.extend(nested);
+                }
                 Block::Callout {
                     kind,
                     title,
@@ -743,7 +749,8 @@ impl<'a, L: SourceLoader> VisibilityPass<'a, L> {
                 }
                 Block::Embed { blocks, .. }
                 | Block::LiveQuery { blocks }
-                | Block::Compact { blocks } => {
+                | Block::Compact { blocks }
+                | Block::Quote { blocks } => {
                     self.account_omitted_descendants(blocks);
                 }
                 Block::Callout { title, blocks, .. } => {
@@ -885,6 +892,11 @@ impl<'a, L: SourceLoader> VisibilityPass<'a, L> {
                 }
                 Block::Compact { blocks: inner } => {
                     output.push(Block::Compact {
+                        blocks: self.strip_self_blocks(inner),
+                    });
+                }
+                Block::Quote { blocks: inner } => {
+                    output.push(Block::Quote {
                         blocks: self.strip_self_blocks(inner),
                     });
                 }
@@ -1186,7 +1198,8 @@ fn block_has_visible_content(block: &Block) -> bool {
         }
         Block::Embed { blocks, .. }
         | Block::LiveQuery { blocks }
-        | Block::Compact { blocks } => {
+        | Block::Compact { blocks }
+        | Block::Quote { blocks } => {
             blocks.iter().any(block_has_visible_content)
         }
         Block::Callout { title, blocks, .. } => {
@@ -1529,7 +1542,8 @@ fn collect_block_anchor_ids(blocks: &[Block], used: &mut BTreeSet<String>) {
             }
             Block::Embed { blocks, .. }
             | Block::LiveQuery { blocks }
-            | Block::Compact { blocks } => {
+            | Block::Compact { blocks }
+            | Block::Quote { blocks } => {
                 collect_block_anchor_ids(blocks, used);
             }
             Block::Callout { title, blocks, .. } => {
@@ -1713,7 +1727,8 @@ mod tests {
                 Block::Embed { blocks, .. }
                 | Block::LiveQuery { blocks }
                 | Block::Compact { blocks }
-                | Block::Callout { blocks, .. } => walk_blocks(blocks, visit),
+                | Block::Callout { blocks, .. }
+                | Block::Quote { blocks } => walk_blocks(blocks, visit),
                 _ => {}
             }
         }

@@ -290,6 +290,89 @@ local function subhead_from_header(header)
   return pandoc.Plain(out)
 end
 
+-- Recursively demote every Header inside a callout body to a subhead Plain
+-- so nested quotes, lists, and Divs never emit a real \section. RawBlocks
+-- from already-rendered nested callouts pass through untouched.
+local function normalize_latex_blocks(blocks)
+  local out = {}
+  for _, block in ipairs(blocks) do
+    if block.t == "Header" then
+      out[#out + 1] = subhead_from_header(block)
+    elseif block.t == "BlockQuote" then
+      block.content = normalize_latex_blocks(block.content)
+      out[#out + 1] = block
+    elseif block.t == "Div" then
+      block.content = normalize_latex_blocks(block.content)
+      out[#out + 1] = block
+    elseif block.t == "BulletList" or block.t == "OrderedList" then
+      local items = {}
+      for _, item in ipairs(block.content) do
+        items[#items + 1] = normalize_latex_blocks(item)
+      end
+      block.content = items
+      out[#out + 1] = block
+    elseif block.t == "DefinitionList" then
+      local items = {}
+      for _, entry in ipairs(block.content) do
+        local term, definitions = entry[1], entry[2]
+        local new_definitions = {}
+        for _, definition in ipairs(definitions) do
+          new_definitions[#new_definitions + 1] =
+            normalize_latex_blocks(definition)
+        end
+        items[#items + 1] = { term, new_definitions }
+      end
+      block.content = items
+      out[#out + 1] = block
+    else
+      out[#out + 1] = block
+    end
+  end
+  return out
+end
+
+-- Catalog-only normalization for non-LaTeX writers (native): demote Headers
+-- inside callouts to ordinary Paras so the code catalog records the code
+-- under the outer section, matching the rendered PDF. Plain quotes are left
+-- alone so their headings still count in both passes.
+local function normalize_native_blocks(blocks)
+  local out = {}
+  for _, block in ipairs(blocks) do
+    if block.t == "Header" then
+      out[#out + 1] = pandoc.Para(block.content)
+    elseif block.t == "BlockQuote" then
+      block.content = normalize_native_blocks(block.content)
+      out[#out + 1] = block
+    elseif block.t == "Div" then
+      block.content = normalize_native_blocks(block.content)
+      out[#out + 1] = block
+    elseif block.t == "BulletList" or block.t == "OrderedList" then
+      local items = {}
+      for _, item in ipairs(block.content) do
+        items[#items + 1] = normalize_native_blocks(item)
+      end
+      block.content = items
+      out[#out + 1] = block
+    elseif block.t == "DefinitionList" then
+      local items = {}
+      for _, entry in ipairs(block.content) do
+        local term, definitions = entry[1], entry[2]
+        local new_definitions = {}
+        for _, definition in ipairs(definitions) do
+          new_definitions[#new_definitions + 1] =
+            normalize_native_blocks(definition)
+        end
+        items[#items + 1] = { term, new_definitions }
+      end
+      block.content = items
+      out[#out + 1] = block
+    else
+      out[#out + 1] = block
+    end
+  end
+  return out
+end
+
 local function render_callout(kind, title, blocks)
   if type(kind) ~= "string" or not kind:match("^[A-Za-z0-9_%-]+$") then
     kind = "note"
@@ -310,12 +393,8 @@ local function render_callout(kind, title, blocks)
   end
   title_row[#title_row + 1] = pandoc.RawInline("latex", "\\BobCalloutTitleEnd{}")
   out[#out + 1] = pandoc.Plain(title_row)
-  for _, block in ipairs(blocks) do
-    if block.t == "Header" then
-      out[#out + 1] = subhead_from_header(block)
-    else
-      out[#out + 1] = block
-    end
+  for _, block in ipairs(normalize_latex_blocks(blocks)) do
+    out[#out + 1] = block
   end
   out[#out + 1] = pandoc.RawBlock("latex", "\\end{BobCallout}")
   return out
@@ -342,9 +421,6 @@ local function title_div_inlines(div)
 end
 
 function BlockQuote(blockquote)
-  if not is_latex() then
-    return nil
-  end
   if #blockquote.content == 0 then
     return nil
   end
@@ -359,12 +435,40 @@ function BlockQuote(blockquote)
   for index = 2, #blockquote.content do
     body[#body + 1] = blockquote.content[index]
   end
+  if not is_latex() then
+    -- Catalog pass: keep the quote container so code order is preserved,
+    -- but demote inner headers so they do not open new catalog sections.
+    -- Keep the author title as a leading Para so title links still catalog.
+    local native_body = {}
+    if title ~= nil and #title > 0 then
+      native_body[#native_body + 1] = pandoc.Para(title)
+    end
+    for _, block in ipairs(body) do
+      native_body[#native_body + 1] = block
+    end
+    blockquote.content = normalize_native_blocks(native_body)
+    return blockquote
+  end
   return render_callout(kind, title, body)
 end
 
 function Div(div)
   if not is_latex() then
-    return nil
+    local native_classes = div.classes or {}
+    local is_native_callout = has_class(native_classes, "callout")
+    if not is_native_callout then
+      for _, kind in ipairs({ "note", "tip", "important", "warning", "caution" }) do
+        if has_class(native_classes, kind) then
+          is_native_callout = true
+          break
+        end
+      end
+      if not is_native_callout then
+        return nil
+      end
+    end
+    div.content = normalize_native_blocks(div.content)
+    return div
   end
   local classes = div.classes or {}
   local is_snapshot_callout = has_class(classes, "callout")

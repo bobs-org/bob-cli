@@ -351,6 +351,7 @@ fn render_block(view: &SnapshotView, block: &Block, indent: usize) -> String {
                 &content.join("\n\n"),
             )
         }
+        Block::Quote { blocks } => render_div(view, "quote", &[], blocks),
         Block::Compact { blocks } => render_div(view, "compact", &[], blocks),
         Block::EmptyState(content) => {
             format!("[{}]{{.muted}}", render_inlines(view, content))

@@ -760,6 +760,17 @@ pub(crate) fn record_source_catalog(
             crate::native::highlights_ref::create::PANDOC_CODE_BREAK_FILTER,
         )
         .map_err(|error| format!("write section filter: {error}"))?;
+        let callouts_filter = scratch.join("callouts.lua");
+        fs::write(
+            &callouts_filter,
+            crate::native::highlights_ref::callouts::FILTER,
+        )
+        .map_err(|error| {
+            format!(
+                "write attach callouts filter {}: {error}",
+                callouts_filter.display()
+            )
+        })?;
         let mut command = Command::new(&pandoc);
         if !snapshot {
             command.arg("--number-sections");
@@ -769,6 +780,8 @@ pub(crate) fn record_source_catalog(
             .arg("-f")
             .arg(reader)
             .arg("--preserve-tabs")
+            .arg("--lua-filter")
+            .arg(&callouts_filter)
             .arg("--lua-filter")
             .arg(&record)
             .arg("--lua-filter")
@@ -2232,6 +2245,37 @@ mod tests {
         assert!(record_source_catalog(source, "unsupported")
             .unwrap_err()
             .contains("unsupported saved-source route"));
+    }
+
+    #[test]
+    fn callout_headings_do_not_open_catalog_sections() {
+        if pandoc_command().is_none() {
+            eprintln!("skipping callout catalog test: pandoc is required");
+            return;
+        }
+        let source = b"# Document\n\n## Outside\n\n> [!note] Title\n>\n> ### Inside\n>\n> ```rust\n> fn f() {}\n> ```\n";
+        for route in ["markdown", "plain_note", "attached"] {
+            let catalog =
+                record_source_catalog(source, route).expect("record pass");
+            assert_eq!(catalog.blocks.len(), 1, "{route}: {catalog:?}");
+            let section = catalog.blocks[0].section.as_ref().expect("section");
+            assert_eq!(section.title, "Outside", "{route}: {catalog:?}");
+            assert_eq!(catalog.blocks[0].text.trim(), "fn f() {}", "{route}");
+        }
+        // Nested callout: inner heading still must not renumber the code.
+        let nested = b"# Document\n\n## Outside\n\n> [!note] Outer\n>\n> > [!tip] Inner\n> >\n> > ### Deep\n> >\n> > ```rust\n> > fn g() {}\n> > ```\n";
+        let catalog =
+            record_source_catalog(nested, "markdown").expect("record pass");
+        assert_eq!(catalog.blocks.len(), 1, "{catalog:?}");
+        let section = catalog.blocks[0].section.as_ref().expect("section");
+        assert_eq!(section.title, "Outside", "{catalog:?}");
+        // Snapshot Div callouts normalize the same way.
+        let snapshot = b"---\ntitle: Snapshot\nbob-snapshot: true\nbob-kicker: NOTE\nbob-display-title: Snapshot\nbob-meta: []\nbob-stats: []\nbob-snapshot-line: line\nbob-footer: foot\nbob-glyph-table: glyphs.lua\nbob-return-links: false\n---\n\n# Group\n\n::: {.callout kind=\"note\"}\n::: {.callout-title}\nTitle\n:::\n\n### Inside\n\n```rust\nfn f() {}\n```\n:::\n";
+        let catalog = record_source_catalog(snapshot, "note_snapshot")
+            .expect("record pass");
+        assert_eq!(catalog.blocks.len(), 1, "{catalog:?}");
+        let section = catalog.blocks[0].section.as_ref().expect("section");
+        assert_eq!(section.title, "Group", "{catalog:?}");
     }
 
     #[test]

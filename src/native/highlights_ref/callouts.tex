@@ -1,8 +1,8 @@
 % Shared callout renderer (see docs/highlights-create.md).
 % Tinted, iconed, page-breakable boxes with no new TeX packages: framed
 % (already required by pandoc's template) plus needspace, tikz, and the
-% footnote saver. Loaded on the generic Markdown route only; the snapshot
-% route still defines its own BobCallout until phase snapshot.
+% footnote saver. Loaded on both the generic Markdown route and the
+% vault-note snapshot route, ahead of their catalog passes.
 \usepackage{framed}
 \usepackage{needspace}
 \usepackage{tikz}

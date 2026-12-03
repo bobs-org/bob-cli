@@ -355,9 +355,8 @@ fn count_section_tasks(
             Block::Embed { blocks, .. }
             | Block::LiveQuery { blocks }
             | Block::Compact { blocks }
-            | Block::Callout { blocks, .. } => {
-                count_section_tasks(blocks, counts)
-            }
+            | Block::Callout { blocks, .. }
+            | Block::Quote { blocks } => count_section_tasks(blocks, counts),
             _ => {}
         }
     }

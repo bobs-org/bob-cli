@@ -1,7 +1,9 @@
-//! Shared callout renderer for `bob ref create` Markdown PDFs.
+//! Shared callout renderer for `bob ref create` Markdown and snapshot PDFs.
 //!
-//! The filter ([`FILTER`]) turns GitHub/Obsidian callout blockquotes into
-//! tinted, iconed `BobCallout` boxes; the TeX macros ([`HEADER_INCLUDES`])
+//! The filter ([`FILTER`]) turns GitHub/Obsidian callout blockquotes and
+//! snapshot callout Divs into tinted, iconed `BobCallout` boxes for LaTeX;
+//! for native catalog passes it demotes headings inside callouts so render
+//! and attachment catalogs agree. The TeX macros ([`HEADER_INCLUDES`])
 //! draw them. [`separate_callout_headers`] inserts one blank quote line
 //! after every callout header whose body continues the quote on the next
 //! line, so pandoc's `markdown` reader keeps lists, headings, and nested
@@ -605,5 +607,64 @@ mod tests {
         };
         assert!(code.contains(r"\begin{quote}"), "{code}");
         assert!(!code.contains(r"\begin{BobCallout}"), "{code}");
+    }
+
+    #[test]
+    fn filter_linked_emphasis_and_titleless_markers() {
+        let Some(linked) =
+            require_pandoc("> [!note](https://example.test)\n>\n> Body.\n")
+        else {
+            return;
+        };
+        assert!(linked.contains(r"\begin{quote}"), "{linked}");
+        assert!(!linked.contains(r"\begin{BobCallout}"), "{linked}");
+        let Some(emph) = require_pandoc("> *[!note] Title*\n>\n> Body.\n")
+        else {
+            return;
+        };
+        assert!(emph.contains(r"\begin{quote}"), "{emph}");
+        assert!(!emph.contains(r"\begin{BobCallout}"), "{emph}");
+        let Some(bare) = require_pandoc("> [!note]\n>\n> Body.\n") else {
+            return;
+        };
+        assert!(bare.contains(r"\begin{BobCallout}{Blue}{note}"), "{bare}");
+        assert!(bare.contains("Note"), "{bare}");
+        assert!(bare.contains("Body."), "{bare}");
+    }
+
+    #[test]
+    fn filter_callout_nested_in_ordinary_quote() {
+        let Some(latex) = require_pandoc(
+            "> Outer prose.\n>\n> > [!tip] Inner\n> >\n> > Deep.\n",
+        ) else {
+            return;
+        };
+        assert!(latex.contains(r"\begin{quote}"), "{latex}");
+        assert!(latex.contains(r"\begin{BobCallout}{Teal}{tip}"), "{latex}");
+        assert!(latex.contains("Outer prose."), "{latex}");
+        assert!(latex.contains("Deep."), "{latex}");
+    }
+
+    #[test]
+    fn filter_nested_quote_heading_becomes_subhead() {
+        let Some(latex) =
+            require_pandoc("> [!note] Title\n>\n> > # Inner heading\n")
+        else {
+            return;
+        };
+        assert!(latex.contains(r"\BobCalloutHeadBegin{}"), "{latex}");
+        assert!(!latex.contains(r"\section{Inner heading}"), "{latex}");
+    }
+
+    #[test]
+    fn filter_link_to_normalized_subhead_resolves() {
+        let Some(latex) = require_pandoc(
+            "# Document\n\n[Jump](#inner)\n\n> [!note] Title\n>\n> ## Inner\n>\n> Body.\n",
+        ) else {
+            return;
+        };
+        assert!(latex.contains(r"\BobCalloutHeadBegin{}"), "{latex}");
+        assert!(latex.contains("Jump"), "{latex}");
+        assert!(!latex.contains(r"\section{Inner}"), "{latex}");
     }
 }

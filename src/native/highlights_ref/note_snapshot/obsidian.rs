@@ -1309,14 +1309,13 @@ impl<'a, L: SourceLoader> Projector<'a, L> {
             });
             cursor += 1;
         }
-        let mut kind = "note".to_string();
-        let mut title = Vec::new();
+        let mut callout: Option<(String, Vec<Inline>)> = None;
         if let Some(first) = inner.first()
             && let Some((parsed_kind, parsed_title)) =
                 parse_callout_header(&first.text)
         {
-            kind = parsed_kind;
-            title = self.parse_inlines(&parsed_title, Some(first.line_no));
+            let title = self.parse_inlines(&parsed_title, Some(first.line_no));
+            callout = Some((parsed_kind, title));
             inner.remove(0);
         }
         // Drop blank separators the prefix strip left behind at the edges.
@@ -1337,14 +1336,18 @@ impl<'a, L: SourceLoader> Projector<'a, L> {
             line.fenced = inner_fenced.contains(&position);
         }
         let blocks = self.parse_blocks(&inner, 0);
-        (
-            Block::Callout {
-                kind,
-                title,
-                blocks,
-            },
-            cursor,
-        )
+        if let Some((kind, title)) = callout {
+            (
+                Block::Callout {
+                    kind,
+                    title,
+                    blocks,
+                },
+                cursor,
+            )
+        } else {
+            (Block::Quote { blocks }, cursor)
+        }
     }
 
     /// Fenced code or live-query block from the opening fence line.
@@ -1481,6 +1484,10 @@ fn is_single_embed_line(line: &str) -> bool {
 fn parse_callout_header(line: &str) -> Option<(String, String)> {
     let rest = line.strip_prefix('[')?;
     let (kind, title) = rest.split_once(']')?;
+    // A link target `](` means `[!x](url)`, not a callout.
+    if title.starts_with('(') {
+        return None;
+    }
     let kind = kind.strip_prefix('!')?.split('|').next()?;
     if kind.is_empty()
         || !kind.chars().all(|character| {
@@ -3575,6 +3582,9 @@ mod tests {
             Block::Callout { kind, title, .. } => {
                 format!("CO:{kind}:{}", flatten_inlines(title))
             }
+            Block::Quote { blocks } => {
+                format!("Q:{}blocks", blocks.len())
+            }
             Block::Compact { .. } => "compact".to_string(),
             Block::EmptyState(content) => {
                 format!("empty:{}", flatten_inlines(content))
@@ -4084,7 +4094,8 @@ mod tests {
                     }
                     Block::Embed { blocks, .. }
                     | Block::LiveQuery { blocks }
-                    | Block::Compact { blocks } => {
+                    | Block::Compact { blocks }
+                    | Block::Quote { blocks } => {
                         blocks_walk(blocks, targets);
                     }
                     _ => {}
@@ -4710,10 +4721,9 @@ mod tests {
         assert_eq!(kind, "warning");
         assert_eq!(flatten_inlines(title), "Watch out");
         assert_eq!(shapes(blocks), vec!["P:second line"]);
-        let Block::Callout { kind, blocks, .. } = &projection.blocks[1] else {
+        let Block::Quote { blocks } = &projection.blocks[1] else {
             panic!("plain: {:?}", projection.blocks);
         };
-        assert_eq!(kind, "note");
         assert_eq!(shapes(blocks), vec!["P:plain quote"]);
 
         assert_eq!(
@@ -4727,6 +4737,47 @@ mod tests {
         assert_eq!(
             parse_callout_header("[!MAIL_sent|meta]- Re: x"),
             Some(("mail_sent".to_string(), "Re: x".to_string()))
+        );
+        // Linked markers are ordinary quotes, not callouts.
+        assert_eq!(parse_callout_header("[!note](https://example.test)"), None);
+        // Genuine title-less callouts keep empty titles for defaulting downstream.
+        assert_eq!(
+            parse_callout_header("[!note]"),
+            Some(("note".to_string(), String::new()))
+        );
+    }
+
+    #[test]
+    fn plain_quotes_and_linked_markers_stay_quotes() {
+        let (_dir, projection) = host_only(
+            "> plain prose quote\n\n> [!note](https://example.test)\n\n> `[!note] code`\n\n> [!note]\n> body\n",
+        );
+        assert_eq!(projection.blocks.len(), 4);
+        for (index, block) in projection.blocks.iter().enumerate() {
+            if index == 3 {
+                assert!(
+                    matches!(block, Block::Callout { kind, title, .. } if kind == "note" && title.is_empty()),
+                    "title-less callout: {block:?}"
+                );
+                continue;
+            }
+            assert!(
+                matches!(block, Block::Quote { .. }),
+                "plain/linked/code quote {index}: {block:?}"
+            );
+        }
+        // True callout nested in an ordinary quote stays a callout inside a quote.
+        let (_dir, nested) = host_only("> outer\n> > [!tip] Inner\n> > deep\n");
+        assert_eq!(nested.blocks.len(), 1);
+        let Block::Quote { blocks } = &nested.blocks[0] else {
+            panic!("outer quote: {:?}", nested.blocks);
+        };
+        assert!(
+            matches!(
+                blocks.as_slice(),
+                [Block::Paragraph(_), Block::Callout { kind, .. }] if kind == "tip"
+            ),
+            "nested callout in quote: {blocks:?}"
         );
     }
 

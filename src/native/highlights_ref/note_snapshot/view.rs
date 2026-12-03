@@ -326,6 +326,9 @@ pub(crate) enum Block {
         title: Vec<Inline>,
         blocks: Vec<Block>,
     },
+    Quote {
+        blocks: Vec<Block>,
+    },
     Compact {
         blocks: Vec<Block>,
     },

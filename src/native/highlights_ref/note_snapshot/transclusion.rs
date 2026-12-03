@@ -1637,7 +1637,8 @@ fn prune_bob_blocks(blocks: &mut Vec<Block>) -> u64 {
             }
             Block::Embed { blocks, .. }
             | Block::LiveQuery { blocks }
-            | Block::Compact { blocks } => {
+            | Block::Compact { blocks }
+            | Block::Quote { blocks } => {
                 prune_bob_blocks(blocks);
             }
             Block::Callout { title, blocks, .. } => {
@@ -1818,7 +1819,8 @@ fn block_has_visible_content(block: &Block) -> bool {
         Block::Embed { blocks, .. }
         | Block::LiveQuery { blocks }
         | Block::Compact { blocks }
-        | Block::Callout { blocks, .. } => {
+        | Block::Callout { blocks, .. }
+        | Block::Quote { blocks } => {
             blocks.iter().any(block_has_visible_content)
         }
     }
@@ -1866,7 +1868,8 @@ fn has_task(blocks: &[Block]) -> bool {
         Block::MissingImage { label } => has_task_in_inlines(label),
         Block::Embed { blocks, .. }
         | Block::LiveQuery { blocks }
-        | Block::Compact { blocks } => has_task(blocks),
+        | Block::Compact { blocks }
+        | Block::Quote { blocks } => has_task(blocks),
         Block::Callout { title, blocks, .. } => {
             has_task_in_inlines(title) || has_task(blocks)
         }
@@ -1998,7 +2001,8 @@ fn count_log_blocks(blocks: &[Block], counts: &mut (u64, u64, u64)) {
             }
             Block::Embed { blocks, .. }
             | Block::LiveQuery { blocks }
-            | Block::Compact { blocks } => count_log_blocks(blocks, counts),
+            | Block::Compact { blocks }
+            | Block::Quote { blocks } => count_log_blocks(blocks, counts),
             Block::Callout { title, blocks, .. } => {
                 count_log_inlines(title, counts);
                 count_log_blocks(blocks, counts);
@@ -2113,9 +2117,8 @@ fn collect_block_anchors(blocks: &[Block], anchors: &mut Vec<SnapshotAnchor>) {
             }
             Block::Embed { blocks, .. }
             | Block::LiveQuery { blocks }
-            | Block::Compact { blocks } => {
-                collect_block_anchors(blocks, anchors)
-            }
+            | Block::Compact { blocks }
+            | Block::Quote { blocks } => collect_block_anchors(blocks, anchors),
             Block::Callout { title, blocks, .. } => {
                 collect_inline_anchors(title, anchors);
                 collect_block_anchors(blocks, anchors);
@@ -2211,7 +2214,8 @@ fn count_blocks(
             Block::Embed { blocks, .. }
             | Block::LiveQuery { blocks }
             | Block::Callout { blocks, .. }
-            | Block::Compact { blocks } => count_blocks(blocks, counts),
+            | Block::Compact { blocks }
+            | Block::Quote { blocks } => count_blocks(blocks, counts),
             _ => {}
         }
     }
@@ -2316,7 +2320,8 @@ fn remap_block_anchors(
             }
             Block::Embed { blocks, .. }
             | Block::LiveQuery { blocks }
-            | Block::Compact { blocks } => remap_block_anchors(blocks, mapping),
+            | Block::Compact { blocks }
+            | Block::Quote { blocks } => remap_block_anchors(blocks, mapping),
             Block::Callout { title, blocks, .. } => {
                 remap_inline_anchors(title, mapping);
                 remap_block_anchors(blocks, mapping);
@@ -2503,7 +2508,8 @@ fn rewrite_local_links(
             | Block::Callout {
                 title: _, blocks, ..
             }
-            | Block::Compact { blocks } => rewrite_local_links(
+            | Block::Compact { blocks }
+            | Block::Quote { blocks } => rewrite_local_links(
                 blocks,
                 source,
                 local_anchors,
@@ -3559,7 +3565,9 @@ parent: \"[[area]]\"\n\
                     output.push(flatten(title));
                     view_text(blocks, output);
                 }
-                Block::Compact { blocks } | Block::LiveQuery { blocks } => {
+                Block::Compact { blocks }
+                | Block::LiveQuery { blocks }
+                | Block::Quote { blocks } => {
                     view_text(blocks, output);
                 }
                 Block::LabeledRow { label, items } => {
@@ -4401,9 +4409,8 @@ parent: \"[[area]]\"\n\
                 }
                 Block::Embed { blocks, .. }
                 | Block::LiveQuery { blocks }
-                | Block::Compact { blocks } => {
-                    collect_test_anchors(blocks, ids)
-                }
+                | Block::Compact { blocks }
+                | Block::Quote { blocks } => collect_test_anchors(blocks, ids),
                 Block::Callout { blocks, .. } => {
                     collect_test_anchors(blocks, ids)
                 }

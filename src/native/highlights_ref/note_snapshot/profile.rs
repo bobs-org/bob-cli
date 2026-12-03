@@ -217,6 +217,8 @@ pub(crate) fn render_profile_pdf(
         .arg(&tex_path)
         .arg("--preserve-tabs")
         .arg("--lua-filter")
+        .arg(&callouts)
+        .arg("--lua-filter")
         .arg(&table_layout)
         .arg("--lua-filter")
         .arg(&code_catalog);
@@ -232,8 +234,6 @@ pub(crate) fn render_profile_pdf(
         .arg(&code_break)
         .arg("--lua-filter")
         .arg(&return_links)
-        .arg("--lua-filter")
-        .arg(&callouts)
         .arg("--lua-filter")
         .arg(&note_filter_path)
         .arg("--lua-filter")
@@ -847,9 +847,9 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             !log.lines().any(|l| l == "PANDOC-ARG:--pdf-engine"),
             "no pdf-engine: {log}"
         );
-        // Table layout runs first so records are ordinary body text
-        // before the catalog and return-link passes see the AST; the
-        // catalog report still runs last.
+        // Callouts run first so headings inside callouts become subheads
+        // before the catalog records sections, matching the generic route;
+        // the catalog report still runs last.
         let tables = log.find("table-layout.lua").expect("table-layout filter");
         let catalog = log.find("code-catalog.lua").expect("catalog filter");
         let cb = log.find("code-break.lua").expect("code-break");
@@ -869,11 +869,11 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             .find("code-catalog-report.lua")
             .expect("catalog report filter");
         assert!(
-            tables < catalog
+            callouts < tables
+                && tables < catalog
                 && catalog < cb
                 && cb < rl
-                && rl < callouts
-                && callouts < nl
+                && rl < nl
                 && nl < report,
             "filter order: {log}"
         );

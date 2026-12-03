@@ -597,6 +597,22 @@ fn callout_titles_keep_inline_markdown_in_a_child_div() {
 }
 
 #[test]
+fn plain_quotes_serialize_as_quote_divs() {
+    let mut view = contract_view();
+    view.sections[0].blocks.push(Block::Quote {
+        blocks: vec![Block::Paragraph(vec![text("Plain quoted prose.")])],
+    });
+    let projected =
+        serialize_projected_markdown(&view).expect("serialize quote");
+    assert!(
+        projected.contains("::: {.quote}"),
+        "plain quote div: {projected}"
+    );
+    assert!(projected.contains("Plain quoted prose"), "{projected}");
+    assert!(!projected.contains("BobCallout"), "{projected}");
+}
+
+#[test]
 fn generated_view_golden_has_an_explicit_update_switch() {
     let actual = serialize_projected_markdown(&generated_view())
         .expect("serialize view");

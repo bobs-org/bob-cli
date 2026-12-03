@@ -296,7 +296,8 @@ fn apply_to_block(block: &mut Block, context: &BobTaskContext) {
         }
         Block::Embed { blocks, .. }
         | Block::LiveQuery { blocks }
-        | Block::Compact { blocks } => apply_to_blocks(blocks, context),
+        | Block::Compact { blocks }
+        | Block::Quote { blocks } => apply_to_blocks(blocks, context),
         Block::Callout { title, blocks, .. } => {
             apply_to_inlines(title, context);
             apply_to_blocks(blocks, context);
@@ -361,7 +362,8 @@ fn rewrite_projects_catalogs(blocks: &mut Vec<Block>) {
             }
             Block::Embed { blocks: inner, .. }
             | Block::LiveQuery { blocks: inner }
-            | Block::Compact { blocks: inner } => {
+            | Block::Compact { blocks: inner }
+            | Block::Quote { blocks: inner } => {
                 rewrite_projects_catalogs(inner);
                 kept.push(block);
             }
@@ -950,7 +952,8 @@ fn has_nested_task(blocks: &[Block]) -> bool {
         Block::Embed { blocks, .. }
         | Block::LiveQuery { blocks }
         | Block::Compact { blocks }
-        | Block::Callout { blocks, .. } => has_nested_task(blocks),
+        | Block::Callout { blocks, .. }
+        | Block::Quote { blocks } => has_nested_task(blocks),
         _ => false,
     })
 }
@@ -1044,7 +1047,8 @@ fn rename_blocked_headings(
             Block::Embed { blocks, .. }
             | Block::LiveQuery { blocks }
             | Block::Compact { blocks }
-            | Block::Callout { blocks, .. } => {
+            | Block::Callout { blocks, .. }
+            | Block::Quote { blocks } => {
                 rename_blocked_headings(blocks, used_ids);
             }
             Block::Task(task) => {
@@ -1347,7 +1351,8 @@ fn collect_heading_ids(blocks: &[Block], used_ids: &mut BTreeSet<String>) {
             Block::Embed { blocks, .. }
             | Block::LiveQuery { blocks }
             | Block::Compact { blocks }
-            | Block::Callout { blocks, .. } => {
+            | Block::Callout { blocks, .. }
+            | Block::Quote { blocks } => {
                 collect_heading_ids(blocks, used_ids);
             }
             _ => {}
@@ -1481,7 +1486,8 @@ mod tests {
                 }
                 Block::Embed { blocks, .. }
                 | Block::LiveQuery { blocks }
-                | Block::Compact { blocks } => walk_blocks(blocks, visit),
+                | Block::Compact { blocks }
+                | Block::Quote { blocks } => walk_blocks(blocks, visit),
                 Block::Callout { blocks, .. } => walk_blocks(blocks, visit),
                 _ => {}
             }
