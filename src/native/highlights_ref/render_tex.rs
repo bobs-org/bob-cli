@@ -192,6 +192,10 @@ pub(crate) const RENDER_TEX_PACKAGES: &[TexPackage] = &[
         file: "xurl.sty",
         tlmgr: "xurl",
     },
+    TexPackage {
+        file: "multicol.sty",
+        tlmgr: "tools",
+    },
 ];
 
 /// Return the declared packages missing from `kpsewhich` stdout.

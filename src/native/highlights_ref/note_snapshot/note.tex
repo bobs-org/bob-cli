@@ -2,7 +2,7 @@
 % Loaded after pandoc's LaTeX template plus the code-break/listen and
 % return-link headers. It must not reload geometry, fontspec, xcolor,
 % hyperref, graphicx, needspace, tikz, fvextra, or upquote: those come from
-% the template or the shared headers. Only the seven note-only packages below
+% the template or the shared headers. Only the eight note-only packages below
 % are new, and every one is declared in render_tex::RENDER_TEX_PACKAGES.
 \usepackage{titlesec}
 \usepackage{enumitem}
@@ -11,6 +11,7 @@
 \usepackage{refcount}
 \usepackage{xurl}
 \usepackage{framed}
+\usepackage{multicol}
 \definecolor{BobInk}{HTML}{1F2328}
 \definecolor{BobMuted}{HTML}{6E7781}
 \definecolor{BobRule}{HTML}{D0D7DE}
@@ -149,6 +150,58 @@
 \newcommand{\BobCalloutTitleBegin}{\par\noindent\bgroup\BobLabelFont\fontsize{7.5pt}{10pt}\selectfont\color{BobNextWip}}
 \newcommand{\BobCalloutTitleEnd}{\egroup\par\vspace{2pt}}
 \newenvironment{BobCompact}{\par\vspace{2pt}}{\par\vspace{2pt}}
+% Album editions: masthead, two-column contents, group openers, full cards,
+% compact and bare rows, featured prose, micro-kickers, and bookmarks.
+% note.lua emits \BobAlbumMode once at the start of an album or record
+% document. It redefines section (group) and subsection (record) title
+% formats for album typography. Record headings switch between block and
+% run-in via \BobRecordStyleFull / \BobRecordStyleRow, emitted only on change.
+\newcommand{\BobAlbumMode}{%
+  \titleformat{\section}{\sffamily\bfseries\fontsize{16pt}{19pt}\selectfont\color{BobInk}}{}{0pt}{}[\vspace{2pt}\textcolor{BobRule}{\rule{\linewidth}{1pt}}]%
+  \titlespacing*{\section}{0pt}{10pt}{4pt}%
+  \BobRecordStyleFull
+}
+\newcommand{\BobRecordStyleFull}{%
+  \titleformat{\subsection}{\sffamily\bfseries\fontsize{12.5pt}{15pt}\selectfont\color{BobInk}}{}{0pt}{}%
+  \titlespacing*{\subsection}{0pt}{8pt}{3pt}%
+}
+\newcommand{\BobRecordStyleRow}{%
+  \titleformat{\subsection}[runin]{\sffamily\bfseries\fontsize{9.5pt}{11.5pt}\selectfont\color{BobInk}}{}{0pt}{}%
+  \titlespacing*{\subsection}{0pt}{4pt}{8pt}%
+}
+% Contents: kicker, two balanced columns, hanging titles with page numbers right.
+\newenvironment{BobContents}{\par\vspace{4pt}\begin{multicols}{2}\raggedcolumns}{\end{multicols}\par\vspace{4pt}}
+\newcommand{\BobContentsKicker}{\par\noindent\bgroup\BobLabelFont\fontsize{7.5pt}{10pt}\selectfont\color{BobNextWip}CONTENTS\egroup\par\vspace{2pt}}
+\newcommand{\BobContentsGroupHang}{\hangindent=1.2em\hangafter=1}
+\newcommand{\BobContentsRecordHang}{\hspace*{1.2em}\hangindent=2.4em\hangafter=1}
+\newcommand{\BobContentsGroupBegin}{\bgroup\sffamily\bfseries\fontsize{8.5pt}{11pt}\selectfont\color{BobInk}\ignorespaces}
+\newcommand{\BobContentsGroupEnd}{\egroup}
+\newcommand{\BobContentsRecordBegin}{\bgroup\sffamily\fontsize{8.5pt}{11pt}\selectfont\color{BobInk}\ignorespaces}
+\newcommand{\BobContentsRecordEnd}{\egroup}
+\newcommand{\BobContentsPage}[1]{\unskip\hfill{\color{BobMuted}\sffamily\fontsize{8.5pt}{11pt}\selectfont\pageref*{#1}}}
+\newcommand{\BobContentsEmptyBegin}{\par\noindent\bgroup\sffamily\fontsize{8pt}{11pt}\selectfont\color{BobMuted}\ignorespaces}
+\newcommand{\BobContentsEmptyEnd}{\egroup\par\vspace{2pt}}
+% Group opener: accent kicker, 16pt H1 with rule (via \BobAlbumMode).
+\newcommand{\BobGroupKickerBegin}{\par\noindent\bgroup\BobLabelFont\fontsize{7.5pt}{10pt}\selectfont\color{BobNextWip}\ignorespaces}
+\newcommand{\BobGroupKickerEnd}{\egroup\par\vspace{1pt}}
+% Subgroup: quiet label-font sub-kicker.
+\newcommand{\BobSubgroupBegin}{\par\noindent\bgroup\BobLabelFont\fontsize{7.5pt}{10pt}\selectfont\color{BobMuted}\ignorespaces}
+\newcommand{\BobSubgroupEnd}{\egroup\par\vspace{1pt}}
+% Record meta: sans 8.5pt muted paragraph; chips stay chips; arrow links stay links.
+\newcommand{\BobRecordMetaBegin}{\par\noindent\bgroup\sffamily\fontsize{8.5pt}{11.5pt}\selectfont\color{BobMuted}\ignorespaces}
+\newcommand{\BobRecordMetaEnd}{\egroup\par\vspace{1pt}}
+\newcommand{\BobArrowBegin}{\bgroup\color{BobNextWip}}
+\newcommand{\BobArrowEnd}{\egroup}
+% Featured prose: micro label (via \BobLabel) plus serif ink inside the
+% breakable ruled block. Missing drops the bar for muted italic.
+\newcommand{\BobFieldBegin}{\bgroup\rmfamily\fontsize{11.5pt}{15.5pt}\selectfont\color{BobInk}\ignorespaces}
+\newcommand{\BobFieldEnd}{\egroup}
+% Micro-kicker: label font 6.8pt muted.
+\newcommand{\BobMicroBegin}{\par\noindent\bgroup\BobLabelFont\fontsize{6.8pt}{8pt}\selectfont\color{BobMuted}\ignorespaces}
+\newcommand{\BobMicroEnd}{\egroup\par}
+% Hairline between consecutive records: discardable leaders so a page never
+% starts with a rule.
+\newcommand{\BobAlbumHairline}{\par\vskip4pt{\color{BobHairline}\leaders\hrule height0.4pt\vskip0.4pt}\vskip4pt\par}
 % Footer: short title/date left, n / N right, no header.
 \makeatletter
 % note.lua stores the metadata AST inside this fixed vbox. It stays selectable

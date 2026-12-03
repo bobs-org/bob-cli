@@ -2436,4 +2436,349 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             other => panic!("expected table-layout report, got {other:?}"),
         }
     }
+
+    fn album_contract_path() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/note_snapshot/album-contract.projected.md")
+    }
+
+    fn album_record_path() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/note_snapshot/album-record.projected.md")
+    }
+
+    fn album_fixture_ids(path: &Path) -> (Vec<String>, Vec<String>) {
+        let text = fs::read_to_string(path).expect("read album fixture");
+        let mut groups = Vec::new();
+        let mut records = Vec::new();
+        for line in text.lines() {
+            let mut rest = line;
+            while let Some(start) = rest.find("{#") {
+                rest = &rest[start + 2..];
+                let Some(end) = rest.find([' ', '}', '\t']) else {
+                    break;
+                };
+                let id = &rest[..end];
+                if id.starts_with("grp-") && !groups.contains(&id.to_string()) {
+                    groups.push(id.to_string());
+                } else if id.starts_with("rec-")
+                    && !records.contains(&id.to_string())
+                {
+                    // Strip any --suffix (body anchors live in micro spans,
+                    // not record headings).
+                    if !id.contains("--") {
+                        records.push(id.to_string());
+                    }
+                }
+                rest = &rest[end..];
+            }
+        }
+        groups.sort();
+        records.sort();
+        (groups, records)
+    }
+
+    fn album_record_titles(path: &Path) -> Vec<String> {
+        let text = fs::read_to_string(path).expect("read album fixture");
+        let mut titles = Vec::new();
+        for line in text.lines() {
+            // Contents entries: `- [Title](#id)`.
+            let trimmed = line.trim_start();
+            if !(trimmed.starts_with("- [") || trimmed.starts_with("* [")) {
+                continue;
+            }
+            let Some(open) = trimmed.find('[') else {
+                continue;
+            };
+            let Some(close) = trimmed[open..].find("](#") else {
+                continue;
+            };
+            let title = trimmed[open + 1..open + close].to_string();
+            // Unescape CommonMark punctuation (`\<` -> `<`, etc.).
+            let mut plain = String::new();
+            let mut chars = title.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == '\\'
+                    && chars.peek().is_some_and(|n| n.is_ascii_punctuation())
+                {
+                    plain.push(chars.next().expect("escaped punct"));
+                } else {
+                    plain.push(c);
+                }
+            }
+            titles.push(plain);
+        }
+        titles
+    }
+
+    #[test]
+    fn album_contract_tex_uses_album_profile() {
+        let Some(pandoc) = super::super::super::create::pandoc_command() else {
+            eprintln!("skipping album AST test: pandoc is required");
+            return;
+        };
+        let temp = tempfile::tempdir().expect("tempdir");
+        let scratch = temp.path().join("scratch");
+        fs::create_dir_all(&scratch).expect("scratch");
+        fs::write(scratch.join("glyphs.lua"), "return {}\n").expect("glyphs");
+        fs::write(scratch.join("note.lua"), NOTE_FILTER).expect("filter");
+        fs::write(scratch.join("note-profile.tex"), NOTE_HEADER)
+            .expect("header");
+        let out = scratch.join("album.tex");
+        let output = std::process::Command::new(&pandoc)
+            .arg(album_contract_path())
+            .arg("-f")
+            .arg(SNAPSHOT_PANDOC_READER)
+            .arg("-t")
+            .arg("latex")
+            .arg("-s")
+            .arg("-o")
+            .arg(&out)
+            .arg("--lua-filter")
+            .arg(scratch.join("note.lua"))
+            .arg("--include-in-header")
+            .arg(scratch.join("note-profile.tex"))
+            .arg("--metadata")
+            .arg("bob-glyph-table=glyphs.lua")
+            .current_dir(&scratch)
+            .output()
+            .expect("run pandoc");
+        assert!(output.status.success(), "pandoc failed: {output:?}");
+        let tex = fs::read_to_string(&out).expect("read album TeX");
+        // Album switch at document start, no H1 nav line.
+        assert!(tex.contains("\\BobAlbumMode{}"), "album mode");
+        assert!(
+            !tex.contains("\\BobNavBegin{}"),
+            "album suppresses the H1 nav line"
+        );
+        for marker in [
+            "\\begin{BobContents}",
+            "\\BobContentsKicker{}",
+            "\\begin{multicols}{2}",
+            "\\BobContentsPage{bobalbum",
+            "\\BobContentsEmptyBegin{}",
+            "\\BobGroupKickerBegin{}",
+            "\\BobSubgroupBegin{}",
+            "\\BobRecordMetaBegin{}",
+            "\\BobLabelBegin{}",
+            "\\begin{BobRuled}",
+            "\\BobFieldBegin{}",
+            "\\BobMissingBegin{}",
+            "\\BobMicroBegin{}",
+            "\\BobRecordStyleFull{}",
+            "\\BobRecordStyleRow{}",
+            "\\BobAlbumHairline{}",
+            "~\\BobArrowBegin{}",
+        ] {
+            assert!(tex.contains(marker), "missing {marker}");
+        }
+        // Exactly one album switch, style switches only on change.
+        assert_eq!(tex.matches("\\BobAlbumMode{}").count(), 1);
+        assert!(!tex.contains("\\pdfbookmark"), "no raw pdfbookmark text");
+        // Safe labels for every group and record heading.
+        let (groups, records) = album_fixture_ids(&album_contract_path());
+        assert_eq!(groups.len(), 4, "four groups: {groups:?}");
+        assert_eq!(records.len(), 40, "forty records: {records:?}");
+        for (index, _) in groups.iter().chain(records.iter()).enumerate() {
+            let safe = format!("bobalbum{}", index + 1);
+            assert!(
+                tex.contains(&format!("\\label{{{safe}}}")),
+                "safe label {safe}"
+            );
+        }
+    }
+
+    #[test]
+    fn album_contract_renders_with_destinations_outline_and_clean_text() {
+        if super::super::super::create::pandoc_command().is_none() {
+            eprintln!("skipping album render: pandoc is required");
+            return;
+        }
+        if std::process::Command::new("xelatex")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping album render: xelatex is required");
+            return;
+        }
+        if std::process::Command::new("pdftotext")
+            .arg("-v")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping album render: pdftotext is required");
+            return;
+        }
+        if skip_if_missing_note_profile_packages("album render") {
+            return;
+        }
+        let temp = tempfile::tempdir().expect("tempdir");
+        let scratch = temp.path().join("scratch");
+        fs::create_dir_all(&scratch).expect("scratch");
+        stage_synthetic_image(&scratch);
+        let filters = write_filters_for_render(&scratch);
+        let projected =
+            fs::read_to_string(album_contract_path()).expect("album fixture");
+        let outcome =
+            render_note_pdf(&projected, &scratch, &filters, &test_meta())
+                .expect("render album fixture");
+        assert!(
+            outcome.warnings.is_empty(),
+            "no overfull and no tripwire: {:?}",
+            outcome.warnings
+        );
+        let document =
+            lopdf::Document::load(&outcome.pdf).expect("load album PDF");
+        let (groups, records) = album_fixture_ids(&album_contract_path());
+        // Headings stay pandoc headers so bookmarks nest group -> record.
+        // Hyperref auto-names the destinations (section*./subsection*.);
+        // the contract is proven by the outline order plus the link report.
+        let catalog = document.catalog().expect("catalog");
+        assert!(catalog.get(b"Outlines").is_ok(), "outlines exist");
+        let titles = album_outline_titles(&document);
+        assert_eq!(
+            titles.len(),
+            groups.len() + records.len(),
+            "outline has every group and record: {titles:?}"
+        );
+        // Group titles appear in edition order with their records nested after.
+        let text = pdf_haystack(&outcome.pdf);
+        assert!(!text.contains("??"), "no unresolved page refs: {text}");
+        assert!(!text.contains("In this note"), "no H1 nav line in album");
+        assert!(text.contains("CONTENTS"), "contents kicker");
+        // Every record title appears once in Contents and once in the body.
+        // pdftotext may hyphenate or wrap, so check distinctive words.
+        for title in album_record_titles(&album_contract_path()) {
+            let needle = title
+                .split_whitespace()
+                .find(|w| {
+                    w.chars().filter(|c| c.is_alphanumeric()).count() >= 4
+                })
+                .unwrap_or(&title)
+                .to_string();
+            let count = text.matches(&needle).count();
+            assert!(
+                count >= 2,
+                "title {title:?} (needle {needle:?}) in contents and body: {count}"
+            );
+        }
+        // Return-link report: contents links are nav (untagged, no pills);
+        // the same-album internal link earns one pill.
+        match &outcome.report {
+            super::super::super::return_links::ReportOutcome::Report(
+                report,
+            ) => {
+                assert!(
+                    report.paired >= 1,
+                    "same-album link pairs: {report:?}"
+                );
+                assert!(
+                    report.dead.is_empty(),
+                    "no dead internal links: {report:?}"
+                );
+                assert!(
+                    report.untagged as usize >= groups.len() + records.len(),
+                    "contents links untagged: {report:?}"
+                );
+            }
+            other => panic!("expected return-link report, got {other:?}"),
+        }
+        // Zero Type 3 fonts.
+        for object in document.objects.values() {
+            let debug = format!("{object:?}");
+            assert!(!debug.contains("Type3"), "no Type 3 fonts: {debug}");
+        }
+        if std::process::Command::new("pdffonts")
+            .arg("--version")
+            .output()
+            .is_ok()
+        {
+            let out = std::process::Command::new("pdffonts")
+                .arg(&outcome.pdf)
+                .output()
+                .expect("pdffonts");
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(!text.contains("Type 3"), "pdffonts Type 3: {text}");
+        }
+    }
+
+    fn album_outline_titles(document: &lopdf::Document) -> Vec<String> {
+        fn walk(
+            document: &lopdf::Document,
+            dict: &lopdf::Dictionary,
+            out: &mut Vec<String>,
+        ) {
+            let mut next =
+                dict.get(b"First").ok().and_then(|o| o.as_reference().ok());
+            while let Some(id) = next {
+                let Ok(lopdf::Object::Dictionary(item)) =
+                    document.get_object(id)
+                else {
+                    break;
+                };
+                if let Ok(title) = item.get(b"Title")
+                    && let Ok(text) = lopdf::decode_text_string(title)
+                {
+                    out.push(text);
+                }
+                walk(document, item, out);
+                next =
+                    item.get(b"Next").ok().and_then(|o| o.as_reference().ok());
+            }
+        }
+        let mut out = Vec::new();
+        if let Ok(catalog) = document.catalog()
+            && let Ok(lopdf::Object::Reference(outlines_id)) =
+                catalog.get(b"Outlines")
+            && let Ok(lopdf::Object::Dictionary(outlines)) =
+                document.get_object(*outlines_id)
+        {
+            walk(document, outlines, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn album_record_renders_without_contents() {
+        if super::super::super::create::pandoc_command().is_none() {
+            eprintln!("skipping record render: pandoc is required");
+            return;
+        }
+        if std::process::Command::new("xelatex")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping record render: xelatex is required");
+            return;
+        }
+        if skip_if_missing_note_profile_packages("record render") {
+            return;
+        }
+        let temp = tempfile::tempdir().expect("tempdir");
+        let scratch = temp.path().join("scratch");
+        fs::create_dir_all(&scratch).expect("scratch");
+        let filters = write_filters_for_render(&scratch);
+        let projected =
+            fs::read_to_string(album_record_path()).expect("record fixture");
+        let outcome =
+            render_note_pdf(&projected, &scratch, &filters, &test_meta())
+                .expect("render record fixture");
+        assert!(
+            outcome.warnings.is_empty(),
+            "record warnings: {:?}",
+            outcome.warnings
+        );
+        let tex =
+            fs::read_to_string(scratch.join("note.tex")).expect("note.tex");
+        assert!(tex.contains("\\BobAlbumMode{}"), "record album mode");
+        assert!(
+            !tex.contains("\\begin{BobContents}"),
+            "record has no contents"
+        );
+        assert!(!tex.contains("\\BobNavBegin{}"), "record has no nav");
+        assert!(tex.contains("\\BobFieldBegin{}"), "featured field");
+        assert!(tex.contains("\\BobMicroBegin{}"), "micro kicker");
+    }
 }

@@ -195,6 +195,32 @@ local function parse_inlines(text)
   end
   return { pandoc.Str(text) }
 end
+-- Album edition helpers (album_print phase). All user content stays AST;
+-- only fixed TeX wrappers and generated safe labels are interpolated.
+local ALBUM_SAFE_PREFIX = "bobalbum"
+local album_safe_by_id = {}
+local album_bob_kind = nil
+local function has_class(el, name)
+  if not el or not el.classes then return false end
+  for _, c in ipairs(el.classes) do if c == name then return true end end
+  return false
+end
+local function uppercase_inlines(inlines)
+  local out = {}
+  for _, el in ipairs(inlines) do
+    if el.t == "Str" then
+      out[#out + 1] = pandoc.Str(el.text:upper())
+    else
+      out[#out + 1] = el
+    end
+  end
+  return out
+end
+local function is_arrow_link(el)
+  if not el or el.t ~= "Link" then return false end
+  local ok, s = pcall(pandoc.utils.stringify, el.content)
+  return ok and s == "↗"
+end
 local function is_inlines_list(value)
   if type(value) ~= "table" then return false end
   if value.t ~= nil then return false end
@@ -430,40 +456,269 @@ local function is_fit_wrapped_image(content)
     and last.t == "RawInline" and last.format == "latex"
     and last.text == "\\BobFitEnd{}"
 end
+-- Album edition block handlers. Every handler keeps user content as AST
+-- and only adds fixed TeX wrappers plus generated safe labels.
+local function album_contents_entry_para(link, is_group, safe)
+  local processed = process_inlines({ link })
+  local hang = is_group and "\\BobContentsGroupHang{}" or "\\BobContentsRecordHang{}"
+  local bgn = is_group and "\\BobContentsGroupBegin{}" or "\\BobContentsRecordBegin{}"
+  local fin = is_group and "\\BobContentsGroupEnd{}" or "\\BobContentsRecordEnd{}"
+  local inlines = { raw_latex(hang), raw_latex(bgn) }
+  for _, n in ipairs(processed) do inlines[#inlines + 1] = n end
+  inlines[#inlines + 1] = raw_latex(fin)
+  if safe and safe ~= "" then
+    inlines[#inlines + 1] = raw_latex("\\BobContentsPage{" .. safe .. "}")
+  end
+  return pandoc.Para(inlines)
+end
+local function album_walk_contents_list(list, out)
+  for _, item in ipairs(list.content) do
+    local first = item[1]
+    local link = nil
+    if first and (first.t == "Para" or first.t == "Plain") and #first.content == 1 and first.content[1].t == "Link" then
+      link = first.content[1]
+    end
+    local nested = nil
+    for k = 2, #item do
+      if item[k].t == "BulletList" or item[k].t == "OrderedList" then nested = item[k] break end
+    end
+    if link then
+      local target = link.target or ""
+      local id = target:sub(1, 1) == "#" and target:sub(2) or ""
+      -- Strip any #fragment suffix? Contents links are plain #grp-*/#rec-*.
+      local bar = id:find("#", 1, true)
+      if bar then id = id:sub(1, bar - 1) end
+      local safe = album_safe_by_id[id]
+      local is_group = nested ~= nil or id:sub(1, 4) == "grp-"
+      out[#out + 1] = album_contents_entry_para(link, is_group, safe)
+    end
+    if nested then album_walk_contents_list(nested, out) end
+  end
+end
+local function process_album_contents(div)
+  local out = {}
+  out[#out + 1] = raw_block("\\BobContentsKicker{}")
+  out[#out + 1] = raw_block("\\begin{BobContents}")
+  for _, blk in ipairs(div.content) do
+    if blk.t == "BulletList" or blk.t == "OrderedList" then
+      local entries = {}
+      album_walk_contents_list(blk, entries)
+      for _, e in ipairs(entries) do out[#out + 1] = e end
+    else
+      for _, b in ipairs(process_blocks({ blk })) do out[#out + 1] = b end
+    end
+  end
+  out[#out + 1] = raw_block("\\end{BobContents}")
+  return out
+end
+local function process_album_contents_empty(div)
+  local inner = {}
+  for _, blk in ipairs(div.content) do
+    if blk.t == "Para" or blk.t == "Plain" then
+      for _, n in ipairs(process_inlines(blk.content)) do inner[#inner + 1] = n end
+    else
+      for _, b in ipairs(process_blocks({ blk })) do
+        if b.t == "Para" or b.t == "Plain" then
+          for _, n in ipairs(b.content) do inner[#inner + 1] = n end
+        end
+      end
+    end
+  end
+  local wrapped = { raw_latex("\\BobContentsEmptyBegin{}") }
+  for _, n in ipairs(inner) do wrapped[#wrapped + 1] = n end
+  wrapped[#wrapped + 1] = raw_latex("\\BobContentsEmptyEnd{}")
+  return { pandoc.Para(wrapped) }
+end
+local function process_album_record_meta(div)
+  local paras = {}
+  for _, blk in ipairs(div.content) do
+    if blk.t == "Para" or blk.t == "Plain" then paras[#paras + 1] = blk
+    else
+      for _, b in ipairs(process_blocks({ blk })) do
+        if b.t == "Para" or b.t == "Plain" then paras[#paras + 1] = b end
+      end
+    end
+  end
+  local out = {}
+  for _, para in ipairs(paras) do
+    local built = {}
+    for _, el in ipairs(para.content) do
+      if is_arrow_link(el) then
+        if #built > 0 and built[#built].t == "Space" then table.remove(built) end
+        built[#built + 1] = raw_latex("~")
+        built[#built + 1] = raw_latex("\\BobArrowBegin{}")
+        for _, n in ipairs(process_inlines({ el })) do built[#built + 1] = n end
+        built[#built + 1] = raw_latex("\\BobArrowEnd{}")
+      else
+        for _, n in ipairs(process_inlines({ el })) do built[#built + 1] = n end
+      end
+    end
+    local wrapped = { raw_latex("\\BobRecordMetaBegin{}") }
+    for _, n in ipairs(built) do wrapped[#wrapped + 1] = n end
+    wrapped[#wrapped + 1] = raw_latex("\\BobRecordMetaEnd{}")
+    out[#out + 1] = pandoc.Para(wrapped)
+  end
+  if #out == 0 then
+    out[#out + 1] = pandoc.Para({ raw_latex("\\BobRecordMetaBegin{}"), raw_latex("\\BobRecordMetaEnd{}") })
+  end
+  return out
+end
+local function process_album_field(div)
+  local label_text = div.attributes and div.attributes["label"] or ""
+  local label_inlines = uppercase_inlines(process_inlines(parse_inlines(label_text)))
+  local label_para = { raw_latex("\\BobLabelBegin{}") }
+  for _, n in ipairs(label_inlines) do label_para[#label_para + 1] = n end
+  label_para[#label_para + 1] = raw_latex("\\BobLabelEnd{}")
+  local out = { pandoc.Para(label_para) }
+  local is_missing = has_class(div, "bob-field-missing")
+  local inner_blocks = process_blocks(div.content)
+  -- Drop empty Paras from the field body.
+  local kept = {}
+  for _, b in ipairs(inner_blocks) do
+    if (b.t == "Para" or b.t == "Plain") and #b.content == 0 then
+    else kept[#kept + 1] = b end
+  end
+  if is_missing then
+    if #kept == 0 then
+      kept = { pandoc.Para({ pandoc.Str("Not written yet") }) }
+    end
+    for _, b in ipairs(kept) do
+      if b.t == "Para" or b.t == "Plain" then
+        local wrapped = { raw_latex("\\BobMissingBegin{}") }
+        for _, n in ipairs(b.content) do wrapped[#wrapped + 1] = n end
+        wrapped[#wrapped + 1] = raw_latex("\\BobMissingEnd{}")
+        out[#out + 1] = pandoc.Para(wrapped)
+      else
+        out[#out + 1] = b
+      end
+    end
+    return out
+  end
+  if #kept == 0 then return out end
+  out[#out + 1] = raw_block("\\begin{BobRuled}")
+  for _, b in ipairs(kept) do
+    if b.t == "Para" or b.t == "Plain" then
+      local wrapped = { raw_latex("\\BobFieldBegin{}") }
+      for _, n in ipairs(b.content) do wrapped[#wrapped + 1] = n end
+      wrapped[#wrapped + 1] = raw_latex("\\BobFieldEnd{}")
+      out[#out + 1] = pandoc.Para(wrapped)
+    else
+      out[#out + 1] = b
+    end
+  end
+  out[#out + 1] = raw_block("\\end{BobRuled}")
+  return out
+end
+local function process_album_record_body(div)
+  return process_blocks(div.content)
+end
+local function process_album_subgroup_para(blk)
+  local span = blk.content[1]
+  local inner = process_inlines(span.content)
+  local upped = uppercase_inlines(inner)
+  local wrapped = { raw_latex("\\BobSubgroupBegin{}") }
+  for _, n in ipairs(upped) do wrapped[#wrapped + 1] = n end
+  wrapped[#wrapped + 1] = raw_latex("\\BobSubgroupEnd{}")
+  return { pandoc.Para(wrapped) }
+end
+local function process_album_micro_para(blk)
+  local span = blk.content[1]
+  local ident = span.identifier or ""
+  local inner = process_inlines(span.content)
+  local upped = uppercase_inlines(inner)
+  -- Preserve the namespaced anchor on the span so #rec-*--heading jumps survive.
+  local kept_span = pandoc.Span(upped, pandoc.Attr(ident, { "bob-micro" }))
+  local wrapped = { raw_latex("\\BobMicroBegin{}"), kept_span, raw_latex("\\BobMicroEnd{}") }
+  return { raw_block("\\needspace{3\\baselineskip}"), pandoc.Para(wrapped) }
+end
+local function process_album_group_header(blk)
+  local out = {}
+  out[#out + 1] = raw_block("\\needspace{9\\baselineskip}")
+  local kicker = blk.attributes and blk.attributes["kicker"] or ""
+  if kicker and kicker ~= "" then
+    local kin = uppercase_inlines(process_inlines(parse_inlines(kicker)))
+    local para = { raw_latex("\\BobGroupKickerBegin{}") }
+    for _, n in ipairs(kin) do para[#para + 1] = n end
+    para[#para + 1] = raw_latex("\\BobGroupKickerEnd{}")
+    out[#out + 1] = pandoc.Para(para)
+  end
+  blk.content = process_inlines(blk.content)
+  out[#out + 1] = blk
+  local safe = album_safe_by_id[blk.identifier or ""]
+  if safe then out[#out + 1] = raw_block("\\label{" .. safe .. "}") end
+  return out
+end
+local function process_album_record_header(blk)
+  local is_row = has_class(blk, "bob-row")
+  local need = is_row and 3 or 7
+  blk.content = process_inlines(blk.content)
+  local out = { raw_block("\\needspace{" .. need .. "\\baselineskip}"), blk }
+  local safe = album_safe_by_id[blk.identifier or ""]
+  if safe then out[#out + 1] = raw_block("\\label{" .. safe .. "}") end
+  out[#out + 1] = raw_block("\\nopagebreak")
+  return out
+end
 -- Recursively process blocks bottom-up (children before parents).
 function process_blocks(blocks)
   local out = {}
   for _, blk in ipairs(blocks) do
     if blk.t == "Para" or blk.t == "Plain" then
-      local standalone_image = blk.t == "Para"
-        and (#blk.content == 1 and blk.content[1].t == "Image"
-          or is_fit_wrapped_image(blk.content))
-      blk.content = process_inlines(blk.content)
-      -- Center standalone images (a Para with a single Image) with
-      -- environment delimiters; the Image itself stays AST.
-      if standalone_image then
-        out[#out + 1] = raw_block("\\par\\vspace{6pt}\\begin{center}")
-        out[#out + 1] = blk
-        out[#out + 1] = raw_block("\\end{center}\\par\\vspace{6pt}")
+      if album_bob_kind and #blk.content == 1 and blk.content[1].t == "Span" then
+        local span = blk.content[1]
+        if has_class(span, "bob-subgroup") then
+          for _, b in ipairs(process_album_subgroup_para(blk)) do out[#out + 1] = b end
+        elseif has_class(span, "bob-micro") then
+          for _, b in ipairs(process_album_micro_para(blk)) do out[#out + 1] = b end
+        else
+          local standalone_image = blk.t == "Para"
+            and (#blk.content == 1 and blk.content[1].t == "Image"
+              or is_fit_wrapped_image(blk.content))
+          blk.content = process_inlines(blk.content)
+          if standalone_image then
+            out[#out + 1] = raw_block("\\par\\vspace{6pt}\\begin{center}")
+            out[#out + 1] = blk
+            out[#out + 1] = raw_block("\\end{center}\\par\\vspace{6pt}")
+          else
+            out[#out + 1] = blk
+          end
+        end
       else
-        out[#out + 1] = blk
+        local standalone_image = blk.t == "Para"
+          and (#blk.content == 1 and blk.content[1].t == "Image"
+            or is_fit_wrapped_image(blk.content))
+        blk.content = process_inlines(blk.content)
+        -- Center standalone images (a Para with a single Image) with
+        -- environment delimiters; the Image itself stays AST.
+        if standalone_image then
+          out[#out + 1] = raw_block("\\par\\vspace{6pt}\\begin{center}")
+          out[#out + 1] = blk
+          out[#out + 1] = raw_block("\\end{center}\\par\\vspace{6pt}")
+        else
+          out[#out + 1] = blk
+        end
       end
     elseif blk.t == "Header" then
-      blk.content = process_inlines(blk.content)
-      local has_lane = false
-      if blk.classes then
-        for _, c in ipairs(blk.classes) do if c == "lane" then has_lane = true end end
-      end
-      local reserve = has_lane and blk.identifier == "scheduled" and 8 or 4
-      out[#out + 1] = raw_block("\\needspace{" .. reserve .. "\\baselineskip}")
-      if has_lane then
-        out[#out + 1] = pandoc.Para({ raw_latex("\\BobLaneBegin{}") })
-        local para_inlines = {}
-        for _, n in ipairs(blk.content) do para_inlines[#para_inlines + 1] = n end
-        para_inlines[#para_inlines + 1] = raw_latex("\\BobLaneEnd{}")
-        out[#out + 1] = pandoc.Para(para_inlines)
+      if album_bob_kind and has_class(blk, "bob-group") then
+        for _, b in ipairs(process_album_group_header(blk)) do out[#out + 1] = b end
+      elseif album_bob_kind and has_class(blk, "bob-record") then
+        for _, b in ipairs(process_album_record_header(blk)) do out[#out + 1] = b end
       else
-        out[#out + 1] = blk
+        blk.content = process_inlines(blk.content)
+        local has_lane = false
+        if blk.classes then
+          for _, c in ipairs(blk.classes) do if c == "lane" then has_lane = true end end
+        end
+        local reserve = has_lane and blk.identifier == "scheduled" and 8 or 4
+        out[#out + 1] = raw_block("\\needspace{" .. reserve .. "\\baselineskip}")
+        if has_lane then
+          out[#out + 1] = pandoc.Para({ raw_latex("\\BobLaneBegin{}") })
+          local para_inlines = {}
+          for _, n in ipairs(blk.content) do para_inlines[#para_inlines + 1] = n end
+          para_inlines[#para_inlines + 1] = raw_latex("\\BobLaneEnd{}")
+          out[#out + 1] = pandoc.Para(para_inlines)
+        else
+          out[#out + 1] = blk
+        end
       end
     elseif blk.t == "BulletList" then
       local has_task = false
@@ -486,7 +741,18 @@ function process_blocks(blocks)
     elseif blk.t == "Div" then
       local classes = {}
       if blk.classes then for _, c in ipairs(blk.classes) do classes[c] = true end end
-      local content = process_blocks(blk.content)
+      if album_bob_kind and classes["bob-contents"] then
+        for _, b in ipairs(process_album_contents(blk)) do out[#out + 1] = b end
+      elseif album_bob_kind and classes["bob-contents-empty"] then
+        for _, b in ipairs(process_album_contents_empty(blk)) do out[#out + 1] = b end
+      elseif album_bob_kind and classes["bob-record-meta"] then
+        for _, b in ipairs(process_album_record_meta(blk)) do out[#out + 1] = b end
+      elseif album_bob_kind and classes["bob-field"] then
+        for _, b in ipairs(process_album_field(blk)) do out[#out + 1] = b end
+      elseif album_bob_kind and classes["bob-record-body"] then
+        for _, b in ipairs(process_album_record_body(blk)) do out[#out + 1] = b end
+      else
+        local content = process_blocks(blk.content)
       if classes["embed"] then
         local source_text = nil
         if blk.attributes and blk.attributes["source"] then source_text = blk.attributes["source"] end
@@ -528,6 +794,7 @@ function process_blocks(blocks)
         blk.content = content
         out[#out + 1] = blk
       end
+      end
     elseif blk.t == "CodeBlock" then
       blk.text = strip_fe0f_text(blk.text)
       out[#out + 1] = blk
@@ -566,7 +833,62 @@ function Pandoc(doc)
       v.text = strip_fe0f_text(v.text)
     end
   end
+  album_bob_kind = meta_to_string(doc.meta["bob-kind"])
+  if album_bob_kind ~= "album" and album_bob_kind ~= "record" then album_bob_kind = nil end
+  album_safe_by_id = {}
+  if album_bob_kind then
+    local n = 0
+    for _, blk in ipairs(doc.blocks) do
+      if blk.t == "Header" and (has_class(blk, "bob-group") or has_class(blk, "bob-record")) then
+        local id = blk.identifier or ""
+        if id ~= "" and not album_safe_by_id[id] then
+          n = n + 1
+          album_safe_by_id[id] = ALBUM_SAFE_PREFIX .. tostring(n)
+        end
+      end
+    end
+  end
   doc.blocks = process_blocks(doc.blocks)
+  if album_bob_kind then
+    -- Second pass: hairlines between consecutive records in a group and
+    -- record-style switches emitted only on change. Groups reset the
+    -- seen-record flag; styles persist across groups.
+    local redone = {}
+    local current_style = nil
+    local seen_record = false
+    local i = 1
+    while i <= #doc.blocks do
+      local blk = doc.blocks[i]
+      local nxt = doc.blocks[i + 1]
+      if blk.t == "Header" and blk.level == 1 and has_class(blk, "bob-group") then
+        seen_record = false
+        redone[#redone + 1] = blk
+        i = i + 1
+      elseif blk.t == "RawBlock" and blk.format == "latex" and blk.text:match("^\\needspace{%d\\baselineskip}$")
+        and nxt and nxt.t == "Header" and nxt.level == 2 and has_class(nxt, "bob-record") then
+        local want = has_class(nxt, "bob-row") and "row" or "full"
+        local need_insert = {}
+        if seen_record then need_insert[#need_insert + 1] = raw_block("\\BobAlbumHairline{}") end
+        if want ~= current_style then
+          if want == "row" then need_insert[#need_insert + 1] = raw_block("\\BobRecordStyleRow{}")
+          else need_insert[#need_insert + 1] = raw_block("\\BobRecordStyleFull{}") end
+          current_style = want
+        end
+        for _, b in ipairs(need_insert) do redone[#redone + 1] = b end
+        redone[#redone + 1] = blk
+        -- The header itself is emitted on the next loop iteration.
+        i = i + 1
+      elseif blk.t == "Header" and blk.level == 2 and has_class(blk, "bob-record") then
+        redone[#redone + 1] = blk
+        seen_record = true
+        i = i + 1
+      else
+        redone[#redone + 1] = blk
+        i = i + 1
+      end
+    end
+    doc.blocks = redone
+  end
   -- Collect H1 headers for navigation; place safe TeX labels immediately
   -- after each H1 (not inside the title, which would break LaTeX's label
   -- hooks via texorpdfstring) for page refs, rather than interpolating
@@ -648,7 +970,7 @@ function Pandoc(doc)
     end
     if #joined > 0 then mast[#mast + 1] = para_wrapped("\\BobStatsBegin{}", joined, "\\BobStatsEnd{}") end
   end
-  if #h1s > 0 then
+  if #h1s > 0 and not album_bob_kind then
     local nav = { raw_latex("\\BobNavBegin{}") }
     for i, h in ipairs(h1s) do
       if i > 1 then nav[#nav + 1] = raw_latex("\\BobNavSep{}") end
@@ -674,6 +996,7 @@ function Pandoc(doc)
   mast[#mast + 1] = raw_block("\\BobMastheadRule{}")
   mast[#mast + 1] = raw_block("\\BobMastheadEnd{}")
   local new_blocks = {}
+  if album_bob_kind then new_blocks[#new_blocks + 1] = raw_block("\\BobAlbumMode{}") end
   for _, b in ipairs(mast) do new_blocks[#new_blocks + 1] = b end
   for _, b in ipairs(doc.blocks) do new_blocks[#new_blocks + 1] = b end
   doc.blocks = new_blocks
