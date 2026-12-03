@@ -7,6 +7,7 @@
 //! filed library PDF, and records only verified sources.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeSet, HashMap},
     ffi::OsString,
     fs,
@@ -712,8 +713,24 @@ pub(crate) fn record_source_catalog(
     })?;
     let result = (|| {
         let candidate = scratch.join("source.md");
-        fs::write(&candidate, bytes)
-            .map_err(|error| format!("write record source: {error}"))?;
+        let projected: Cow<'_, str> =
+            match (route, std::str::from_utf8(bytes)) {
+                ("markdown" | "plain_note" | "attached", Ok(text)) => {
+                    crate::native::highlights_ref::callouts::separate_callout_headers(
+                        text,
+                    )
+                }
+                _ => Cow::Borrowed(""),
+            };
+        if matches!(route, "markdown" | "plain_note" | "attached")
+            && std::str::from_utf8(bytes).is_ok()
+        {
+            fs::write(&candidate, projected.as_ref())
+                .map_err(|error| format!("write record source: {error}"))?;
+        } else {
+            fs::write(&candidate, bytes)
+                .map_err(|error| format!("write record source: {error}"))?;
+        }
         let record = scratch.join("code-catalog.lua");
         fs::write(
             &record,

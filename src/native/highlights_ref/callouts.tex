@@ -1,0 +1,62 @@
+% Shared callout renderer (see docs/highlights-create.md).
+% Tinted, iconed, page-breakable boxes with no new TeX packages: framed
+% (already required by pandoc's template) plus needspace, tikz, and the
+% footnote saver. Loaded on the generic Markdown route only; the snapshot
+% route still defines its own BobCallout until phase snapshot.
+\usepackage{framed}
+\usepackage{needspace}
+\usepackage{tikz}
+% Mirror pandoc's own choice so a later template load is a no-op on 3.1 and 3.11.
+\IfFileExists{footnotehyper.sty}{\usepackage{footnotehyper}}{\usepackage{footnote}}
+\definecolor{BobCalloutBlueRule}{HTML}{3B6EA8}\definecolor{BobCalloutBlueFill}{HTML}{EEF3FA}\definecolor{BobCalloutBlueInk}{HTML}{2F5E96}
+\definecolor{BobCalloutTealRule}{HTML}{1F8A8A}\definecolor{BobCalloutTealFill}{HTML}{EBF6F6}\definecolor{BobCalloutTealInk}{HTML}{146B6A}
+\definecolor{BobCalloutGreenRule}{HTML}{2E7D4F}\definecolor{BobCalloutGreenFill}{HTML}{EDF6F0}\definecolor{BobCalloutGreenInk}{HTML}{23613D}
+\definecolor{BobCalloutAmberRule}{HTML}{C27C0E}\definecolor{BobCalloutAmberFill}{HTML}{FCF4E4}\definecolor{BobCalloutAmberInk}{HTML}{8A5600}
+\definecolor{BobCalloutRedRule}{HTML}{B4443C}\definecolor{BobCalloutRedFill}{HTML}{FBEFEE}\definecolor{BobCalloutRedInk}{HTML}{9A3129}
+\definecolor{BobCalloutPurpleRule}{HTML}{7A55B3}\definecolor{BobCalloutPurpleFill}{HTML}{F4F0FA}\definecolor{BobCalloutPurpleInk}{HTML}{5F3F94}
+\definecolor{BobCalloutGrayRule}{HTML}{8C959F}\definecolor{BobCalloutGrayFill}{HTML}{F4F5F7}\definecolor{BobCalloutGrayInk}{HTML}{57606A}
+\makeatletter
+\newlength{\BobCalloutOuterParskip}
+\newcount\BobCalloutDepth
+\def\BobCalloutTone{Blue}
+\tikzset{bobcalloutglyph/.style={line width=0.75pt,line cap=round,line join=round,
+  color=BobCallout\BobCalloutTone Ink,x=1em,y=1em,baseline=-0.12em}}
+\newcommand{\BobCalloutIconnote}{\tikz[bobcalloutglyph]{\draw (0.1,-0.05)--(0.1,0.13)--(0.6,0.63)--(0.78,0.45)--(0.28,-0.05)--cycle; \draw(0.5,0.53)--(0.68,0.35);}}
+\newcommand{\BobCalloutIconinfo}{\tikz[bobcalloutglyph]{\draw (0.42,0.3) circle (0.4); \draw (0.42,0.12)--(0.42,0.32); \fill (0.42,0.47) circle (0.05);}}
+\newcommand{\BobCalloutIcontodo}{\tikz[bobcalloutglyph]{\draw (0.42,0.3) circle (0.4); \draw (0.25,0.3)--(0.37,0.18)--(0.6,0.42);}}
+\newcommand{\BobCalloutIconabstract}{\tikz[bobcalloutglyph]{\draw (0.08,-0.08) rectangle (0.76,0.68); \draw (0.24,0.46)--(0.6,0.46); \draw (0.24,0.3)--(0.6,0.3); \draw (0.24,0.14)--(0.48,0.14);}}
+\newcommand{\BobCalloutIcontip}{\tikz[bobcalloutglyph]{\draw (0.28,0.03)--(0.56,0.03); \draw (0.32,-0.1)--(0.52,-0.1); \draw (0.29,0.15) .. controls (0.29,0.3) and (0.1,0.36) .. (0.1,0.5) .. controls (0.1,0.86) and (0.74,0.86) .. (0.74,0.5) .. controls (0.74,0.36) and (0.55,0.3) .. (0.55,0.15) -- cycle;}}
+\newcommand{\BobCalloutIconimportant}{\tikz[bobcalloutglyph]{\draw (0.02,0.7)--(0.82,0.7)--(0.82,0.12)--(0.38,0.12)--(0.16,-0.08)--(0.16,0.12)--(0.02,0.12)--cycle; \draw (0.42,0.36)--(0.42,0.55); \fill (0.42,0.23) circle (0.045);}}
+\newcommand{\BobCalloutIconsuccess}{\tikz[bobcalloutglyph]{\draw (0.06,0.3)--(0.32,0.04)--(0.8,0.56);}}
+\newcommand{\BobCalloutIconquestion}{\tikz[bobcalloutglyph]{\draw (0.42,0.3) circle (0.4); \draw (0.29,0.42) .. controls (0.29,0.56) and (0.55,0.56) .. (0.55,0.42) .. controls (0.55,0.32) and (0.42,0.32) .. (0.42,0.2); \fill (0.42,0.08) circle (0.045);}}
+\newcommand{\BobCalloutIconwarning}{\tikz[bobcalloutglyph]{\draw (0.42,0.72)--(0.84,-0.04)--(0,-0.04)--cycle; \draw (0.42,0.2)--(0.42,0.43); \fill (0.42,0.07) circle (0.045);}}
+\newcommand{\BobCalloutIcondanger}{\tikz[bobcalloutglyph]{\draw (0.25,-0.1)--(0.59,-0.1)--(0.83,0.14)--(0.83,0.48)--(0.59,0.72)--(0.25,0.72)--(0.01,0.48)--(0.01,0.14)--cycle; \draw (0.42,0.25)--(0.42,0.47); \fill (0.42,0.11) circle (0.045);}}
+\newcommand{\BobCalloutIconfailure}{\tikz[bobcalloutglyph]{\draw (0.42,0.3) circle (0.4); \draw (0.27,0.15)--(0.57,0.45); \draw (0.27,0.45)--(0.57,0.15);}}
+\newcommand{\BobCalloutIconbug}{\tikz[bobcalloutglyph]{\draw (0.42,0.24) ellipse (0.22 and 0.32); \draw (0.42,0.56)--(0.42,-0.08); \draw (0.2,0.32)--(0.02,0.4); \draw (0.64,0.32)--(0.82,0.4); \draw (0.2,0.12)--(0.02,0.04); \draw (0.64,0.12)--(0.82,0.04); \draw (0.32,0.6)--(0.24,0.72); \draw (0.52,0.6)--(0.6,0.72);}}
+\newcommand{\BobCalloutIconexample}{\tikz[bobcalloutglyph]{\fill (0.08,0.6) circle(0.05); \fill (0.08,0.3) circle(0.05); \fill (0.08,0.0) circle(0.05); \draw (0.25,0.6)--(0.8,0.6); \draw (0.25,0.3)--(0.8,0.3); \draw (0.25,0)--(0.8,0);}}
+\newcommand{\BobCalloutIconquote}{\tikz[bobcalloutglyph]{\fill (0.2,0.42) circle (0.14); \draw[line width=1pt] (0.32,0.45) .. controls (0.32,0.2) .. (0.12,0.04); \fill (0.6,0.42) circle (0.14); \draw[line width=1pt] (0.72,0.45) .. controls (0.72,0.2) .. (0.52,0.04);}}
+\newcommand{\BobCalloutIconcustom}{\tikz[bobcalloutglyph]{\fill (0.42,0.3) circle (0.16);}}
+% framed calls \FrameCommand on every page fragment: rule + tint each time.
+\newcommand{\BobCalloutFrame}[1]{{\color{BobCallout\BobCalloutTone Rule}\vrule width 2.5pt}%
+  {\setlength{\fboxsep}{7pt}\colorbox{BobCallout\BobCalloutTone Fill}{\hspace{3pt}#1\hspace{3pt}}}}
+\newenvironment{BobCallout}[2]{%
+  \setlength{\BobCalloutOuterParskip}{\parskip}%
+  \def\BobCalloutTone{#1}\def\BobCalloutIconName{#2}%
+  \let\FrameCommand\BobCalloutFrame
+  \par
+  \ifnum\BobCalloutDepth=0 \addvspace{\medskipamount}\needspace{4\baselineskip}\fi
+  \advance\BobCalloutDepth by 1
+  \MakeFramed{\advance\hsize-\width \FrameRestore}%
+  \setlength{\parskip}{\BobCalloutOuterParskip}%
+}{%
+  \par\unskip\endMakeFramed\par
+  \ifnum\BobCalloutDepth=1 \addvspace{\medskipamount}\fi
+}
+\newcommand{\BobCalloutTitleBegin}{\par\noindent\bgroup\sffamily\bfseries\small
+  \color{BobCallout\BobCalloutTone Ink}\csname BobCalloutIcon\BobCalloutIconName\endcsname\hspace{0.5em}}
+\newcommand{\BobCalloutTitleEnd}{\egroup\par\nopagebreak[4]\vspace{-0.4\parskip}}
+\newcommand{\BobCalloutHeadBegin}{\par\noindent\bgroup\sffamily\bfseries
+  \color{BobCallout\BobCalloutTone Ink}}
+\newcommand{\BobCalloutHeadEnd}{\egroup\par}
+\makeatother
+\makesavenoteenv{BobCallout}

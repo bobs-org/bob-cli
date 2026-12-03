@@ -36,6 +36,7 @@ mod arxiv;
 mod attach;
 mod audio;
 mod birth;
+pub(crate) mod callouts;
 pub(crate) mod cli;
 mod clip;
 mod clip_adapter;

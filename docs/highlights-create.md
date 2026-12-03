@@ -324,8 +324,9 @@ When `xelatex` is outside `PATH` but found in a well-known TeX directory, the
 doctor row says `xelatex: warn (not on PATH; found …)`; add that directory to
 the `PATH` bob runs with.
 
-Bob's headers require `fvextra`, `lineno`, `upquote`, `needspace`, and `pgf`
-(`tikz.sty`). The note snapshot print profile additionally requires
+Bob's headers require `fvextra`, `lineno`, `upquote`, `needspace`, `pgf`
+(`tikz.sty`), `framed` (`framed.sty`), and `footnotehyper`
+(`footnotehyper.sty`). The note snapshot print profile additionally requires
 `titlesec`, `enumitem`, `fancyhdr`, `lastpage`, `refcount`, and `xurl`.
 Doctor also checks the packages used by pandoc's LaTeX template, including
 table and image support. Doctor does not check whether the DejaVu fonts are
@@ -581,6 +582,85 @@ override. Tables printed as records also lose Highlights'
 image-selection table-to-CSV export. Changing the default never touches
 existing PDFs or notes: only an explicit create or `-f overwrite` uses the
 new layout, and nothing bulk re-renders.
+
+## Callouts
+
+Markdown-born PDFs (plain `.md` and `-M` vault-note renders) print Obsidian
+and GitHub callouts as tinted, iconed boxes that break across pages.
+
+A blockquote is a callout when the first thing on its first line is
+`[!kind]`:
+
+```markdown
+> [!note] Custom _title_ with `code`
+>
+> Body lines are ordinary Markdown: paragraphs, lists, code, tables,
+> images, headings, and nested `> > [!kind]` callouts.
+```
+
+`kind` is `[A-Za-z0-9_-]+`, case-insensitive (`[!NOTE]` and `[!note]` match).
+The title is the rest of the first line and keeps inline Markdown (code,
+emphasis, links). The body starts on the next line, exactly as in Obsidian
+and GitHub. A title-only callout (no body) prints as a one-row banner.
+Folding never hides content: `+` / `-` fold markers are accepted and ignored,
+and both print open. `|metadata` after the kind is accepted and ignored
+(`[!quote|Page 11]` keeps `Head piece`). Not a callout: the marker is not
+the first inline of the quote's first line, it is inside inline code or
+emphasis, or it is a link (`[!x](url)`). Plain blockquotes print unchanged
+as LaTeX `quote`.
+
+Default titles use the kind as written, first letter upper-case and the rest
+lower-case, with `-` and `_` shown as spaces (`[!NOTE]` → `Note`,
+`[!mail-sent]` → `Mail sent`). Two acronyms override this: `tldr` →
+`TL;DR`, `faq` → `FAQ`.
+
+| Kinds (aliases) | Tone | Icon |
+| --- | --- | --- |
+| `note` | Blue | pencil |
+| `info` | Blue | circled i |
+| `todo` | Blue | circled check |
+| `abstract`, `summary`, `tldr` | Teal | clipboard lines |
+| `tip`, `hint` | Teal | light bulb |
+| `important` | Purple | speech bubble with `!` |
+| `success`, `check`, `done` | Green | check mark |
+| `question`, `help`, `faq` | Amber | circled `?` |
+| `warning`, `attention` | Amber | triangle with `!` |
+| `caution` | Red | octagon with `!` |
+| `danger`, `error` | Red | octagon with `!` |
+| `failure`, `fail`, `missing` | Red | circled x |
+| `bug` | Red | bug |
+| `example` | Purple | bulleted list |
+| `quote`, `cite` | Gray | quotation marks |
+| anything else (`agent`, `mail`, …) | Gray | small dot |
+
+`important` prints Purple and `caution` prints Red, as on GitHub. Every
+title ink is at least 5.6:1 against its fill (WCAG AA for small bold text).
+
+A box is full text width, with a 2.5pt left rule in the tone's rule color, a
+full-height tint in the tone's fill, and square corners. Padding is 7pt top
+and bottom, 10pt left of the text (after the rule) and 10pt right. The title
+row is a 1em icon in the title ink, a 0.5em gap, then the title in the sans
+face, bold, `\small`, in the title ink; the first body line sits about 3pt
+below it. The body is the document's own serif face, size, ink, and paragraph
+spacing. A box starts only when at least four lines fit on the page, and the
+title row never ends a page on its own. The body splits across pages, and
+every fragment repeats the rule and tint. Nested callouts sit inside the
+parent's padding, separated like a paragraph, with no doubled outer spacing.
+
+Inside a box, code blocks wrap with the existing `Highlighting` setup and
+keep their code-catalog anchors; lists, images (bounded by the box width),
+tables (a long table splits; its header row does not repeat), and Mermaid
+figures all work. Footnotes print at the foot of the page. A heading prints
+as a bold sans subhead inside the box at body size: it keeps its id as a
+link target and same-document links into the callout keep resolving, but it
+is never numbered and never listed in the Contents or bookmarks. Icons are
+TikZ paths only, so `pdftotext` shows the title line, then the body, with no
+`[!kind]` marker and no icon glyphs.
+
+Known limitations: an escaped `\[!note]` still opens a callout, because the
+AST cannot tell it from `[!note]` — wrap the marker in inline code or
+emphasis to print it literally. A nested callout taller than a page cannot
+split; only the outermost box splits.
 
 ## PDF route
 

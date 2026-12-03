@@ -334,6 +334,7 @@ struct CreatePlan {
 /// images. Generic Markdown rendering runs `image_guard` immediately
 /// after that swap.
 pub(crate) struct RenderFilters {
+    pub(crate) callouts: PathBuf,
     pub(crate) code_catalog: PathBuf,
     pub(crate) code_break: PathBuf,
     pub(crate) return_links: PathBuf,
@@ -632,7 +633,7 @@ pub(crate) fn command() -> ClapCommand {
         )
         .arg(xlib_dir_arg())
         .after_help(
-            "Targets:\n  Vault note route, wikilink, or in-vault Markdown path -> projected reading snapshot (default ref type notes)\n  Other Markdown file (.md) -> rendered with pandoc (default ref type chat)\n  Local PDF file (.pdf or %PDF- magic) -> stamped as-is (default ref type papers)\n  PDF URL (Content-Type PDF or sniffed %PDF-) -> downloaded, stamped as-is (default ref type papers)\n  arXiv paper URL (abs/html/pdf) -> PDF fetched from arxiv.org/pdf/<id>, metadata from the API (default ref type papers)\n  Spotify episode (open.spotify.com/episode/…, spotify:episode:…, spotify.link) -> episode dossier from Spotify's public metadata (default ref type podcasts); other Spotify links refuse\n  Web article URL (HTML 2xx or 403/429/503) -> captured with the web-article engine into a Highlights-ready PDF (default ref type blogs)\n\nVault notes:\n  `TARGET` resolves like an Obsidian note link: exact vault-relative path, then a unique case-insensitive basename; `[[route|alias]]` is accepted. Existing filesystem paths keep precedence. Dot-directories, `_conflicts/`, `xlib/`, `lib/`, `lit_review/`, and shared excluded note directories are not snapshot notes. The default parent is the note itself when it is an eligible area/project, otherwise the nearest eligible area/project in its `parent:` chain (up to eight links); if none exists, pass `-P`. Names default to `<note-stem>_<YYMMDD>` using `BOB_NOW` when set. Titles use `-T`, frontmatter `title`, the first H1 outside fences/comments, then a humanized stem; the first H1 is removed only when it supplies the title. Closed tasks are counted and omitted, and schedule/work logs are condensed; `-C` restores closed tasks and full logs. Date-only `[?]` ticklers become a compact Scheduled lane (This week / This month / Later); other blocked tasks stay under Waiting on. `-M` keeps today's plain Markdown renderer while retaining the vault-note parent, dated name, and `source_note` provenance. `-C` and `-M` require one vault-note TARGET and conflict with each other. `-S` keeps only named projected sections (repeatable; an unknown name exits 2). Dry run lists earlier snapshots of this note newest-first as `earlier: <stem> (<status>, N highlights)`; both dry run and a real create print `hint: earlier snapshot <stem> is still unread (0 highlights)` for each earlier snapshot that is still `ready` with 0 highlights, and never change those notes. Dry run (`-d`) shows the selected identity, parent, target, projection summary, and warnings without running pandoc, xelatex, or listen; it ends with `writes: none`. Set BOB_HIGHLIGHTS_KEEP_WORKDIR=1 to retain projected Markdown, TeX, logs, fonts, and staged assets for debugging.\n  Examples: `bob ref create harbor_cranes`; `bob ref create '[[harbor_cranes]]' -d`; `bob ref create zk/some_idea -N idea_261016`; `bob ref create harbor_cranes -S Requirements`; `bob ref create harbor_cranes -C`; `bob ref create harbor_cranes -M`; `bob ref create harbor_cranes -L`; `bob ref create harbor_cranes -o ~/Desktop/harbor_cranes.pdf`\n\nSeveral URLs:\n  With several URLs and no -N, bob names the reference after the words every URL's slug starts with, or failing that the folder they all share, ignoring dates, ids, part numbers, and filler. It needs two meaningful words (or one when the pages differ only by a part or page number); otherwise pass -N or -T. Several URLs must all be web article URLs. Collection capture is all-or-nothing and follows argument order; one reference takes at most 20 URLs. Merge material you'll read as one unit; capture an ongoing series part by part under the same -P.\n\nWeb articles:\n  Captures the article in reader mode and re-typesets it with a Bob-owned print template; it never prints the live page. The printed article is also saved as Markdown with its code/link catalog, so `bob ref code` and `bob ref links` work for web articles exactly as for Markdown-born references. A successful create files the PDF, reference note, and reading task now. If intake is kept or cannot run, `bob ref scan` can file the queued PDF later. A site that blocks headless browsers is retried headed automatically: on Linux under a private Xvfb display or in an off-screen window on macOS; hosts with no browser fail closed with a hint. `-H, --html FILE` replays a page saved from a real browser instead of fetching (`-` reads stdin) and forces the web-article route; Spotify links refuse it (exit 2) because bob reads episodes from Spotify's public episode metadata. `-A, --author` and `-p, --published` override the derived author/publish date on every route. Environment: BOB_WEB_CLIP_ADAPTER replaces the adapter invocation; BOB_CHROME selects the browser executable; BOB_WEB_CLIP_TIMEOUT_SECS sets the adapter timeout in seconds (default 300); BOB_WEB_CLIP_KEEP_WORKDIR=1 keeps the scratch directory for debugging.\n\nListen:\n  `-L, --listen` narrates TARGET with `highlights.listen_command` (`BOB_HIGHLIGHTS_LISTEN_COMMAND` overrides), which must be `sase listen render ...` and write MP3 audio to `{audio}`; bob passes `{target}`, `{pdf}`, `{audio}`, and `{title}` as single arguments to `sase` itself — do not quote them — and streams the command output unchanged. A direct `sase-listen render ...` setting migrates automatically; wrappers, shell programs, chains, pipelines, redirections, and expansions need conversion to plain SASE render arguments. Preflights run first, the PDF is produced in private scratch, then the episode is bound beside the PDF; if the listen command fails nothing is written, and a failure after the episode exists keeps the scratch audio with a `kept:` line. If TARGET is already captured, `--listen` attaches the new episode and files it into the library with the existing PDF, or leaves it queued in `xlib/` when `-k` is set or intake cannot run. Vault-note `-L` passes the rendered `projected.md` as `{target}` and the rendered snapshot PDF as `{pdf}`; `-M` narrates the original Markdown. If this or an earlier episode is still queued for feed publishing, bob ends with a podcast-feed warning and recovery hint.\n\nAudio:\n  Create discovers audio as `--audio PATH`, then frontmatter `audio.episode_id` in the sase-listen library (Markdown only), then a sibling `<stem>_narration.md` hash matched against library manifests (`BOB_HIGHLIGHTS_AUDIO_LIBRARY`, then `highlights.audio_library`, then `$XDG_DATA_HOME/sase-listen/library`, then `~/.local/share/sase-listen/library`); `--no-audio` skips discovery. The copy lands beside the PDF with the source extension lowercased before the PDF is installed, reuses identical bytes, refuses different bytes without `--force`, and refuses when the mirrored library audio already exists. Only a companion already at the target's `<stem>.<ext>` counts as reused; audio beside the source is copied through the same rules.\n\nOutput:\n  Default target `<xlib-dir>/<ref-type>/<stem>.pdf`, becoming `<stem>_2`, `<stem>_3`, … when the name is taken by a different reference; the same reference refuses (`already captured` / `already queued`), and `-o, --output` keeps the exact path. `-o, --output` selects the complete path instead, including the filename (`.pdf` required, `~` expanded, cwd-relative). `--output` cannot be combined with `--ref-type` or `--name` because those only participate in default target derivation. For vault notes `-N` overrides the dated stem and `-i` follows the final collision-resolved stem; `-T` sets the exact identity title. Pandoc renders TOC/bookmarks for the legacy Markdown route and embeds the page-1 scan marker. Create files managed intake and library PDFs inline; `bob ref scan` drains queued PDFs and repairs notes or annotations. Other paths need `bob ref sync`. A `<div class=\"listen\">` card becomes a callout with a Play link when audio is bound. Same-document `#` links get a raised letter tag and a matching `↩ p. N` return pill under their target, dead ones render as plain text with a warning, and frontmatter `bob-return-links: false` turns this off. Tables whose cells hold prose print as single-column row records under `highlights.table_layout`, with a `tables:` line beside `links:`.\n\nRecapture:\n  `-f [MODE]`, `--force[=MODE]` changes what a repeated capture does. Bare `-f` means `--force=reread`; an explicit mode needs `=`: `--force=overwrite` or `-f=overwrite` (a glued `-foverwrite` is not a mode; it parses as `-f -o verwrite`). A `reread` or `overwrite` word directly after a bare `-f` is adopted as the mode (`-f overwrite URL` captures URL with overwrite); an explicit `=` value never adopts a following word. A bare TARGET that equals a mode, or is within edit distance 2 of one, refuses with exit 2: write `./overwrite` for a file and `[[overwrite]]` for a vault note. Bare `-f` on an already-captured source reads it again as `<stem>__vN` beside the earlier readings: the newest reading's parent and type become the defaults (explicit `-P`/`-t` win), `id` is stamped to the new stem, earlier audio is never inherited, and a `reread:` line prints where `renamed:` would; if the newest reading is ready with 0 highlights, both real and dry runs print `hint: <stem> is still ready with 0 highlights; -f overwrite would replace it instead`. An exact-URL-set collection rereads the same way in any URL order (several readings sharing one set count as one family); any partial overlap refuses under every mode. Bare `-f` on a fresh source captures it as usual. Without force the refusal names the next stem (`hint: -f read it again as <stem>__vN`). `-N` must name a reading of the same family (a free `-N` stays an ordinary capture) and selects the reading a later overwrite recaptures in place; `-o` on a captured reread exits 2. A library PDF as TARGET refuses even with `-f`: reread from its recorded `source_url` or the original file instead. `-L` without force still attaches to the captured set, while `-f -L` narrates the new reading and `-f overwrite -L` narrates the in-place replacement. `-f overwrite` on a filed Markdown file, original local PDF, same-day vault-note snapshot, or single-URL web capture (article, saved HTML, PDF URL, arXiv) replaces that reading in place, keeping the note, stem, id, and reading task; companion audio is preserved unless `-a` or `-L` replaces it, and `--no-audio` leaves it in place. `-s` is preserved unless passed explicitly. An exact collection URL-set overwrite replaces the selected reading in place in any URL order; use -N to select a reading. It uses that reading's parent and type by default, preserves its task and companion audio unless -a or -L replaces audio, and moves authored prose to ref_history/. A filed overwrite requires ingest to be enabled and a `-b` vault that matches `BOB_DIR`; otherwise it refuses with `intake_unavailable` instead of queueing. -o, -k, or a differing explicit -P or -t refuses before fetching; partial overlap still refuses under every mode. An explicit open -s cannot reopen an archived task, and a status overwrite cannot stamp refuses before rendering. Without a filed match overwrite exits 1. No force is needed for a URL recorded only by legacy notes without a Highlights PDF (it warns and captures a fresh copy) or for a new-day vault-note snapshot (an ordinary dated create). Queued-PDF, exact-output (`-o`), and companion-audio replacement keep working under either mode.\n\nExamples:\n  bob ref create report.md -P sase\n  bob ref create harbor_cranes\n  bob ref create harbor_cranes -d\n  bob ref create zk/some_idea -M\n  bob ref create paper.pdf -t papers -P sase\n  bob ref create https://example.com/paper.pdf -N my_paper -P sase\n  bob ref create https://arxiv.org/abs/1706.03762 -d -P bob\n  bob ref create https://arxiv.org/abs/1706.03762 -L -P bob\n  bob ref create https://open.spotify.com/episode/4UgVFWty2I8hGAgSvT7pjC -d -P sase\n  bob ref create https://example.com/essay -H saved.html -P sase\n  bob ref create https://example.com/essay -A \"Jane Doe\" -p 2026-01-02 -d -P sase\n  bob ref create https://example.com/2024/01/tokio-internals-part-1 https://example.com/2024/02/tokio-internals-part-2 -L -P sase\n  bob ref create URL1 URL2 URL3 -N spotify_bg_agents -P sase",
+            "Targets:\n  Vault note route, wikilink, or in-vault Markdown path -> projected reading snapshot (default ref type notes)\n  Other Markdown file (.md) -> rendered with pandoc (default ref type chat)\n  Local PDF file (.pdf or %PDF- magic) -> stamped as-is (default ref type papers)\n  PDF URL (Content-Type PDF or sniffed %PDF-) -> downloaded, stamped as-is (default ref type papers)\n  arXiv paper URL (abs/html/pdf) -> PDF fetched from arxiv.org/pdf/<id>, metadata from the API (default ref type papers)\n  Spotify episode (open.spotify.com/episode/…, spotify:episode:…, spotify.link) -> episode dossier from Spotify's public metadata (default ref type podcasts); other Spotify links refuse\n  Web article URL (HTML 2xx or 403/429/503) -> captured with the web-article engine into a Highlights-ready PDF (default ref type blogs)\n\nVault notes:\n  `TARGET` resolves like an Obsidian note link: exact vault-relative path, then a unique case-insensitive basename; `[[route|alias]]` is accepted. Existing filesystem paths keep precedence. Dot-directories, `_conflicts/`, `xlib/`, `lib/`, `lit_review/`, and shared excluded note directories are not snapshot notes. The default parent is the note itself when it is an eligible area/project, otherwise the nearest eligible area/project in its `parent:` chain (up to eight links); if none exists, pass `-P`. Names default to `<note-stem>_<YYMMDD>` using `BOB_NOW` when set. Titles use `-T`, frontmatter `title`, the first H1 outside fences/comments, then a humanized stem; the first H1 is removed only when it supplies the title. Closed tasks are counted and omitted, and schedule/work logs are condensed; `-C` restores closed tasks and full logs. Date-only `[?]` ticklers become a compact Scheduled lane (This week / This month / Later); other blocked tasks stay under Waiting on. `-M` keeps today's plain Markdown renderer while retaining the vault-note parent, dated name, and `source_note` provenance. `-C` and `-M` require one vault-note TARGET and conflict with each other. `-S` keeps only named projected sections (repeatable; an unknown name exits 2). Dry run lists earlier snapshots of this note newest-first as `earlier: <stem> (<status>, N highlights)`; both dry run and a real create print `hint: earlier snapshot <stem> is still unread (0 highlights)` for each earlier snapshot that is still `ready` with 0 highlights, and never change those notes. Dry run (`-d`) shows the selected identity, parent, target, projection summary, and warnings without running pandoc, xelatex, or listen; it ends with `writes: none`. Set BOB_HIGHLIGHTS_KEEP_WORKDIR=1 to retain projected Markdown, TeX, logs, fonts, and staged assets for debugging.\n  Examples: `bob ref create harbor_cranes`; `bob ref create '[[harbor_cranes]]' -d`; `bob ref create zk/some_idea -N idea_261016`; `bob ref create harbor_cranes -S Requirements`; `bob ref create harbor_cranes -C`; `bob ref create harbor_cranes -M`; `bob ref create harbor_cranes -L`; `bob ref create harbor_cranes -o ~/Desktop/harbor_cranes.pdf`\n\nSeveral URLs:\n  With several URLs and no -N, bob names the reference after the words every URL's slug starts with, or failing that the folder they all share, ignoring dates, ids, part numbers, and filler. It needs two meaningful words (or one when the pages differ only by a part or page number); otherwise pass -N or -T. Several URLs must all be web article URLs. Collection capture is all-or-nothing and follows argument order; one reference takes at most 20 URLs. Merge material you'll read as one unit; capture an ongoing series part by part under the same -P.\n\nWeb articles:\n  Captures the article in reader mode and re-typesets it with a Bob-owned print template; it never prints the live page. The printed article is also saved as Markdown with its code/link catalog, so `bob ref code` and `bob ref links` work for web articles exactly as for Markdown-born references. A successful create files the PDF, reference note, and reading task now. If intake is kept or cannot run, `bob ref scan` can file the queued PDF later. A site that blocks headless browsers is retried headed automatically: on Linux under a private Xvfb display or in an off-screen window on macOS; hosts with no browser fail closed with a hint. `-H, --html FILE` replays a page saved from a real browser instead of fetching (`-` reads stdin) and forces the web-article route; Spotify links refuse it (exit 2) because bob reads episodes from Spotify's public episode metadata. `-A, --author` and `-p, --published` override the derived author/publish date on every route. Environment: BOB_WEB_CLIP_ADAPTER replaces the adapter invocation; BOB_CHROME selects the browser executable; BOB_WEB_CLIP_TIMEOUT_SECS sets the adapter timeout in seconds (default 300); BOB_WEB_CLIP_KEEP_WORKDIR=1 keeps the scratch directory for debugging.\n\nListen:\n  `-L, --listen` narrates TARGET with `highlights.listen_command` (`BOB_HIGHLIGHTS_LISTEN_COMMAND` overrides), which must be `sase listen render ...` and write MP3 audio to `{audio}`; bob passes `{target}`, `{pdf}`, `{audio}`, and `{title}` as single arguments to `sase` itself — do not quote them — and streams the command output unchanged. A direct `sase-listen render ...` setting migrates automatically; wrappers, shell programs, chains, pipelines, redirections, and expansions need conversion to plain SASE render arguments. Preflights run first, the PDF is produced in private scratch, then the episode is bound beside the PDF; if the listen command fails nothing is written, and a failure after the episode exists keeps the scratch audio with a `kept:` line. If TARGET is already captured, `--listen` attaches the new episode and files it into the library with the existing PDF, or leaves it queued in `xlib/` when `-k` is set or intake cannot run. Vault-note `-L` passes the rendered `projected.md` as `{target}` and the rendered snapshot PDF as `{pdf}`; `-M` narrates the original Markdown. If this or an earlier episode is still queued for feed publishing, bob ends with a podcast-feed warning and recovery hint.\n\nAudio:\n  Create discovers audio as `--audio PATH`, then frontmatter `audio.episode_id` in the sase-listen library (Markdown only), then a sibling `<stem>_narration.md` hash matched against library manifests (`BOB_HIGHLIGHTS_AUDIO_LIBRARY`, then `highlights.audio_library`, then `$XDG_DATA_HOME/sase-listen/library`, then `~/.local/share/sase-listen/library`); `--no-audio` skips discovery. The copy lands beside the PDF with the source extension lowercased before the PDF is installed, reuses identical bytes, refuses different bytes without `--force`, and refuses when the mirrored library audio already exists. Only a companion already at the target's `<stem>.<ext>` counts as reused; audio beside the source is copied through the same rules.\n\nOutput:\n  Default target `<xlib-dir>/<ref-type>/<stem>.pdf`, becoming `<stem>_2`, `<stem>_3`, … when the name is taken by a different reference; the same reference refuses (`already captured` / `already queued`), and `-o, --output` keeps the exact path. `-o, --output` selects the complete path instead, including the filename (`.pdf` required, `~` expanded, cwd-relative). `--output` cannot be combined with `--ref-type` or `--name` because those only participate in default target derivation. For vault notes `-N` overrides the dated stem and `-i` follows the final collision-resolved stem; `-T` sets the exact identity title. Pandoc renders TOC/bookmarks for the legacy Markdown route and embeds the page-1 scan marker. Create files managed intake and library PDFs inline; `bob ref scan` drains queued PDFs and repairs notes or annotations. Other paths need `bob ref sync`. A `<div class=\"listen\">` card becomes a callout with a Play link when audio is bound. Same-document `#` links get a raised letter tag and a matching `↩ p. N` return pill under their target, dead ones render as plain text with a warning, and frontmatter `bob-return-links: false` turns this off. Tables whose cells hold prose print as single-column row records under `highlights.table_layout`, with a `tables:` line beside `links:`. Callouts print as tinted boxes; folds print open.\n\nRecapture:\n  `-f [MODE]`, `--force[=MODE]` changes what a repeated capture does. Bare `-f` means `--force=reread`; an explicit mode needs `=`: `--force=overwrite` or `-f=overwrite` (a glued `-foverwrite` is not a mode; it parses as `-f -o verwrite`). A `reread` or `overwrite` word directly after a bare `-f` is adopted as the mode (`-f overwrite URL` captures URL with overwrite); an explicit `=` value never adopts a following word. A bare TARGET that equals a mode, or is within edit distance 2 of one, refuses with exit 2: write `./overwrite` for a file and `[[overwrite]]` for a vault note. Bare `-f` on an already-captured source reads it again as `<stem>__vN` beside the earlier readings: the newest reading's parent and type become the defaults (explicit `-P`/`-t` win), `id` is stamped to the new stem, earlier audio is never inherited, and a `reread:` line prints where `renamed:` would; if the newest reading is ready with 0 highlights, both real and dry runs print `hint: <stem> is still ready with 0 highlights; -f overwrite would replace it instead`. An exact-URL-set collection rereads the same way in any URL order (several readings sharing one set count as one family); any partial overlap refuses under every mode. Bare `-f` on a fresh source captures it as usual. Without force the refusal names the next stem (`hint: -f read it again as <stem>__vN`). `-N` must name a reading of the same family (a free `-N` stays an ordinary capture) and selects the reading a later overwrite recaptures in place; `-o` on a captured reread exits 2. A library PDF as TARGET refuses even with `-f`: reread from its recorded `source_url` or the original file instead. `-L` without force still attaches to the captured set, while `-f -L` narrates the new reading and `-f overwrite -L` narrates the in-place replacement. `-f overwrite` on a filed Markdown file, original local PDF, same-day vault-note snapshot, or single-URL web capture (article, saved HTML, PDF URL, arXiv) replaces that reading in place, keeping the note, stem, id, and reading task; companion audio is preserved unless `-a` or `-L` replaces it, and `--no-audio` leaves it in place. `-s` is preserved unless passed explicitly. An exact collection URL-set overwrite replaces the selected reading in place in any URL order; use -N to select a reading. It uses that reading's parent and type by default, preserves its task and companion audio unless -a or -L replaces audio, and moves authored prose to ref_history/. A filed overwrite requires ingest to be enabled and a `-b` vault that matches `BOB_DIR`; otherwise it refuses with `intake_unavailable` instead of queueing. -o, -k, or a differing explicit -P or -t refuses before fetching; partial overlap still refuses under every mode. An explicit open -s cannot reopen an archived task, and a status overwrite cannot stamp refuses before rendering. Without a filed match overwrite exits 1. No force is needed for a URL recorded only by legacy notes without a Highlights PDF (it warns and captures a fresh copy) or for a new-day vault-note snapshot (an ordinary dated create). Queued-PDF, exact-output (`-o`), and companion-audio replacement keep working under either mode.\n\nExamples:\n  bob ref create report.md -P sase\n  bob ref create harbor_cranes\n  bob ref create harbor_cranes -d\n  bob ref create zk/some_idea -M\n  bob ref create paper.pdf -t papers -P sase\n  bob ref create https://example.com/paper.pdf -N my_paper -P sase\n  bob ref create https://arxiv.org/abs/1706.03762 -d -P bob\n  bob ref create https://arxiv.org/abs/1706.03762 -L -P bob\n  bob ref create https://open.spotify.com/episode/4UgVFWty2I8hGAgSvT7pjC -d -P sase\n  bob ref create https://example.com/essay -H saved.html -P sase\n  bob ref create https://example.com/essay -A \"Jane Doe\" -p 2026-01-02 -d -P sase\n  bob ref create https://example.com/2024/01/tokio-internals-part-1 https://example.com/2024/02/tokio-internals-part-2 -L -P sase\n  bob ref create URL1 URL2 URL3 -N spotify_bg_agents -P sase",
         )
 }
 
@@ -3233,6 +3234,13 @@ pub(crate) fn write_render_filters(
     layout_default: &str,
     prose_words: u32,
 ) -> Result<RenderFilters> {
+    let callouts = scratch.join("callouts.lua");
+    fs::write(&callouts, super::callouts::FILTER).map_err(|error| {
+        CommandError::new(format!(
+            "write pandoc filter {}: {error}",
+            callouts.display()
+        ))
+    })?;
     let table_layout = scratch.join("table-layout.lua");
     fs::write(&table_layout, super::table_layout::FILTER).map_err(|error| {
         CommandError::new(format!(
@@ -3288,6 +3296,7 @@ pub(crate) fn write_render_filters(
         ))
     })?;
     Ok(RenderFilters {
+        callouts,
         code_catalog,
         code_break,
         return_links,
@@ -3864,7 +3873,8 @@ fn stage_overwrite_source_store(
 /// Persist the write-once source store for the Markdown / `-M` route and
 /// print the `source_markdown:` and `code:` lines. External targets print
 /// the `none` line and write nothing. Store failures warn and never fail
-/// the create.
+/// the create. The store keeps the author's original bytes; the frozen
+/// file (with the callout header projection) is render-only.
 fn persist_markdown_store(
     config: &Config,
     plan: &CreatePlan,
@@ -3876,16 +3886,15 @@ fn persist_markdown_store(
         println!("source_markdown: none (output outside the library)");
         return None;
     }
-    let source_bytes = match fs::read(frozen_source) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            eprintln!(
-                "warning: could not read frozen Markdown {}: {error}; skipping source store",
-                frozen_source.display()
-            );
-            return None;
-        }
+    let _ = frozen_source;
+    let Some(markdown) = plan.source_markdown.as_deref() else {
+        eprintln!(
+            "warning: Markdown render has no source bytes for {}; skipping source store",
+            plan.source
+        );
+        return None;
     };
+    let source_bytes = markdown.as_bytes().to_vec();
     let route = if plan.source_kind == "vault note" {
         "plain_note"
     } else {
@@ -3988,6 +3997,10 @@ fn persist_snapshot_store(
 
 /// Freeze the bytes already captured by the planner so both pandoc passes
 /// and the final renderer consume the same Markdown snapshot.
+///
+/// The frozen file carries the callout header projection
+/// (`separate_callout_headers`); `plan.source_markdown` and the saved
+/// `source.md` keep the author's original bytes.
 fn freeze_markdown_source(
     plan: &CreatePlan,
     scratch: &Path,
@@ -4012,7 +4025,8 @@ fn freeze_markdown_source(
         ))
     })?;
     let frozen = directory.join(filename);
-    fs::write(&frozen, markdown).map_err(|error| {
+    let projected = super::callouts::separate_callout_headers(markdown);
+    fs::write(&frozen, projected.as_ref()).map_err(|error| {
         CommandError::new(format!(
             "write frozen Markdown source {}: {error}",
             frozen.display()
@@ -6018,6 +6032,7 @@ fn render_temp_pdf_from(
         .arg("--preserve-tabs")
         .arg(format!("--resource-path={}", resource_path.display()))
         .arg("--highlight-style=tango");
+    cmd.arg("--lua-filter").arg(&filters.callouts);
     cmd.arg("--lua-filter").arg(&filters.table_layout);
     cmd.arg("--lua-filter").arg(&filters.code_catalog);
     if let Some(diagrams) = &filters.diagrams {
@@ -6080,11 +6095,12 @@ fn render_temp_pdf_from(
         .arg("monofontoptions=Ligatures=NoCommon")
         .arg("-V")
         .arg(format!(
-            "header-includes={PANDOC_HEADER_INCLUDES}\n{}\n{}\n{}\n{}\n{}",
+            "header-includes={PANDOC_HEADER_INCLUDES}\n{}\n{}\n{}\n{}\n{}\n{}",
             super::return_links::HEADER_INCLUDES,
             super::diagrams::HEADER_INCLUDES,
             super::code_catalog::HEADER_INCLUDES,
             super::table_layout::HEADER_INCLUDES,
+            super::callouts::HEADER_INCLUDES,
             generic_glyph_header(&fallback_font_dir),
         ))
         .arg("--metadata")
@@ -9419,6 +9435,158 @@ fn main() {}
         assert!(
             text.contains('↩'),
             "the # link in the prose cell keeps its return pill: {text}"
+        );
+    }
+
+    fn callout_gallery_markdown() -> String {
+        let mut out = String::from("# Callout gallery\n\n");
+        out.push_str("> [!note] Nothing can page you yet\n>\n> Pager duty stays quiet.\n\n");
+        out.push_str("> [!tip] Use `bob ref` *now*\n>\n> Body keeps code and emphasis.\n\n");
+        out.push_str("> [!warning]\n> - first\n> - second\n\n");
+        for kind in [
+            "info",
+            "todo",
+            "abstract",
+            "summary",
+            "tldr",
+            "hint",
+            "success",
+            "check",
+            "done",
+            "question",
+            "help",
+            "faq",
+            "attention",
+            "danger",
+            "error",
+            "failure",
+            "fail",
+            "missing",
+            "bug",
+            "example",
+            "quote",
+            "cite",
+        ] {
+            out.push_str(&format!(
+                "> [!{kind}] Kind {kind}\n>\n> Body for {kind}.\n\n"
+            ));
+        }
+        out.push_str("> [!important] Big\n>\n> Purple alert.\n\n");
+        out.push_str("> [!caution] Care\n>\n> Red alert.\n\n");
+        out.push_str("> [!agent] Custom work\n>\n> Gray box.\n\n");
+        out.push_str("> [!note] Outer\n>\n> > [!tip] Inner\n> >\n> > Deep.\n>\n> Out.\n\n");
+        out.push_str("> [!note] Banner only\n\n");
+        out.push_str("> [!note] With heading\n>\n> # Inside\n>\n> Body after subhead.\n\n");
+        out.push_str(
+            "> [!example] Code and table\n>\n> ```rust\n> fn main() {}\n> ```\n>\n> | A | B |\n> |---|---|\n> | one | two |\n\n",
+        );
+        out.push_str(
+            "> [!note] With image\n>\n> ![](img_test.png)\n>\n> Body after image.\n\n",
+        );
+        out.push_str(
+            "> [!quote] Footnote box\n>\n> Note with a footnote.[^1]\n>\n> [^1]: Footnote inside a callout.\n\n",
+        );
+        out.push_str("> [!warning] Long crossing\n>\n");
+        for i in 1..=90 {
+            out.push_str(&format!("> Filling paragraph {i} keeps the box splitting across pages.\n>\n"));
+        }
+        out.push_str("> End of the long box.\n\n");
+        out.push_str("Plain paragraph after callouts.\n");
+        out
+    }
+
+    #[test]
+    fn callout_full_render_splits_and_keeps_content() {
+        if skip_pandoc_xelatex("callout full render") {
+            return;
+        }
+        let temp = TempDir::new("callout-full-render");
+        let markdown = callout_gallery_markdown();
+        let source = temp.path.join("doc.md");
+        fs::write(&source, &markdown).expect("write source");
+        // One-pixel PNG for the image-inside-callout case.
+        const PIXEL: &[u8] = &[
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0,
+            0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73,
+            68, 65, 84, 120, 218, 99, 252, 207, 192, 80, 15, 0, 4, 133, 1, 128,
+            132, 169, 140, 33, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+        ];
+        fs::write(temp.path.join("img_test.png"), PIXEL).expect("write pixel");
+        let mut plan = mermaid_plan(&temp, &source);
+        plan.title = "Callouts".to_string();
+        plan.source = source.display().to_string();
+        plan.source_markdown = Some(markdown.clone());
+        let frozen = freeze_markdown_source(&plan, &temp.path.join("scratch"))
+            .expect("freeze callout source");
+        // Frozen carries the header projection; the plan keeps original bytes.
+        let frozen_text =
+            fs::read_to_string(&frozen).expect("read frozen callout source");
+        assert!(
+            frozen_text.contains(">\n> - first"),
+            "list body must split off the header: {frozen_text}"
+        );
+        assert!(
+            plan.source_markdown.as_deref() == Some(markdown.as_str()),
+            "plan keeps the author's original bytes"
+        );
+        let pandoc = pandoc_command().expect("pandoc checked above");
+        let (layout_default, prose_words) = default_table_settings();
+        let filters =
+            write_render_filters(&temp.path, &layout_default, prose_words)
+                .expect("write filters");
+        assert!(
+            temp.path.join("callouts.lua").is_file(),
+            "generic filters must include the callout pass"
+        );
+        let render_path = temp.path.join("callouts.pdf");
+        let reports = render_temp_pdf_from(
+            &pandoc,
+            &plan,
+            &render_path,
+            &filters,
+            None,
+            Some(&frozen),
+        )
+        .expect("render callout PDF");
+        let text = pdf_haystack(&render_path);
+        if let Ok(dump) = env::var("BOB_CALLOUT_DUMP") {
+            let _ = fs::copy(&render_path, dump);
+        }
+        for needle in [
+            "Nothing can page you yet",
+            "Pager duty stays quiet",
+            "Banner only",
+            "Inside",
+            "Footnote inside a callout",
+            "End of the long box",
+            "one",
+            "two",
+        ] {
+            assert!(
+                text.contains(needle),
+                "callout text renders ({needle}): {text}"
+            );
+        }
+        assert!(!text.contains("[!"), "no callout marker leaks: {text}");
+        let pages = lopdf::Document::load(&render_path)
+            .map(|doc| doc.get_pages().len())
+            .unwrap_or(0);
+        assert!(
+            pages >= 2,
+            "long callout must span two pages (got {pages}): {text}"
+        );
+        let super::super::code_catalog::CatalogOutcome::Catalog(catalog) =
+            &reports.code_catalog
+        else {
+            panic!("render should produce a code catalog: {reports:?}");
+        };
+        assert!(
+            !catalog.blocks.is_empty(),
+            "code block inside a callout stays in the catalog"
+        );
+        assert!(
+            catalog.blocks[0].page.is_some(),
+            "code block inside a callout keeps its page"
         );
     }
 }
