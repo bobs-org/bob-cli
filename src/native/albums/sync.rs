@@ -444,6 +444,7 @@ fn planned_txn(
     PlannedTxn {
         files,
         appends: Vec::new(),
+        removals: Vec::new(),
         deps: plan.dependencies,
         subject: format!("albums: sync ({count} notes)"),
         verify,

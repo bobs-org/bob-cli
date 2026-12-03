@@ -1008,6 +1008,7 @@ fn planned_txn(vault: &Path, plan: TidyPlan) -> PlannedTxn<TidyContext> {
     PlannedTxn {
         files,
         appends: Vec::new(),
+        removals: Vec::new(),
         deps: plan.dependencies,
         subject: format!("records: tidy ({count} notes)"),
         verify,

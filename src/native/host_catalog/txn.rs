@@ -378,17 +378,152 @@ pub(crate) struct PlannedAppend {
     pub(crate) suffix: Vec<u8>,
 }
 
+/// One planned file deletion guarded by its exact byte preimage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PlannedRemoval {
+    pub(crate) target: PathBuf,
+    pub(crate) original: Vec<u8>,
+}
+
 /// One planned vault write: staged files, the read inputs guarded beside
 /// them, the single scoped commit subject, and a post-install verifier.
 pub(crate) struct PlannedTxn<T> {
     pub(crate) files: Vec<StagedTextFile>,
     pub(crate) appends: Vec<PlannedAppend>,
+    pub(crate) removals: Vec<PlannedRemoval>,
     pub(crate) deps: ReadDependencies,
     pub(crate) subject: String,
     pub(crate) verify: Box<dyn FnOnce() -> Result<(), String>>,
     pub(crate) context: T,
     /// Noun used in install/verify error messages, e.g. `"notebook"`.
     pub(crate) kind: &'static str,
+}
+
+#[derive(Debug)]
+struct AppliedRemoval {
+    target: PathBuf,
+    original: Vec<u8>,
+}
+
+fn validate_removals(removals: &[PlannedRemoval]) -> Result<(), String> {
+    for removal in removals {
+        match fs::read(&removal.target) {
+            Ok(bytes) if bytes == removal.original => {}
+            Ok(_) => {
+                return Err(format!(
+                    "{} changed on disk after planning",
+                    removal.target.display()
+                ))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(format!(
+                    "{} was deleted on disk after planning",
+                    removal.target.display()
+                ));
+            }
+            Err(error) => {
+                return Err(format!(
+                    "could not read {}: {error}",
+                    removal.target.display()
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Remove directories made empty by deletions, but retain album/root folders.
+fn prune_empty_directories(
+    vault: &Path,
+    removals: &[PlannedRemoval],
+) -> Result<Vec<PathBuf>, (String, Vec<PathBuf>)> {
+    let mut removed = Vec::new();
+    for removal in removals {
+        let mut directory = removal.target.parent();
+        while let Some(path) = directory {
+            let Ok(relative) = path.strip_prefix(vault) else {
+                break;
+            };
+            if relative.components().count() <= 1 {
+                break;
+            }
+            match fs::remove_dir(path) {
+                Ok(()) => removed.push(path.to_path_buf()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    break
+                }
+                Err(error)
+                    if error.kind()
+                        == std::io::ErrorKind::DirectoryNotEmpty =>
+                {
+                    break
+                }
+                Err(error) => {
+                    return Err((
+                        format!("could not prune {}: {error}", path.display()),
+                        removed,
+                    ))
+                }
+            }
+            directory = path.parent();
+        }
+    }
+    removed.sort();
+    removed.dedup();
+    Ok(removed)
+}
+
+fn rollback_removals(
+    removals: &[AppliedRemoval],
+    pruned_directories: &[PathBuf],
+) -> Vec<String> {
+    let mut left = Vec::new();
+    for directory in pruned_directories {
+        if let Err(error) = fs::create_dir_all(directory) {
+            left.push(format!(
+                "could not recreate {}: {error}",
+                directory.display()
+            ));
+        }
+    }
+    for removal in removals.iter().rev() {
+        match fs::symlink_metadata(&removal.target) {
+            Ok(_) => left.push(format!(
+                "{} was recreated after removal and was left in place",
+                removal.target.display()
+            )),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if let Err(error) =
+                    restore_removed_bytes(&removal.target, &removal.original)
+                {
+                    left.push(format!(
+                        "could not restore {}: {error}",
+                        removal.target.display()
+                    ));
+                }
+            }
+            Err(error) => left.push(format!(
+                "could not inspect {} during rollback: {error}",
+                removal.target.display()
+            )),
+        }
+    }
+    left
+}
+
+/// Recreate a removed file only if its path is still absent. `create_new`
+/// closes the race between the absence check above and the restoration.
+fn restore_removed_bytes(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)?;
+    if let Err(error) = file.write_all(bytes) {
+        drop(file);
+        let _ = fs::remove_file(target);
+        return Err(error);
+    }
+    file.sync_all()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -771,13 +906,16 @@ pub(crate) fn apply_and_commit<T>(
     let PlannedTxn {
         files,
         appends,
+        removals,
         deps,
         subject,
         verify,
         context,
         kind,
     } = planned;
-    if files.is_empty() && appends.iter().all(|append| append.suffix.is_empty())
+    if files.is_empty()
+        && appends.iter().all(|append| append.suffix.is_empty())
+        && removals.is_empty()
     {
         return Ok((None, context));
     }
@@ -791,9 +929,32 @@ pub(crate) fn apply_and_commit<T>(
             .filter(|append| !append.suffix.is_empty())
             .map(|append| relative_of(vault, &append.target)),
     );
+    relatives.extend(
+        removals
+            .iter()
+            .map(|removal| relative_of(vault, &removal.target)),
+    );
     relatives.sort();
     relatives.dedup();
     let old_head = git_head(vault, child_env).ok();
+
+    // Refuse stale deletes before the first write, including when the write
+    // batch itself is empty.
+    if let Err(error) = deps.validate(vault).and_then(|()| {
+        validate_removals(&removals)
+            .map_err(|message| changed_after_planning(message))
+    }) {
+        let stale = error.typed == Some(CaptureFailureKind::NoteChanged);
+        return Err(failure(
+            if stale { "stale_note" } else { "verify_failed" },
+            error.message,
+            if stale {
+                "re-run the command to replan from the latest files"
+            } else {
+                "inspect the vault and retry"
+            },
+        ));
+    }
 
     if !files.is_empty() {
         if let Err(error) =
@@ -865,8 +1026,55 @@ pub(crate) fn apply_and_commit<T>(
         }
     }
 
+    let mut applied_removals = Vec::new();
+    for removal in &removals {
+        if let Err(error) = validate_removals(std::slice::from_ref(removal)) {
+            let mut left = rollback_removals(&applied_removals, &[]);
+            left.extend(rollback_appends(&applied_appends));
+            left.extend(rollback_guarded(&files));
+            return Err(failure(
+                "stale_note",
+                format!(
+                    "could not remove {kind} file: {error}{}",
+                    rollback_note(&left)
+                ),
+                "re-run the command to replan from the latest files",
+            ));
+        }
+        match fs::remove_file(&removal.target) {
+            Ok(()) => applied_removals.push(AppliedRemoval {
+                target: removal.target.clone(),
+                original: removal.original.clone(),
+            }),
+            Err(error) => {
+                let mut left = rollback_removals(&applied_removals, &[]);
+                left.extend(rollback_appends(&applied_appends));
+                left.extend(rollback_guarded(&files));
+                return Err(failure(
+                    "verify_failed",
+                    format!("could not remove {}: {error}{}", removal.target.display(), rollback_note(&left)),
+                    "the write was rolled back; inspect the listed paths and retry",
+                ));
+            }
+        }
+    }
+    let pruned_directories = match prune_empty_directories(vault, &removals) {
+        Ok(directories) => directories,
+        Err((error, pruned)) => {
+            let mut left = rollback_removals(&applied_removals, &pruned);
+            left.extend(rollback_appends(&applied_appends));
+            left.extend(rollback_guarded(&files));
+            return Err(failure(
+                "verify_failed",
+                format!("could not prune directories after {kind} removal: {error}{}", rollback_note(&left)),
+                "the write was rolled back; inspect the listed paths and retry",
+            ));
+        }
+    };
+
     if let Err(message) = verify() {
         let mut left = rollback_appends(&applied_appends);
+        left.extend(rollback_removals(&applied_removals, &pruned_directories));
         left.extend(rollback_guarded(&files));
         return Err(failure(
             "verify_failed",
@@ -886,6 +1094,10 @@ pub(crate) fn apply_and_commit<T>(
         Ok(None) => {
             let unstage = unstage_paths(vault, child_env, &relatives);
             let mut left = rollback_appends(&applied_appends);
+            left.extend(rollback_removals(
+                &applied_removals,
+                &pruned_directories,
+            ));
             left.extend(rollback_guarded(&files));
             return Err(failure(
                 "verify_failed",
@@ -907,6 +1119,10 @@ pub(crate) fn apply_and_commit<T>(
                 _ => {
                     let unstage = unstage_paths(vault, child_env, &relatives);
                     let mut left = rollback_appends(&applied_appends);
+                    left.extend(rollback_removals(
+                        &applied_removals,
+                        &pruned_directories,
+                    ));
                     left.extend(rollback_guarded(&files));
                     return Err(failure(
                         "verify_failed",
@@ -1105,6 +1321,7 @@ mod tests {
         PlannedTxn {
             files,
             appends: Vec::new(),
+            removals: Vec::new(),
             deps,
             subject: "notebooks: test".to_string(),
             verify: Box::new(|| Ok(())),
@@ -1170,6 +1387,182 @@ mod tests {
         .expect("no-op");
         assert!(commit.is_none());
         assert_eq!(head(&vault), before);
+    }
+
+    fn removal(
+        vault: &Path,
+        relative: &str,
+        original: &[u8],
+    ) -> PlannedRemoval {
+        PlannedRemoval {
+            target: vault.join(relative),
+            original: original.to_vec(),
+        }
+    }
+
+    #[test]
+    fn removal_is_committed_with_staged_files_and_prunes_empty_nested_directories(
+    ) {
+        let (_temp, vault) = scratch();
+        let target = vault.join("album/tracks/field/value.md");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, b"generated track\n").unwrap();
+        git(&vault, &["add", "album/tracks/field/value.md"]);
+        git(&vault, &["commit", "-qm", "add generated track"]);
+        let mut planned = plan(
+            &vault,
+            staged(&vault, "host\n", "host+\n"),
+            deps("ancestor\n"),
+        );
+        planned.removals.push(removal(
+            &vault,
+            "album/tracks/field/value.md",
+            b"generated track\n",
+        ));
+
+        let (commit, ()) = apply_and_commit(&vault, &Vec::new(), planned)
+            .expect("rewrite and deletion commit together");
+        assert!(commit.is_some());
+        assert!(!target.exists());
+        assert!(!vault.join("album/tracks/field").exists());
+        assert!(!vault.join("album/tracks").exists());
+        assert!(vault.join("album").is_dir(), "root folder is retained");
+        let changed =
+            git(&vault, &["show", "--name-status", "--format=", "HEAD"]);
+        assert!(
+            changed
+                .lines()
+                .any(|line| line == "D\talbum/tracks/field/value.md"),
+            "{changed}"
+        );
+        assert!(
+            changed.lines().any(|line| line == "M\thost.md"),
+            "{changed}"
+        );
+    }
+
+    #[test]
+    fn stale_removal_preimage_refuses_before_any_staged_write() {
+        let (_temp, vault) = scratch();
+        let target = vault.join("album/tracks/value.md");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, b"changed\n").unwrap();
+        let mut planned = plan(
+            &vault,
+            staged(&vault, "host\n", "host+\n"),
+            deps("ancestor\n"),
+        );
+        planned.removals.push(removal(
+            &vault,
+            "album/tracks/value.md",
+            b"planned\n",
+        ));
+
+        let error = apply_and_commit(&vault, &Vec::new(), planned)
+            .expect_err("stale preimage");
+        assert_eq!(error.code, "stale_note");
+        assert_eq!(fs::read(&target).unwrap(), b"changed\n");
+        assert_eq!(
+            fs::read_to_string(vault.join("host.md")).unwrap(),
+            "host\n"
+        );
+        assert!(!vault.join("new_note.md").exists());
+    }
+
+    #[test]
+    fn verify_failure_restores_removed_bytes_and_pruned_directories() {
+        let (_temp, vault) = scratch();
+        let target = vault.join("album/tracks/field/value.md");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, b"exact\0preimage\n").unwrap();
+        let mut planned = plan(
+            &vault,
+            staged(&vault, "host\n", "host+\n"),
+            deps("ancestor\n"),
+        );
+        planned.removals.push(removal(
+            &vault,
+            "album/tracks/field/value.md",
+            b"exact\0preimage\n",
+        ));
+        planned.verify = Box::new(|| Err("forced verifier failure".to_owned()));
+
+        let error = apply_and_commit(&vault, &Vec::new(), planned)
+            .expect_err("verify fails");
+        assert_eq!(error.code, "verify_failed");
+        assert_eq!(fs::read(&target).unwrap(), b"exact\0preimage\n");
+        assert!(target.parent().unwrap().is_dir());
+        assert_eq!(
+            fs::read_to_string(vault.join("host.md")).unwrap(),
+            "host\n"
+        );
+        assert!(!vault.join("new_note.md").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commit_failure_restores_removal_and_unstages_it() {
+        let (_temp, vault) = scratch();
+        let target = vault.join("album/tracks/value.md");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, b"original\n").unwrap();
+        git(&vault, &["add", "album/tracks/value.md"]);
+        git(&vault, &["commit", "-qm", "add generated track"]);
+        let mut planned = plan(
+            &vault,
+            staged(&vault, "host\n", "host+\n"),
+            deps("ancestor\n"),
+        );
+        planned.removals.push(removal(
+            &vault,
+            "album/tracks/value.md",
+            b"original\n",
+        ));
+        crate::native::test_stub::write_executable_stub(
+            &vault.join(".git/hooks/pre-commit"),
+            "#!/bin/sh\nexit 1\n",
+        );
+
+        let error = apply_and_commit(&vault, &Vec::new(), planned)
+            .expect_err("commit fails");
+        assert_eq!(error.code, "verify_failed");
+        assert_eq!(fs::read(&target).unwrap(), b"original\n");
+        assert_eq!(git(&vault, &["diff", "--cached", "--name-only"]), "");
+    }
+
+    #[test]
+    fn rollback_does_not_overwrite_a_later_recreation() {
+        let (_temp, vault) = scratch();
+        let target = vault.join("album/tracks/value.md");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, b"later\n").unwrap();
+        let left = rollback_removals(
+            &[AppliedRemoval {
+                target: target.clone(),
+                original: b"original\n".to_vec(),
+            }],
+            &[],
+        );
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!(fs::read(&target).unwrap(), b"later\n");
+    }
+
+    #[test]
+    fn directory_pruning_stops_at_nonempty_and_retains_root_folder() {
+        let (_temp, vault) = scratch();
+        let target = vault.join("album/tracks/field/value.md");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, b"gone\n").unwrap();
+        fs::write(vault.join("album/tracks/keep.md"), b"keep\n").unwrap();
+        fs::remove_file(&target).unwrap();
+        let pruned = prune_empty_directories(
+            &vault,
+            &[removal(&vault, "album/tracks/field/value.md", b"gone\n")],
+        )
+        .expect("prune empty directories");
+        assert_eq!(pruned, vec![vault.join("album/tracks/field")]);
+        assert!(vault.join("album/tracks").is_dir());
+        assert!(vault.join("album").is_dir());
     }
 
     #[test]

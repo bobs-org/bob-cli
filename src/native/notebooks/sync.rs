@@ -217,6 +217,7 @@ fn planned_txn(
         subject: subject(files.len()),
         files,
         appends: Vec::new(),
+        removals: Vec::new(),
         deps: ReadDependencies::from_snapshot(snapshot),
         verify: verify_hosts_current(vault.to_path_buf(), hosts),
         context: SyncContext {

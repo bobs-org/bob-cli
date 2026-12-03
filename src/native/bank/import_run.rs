@@ -717,6 +717,7 @@ pub(crate) fn planned_txn(
     PlannedTxn {
         files,
         appends,
+        removals: Vec::new(),
         deps,
         subject,
         verify: Box::new(move || {
@@ -885,6 +886,7 @@ pub(crate) fn apply_with_restore(
                 Ok(PlannedTxn {
                     files: txn.files,
                     appends: txn.appends,
+                    removals: Vec::new(),
                     deps: txn.deps,
                     subject: txn.subject,
                     verify: txn.verify,

@@ -328,6 +328,7 @@ fn planned_txn(
     PlannedTxn {
         files,
         appends: Vec::new(),
+        removals: Vec::new(),
         deps: plan.dependencies,
         subject,
         verify: Box::new(move || {

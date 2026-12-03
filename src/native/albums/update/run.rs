@@ -675,6 +675,7 @@ pub(crate) fn run_standalone(
                             subject,
                             files: Vec::new(),
                             appends: Vec::new(),
+                            removals: Vec::new(),
                             deps: plan.deps.clone(),
                             verify: Box::new(|| Ok(())),
                             context,
@@ -716,6 +717,7 @@ pub(crate) fn run_standalone(
                         subject,
                         files,
                         appends: Vec::new(),
+                        removals: Vec::new(),
                         deps: plan.deps.clone(),
                         verify: Box::new(move || {
                             verify_installed(

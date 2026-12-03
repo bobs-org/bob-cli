@@ -333,6 +333,7 @@ fn planned_txn(vault: &Path, plan: CreatePlan) -> PlannedTxn<CreatePlan> {
         subject: format!("albums: create {}", slash(&plan.path)),
         files,
         appends: Vec::new(),
+        removals: Vec::new(),
         deps: plan.deps.clone(),
         verify: verify_create(vault.to_path_buf(), plan.clone(), hosts),
         context: plan,

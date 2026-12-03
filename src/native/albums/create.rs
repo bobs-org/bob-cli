@@ -1242,6 +1242,7 @@ mod tests {
         let txn = crate::native::host_catalog::PlannedTxn {
             files: staged_from_plan(&vault, &plan),
             appends: Vec::new(),
+            removals: Vec::new(),
             deps: plan.deps.clone(),
             subject: "albums: create eat.md".to_owned(),
             verify: Box::new(|| Ok(())),
@@ -1272,6 +1273,7 @@ mod tests {
         let txn = crate::native::host_catalog::PlannedTxn {
             files: staged_from_plan(&vault, &plan),
             appends: Vec::new(),
+            removals: Vec::new(),
             deps: plan.deps.clone(),
             subject: "albums: create eat.md".to_owned(),
             verify: Box::new(|| Err("forced verifier failure".to_owned())),
@@ -1301,6 +1303,7 @@ mod tests {
         let txn = crate::native::host_catalog::PlannedTxn {
             files: staged_from_plan(&vault, &plan),
             appends: Vec::new(),
+            removals: Vec::new(),
             deps: plan.deps.clone(),
             subject: "albums: create eat.md".to_owned(),
             verify: Box::new({

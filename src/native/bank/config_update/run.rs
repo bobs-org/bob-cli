@@ -425,6 +425,7 @@ pub(crate) fn run_standalone(
                     subject: plan::commit_subject(&plan),
                     files: Vec::new(),
                     appends: Vec::new(),
+                    removals: Vec::new(),
                     deps: ReadDependencies::default(),
                     verify: Box::new(|| Ok(())),
                     context: ApplyContext { plan },
@@ -444,6 +445,7 @@ pub(crate) fn run_standalone(
                 subject: plan::commit_subject(&plan),
                 files,
                 appends: Vec::new(),
+                removals: Vec::new(),
                 deps: ReadDependencies::default(),
                 verify: Box::new(move || {
                     verify_installed(&vault_path, &after, &after_fingerprint)
