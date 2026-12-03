@@ -5,8 +5,9 @@ summary:
   mute, then the unconfigured mute, then top-level area stem, then name hash;
   clients render the hue Bob reports.
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-10-28
+  superseded_by: decisions:areas-hang-from-the-vault-root
 ---
 
 **Applies to.** bob-cli catalog and JSON, Obsidian theme pills, Bob Mac Capture
@@ -46,3 +47,8 @@ client must wait for Bob's `hue` field.
 matching stems, or a client needs a hue before Bob can answer.
 
 Supersedes [[decisions:theme-hue-is-pin-exempt-area-hash]].
+
+Superseded in part: the "(parent `[[area]]`)" definition of a top-level area
+is retired; a top-level area is now an area note whose parent is the vault
+root `root.md` (`parent: "[[root]]"`). See
+[[decisions:areas-hang-from-the-vault-root]].

@@ -13,13 +13,15 @@ top-level area in that area's hue, and a `ROOT` kicker name the species. The
 title comes from the eligible H1, first alias, or stem; there are no crumbs
 and no walk rail. The authored `summary:` is the dek, with a `＋ Add summary`
 ghost when it is missing. A quiet lint chip names a stray `type:` or
-`parent:` and opens that key. LIFE shows each top-level area as a hue-dot
-chip from the cached areas report, and is absent (never empty, never zero)
-when the report is cold. TIME walks down from All time through this ISO
-year, quarter, and week to today, opening only notes that exist; missing
-period notes stay dashed and `aria-disabled`. The kit foot is the
-Properties [[cabinet]]. Branches (derived direct children LIFE and TIME do
-not show) and Areas (when `root.md` stores `[!areas]`) belong above it. No
+`parent:` and opens that key. The top-level areas are `root.md`'s direct
+children (`parent: "[[root]]"`); LIFE shows each as a hue-dot chip from
+the cached areas report, and is absent (never empty, never zero) when the
+report is cold. TIME walks down from All time through this ISO year,
+quarter, and week to today, opening only notes that exist; missing period
+notes stay dashed and `aria-disabled`. The kit foot is the Properties
+[[cabinet]]. Above it sit Branches (derived direct children LIFE and TIME
+do not show) and, on top, the Areas cabinet, which absorbs the whole-forest
+`[!areas]` catalog `bob areas sync` stores in `root.md`. No
 Today, Ready, or lane counts appear; `dash` owns operations. `-` arms the
 cabinet pick, `--` toggles Properties when it is the only rung, `=` focuses
 `summary`, and `+` opens the Property Editor. Painting reads local
@@ -27,5 +29,6 @@ metadata, confirmed source, and cached reports, and never writes or spawns
 bob. Missing data stays absent, never zero, and uncertain evidence restores
 native Properties. Not a [[root-parent]], a `root: true` project or its ROOT
 pill, a `[root:: NOTE]` field, the `area.md` type note, or `dash.md`. See
-`docs/reference/plugins/root-card.md` and
-[[decisions:vault-root-is-path-canonical]].
+`docs/reference/plugins/root-card.md`,
+[[decisions:vault-root-is-path-canonical]], and
+[[decisions:areas-hang-from-the-vault-root]].
