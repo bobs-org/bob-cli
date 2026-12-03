@@ -188,20 +188,25 @@ compare paired relative runs.
 | `plainDraft` cache is exact at text-change boundaries and is not reconstructed on highlight or selection | editor | `testRepeatedPlainDraftReadsDoNotReconstruct`, `testSetPlainDraftCachesExactTextWithoutReconstruction`, `testDirectAttributedAssignmentCachesText`, `testHighlightAndSelectionPreservePlainDraftCache`, `testUnicodeAndProgrammaticRewriteKeepExactCache`, `testNativeStyleAttributedWriteThenActionReadsCachedDraft` |
 | Preview output and held-state changes stay in the preview owner; the panel publishes only when preview visibility changes | preview | `testPreviewUpdatesStayInPreviewOwnerExceptForShellVisibility`; stale held outputs still fail current-draft and analysis-generation guards |
 | Completion selection, picker filter, and presentation refreshes stay in the completion owner; the panel publishes only deduplicated visibility and layout inputs | picker-index | `testCompletionSelectionAndPickerFilterStayInCompletionOwner` |
-| Initial picker indexes and presentations, large-list filtering, and parse-need selection run away from the main actor; only one pending job per lane survives | presentation worker | `testEveryPickerSourceKeepsSynchronousPresentationParity`, `testPreparationRunsOffMainAndMainActorRemainsAvailable`, `testNewPickerRequestReplacesThePendingRequest`, `testStaleDraftRejectsFinishedPickerPreparation`, `testClosedAndReopenedPickerAcceptsOnlyTheNewPreparation`, `testBobIdentityChangeRejectsFinishedPickerPreparation` |
+| Large picker filters hold last-good rows; the delayed cue never flashes on a fast answer; held rows cannot be accepted; first-open intent survives typing | picker-hold | `testLargeFilterHoldsRowsAndRejectsStaleAccept`, `testFastLargeFilterNeverShowsCue`, `testTypingBeforeFirstSettleKeepsOpenIntent`, `testUnrelatedSourceClearsHeldRows`, `testCaretChangeRejectsFinishedPreparation` |
+| Gap Note draft/recall stays in the Gap Note owner; the panel publishes only open/save/dismiss shell visibility | gap-note | `testFillInsteadPrefillsPinnedCaptureWithoutClosingPanel` |
+| Pending Close/Start labels stay truthful while submit stays refused | pending-preview-labels | `testInvalidBareXSelectionBlocksSubmissionAndClearsStaleCard`, `testStartPendingListPreviewsTrimmedDraftWithStartDisabled`, `testClosePendingListPreviewsTrimmedDraftWithCloseDisabled`, `testLogPendingPreviewsTrimmedDraftWithCloseDisabled` |
+| Initial picker indexes and presentations, large-list filtering, parse-need selection, and inline completion menu shaping run away from the main actor; only one pending job per lane survives | presentation worker | `testEveryPickerSourceKeepsSynchronousPresentationParity`, `testPreparationRunsOffMainAndMainActorRemainsAvailable`, `testNewPickerRequestReplacesThePendingRequest`, `testStaleDraftRejectsFinishedPickerPreparation`, `testClosedAndReopenedPickerAcceptsOnlyTheNewPreparation`, `testBobIdentityChangeRejectsFinishedPickerPreparation`, `testLatestFilterWinsAndReplacedWaiterIsNil`, `testInlineCompletionPreparationRunsOffMain` |
 
 ### Presentation worker (this phase)
 
 `CapturePresentationWorker` builds immutable source indexes and the first
 filtered row presentation away from the main actor. It also resolves parse
-picker-need priority from a small Sendable snapshot. The worker permits one
-active job and one replaceable pending job for each lane. It rechecks picker
-revision, generation, exact draft/caret, Bob identity, source, replacement
-range, filter, and source-specific scope before publishing. Revision-tagged
-cancellation leaves a newer request intact if it races with a close or draft
-change. Picker filters of
-80 candidates or fewer remain synchronous; larger lists use the worker. The
-`picker-index` signpost covers index construction and filtering on the worker.
+picker-need priority from a small Sendable snapshot and prepares place/task-type
+menus plus initial selection. The worker permits one active job and one
+replaceable pending job for each of the `analysis`, `picker`, and `completion`
+lanes. It rechecks picker revision, generation, exact draft/caret, Bob identity,
+source, replacement range, filter, and source-specific scope before publishing.
+Revision-tagged cancellation leaves a newer request intact if it races with a
+close or draft change. Picker filters of 80 candidates or fewer remain
+synchronous; larger lists use the worker and hold last-good rows until the
+authorized filter settles. The `picker-index` signpost covers index construction
+and filtering; `completion-prepare` covers off-main menu grouping.
 
 The deterministic hosted tests pin presentation parity for every picker
 source, off-main execution while the MainActor stays responsive, pending-job
