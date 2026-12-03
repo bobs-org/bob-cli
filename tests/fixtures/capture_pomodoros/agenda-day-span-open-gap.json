@@ -73,6 +73,180 @@
       "minutes": 90,
       "start": "07:00"
     },
+    "start_now": {
+      "gesture": "=",
+      "steps": [
+        {
+          "adds_minutes": 40,
+          "display": {
+            "adds": "+40m",
+            "gaps": "1h 10m",
+            "spoken": "Starting now begins at 09:10 and adds 40 minutes of gap time; today's gaps become 1 hour 10 minutes.",
+            "tooltip": "= now starts at 09:10 · adds 40m (08:30–09:10) · gaps 30m → 1h 10m"
+          },
+          "from": "08:30",
+          "gaps_minutes": 70,
+          "start": "09:10",
+          "through": "09:10"
+        },
+        {
+          "adds_minutes": 45,
+          "display": {
+            "adds": "+45m",
+            "gaps": "1h 15m",
+            "spoken": "Starting now begins at 09:15 and adds 45 minutes of gap time; today's gaps become 1 hour 15 minutes.",
+            "tooltip": "= now starts at 09:15 · adds 45m (08:30–09:15) · gaps 30m → 1h 15m"
+          },
+          "from": "08:30",
+          "gaps_minutes": 75,
+          "start": "09:15",
+          "through": "09:15"
+        },
+        {
+          "adds_minutes": 50,
+          "display": {
+            "adds": "+50m",
+            "gaps": "1h 20m",
+            "spoken": "Starting now begins at 09:20 and adds 50 minutes of gap time; today's gaps become 1 hour 20 minutes.",
+            "tooltip": "= now starts at 09:20 · adds 50m (08:30–09:20) · gaps 30m → 1h 20m"
+          },
+          "from": "08:30",
+          "gaps_minutes": 80,
+          "start": "09:20",
+          "through": "09:20"
+        },
+        {
+          "adds_minutes": 55,
+          "display": {
+            "adds": "+55m",
+            "gaps": "1h 25m",
+            "spoken": "Starting now begins at 09:25 and adds 55 minutes of gap time; today's gaps become 1 hour 25 minutes.",
+            "tooltip": "= now starts at 09:25 · adds 55m (08:30–09:25) · gaps 30m → 1h 25m"
+          },
+          "from": "08:30",
+          "gaps_minutes": 85,
+          "start": "09:25",
+          "through": "09:25"
+        },
+        {
+          "adds_minutes": 60,
+          "display": {
+            "adds": "+1h 00m",
+            "gaps": "1h 30m",
+            "spoken": "Starting now begins at 09:30 and adds 1 hour of gap time; today's gaps become 1 hour 30 minutes.",
+            "tooltip": "= now starts at 09:30 · adds 1h 00m (08:30–09:30) · gaps 30m → 1h 30m"
+          },
+          "from": "08:30",
+          "gaps_minutes": 90,
+          "start": "09:30",
+          "through": "09:30"
+        },
+        {
+          "adds_minutes": 65,
+          "display": {
+            "adds": "+1h 05m",
+            "gaps": "1h 35m",
+            "spoken": "Starting now begins at 09:35 and adds 1 hour 5 minutes of gap time; today's gaps become 1 hour 35 minutes.",
+            "tooltip": "= now starts at 09:35 · adds 1h 05m (08:30–09:35) · gaps 30m → 1h 35m"
+          },
+          "from": "08:30",
+          "gaps_minutes": 95,
+          "start": "09:35",
+          "through": "09:35"
+        },
+        {
+          "adds_minutes": 70,
+          "display": {
+            "adds": "+1h 10m",
+            "gaps": "1h 40m",
+            "spoken": "Starting now begins at 09:40 and adds 1 hour 10 minutes of gap time; today's gaps become 1 hour 40 minutes.",
+            "tooltip": "= now starts at 09:40 · adds 1h 10m (08:30–09:40) · gaps 30m → 1h 40m"
+          },
+          "from": "08:30",
+          "gaps_minutes": 100,
+          "start": "09:40",
+          "through": "09:40"
+        },
+        {
+          "adds_minutes": 75,
+          "display": {
+            "adds": "+1h 15m",
+            "gaps": "1h 45m",
+            "spoken": "Starting now begins at 09:45 and adds 1 hour 15 minutes of gap time; today's gaps become 1 hour 45 minutes.",
+            "tooltip": "= now starts at 09:45 · adds 1h 15m (08:30–09:45) · gaps 30m → 1h 45m"
+          },
+          "from": "08:30",
+          "gaps_minutes": 105,
+          "start": "09:45",
+          "through": "09:45"
+        },
+        {
+          "adds_minutes": 80,
+          "display": {
+            "adds": "+1h 20m",
+            "gaps": "1h 50m",
+            "spoken": "Starting now begins at 09:50 and adds 1 hour 20 minutes of gap time; today's gaps become 1 hour 50 minutes.",
+            "tooltip": "= now starts at 09:50 · adds 1h 20m (08:30–09:50) · gaps 30m → 1h 50m"
+          },
+          "from": "08:30",
+          "gaps_minutes": 110,
+          "start": "09:50",
+          "through": "09:50"
+        },
+        {
+          "adds_minutes": 85,
+          "display": {
+            "adds": "+1h 25m",
+            "gaps": "1h 55m",
+            "spoken": "Starting now begins at 09:55 and adds 1 hour 25 minutes of gap time; today's gaps become 1 hour 55 minutes.",
+            "tooltip": "= now starts at 09:55 · adds 1h 25m (08:30–09:55) · gaps 30m → 1h 55m"
+          },
+          "from": "08:30",
+          "gaps_minutes": 115,
+          "start": "09:55",
+          "through": "09:55"
+        },
+        {
+          "adds_minutes": 90,
+          "display": {
+            "adds": "+1h 30m",
+            "gaps": "2h 00m",
+            "spoken": "Starting now begins at 10:00 and adds 1 hour 30 minutes of gap time; today's gaps become 2 hours.",
+            "tooltip": "= now starts at 10:00 · adds 1h 30m (08:30–10:00) · gaps 30m → 2h 00m"
+          },
+          "from": "08:30",
+          "gaps_minutes": 120,
+          "start": "10:00",
+          "through": "10:00"
+        },
+        {
+          "adds_minutes": 95,
+          "display": {
+            "adds": "+1h 35m",
+            "gaps": "2h 05m",
+            "spoken": "Starting now begins at 10:05 and adds 1 hour 35 minutes of gap time; today's gaps become 2 hours 5 minutes.",
+            "tooltip": "= now starts at 10:05 · adds 1h 35m (08:30–10:05) · gaps 30m → 2h 05m"
+          },
+          "from": "08:30",
+          "gaps_minutes": 125,
+          "start": "10:05",
+          "through": "10:05"
+        },
+        {
+          "adds_minutes": 100,
+          "display": {
+            "adds": "+1h 40m",
+            "gaps": "2h 10m",
+            "spoken": "Starting now begins at 10:10 and adds 1 hour 40 minutes of gap time; today's gaps become 2 hours 10 minutes.",
+            "tooltip": "= now starts at 10:10 · adds 1h 40m (08:30–10:10) · gaps 30m → 2h 10m"
+          },
+          "from": "08:30",
+          "gaps_minutes": 130,
+          "start": "10:10",
+          "through": "10:10"
+        }
+      ]
+    },
     "state": "open_gap",
     "tracked": {
       "minutes": 60,

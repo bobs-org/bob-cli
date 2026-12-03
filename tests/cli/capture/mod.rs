@@ -133,6 +133,7 @@ mod root_home;
 mod routing;
 mod sections;
 mod snooze;
+mod start_now;
 mod sub_bullet;
 mod successor_compatibility;
 mod successor_integration;

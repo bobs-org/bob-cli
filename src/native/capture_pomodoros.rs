@@ -329,6 +329,7 @@ fn list_capture_pomodoros(
                         agenda_date,
                         now,
                         &BTreeMap::new(),
+                        None,
                     )
                 }),
                 headline: request.include_tasks.then_some(None),
@@ -561,7 +562,14 @@ fn list_capture_pomodoros(
                 Some((output.entry.line, hue.name().to_string()))
             })
             .collect::<BTreeMap<_, _>>();
-        day_span_value(&contents, &scan, agenda_date, now, &hues_by_line)
+        day_span_value(
+            &contents,
+            &scan,
+            agenda_date,
+            now,
+            &hues_by_line,
+            Some((request.bob_dir.as_path(), day_file.as_path())),
+        )
     });
 
     let subject = crate::native::intentions::NoteSubject::resolve(
@@ -602,13 +610,18 @@ fn list_capture_pomodoros(
 /// Build the shared Gap Time block from the daily note and its existing
 /// Pomodoro scan. `hues_by_line` is sourced from the agenda's already-resolved
 /// home chips; closed rows intentionally keep a null hue on this lightweight
-/// path.
+/// path. `start_now_context` is `Some((bob_dir, day_file))` only for the
+/// `--tasks` agenda path, where today's open-gap block gains the additive
+/// `start_now` projection; every other caller passes `None` to keep the
+/// schema-1 block byte-identical.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn day_span_value(
     contents: &str,
     scan: &PomodoroScan,
     date: NaiveDate,
     now: NaiveDateTime,
     hues_by_line: &BTreeMap<usize, String>,
+    start_now_context: Option<(&Path, &Path)>,
 ) -> Value {
     let is_today = date == now.date();
     let as_of = is_today.then(|| wall_rfc3339_now(now));
@@ -637,11 +650,28 @@ pub(crate) fn day_span_value(
     );
     let notes =
         crate::native::gap_notes::join_contents(&day, contents, threshold);
+    let start_now = start_now_context.and_then(|(bob_dir, day_file)| {
+        let day_relative = day_file
+            .strip_prefix(bob_dir)
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|_| day_file.to_path_buf());
+        crate::native::day_span::start_now::start_now_value(
+            contents,
+            scan,
+            date,
+            now,
+            bob_dir,
+            &day_relative,
+            &rows,
+            &day,
+        )
+    });
     crate::native::day_span::schema::to_json_value_with_notes(
         &day,
         as_of.as_deref(),
         is_today,
         notes.as_ref(),
+        start_now.as_ref(),
     )
 }
 

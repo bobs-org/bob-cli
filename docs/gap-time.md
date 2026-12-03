@@ -162,6 +162,33 @@ paint its segments and display fields without recalculating geometry.
   byte-identical to schema 1 without notes.
 - `span.end` renders end-of-day as `24:00`, never `00:00`. Capture retains
   its existing `0000` label.
+- `start_now` is present only on `bob capture-pomodoros --tasks`, only for
+  today, and only while `state == "open_gap"`:
+  ```json
+  "start_now": {
+    "gesture": "=",
+    "steps": [
+      {"through": "09:30", "start": "09:30", "from": "09:03",
+       "adds_minutes": 27, "gaps_minutes": 122,
+       "display": {"adds": "+27m", "gaps": "2h 02m",
+         "tooltip": "= now starts at 09:30 · adds 27m (09:03–09:30) · gaps 1h 35m → 2h 02m",
+         "spoken": "Starting now begins at 09:30 and adds 27 minutes of gap time; today's gaps become 2 hours 2 minutes."}}
+    ]
+  }
+  ```
+  Each step is one window of wall minutes ending at `through` (inclusive) in
+  which a bare `=` would write the same `start`. Steps run from the `as_of`
+  minute to the earlier of `as_of` + 60 minutes and `23:59`, in order. Bob
+  computes each step with the start writer's own resolution
+  (`compute_pomodoro_start_range` ceil plus the unnamed-start MEET join), then
+  adds one hypothetical open session at that start and evaluates the Gap Time
+  engine at the later of the window's first minute and `start`: `adds_minutes`
+  is the gap delta and `gaps_minutes` the resulting total. There is never a
+  second formula. A window where the resolver would refuse carries
+  `"start": null` and no numbers. Whether a future placeholder exists does not
+  change the projection. Clients select the first step whose `through` is
+  greater than or equal to their live wall minute; when no step applies, or
+  the selected step has a null `start`, they show the open-gap fallback.
 
 ### Numbered-catalog boundary
 
@@ -213,6 +240,9 @@ Copy (exact strings, shared everywhere):
 | Open gap tooltip   | `Open gap since 17:10 · 35m · counts once the next session starts · click to copy x=~1710` |
 | Session tooltip    | `BUILD 11:00–11:25 · 25m · bob`; off-clock reads `◌ MEET 08:30–08:45 · 15m off-clock · love` |
 | Running tooltip    | `BUILD running since 17:20 · 25m so far`                     |
+| Start-now visible  | `= now +27m → 2h 02m`                                        |
+| Start-now tooltip  | `= now starts at 09:30 · adds 27m (09:03–09:30) · gaps 1h 35m → 2h 02m` |
+| Start-now spoken   | `Starting now begins at 09:30 and adds 27 minutes of gap time; today's gaps become 2 hours 2 minutes.` |
 | No span            | fact `–`; no ribbon row                                      |
 
 Rules for every surface:
@@ -299,9 +329,12 @@ carry no ribbons. See [Daily Stats](stats.md).
 `bob capture-pomodoros --tasks` adds the live `day_span` block from the same
 daily-note read and Pomodoro scan it already uses for the agenda. Today's block
 includes the pinned RFC 3339 `as_of`; older clients can ignore the additive
-schema-1 field. Human output paints that block as a colored text ribbon on a
-TTY and plain text when piped. A missing day span prints the engine's no-span
-summary.
+schema-1 field. While an open gap is live, today's block also carries the
+additive, today-only `day_span.start_now` projection: the exact Gap Time cost
+of starting a bare `=` right now, computed with the start writer's own
+resolution. Human output is unchanged and still paints the `day_span` block as
+a colored text ribbon on a TTY and plain text when piped. A missing day span
+prints the engine's no-span summary.
 
 `bob pomodoro -g/--gaps` prints `[GAPS <minutes>m <coverage>%]` only when the
 idle line is active and the day has a span. Gap Time stays settled: a live open

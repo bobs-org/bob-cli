@@ -172,6 +172,7 @@ impl<'a> SpanCache<'a> {
                     self.as_of.as_deref(),
                     *date == self.today,
                     notes.as_ref(),
+                    None,
                 )
             })
             .collect()

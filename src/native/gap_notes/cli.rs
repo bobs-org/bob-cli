@@ -477,6 +477,7 @@ fn execute_list(matches: &ArgMatches) -> Result<ListReport, GapError> {
         as_of.as_deref(),
         date == today,
         join.as_ref(),
+        None,
     );
     Ok(ListReport {
         schema_version: SCHEMA_VERSION,

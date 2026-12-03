@@ -1060,6 +1060,30 @@ pub(super) fn plan_pomodoro_start_item(
     }
     let start_vault =
         SnapshotCloseVault::from_planner(planner, &request.bob_dir);
+    // Bare `=` shares its start resolution with the `day_span.start_now`
+    // projection: the writer and the projection both call
+    // `bare_start_interval_with`, so the ribbon promises what `=` writes.
+    // A missing placeholder still refuses here; the projection keeps the
+    // ceil because the gap cost does not depend on which row starts.
+    let (start, end, duration_minutes, time_range) = if spec.raw.is_empty() {
+        let (raw_start, raw_end) = bare_start_interval_with(
+            Path::new(&rel),
+            &staged,
+            &scan,
+            now,
+            Some(&start_vault),
+        )?;
+        let start_mod = raw_start.rem_euclid(1440);
+        let end_mod = raw_end.rem_euclid(1440);
+        let start_text = format!("{:02}{:02}", start_mod / 60, start_mod % 60);
+        let end_text = format!("{:02}{:02}", end_mod / 60, end_mod % 60);
+        let duration =
+            u64::try_from((raw_end - raw_start).max(0)).unwrap_or(25);
+        let range = format!("(**{start_text}-{end_text}** [t:: {duration}m])");
+        (start_text, end_text, duration, range)
+    } else {
+        (start, end, duration_minutes, time_range)
+    };
     let Some(entry) = unnamed_start_target_with(
         Path::new(&rel),
         &staged,

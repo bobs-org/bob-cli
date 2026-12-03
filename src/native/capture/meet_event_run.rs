@@ -335,6 +335,75 @@ pub(crate) fn unnamed_start_target_with<'a, V: CloseVault + ?Sized>(
     capture_pomodoros::next_future_pomodoro(scan)
 }
 
+/// The `[start, end)` a bare `=` would write at wall minute `now` on this day.
+///
+/// This is the single start-resolution helper both the real start writer and
+/// the `day_span.start_now` projection call: `compute_pomodoro_start_range`
+/// ceil logic plus the unnamed-start MEET join. It never checks for a future
+/// placeholder: a missing placeholder refuses in the writer (no target) but
+/// leaves the projection on the ceil, since the gap cost does not depend on
+/// which placeholder starts.
+pub(crate) fn bare_start_interval_with<V: CloseVault + ?Sized>(
+    day_relative: &Path,
+    contents: &str,
+    scan: &capture_pomodoros::PomodoroScan,
+    now: chrono::NaiveDateTime,
+    vault: Option<&V>,
+) -> Result<(i64, i64), CaptureError> {
+    use chrono::Timelike;
+    let spec = PomodoroStartSpec {
+        raw: String::new(),
+        duration_units: 5,
+        offset_units: 0,
+        later_units: 0,
+        drop: Vec::new(),
+    };
+    let start_raw = start_block_minute(now, &spec)?;
+    if start_raw < 0 {
+        // Reuse the writer's own past-midnight refusal for the message.
+        return match super::pomodoro_start::compute_pomodoro_start_range(
+            now, &spec,
+        ) {
+            Ok(_) => Err(CaptureError::usage(
+                "Pomodoro start suffix is too large; use a smaller duration or offset",
+            )),
+            Err(error) => Err(error),
+        };
+    }
+    let now_min =
+        i32::try_from(now.hour() * 60 + now.minute()).unwrap_or_default();
+    if let Some(entry) = meet_overlapping_start_block_with(
+        day_relative,
+        contents,
+        scan,
+        start_raw,
+        now,
+        vault,
+    ) {
+        let index = entry.line.checked_sub(1).ok_or_else(|| {
+            CaptureError::io(
+                "Pomodoro capture invariant failed: started entry is out of range",
+            )
+        })?;
+        if let Some(run) = compute_event_run_with(
+            day_relative,
+            contents,
+            index,
+            None,
+            now_min,
+            vault,
+        ) {
+            let closed_end = latest_closed_end(contents);
+            let clamped_start = match closed_end {
+                Some(end) if end > run.start_min && end < run.end_min => end,
+                _ => run.start_min,
+            };
+            return Ok((i64::from(clamped_start), i64::from(run.end_min)));
+        }
+    }
+    Ok((start_raw, start_raw + 25))
+}
+
 /// End, on the day's timeline, of today's latest closed timed session.
 fn latest_closed_end(contents: &str) -> Option<i32> {
     let scan = capture_pomodoros::scan(contents);

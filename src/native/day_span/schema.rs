@@ -31,7 +31,7 @@ fn open_hint(day: &DaySpan) -> Option<String> {
     }
 }
 
-fn format_hhmm_colon(minutes: i64) -> String {
+pub(crate) fn format_hhmm_colon(minutes: i64) -> String {
     let minutes = minutes.clamp(0, 1440);
     if minutes == 1440 {
         return "24:00".to_string();
@@ -39,7 +39,7 @@ fn format_hhmm_colon(minutes: i64) -> String {
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
-fn format_long(minutes: i64) -> String {
+pub(crate) fn format_long(minutes: i64) -> String {
     let minutes = minutes.max(0);
     let hours = minutes / 60;
     let rest = minutes % 60;
@@ -164,17 +164,20 @@ pub(crate) fn to_json_value(
     as_of: Option<&str>,
     is_today: bool,
 ) -> Value {
-    to_json_value_with_notes(day, as_of, is_today, None)
+    to_json_value_with_notes(day, as_of, is_today, None, None)
 }
 
 /// Schema-1 writer with an optional read-time join. `notes` is `Some`
 /// only when the daily note has a real `## Gaps` section; empty arrays
-/// and empty note lists are omitted.
+/// and empty note lists are omitted. `start_now` is `Some` only for today's
+/// `open_gap` agenda block; it is omitted otherwise to keep every other
+/// producer byte-identical.
 pub(crate) fn to_json_value_with_notes(
     day: &DaySpan,
     as_of: Option<&str>,
     is_today: bool,
     notes: Option<&Join>,
+    start_now: Option<&Value>,
 ) -> Value {
     let mut root = Map::new();
     root.insert("version".to_string(), Value::from(1));
@@ -472,6 +475,10 @@ pub(crate) fn to_json_value_with_notes(
 
     if let Some(notes) = notes {
         root.insert("gap_notes".to_string(), gap_notes_value(day, notes));
+    }
+
+    if let Some(start_now) = start_now {
+        root.insert("start_now".to_string(), start_now.clone());
     }
 
     Value::Object(root)
@@ -813,6 +820,7 @@ mod tests {
             &day,
             Some("2026-11-29T08:30:00-05:00"),
             true,
+            None,
             None,
         );
         assert_eq!(plain, wrapped);

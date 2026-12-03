@@ -129,6 +129,7 @@ fn idle_line(
             date,
             bob_env::current_datetime(),
             &BTreeMap::new(),
+            None,
         );
         match (
             day_span.get("span").filter(|span| !span.is_null()),

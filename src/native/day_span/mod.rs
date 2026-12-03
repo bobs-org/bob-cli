@@ -14,6 +14,7 @@ pub(crate) mod catalog;
 pub(crate) mod compute;
 pub(crate) mod interval;
 pub(crate) mod schema;
+pub(crate) mod start_now;
 pub(crate) mod stretch;
 #[cfg(test)]
 mod vector_tests;

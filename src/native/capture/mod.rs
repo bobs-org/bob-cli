@@ -194,7 +194,7 @@ pub(crate) use existing_task_link::{
     ExistingTaskLinkOutcome, TodayPomodoroRow,
 };
 pub(crate) use meet_event_run::{
-    unnamed_start_target, unnamed_start_target_with,
+    bare_start_interval_with, unnamed_start_target, unnamed_start_target_with,
 };
 pub(crate) use output::{CaptureError, CaptureFailureKind, Placement};
 pub(crate) use plan::{format_task_line, inbox_route, route_label};
