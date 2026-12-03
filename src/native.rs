@@ -174,6 +174,7 @@ mod templater;
 #[cfg(test)]
 pub(crate) mod test_stub;
 pub(crate) mod url_routing;
+#[path = "native/vault_cache.rs"]
 pub(crate) mod vault_cache;
 mod vault_clobber;
 pub(crate) mod vault_git;
