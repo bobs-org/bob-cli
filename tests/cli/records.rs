@@ -4104,11 +4104,11 @@ fn tidy_restamps_dated_album_notes_with_additive_json_and_one_commit() {
     let diff = restamped["diff"].as_str().expect("dry-run diff");
     assert!(diff.contains("- 2026-11-15: Seeded the garden"), "{diff}");
     assert!(
-        diff.contains("+ *2026-11-15 00:00* — Seeded the garden"),
+        diff.contains("+- *2026-11-15 00:00* — Seeded the garden"),
         "{diff}"
     );
     assert!(
-        diff.contains("+ *2026-11-15 08:05* — Call from Pat"),
+        diff.contains("+- *2026-11-15 08:05* — Call from Pat"),
         "{diff}"
     );
 
