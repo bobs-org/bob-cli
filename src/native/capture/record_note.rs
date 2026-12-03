@@ -62,6 +62,7 @@ pub(super) fn plan_record_note_item(
             intent,
             clip_sites,
             clip_rows,
+            now,
             today,
             planner,
             record_context,
@@ -390,6 +391,7 @@ fn plan_record_update_item(
     intent: RecordNoteIntent,
     clip_sites: Vec<PlannedClipSite>,
     clip_rows: HashMap<usize, Vec<String>>,
+    now: chrono::NaiveDateTime,
     today: NaiveDate,
     planner: &mut CaptureBatchPlanner,
     record_context: &mut CaptureRecordContext,
@@ -452,7 +454,7 @@ fn plan_record_update_item(
         original: &original,
         fields: &field_inputs,
         notes: &notes,
-        today,
+        now,
     }) {
         Ok(plan) => plan,
         Err(error) => {

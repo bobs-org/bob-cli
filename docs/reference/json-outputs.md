@@ -121,7 +121,7 @@ bob capture -f json --dry-run -- "$(printf '%s\n' 'Went back, still great @eat/n
 ```
 
 ```text { .no-copy title="Output (selected fields)" }
-{"ok":true,"dry_run":true,"kind":"record_update","placement":"updated","relative_target":"eat/ninja_sushi.md","note_files":[{"path":"eat/ninja_sushi.md","action":"update","record_type":"restaurant","properties":[{"key":"status","label":"Status","value":"liked","display":"💚 Liked","source":"typed","before":"to_try","before_display":"🔖 To try"}],"markdown":"---\n…\n","lines":[{"text":"- 2026-10-20: Went back, still great","depth":0,"change":"added"}]}]}
+{"ok":true,"dry_run":true,"kind":"record_update","placement":"updated","relative_target":"eat/ninja_sushi.md","note_files":[{"path":"eat/ninja_sushi.md","action":"update","record_type":"restaurant","properties":[{"key":"status","label":"Status","value":"liked","display":"💚 Liked","source":"typed","before":"to_try","before_display":"🔖 To try"}],"markdown":"---\n…\n","lines":[{"text":"- *2026-10-20 09:05* — Went back, still great","depth":0,"change":"added"}]}]}
 ```
 
 Lists are arrays; numbers stay numeric; dates, links, URLs are strings.

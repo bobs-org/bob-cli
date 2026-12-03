@@ -699,8 +699,15 @@ walk line as its first body line. The `‹` and `›` links follow the album's
 title order; `↑` opens the album. A one-record album has only the `↑` link.
 The position and album size render live and are never stored. `created` uses Bob's configured timezone and
 `BOB_NOW` when set. `## Notes` exists only when the new note holds ordinary
-bullets. With `dated_notes: true`, each first-level note bullet gets today's
-date; nested bullets stay nested. A whole-bold first-level container with
+bullets. With `dated_notes: true`, each first-level ordinary note bullet
+carries the write minute as an italic lead: `- *YYYY-MM-DD HH:MM* — body`
+(local time, seconds truncated; `BOB_NOW` when set). A note that already
+reads `*YYYY-MM-DD HH:MM* — body` with a valid minute and nonblank body is
+kept verbatim; a `YYYY-MM-DD: body` (or `YYYY-MM-DD HH:MM: body`) lead with
+a valid calendar date and nonblank body is rewritten to the italic lead
+(`00:00` when no time was typed, so a backdated note keeps its own date);
+anything else is stamped with the write minute. Nested bullets stay nested
+and unstamped. A whole-bold first-level container with
 nested bullets becomes a `##` group with the authored title preserved. Plain uppercase group bullets remain ordinary content and do not create
 groups. A note with no ordinary bullets and
 no sections contains only its walk line:
@@ -774,7 +781,9 @@ Ramen Nagi @eat/
 
 That writes `eat/ramen_nagi.md` with the same Markdown `bob records new`
 would plan. First-level `key:: value` bullets set fields; other first-level
-bullets become notes. `@eat/^ramen-nagi` sets an explicit stem.
+bullets become notes. Notes carry the same italic write-minute stamp as
+`bob records new` — one clock read per gesture, so every record a batch
+creates or updates shares the minute. `@eat/^ramen-nagi` sets an explicit stem.
 `@eat/ramen_nagi` without a caret updates the existing record: parent text
 is the first note, only supplied fields change, and unrelated bytes stay
 put. `capture-parse` and `bob capture --dry-run` show the same planned
@@ -846,7 +855,11 @@ Update one record with repeated `-s/--set KEY=VALUE` fields and optional repeate
 update. An explicitly empty optional field removes its key, while an empty required
 field is refused with exit 2. Notes append under the existing `## Notes` section;
 otherwise Bob creates the section at the top of the body, before the first
-other `##` section. Notes are dated when the record type opts in:
+other `##` section. In albums with `dated_notes: true`, every appended note
+carries the write minute as an italic lead. Backdate by typing the date
+first: `-n '2025-07-03: Lunch'` writes `- *2025-07-03 00:00* — Lunch`, and
+`-n '2025-07-03 18:30: Dinner'` writes `- *2025-07-03 18:30* — Dinner`. A
+note that already carries a valid italic stamp is kept verbatim:
 
 ```sh
 bob records update restaurant ninja_sushi \

@@ -219,13 +219,14 @@ fn build_payload(
     catalog: &mut RecordCatalog,
 ) -> Result<Value, String> {
     let record_type = kind.record_type();
-    let today = bob_env::current_datetime().date();
+    let now = bob_env::current_datetime();
+    let today = now.date();
     let plan = plan_update(PlanUpdateRequest {
         target,
         original: contents,
         fields: &[],
         notes: &[],
-        today,
+        now,
     })
     .ok();
     let mapping = parse_frontmatter_mapping(contents);

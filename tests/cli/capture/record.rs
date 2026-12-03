@@ -189,7 +189,7 @@ fn capture_record_dry_run_and_commit_share_markdown() {
     assert!(markdown.contains("category: \"Ramen\""));
     assert!(markdown.contains("location: \"Clark\""));
     assert!(markdown.contains("visited: 2026-10-07"));
-    assert!(markdown.contains("- 2026-10-07: Spicy tuna was great."));
+    assert!(markdown.contains("- *2026-10-07 13:40* — Spicy tuna was great."));
     assert!(markdown.contains("[[eat|↑ Restaurants]]"), "{markdown}");
     assert_eq!(files[0]["lines"][0]["text"], "[[eat|↑ Restaurants]]");
     assert!(dry_json
@@ -1010,12 +1010,12 @@ fn record_parent_clips_file_create_and_update_text_into_notes() {
     let created = files[0]["markdown"].as_str().expect("created markdown");
     let updated = files[1]["markdown"].as_str().expect("updated markdown");
     assert!(
-        created.contains("## Notes\n\n- 2026-10-07: copied evidence"),
+        created.contains("## Notes\n\n- *2026-10-07 13:40* — copied evidence"),
         "{created}"
     );
     assert!(
         updated
-            .contains("- 2026-10-07: Revisited\n- 2026-10-07: copied evidence"),
+            .contains("- *2026-10-07 13:40* — Revisited\n- *2026-10-07 13:40* — copied evidence"),
         "{updated}"
     );
 }
@@ -1056,7 +1056,7 @@ fn record_clip_sites_nest_under_notes_slots_and_sections() {
         .expect("record markdown");
     assert!(
         markdown.contains(
-            "- 2026-10-07: First visit\n  - Detailed plan\n    - \\[ ] copied checkbox\n    - copied evidence\n  - \\[ ] copied checkbox\n  - copied evidence"
+            "- *2026-10-07 13:40* — First visit\n  - Detailed plan\n    - \\[ ] copied checkbox\n    - copied evidence\n  - \\[ ] copied checkbox\n  - copied evidence"
         ),
         "child clip nests under its note and parent clip follows its subtree:\n{markdown}"
     );
@@ -1066,7 +1066,8 @@ fn record_clip_sites_nest_under_notes_slots_and_sections() {
     );
     assert!(
         markdown.contains("## Notes")
-            && markdown.contains("- 2026-10-07: \\[ ] copied checkbox"),
+            && markdown
+                .contains("- *2026-10-07 13:40* — \\[ ] copied checkbox"),
         "a marker-only note slot is replaced by clipboard rows:\n{markdown}"
     );
 }
@@ -1469,7 +1470,7 @@ fn capture_update_one_line_append_shares_dry_run_and_commit_bytes() {
     assert_eq!(files[0]["path"], "eat/ninja_sushi.md");
     let markdown = files[0]["markdown"].as_str().expect("markdown");
     assert!(
-        markdown.contains("- 2026-10-07: Went back, still great"),
+        markdown.contains("- *2026-10-07 13:40* — Went back, still great"),
         "dated parent note: {markdown}"
     );
     assert!(
@@ -1643,7 +1644,7 @@ fn capture_update_preserves_messy_note_bytes() {
         .replacen("location: \"Westfield\"\n", "location: \"Clark\"\n", 1)
         .replacen(
             "## Notes\n\n## Source",
-            "## Notes\n\n- 2026-10-07: Revisit was great\n\n## Source",
+            "## Notes\n\n- *2026-10-07 13:40* — Revisit was great\n\n## Source",
             1,
         );
     assert_eq!(markdown, expected);
@@ -1704,7 +1705,10 @@ fn capture_ordered_same_target_updates_accumulate() {
     let first = files[0]["markdown"].as_str().unwrap();
     let second = files[1]["markdown"].as_str().unwrap();
     assert!(first.contains("status: liked"), "{first}");
-    assert!(first.contains("- 2026-10-07: First revisit"), "{first}");
+    assert!(
+        first.contains("- *2026-10-07 13:40* — First revisit"),
+        "{first}"
+    );
     assert!(
         !first.contains("Westfield"),
         "first item does not see later fields: {first}"
@@ -1712,8 +1716,8 @@ fn capture_ordered_same_target_updates_accumulate() {
     assert!(second.contains("status: liked"), "{second}");
     assert!(second.contains("Westfield"), "{second}");
     assert!(
-        second.contains("- 2026-10-07: First revisit")
-            && second.contains("- 2026-10-07: Second revisit"),
+        second.contains("- *2026-10-07 13:40* — First revisit")
+            && second.contains("- *2026-10-07 13:40* — Second revisit"),
         "second item keeps the first note: {second}"
     );
     assert_eq!(
@@ -1763,7 +1767,7 @@ fn capture_create_then_update_aligns_parse_dry_run_and_commit() {
     assert!(created.contains("location: \"Clark\""), "{created}");
     assert!(created.contains("[[eat|↑ Restaurants]]"), "{created}");
     assert!(
-        created.contains("- 2026-10-07: Spicy tuna was great."),
+        created.contains("- *2026-10-07 13:40* — Spicy tuna was great."),
         "{created}"
     );
     assert!(!created.contains("Westfield"), "{created}");
@@ -1771,7 +1775,7 @@ fn capture_create_then_update_aligns_parse_dry_run_and_commit() {
     assert!(updated.contains("location: \"Westfield\""), "{updated}");
     assert!(updated.contains("[[eat|↑ Restaurants]]"), "{updated}");
     assert!(
-        updated.contains("- 2026-10-07: Went back for extra spice"),
+        updated.contains("- *2026-10-07 13:40* — Went back for extra spice"),
         "{updated}"
     );
     assert!(
@@ -1789,6 +1793,41 @@ fn capture_create_then_update_aligns_parse_dry_run_and_commit() {
         fs::read_to_string(vault.join("eat/ramen_nagi.md")).unwrap(),
         updated
     );
+}
+
+#[test]
+fn record_two_creates_in_one_draft_share_one_stamp() {
+    let (_temp, vault, config) = complete_fixture();
+    let draft = concat!(
+        "Ramen Nagi @eat/\n",
+        "- status:: liked\n",
+        "- category:: Ramen\n",
+        "- location:: Clark\n",
+        "- Spicy tuna was great.\n",
+        "\n",
+        "Udon House @eat/\n",
+        "- status:: liked\n",
+        "- category:: Udon\n",
+        "- location:: Westfield\n",
+        "- First visit\n",
+    );
+    let output = capture(&vault, &config, &["-f", "json", draft])
+        .output()
+        .expect("two record creates");
+    assert_success(&output);
+    let created = json_output(&output)["note_files"]
+        .as_array()
+        .expect("note_files")
+        .iter()
+        .map(|file| file["markdown"].as_str().expect("markdown").to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(created.len(), 2);
+    for markdown in &created {
+        assert!(
+            markdown.contains("- *2026-10-07 13:40* — "),
+            "one clock read per gesture: {markdown}"
+        );
+    }
 }
 
 #[test]
@@ -1890,7 +1929,7 @@ fn capture_update_empty_required_and_historical_warning() {
     assert!(
         fs::read_to_string(vault.join("eat/legacy.md"))
             .unwrap()
-            .contains("- 2026-10-07: Still good"),
+            .contains("- *2026-10-07 13:40* — Still good"),
         "warning does not block the update"
     );
 }
@@ -2603,7 +2642,7 @@ fn capture_update_inserts_notes_above_source() {
         .expect("markdown");
     assert!(
         markdown.contains(
-            "## Notes\n\n- 2026-10-07: Revisit was great\n\n## Source"
+            "## Notes\n\n- *2026-10-07 13:40* — Revisit was great\n\n## Source"
         ),
         "Notes inserted above Source: {markdown}"
     );

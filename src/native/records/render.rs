@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 
 use super::super::capture_project_note::normalize_project_section_title;
+use super::note_stamp::stamp_note_text;
 use super::schema::{
     validate_field_input, FieldInputState, RecordDiagnostic,
     RecordDiagnosticCode, RecordField, RecordScalar, RecordType, RecordValue,
@@ -46,9 +47,10 @@ impl RecordNoteInput {
 }
 
 /// Everything `render_record` needs. Dates arrive resolved: `created` is the
-/// already-formatted frontmatter timestamp, `note_date` is the `YYYY-MM-DD`
-/// string for dated notes, and `today` resolves dynamic `today`/`yesterday`
-/// date values that survived validation as dynamic defaults.
+/// already-formatted frontmatter timestamp, `note_stamp` is the
+/// `YYYY-MM-DD HH:MM` write minute for dated notes, and `today` resolves
+/// dynamic `today`/`yesterday` date values that survived validation as
+/// dynamic defaults.
 #[derive(Debug, Clone)]
 pub(crate) struct RecordRenderRequest<'a> {
     pub(crate) record_type: &'a RecordType,
@@ -57,7 +59,7 @@ pub(crate) struct RecordRenderRequest<'a> {
     pub(crate) created: &'a str,
     pub(crate) values: &'a BTreeMap<String, RecordValue>,
     pub(crate) notes: &'a [RecordNoteInput],
-    pub(crate) note_date: Option<&'a str>,
+    pub(crate) note_stamp: Option<&'a str>,
     pub(crate) today: NaiveDate,
 }
 
@@ -86,7 +88,7 @@ pub(crate) struct RecordUpdateRequest<'a> {
     pub(crate) original: &'a str,
     pub(crate) fields: &'a [super::schema::RecordFieldInput],
     pub(crate) notes: &'a [RecordNoteInput],
-    pub(crate) note_date: Option<&'a str>,
+    pub(crate) note_stamp: Option<&'a str>,
     pub(crate) today: NaiveDate,
 }
 
@@ -241,19 +243,17 @@ fn is_section_note(note: &RecordNoteInput) -> bool {
 
 fn render_note_bullet(
     dated_notes: bool,
-    note_date: Option<&str>,
+    note_stamp: Option<&str>,
     note: &RecordNoteInput,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    let mut dated: Option<&str> = None;
-    if dated_notes && !has_date_prefix(&note.text) {
-        dated = note_date;
-    }
-    let prefix = match dated {
-        Some(date) => format!("- {date}: {}", note.text),
-        None => format!("- {}", note.text),
+    let first = match (dated_notes, note_stamp) {
+        (true, Some(stamp)) => {
+            format!("- {}", stamp_note_text(&note.text, stamp))
+        }
+        _ => format!("- {}", note.text),
     };
-    lines.push(prefix);
+    lines.push(first);
     for child in &note.children {
         lines.push(format!("  - {child}"));
     }
@@ -352,7 +352,7 @@ pub(crate) fn render_record_with_identity(
         for note in ordinary {
             for line in render_note_bullet(
                 record_type.dated_notes,
-                request.note_date,
+                request.note_stamp,
                 note,
             ) {
                 body.push_str(&line);
@@ -370,37 +370,6 @@ pub(crate) fn render_record_with_identity(
 
     let markdown = format!("{frontmatter}{body}");
     RenderedRecord { markdown, body }
-}
-
-fn has_date_prefix(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    if bytes.len() < 12 {
-        return false;
-    }
-    for (index, byte) in bytes.iter().enumerate() {
-        if index < 4 || (index >= 5 && index < 7) || (index >= 8 && index < 10)
-        {
-            if !byte.is_ascii_digit() {
-                return false;
-            }
-        } else if index == 4 || index == 7 {
-            if *byte != b'-' {
-                return false;
-            }
-        } else if index == 10 {
-            if *byte != b':' {
-                return false;
-            }
-        } else if index == 11 {
-            if *byte != b' ' {
-                return false;
-            }
-            return true;
-        } else {
-            return false;
-        }
-    }
-    false
 }
 
 #[derive(Debug, Clone)]
@@ -1375,7 +1344,7 @@ fn append_notes_to_body(
     body_lines: &mut Vec<SplitLine>,
     record_type: &RecordType,
     notes: &[RecordNoteInput],
-    note_date: Option<&str>,
+    note_stamp: Option<&str>,
     newline: &str,
 ) {
     if notes.is_empty() {
@@ -1394,7 +1363,7 @@ fn append_notes_to_body(
         let rendered: Vec<String> = ordinary
             .iter()
             .flat_map(|note| {
-                render_note_bullet(record_type.dated_notes, note_date, note)
+                render_note_bullet(record_type.dated_notes, note_stamp, note)
             })
             .collect();
         append_bullets_under_notes(body_lines, &rendered, newline);
@@ -1915,7 +1884,7 @@ pub(crate) fn apply_record_update(
         &mut body_lines,
         request.record_type,
         request.notes,
-        request.note_date,
+        request.note_stamp,
         newline,
     );
     let body_after = join_lines(&body_lines);
@@ -1975,8 +1944,8 @@ mod tests {
         RecordFieldInput, RecordScalar, RecordType, RecordValue,
     };
     use super::{
-        apply_record_update, has_date_prefix, is_bare_choice_token,
-        render_record, render_record_with_identity, split_preserving_ends,
+        apply_record_update, is_bare_choice_token, render_record,
+        render_record_with_identity, split_preserving_ends,
         AppliedRecordUpdate, RecordNoteInput, RecordRenderIdentity,
         RecordRenderRequest, RecordUpdateErrorCode, RecordUpdateRequest,
     };
@@ -1986,7 +1955,7 @@ mod tests {
         None => panic!("test date is valid"),
     };
     const CREATED: &str = "2026-11-08T12:41:07-0500";
-    const NOTE_DATE: &str = "2026-11-08";
+    const NOTE_STAMP: &str = "2026-11-08 12:41";
 
     fn restaurant_type() -> RecordType {
         RecordType {
@@ -2249,8 +2218,6 @@ mod tests {
         assert!(!is_bare_choice_token("0"));
         assert!(!is_bare_choice_token("2026-11-08"));
         assert!(!is_bare_choice_token(""));
-        assert!(!has_date_prefix("plain note"));
-        assert!(has_date_prefix("2026-11-08: hello"));
     }
 
     #[test]
@@ -2276,7 +2243,7 @@ mod tests {
             notes: &[RecordNoteInput::bullet(
                 "Spicy tuna was great; Kelly loved the salmon.",
             )],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         };
         let rendered = render_record(&request);
@@ -2314,7 +2281,7 @@ mod tests {
         assert!(
             rendered
                 .markdown
-                .contains("- 2026-11-08: Spicy tuna was great;"),
+                .contains("- *2026-11-08 12:41* — Spicy tuna was great;"),
             "dated note:\n{}",
             rendered.markdown
         );
@@ -2352,7 +2319,7 @@ mod tests {
                 created: CREATED,
                 values: &vals,
                 notes,
-                note_date: Some(NOTE_DATE),
+                note_stamp: Some(NOTE_STAMP),
                 today: TODAY,
             })
         };
@@ -2365,7 +2332,7 @@ mod tests {
         );
         let ordinary = render(&[RecordNoteInput::bullet("a")]);
         assert_eq!(
-            ordinary.body, "\n## Notes\n\n- 2026-11-08: a\n",
+            ordinary.body, "\n## Notes\n\n- *2026-11-08 12:41* — a\n",
             "ordinary only body:\n{}",
             ordinary.markdown
         );
@@ -2392,7 +2359,7 @@ mod tests {
         ]);
         assert_eq!(
             both.body,
-            "\n## Notes\n\n- 2026-11-08: a\n\n## Must Order\n\n- Dragon roll\n",
+            "\n## Notes\n\n- *2026-11-08 12:41* — a\n\n## Must Order\n\n- Dragon roll\n",
             "ordinary plus section body:\n{}",
             both.markdown
         );
@@ -2405,7 +2372,7 @@ mod tests {
             created: CREATED,
             values: &BTreeMap::new(),
             notes: &[RecordNoteInput::bullet("hello")],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         });
         assert!(
@@ -2426,7 +2393,7 @@ mod tests {
             created: CREATED,
             values: &values,
             notes: &[],
-            note_date: None,
+            note_stamp: None,
             today: TODAY,
         };
 
@@ -2457,7 +2424,7 @@ mod tests {
                 ),
             ]),
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         };
         let rendered = render_record(&request);
@@ -2505,7 +2472,7 @@ mod tests {
                 ("location", text_value("0")),
             ]),
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         };
         let rendered = render_record(&request);
@@ -2554,7 +2521,7 @@ mod tests {
                 ("location", number_value(0.0)),
             ]),
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         };
         let number_rendered = render_record(&number_request);
@@ -2596,7 +2563,7 @@ mod tests {
                 ("location", text_value("Clark")),
             ]),
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         };
         let rendered = render_record(&request);
@@ -2634,13 +2601,13 @@ mod tests {
                     vec!["try decaf".to_owned()],
                 ),
             ],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         };
         let rendered = render_record(&request);
         assert!(
             rendered.markdown.contains(
-                "- 2026-11-08: First visit\n  - oat latte\n  - croissant\n"
+                "- *2026-11-08 12:41* — First visit\n  - oat latte\n  - croissant\n"
             ),
             "nested bullets preserved:\n{}",
             rendered.markdown
@@ -2655,6 +2622,90 @@ mod tests {
     }
 
     #[test]
+    fn dated_writer_follows_the_stamp_rule_vectors() {
+        let record_type = restaurant_type();
+        let render = |notes: &[RecordNoteInput]| {
+            render_record(&RecordRenderRequest {
+                record_type: &record_type,
+                title: "T",
+                parent: Some("[[eat]]"),
+                created: CREATED,
+                values: &values(vec![
+                    ("status", choice_value("liked")),
+                    ("category", text_value("Coffee")),
+                    ("location", text_value("Clark")),
+                ]),
+                notes,
+                note_stamp: Some(NOTE_STAMP),
+                today: TODAY,
+            })
+        };
+        // W7: a copied checkbox row is ordinary text and takes the stamp.
+        let clip = render(&[RecordNoteInput::bullet("[ ] copied checkbox")]);
+        assert!(
+            clip.body
+                .contains("- *2026-11-08 12:41* — [ ] copied checkbox\n"),
+            "clip row stamped:\n{}",
+            clip.body
+        );
+        // W8: nested children stay unstamped.
+        let nested = render(&[RecordNoteInput {
+            text: "First visit".to_owned(),
+            children: vec!["oat latte".to_owned()],
+            section: false,
+        }]);
+        assert!(
+            nested.body.contains(
+                "- *2026-11-08 12:41* — First visit\n  - oat latte\n"
+            ),
+            "children unstamped:\n{}",
+            nested.body
+        );
+        // W10: named-section children stay unstamped.
+        let section = render(&[RecordNoteInput::section(
+            "Future Work",
+            vec!["try decaf".to_owned()],
+        )]);
+        assert!(
+            section.body.contains("## Future Work\n\n- try decaf\n"),
+            "section child unstamped:\n{}",
+            section.body
+        );
+        // W9: albums without dated_notes keep date-colon text verbatim.
+        let podcast = podcast_type();
+        let undated = render_record(&RecordRenderRequest {
+            record_type: &podcast,
+            title: "Talk",
+            parent: Some("[[podcasts]]"),
+            created: CREATED,
+            values: &BTreeMap::new(),
+            notes: &[RecordNoteInput::bullet("2025-07-03: Lunch")],
+            note_stamp: Some(NOTE_STAMP),
+            today: TODAY,
+        });
+        assert!(
+            undated.body.contains("- 2025-07-03: Lunch\n"),
+            "undated album keeps the typed lead:\n{}",
+            undated.body
+        );
+        // Dated albums rewrite backdated leads and keep canonical ones.
+        let backdated = render(&[
+            RecordNoteInput::bullet("2025-07-03: Lunch"),
+            RecordNoteInput::bullet("*2025-07-03 18:30* — Dinner"),
+        ]);
+        assert!(
+            backdated.body.contains("- *2025-07-03 00:00* — Lunch\n"),
+            "date-colon backdate:\n{}",
+            backdated.body
+        );
+        assert!(
+            backdated.body.contains("- *2025-07-03 18:30* — Dinner\n"),
+            "canonical lead verbatim:\n{}",
+            backdated.body
+        );
+    }
+
+    #[test]
     fn update_edits_only_target_span_and_preserves_rest() {
         let original = "---\nparent: \"[[eat]]\"\ntype: \"[[restaurant]]\"\ntitle: \"Ahrres\"\nstatus: liked # house favorite\ncategory: \"Coffee\"\nlocation: \"Westfield\" # county seat\nlid: \"ahrres\"\ncreated: 2026-07-04T06:03:31-04:00\n---\n\n# Ahrres\n\n## Notes\n";
         let record_type = restaurant_type();
@@ -2664,7 +2715,7 @@ mod tests {
                 original,
                 fields: &[field_input("status", &["not_liked"])],
                 notes: &[],
-                note_date: Some(NOTE_DATE),
+                note_stamp: Some(NOTE_STAMP),
                 today: TODAY,
             })
             .expect("scalar edit succeeds");
@@ -2709,7 +2760,7 @@ mod tests {
                 field_input("category", &["Ramen"]),
             ],
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect("inserts succeed");
@@ -2752,7 +2803,7 @@ mod tests {
                 source_range: None,
             }],
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect("list replace succeeds");
@@ -2768,7 +2819,7 @@ mod tests {
             original: &replaced.markdown,
             fields: &[empty_input("companions")],
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect("optional clear removes key");
@@ -2789,7 +2840,7 @@ mod tests {
             original,
             fields: &[empty_input("status")],
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect_err("required empty refuses");
@@ -2802,7 +2853,7 @@ mod tests {
             original: missing,
             fields: &[empty_input("status")],
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect_err("missing required field cannot be explicitly empty");
@@ -2819,7 +2870,7 @@ mod tests {
             original: duplicate,
             fields: &[field_input("status", &["liked"])],
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect_err("duplicate refuses");
@@ -2832,7 +2883,7 @@ mod tests {
             original: flow,
             fields: &[field_input("status", &["liked"])],
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect_err("flow refuses");
@@ -2852,7 +2903,7 @@ mod tests {
                 original: &unsupported,
                 fields: &[field_input("status", &["liked"])],
                 notes: &[],
-                note_date: Some(NOTE_DATE),
+                note_stamp: Some(NOTE_STAMP),
                 today: TODAY,
             })
             .expect_err("anchors, aliases, and tags refuse");
@@ -2866,7 +2917,7 @@ mod tests {
             original: malformed,
             fields: &[field_input("status", &["liked"])],
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect_err("malformed refuses");
@@ -2887,7 +2938,7 @@ mod tests {
                 field_input("location", &["Westfield"]),
             ],
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect("quoted and multiline preserved");
@@ -2929,7 +2980,7 @@ mod tests {
             original: nested,
             fields: &[field_input("status", &["liked"])],
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect("root status is inserted independently of legacy.status");
@@ -2948,7 +2999,7 @@ mod tests {
                 original: unsupported,
                 fields: &[field_input("status", &["liked"])],
                 notes: &[],
-                note_date: Some(NOTE_DATE),
+                note_stamp: Some(NOTE_STAMP),
                 today: TODAY,
             })
             .expect_err("non-block mapping roots refuse");
@@ -2966,7 +3017,7 @@ mod tests {
             original,
             fields: &[field_input("status", &["not_liked"])],
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect("field-only update succeeds");
@@ -2982,7 +3033,7 @@ mod tests {
             original,
             fields: &[],
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect("no-op update succeeds");
@@ -3005,7 +3056,7 @@ mod tests {
             original: ahrres,
             fields: &[field_input("location", &["Westfield"])],
             notes: &[RecordNoteInput::bullet("Revisit was great")],
-            note_date: Some("2026-11-08"),
+            note_stamp: Some("2026-11-08 12:41"),
             today: TODAY,
         })
         .expect("ahrres update succeeds");
@@ -3029,7 +3080,7 @@ mod tests {
         assert!(
             ahrres_applied
                 .markdown
-                .contains("- 2026-11-08: Revisit was great\n"),
+                .contains("- *2026-11-08 12:41* — Revisit was great\n"),
             "ahrres note appended:\n{}",
             ahrres_applied.markdown
         );
@@ -3046,7 +3097,7 @@ mod tests {
             original: talk_python,
             fields: &[field_input("category", &["python"])],
             notes: &[RecordNoteInput::bullet("Listened to the async episode")],
-            note_date: None,
+            note_stamp: None,
             today: TODAY,
         })
         .expect("talk_python update succeeds");
@@ -3086,7 +3137,7 @@ mod tests {
                 ("url", url_value("https://example.com/menu")),
             ]),
             notes: &[RecordNoteInput::bullet("hello")],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         };
         let rendered = render_record(&request);
@@ -3096,7 +3147,7 @@ mod tests {
             )
             .expect("splits");
         assert!(
-            body.contains("## Notes\n\n- 2026-11-08: hello\n"),
+            body.contains("## Notes\n\n- *2026-11-08 12:41* — hello\n"),
             "body survives split:\n{body}"
         );
         assert!(!body.contains("# Round Trip"), "no H1 in body:\n{body}");
@@ -3128,13 +3179,13 @@ mod tests {
             original,
             fields: &[],
             notes: &[RecordNoteInput::bullet("new")],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect("fenced headings ignored");
         let notes_pos = applied
             .markdown
-            .find("- 2026-11-08: new\n")
+            .find("- *2026-11-08 12:41* — new\n")
             .expect("new note");
         let source_pos = applied.markdown.rfind("## Source\n").expect("source");
         let fenced_pos =
@@ -3151,7 +3202,7 @@ mod tests {
             original: crlf_original,
             fields: &[field_input("location", &["Westfield"])],
             notes: &[RecordNoteInput::bullet("crlf note")],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect("CRLF preserved");
@@ -3178,14 +3229,14 @@ mod tests {
             original: no_newline,
             fields: &[],
             notes: &[RecordNoteInput::bullet("tail")],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect("no-final-newline appends");
         assert!(
             no_newline_applied
                 .markdown
-                .ends_with("## Notes\n\n- 2026-11-08: tail\n"),
+                .ends_with("## Notes\n\n- *2026-11-08 12:41* — tail\n"),
             "heading and tail have complete boundaries:\n{}",
             no_newline_applied.markdown
         );
@@ -3196,13 +3247,13 @@ mod tests {
             original: final_bullet,
             fields: &[],
             notes: &[RecordNoteInput::bullet("new")],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect("append after final no-newline bullet");
         assert!(appended
             .markdown
-            .ends_with("## Notes\n\n- old\n- 2026-11-08: new\n"));
+            .ends_with("## Notes\n\n- old\n- *2026-11-08 12:41* — new\n"));
     }
 
     #[test]
@@ -3217,7 +3268,7 @@ mod tests {
                 "Future Work",
                 vec!["new item".to_owned()],
             )],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect("section merges");
@@ -3248,7 +3299,7 @@ mod tests {
                 original,
                 fields: &[],
                 notes: &notes,
-                note_date: Some(NOTE_DATE),
+                note_stamp: Some(NOTE_STAMP),
                 today: TODAY,
             })
             .expect("new section")
@@ -3323,7 +3374,7 @@ mod tests {
             original,
             fields: &[field_input("location", &["Westfield"])],
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect("literal comma update applies");
@@ -3348,7 +3399,7 @@ mod tests {
             original,
             fields: &[field_input("location", &["Westfield"])],
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect("unrelated defect warns");
@@ -3377,7 +3428,7 @@ mod tests {
                 original,
                 fields: &[],
                 notes: &[RecordNoteInput::bullet("x")],
-                note_date: Some("2026-11-17"),
+                note_stamp: Some("2026-11-17 09:05"),
                 today: TODAY,
             })
             .expect("note appends")
@@ -3389,7 +3440,7 @@ mod tests {
         assert_eq!(
             apply(&with_blank),
             format!(
-                "{front}\n# B\n\n## Notes\n\n- 2026-11-17: x\n\n## Source\n\n```text\nrow\n```\n"
+                "{front}\n# B\n\n## Notes\n\n- *2026-11-17 09:05* — x\n\n## Source\n\n```text\nrow\n```\n"
             ),
         );
         // Missing blank line between H1 and Source.
@@ -3397,7 +3448,7 @@ mod tests {
         assert_eq!(
             apply(&missing_blank),
             format!(
-                "{front}\n# B\n\n## Notes\n\n- 2026-11-17: x\n\n## Source\n"
+                "{front}\n# B\n\n## Notes\n\n- *2026-11-17 09:05* — x\n\n## Source\n"
             ),
         );
         // Before a named section.
@@ -3405,28 +3456,30 @@ mod tests {
         assert_eq!(
             apply(&named),
             format!(
-                "{front}\n# T\n\n## Notes\n\n- 2026-11-17: x\n\n## Must Order\n\n- Dragon roll\n"
+                "{front}\n# T\n\n## Notes\n\n- *2026-11-17 09:05* — x\n\n## Must Order\n\n- Dragon roll\n"
             ),
         );
         // No H1: first level-2 heading is the insertion point.
         let no_h1 = format!("{front}\nIntro\n\n## Source\n\nrow\n");
         let no_h1_out = apply(&no_h1);
         assert!(
-            no_h1_out.contains("## Notes\n\n- 2026-11-17: x\n\n## Source\n"),
+            no_h1_out.contains(
+                "## Notes\n\n- *2026-11-17 09:05* — x\n\n## Source\n"
+            ),
             "no-H1 inserts before Source:\n{no_h1_out}"
         );
         // End append when no heading follows.
         let end = format!("{front}\n# Talk Python\n");
         assert_eq!(
             apply(&end),
-            format!("{front}\n# Talk Python\n\n## Notes\n\n- 2026-11-17: x\n"),
+            format!("{front}\n# Talk Python\n\n## Notes\n\n- *2026-11-17 09:05* — x\n"),
         );
         // CRLF and a missing final newline.
         let crlf = with_blank.replace('\n', "\r\n");
         let crlf_out = apply(&crlf);
         assert!(
             crlf_out.contains(
-                "\r\n## Notes\r\n\r\n- 2026-11-17: x\r\n\r\n## Source\r\n"
+                "\r\n## Notes\r\n\r\n- *2026-11-17 09:05* — x\r\n\r\n## Source\r\n"
             ),
             "CRLF insertion:\n{}",
             crlf_out.replace('\r', "\\r")
@@ -3434,7 +3487,8 @@ mod tests {
         let no_newline = format!("{front}\n# B\n\n## Source");
         let no_newline_out = apply(&no_newline);
         assert!(
-            no_newline_out.contains("## Notes\n\n- 2026-11-17: x\n\n## Source"),
+            no_newline_out
+                .contains("## Notes\n\n- *2026-11-17 09:05* — x\n\n## Source"),
             "missing final newline inserts before Source:\n{no_newline_out}"
         );
         // A fence containing ## Source is not an insertion point.
@@ -3443,7 +3497,8 @@ mod tests {
         );
         let fenced_out = apply(&fenced);
         assert!(
-            fenced_out.contains("## Notes\n\n- 2026-11-17: x\n\n## Real\n"),
+            fenced_out
+                .contains("## Notes\n\n- *2026-11-17 09:05* — x\n\n## Real\n"),
             "fenced Source ignored:\n{fenced_out}"
         );
         // H1-less bodies: an empty body, a whitespace-only body, a
@@ -3451,14 +3506,14 @@ mod tests {
         let empty = front.clone();
         assert_eq!(
             apply(empty),
-            format!("{front}\n## Notes\n\n- 2026-11-17: x\n"),
+            format!("{front}\n## Notes\n\n- *2026-11-17 09:05* — x\n"),
             "empty body gets canonical Notes:\n{}",
             apply(empty),
         );
         let whitespace = format!("{front}\n   \n");
         assert_eq!(
             apply(&whitespace),
-            format!("{front}\n## Notes\n\n- 2026-11-17: x\n"),
+            format!("{front}\n## Notes\n\n- *2026-11-17 09:05* — x\n"),
             "whitespace-only body gets canonical Notes:\n{}",
             apply(&whitespace),
         );
@@ -3466,7 +3521,7 @@ mod tests {
         assert_eq!(
             apply(&source_only),
             format!(
-                "{front}\n## Notes\n\n- 2026-11-17: x\n\n## Source\n\nrow\n"
+                "{front}\n## Notes\n\n- *2026-11-17 09:05* — x\n\n## Source\n\nrow\n"
             ),
             "Source-only body gets Notes first:\n{}",
             apply(&source_only),
@@ -3475,7 +3530,7 @@ mod tests {
         assert_eq!(
             apply(&named_only),
             format!(
-                "{front}\n## Notes\n\n- 2026-11-17: x\n\n## Must Order\n\n- Dragon roll\n"
+                "{front}\n## Notes\n\n- *2026-11-17 09:05* — x\n\n## Must Order\n\n- Dragon roll\n"
             ),
             "named-section-only body gets Notes first:\n{}",
             apply(&named_only),
@@ -3487,7 +3542,7 @@ mod tests {
             original: &body_only,
             fields: &[field_input("location", &["Westfield"])],
             notes: &[],
-            note_date: Some(NOTE_DATE),
+            note_stamp: Some(NOTE_STAMP),
             today: TODAY,
         })
         .expect("field-only succeeds");

@@ -541,7 +541,7 @@ fn update_note_only_list_replace_empty_optional_and_warnings() {
     let markdown =
         fs::read_to_string(fixture.vault.join("eat/ninja_sushi.md")).unwrap();
     assert!(
-        markdown.contains("- 2026-10-07: Went back, still great"),
+        markdown.contains("- *2026-10-07 13:40* — Went back, still great"),
         "dated note: {markdown}"
     );
 
@@ -628,7 +628,7 @@ fn update_note_only_list_replace_empty_optional_and_warnings() {
         "{podcast_markdown}"
     );
     assert!(
-        !podcast_markdown.contains("2026-10-07: Listened"),
+        !podcast_markdown.contains("2026-10-07 13:40"),
         "podcast notes stay undated: {podcast_markdown}"
     );
     assert!(
@@ -670,9 +670,41 @@ fn update_note_only_list_replace_empty_optional_and_warnings() {
     assert!(
         fs::read_to_string(fixture.vault.join("eat/legacy.md"))
             .unwrap()
-            .contains("- 2026-10-07: Still good"),
+            .contains("- *2026-10-07 13:40* — Still good"),
         "warning does not block the update"
     );
+}
+
+#[test]
+fn update_note_accepts_backdated_leads_through_the_cli() {
+    let fixture = update_fixture();
+    write_ninja_update(&fixture.vault);
+
+    for (note, expected) in [
+        ("2025-07-03: Lunch", "- *2025-07-03 00:00* — Lunch"),
+        ("2025-07-03 18:30: Dinner", "- *2025-07-03 18:30* — Dinner"),
+        (
+            "*2025-07-03 18:30* — Dinner",
+            "- *2025-07-03 18:30* — Dinner",
+        ),
+        (
+            "Spicy tuna was great",
+            "- *2026-10-07 13:40* — Spicy tuna was great",
+        ),
+    ] {
+        let updated = records_command(&fixture)
+            .args(["update", "restaurant", "ninja_sushi", "-n", note])
+            .output()
+            .expect("backdated note update");
+        assert_success(&updated);
+        let markdown =
+            fs::read_to_string(fixture.vault.join("eat/ninja_sushi.md"))
+                .unwrap();
+        assert!(
+            markdown.contains(expected),
+            "note {note:?} writes {expected:?}: {markdown}"
+        );
+    }
 }
 
 #[test]
@@ -4049,7 +4081,7 @@ fn tidy_update_inserts_notes_above_source() {
         fs::read_to_string(fixture.vault.join("eat/sourced.md")).unwrap();
     assert!(
         markdown.contains(
-            "## Notes\n\n- 2026-10-07: Revisit was great\n\n## Source"
+            "## Notes\n\n- *2026-10-07 13:40* — Revisit was great\n\n## Source"
         ),
         "Notes inserted above Source: {markdown}"
     );

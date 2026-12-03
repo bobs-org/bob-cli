@@ -9,6 +9,7 @@ pub(crate) mod cli;
 pub(crate) mod context;
 pub(crate) mod fingerprint;
 pub(crate) mod init;
+pub(crate) mod note_stamp;
 pub(crate) mod notes_section;
 pub(crate) mod plan;
 pub(crate) mod protocol;

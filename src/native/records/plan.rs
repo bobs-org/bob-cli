@@ -14,6 +14,8 @@ use std::{
 use chrono::{NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
 
+use crate::native::task_log_stamp::task_log_stamp;
+
 use super::{
     catalog::{FolderIndex, RecordCatalog, StemLookup},
     render::{
@@ -275,6 +277,7 @@ pub(crate) fn plan_create_with_identity(
     let (markdown, body) = if missing.is_empty() && invalid.is_empty() {
         let parent = resolve_parent(&request, record_type);
         let created = format_created_timestamp(request.now, request.timezone);
+        let stamp = task_log_stamp(request.now);
         let rendered = render_record_with_identity(
             &RecordRenderRequest {
                 record_type,
@@ -283,7 +286,7 @@ pub(crate) fn plan_create_with_identity(
                 created: &created,
                 values: &values,
                 notes: request.notes,
-                note_date: Some(&today.format("%Y-%m-%d").to_string()),
+                note_stamp: record_type.dated_notes.then_some(stamp.as_str()),
                 today,
             },
             render_identity,
@@ -1026,14 +1029,14 @@ fn symlink_target_stem(
 
 /// Inputs needed to plan one existing-record update. `target` is the
 /// catalog-resolved identity; `original` is the caller-owned full-text
-/// snapshot that will be edited; `today` is Bob's already-resolved wall-clock
-/// date for typed validation and dated notes.
+/// snapshot that will be edited; `now` is Bob's already-resolved wall-clock
+/// minute for typed validation and the dated-note stamp.
 pub(crate) struct PlanUpdateRequest<'a> {
     pub(crate) target: &'a ResolvedUpdateTarget,
     pub(crate) original: &'a str,
     pub(crate) fields: &'a [RecordFieldInput],
     pub(crate) notes: &'a [RecordNoteInput],
-    pub(crate) today: NaiveDate,
+    pub(crate) now: NaiveDateTime,
 }
 
 /// One schema property with its snapshot current value and its planned
@@ -1089,6 +1092,8 @@ pub(crate) fn plan_update(
         .clone()
         .unwrap_or_else(|| request.target.title.clone());
 
+    let today = request.now.date();
+
     let mut missing = Vec::new();
     let mut invalid = Vec::new();
     let mut effective: BTreeMap<String, RecordValue> = BTreeMap::new();
@@ -1117,9 +1122,9 @@ pub(crate) fn plan_update(
                     &record_type.id,
                 )
                 .expect("combined state is deterministic");
-                match validate_field_input(field, &combined, request.today) {
+                match validate_field_input(field, &combined, today) {
                     Ok(ValidatedFieldInput::Value(validated)) => {
-                        match resolve_value_dates(&validated, request.today) {
+                        match resolve_value_dates(&validated, today) {
                             Ok(resolved) => {
                                 effective.insert(field.key.clone(), resolved);
                             }
@@ -1202,7 +1207,7 @@ pub(crate) fn plan_update(
     }
 
     let currents: BTreeMap<String, Option<RecordValue>> =
-        snapshot_currents(record_type, &snapshot.mapping, request.today);
+        snapshot_currents(record_type, &snapshot.mapping, today);
 
     // An untouched pre-filled edit must change no bytes: drop supplied
     // valued edits whose resolved value equals the snapshot's resolved
@@ -1213,13 +1218,10 @@ pub(crate) fn plan_update(
         let Some(Some(current)) = currents.get(key) else {
             continue;
         };
-        let Ok(supplied_resolved) =
-            resolve_value_dates(supplied, request.today)
-        else {
+        let Ok(supplied_resolved) = resolve_value_dates(supplied, today) else {
             continue;
         };
-        let Ok(current_resolved) = resolve_value_dates(current, request.today)
-        else {
+        let Ok(current_resolved) = resolve_value_dates(current, today) else {
             continue;
         };
         if supplied_resolved == current_resolved {
@@ -1250,7 +1252,7 @@ pub(crate) fn plan_update(
         &removed,
         &missing_keys,
         &invalid_keys,
-        request.today,
+        today,
     );
 
     if !missing.is_empty() || !invalid.is_empty() {
@@ -1270,16 +1272,14 @@ pub(crate) fn plan_update(
         });
     }
 
-    let note_date = record_type
-        .dated_notes
-        .then(|| request.today.format("%Y-%m-%d").to_string());
+    let stamp = task_log_stamp(request.now);
     let applied = apply_record_update(&RecordUpdateRequest {
         record_type,
         original: request.original,
         fields: &filtered_fields,
         notes: request.notes,
-        note_date: note_date.as_deref(),
-        today: request.today,
+        note_stamp: record_type.dated_notes.then_some(stamp.as_str()),
+        today,
     })?;
     let body =
         super::super::highlights_ref::split_frontmatter(&applied.markdown)
@@ -1680,7 +1680,7 @@ records:
         let markdown = result.markdown.expect("complete plan renders bytes");
         assert!(markdown.contains("parent: \"[[eat]]\"\n"));
         assert!(markdown.contains("created: 2026-11-08T12:41:07-0500\n"));
-        assert!(markdown.contains("- 2026-11-08: Great lunch"));
+        assert!(markdown.contains("- *2026-11-08 12:41* — Great lunch"));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2236,11 +2236,14 @@ records:
         fs::remove_dir_all(root).unwrap();
     }
 
-    const UPDATE_TODAY: NaiveDate = match NaiveDate::from_ymd_opt(2026, 11, 8) {
-        Some(date) => date,
+    const UPDATE_NOW: NaiveDateTime = match NaiveDate::from_ymd_opt(2026, 11, 8)
+    {
+        Some(date) => match date.and_hms_opt(12, 41, 0) {
+            Some(now) => now,
+            None => panic!("test minute is valid"),
+        },
         None => panic!("test date is valid"),
     };
-
     fn update_values(key: &str, values: &[&str]) -> RecordFieldInput {
         RecordFieldInput {
             key: key.to_owned(),
@@ -2456,7 +2459,7 @@ records:
             original,
             fields: &fields,
             notes: &[],
-            today: UPDATE_TODAY,
+            now: UPDATE_NOW,
         })
         .unwrap();
         assert!(plan.missing.is_empty());
@@ -2485,7 +2488,7 @@ records:
             original,
             fields: &[],
             notes: &[],
-            today: UPDATE_TODAY,
+            now: UPDATE_NOW,
         })
         .unwrap();
         assert!(plan.missing.is_empty());
@@ -2523,7 +2526,7 @@ records:
             original,
             fields: &[update_empty("companions")],
             notes: &[],
-            today: UPDATE_TODAY,
+            now: UPDATE_NOW,
         })
         .unwrap();
         assert!(plan.missing.is_empty());
@@ -2536,7 +2539,7 @@ records:
             original,
             fields: &[update_empty("status")],
             notes: &[],
-            today: UPDATE_TODAY,
+            now: UPDATE_NOW,
         })
         .unwrap();
         assert_eq!(missing.missing, vec!["status".to_owned()]);
@@ -2572,7 +2575,7 @@ records:
             original,
             fields: &fields,
             notes: &[],
-            today: UPDATE_TODAY,
+            now: UPDATE_NOW,
         })
         .unwrap();
         let markdown = plan.markdown.expect("list replace completes");
@@ -2614,7 +2617,7 @@ records:
             original,
             fields: &[update_values("status", &["bogus"])],
             notes: &[],
-            today: UPDATE_TODAY,
+            now: UPDATE_NOW,
         })
         .unwrap();
         assert!(plan.markdown.is_none());
@@ -2634,7 +2637,7 @@ records:
             original,
             fields: &[update_values("nope", &["x"])],
             notes: &[],
-            today: UPDATE_TODAY,
+            now: UPDATE_NOW,
         })
         .unwrap();
         assert!(unknown.markdown.is_none());
@@ -2665,7 +2668,7 @@ records:
             original,
             fields: &[update_values("location", &["Westfield"])],
             notes: &[],
-            today: UPDATE_TODAY,
+            now: UPDATE_NOW,
         })
         .unwrap();
         assert!(plan.missing.is_empty());
@@ -2707,7 +2710,7 @@ records:
             original: missing_original,
             fields: &[],
             notes: &[],
-            today: UPDATE_TODAY,
+            now: UPDATE_NOW,
         })
         .unwrap();
         assert!(plan.markdown.is_some());
@@ -2739,7 +2742,7 @@ records:
             original: &snapshot,
             fields: &[],
             notes: &[],
-            today: UPDATE_TODAY,
+            now: UPDATE_NOW,
         })
         .unwrap();
         assert_eq!(plan.original, snapshot);
@@ -2771,7 +2774,7 @@ records:
             original: malformed,
             fields: &[update_values("location", &["Clark"])],
             notes: &[],
-            today: UPDATE_TODAY,
+            now: UPDATE_NOW,
         })
         .unwrap_err();
         assert_eq!(
@@ -2791,7 +2794,7 @@ records:
             original: duplicate,
             fields: &[update_values("status", &["liked"])],
             notes: &[],
-            today: UPDATE_TODAY,
+            now: UPDATE_NOW,
         })
         .unwrap_err();
         assert_eq!(
@@ -2856,14 +2859,14 @@ records:
             original: ahrres,
             fields: &[update_values("location", &["Clark"])],
             notes: &[RecordNoteInput::bullet("Revisit was great")],
-            today: UPDATE_TODAY,
+            now: UPDATE_NOW,
         })
         .unwrap();
         let expected = ahrres
             .replacen("location: \"Westfield\"\n", "location: \"Clark\"\n", 1)
             .replacen(
                 "## Notes\n\n## Source",
-                "## Notes\n\n- 2026-11-08: Revisit was great\n\n## Source",
+                "## Notes\n\n- *2026-11-08 12:41* — Revisit was great\n\n## Source",
                 1,
             );
         assert_eq!(plan.markdown.as_deref(), Some(expected.as_str()));
@@ -2895,7 +2898,7 @@ records:
             original: talk_python,
             fields: &[update_values("category", &["rust"])],
             notes: &[RecordNoteInput::bullet("Listened to the async episode")],
-            today: UPDATE_TODAY,
+            now: UPDATE_NOW,
         })
         .unwrap();
         let expected = talk_python

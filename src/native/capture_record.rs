@@ -561,7 +561,7 @@ pub(crate) fn resolve_record_intents_with_catalog(
                     original: &resolved.original,
                     fields: &field_inputs,
                     notes: &notes,
-                    today,
+                    now,
                 }) {
                     Ok(plan) => {
                         if let Some(markdown) = plan.markdown.as_ref() {

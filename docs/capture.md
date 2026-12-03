@@ -7587,7 +7587,9 @@ walk lines. The created `note_files[].body` stays the authored body, while
 reports mode `record_update`, resolves the exact stem, and shows the stored
 title, current field values, proposed values, and historical warnings. Parent
 text is the first note; authored bullets remain notes or `key:: value` field
-inputs. Only explicitly supplied fields are validated, so old missing or
+inputs. Record notes carry the italic write-minute stamp
+(`- *YYYY-MM-DD HH:MM* — body`); the whole draft shares one clock read, so
+every record it creates or updates carries the same minute. Only explicitly supplied fields are validated, so old missing or
 invalid fields do not become required inputs. `bob capture` stages the update
 through the same preimage-checked writer as other edits: dry-run and commit
 share the planned Markdown, later updates in the same draft see earlier staged

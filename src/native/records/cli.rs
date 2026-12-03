@@ -831,7 +831,7 @@ fn execute_update(matches: &ArgMatches) -> i32 {
         .flatten()
         .map(|text| RecordNoteInput::bullet(text.clone()))
         .collect();
-    let today = bob_env::current_datetime().date();
+    let now = bob_env::current_datetime();
     let mut catalog = RecordCatalog::new(&vault);
     let target = match super::plan::resolve_update_target(
         &config,
@@ -870,7 +870,7 @@ fn execute_update(matches: &ArgMatches) -> i32 {
             original: &original,
             fields: &fields,
             notes: &notes,
-            today,
+            now,
         }) {
             Ok(plan) => plan,
             Err(error) => {
@@ -1099,7 +1099,8 @@ fn execute_update_envelope(
         Err(error) => return failed(error.into(), ("", "")),
     };
 
-    let today = bob_env::current_datetime().date();
+    let now = bob_env::current_datetime();
+    let today = now.date();
     let mut catalog = RecordCatalog::new(vault);
     let target = match super::plan::resolve_update_target(
         &config,
@@ -1235,7 +1236,7 @@ fn execute_update_envelope(
             original: &original,
             fields: &inputs,
             notes: &[],
-            today,
+            now,
         }) {
             Ok(plan) => plan,
             Err(error) => {
