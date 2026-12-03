@@ -6,6 +6,7 @@ Daily workflow:
   capture      Capture tasks, bullets, record notes, notebook notes, and
                Pomodoro commands into the vault
   freshness    Walk the tiered freshness review queue
+  gaps         List Gap Time and write short notes about what filled gaps
   plan         Show today's plan budget, Today's tasks, and NEXT/PENDING lanes
   pomodoro     Show Pomodoro status, print the tmux line, or notify on
                completion

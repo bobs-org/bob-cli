@@ -699,13 +699,7 @@ Contract: [Snoozed tasks](../snooze.md).
 
 ### Gaps section
 
-A daily note may end its ledger with one trailing `## Gaps` section of
-Gap Notes, pinned after `## Snoozed` when both exist. Note rows are
-`- **HHMM** TEXT` at column 0, where the bold minute pins the note to the
-gap containing it; children are the note's authored detail. The section is
-sparse — created with the first note, removed when a managed clear leaves
-no nonblank lines — and never stores ranges, durations, or generated gap
-lists. Only exact rows join; duplicate sections are read, never repaired.
+Trailing `## Gaps` holds `- **HHMM** TEXT` rows. Sparse, last; never stores ranges or durations.
 
 Contract: [Gap Notes](../gap-notes.md).
 

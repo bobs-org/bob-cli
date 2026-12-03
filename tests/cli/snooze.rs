@@ -603,6 +603,14 @@ fn help_completion_and_catalog_expose_snooze_commands() {
             "missing catalog row {id}"
         );
     }
+    assert!(
+        entries["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == "gaps-list"),
+        "missing catalog row gaps-list"
+    );
 }
 
 fn receipt_path(temp: &TempDir) -> std::path::PathBuf {

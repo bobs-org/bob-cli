@@ -308,6 +308,16 @@ pub(crate) const ENTRIES: &[Row] = &[
         )
     },
     Row {
+        ..reads(
+            "gaps-list",
+            &["gaps", "list"],
+            "List today's gaps and notes",
+            &["gaps", "gap", "time", "notes", "untracked"],
+            Presentation::Report,
+            60,
+        )
+    },
+    Row {
         slots: &[("NOTE", "area-note"), ("note", "area-note")],
         ..reads(
             "ready",
@@ -1890,6 +1900,15 @@ pub(crate) const EXCLUDED: &[Excluded] = &[
     Excluded {
         path: &["prose", "inline"],
         reason: "Use Bob Prose's extract and inline gesture",
+    },
+    Excluded {
+        path: &["gaps", "note"],
+        reason: "Free-text note; write it from the Gap Note card or a terminal",
+    },
+    Excluded {
+        path: &["gaps", "offer"],
+        reason: "Client protocol for editor clients that edit the ledger \
+                 themselves; returns one line's offer as JSON",
     },
 ];
 

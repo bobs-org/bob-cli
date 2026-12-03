@@ -364,11 +364,7 @@ exit 2 before mutation. See [Snoozed tasks](../snooze.md).
 
 ### `gaps`
 
-`gaps.note_prompt` is whole minutes `1`–`240` (default `15`), or `off`.
-It is the floor for Gap Note offers, ghost rows, `-u`, and `noteworthy`;
-with `off`, offers stop and the read-time rules fall back to the
-five-minute numbering rule. Invalid values exit 2 before mutation. See
-[Gap Notes](../gap-notes.md).
+`gaps.note_prompt` is `1`–`240` or `off` (default `15`). See [Gap Notes](../gap-notes.md).
 
 ### `tick`
 

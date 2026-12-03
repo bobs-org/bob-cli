@@ -47,11 +47,11 @@ bob plan -f json -b /path/to/synthetic-vault
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
 | `bob clipboard` | `-f json` | Read-only selection and provider diagnostics; `would_succeed`, ages, or refusal `code` and message. Clipboard text is omitted | `schema_version: 1` | [Capture](../capture.md#clipboard) |
-| `bob capture` | `-f json` | Previews (`preview_rows[]` is preferred for new blocks), plus snooze, requirements, drawer, Gmail, record results, and additive `gap_note` (offer and optional `-g` write; omitted when silent) | Unversioned (`ok`, no `schema_version`) | [Capture JSON](../capture.md#input-stdin-and-json-output), [Gap Notes](../gap-notes.md#capture), [capture snooze](#capture-snooze), [task requirements](../task-requirements.md#5-authoring), [Mail-close results](#mail-close-results) |
+| `bob capture` | `-f json` | Previews plus snooze, requirements, drawer, Gmail, record, and `gap_note` results | Unversioned (`ok`, no `schema_version`) | [Capture JSON](../capture.md#input-stdin-and-json-output), [Gap Notes](../gap-notes.md#capture), [capture snooze](#capture-snooze), [task requirements](../task-requirements.md#5-authoring), [Mail-close results](#mail-close-results) |
 | `bob capture-parse` | `-f json` | Modes, spans, diagnostics, and needs (`grammar: 42`); additive `snooze` full-token span, requirement markers, notebook flag, `goto`, and `newline_edits` | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
 | `bob capture-complete` | `-f json` | `grammar: 42`, contexts, candidates, ranges, and effects; snooze/gap replacements, relation dependency ties, and editor title leads | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
 | `bob capture-pomodoro-name` | `-f json` | Name write (or `-d` plan) for one open Pomodoro, plus optional `warnings` | `schema_version: 1` | [Capture](../capture.md) |
-| `bob capture-pomodoros` | `-f json` | Ledger entries, warnings, `max_task_link_count`, optional `start_token`; `--tasks` adds intentions, agendas, snooze rows, optional events, clock, totals, buffers, and shared `day_span` (additive Gap Notes). Matched rows add wake/snooze data; task lines may add `req` | `schema_version: 1` | [Capture](../capture.md#discovery-commands), [Gap Time](../gap-time.md), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
+| `bob capture-pomodoros` | `-f json` | Ledger entries, warnings, `max_task_link_count`, optional `start_token`; `--tasks` adds intentions, agendas, snooze rows, events, clock, totals, buffers, and `day_span` | `schema_version: 1` | [Capture](../capture.md#discovery-commands), [Gap Time](../gap-time.md), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
 | `bob capture-related` | `-f json` | Similar tasks or same-folder records, UTF-8 draft anchors, actions, and already-linked tasks; `--query` ranks titles | `schema_version: 1` | [Capture](../capture.md#bob-capture-related) |
 | `bob capture-rewrite` | `-f json` | `input`, `text`, `changed`, `cursor`, `rule` (including `expand_drawer_marker` and `expand_req_marker`), `edits`, optional `alias`; unchanged cursor requests add `sigil_alias_tip` | `schema_version: 1` | [Capture-rewrite contract](../capture.md#bob-capture-rewrite) |
 | `bob capture-sections` | `-f json` | `route`, `count`, and non-`Tasks` `sections` | Unversioned (`ok`, no `schema_version`) | [Capture](../capture.md) |
@@ -412,12 +412,12 @@ defines actions, eligibility, and errors.
 | `bob ready` | `-f json` | Per-note Ready lane against `max_ready_per_note` | `schema_version: 1` | [Plan](../plan.md) |
 | `bob freshness` and `bob freshness list` | `-f json` | Review queue (`config` stages/limits; per-row `keeps`/`decide`/`stage`/`stage_rank`/`stage_total`) | `schema_version: 16` | [Freshness](../freshness.md) |
 | `bob freshness seed` | `-f json` | Seed dry-run: stamped counts, buckets, skipped | `schema_version: 16` | [Freshness](../freshness.md) |
-| `bob gaps list` | `-f json` | Shared `day_span`, gap rows with note slices and `noteworthy`, covered/outside pins, warnings, optional range `by_note` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
-| `bob gaps note` | `-f json` | Note receipt with pin, owned slice, replacement/clear state, and dry-run state | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
-| `bob gaps offer` | `-f json` | Client protocol: `threshold_minutes` plus at most one `offer` (`key`, pin, range, fill, neighbour beads, `display`) or `null` | `schema_version: 1` | [Gap Notes](../gap-notes.md#offer-rule) |
+| `bob gaps list` | `-f json` | Gaps, notes, and coverage | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
+| `bob gaps note` | `-f json` | Note receipt | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
+| `bob gaps offer` | `-f json` | One offer or `null` | `schema_version: 1` | [Gap Notes](../gap-notes.md#offer-rule) |
 | `bob walks` | `-f json` | `s`/`w`/`b` attention (`available`, `attention`, `tier`, `label`; family extras) | `schema_version: 1` | [Walk attention](../walks.md) |
-| `bob stats overview` | `-f json` | Glance plus `gap_time` (`top_gaps[].notes`, `by_note`) | `schema_version: 1` | [Stats](../stats.md) |
-| `bob stats show` | `-f json` | Metric details plus `day_spans` (additive Gap Notes on the shared block) | `schema_version: 1` | [Stats](../stats.md), [Gap Time](../gap-time.md) |
+| `bob stats overview` | `-f json` | Glance plus `gap_time` | `schema_version: 1` | [Stats](../stats.md) |
+| `bob stats show` | `-f json` | Metric details plus `day_spans` | `schema_version: 1` | [Stats](../stats.md), [Gap Time](../gap-time.md) |
 | `bob stats metrics` | `-f json` | Catalog with `gaps`/`coverage` | `schema_version: 1` | [Stats](../stats.md) |
 
 Do not copy the freshness `16` onto stored files: it is the command

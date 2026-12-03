@@ -300,6 +300,21 @@ const TABLE: &[Entry] = &[
         kind: Kind::GapPhrase,
     },
     Entry {
+        path: &["capture"],
+        arg: "gap-note",
+        kind: Kind::GapPhrase,
+    },
+    Entry {
+        path: &["gaps", "note"],
+        arg: "at",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["gaps", "offer"],
+        arg: "line",
+        kind: Kind::FreeText,
+    },
+    Entry {
         path: &["gkeep", "list"],
         arg: "source",
         kind: Kind::Choices,
