@@ -51,14 +51,14 @@ pub(crate) enum CompletionContext {
     NotebookSectionBullet,
     ActiveTask,
     TaskLink,
-    /// A whole-draft `\query` Go To search over the `:` task catalog.
+    /// A whole-draft `/query` Go To search over the `:` task catalog.
     /// The query runs from just after the sigil to the cursor and the
     /// replacement covers the whole token, sigil included, so refetching
     /// at `replacement.start` returns the unfiltered list.
     TaskGoto,
-    /// A whole-draft `\\query` Go To Notes search over the living-notes
-    /// catalog. The query is the token text between `\\` and the cursor
-    /// (empty at the token start, at offset 1, and at offset 2) and the
+    /// A whole-draft `//query` Go To Notes search over the living-notes
+    /// catalog. The query is the token text between `//` and the cursor
+    /// (empty at the token start and at offset 1) and the
     /// replacement covers the whole token, sigil included.
     NoteGoto,
     /// A bare-plus task search across the capture-target catalog. Accept
@@ -229,14 +229,14 @@ pub(super) fn task_link_completion_field_at(
     })
 }
 
-/// Complete a whole-draft `\query` Go To search: the query is the token
+/// Complete a whole-draft `/query` Go To search: the query is the token
 /// text between the sigil and the cursor (empty at or just after the
 /// sigil), and the replacement covers the whole token including the sigil,
 /// because refetching at `replacement.start` returns the unfiltered list
-/// and Backspace on an empty filter can remove the `\`. The cursor may sit
+/// and Backspace on an empty filter can remove the `/`. The cursor may sit
 /// anywhere in `[token.start, token.end]`, including just before the sigil
 /// so clients can refetch the full list at `replacement.start`.
-/// Multi-token drafts, multi-item drafts, and second-`\` tokens stay prose
+/// Multi-token drafts, multi-item drafts, and tokens with a second `/` stay prose
 /// and return `None`, exactly like the claim predicate.
 pub(super) fn task_goto_completion_field_at(
     item: &CaptureItem<'_>,
@@ -264,9 +264,9 @@ pub(super) fn task_goto_completion_field_at(
     })
 }
 
-/// Complete a whole-draft `\\query` Go To Notes search: the query is the
-/// token text between `\\` and the cursor (empty at the token start, at
-/// offset 1, and at offset 2), and the replacement covers the whole
+/// Complete a whole-draft `//query` Go To Notes search: the query is the
+/// token text between `//` and the cursor (empty at the token start and at
+/// offset 1), and the replacement covers the whole
 /// token including the sigil, so refetching at `replacement.start`
 /// returns the unfiltered snapshot. The cursor may sit anywhere in
 /// `[token.start, token.end]`, including just before the sigil.
@@ -2366,9 +2366,9 @@ pub(crate) fn completion_field_at_with(
         };
         (&header_item, 0, header_raw)
     };
-    // Whole-draft Go To claims need the raw item: type-marker masking would
-    // otherwise consume an escaped query such as `\#fix` before the
-    // completion predicates see it.
+    // Whole-draft Go To claims read the raw item, before type-marker
+    // masking, so completion sees the same query token as execution and the
+    // editor parse.
     if line_index == 0
         && let Some(field) = note_goto_completion_field_at(item, cursor)
     {
@@ -2523,8 +2523,8 @@ pub(crate) fn completion_field_at_with(
     }
 
     // Neighboring type markers are transparent to whole-item picker
-    // completion. The raw claims above already handled escaped query sigils;
-    // this masked-view check preserves the established marker behavior.
+    // completion. The raw claims above handled the unmasked draft; this
+    // masked-view check preserves the established marker behavior.
     if leading && let Some(field) = note_goto_completion_field_at(item, cursor)
     {
         return Some(field);

@@ -1681,8 +1681,8 @@ fn parse_capture_item_members<'a>(
     options: &CaptureParseOptions<'_>,
 ) -> Result<Vec<ParsedCaptureItemOutcome<'a>>, CaptureItemParseError> {
     // Refuse whole-draft Go To searches before notebook, record, transfer,
-    // and merge claims inspect their contents. This must use the raw item so
-    // an escaped query marker such as `\#fix` stays part of the query.
+    // and merge claims inspect their contents. This reads the raw item so the
+    // claim matches the editor parse and completion exactly.
     if let Some(token) = note_goto_query_token(item) {
         return Err(super::markers::note_goto_picker_error(token.text).into());
     }

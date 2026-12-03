@@ -99,7 +99,7 @@ pub(super) fn build_result_for(
     let snooze_owns_cursor = cursor_field
         .as_ref()
         .is_some_and(|field| field.context == CompletionContext::Snooze);
-    // `-n`/`-F` are record-field assists. A whole-draft `\\` token is
+    // `-n`/`-F` are record-field assists. A whole-draft `//` token is
     // `note_goto`; those flags must not steal the catalog snapshot.
     let note_goto_owns_cursor = cursor_field
         .as_ref()
@@ -1900,7 +1900,7 @@ fn picker_descriptor(
             Some(PickerDescriptor {
                 kind: PickerKind::NoteGoto,
                 scope: PickerScope::Vault,
-                scope_token: "\\\\".to_string(),
+                scope_token: "//".to_string(),
                 note_target: None,
                 marker_range,
                 trigger_removal_range: Replacement {
@@ -1923,14 +1923,14 @@ fn picker_descriptor(
             Some(PickerDescriptor {
                 kind: PickerKind::TaskGoto,
                 scope: PickerScope::Vault,
-                scope_token: "\\".to_string(),
+                scope_token: "/".to_string(),
                 note_target: None,
                 marker_range,
                 trigger_removal_range: marker_range,
                 destination: None,
                 continuation: None,
-                action_continuation_keys: (token == "\\")
-                    .then(|| vec!["\\".to_string()]),
+                action_continuation_keys: (token == "/")
+                    .then(|| vec!["/".to_string()]),
                 action_continuation_aliases: None,
                 relationship: None,
             })

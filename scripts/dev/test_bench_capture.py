@@ -145,7 +145,7 @@ class BenchCaptureTests(unittest.TestCase):
             ("capture-parse", "--format", "json", "--", "buy milk"),
         )
         self.assertEqual(
-            bench_capture.rewrite_argv("/"),
+            bench_capture.rewrite_argv("."),
             (
                 "capture-rewrite",
                 "--cursor",
@@ -153,7 +153,7 @@ class BenchCaptureTests(unittest.TestCase):
                 "--format",
                 "json",
                 "--",
-                "/",
+                ".",
             ),
         )
         self.assertEqual(

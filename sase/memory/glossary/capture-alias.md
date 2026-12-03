@@ -17,9 +17,11 @@ key. The aliases:
 - `.` → `^` right after `@route` (`@errands.` → `@errands^`); `;` → `:` there, and as a
   whole item (Task Link picker). In a [[project-note-capture]], a first-level `- .` or
   `- ;` opens the Move picker and `- ^.` gives `- ^^`.
-- `.` → `@` after body text and a space or tab, or at an item start (`.` → `@`
-  like the whole-item `;`), wherever a bare `@` opens route completion and the
-  item is not already routed (`Buy milk .` → `Buy milk @`; `.` → `@`).
+- `.` → `@` after body text and a space or tab, wherever a bare `@` opens route
+  completion and the item is not already routed (`Buy milk .` → `Buy milk @`).
+- `.` → `#` at an empty task-item start wherever a bare `#` opens the task-type
+  picker (`.` → `#`). Only spaces or tabs may follow it on that line; a
+  continuation line or a dot before title text stays literal.
 - `.` → `&` and `;` → `*` after text or a marker and a space or tab, where a bare `&` /
   `*` opens the Depends On / Blocks picker; once the item is routed, `.` gives `&`
   wherever Depends On opens (`Buy milk @foo:bar .` → `Buy milk @foo:bar &`;
@@ -27,14 +29,14 @@ key. The aliases:
 - `,` → `+` wherever the Parent Task picker would open (`@cash,` → `@cash+`); glued to a
   complete `@route+id` target, it inserts ` +` for the next pick.
 - `/` → `#` wherever a `#` menu would open (task type, section, Pomodoro name,
-  wikilink heading, and the rest), including an empty item start. Glued to a word or
-  after another `/`, it stays literal; `/` also stays literal where it is already
-  field text (`=/`, `[[folder/`) and right after an album route (`@eat/` is the record
-  route; type `#` for the section menu).
+  wikilink heading, and the rest), except at an empty task-item start. A first-level
+  notebook section bullet can still use `/` where the section menu opens. Glued to a
+  word or after another `/`, it stays literal; `/` also stays literal where it is
+  already field text (`=/`, `[[folder/`) and right after an album route (`@eat/` is
+  the record route; type `#` for the section menu). As a whole draft, `/` opens Go To
+  Tasks and `//` opens Go To Notes; those are picker actions, not sigil aliases.
 - `\` → `%` wherever a bare `%` would open the directive menu (`Buy milk \` →
-  `Buy milk %`). Never at an item start, glued to a word, or after another `\`. As a
-  whole draft, a single `\` opens Go To Tasks, and a second one opens Go To Notes.
-  Those are picker actions, not sigil aliases.
+  `Buy milk %`). Never at an item start, glued to a word, or after another `\`.
 - `-` or `.` → `~` inside an `x=` past token (`x=2-` → `x=2~`, `x=build1.` → `x=build1~`); a spaced `-` or `.` keeps its other meaning.
 - `=` → `~` after a space or tab where the Links To relation picker would open, while
   `~=` / `~~=` flip to `~~` / `~` ([[decisions:relation-equals-alias-and-flips]]).
@@ -48,9 +50,10 @@ key. The aliases:
 Open pickers honour bob's `action_continuation_aliases`: `,` acts as `+` in the lone-`+`
 Parent Task picker, and `.` acts as `^` in the `- ^` Move picker. In the relation picker
 and label card, `=` flips direction like `~`. Each alias can be escaped: by Undo; by a fast
-second `=` or the spaced `.`/`;` fallbacks (350 ms), which type one literal (`===`
-gives `==`; `..` and `;;` give one `.` or `;`); by a second `\`/`/` at any speed; or
-by Space or Escape on the still-empty picker the alias opened. Aliases that change
+second `=`, the spaced `.`/`;` fallbacks, or the item-start `.` (350 ms), which type one
+literal (`===` gives `==`; `..` and `;;` give one `.` or `;`); by a second `\`/`/` at any
+speed; or by Space or Escape on the still-empty picker the alias opened (the item-start
+`.` restores `.`). Aliases that change
 meaning (`x`/`s`, and `-` or a glued `.` in `x=`) hold later edits and
 Return until bob answers. On a timeout the key stays literal and Return is dropped ("Bob
 did not answer; press Return again"). An older bob leaves every alias literal.

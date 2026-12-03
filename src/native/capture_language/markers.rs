@@ -636,7 +636,7 @@ pub(super) const POMODORO_LINK_PROJECT_ERROR: &str = "`^route:block-id@` is not 
 
 pub(super) const POMODORO_LINK_TOGGLE_ERROR: &str = "Pomodoro link `^route:block-id!` is a task toggle; use `@route+block-id!` for the explicit toggle";
 
-/// T3: a whole-draft `\query` Go To picker search. The query only opens
+/// T3: a whole-draft `/query` Go To picker search. The query only opens
 /// the picker; it is never captured.
 pub(super) fn task_goto_picker_error(token: &str) -> String {
     format!(
@@ -644,7 +644,7 @@ pub(super) fn task_goto_picker_error(token: &str) -> String {
     )
 }
 
-/// T4: a whole-draft `\\query` Go To Notes picker search. The query only
+/// T4: a whole-draft `//query` Go To Notes picker search. The query only
 /// opens the picker; it is never captured.
 pub(super) fn note_goto_picker_error(token: &str) -> String {
     format!(

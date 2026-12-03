@@ -1,4 +1,4 @@
-//! Whole-draft `\query` Go To grammar: parse, refusal, rollback, candidates.
+//! Whole-draft `/query` Go To grammar: parse, refusal, rollback, candidates.
 
 use crate::support::*;
 use std::fs;
@@ -182,7 +182,7 @@ fn capture_goto_query_fails_with_the_t3_teaching_error() {
         .arg("capture")
         .arg("-b")
         .arg(&vault)
-        .arg("\\dee")
+        .arg("/dee")
         .env("BOB_NOW", "2026-06-15")
         .output()
         .expect("run goto query capture");
@@ -197,7 +197,7 @@ fn capture_goto_query_fails_with_the_t3_teaching_error() {
         stderr(&output).trim(),
         format!(
             "bob capture: capture item 1 starting on line 1: {}",
-            t3("\\dee")
+            t3("/dee")
         ),
         "unexpected teaching error:\n{}",
         format_output(&output)
@@ -209,7 +209,7 @@ fn capture_goto_query_fails_with_the_t3_teaching_error() {
 }
 
 #[test]
-fn capture_goto_refusals_cover_backslash_forms_and_leave_the_vault_untouched() {
+fn capture_goto_refusals_cover_slash_forms_and_leave_the_vault_untouched() {
     let temp = TempDir::new("bob-cli-capture-task-goto-refusals");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
@@ -217,14 +217,14 @@ fn capture_goto_refusals_cover_backslash_forms_and_leave_the_vault_untouched() {
     let before = snapshot_vault(&vault);
 
     // `capture` and `--dry-run` refuse every claim row; forced flags
-    // change nothing. `\\a&b` proves the refusal runs before the `&` scan.
+    // change nothing. `/a&b` proves the refusal runs before the `&` scan.
     let cases: Vec<Vec<&str>> = vec![
-        vec!["\\"],
-        vec!["\\fix"],
-        vec!["\\#fix"],
-        vec!["\\+bank"],
-        vec!["\\a&b"],
-        vec!["-r", "inbox", "\\fix"],
+        vec!["/"],
+        vec!["/fix"],
+        vec!["/#fix"],
+        vec!["/+bank"],
+        vec!["/a&b"],
+        vec!["-r", "inbox", "/fix"],
     ];
     for args in &cases {
         let output = capture_output(&vault, &day_file, args);
@@ -269,8 +269,8 @@ fn capture_goto_refusals_cover_backslash_forms_and_leave_the_vault_untouched() {
 
 #[test]
 fn capture_batch_with_a_slash_item_captures_both_items_as_usual() {
-    // The retired slash spelling remains ordinary task text, including as
-    // a later item in a batch.
+    // Unlike `:`, the `/` claim is per draft: a second item keeps both
+    // items prose, and both capture as usual.
     let temp = TempDir::new("bob-cli-capture-task-goto-batch");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
@@ -291,24 +291,26 @@ fn capture_batch_with_a_slash_item_captures_both_items_as_usual() {
 }
 
 #[test]
-fn capture_dry_run_plans_retired_slash_queries_as_tasks() {
-    let temp = TempDir::new("bob-cli-capture-retired-slash-goto");
+fn capture_dry_run_plans_backslash_queries_as_ordinary_captures() {
+    // Grammar 42's `\query` and `\\query` Go To spellings are retired:
+    // they plan exactly as grammar 41 captured them, never as Go To.
+    let temp = TempDir::new("bob-cli-capture-retired-backslash-goto");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
     let day_file = write_worked_example(&vault);
     let before = snapshot_vault(&vault);
 
-    for text in ["/fix", "//cash"] {
+    for (text, word) in [("\\fix", "fix"), ("\\\\cash", "cash")] {
         let output = capture_output(&vault, &day_file, &["--dry-run", text]);
         assert_success(&output);
         assert!(
-            stdout(&output).contains(text),
-            "retired slash text should appear in the task plan ({text}):\n{}",
+            !stderr(&output).contains("opens the Go To"),
+            "{text} is a grammar-41 capture, not a Go To query:\n{}",
             format_output(&output)
         );
         assert!(
-            !stderr(&output).contains("opens the Go To picker"),
-            "retired slash text is a task ({text}):\n{}",
+            stdout(&output).contains(word),
+            "{text} should appear in the capture plan:\n{}",
             format_output(&output)
         );
     }
@@ -317,7 +319,7 @@ fn capture_dry_run_plans_retired_slash_queries_as_tasks() {
 
 #[test]
 fn capture_parse_goto_query_reports_incomplete_task_goto() {
-    for (text, end) in [("\\", 1), ("\\fix", 4)] {
+    for (text, end) in [("/", 1), ("/fix", 4)] {
         let output = bob_command()
             .arg("capture-parse")
             .arg("-f")
@@ -332,6 +334,7 @@ fn capture_parse_goto_query_reports_incomplete_task_goto() {
             serde_json::from_str(stdout(&output).trim())
                 .expect("capture-parse JSON");
         assert_eq!(json["ok"], true);
+        assert_eq!(json["grammar"], 43);
         assert_eq!(json["mode"], "incomplete");
         assert_eq!(json["needs"], serde_json::json!(["task_goto"]));
         assert_eq!(json["body"], "");
@@ -351,7 +354,7 @@ fn capture_parse_goto_query_reports_incomplete_task_goto() {
 fn capture_parse_goto_prose_rows_keep_their_current_parse() {
     // Slash-prefixed text, several tokens, child lines, sibling items, and a
     // `@@` declaration never claim Go To.
-    for text in ["/Users/x", "/r/rust", "/a b", "Buy /x"] {
+    for text in ["/Users/x", "/r/rust", "/a/b", "/a b", "Buy /x", "\\fix"] {
         let output = bob_command()
             .arg("capture-parse")
             .arg("-f")
@@ -382,7 +385,7 @@ fn capture_parse_goto_prose_rows_keep_their_current_parse() {
         .expect("capture-parse JSON");
     assert_eq!(json["body"], "/a b", "{json}");
 
-    for text in ["/x\n- x", "/x\n\nBuy milk", "@@work\n/x"] {
+    for text in ["/x\n- x", "/x\n\nBuy milk", "@@work\n/x", "\\fix"] {
         let output = bob_command()
             .arg("capture-parse")
             .arg("-f")
@@ -406,7 +409,7 @@ fn capture_complete_goto_query_reports_task_goto_without_query() {
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
 
-    for (text, cursor, end) in [("\\", 1, 1), ("\\sas", 4, 4)] {
+    for (text, cursor, end) in [("/", 1, 1), ("/sas", 4, 4)] {
         let output = bob_command()
             .arg("capture-complete")
             .arg("-b")
@@ -425,6 +428,7 @@ fn capture_complete_goto_query_reports_task_goto_without_query() {
             serde_json::from_str(stdout(&output).trim())
                 .expect("capture-complete JSON");
         assert_eq!(json["ok"], true);
+        assert_eq!(json["grammar"], 43);
         assert_eq!(json["context"], "task_goto");
         assert_eq!(
             json["replacement"],
@@ -435,7 +439,7 @@ fn capture_complete_goto_query_reports_task_goto_without_query() {
         let picker = json["picker"].as_object().expect("picker");
         assert_eq!(picker["kind"], "task_goto", "{json}");
         assert_eq!(picker["scope"], "vault", "{json}");
-        assert_eq!(picker["scope_token"], "\\", "{json}");
+        assert_eq!(picker["scope_token"], "/", "{json}");
         assert_eq!(
             picker["marker_range"],
             serde_json::json!({"start": 0, "end": end}),
@@ -446,10 +450,10 @@ fn capture_complete_goto_query_reports_task_goto_without_query() {
             serde_json::json!({"start": 0, "end": end}),
             "{json}"
         );
-        if text == "\\" {
+        if text == "/" {
             assert_eq!(
                 picker["action_continuation_keys"],
-                serde_json::json!(["\\"]),
+                serde_json::json!(["/"]),
                 "{json}"
             );
         } else {
@@ -475,7 +479,7 @@ fn complete_goto_candidates_carry_note_path_and_target_without_link_keys() {
         .arg("-f")
         .arg("json")
         .arg("--")
-        .arg("\\")
+        .arg("/")
         .env("BOB_DAY_FILE", &day_file)
         .env("BOB_NOW", BOB_NOW)
         .output()
@@ -588,9 +592,9 @@ fn complete_goto_route_ref_sequence_equals_task_link() {
     let day_file = write_worked_example(&vault);
 
     for (goto_text, goto_cursor, link_text, link_cursor) in [
-        ("\\", 1, ":", 1),
-        ("\\sas", 4, ":sas", 4),
-        ("\\fix", 4, ":fix", 4),
+        ("/", 1, ":", 1),
+        ("/sas", 4, ":sas", 4),
+        ("/fix", 4, ":fix", 4),
     ] {
         let goto = complete_json(&vault, &day_file, goto_cursor, goto_text);
         let link = complete_json(&vault, &day_file, link_cursor, link_text);
@@ -629,7 +633,7 @@ fn complete_goto_human_lines_show_note_path_and_line() {
         .arg("-c")
         .arg("1")
         .arg("--")
-        .arg("\\")
+        .arg("/")
         .env("BOB_DAY_FILE", &day_file)
         .env("BOB_NOW", BOB_NOW)
         .output()
@@ -654,7 +658,7 @@ fn complete_goto_without_flag_omits_closed_rows() {
     fs::create_dir_all(&vault).expect("create vault");
     let day_file = write_closed_example(&vault);
 
-    let json = complete_json_with_closed(&vault, &day_file, 1, "\\", None);
+    let json = complete_json_with_closed(&vault, &day_file, 1, "/", None);
     assert_eq!(json["ok"], true);
     assert_eq!(json["context"], "task_goto");
     let candidates = json["candidates"].as_array().expect("candidates array");
@@ -675,7 +679,7 @@ fn complete_goto_closed_tasks_lists_only_closed_newest_first() {
 
     for flag in ["-C", "--closed-tasks"] {
         let json =
-            complete_json_with_closed(&vault, &day_file, 1, "\\", Some(flag));
+            complete_json_with_closed(&vault, &day_file, 1, "/", Some(flag));
         assert_eq!(json["ok"], true, "{flag}");
         assert_eq!(json["context"], "task_goto", "{flag}");
         let candidates =
@@ -753,7 +757,7 @@ fn complete_goto_closed_query_filters_closed_rows_only() {
     let day_file = write_closed_example(&vault);
 
     let json =
-        complete_json_with_closed(&vault, &day_file, 4, "\\fix", Some("-C"));
+        complete_json_with_closed(&vault, &day_file, 4, "/fix", Some("-C"));
     let candidates = json["candidates"].as_array().expect("candidates");
     let texts: Vec<&str> = candidates
         .iter()
@@ -802,7 +806,7 @@ fn complete_goto_closed_human_lines_show_closed_date() {
         .arg("-c")
         .arg("1")
         .arg("--")
-        .arg("\\")
+        .arg("/")
         .env("BOB_DAY_FILE", &day_file)
         .env("BOB_NOW", BOB_NOW)
         .output()
@@ -829,7 +833,7 @@ fn shell_completion_serves_no_goto_rows() {
         .arg("--")
         .arg("bob")
         .arg("capture")
-        .arg("\\")
+        .arg("/")
         .env("BOB_DIR", &vault)
         .env("BOB_NOW", BOB_NOW)
         .output()

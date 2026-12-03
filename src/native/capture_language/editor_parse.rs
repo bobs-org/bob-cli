@@ -1780,7 +1780,7 @@ pub(super) fn parse_editor_caret_goto_item<'a>(
     })
 }
 
-/// A whole-draft `\\query` Go To Notes picker search: a single-line,
+/// A whole-draft `//query` Go To Notes picker search: a single-line,
 /// single-token item holding the whole draft reports `incomplete` needing
 /// `note_goto` with one `interactive_placeholder` span over the whole
 /// token (sigil included) and no diagnostics. A `@@` declaration never
@@ -1838,7 +1838,7 @@ pub(super) fn parse_editor_note_goto_item<'a>(
     })
 }
 
-/// A whole-draft `\query` Go To picker search: a single-line,
+/// A whole-draft `/query` Go To picker search: a single-line,
 /// single-token item holding the whole draft reports `incomplete` needing
 /// `task_goto` with one `interactive_placeholder` span over the whole token
 /// (sigil included) and no diagnostics. A `@@` declaration never applies
@@ -3537,8 +3537,8 @@ fn parse_editor_item_singleton_with_target_run<'a>(
     options: &EditorParseOptions<'_>,
     target_run: Option<&super::item::TargetRunContext>,
 ) -> EditorItemOutcome<'a> {
-    // Keep whole-draft picker claims ahead of marker masking so a query such
-    // as `\#fix` remains a Go To draft in the editor, matching execution.
+    // Keep whole-draft Go To claims ahead of marker masking so the editor
+    // reads the same raw query token as execution and completion.
     if let Some(outcome) = parse_editor_note_goto_item(item) {
         return outcome;
     }

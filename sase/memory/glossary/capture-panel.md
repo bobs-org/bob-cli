@@ -18,7 +18,7 @@ completions, rewrites, previews, and picker rows all come from `bob capture` and
 success; a failure leaves the full draft open beside an actionable error. Escape,
 `Ctrl+[`, and Ctrl+Tab hide it with the draft and caret retained; Discard clears the
 draft; Control-C, Quit, and Restart stash a nonempty draft that Control-S restores.
-It also works without capturing: Go To (`\` tasks, `\\` notes) and event note mode
+It also works without capturing: Go To (`/` tasks, `//` notes) and event note mode
 (`Command-E`) open inside it over the retained draft. Only one of it and the
 [[ref-panel]] is visible at a time, and Ctrl+Tab switches between them. The app's
 menus and docs call it just "Capture"; in this glossary a capture is one

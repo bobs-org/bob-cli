@@ -50,7 +50,7 @@ fn task_directive_menu_keeps_the_v1_json_contract_and_human_rows() {
         serde_json::from_str(stdout(&json_output).trim())
             .expect("completion JSON");
     assert_eq!(json["schema_version"], 1);
-    assert_eq!(json["grammar"], 42);
+    assert_eq!(json["grammar"], 43);
     assert_eq!(json["context"], "directive");
     assert_eq!(json["initial_selection"], "none");
     let rows = json["candidates"].as_array().expect("candidate rows");

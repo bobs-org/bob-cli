@@ -39,11 +39,9 @@ macro_rules! alias_ids {
 alias_ids! {
     /// `.` -> `@` after body text and a space or tab.
     RouteAfterText => "route_after_text",
-    /// `.` -> `@` at an item start.
-    RouteItemStart => "route_item_start",
     /// `/` -> `#` wherever a `#` menu would open.
     HashMenu => "hash_menu",
-    /// `/` -> `#` at an empty item start.
+    /// `.` -> `#` at an empty item start.
     HashItemStart => "hash_item_start",
     /// `\` -> `%` wherever the directive menu would open.
     DirectiveMenu => "directive_menu",
@@ -87,7 +85,6 @@ impl AliasId {
     pub(crate) fn tipped(self) -> bool {
         match self {
             Self::RouteAfterText
-            | Self::RouteItemStart
             | Self::HashMenu
             | Self::HashItemStart
             | Self::DirectiveMenu
@@ -173,7 +170,7 @@ pub(crate) struct SigilAliasTip {
 /// forward rewrite decides.
 const CANDIDATES: &[(char, &[&str])] = &[
     ('@', &["."]),
-    ('#', &["/"]),
+    ('#', &["/", "."]),
     ('%', &["\\"]),
     ('^', &["."]),
     (':', &[";"]),

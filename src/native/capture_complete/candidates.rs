@@ -1638,7 +1638,7 @@ pub(super) fn task_link_candidates(
     (Candidates::TaskLink(candidates), discovered.warnings)
 }
 
-/// `task_goto` candidates for a whole-draft `\` token: every linkable
+/// `task_goto` candidates for a whole-draft `/` token: every linkable
 /// open task (Ready, Blocked, Next, In Progress) in the routable inbox,
 /// area, and non-terminal project notes, in canonical order and ranked by
 /// the query -- exactly the `task_link` rows and order for the same query,
@@ -1700,7 +1700,7 @@ pub(super) fn task_goto_candidates(
     (Candidates::TaskGoto(candidates), warnings)
 }
 
-/// `note_goto` candidates for a whole-draft `\\` token: every living
+/// `note_goto` candidates for a whole-draft `//` token: every living
 /// note or archived note from `note_catalog`, in canonical order for an
 /// empty query and ranked by `match_keys` then `note_path` for a typed
 /// query. `-C`, `-a`, `-n`, and `-F` do not affect this context.

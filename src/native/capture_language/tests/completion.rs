@@ -1330,9 +1330,9 @@ fn parent_task_plus_preserves_operator_and_protected_text_boundaries() {
             "unexpected picker for {raw:?}"
         );
     }
-    let backslash_query = field("\\+bank", 6).expect("Go To query");
-    assert_eq!(backslash_query.context, CompletionContext::TaskGoto);
-    assert_eq!(backslash_query.query, "+bank");
+    let slash_query = field("/+bank", 6).expect("Go To query");
+    assert_eq!(slash_query.context, CompletionContext::TaskGoto);
+    assert_eq!(slash_query.query, "+bank");
 }
 
 #[test]
@@ -1368,7 +1368,7 @@ fn route_completion_beside_a_type_marker_keeps_original_ranges() {
 fn query_and_caret_completion_survive_a_neighboring_marker() {
     // Every whole-item query still claims through the masked view.
     assert_eq!(field(":query #fix", 3), field(":query", 3));
-    assert_eq!(field("\\fix #fix", 2), field("\\fix", 2));
+    assert_eq!(field("/fix #fix", 2), field("/fix", 2));
     assert_eq!(field("!fix #fix", 2), field("!fix", 2));
     assert_eq!(field("+fix #fix", 2), field("+fix", 2));
     // Caret completion on an existing-task link is unchanged.

@@ -17,7 +17,7 @@ note, then writes all or nothing: a note changed on disk since planning, or any 
 item, aborts the run and rolls back anything already written. `--dry-run` runs the same
 planner without writing; the app's live preview is `bob capture --dry-run`, with `--no-clip`
 unless Bob reports a `%c` clip directive. An
-unfinished picker query (`:dee`, `\fix`, `\\cash`, `!fix`, `&`, `Call the bank +`) is refused,
+unfinished picker query (`:dee`, `/fix`, `//cash`, `!fix`, `&`, `Call the bank +`) is refused,
 never captured as prose. The editor-facing `capture-*` companion commands are not
 captures, nor are `bob gkeep pull`, `bob ref create`, or Obsidian keymaps. A draft with
 two or more items is a [[bulk-capture]]; the grammar lives in `docs/capture.md`.

@@ -639,10 +639,10 @@ pub(super) fn parse_capture_item<'a>(
     options: &CaptureParseOptions<'_>,
     target_run: Option<&TargetRunContext>,
 ) -> Result<ParsedCaptureItemOutcome<'a>, CaptureItemParseError> {
-    // Whole-draft picker claims must see the raw item before type-marker and
-    // directive masking can consume an escaped query sigil such as `\#`.
-    // Keep these refusals ahead of every other item parser, including
-    // notebook and record claims.
+    // Whole-draft Go To claims read the raw item, before type-marker and
+    // directive masking, so execution, the editor parse, and completion see
+    // the same query token. Keep these refusals ahead of every other item
+    // parser, including notebook and record claims.
     if let Some(token) = note_goto_query_token(item) {
         return Err(note_goto_picker_error(token.text).into());
     }

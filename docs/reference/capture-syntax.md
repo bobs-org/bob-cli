@@ -35,8 +35,8 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`@route:block-id` with no other text](#link-existing) | Link an existing task into today's ledger |
 | [`^route:block-id`](#caret-active-task) | Active-task link spelling |
 | [`:<query>`](#colon-picker) | **Picker:** choose an open task to link |
-| [`\<query>`](#slash-picker) | **Go To:** choose an open task to open |
-| [`\\<query>`](#double-slash-picker) | **Go To:** choose a living note |
+| [`/<query>`](#slash-picker) | **Go To:** choose an open task to open |
+| [`//<query>`](#double-slash-picker) | **Go To:** choose a living note |
 | [`+query`](#plus-parent-picker) | **Picker:** choose a parent task |
 | [lone `+`](#lone-plus) | Editor parent picker; Escape leaves `+5m` unchanged |
 | [`&note:block-id`](#ampersand-prereq) | Add a prerequisite to the captured task |
@@ -396,8 +396,8 @@ Contract: [Bulk templates](../capture.md#bulk-templates).
 ## Block IDs and linked tasks
 
 Editor `capture-rewrite` aliases include `@route.` / `@route;` → `^` / `:`,
-whole-item `;` → `:`, item-start `.` → `@`, spaced `./;` → route/dependency
-pickers.
+whole-item `;` → `:`, item-start `.` → `#`, and spaced `.` / `;` → route or
+dependency pickers.
 A trailing `.` toggles complete `@route:id` ↔ `@route^id`, including sealed
 project markers and task-list IDs; the `.` side resolves to `^`, whose
 whole-draft form opens the scoped Go To browse. Direct CLI capture never
@@ -556,32 +556,31 @@ bob capture: capture item 1 starting on line 1: `:queue` opens the task picker; 
 
 Contract: [Picking any open task with ':'](../capture.md#picking-any-open-task-with).
 
-### `\<query>` {#slash-picker}
+### `/<query>` {#slash-picker}
 
-`task_goto` picker; acceptance opens a task in Obsidian. Former `/queue` and
-`//cash` forms capture as tasks.
+`task_goto` picker; acceptance opens a task in Obsidian.
 
 ```bash
-bob capture '\queue'
+bob capture '/queue'
 ```
 
 ```text { .no-copy title="Output" }
-bob capture: capture item 1 starting on line 1: `\queue` opens the Go To picker; pick a task to open it in Obsidian — it never captures
+bob capture: capture item 1 starting on line 1: `/queue` opens the Go To picker; pick a task to open it in Obsidian — it never captures
 ```
 
 Contract: [Go To Tasks](../capture.md#going-to-a-task-with).
 
-### `\\<query>` {#double-slash-picker}
+### `//<query>` {#double-slash-picker}
 
 The `note_goto` picker opens notes in Mac Capture; `bob capture` refuses queries. `capture-complete -A`
 lists archived notes; hidden paths stay excluded.
 
 ```bash
-bob capture '\\cash'
+bob capture '//cash'
 ```
 
 ```text { .no-copy title="Output" }
-bob capture: capture item 1 starting on line 1: `\\cash` opens the Go To Notes picker; pick a note to open it in Obsidian — it never captures
+bob capture: capture item 1 starting on line 1: `//cash` opens the Go To Notes picker; pick a note to open it in Obsidian — it never captures
 ```
 
 Contract: [Go To Notes](../capture.md#going-to-a-note-with).
@@ -1576,11 +1575,12 @@ Contract: [Directives (`%`)](../capture.md#directives) · [Clipboard](../capture
 ### Bare `#` {#hash-picker}
 
 A bare `#` at an item edge needs a type; completion lists configured types,
-then recent ones. In longer drafts, `\#` escapes a literal hash (`Ask about
-\#fix`); one-token `\#fix` opens Go To Tasks.
+then recent ones. `\#` escapes a literal hash, both inside a draft (`Ask
+about \#fix`) and as a whole draft (`\#fix` captures the text `#fix`).
 
-`/` types `#` at an empty item start where the task-type menu opens. Blank
-drafts `\` and `\\` search tasks and notes, respectively.
+`.` types `#` at an empty item start where the task-type menu opens. Blank
+drafts `/` and `//` search tasks and notes, respectively. `/` and `\` do not
+alias at a line start.
 
 Contract: [Typing tasks with `#<type>`](../capture.md#typing-tasks-with-type).
 

@@ -1334,59 +1334,54 @@ fn rewrite_draft_expands_dot_route_alias() {
 }
 
 #[test]
-fn rewrite_draft_expands_item_start_dot_route_alias() {
+fn rewrite_draft_expands_item_start_dot_hash_alias() {
     for (raw, expected) in [
-        (".", "@"),
-        ("  .", "  @"),
-        ("\t.", "\t@"),
-        ("Buy milk\n\n.", "Buy milk\n\n@"),
-        ("@@sase\n\n.", "@@sase\n\n@"),
+        (".", "#"),
+        ("  .", "  #"),
+        ("\t.", "\t#"),
+        ("Buy milk\n\n.", "Buy milk\n\n#"),
+        ("@@cash\n.", "@@cash\n#"),
+        ("x\n\n.", "x\n\n#"),
+        (".\n- child", "#\n- child"),
+        (".  ", "#  "),
     ] {
-        let cursor = raw.len();
-        assert!(raw.is_char_boundary(cursor), "{raw:?}");
+        let cursor = raw.find('.').expect("item-start dot") + 1;
         let rewrite = rewrite_draft(raw, Some(cursor));
         assert_eq!(
             assert_alias_applied(raw, &rewrite),
-            AliasId::RouteItemStart,
+            AliasId::HashItemStart,
             "{raw:?}"
         );
         assert_eq!(rewrite.text, expected, "{raw:?}");
         assert_eq!(rewrite.cursor, Some(cursor), "{raw:?}");
         assert_eq!(
             rewrite.summary.as_deref(),
-            Some("Typed @ for ."),
+            Some("Typed # for ."),
             "{raw:?}"
         );
         assert_eq!(rewrite.edits.len(), 1, "{raw:?}");
         assert_eq!(rewrite.edits[0].start, cursor - 1, "{raw:?}");
         assert_eq!(rewrite.edits[0].end, cursor, "{raw:?}");
-        assert_eq!(rewrite.edits[0].replacement, "@", "{raw:?}");
-        assert!(raw.is_char_boundary(rewrite.edits[0].start), "{raw:?}");
-
+        assert_eq!(rewrite.edits[0].replacement, "#", "{raw:?}");
         let again = rewrite_draft(&rewrite.text, rewrite.cursor);
         assert_eq!(again.rule, None, "idempotent {raw:?}");
         assert_eq!(again.text, expected, "idempotent {raw:?}");
     }
 
-    let raw = ". Buy milk";
-    let cursor = 1;
-    let rewrite = rewrite_draft(raw, Some(cursor));
-    assert_eq!(
-        assert_alias_applied(raw, &rewrite),
-        AliasId::RouteItemStart,
-        "{raw:?}"
-    );
-    assert_eq!(rewrite.text, "@ Buy milk", "{raw:?}");
-    assert_eq!(rewrite.cursor, Some(cursor), "{raw:?}");
-    assert_eq!(rewrite.summary.as_deref(), Some("Typed @ for ."), "{raw:?}");
-    assert_eq!(rewrite.edits.len(), 1, "{raw:?}");
-    assert_eq!(rewrite.edits[0].start, 0, "{raw:?}");
-    assert_eq!(rewrite.edits[0].end, 1, "{raw:?}");
-    assert_eq!(rewrite.edits[0].replacement, "@", "{raw:?}");
+    for raw in [". Buy milk", "Parent\n."] {
+        let rewrite = rewrite_draft(raw, Some(raw.find('.').unwrap() + 1));
+        assert_eq!(rewrite.rule, None, "{raw:?}");
+        assert_eq!(rewrite.text, raw, "{raw:?}");
+    }
 
-    let again = rewrite_draft(&rewrite.text, rewrite.cursor);
-    assert_eq!(again.rule, None, "idempotent {raw:?}");
-    assert_eq!(again.text, "@ Buy milk", "idempotent {raw:?}");
+    let no_cursor = rewrite_draft(".", None);
+    assert_eq!(no_cursor.rule, None);
+    assert_eq!(no_cursor.text, ".");
+
+    let template = "Do work @file:{0}^ %t\n\n.";
+    let rewrite = rewrite_draft(template, Some(template.len()));
+    assert_eq!(rewrite.rule, None);
+    assert_eq!(rewrite.text, template);
 }
 
 #[test]
@@ -1679,10 +1674,11 @@ fn rewrite_draft_keeps_record_field_values_literal() {
             "{raw:?}"
         );
     }
-    // The item-start dot route alias still fires: it is never a field value.
+    // The item-start `.` -> `#` alias still fires: an item start is never a
+    // field value.
     let rewrite = rewrite_draft(".", Some(1));
     assert_eq!(rewrite.rule, Some(RewriteRule::ExpandSigilAlias));
-    assert_eq!(rewrite.text, "@");
+    assert_eq!(rewrite.text, "#");
 }
 
 #[test]
@@ -2344,32 +2340,13 @@ fn rewrite_draft_leaves_backslash_directive_alias_literal() {
 }
 
 #[test]
-fn rewrite_draft_expands_item_start_slash_hash_alias() {
-    for (raw, expected) in [
-        ("/", "#"),
-        ("  /", "  #"),
-        ("\t/", "\t#"),
-        ("Buy milk\n\n/", "Buy milk\n\n#"),
-        ("/  ", "#  "),
-        ("/\n- note", "#\n- note"),
-    ] {
+fn rewrite_draft_leaves_item_start_slash_literal() {
+    for raw in ["/", "  /", "\t/", "Buy milk\n\n/", "/  ", "/\n- note"] {
         let cursor = raw.find('/').expect("item-start slash") + 1;
         let rewrite = rewrite_draft(raw, Some(cursor));
-        assert_eq!(
-            assert_alias_applied(raw, &rewrite),
-            AliasId::HashItemStart,
-            "{raw:?}"
-        );
-        assert_eq!(rewrite.text, expected, "{raw:?}");
-        assert_eq!(rewrite.cursor, Some(cursor), "{raw:?}");
-        assert_eq!(
-            rewrite.summary.as_deref(),
-            Some("Typed # for /"),
-            "{raw:?}"
-        );
-        let again = rewrite_draft(&rewrite.text, rewrite.cursor);
-        assert_eq!(again.rule, None, "idempotent {raw:?}");
-        assert_eq!(again.text, expected, "idempotent {raw:?}");
+        assert_eq!(rewrite.rule, None, "{raw:?}@{cursor}");
+        assert_eq!(rewrite.text, raw, "{raw:?}@{cursor}");
+        assert_eq!(rewrite.edits, Vec::<TextEdit>::new(), "{raw:?}@{cursor}");
     }
 }
 

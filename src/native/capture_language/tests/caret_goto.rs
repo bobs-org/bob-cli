@@ -169,7 +169,7 @@ fn caret_goto_and_slash_claims_are_disjoint() {
         assert_eq!(task_goto_query_token(item), None, "{raw:?}");
         assert_eq!(note_goto_query_token(item), None, "{raw:?}");
     }
-    for raw in ["\\", "\\fix", "\\\\", "\\\\cash"] {
+    for raw in ["/", "/fix", "//", "//cash"] {
         let draft = split_capture_draft(raw);
         let item = &draft.items[0];
         assert_eq!(caret_goto_token(item), None, "{raw:?}");

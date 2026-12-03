@@ -163,14 +163,15 @@ alias. A whole-item ';' becomes ':' only \
 where the Task Link picker opens. A '- .' or '- ;' first-level bullet in a \
 sealed project-note item becomes '- ^' or '- :' where the Move picker would \
 open, and '- ^.' becomes '- ^^'. Typing '.' after a space or tab that \
-follows body text, or at an item start, becomes '@' wherever a bare '@' \
-would open route completion and the item is not already routed. Other later \
-lines of the same item stay literal. Bullet-body starts stay literal except \
-for the first-level Work Log star alias below; checkbox starts, glued words, \
-unclosed backtick spans, wikilinks, and positions with no route field stay \
-literal. For example, 'Buy milk .' becomes \
-'Buy milk @' and '.' becomes '@', while '@errands.' still becomes \
-'@errands^' as the first '.' rule. Once the item already owns a route \
+follows body text becomes '@' wherever a bare '@' would open route completion \
+and the item is not already routed. At an empty item start, '.' becomes '#' \
+where the swapped '#' opens task_type; spaces or tabs may follow the caret. \
+A continuation line or a '.' before existing title text stays literal. \
+Other later lines of the same item stay literal. Bullet-body starts stay literal \
+except for the first-level Work Log star alias below; checkbox starts, glued \
+words, unclosed backtick spans, wikilinks, and positions with no route field \
+stay literal. For example, 'Buy milk .' becomes 'Buy milk @', while \
+'@errands.' still becomes '@errands^'. Once the item already owns a route \
 marker, a spaced '.' tries '&' first and falls back to '@' only where '&' \
 cannot open; otherwise a spaced '.' that does not become '@' becomes '&' \
 wherever a bare '&' would open the Depends On picker. A spaced ';' that does \
@@ -178,37 +179,34 @@ not become ':' becomes '*' wherever a bare '*' would open the Blocks picker; \
 both follow the same literal positions. For example, '@home .' becomes \
 '@home &', 'Buy milk @foo:bar .' becomes 'Buy milk @foo:bar &', and \
 'Buy milk ;' becomes 'Buy milk *'. Typing '/' becomes '#' wherever \
-bob's completion grammar would open a '#' menu: task type, section, \
-notebook section bullet, drawer and drawer bullet, Pomodoro name, \
-named-start and past-session name, split type, merge destination, and \
-wikilink heading. A '/' at a first-level bullet start in a notebook body \
-becomes '#' exactly where the section menu opens, so `- /` becomes `- #`; \
-under a notebook note it stays literal. Deciding that reads notebook route \
-frontmatter from the configured vault (BOB_DIR). A '/' glued to a \
-single-`@` album route stays literal (`@eat/` keeps the record route); a \
-typed '#' still opens the section menu. Deciding that reads one album head \
+bob's completion grammar would open a '#' menu: task type, section, notebook \
+section bullet, drawer and drawer bullet, Pomodoro name, named-start and \
+past-session name, split type, merge destination, and wikilink heading. A '/' \
+never aliases at a line start. A '/' at a first-level bullet start in a \
+notebook body becomes '#' exactly where the section menu opens, so '- /' \
+becomes '- #'; under a notebook note it stays literal. Deciding that reads \
+notebook route frontmatter from the configured vault (BOB_DIR). A '/' glued \
+to a single-'@' album route stays literal ('@eat/' keeps the record route); \
+a typed '#' still opens the section menu. Deciding that reads one album head \
 from the configured vault. Those are the command's two bounded vault reads, \
 and a draft with neither a notebook bullet nor an album-route '/' or '#' \
-reads no files. A '/' at a continuation-line start, glued to a word, or right after another '/' stays literal. A \
-'/' also stays literal where bob already reads it as part of a field (Go \
-To, the '=/' split, wikilink note paths, section and Pomodoro \
-names); block-ID fields do not count. A '/' glued to a complete '@@route' \
-collapses instead (see the global collapse below). A typed '/' and a typed '#' converge on the same menu. Typing '/' at an empty item start becomes \
-'#' when the swapped '#' would open the task-type menu: '/' becomes '#', \
-'  /' becomes '  #', and a later blank-line item's '/' becomes '#' too. \
-A continuation line, '/' typed in front of existing title text, a doubled \
-'/', and any item start where '#' would not open that menu stay literal. \
-A whole-draft '\\' opens Go To Tasks and a whole-draft '\\\\' opens Go To Notes. \
-Typing '\\' becomes '%' wherever a bare '%' would open the directive menu: \
-at either edge of an item line with only other markers between it and that \
-edge. A '\\' at a line start does not become '%'. Glued to a word, doubled \
-after another '\\', or anywhere the swapped '%' would not open that menu \
-stays literal. For example, 'Buy milk \\' becomes 'Buy milk %'. For example, '@cash,' \
-becomes '@cash+', '@cash+goog-exit,' becomes '@cash+goog-exit +', and \
-'Buy milk ,' becomes 'Buy milk +'; '@errands.' and '@errands;' still become \
-'@errands^' and '@errands:'. Bob's completion grammar decides when a \
-comma is eligible; prose and other picker contexts keep it literal. The \
-aliases use the same picker behavior as the real sigils. Typing '=' after a \
+reads no files. A slash glued to a word, or right after another slash, stays \
+literal. A '/' also stays literal where bob reads it as a field (the '/query' \
+and '//query' Go To claims, the '=/' split, wikilink note paths, section and \
+Pomodoro names); block-ID fields do not count. A '/' glued to a complete \
+'@@route' collapses instead (see the global collapse below). A typed '/' and \
+a typed '#' converge on the same menu. Whole-draft '/query' and '//query' open \
+Go To Tasks and Go To Notes. Typing '\\' becomes '%' wherever a bare '%' would \
+open the directive menu: at either edge of an item line with only other \
+markers between it and that edge. A '\\' at a line start does not become '%'. \
+Glued to a word, doubled after another '\\', or anywhere the swapped '%' \
+would not open that menu stays literal. For example, 'Buy milk \\' becomes \
+'Buy milk %'. For example, '@cash,' becomes '@cash+', '@cash+goog-exit,' becomes \
+'@cash+goog-exit +', and 'Buy milk ,' becomes 'Buy milk +'; '@errands.' \
+and '@errands;' still become '@errands^' and '@errands:'. Bob's completion \
+grammar decides when a comma is eligible; prose and other picker contexts \
+keep it literal. The aliases use the same picker behavior as the real sigils. \
+Typing '=' after a \
 space or tab aliases '~' only where a bare '~' would open the Links To \
 relation picker. It stays literal at a line or bullet-body start, glued to a \
 word, inside an unclosed backtick span, or inside a wikilink; 'Fix it =' \
@@ -296,7 +294,7 @@ Typing tips (requires --cursor): when nothing changed, the JSON \
 'sigil_alias_tip' field says whether an unshifted alias key would have typed \
 the sigil that ends at --cursor. bob proves it by swapping each candidate \
 key ('.' for '@' '^' '&', ';' for ':' '*', ',' for '+', '=' for '~', '/' \
-for '#', '\\' for '%') in for the sigil and running the whole rewrite; a key counts \
+or '.' for '#', '\\' for '%') in for the sigil and running the whole rewrite; a key counts \
 only when that forward rewrite yields exactly TEXT with the caret unchanged. \
 The object carries the lesson 'id', the 'sigil', the preferred 'keys', the \
 sigil's UTF-8 byte 'range', and an optional 'where' phrase. An explicit null \
@@ -306,7 +304,8 @@ the sigil alias rule also carries an 'alias' object with its 'id', 'key', \
 and 'sigil'. For a typed `- #` in a notebook body the proof uses the same \
 notebook read, so the tip teaches `/`. For a typed `@eat#` after an album \
 route the proof uses the same album-head read, so the tip stays silent. \
-Human output keeps 'no rewrite' \
+A typed '#' at an empty item start teaches '.'; after body text it teaches \
+'/'. Human output keeps 'no rewrite' \
 and adds one dim 'tip' line.\n\n\
 These assists are editor-only: 'bob capture' and 'bob capture-parse' keep \
 the literal TEXT, so '@file:id^' is not silently rewritten there. Only a \
