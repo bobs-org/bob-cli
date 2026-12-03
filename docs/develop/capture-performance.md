@@ -72,13 +72,13 @@ count) is still owed — no Mac app session ran in this phase.
 | Interaction (Mac, warm, real vault, p95) | 2026-12-02 Mac | Post-change Mac (2026-12-03, `1b566fd6`) | Budget | Verdict |
 | --- | ---: | ---: | ---: | --- |
 | Hotkey → panel painted (`panel-order`) | 186–303 ms (signposts) | not re-measured (in-app owed) | ≤ 60 ms | Owed |
-| Type or name menu keystroke → rows painted | bob `complete-hash` 48 ms, `complete-eq` 49 ms | `complete-hash` 20 ms, `complete-eq` 18 ms | ≤ 50 ms | Met |
-| Picker first open → rows painted (vault-scale sigils) | 288–1618 ms bob (`@` 288, `:` 320, `\` 330, `+` 347, `((` 609, `*` 804, `~` 810, `&` 1618) | `@` 147, `:` 105, `\` 102, `+` 106, `((` 87, `*` 77, `~` 97, `&` 85 | ≤ 100 ms (goal ≤ 16 ms from a warm snapshot) | Mixed: `((` `*` `~` `&` met; `@` `:` `\` `+` miss |
+| Type or name menu keystroke → rows painted | bob `complete-hash` 48 ms, `complete-eq` 49 ms (CLI only) | `complete-hash` 20 ms, `complete-eq` 18 ms (CLI only) | ≤ 50 ms | CLI only — end-to-end app paint owed on `bob-cli-tq` |
+| Picker first open → rows painted (vault-scale sigils) | 288–1618 ms bob (`@` 288, `:` 320, `\` 330, `+` 347, `((` 609, `*` 804, `~` 810, `&` 1618) (CLI only) | `@` 147, `:` 105, `\` 102, `+` 106, `((` 87, `*` 77, `~` 97, `&` 85 (CLI only) | ≤ 100 ms (goal ≤ 16 ms from a warm snapshot) | CLI only — app paint owed on `bob-cli-tq`; `((` `*` `~` `&` meet CLI, `@` `:` `\` `+` miss CLI |
 | Picker filter keystroke (local) | ~1 frame | not re-measured (in-app owed) | ≤ 16 ms (unchanged) | Owed |
-| Last edit → preview settled (ordinary, new task, link) | dry-run plain 25 ms, typed 63 ms, link 140 ms, start 262 ms, routed `@bob new task` 1729 ms | plain 11 ms, typed 45 ms, link 54 ms, start 17 ms, routed `@sase new task` 16 ms | ≤ 150 ms | Met |
-| First parse after a commit | 3702 ms | 9 ms | ≤ 25 ms | Met |
+| Last edit → preview settled (ordinary, new task, link) | dry-run plain 25 ms, typed 63 ms, link 140 ms, start 262 ms, routed `@bob new task` 1729 ms (CLI only) | plain 11 ms, typed 45 ms, link 54 ms, start 17 ms, routed `@sase new task` 16 ms (CLI only) | ≤ 150 ms | CLI only — end-to-end app settle owed on `bob-cli-tq` |
+| First parse after a commit | 3702 ms | 9 ms | ≤ 25 ms | Met (CLI) |
 | `capture-related` (settled) | 370 ms | 230 ms | ≤ 50 ms (existing gate) | Missed |
-| Default completion payload | 2.82 MB (`((`, 5709 rows) | 2.84 MB (`((`, 5745 rows; `&` 2.45 MB) | < 300 KB (with opt-in open-first) | Missed |
+| Default completion payload | 2.82 MB (`((`, 5709 rows) | 2.84 MB (`((`, 5745 rows; `&` 2.45 MB) | < 300 KB (explicit opt-in open-first only) | Full payload intentional — budget applies to opt-in `-O` only |
 | Processes per keystroke per lane | up to 2, plus kills (app) | not re-measured (in-app owed) | ≤ 1, latest-wins | Owed |
 
 Called out against the research table this phase re-baselined:
