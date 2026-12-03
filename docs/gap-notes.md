@@ -13,20 +13,26 @@ the next. Indented children hold detail.
 A Gap Note explains time; it never records it. Span, tracked time, Gap
 Time, coverage, and Worked are identical with or without notes. To record
 the time instead, fill the gap, usually with an off-clock session; the
-note card offers both. A pin that a later session covers is _covered_:
-kept, shown muted, never moved.
+note card offers both. A Gap Note's time is where its stretch starts.
+When recorded time covers the pin, the note moves forward to the first
+minute of its stretch that is still unrecorded (see Following covered
+notes below). When nothing of its stretch is left, the note is spent:
+kept, shown muted, never deleted.
 
 This page is the contract. The Rust side is `src/native/gap_notes/`
-(`parse.rs`, `write.rs`, `join.rs`, `insight.rs`, `offer.rs`, `cli.rs`,
-and `vectors.rs`). The grammar owns the section grammar and row writer; the
-read-time join attaches pins to the day's `DaySpan` and publishes notes on
-every `day_span` producer. The offer engine decides when a start, unplaced
-`x=` tail record, or late close earns a Gap Note card. `bob gaps` lists
-and writes notes, and Log Recall indexes their phrases in the `gap` kind.
-Remaining painted surfaces land in later phases. The machine-readable
-parity vectors live in `tests/fixtures/gap_notes/vectors.json`: Rust runs
-`rows`, `write`, `join`, and `offer`; the JavaScript twin in
-bob-ledger-tools runs `rows` and `write` verbatim.
+(`parse.rs`, `write.rs`, `join.rs`, `follow.rs`, `insight.rs`, `offer.rs`,
+`cli.rs`, `vectors.rs`, and `follow_vectors.rs`). The grammar owns the
+section grammar and row writer; the read-time join attaches pins to the
+day's `DaySpan` and publishes notes on every `day_span` producer. The
+follow engine moves covered notes forward to the rest of their stretch.
+The offer engine decides when a start, unplaced `x=` tail record, or late
+close earns a Gap Note card. `bob gaps` lists and writes notes, and Log
+Recall indexes their phrases in the `gap` kind. Remaining painted surfaces
+land in later phases. The machine-readable parity vectors live in
+`tests/fixtures/gap_notes/vectors.json`: Rust runs `rows`, `write`,
+`join`, and `offer`; the JavaScript twin in bob-ledger-tools runs `rows`
+and `write` verbatim. The Rust-only follow vectors live in
+`tests/fixtures/gap_notes/follow_vectors.json` (`move` and `follow`).
 
 ## Row grammar
 
@@ -62,12 +68,16 @@ A note row never creates a task mention: it is note prose.
 
 ## Writer rules
 
-The writer API covers three operations. `upsert(pin, text)` replaces the
+The writer API covers four operations. `upsert(pin, text)` replaces the
 text when the pin already exists, keeping the children, and otherwise
 inserts sorted. `clear(pin)` removes the row and its children, and removes
-the heading when the section empties. `create` happens implicitly on the
-first upsert: the section is appended at end of file, separated from the
-content above by one blank line.
+the heading when the section empties. `move_pin(from, to)` rewrites the
+row's bold pin to canonical `**HHMM**`, keeps the text and child subtree
+byte for byte, and moves the subtree to its sorted slot with the same
+`insert_index` rule `upsert` uses. It preserves CRLF and the section's
+line count. `create` happens implicitly on the first upsert: the section
+is appended at end of file, separated from the content above by one blank
+line.
 
 Placement keeps the section trailing on purpose: writers insert right
 after `## Pomodoros` only for Snoozed, so Gaps stays last either way.
@@ -77,8 +87,10 @@ the section with no nonblank lines removes the heading too; a hand-left
 empty heading is tolerated, and the daily template does not change: the
 section stays lazy.
 
-Every refusal writes nothing: `empty`, `multiline`, or `too_long`. A
-clear for a pin with no row is a no-op returning the preimage unchanged.
+Every refusal writes nothing: `empty`, `multiline`, or `too_long` for
+upserts; `missing` (no exact row at `from`) and `taken` (`to` already
+holds a row) for moves. A clear for a pin with no row is a no-op
+returning the preimage unchanged. `from == to` is a move no-op.
 
 ## Configuration
 
@@ -202,18 +214,93 @@ For an open tail, `open` is `true`, `after` is `null`, and the kicker
 reads `OPEN GAP · since 10:25 · 25m`. `fill` is present only when the pin
 resolves to exactly that stretch.
 
+## Following covered notes
+
+> A Gap Note's time is where its stretch starts. When recorded time covers
+> the pin, the note moves forward to the first minute of its stretch that
+> is still unrecorded. When nothing of its stretch is left, the note is
+> spent: kept, shown muted, never deleted. Bob never deletes authored
+> prose.
+
+Terms come from the read-time join. A note's **stretch** is its attached
+slice: from its pin to the next pin in the same gap, or to the gap's end.
+For today's open tail, the stretch ends at now. The first note in a gap
+also owns the gap's head. A **real gap** is either a numbered gap of at
+least 5 minutes, or today's live open tail.
+
+**Following (write basis: exact).** A Bob writer that knows the day's
+ledger before and after its own write uses this rule. Today those writers
+are capture and reconcile's settle pass. The rule applies to each note
+that was attached before the write and is covered after it:
+
+1. Start at `m = pin`. While some post-write session contains `m`, set
+   `m` to that session's end. Chained sessions are walked through in one
+   pass.
+2. The note moves to `m` when all of these hold:
+   - `m` is before the stretch's pre-write end.
+   - The note would own at least 5 minutes from `m`. The 5-minute floor
+     does not apply when the note continues today's live open tail (its
+     pre-write stretch ran to the tail's live edge, which keeps growing).
+   - The pin has no duplicate row, and the row is in the first `## Gaps`
+     section.
+3. Otherwise the note is **spent**. It stays covered, and capture keeps
+   warning `gap_note_covered` exactly as before.
+
+Stretches are disjoint, so two notes can never follow onto the same
+minute. A note never moves backward, and it never moves into time that
+was not part of its own stretch.
+
+**Repair (ledger basis: proven from the current ledger alone).** A
+covered note with no pre-write slice gets this rule. It covers hand
+edits, Obsidian edits, `bob gcal sync` born-done meetings, and existing
+covered rows. Let `S` be the session that contains the pin and ends
+latest, and let `q = S.end`. The note moves to `q` only when all of these
+hold:
+
+1. No session starts strictly inside `(pin, q)`.
+2. `q` starts a gap segment or today's live open tail.
+3. The destination has no attached note.
+4. The destination is a real gap.
+5. No later covered pin inside `S` also qualifies; the latest pin wins.
+6. The pin has no duplicate row, and the row is in the first section.
+
+Anything else stays covered and is reported by `bob gaps check`. When
+both rules apply to a note, they agree.
+
+| Ledger before | Change | Result |
+| --- | --- | --- |
+| gap 11:55–13:00, note `1155` | capture READ 11:55–12:10 | `1155 → 1210`, owns 12:10–13:00 · 50m |
+| same | `x=build2 x=fix3` placed at 11:55 (11:55–12:20) | `1155 → 1220` |
+| same | whole-gap fill 11:55–13:00 | spent; `gap_note_covered` as before |
+| same | fill 12:20–12:40 | unchanged; the pin is not covered |
+| notes `1155` A, `1230` B | fill 11:55–12:40 | A spent (11:55–12:30 recorded); B `1230 → 1240` |
+| notes `1155` A, `1230` B | fill 11:55–12:10 | A `1155 → 1210` (owns to 12:30); B unchanged |
+| gap 11:55–13:00, note `1155` | fill 11:55–12:57 | spent (3 minutes left, under the floor) |
+| open tail since 12:10, note `1210`, now 12:30 | record 12:10–12:28 | `1210 → 1228`; continues the tail |
+| covered `1155` in READ 11:55–12:10, gap 12:10–13:00 unnoted | reconcile repair | `1155 → 1210` (ledger basis) |
+| covered `1155` under hand-typed 11:55–12:05 + 12:05–12:20 | reconcile repair | not proven; `check` reports it |
+| covered `1155`, gap at 12:10 already noted | reconcile repair | not proven; `check` reports it |
+
+Spent notes are kept, never deleted. Capture follows only what its own
+write covered; it never repairs older covered notes. Head alignment is
+out of scope: Bob does not snap a mid-gap first pin to the gap's start.
+Repair runs only on today's ledger inside `bob task reconcile`. No new
+config: following is correctness, so `gaps.note_prompt: off` does not
+disable it.
+
 ## Capture
 
-A successful real `bob capture` that produces an offer or writes a note
-gains a top-level additive `gap_note`:
+A successful real `bob capture` that produces an offer, writes a note,
+or follows a note gains a top-level additive `gap_note`:
 
 ```
-{threshold_minutes, offer: {…} | null, written: {at, text, line} | null}
+{threshold_minutes, offer: {…} | null, written: {at, text, line} | null, moved: [{from, at, text, line, start, end, minutes, open}]}
 ```
 
-Dry runs omit the field. A capture that neither offers nor writes also
-omits it, so older goldens stay byte-identical. When the field is
-present, both `offer` and `written` keys are always serialized.
+`moved` is omitted when empty. Dry runs omit the field. A capture that
+neither offers, writes, nor moves also omits it, so older goldens stay
+byte-identical. When the field is present, both `offer` and `written`
+keys are always serialized.
 
 `-g/--gap-note TEXT` stages the note upsert into the same all-or-nothing
 capture batch on the offered pin. JSON then reports `written` and
@@ -221,13 +308,23 @@ capture batch on the offered pin. JSON then reports `written` and
 including `gaps.note_prompt: off`. Writer refusals are
 `gap_note_empty`, `gap_note_multiline`, and `gap_note_too_long`.
 
-Human output prints `offer.display.hint` as one dim line after the
-success lines. A `-g` write prints `◦ noted 09:00 · lunch` instead.
+Capture follows before staging `-g`, so `-g` and the offer engine see
+the followed ledger. The follow step runs only when the day file changed,
+with the write basis, and writes the move back into the staged day file
+so it commits atomically. It reuses the before/after joins that
+`gap_note_covered` already computes, so the lane gains no extra day-span
+work.
 
-After any capture write to today's ledger, a note that goes from
-attached to covered gets a structured `gap_note_covered` warning:
-`fill 11:15–13:15 covers gap note "lunch" (kept, now covered)`. The row
-stays. `x=~HHMM` never creates a note.
+Human output prints one dim line per move after the success lines and
+before the offer hint: `◦ gap note 11:55 → 12:10 · More procrastinating
+and some bathroom time`. In a dry run it prints `◦ would move gap note
+…`. A `-g` write prints `◦ noted 09:00 · lunch` instead of the offer
+hint.
+
+After following, only spent notes are attached-before and covered-after,
+so the existing `gap_note_covered` warning text and code stay unchanged:
+`fill 11:15–13:15 covers gap note "lunch" (kept, now covered)`.
+`x=~HHMM` never creates a note.
 
 `capture-complete` whole-gap rows (`~HHMM`) append `· ◦ <first note>`
 when the stretch has one. The replacement token is unchanged. A
@@ -257,10 +354,19 @@ language-neutral schemas (`schemas` in the fixture file):
   already-noted gap, a late close that offers the open tail, an on-time
   close, an unplaced `x=` stack, latest-end wins, and `off`.
 
-The typed loader (`vectors.rs`) rejects unknown groups, runners, and
-modes instead of skipping them.
+`tests/fixtures/gap_notes/follow_vectors.json` owns two Rust-only groups:
+
+- `move`: `move_pin` reinsertion — sorted moves up and down, children
+  kept, CRLF, `missing`, `taken`, and the no-op.
+- `follow`: the planner — every worked-example row, plus duplicate pins,
+  a row in a duplicate section, a past-day repair, and idempotence.
+
+Both typed loaders (`vectors.rs`, `follow_vectors.rs`) reject unknown
+groups, runners, and modes instead of skipping them. Do not add groups to
+the shared `vectors.json`: the JavaScript twin copies that file byte for
+byte and its loader may reject unknown groups.
 
 Plugins copy the fixture byte-for-byte into their
 `scripts/fixtures/gap_notes/` and run the `rows` and `write` groups
-verbatim. The `join` and `offer` groups are Rust-only until later
-plugins phases.
+verbatim. The `join`, `offer`, `move`, and `follow` groups are Rust-only
+until later plugins phases.

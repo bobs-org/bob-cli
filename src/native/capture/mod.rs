@@ -496,9 +496,16 @@ fn capture(
             request.jump_offer.as_deref(),
         ),
     };
+    let (gap_note_moves, gap_note_follow_warnings) =
+        gap_note::apply_follow(&mut batch, &request);
     let gap_note_written = gap_note::stage_gap_note(&mut batch, &request)?;
-    let (gap_note_json, gap_note_warnings) =
-        gap_note::finish_gap_note(&batch, &request, gap_note_written);
+    let (gap_note_json, gap_note_warnings) = gap_note::finish_gap_note(
+        &batch,
+        &request,
+        gap_note_written,
+        gap_note_moves,
+        gap_note_follow_warnings,
+    );
     if !request.dry_run {
         commit_capture_batch(&mut batch, &request.bob_dir)?;
         let pending_gmail_urls: std::collections::HashSet<_> = batch

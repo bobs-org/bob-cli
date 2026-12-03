@@ -1,10 +1,10 @@
-//! `## Gaps` row writer: upsert and clear with implicit creation.
+//! `## Gaps` row writer: upsert, clear, and pin moves.
 //!
 //! Contract: `docs/gap-notes.md` § Writer rules. Writers touch only the
 //! first real `## Gaps` section and never reorder, renumber, or rewrite
-//! rows they do not own. A skip writes nothing: only a successful upsert
-//! or clear mutates the note, and both refuse nothing they cannot express
-//! — there is no cross-row repair.
+//! rows they do not own. A skip writes nothing: only a successful upsert,
+//! clear, or move mutates the note. There is no cross-row repair except
+//! the one explicit row move, [`move_pin`].
 
 use super::parse::{self, GapRowKind, MAX_NOTE_CHARS};
 
@@ -33,6 +33,35 @@ impl WriteRefusal {
             Self::Empty => "a gap note needs one line of text",
             Self::Multiline => "a gap note is one line; children hold detail",
             Self::TooLong => "a gap note is at most 200 characters",
+        }
+    }
+}
+
+/// Why a pin move refused to touch the note. Every refusal writes
+/// nothing. Phase 2 surfaces these through `bob gaps note -m`; allowed
+/// until that caller lands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MoveRefusal {
+    /// No exact row at `from` in the first section.
+    Missing,
+    /// `to` already holds a row.
+    Taken,
+}
+
+impl MoveRefusal {
+    #[allow(dead_code)]
+    pub(crate) fn as_str(&self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::Taken => "taken",
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn message(&self) -> &'static str {
+        match self {
+            Self::Missing => "no gap note owns that pin",
+            Self::Taken => "another gap note already uses that pin",
         }
     }
 }
@@ -75,6 +104,66 @@ pub(crate) fn upsert(
     let insert_at = insert_index(&section, &buf.lines, pin);
     buf.lines
         .insert(insert_at.min(buf.lines.len()), replacement);
+    buf.trailing = true;
+    Ok(buf.render())
+}
+
+/// Move the row pinned at `from` to `to` (minutes since midnight) in
+/// the first real `## Gaps` section. The row's bold pin is rewritten to
+/// canonical `**HHMM**`; its text and child subtree travel byte for byte
+/// to the sorted slot `upsert` would use. CRLF and the section's line
+/// count are preserved. Refusals are `missing` (no exact row at `from`)
+/// and `taken` (`to` already holds a row). `from == to` is a no-op.
+pub(crate) fn move_pin(
+    note: &str,
+    from: u16,
+    to: u16,
+) -> Result<String, MoveRefusal> {
+    debug_assert!(from < 24 * 60, "gap pin is minutes since midnight");
+    debug_assert!(to < 24 * 60, "gap pin is minutes since midnight");
+    if from == to {
+        return Ok(note.to_string());
+    }
+    let mut buf = NoteBuf::from(note);
+    let parsed: Vec<&str> = buf.lines.iter().map(String::as_str).collect();
+    let Some(section) = parse::parse_section(&parsed) else {
+        return Err(MoveRefusal::Missing);
+    };
+    let Some(hit) = section
+        .rows
+        .iter()
+        .find(|row| row.kind == GapRowKind::Note && row.minutes == Some(from))
+    else {
+        return Err(MoveRefusal::Missing);
+    };
+    // A destination pin anywhere in the note is taken: the follow engine
+    // never plans one, and the CLI refuses instead of duplicating prose.
+    let all: Vec<&str> = buf.lines.iter().map(String::as_str).collect();
+    let taken = parse::parse_all_sections(&all).iter().any(|other| {
+        other
+            .rows
+            .iter()
+            .any(|row| row.kind == GapRowKind::Note && row.minutes == Some(to))
+    });
+    if taken {
+        return Err(MoveRefusal::Taken);
+    }
+    let text = hit.text.clone().unwrap_or_default();
+    let (start, end) = (hit.line_index, hit.children_end);
+    let end = end.min(buf.lines.len());
+    let children: Vec<String> = buf.lines[start + 1..end].to_vec();
+    buf.lines.drain(start..end);
+    let reparsed: Vec<&str> = buf.lines.iter().map(String::as_str).collect();
+    let Some(section) = parse::parse_section(&reparsed) else {
+        return Err(MoveRefusal::Missing);
+    };
+    let replacement = format_row(to, &text);
+    let insert_at = insert_index(&section, &buf.lines, to);
+    let mut insert: Vec<String> = Vec::with_capacity(children.len() + 1);
+    insert.push(replacement);
+    insert.extend(children);
+    let at = insert_at.min(buf.lines.len());
+    buf.lines.splice(at..at, insert);
     buf.trailing = true;
     Ok(buf.render())
 }

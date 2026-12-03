@@ -71,9 +71,11 @@ Clipboard sites appear in `clips[]` (`site`, `anchor`, `target`, `clip`);
 `clip` aggregates them. A clipboard read adds batch-level `clip_sha256`.
 See [capture output](../capture.md#input-stdin-and-json-output).
 
-Only real captures that offer or write a Gap Note add `gap_note`
-(`threshold_minutes`, `offer`, `written`); both nullable keys are present.
-Line numbers reflect final block ordering, including in dry runs.
+Only real captures that offer, write, or move a Gap Note add `gap_note`
+(`threshold_minutes`, `offer`, `written`, plus `moved` when non-empty);
+both nullable keys are present. `moved[]` carries `from`, `at`, `text`,
+`line`, `start`, `end`, `minutes`, and `open`. Line numbers reflect final
+block ordering, including in dry runs.
 Body-free Gmail previews follow the [Gmail-link contract](../capture.md#gmail-links).
 
 ### Capture snooze {#capture-snooze}

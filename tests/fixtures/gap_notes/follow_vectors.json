@@ -1,0 +1,554 @@
+{
+  "schema_version": 1,
+  "docs": "docs/gap-notes.md § Conformance vectors. Rust-only follow fixture: the move writer cases and the follow planner cases. Unknown group, runner, or mode is a hard error in the typed loader.",
+  "schemas": {
+    "move": "input: {note: string (LF or CRLF daily note), encoding: 'lf'|'crlf', op: 'move', from: 'HH:MM', to: 'HH:MM'}; mode: 'apply'; expected: {note: string|null (postimage; null when the op refuses), refusal: null|'missing'|'taken'}",
+    "follow": "input: {before: string|null (daily note with ## Pomodoros and ## Gaps), after: string, date: YYYY-MM-DD, now: HH:MM, is_today: bool, scope: 'write'|'repair'}; mode: 'plan'; expected: {updated: string, moves: [{from: 'HH:MM', to: 'HH:MM', text: string, line: number, start: 'HH:MM', end: 'HH:MM', minutes: number, open: bool, basis: 'write'|'ledger'}], spent: [{at: 'HH:MM', text: string, line: number}]}"
+  },
+  "groups": {
+    "move": [
+      {
+        "id": "move-sorted-down",
+        "runners": [
+          "rust"
+        ],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n\n- **0845** coffee\n- **1115** lunch\n",
+          "encoding": "lf",
+          "op": "move",
+          "from": "08:45",
+          "to": "12:00"
+        },
+        "expected": {
+          "note": "## Gaps\n\n- **1115** lunch\n- **1200** coffee\n",
+          "refusal": null
+        }
+      },
+      {
+        "id": "move-sorted-up",
+        "runners": [
+          "rust"
+        ],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n\n- **0845** coffee\n- **1115** lunch\n",
+          "encoding": "lf",
+          "op": "move",
+          "from": "11:15",
+          "to": "08:00"
+        },
+        "expected": {
+          "note": "## Gaps\n\n- **0800** lunch\n- **0845** coffee\n",
+          "refusal": null
+        }
+      },
+      {
+        "id": "move-keeps-children",
+        "runners": [
+          "rust"
+        ],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n\n- **0845** coffee\n  - oat milk\n- **1115** lunch\n",
+          "encoding": "lf",
+          "op": "move",
+          "from": "08:45",
+          "to": "12:00"
+        },
+        "expected": {
+          "note": "## Gaps\n\n- **1115** lunch\n- **1200** coffee\n  - oat milk\n",
+          "refusal": null
+        }
+      },
+      {
+        "id": "move-crlf",
+        "runners": [
+          "rust"
+        ],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\r\n\r\n- **0845** coffee\r\n- **1115** lunch\r\n",
+          "encoding": "crlf",
+          "op": "move",
+          "from": "08:45",
+          "to": "12:00"
+        },
+        "expected": {
+          "note": "## Gaps\r\n\r\n- **1115** lunch\r\n- **1200** coffee\r\n",
+          "refusal": null
+        }
+      },
+      {
+        "id": "move-missing",
+        "runners": [
+          "rust"
+        ],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n\n- **0845** coffee\n",
+          "encoding": "lf",
+          "op": "move",
+          "from": "09:00",
+          "to": "12:00"
+        },
+        "expected": {
+          "note": null,
+          "refusal": "missing"
+        }
+      },
+      {
+        "id": "move-taken",
+        "runners": [
+          "rust"
+        ],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n\n- **0845** coffee\n- **1115** lunch\n",
+          "encoding": "lf",
+          "op": "move",
+          "from": "08:45",
+          "to": "11:15"
+        },
+        "expected": {
+          "note": null,
+          "refusal": "taken"
+        }
+      },
+      {
+        "id": "move-noop",
+        "runners": [
+          "rust"
+        ],
+        "mode": "apply",
+        "input": {
+          "note": "## Gaps\n\n- **0845** coffee\n",
+          "encoding": "lf",
+          "op": "move",
+          "from": "08:45",
+          "to": "08:45"
+        },
+        "expected": {
+          "note": "## Gaps\n\n- **0845** coffee\n",
+          "refusal": null
+        }
+      }
+    ],
+    "follow": [
+      {
+        "id": "follow-screenshot-read-covers-pin",
+        "runners": [
+          "rust"
+        ],
+        "mode": "plan",
+        "input": {
+          "before": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** More procrastinating and some bathroom time\n",
+          "after": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** More procrastinating and some bathroom time\n",
+          "date": "2026-12-01",
+          "now": "13:30",
+          "is_today": true,
+          "scope": "write"
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1210** More procrastinating and some bathroom time\n",
+          "moves": [
+            {
+              "from": "11:55",
+              "to": "12:10",
+              "text": "More procrastinating and some bathroom time",
+              "line": 7,
+              "start": "12:10",
+              "end": "13:00",
+              "minutes": 50,
+              "open": false,
+              "basis": "write"
+            }
+          ],
+          "spent": []
+        }
+      },
+      {
+        "id": "follow-chained-stack",
+        "runners": [
+          "rust"
+        ],
+        "mode": "plan",
+        "input": {
+          "before": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** stack\n",
+          "after": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1205** [t:: 10m]) — BUILD\n- [x] (**1205-1220** [t:: 15m]) — FIX\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** stack\n",
+          "date": "2026-12-01",
+          "now": "13:30",
+          "is_today": true,
+          "scope": "write"
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1205** [t:: 10m]) — BUILD\n- [x] (**1205-1220** [t:: 15m]) — FIX\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1220** stack\n",
+          "moves": [
+            {
+              "from": "11:55",
+              "to": "12:20",
+              "text": "stack",
+              "line": 8,
+              "start": "12:20",
+              "end": "13:00",
+              "minutes": 40,
+              "open": false,
+              "basis": "write"
+            }
+          ],
+          "spent": []
+        }
+      },
+      {
+        "id": "follow-whole-gap-fill-spent",
+        "runners": [
+          "rust"
+        ],
+        "mode": "plan",
+        "input": {
+          "before": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** lunch\n",
+          "after": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1300** [t:: 65m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** lunch\n",
+          "date": "2026-12-01",
+          "now": "13:30",
+          "is_today": true,
+          "scope": "write"
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1300** [t:: 65m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** lunch\n",
+          "moves": [],
+          "spent": [
+            {
+              "at": "11:55",
+              "text": "lunch",
+              "line": 7
+            }
+          ]
+        }
+      },
+      {
+        "id": "follow-pin-not-covered-unchanged",
+        "runners": [
+          "rust"
+        ],
+        "mode": "plan",
+        "input": {
+          "before": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** lunch\n",
+          "after": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1220-1240** [t:: 20m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** lunch\n",
+          "date": "2026-12-01",
+          "now": "13:30",
+          "is_today": true,
+          "scope": "write"
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1220-1240** [t:: 20m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** lunch\n",
+          "moves": [],
+          "spent": []
+        }
+      },
+      {
+        "id": "follow-two-notes-first-spent-second-moves",
+        "runners": [
+          "rust"
+        ],
+        "mode": "plan",
+        "input": {
+          "before": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** first\n- **1230** second\n",
+          "after": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1240** [t:: 45m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** first\n- **1230** second\n",
+          "date": "2026-12-01",
+          "now": "13:30",
+          "is_today": true,
+          "scope": "write"
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1240** [t:: 45m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** first\n- **1240** second\n",
+          "moves": [
+            {
+              "from": "12:30",
+              "to": "12:40",
+              "text": "second",
+              "line": 8,
+              "start": "12:40",
+              "end": "13:00",
+              "minutes": 20,
+              "open": false,
+              "basis": "write"
+            }
+          ],
+          "spent": [
+            {
+              "at": "11:55",
+              "text": "first",
+              "line": 7
+            }
+          ]
+        }
+      },
+      {
+        "id": "follow-two-notes-first-moves-second-steady",
+        "runners": [
+          "rust"
+        ],
+        "mode": "plan",
+        "input": {
+          "before": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** first\n- **1230** second\n",
+          "after": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** first\n- **1230** second\n",
+          "date": "2026-12-01",
+          "now": "13:30",
+          "is_today": true,
+          "scope": "write"
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1210** first\n- **1230** second\n",
+          "moves": [
+            {
+              "from": "11:55",
+              "to": "12:10",
+              "text": "first",
+              "line": 7,
+              "start": "12:10",
+              "end": "12:30",
+              "minutes": 20,
+              "open": false,
+              "basis": "write"
+            }
+          ],
+          "spent": []
+        }
+      },
+      {
+        "id": "follow-small-remainder-spent",
+        "runners": [
+          "rust"
+        ],
+        "mode": "plan",
+        "input": {
+          "before": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** lunch\n",
+          "after": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1257** [t:: 62m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** lunch\n",
+          "date": "2026-12-01",
+          "now": "13:30",
+          "is_today": true,
+          "scope": "write"
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1257** [t:: 62m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** lunch\n",
+          "moves": [],
+          "spent": [
+            {
+              "at": "11:55",
+              "text": "lunch",
+              "line": 7
+            }
+          ]
+        }
+      },
+      {
+        "id": "follow-open-tail-continues",
+        "runners": [
+          "rust"
+        ],
+        "mode": "plan",
+        "input": {
+          "before": "## Pomodoros\n- [x] (**1000-1210** [t:: 130m]) — MEET\n## Gaps\n\n- **1210** tail note\n",
+          "after": "## Pomodoros\n- [x] (**1000-1210** [t:: 130m]) — MEET\n- [x] (**1210-1228** [t:: 18m]) — READ\n## Gaps\n\n- **1210** tail note\n",
+          "date": "2026-12-01",
+          "now": "12:30",
+          "is_today": true,
+          "scope": "write"
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**1000-1210** [t:: 130m]) — MEET\n- [x] (**1210-1228** [t:: 18m]) — READ\n## Gaps\n\n- **1228** tail note\n",
+          "moves": [
+            {
+              "from": "12:10",
+              "to": "12:28",
+              "text": "tail note",
+              "line": 6,
+              "start": "12:28",
+              "end": "12:30",
+              "minutes": 2,
+              "open": true,
+              "basis": "write"
+            }
+          ],
+          "spent": []
+        }
+      },
+      {
+        "id": "follow-repair-ledger-basis",
+        "runners": [
+          "rust"
+        ],
+        "mode": "plan",
+        "input": {
+          "before": null,
+          "after": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** More procrastinating and some bathroom time\n",
+          "date": "2026-12-01",
+          "now": "13:30",
+          "is_today": true,
+          "scope": "repair"
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1210** More procrastinating and some bathroom time\n",
+          "moves": [
+            {
+              "from": "11:55",
+              "to": "12:10",
+              "text": "More procrastinating and some bathroom time",
+              "line": 7,
+              "start": "12:10",
+              "end": "13:00",
+              "minutes": 50,
+              "open": false,
+              "basis": "ledger"
+            }
+          ],
+          "spent": []
+        }
+      },
+      {
+        "id": "follow-repair-stacked-unproven",
+        "runners": [
+          "rust"
+        ],
+        "mode": "plan",
+        "input": {
+          "before": null,
+          "after": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1205** [t:: 10m]) — TYPED\n- [x] (**1205-1220** [t:: 15m]) — TYPED\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** hand typed\n",
+          "date": "2026-12-01",
+          "now": "13:30",
+          "is_today": true,
+          "scope": "repair"
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1205** [t:: 10m]) — TYPED\n- [x] (**1205-1220** [t:: 15m]) — TYPED\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** hand typed\n",
+          "moves": [],
+          "spent": []
+        }
+      },
+      {
+        "id": "follow-repair-destination-noted",
+        "runners": [
+          "rust"
+        ],
+        "mode": "plan",
+        "input": {
+          "before": null,
+          "after": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** covered\n- **1210** already noted\n",
+          "date": "2026-12-01",
+          "now": "13:30",
+          "is_today": true,
+          "scope": "repair"
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** covered\n- **1210** already noted\n",
+          "moves": [],
+          "spent": []
+        }
+      },
+      {
+        "id": "follow-duplicate-pin-spent",
+        "runners": [
+          "rust"
+        ],
+        "mode": "plan",
+        "input": {
+          "before": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** first\n- **1155** second\n",
+          "after": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** first\n- **1155** second\n",
+          "date": "2026-12-01",
+          "now": "13:30",
+          "is_today": true,
+          "scope": "write"
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** first\n- **1155** second\n",
+          "moves": [],
+          "spent": [
+            {
+              "at": "11:55",
+              "text": "first",
+              "line": 7
+            }
+          ]
+        }
+      },
+      {
+        "id": "follow-duplicate-section-spent",
+        "runners": [
+          "rust"
+        ],
+        "mode": "plan",
+        "input": {
+          "before": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **0900** other\n\n## Gaps\n\n- **1155** second section\n",
+          "after": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **0900** other\n\n## Gaps\n\n- **1155** second section\n",
+          "date": "2026-12-01",
+          "now": "13:30",
+          "is_today": true,
+          "scope": "write"
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **0900** other\n\n## Gaps\n\n- **1155** second section\n",
+          "moves": [],
+          "spent": [
+            {
+              "at": "11:55",
+              "text": "second section",
+              "line": 11
+            }
+          ]
+        }
+      },
+      {
+        "id": "follow-past-day-repair",
+        "runners": [
+          "rust"
+        ],
+        "mode": "plan",
+        "input": {
+          "before": null,
+          "after": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1155** past note\n",
+          "date": "2026-11-30",
+          "now": "00:00",
+          "is_today": false,
+          "scope": "repair"
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1210** past note\n",
+          "moves": [
+            {
+              "from": "11:55",
+              "to": "12:10",
+              "text": "past note",
+              "line": 7,
+              "start": "12:10",
+              "end": "13:00",
+              "minutes": 50,
+              "open": false,
+              "basis": "ledger"
+            }
+          ],
+          "spent": []
+        }
+      },
+      {
+        "id": "follow-idempotent-postimage",
+        "runners": [
+          "rust"
+        ],
+        "mode": "plan",
+        "input": {
+          "before": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1210** More procrastinating and some bathroom time\n",
+          "after": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1210** More procrastinating and some bathroom time\n",
+          "date": "2026-12-01",
+          "now": "13:30",
+          "is_today": true,
+          "scope": "repair"
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**1000-1155** [t:: 115m]) — MEET\n- [x] (**1155-1210** [t:: 15m]) — READ\n- [x] (**1300-1330** [t:: 30m]) — BUILD\n## Gaps\n\n- **1210** More procrastinating and some bathroom time\n",
+          "moves": [],
+          "spent": []
+        }
+      }
+    ]
+  }
+}

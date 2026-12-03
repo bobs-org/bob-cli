@@ -2857,6 +2857,29 @@ fn print_gap_note_hint(result: &CaptureResult) {
         return;
     };
     let styler = Styler::detect();
+    let dry_run = result.item.dry_run;
+    for moved in &gap_note.moved {
+        if dry_run {
+            println!(
+                "{}",
+                styler.dim(&format!(
+                    "◦ would move gap note {} → {} · {}",
+                    moved.from, moved.at, moved.text
+                ))
+            );
+        } else {
+            println!(
+                "{}",
+                styler.dim(&format!(
+                    "◦ gap note {} → {} · {}",
+                    moved.from, moved.at, moved.text
+                ))
+            );
+        }
+    }
+    if dry_run {
+        return;
+    }
     if let Some(written) = gap_note.written.as_ref() {
         println!(
             "{}",
@@ -8130,12 +8153,19 @@ pub(super) fn format_clip_file_confirmation(
 }
 
 pub(super) fn success_json(result: &CaptureResult) -> String {
-    if result.template.is_none() {
+    if result.template.is_none() && !result.item.dry_run {
         return serde_json::to_string(result)
             .expect("serialize capture result");
     }
     let mut value =
         serde_json::to_value(result).expect("serialize capture result");
+    // Dry runs omit `gap_note` (moves ride the human preview only), so
+    // the JSON contract stays byte-identical when nothing commits.
+    if result.item.dry_run
+        && let serde_json::Value::Object(object) = &mut value
+    {
+        object.remove("gap_note");
+    }
     if let Some(template) = value
         .get_mut("template")
         .and_then(|value| value.as_object_mut())

@@ -17,7 +17,9 @@ Indented children hold detail.
 A Gap Note explains time; it never records it. Span, tracked time, Gap Time,
 coverage, and Worked are identical with or without notes. To record the time,
 fill the gap, usually with an [[off-clock-pomodoro]]; the note card offers both.
-A pin that a later session covers is kept, shown muted, and never moved.
+When recorded time covers a pin, the note moves forward to the rest of its
+stretch; a note whose whole stretch is recorded is spent: kept, shown muted,
+never deleted.
 
 After a start or unplaced `x=` tail record settles a gap, or a late close leaves
 an open tail, Bob offers one optional card after the write lands when the gap is

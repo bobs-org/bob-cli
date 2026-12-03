@@ -243,6 +243,239 @@ fn filling_a_noted_gap_warns_covered() {
 }
 
 #[test]
+fn partial_fill_moves_the_note_to_its_rest() {
+    let (_temp, vault, day) = vault(
+        "bob-cli-capture-gap-note-follow",
+        concat!(
+            "## Pomodoros\n",
+            "- [x] (**1000-1155** [t:: 115m]) — MEET\n",
+            "- [x] (**1300-1330** [t:: 30m]) — BUILD\n",
+            "## Gaps\n",
+            "\n",
+            "- **1155** More procrastinating and some bathroom time\n",
+        ),
+    );
+    let (code, json, _) =
+        capture_json(&vault, &day, "2026-12-01 13:30:00", &[], "x=READ3~1155");
+    assert_eq!(code, 0, "{json}");
+    let moved = json["gap_note"]["moved"].as_array().expect("moved array");
+    assert_eq!(moved.len(), 1, "{json}");
+    assert_eq!(moved[0]["from"], "11:55", "{json}");
+    assert_eq!(moved[0]["at"], "12:10", "{json}");
+    assert_eq!(
+        moved[0]["text"], "More procrastinating and some bathroom time",
+        "{json}"
+    );
+    assert_eq!(moved[0]["start"], "12:10", "{json}");
+    assert_eq!(moved[0]["end"], "13:00", "{json}");
+    assert_eq!(moved[0]["minutes"], 50, "{json}");
+    assert_eq!(moved[0]["open"], false, "{json}");
+    assert!(
+        json.get("warnings").is_none_or(|warnings| warnings
+            .as_array()
+            .is_some_and(Vec::is_empty)),
+        "moved notes never warn: {json}"
+    );
+    let day_after = fs::read_to_string(&day).expect("read day");
+    assert!(
+        day_after.contains("- **1210** More procrastinating")
+            && !day_after.contains("- **1155** More"),
+        "note follows its stretch: {day_after}"
+    );
+}
+
+#[test]
+fn human_move_line_prints_after_success() {
+    let (_temp, vault, day) = vault(
+        "bob-cli-capture-gap-note-follow-human",
+        concat!(
+            "## Pomodoros\n",
+            "- [x] (**1000-1155** [t:: 115m]) — MEET\n",
+            "- [x] (**1300-1330** [t:: 30m]) — BUILD\n",
+            "## Gaps\n",
+            "\n",
+            "- **1155** lunch\n",
+        ),
+    );
+    let (code, text) =
+        capture_human(&vault, &day, "2026-12-01 13:30:00", &[], "x=READ3~1155");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("◦ gap note 11:55 → 12:10 · lunch"), "{text}");
+}
+
+#[test]
+fn chained_stack_walks_through_in_one_pass() {
+    let (_temp, vault, day) = vault(
+        "bob-cli-capture-gap-note-stack",
+        concat!(
+            "## Pomodoros\n",
+            "- [x] (**1000-1155** [t:: 115m]) — MEET\n",
+            "- [x] (**1300-1330** [t:: 30m]) — BUILD\n",
+            "## Gaps\n",
+            "\n",
+            "- **1155** stack\n",
+        ),
+    );
+    let (code, json, _) = capture_json(
+        &vault,
+        &day,
+        "2026-12-01 13:30:00",
+        &[],
+        "x=build2~1155 x=fix3",
+    );
+    assert_eq!(code, 0, "{json}");
+    let moved = json["gap_note"]["moved"].as_array().expect("moved array");
+    assert_eq!(moved.len(), 1, "{json}");
+    assert_eq!(moved[0]["from"], "11:55", "{json}");
+    assert_eq!(moved[0]["at"], "12:20", "{json}");
+    let day_after = fs::read_to_string(&day).expect("read day");
+    assert!(
+        day_after.contains("- **1220** stack"),
+        "stack walks through: {day_after}"
+    );
+}
+
+#[test]
+fn small_remainder_is_spent_and_warns() {
+    let (_temp, vault, day) = vault(
+        "bob-cli-capture-gap-note-spent",
+        concat!(
+            "## Pomodoros\n",
+            "- [x] (**1000-1155** [t:: 115m]) — MEET\n",
+            "- [x] (**1300-1330** [t:: 30m]) — BUILD\n",
+            "## Gaps\n",
+            "\n",
+            "- **1155** lunch\n",
+        ),
+    );
+    let (code, json, _) =
+        capture_json(&vault, &day, "2026-12-01 12:57:00", &[], "x=READ~1155");
+    assert_eq!(code, 0, "{json}");
+    assert!(
+        json.get("gap_note").is_none()
+            || json["gap_note"].get("moved").is_none_or(|moved| moved
+                .as_array()
+                .is_some_and(Vec::is_empty)),
+        "three minutes left stays spent: {json}"
+    );
+    let warnings = json["warnings"].as_array().expect("warnings");
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning["code"] == "gap_note_covered"),
+        "spent notes keep the covered warning: {json}"
+    );
+    let day_after = fs::read_to_string(&day).expect("read day");
+    assert!(
+        day_after.contains("- **1155** lunch"),
+        "spent notes stay: {day_after}"
+    );
+}
+
+#[test]
+fn open_tail_continues_without_a_floor() {
+    let (_temp, vault, day) = vault(
+        "bob-cli-capture-gap-note-tail",
+        concat!(
+            "## Pomodoros\n",
+            "- [x] (**1000-1210** [t:: 130m]) — MEET\n",
+            "## Gaps\n",
+            "\n",
+            "- **1210** tail note\n",
+        ),
+    );
+    let (code, json, _) =
+        capture_json(&vault, &day, "2026-12-01 12:30:00", &[], "x=READ3~1210");
+    assert_eq!(code, 0, "{json}");
+    let moved = json["gap_note"]["moved"].as_array().expect("moved array");
+    assert_eq!(moved.len(), 1, "{json}");
+    assert_eq!(moved[0]["from"], "12:10", "{json}");
+    assert_eq!(moved[0]["at"], "12:25", "{json}");
+    assert_eq!(moved[0]["open"], true, "{json}");
+    let day_after = fs::read_to_string(&day).expect("read day");
+    assert!(
+        day_after.contains("- **1225** tail note"),
+        "tail continues: {day_after}"
+    );
+}
+
+#[test]
+fn dash_g_writes_while_a_move_lands() {
+    let (_temp, vault, day) = vault(
+        "bob-cli-capture-gap-note-g-move",
+        concat!(
+            "## Pomodoros\n",
+            "- [x] (**0800-0900** [t:: 60m]) — MEET\n",
+            "- [x] (**1300-1330** [t:: 30m]) — BUILD\n",
+            "## Gaps\n",
+            "\n",
+            "- **1155** breakfast\n",
+        ),
+    );
+    let (code, json, _) = capture_json(
+        &vault,
+        &day,
+        "2026-12-01 12:10:00",
+        &["-g", "lunch"],
+        "x=READ3",
+    );
+    assert_eq!(code, 0, "{json}");
+    let gap = &json["gap_note"];
+    assert_eq!(gap["written"]["at"], "09:00", "{json}");
+    assert_eq!(gap["written"]["text"], "lunch", "{json}");
+    let moved = gap["moved"].as_array().expect("moved array");
+    assert_eq!(moved.len(), 1, "{json}");
+    assert_eq!(moved[0]["from"], "11:55", "{json}");
+    assert_eq!(moved[0]["at"], "12:10", "{json}");
+    assert_eq!(moved[0]["text"], "breakfast", "{json}");
+    let day_after = fs::read_to_string(&day).expect("read day");
+    assert!(
+        day_after.contains("- **1210** breakfast")
+            && day_after.contains("- **0900** lunch"),
+        "move and -g land together: {day_after}"
+    );
+}
+
+#[test]
+fn dry_run_reports_would_move_without_writing() {
+    let (_temp, vault, day) = vault(
+        "bob-cli-capture-gap-note-dry-move",
+        concat!(
+            "## Pomodoros\n",
+            "- [x] (**1000-1155** [t:: 115m]) — MEET\n",
+            "- [x] (**1300-1330** [t:: 30m]) — BUILD\n",
+            "## Gaps\n",
+            "\n",
+            "- **1155** lunch\n",
+        ),
+    );
+    let before = fs::read_to_string(&day).expect("read day");
+    let (code, json, _) = capture_json(
+        &vault,
+        &day,
+        "2026-12-01 13:30:00",
+        &["--dry-run"],
+        "x=READ3~1155",
+    );
+    assert_eq!(code, 0, "{json}");
+    assert!(json.get("gap_note").is_none(), "{json}");
+    let after = fs::read_to_string(&day).expect("read day");
+    assert_eq!(before, after, "dry runs write nothing");
+    let (code, text) = capture_human(
+        &vault,
+        &day,
+        "2026-12-01 13:30:00",
+        &["--dry-run"],
+        "x=READ3~1155",
+    );
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("◦ would move gap note 11:55 → 12:10 · lunch"),
+        "{text}"
+    );
+}
+
+#[test]
 fn human_success_prints_the_offer_hint() {
     let (_temp, vault, day) = vault(
         "bob-cli-capture-gap-note-hint",

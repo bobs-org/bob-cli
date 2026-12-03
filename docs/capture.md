@@ -6636,9 +6636,10 @@ close can offer one Gap Note. Real captures print the offer's dim hint
 and add additive `gap_note` JSON (`offer` plus `written: null`).
 `-g/--gap-note TEXT` writes that pin in the same atomic batch and
 reports `written` instead of an offer; it refuses `gap_note_unasked`
-when there is no offer. Filling a noted gap never deletes the note: it
-warns `gap_note_covered` (`fill 11:15–13:15 covers gap note "lunch"
-(kept, now covered)`).
+when there is no offer. A partial fill moves the note to the rest of its
+stretch (`◦ gap note 11:55 → 12:10`), and a whole fill still warns
+`gap_note_covered` (`fill 11:15–13:15 covers gap note "lunch" (kept, now
+covered)`).
 
 Most gaps are life rather than work, so keep standing tasks for meals,
 family, errands, commute, and rest in an off-clock area note. `#off` on

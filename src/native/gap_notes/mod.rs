@@ -2,9 +2,13 @@
 //!
 //! The contract lives in `docs/gap-notes.md`. This module owns the row
 //! grammar ([`parse`]), the row writer ([`write`]), the read-time join
-//! ([`join`]), the offer engine ([`offer`]), and the shared
-//! conformance-vector loader ([`vectors`]).
+//! ([`join`]), the follow engine ([`follow`]), the offer engine
+//! ([`offer`]), and the shared conformance-vector loaders ([`vectors`]
+//! and the follow fixture).
 
+pub(crate) mod follow;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod follow_vectors;
 pub(crate) mod insight;
 pub(crate) mod join;
 pub(crate) mod offer;

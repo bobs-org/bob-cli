@@ -17,6 +17,7 @@ use crate::native::day_span::adapter::adapt_contents;
 use crate::native::day_span::compute::{compute, DaySpanPolicy};
 use crate::native::day_span::interval;
 use crate::native::env as bob_env;
+use crate::native::gap_notes::follow::{self, FollowMove, FollowScope};
 use crate::native::gap_notes::join::{self, Join};
 use crate::native::gap_notes::offer::{
     self, format_colon, GapNoteOffer, Gesture,
@@ -27,16 +28,33 @@ use crate::native::gap_notes::parse::{
 use crate::native::gap_notes::write;
 use crate::native::pomodoro;
 
-/// Additive capture JSON for one Gap Note offer and optional write.
+/// One Gap Note follow the capture's own write caused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct GapNoteMovedJson {
+    pub(crate) from: String,
+    pub(crate) at: String,
+    pub(crate) text: String,
+    pub(crate) line: usize,
+    pub(crate) start: String,
+    pub(crate) end: String,
+    pub(crate) minutes: i64,
+    pub(crate) open: bool,
+}
+
+/// Additive capture JSON for one Gap Note offer, optional write, and
+/// optional follows.
 ///
-/// Omitted from the envelope when both `offer` and `written` are null so
-/// existing goldens stay byte-identical. When present, both keys are
-/// always serialized (`offer` may be JSON null).
+/// Omitted from the envelope when `offer`, `written`, and `moved` are
+/// all empty so existing goldens stay byte-identical. When present,
+/// `offer` and `written` are always serialized (`offer` may be JSON
+/// null); `moved` is omitted when empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct CaptureGapNoteJson {
     pub(crate) threshold_minutes: i64,
     pub(crate) offer: Option<GapNoteOffer>,
     pub(crate) written: Option<GapNoteWrittenJson>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) moved: Vec<GapNoteMovedJson>,
 }
 
 /// The note `-g` staged into this capture's batch.
@@ -82,20 +100,71 @@ pub(super) fn stage_gap_note(
     Ok(Some(written))
 }
 
-/// Compute the post-write offer, covered warnings, and optional JSON.
+/// Follow Gap Notes covered by this capture's own write.
 ///
-/// Dry runs still report covered warnings from the planned postimage.
-/// The `gap_note` object itself is omitted on dry runs and when both
-/// `offer` and `written` are null.
+/// Runs before `stage_gap_note` so `-g` and the offer engine see the
+/// followed ledger. Only notes attached before the write and covered
+/// after it move, on the write basis. The move commits in the same
+/// atomic batch. Joins are computed once here and shared with the
+/// covered warnings, so the lane gains no extra day-span work beyond
+/// what `covered_warnings` already paid.
+pub(super) fn apply_follow(
+    batch: &mut PlannedCaptureBatch,
+    request: &CaptureRequest,
+) -> (Vec<FollowMove>, Vec<CaptureWarning>) {
+    let day_file = pomodoro::day_file_for(&request.bob_dir);
+    let Some(file) = day_file_mut(&mut batch.text_files, &day_file) else {
+        return (Vec::new(), Vec::new());
+    };
+    if file.original_target == file.updated_target {
+        return (Vec::new(), Vec::new());
+    }
+    let now = bob_env::current_datetime();
+    let date = now.date();
+    let now_min = i64::from(now.hour()) * 60 + i64::from(now.minute());
+    let threshold =
+        offer_threshold().unwrap_or(join::NUMBERING_THRESHOLD_MINUTES);
+    let policy = DaySpanPolicy::today(date, now_min, None);
+    let before_day = compute(&adapt_contents(&file.original_target), &policy);
+    let after_day = compute(&adapt_contents(&file.updated_target), &policy);
+    let before_join =
+        join::join(&before_day, &notes_from(&file.original_target), threshold);
+    let pre_join =
+        join::join(&after_day, &notes_from(&file.updated_target), threshold);
+    let lines: Vec<&str> = file.updated_target.lines().collect();
+    let after_sections = parse_all_sections(&lines);
+    let plan = follow::plan_with_joins(
+        Some((&before_day, &before_join)),
+        &file.updated_target,
+        &after_day,
+        &pre_join,
+        &after_sections,
+        &policy,
+        FollowScope::Write,
+    );
+    let warnings = spent_warnings(&plan, &pre_join);
+    if plan.moves.is_empty() {
+        return (Vec::new(), warnings);
+    }
+    file.updated_target = plan.updated.clone();
+    (plan.moves, warnings)
+}
+
+/// Compute the post-write offer and optional JSON from the followed
+/// ledger.
+///
+/// `moves` and `warnings` come from [`apply_follow`]; this function
+/// never recomputes the day span. Dry runs still report covered warnings
+/// from the planned postimage and carry moves for the human preview,
+/// but the JSON envelope omits `gap_note` on dry runs (stripped in
+/// `success_json`) so existing goldens stay byte-identical.
 pub(super) fn finish_gap_note(
     batch: &PlannedCaptureBatch,
     request: &CaptureRequest,
     written: Option<GapNoteWrittenJson>,
+    moves: Vec<FollowMove>,
+    warnings: Vec<CaptureWarning>,
 ) -> (Option<CaptureGapNoteJson>, Vec<CaptureWarning>) {
-    let warnings = covered_warnings(batch, &request.bob_dir);
-    if request.dry_run {
-        return (None, warnings);
-    }
     let threshold = offer_threshold();
     let mut offer = if threshold.is_some() {
         offer_from_batch(batch, request.bob_dir.as_path())
@@ -105,16 +174,80 @@ pub(super) fn finish_gap_note(
     if written.is_some() {
         offer = None;
     }
-    let json = match (offer.is_some(), written.is_some(), threshold) {
-        (false, false, _) => None,
-        (_, _, threshold) => Some(CaptureGapNoteJson {
+    let moved: Vec<GapNoteMovedJson> = moves
+        .into_iter()
+        .map(|item| GapNoteMovedJson {
+            from: format_colon(item.from),
+            at: format_colon(item.to),
+            text: item.text,
+            line: item.line,
+            start: format_colon(item.start),
+            end: format_colon(item.end),
+            minutes: item.minutes,
+            open: item.open,
+        })
+        .collect();
+    if request.dry_run {
+        if moved.is_empty() {
+            return (None, warnings);
+        }
+        // Human preview only; `success_json` strips `gap_note` when
+        // `dry_run` so the JSON contract stays omitted.
+        let json = CaptureGapNoteJson {
+            threshold_minutes: threshold
+                .unwrap_or(i64::from(config::DEFAULT_NOTE_PROMPT_MINUTES)),
+            offer: None,
+            written: None,
+            moved,
+        };
+        return (Some(json), warnings);
+    }
+    let json = match (offer.is_some(), written.is_some(), !moved.is_empty()) {
+        (false, false, false) => None,
+        _ => Some(CaptureGapNoteJson {
             threshold_minutes: threshold
                 .unwrap_or(i64::from(config::DEFAULT_NOTE_PROMPT_MINUTES)),
             offer,
             written,
+            moved,
         }),
     };
     (json, warnings)
+}
+
+/// Covered warnings for the spent notes: attached before, still covered
+/// after following. Moved notes no longer warn.
+fn spent_warnings(
+    plan: &follow::FollowPlan,
+    pre_join: &Join,
+) -> Vec<CaptureWarning> {
+    if plan.spent.is_empty() {
+        return Vec::new();
+    }
+    let covered_by_at: std::collections::BTreeMap<i64, &join::CoveredNote> =
+        pre_join
+            .covered
+            .iter()
+            .map(|note| (note.at, note))
+            .collect();
+    let mut warnings = Vec::new();
+    for spent in &plan.spent {
+        let Some(covered) = covered_by_at.get(&spent.at) else {
+            continue;
+        };
+        let start = format_colon(covered.session_start);
+        let end = format_colon(covered.session_end);
+        warnings.push(CaptureWarning::Structured(StructuredCaptureWarning {
+            code: "gap_note_covered",
+            label: None,
+            count: None,
+            message: format!(
+                "fill {start}–{end} covers gap note \"{}\" (kept, now covered)",
+                spent.text
+            ),
+        }));
+    }
+    warnings
 }
 
 /// First attached note on a whole-gap (or open-tail) picker stretch.
@@ -217,64 +350,6 @@ fn gestures_from_items(items: &[&CaptureItemResult]) -> Vec<(usize, Gesture)> {
         }
     }
     touched
-}
-
-fn covered_warnings(
-    batch: &PlannedCaptureBatch,
-    bob_dir: &std::path::Path,
-) -> Vec<CaptureWarning> {
-    let day_file = pomodoro::day_file_for(bob_dir);
-    let Some(file) = day_file_ref(&batch.text_files, &day_file) else {
-        return Vec::new();
-    };
-    if file.original_target == file.updated_target {
-        return Vec::new();
-    }
-    let now = bob_env::current_datetime();
-    let date = now.date();
-    let now_min = i64::from(now.hour()) * 60 + i64::from(now.minute());
-    let threshold =
-        offer_threshold().unwrap_or(join::NUMBERING_THRESHOLD_MINUTES);
-    let before = join_contents(&file.original_target, date, now_min, threshold);
-    let after = join_contents(&file.updated_target, date, now_min, threshold);
-    let attached_before: std::collections::BTreeSet<i64> = before
-        .attached
-        .iter()
-        .flat_map(|(_, _, notes)| notes.iter().map(|note| note.at))
-        .chain(before.live.iter().map(|note| note.at))
-        .collect();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut warnings = Vec::new();
-    for note in &after.covered {
-        if !attached_before.contains(&note.at) || !seen.insert(note.at) {
-            continue;
-        }
-        let start = format_colon(note.session_start);
-        let end = format_colon(note.session_end);
-        warnings.push(CaptureWarning::Structured(StructuredCaptureWarning {
-            code: "gap_note_covered",
-            label: None,
-            count: None,
-            message: format!(
-                "fill {start}–{end} covers gap note \"{}\" (kept, now covered)",
-                note.text
-            ),
-        }));
-    }
-    warnings
-}
-
-fn join_contents(
-    contents: &str,
-    date: chrono::NaiveDate,
-    now: i64,
-    threshold: i64,
-) -> Join {
-    let day = compute(
-        &adapt_contents(contents),
-        &DaySpanPolicy::today(date, now, None),
-    );
-    join::join(&day, &notes_from(contents), threshold)
 }
 
 fn notes_from(contents: &str) -> Vec<GapNoteRow> {
