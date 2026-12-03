@@ -34,13 +34,13 @@ pub(super) const FAR_RUN_MINUTES: i32 = 25;
 
 /// True for a session named MEET, the type Google Calendar sync writes and
 /// the one whose lineup drives an event run.
-pub(super) fn is_meet_name(name: Option<&str>) -> bool {
+pub(crate) fn is_meet_name(name: Option<&str>) -> bool {
     name.is_some_and(|name| plan_budget::normalize_component(name) == "meet")
 }
 
 /// One lineup Event Task inside a run, with its 1-based lineup number.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct RunEvent {
+pub(crate) struct RunEvent {
     pub(super) number: u32,
     pub(super) event: EventTask,
 }
@@ -55,11 +55,11 @@ impl RunEvent {
 /// The computed run, in minutes on the day's timeline (`end_min` may pass
 /// 1440 for a midnight-crossing event). The span is the buffered one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct EventRun {
-    pub(super) start_min: i32,
-    pub(super) end_min: i32,
-    pub(super) off_clock: bool,
-    pub(super) events: Vec<RunEvent>,
+pub(crate) struct EventRun {
+    pub(crate) start_min: i32,
+    pub(crate) end_min: i32,
+    pub(crate) off_clock: bool,
+    pub(crate) events: Vec<RunEvent>,
 }
 
 /// Event run of the session headlined at `entry_index` in `contents`.
@@ -84,7 +84,7 @@ pub(super) fn compute_event_run(
     )
 }
 
-pub(super) fn compute_event_run_with<V: CloseVault + ?Sized>(
+pub(crate) fn compute_event_run_with<V: CloseVault + ?Sized>(
     day_relative: &Path,
     contents: &str,
     entry_index: usize,
@@ -402,6 +402,111 @@ pub(crate) fn bare_start_interval_with<V: CloseVault + ?Sized>(
         }
     }
     Ok((start_raw, start_raw + 25))
+}
+
+/// The `[start, end)` a bare `=` would finally write at wall minute `now`,
+/// after the selected placeholder's calendar run and the default-fit rule.
+///
+/// This is the single final-resolution helper both the real start writer
+/// and the `day_span.start_now` projection call. It starts from
+/// [`bare_start_interval_with`] (ceil plus the overlapping-MEET join), then
+/// applies the writer's two post-steps in order:
+///
+/// 1. When the selected placeholder (`unnamed_start_target_with`) is a MEET
+///    with a non-empty event run, the calendar run wins with the late-join
+///    clamp, exactly as `apply_meet_rule` with `SpanRule::Calendar` writes.
+///    This covers a future MEET that does not overlap the ceil block but is
+///    still the next placeholder, which the provisional interval alone misses.
+/// 2. Otherwise, when the target is not a MEET, the default-fit rule trims
+///    an uncounted fresh start that would run into the next event, exactly as
+///    `apply_default_fit_to_item` writes.
+///
+/// It never checks for a future placeholder: a missing placeholder refuses
+/// in the writer (no target) but leaves the projection on the ceil, since
+/// the gap cost does not depend on which placeholder starts.
+pub(crate) fn latest_closed_end_pub(contents: &str) -> Option<i32> {
+    latest_closed_end(contents)
+}
+
+pub(crate) fn bare_start_final_interval_with<V: CloseVault + ?Sized>(
+    day_relative: &Path,
+    contents: &str,
+    scan: &capture_pomodoros::PomodoroScan,
+    now: chrono::NaiveDateTime,
+    date: chrono::NaiveDate,
+    vault: Option<&V>,
+) -> Result<(i64, i64), CaptureError> {
+    use chrono::Timelike;
+    let (provisional_start, provisional_end) =
+        bare_start_interval_with(day_relative, contents, scan, now, vault)?;
+    let Some(target) = unnamed_start_target_with(
+        day_relative,
+        contents,
+        scan,
+        now,
+        &PomodoroStartSpec {
+            raw: String::new(),
+            duration_units: 5,
+            offset_units: 0,
+            later_units: 0,
+            drop: Vec::new(),
+        },
+        vault,
+    ) else {
+        return Ok((provisional_start, provisional_end));
+    };
+    let now_min =
+        i32::try_from(now.hour() * 60 + now.minute()).unwrap_or_default();
+    if is_meet_name(target.name.as_deref()) {
+        let index = target.line.checked_sub(1).ok_or_else(|| {
+            CaptureError::io(
+                "Pomodoro capture invariant failed: started entry is out of range",
+            )
+        })?;
+        if let Some(run) = compute_event_run_with(
+            day_relative,
+            contents,
+            index,
+            None,
+            now_min,
+            vault,
+        ) {
+            let closed_end = latest_closed_end(contents);
+            let clamped_start = match closed_end {
+                Some(end) if end > run.start_min && end < run.end_min => end,
+                _ => run.start_min,
+            };
+            return Ok((i64::from(clamped_start), i64::from(run.end_min)));
+        }
+        return Ok((provisional_start, provisional_end));
+    }
+    let entry_index = target.line.checked_sub(1).ok_or_else(|| {
+        CaptureError::io(
+            "Pomodoro capture invariant failed: started entry is out of range",
+        )
+    })?;
+    let spec = PomodoroStartSpec {
+        raw: String::new(),
+        duration_units: 5,
+        offset_units: 0,
+        later_units: 0,
+        drop: Vec::new(),
+    };
+    if let Some(fit) = super::event_conflict::default_fit_start_with(
+        contents,
+        date,
+        &spec,
+        target.name.as_deref(),
+        None,
+        entry_index,
+        now,
+        vault,
+        Some(day_relative),
+    ) {
+        let minutes = i64::try_from(fit.summary.minutes).unwrap_or(0);
+        return Ok((provisional_start, provisional_start + minutes));
+    }
+    Ok((provisional_start, provisional_end))
 }
 
 /// End, on the day's timeline, of today's latest closed timed session.

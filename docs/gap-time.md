@@ -177,18 +177,20 @@ paint its segments and display fields without recalculating geometry.
   }
   ```
   Each step is one window of wall minutes ending at `through` (inclusive) in
-  which a bare `=` would write the same `start`. Steps run from the `as_of`
-  minute to the earlier of `as_of` + 60 minutes and `23:59`, in order. Bob
-  computes each step with the start writer's own resolution
-  (`compute_pomodoro_start_range` ceil plus the unnamed-start MEET join), then
-  adds one hypothetical open session at that start and evaluates the Gap Time
-  engine at the later of the window's first minute and `start`: `adds_minutes`
-  is the gap delta and `gaps_minutes` the resulting total. There is never a
-  second formula. A window where the resolver would refuse carries
-  `"start": null` and no numbers. Whether a future placeholder exists does not
-  change the projection. Clients select the first step whose `through` is
-  greater than or equal to their live wall minute; when no step applies, or
-  the selected step has a null `start`, they show the open-gap fallback.
+  which a bare `=` would finally write the same `start`. Steps run from the
+  `as_of` minute to the earlier of `as_of` + 60 minutes and `23:59`, in
+  order. Bob computes each step with the start writer's own final resolution:
+  the ceil plus the selected placeholder's calendar run with its late-join
+  clamp, plus the default fit that trims an uncounted fresh start before the
+  next event. It then adds one hypothetical open session at that start and
+  evaluates the Gap Time engine at the later of the window's first minute and
+  `start`: `adds_minutes` is the gap delta and `gaps_minutes` the resulting
+  total. There is never a second formula. A window where the resolver would
+  refuse carries `"start": null` and no numbers. Whether a future placeholder
+  exists does not change the projection. Clients select the first step whose
+  `through` is greater than or equal to their live wall minute; when no step
+  applies, or the selected step has a null `start`, they show the open-gap
+  fallback.
 
 ### Numbered-catalog boundary
 
@@ -401,8 +403,9 @@ minute, the right side projects the cost of starting now —
 `= now +27m → 2h 02m` — with bob's fill hint (`· x=~0903 fills it`) when it
 fits. The projection hides while a session runs; against an older bob
 without `start_now`, the right side falls back to today's `┄ 23m open` text
-and `display.open_hint`. Nothing in the hero line ever turns orange.
-Partial quality replaces the coverage portion with an orange `◆` indicator.
+and `display.open_hint`. Nothing in the hero line turns orange for gap
+length; partial quality replaces the coverage portion with an orange `◆`
+indicator for doubtful data.
 
 On the track, touching or overlapping sessions join with a 1-point seam,
 never a rounded notch. Gap labels sit inside the channel and appear only
@@ -414,7 +417,8 @@ the span end (trailing) at the edges, with hour ticks strictly inside the
 domain; a shared label layout hides any label that would overlap a neighbour
 or an edge label and never places one outside the bounds. The Calendar rail
 below routes its tick labels through the same layout, so edge hour labels
-align inward and the free-time label yields to them. All geometry is a pure
+align inward and the free-time label (priority 1000) beats colliding hour
+labels. All geometry is a pure
 CaptureCore plan; the view only draws the planned primitives.
 
 Settled totals always come from `display`; the open gap extends beyond the

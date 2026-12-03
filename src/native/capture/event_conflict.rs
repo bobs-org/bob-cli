@@ -142,7 +142,7 @@ fn is_zero_more(value: &u64) -> bool {
 
 /// One open Event Task whose meeting is in progress at the written start.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(super) struct EventInProgressEventJson {
+pub(crate) struct EventInProgressEventJson {
     pub(super) title: String,
     pub(super) time_range: String,
     pub(super) line: usize,
@@ -162,16 +162,16 @@ pub(super) struct EventInProgressJson {
 
 /// A default-length start fitted to the first event it would occupy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(super) struct DefaultFitJson {
-    pub(super) default_minutes: u64,
-    pub(super) minutes: u64,
-    pub(super) full: String,
-    pub(super) event: EventInProgressEventJson,
+pub(crate) struct DefaultFitJson {
+    pub(crate) default_minutes: u64,
+    pub(crate) minutes: u64,
+    pub(crate) full: String,
+    pub(crate) event: EventInProgressEventJson,
 }
 
-pub(super) struct DefaultFitPlan {
-    pub(super) spec: PomodoroStartSpec,
-    pub(super) summary: DefaultFitJson,
+pub(crate) struct DefaultFitPlan {
+    pub(crate) spec: PomodoroStartSpec,
+    pub(crate) summary: DefaultFitJson,
 }
 
 /// Parse an `HHMM` clock into minutes past midnight.
@@ -302,7 +302,7 @@ fn fit_target(
 /// Fit an uncounted fresh start to the earliest event its default span
 /// would occupy. Passing `old = None` is deliberate: restarting a span
 /// that already crossed an event still fits its new default timing.
-pub(super) fn default_fit_start_with<V: CloseVault + ?Sized>(
+pub(crate) fn default_fit_start_with<V: CloseVault + ?Sized>(
     contents: &str,
     date: NaiveDate,
     spec: &PomodoroStartSpec,
