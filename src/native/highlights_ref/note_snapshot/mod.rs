@@ -10,6 +10,7 @@ pub(crate) mod fonts;
 mod plan;
 pub(crate) mod profile;
 
+pub(crate) mod album;
 mod bob;
 mod classify;
 mod obsidian;

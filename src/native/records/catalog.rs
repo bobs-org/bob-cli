@@ -410,90 +410,220 @@ fn unusable_folder(directory: &str, message: String) -> FolderIndex {
     }
 }
 
-fn load_folder(vault_root: &Path, directory: &str) -> FolderIndex {
+/// One validated immediate `.md` child that passed the record-folder safety
+/// checks and is ready for content reads.
+#[derive(Debug, Clone)]
+pub(crate) struct ListedCandidate {
+    pub(crate) file_name: String,
+    pub(crate) stem: String,
+    pub(crate) absolute_path: PathBuf,
+    pub(crate) relative_path: PathBuf,
+    pub(crate) modified: Option<SystemTime>,
+}
+
+/// Shared immediate-children listing for record folders and album editions.
+/// This is the single semantic authority for "immediate `.md` children with
+/// the record-folder safety checks": safe segment, symlink-aware directory
+/// checks, vault containment, symlink-inside-folder, and non-file rejection.
+/// Callers must never re-implement this rule.
+#[derive(Debug)]
+pub(crate) struct FolderListing {
+    pub(crate) present: bool,
+    pub(crate) unusable_message: Option<String>,
+    pub(crate) candidates: Vec<ListedCandidate>,
+    pub(crate) occupants: Vec<OccupiedRecordPath>,
+    pub(crate) unreadable: Vec<IndexedRecord>,
+    pub(crate) diagnostics: Vec<RecordDiagnostic>,
+    pub(crate) create_refusal: Option<String>,
+    pub(crate) files_opened: usize,
+}
+
+pub(crate) fn list_folder_candidates(
+    vault_root: &Path,
+    directory: &str,
+) -> FolderListing {
     if !is_safe_segment(directory) {
-        return unusable_folder(
-            directory,
-            format!("record folder {directory:?} is not a single safe segment"),
-        );
+        let message =
+            format!("record folder {directory:?} is not a single safe segment");
+        return FolderListing {
+            present: false,
+            unusable_message: Some(message.clone()),
+            candidates: Vec::new(),
+            occupants: Vec::new(),
+            unreadable: Vec::new(),
+            diagnostics: vec![RecordDiagnostic::note(
+                None,
+                RecordDiagnosticCode::NoteRead,
+                message.clone(),
+            )],
+            create_refusal: Some(message),
+            files_opened: 0,
+        };
     }
 
     let folder_path = vault_root.join(directory);
     let metadata = match fs::symlink_metadata(&folder_path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return empty_folder(directory, Vec::new(), false);
+            return FolderListing {
+                present: false,
+                unusable_message: None,
+                candidates: Vec::new(),
+                occupants: Vec::new(),
+                unreadable: Vec::new(),
+                diagnostics: Vec::new(),
+                create_refusal: None,
+                files_opened: 0,
+            };
         }
         Err(error) => {
-            return unusable_folder(
-                directory,
-                format!(
-                    "could not read record folder {}: {error}",
-                    folder_path.display()
-                ),
+            let message = format!(
+                "could not read record folder {}: {error}",
+                folder_path.display()
             );
+            return FolderListing {
+                present: false,
+                unusable_message: Some(message.clone()),
+                candidates: Vec::new(),
+                occupants: Vec::new(),
+                unreadable: Vec::new(),
+                diagnostics: vec![RecordDiagnostic::note(
+                    None,
+                    RecordDiagnosticCode::NoteRead,
+                    message.clone(),
+                )],
+                create_refusal: Some(message),
+                files_opened: 0,
+            };
         }
     };
     if !metadata.is_dir() && !metadata.file_type().is_symlink() {
-        return unusable_folder(
-            directory,
-            format!(
-                "record folder {} is not a directory",
-                folder_path.display()
-            ),
+        let message = format!(
+            "record folder {} is not a directory",
+            folder_path.display()
         );
+        return FolderListing {
+            present: false,
+            unusable_message: Some(message.clone()),
+            candidates: Vec::new(),
+            occupants: Vec::new(),
+            unreadable: Vec::new(),
+            diagnostics: vec![RecordDiagnostic::note(
+                None,
+                RecordDiagnosticCode::NoteRead,
+                message.clone(),
+            )],
+            create_refusal: Some(message),
+            files_opened: 0,
+        };
     }
 
     let Some(vault_canon) = fs::canonicalize(vault_root).ok() else {
-        return unusable_folder(
-            directory,
-            format!("could not resolve vault root {}", vault_root.display()),
-        );
+        let message =
+            format!("could not resolve vault root {}", vault_root.display());
+        return FolderListing {
+            present: false,
+            unusable_message: Some(message.clone()),
+            candidates: Vec::new(),
+            occupants: Vec::new(),
+            unreadable: Vec::new(),
+            diagnostics: vec![RecordDiagnostic::note(
+                None,
+                RecordDiagnosticCode::NoteRead,
+                message.clone(),
+            )],
+            create_refusal: Some(message),
+            files_opened: 0,
+        };
     };
     let Some(folder_canon) = fs::canonicalize(&folder_path).ok() else {
-        return unusable_folder(
-            directory,
-            format!(
-                "could not resolve record folder {}",
-                folder_path.display()
-            ),
+        let message = format!(
+            "could not resolve record folder {}",
+            folder_path.display()
         );
+        return FolderListing {
+            present: false,
+            unusable_message: Some(message.clone()),
+            candidates: Vec::new(),
+            occupants: Vec::new(),
+            unreadable: Vec::new(),
+            diagnostics: vec![RecordDiagnostic::note(
+                None,
+                RecordDiagnosticCode::NoteRead,
+                message.clone(),
+            )],
+            create_refusal: Some(message),
+            files_opened: 0,
+        };
     };
     if !is_within(&folder_canon, &vault_canon) {
-        return unusable_folder(
-            directory,
-            format!(
-                "record folder {} resolves outside the vault",
-                folder_path.display()
-            ),
+        let message = format!(
+            "record folder {} resolves outside the vault",
+            folder_path.display()
         );
+        return FolderListing {
+            present: false,
+            unusable_message: Some(message.clone()),
+            candidates: Vec::new(),
+            occupants: Vec::new(),
+            unreadable: Vec::new(),
+            diagnostics: vec![RecordDiagnostic::note(
+                None,
+                RecordDiagnosticCode::NoteRead,
+                message.clone(),
+            )],
+            create_refusal: Some(message),
+            files_opened: 0,
+        };
     }
 
     let entries = match fs::read_dir(&folder_path) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return unusable_folder(
-                directory,
-                format!(
-                    "record folder {} disappeared while it was being read",
-                    folder_path.display()
-                ),
+            let message = format!(
+                "record folder {} disappeared while it was being read",
+                folder_path.display()
             );
+            return FolderListing {
+                present: false,
+                unusable_message: Some(message.clone()),
+                candidates: Vec::new(),
+                occupants: Vec::new(),
+                unreadable: Vec::new(),
+                diagnostics: vec![RecordDiagnostic::note(
+                    None,
+                    RecordDiagnosticCode::NoteRead,
+                    message.clone(),
+                )],
+                create_refusal: Some(message),
+                files_opened: 0,
+            };
         }
         Err(error) => {
-            return unusable_folder(
-                directory,
-                format!(
-                    "could not list record folder {}: {error}",
-                    folder_path.display()
-                ),
+            let message = format!(
+                "could not list record folder {}: {error}",
+                folder_path.display()
             );
+            return FolderListing {
+                present: false,
+                unusable_message: Some(message.clone()),
+                candidates: Vec::new(),
+                occupants: Vec::new(),
+                unreadable: Vec::new(),
+                diagnostics: vec![RecordDiagnostic::note(
+                    None,
+                    RecordDiagnosticCode::NoteRead,
+                    message.clone(),
+                )],
+                create_refusal: Some(message),
+                files_opened: 0,
+            };
         }
     };
 
-    let mut notes = Vec::new();
+    let mut unreadable = Vec::new();
     let mut occupants = Vec::new();
-    let mut pending = Vec::new();
+    let mut candidates = Vec::new();
     let mut diagnostics = Vec::new();
     let mut create_refusal = None;
     let mut files_opened = 0;
@@ -530,7 +660,7 @@ fn load_folder(vault_root: &Path, directory: &str) -> FolderIndex {
         let file_type = match entry.file_type() {
             Ok(file_type) => file_type,
             Err(error) => {
-                notes.push(unreadable_note(
+                unreadable.push(unreadable_note(
                     directory,
                     &file_name,
                     stem,
@@ -582,25 +712,63 @@ fn load_folder(vault_root: &Path, directory: &str) -> FolderIndex {
         files_opened += 1;
         let modified =
             entry.metadata().ok().and_then(|meta| meta.modified().ok());
-        pending.push(PendingFile {
+        candidates.push(ListedCandidate {
             file_name,
             stem,
-            path,
+            absolute_path: path,
+            relative_path,
             modified,
         });
     }
-    notes.extend(index_pending(directory, pending));
-    notes.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    candidates
+        .sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
     occupants
         .sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    FolderListing {
+        present: true,
+        unusable_message: None,
+        candidates,
+        occupants,
+        unreadable,
+        diagnostics,
+        create_refusal,
+        files_opened,
+    }
+}
+
+fn load_folder(vault_root: &Path, directory: &str) -> FolderIndex {
+    let listing = list_folder_candidates(vault_root, directory);
+    if !listing.present {
+        if listing.unusable_message.is_some() {
+            let message =
+                listing.unusable_message.clone().unwrap_or_else(|| {
+                    format!("record folder {directory:?} is unusable")
+                });
+            return unusable_folder(directory, message);
+        }
+        return empty_folder(directory, listing.diagnostics, false);
+    }
+    let pending = listing
+        .candidates
+        .into_iter()
+        .map(|candidate| PendingFile {
+            file_name: candidate.file_name,
+            stem: candidate.stem,
+            path: candidate.absolute_path,
+            modified: candidate.modified,
+        })
+        .collect::<Vec<_>>();
+    let mut notes = listing.unreadable;
+    notes.extend(index_pending(directory, pending));
+    notes.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
     FolderIndex {
         directory: directory.to_owned(),
         present: true,
         notes,
-        occupants,
-        diagnostics,
-        files_opened,
-        create_refusal,
+        occupants: listing.occupants,
+        diagnostics: listing.diagnostics,
+        files_opened: listing.files_opened,
+        create_refusal: listing.create_refusal,
     }
 }
 

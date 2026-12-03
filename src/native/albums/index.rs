@@ -347,7 +347,7 @@ fn format_scalar(field: &RecordField, raw: &str) -> String {
     }
 }
 
-fn tally_text(
+pub(crate) fn tally_text(
     nouns: &RecordNouns<'_>,
     grouping: &RecordGrouping,
     total: usize,

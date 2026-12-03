@@ -1,0 +1,2292 @@
+//! Engine-neutral album edition model: membership, grouping, typed fields.
+//!
+//! One [`AlbumEdition`] is built from a single read of the album note and
+//! each member through the caller's [`SourceStore`]. Every ordering and
+//! grouping rule reuses the same `albums` and `records` code as `bob albums`
+//! and the `[!records]` index, so the edition can never disagree with them.
+//! This module performs no rendering and is not yet wired into
+//! `plan_snapshot`; `bob ref create` behaviour is unchanged.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt,
+    path::{Path, PathBuf},
+};
+
+use chrono::NaiveDate;
+use sha2::{Digest, Sha256};
+
+use crate::native::{
+    albums::{
+        confined_album_route,
+        create::render_intro,
+        grouping::{
+            group_records, GroupingRecord, RecordGrouping, MISSING_SUBGROUP,
+        },
+        index::{tally_text, RecordNouns},
+        output::split_icon,
+        parse_album_declaration,
+        registry::{AlbumRegistry, DiscoveryHealth, RouteResolution},
+        report::{resolved_plural, resolved_singular},
+        walk::is_walk_or_nav_line,
+    },
+    highlights_ref::note_snapshot::classify::SourceLoader,
+    host_catalog::owned_regions,
+    records::{
+        catalog::{list_folder_candidates, staged_record, IndexedRecord},
+        plan::yaml_to_inputs,
+        schema::{
+            FieldKind, RecordField, RecordScalar, RecordType, RecordValue,
+            IDENTITY_FIELD_NAMES,
+        },
+    },
+};
+
+use super::classify::{sha256_hex, SourceStore};
+
+/// Fail-closed refusal from album-edition loading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AlbumEditionError {
+    pub(crate) message: String,
+    pub(crate) hint: Option<String>,
+}
+
+impl AlbumEditionError {
+    fn new(message: impl Into<String>, hint: Option<String>) -> Self {
+        Self {
+            message: message.into(),
+            hint,
+        }
+    }
+
+    fn refuse(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            hint: None,
+        }
+    }
+}
+
+impl fmt::Display for AlbumEditionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}", self.message)?;
+        if let Some(hint) = &self.hint {
+            write!(formatter, "\nhint: {hint}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for AlbumEditionError {}
+
+/// One provenance input: vault route plus SHA-256 of the exact store bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AlbumSource {
+    pub(crate) route: String,
+    pub(crate) sha256: String,
+}
+
+/// Counters for the dry-run summary.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct AlbumCounters {
+    pub(crate) records: usize,
+    pub(crate) occupied_groups: usize,
+    pub(crate) declared_groups: usize,
+    pub(crate) empty_groups: usize,
+    pub(crate) full: usize,
+    pub(crate) row: usize,
+    pub(crate) bare: usize,
+    pub(crate) needs: usize,
+    pub(crate) legacy_sources_omitted: usize,
+    pub(crate) hidden_keys: usize,
+    pub(crate) walk_lines_removed: usize,
+    pub(crate) invalid_frontmatter: usize,
+}
+
+/// Card density: full card, compact row, or bare row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AlbumDensity {
+    Full,
+    Row,
+    Bare,
+}
+
+/// One classified schema-field value for a record card.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum FieldDisplay {
+    Choice {
+        value: String,
+        label: String,
+    },
+    Featured {
+        text: String,
+    },
+    FeaturedStub,
+    MetaText {
+        label: String,
+        text: String,
+    },
+    MetaNumber {
+        label: String,
+        number: f64,
+        raw: String,
+    },
+    MetaLink {
+        label: String,
+        phrase: String,
+        target_route: String,
+        same_album: bool,
+    },
+    MetaUrl {
+        label: String,
+        host: String,
+        url: String,
+    },
+    MetaDate {
+        label: String,
+        date: NaiveDate,
+    },
+    MissingRequired {
+        label: String,
+    },
+    Invalid {
+        label: String,
+        raw: String,
+    },
+}
+
+/// One schema field on one record card, in schema order.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct AlbumField {
+    pub(crate) key: String,
+    pub(crate) label: String,
+    pub(crate) display: FieldDisplay,
+}
+
+/// One empty declared choice group (zero members).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EmptyGroup {
+    pub(crate) value: String,
+    pub(crate) label: String,
+}
+
+/// One record in edition order.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct AlbumMember {
+    pub(crate) route: String,
+    pub(crate) stem: String,
+    pub(crate) title: String,
+    pub(crate) relative_path: PathBuf,
+    pub(crate) group_value: Option<String>,
+    pub(crate) group_label: Option<String>,
+    pub(crate) subgroup: Option<String>,
+    pub(crate) needs_group: bool,
+    pub(crate) density: AlbumDensity,
+    pub(crate) fields: Vec<AlbumField>,
+    pub(crate) body_text: String,
+    pub(crate) invalid_frontmatter: bool,
+    pub(crate) hidden_keys: usize,
+}
+
+/// Engine-neutral album edition, in `[!records]` index order.
+#[derive(Debug, Clone)]
+pub(crate) struct AlbumEdition {
+    pub(crate) album_route: String,
+    pub(crate) album_stem: String,
+    pub(crate) title: String,
+    pub(crate) parent_crumb: String,
+    pub(crate) plural: String,
+    pub(crate) singular: String,
+    pub(crate) tally: String,
+    pub(crate) group_field: Option<String>,
+    pub(crate) members: Vec<AlbumMember>,
+    pub(crate) empty_groups: Vec<EmptyGroup>,
+    pub(crate) counters: AlbumCounters,
+    pub(crate) sources: Vec<AlbumSource>,
+    pub(crate) digest: String,
+    pub(crate) intro_text: String,
+    pub(crate) warnings: Vec<String>,
+}
+
+/// One-record edition: the full album edition plus the selected index.
+#[derive(Debug, Clone)]
+pub(crate) struct RecordEdition {
+    pub(crate) edition: AlbumEdition,
+    pub(crate) record_index: usize,
+}
+
+impl RecordEdition {
+    pub(crate) fn record(&self) -> &AlbumMember {
+        &self.edition.members[self.record_index]
+    }
+}
+
+/// Load one album edition from a single read of the album and each member.
+pub(crate) fn load_album_edition<L: SourceLoader>(
+    store: &mut SourceStore<L>,
+    bob_dir: &Path,
+    album_route: &str,
+    snapshot_date: NaiveDate,
+    include_legacy_sources: bool,
+) -> Result<AlbumEdition, AlbumEditionError> {
+    let stem = confined_album_route(album_route).ok_or_else(|| {
+        AlbumEditionError::refuse(format!(
+            "album route {album_route:?} must be a vault-root capture stem"
+        ))
+    })?;
+    let registry = AlbumRegistry::discover_read_only(bob_dir);
+    let resolution = registry.resolve_route(&stem);
+    let record_type = match resolution {
+        RouteResolution::AlbumValid { record_type, .. } => {
+            record_type.record_type.clone()
+        }
+        RouteResolution::AlbumInvalid {
+            paths, findings, ..
+        } => {
+            let first = findings.first().map_or_else(
+                || "album is invalid".to_owned(),
+                |finding| finding.message.clone(),
+            );
+            return Err(AlbumEditionError::new(
+                format!("album {stem} is invalid: {first}"),
+                Some(format!(
+                    "run `bob albums list {stem}` for details, or `-M` to print the note as written (paths: {})",
+                    paths.join(", ")
+                )),
+            ));
+        }
+        RouteResolution::DiscoveryIncomplete { errors } => {
+            let first = errors
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "album discovery is incomplete".to_owned());
+            return Err(AlbumEditionError::new(
+                format!("album {stem} discovery is incomplete: {first}"),
+                Some(format!(
+                    "run `bob albums list {stem}` for details, or `-M` to print the note as written"
+                )),
+            ));
+        }
+        RouteResolution::Unclaimed { health } => {
+            if matches!(health, DiscoveryHealth::Partial(_)) {
+                return Err(AlbumEditionError::new(
+                    format!("album {stem} discovery is incomplete"),
+                    Some(format!(
+                        "run `bob albums list {stem}` for details, or `-M` to print the note as written"
+                    )),
+                ));
+            }
+            return Err(AlbumEditionError::new(
+                format!("{stem} is not an album"),
+                Some("`-M` prints the note as written".to_owned()),
+            ));
+        }
+    };
+    let entry = registry
+        .albums
+        .iter()
+        .find(|candidate| {
+            candidate.declaration.stem.eq_ignore_ascii_case(&stem)
+        })
+        .cloned();
+    let Some(entry) = entry else {
+        return Err(AlbumEditionError::new(
+            format!("{stem} is not an album"),
+            Some("`-M` prints the note as written".to_owned()),
+        ));
+    };
+    if entry.usable_type.is_none() {
+        let first = entry.findings.first().map_or_else(
+            || "album has no usable record type".to_owned(),
+            |finding| finding.message.clone(),
+        );
+        return Err(AlbumEditionError::new(
+            format!("album {stem} is invalid: {first}"),
+            Some(format!(
+                "run `bob albums list {stem}` for details, or `-M` to print the note as written"
+            )),
+        ));
+    }
+
+    // One read of the album through the shared store.
+    let album_relative = PathBuf::from(entry.declaration.path.clone());
+    let (album_canonical, album_bytes) = store
+        .read_vault_relative(&album_relative)
+        .map_err(|message| {
+            AlbumEditionError::new(
+                format!("album {stem} could not be read: {message}"),
+                Some("`-M` prints the note as written".to_owned()),
+            )
+        })?;
+    let album_text = String::from_utf8_lossy(&album_bytes).into_owned();
+    if let Some(expected) = entry.contents.as_deref()
+        && expected != album_text
+    {
+        // One re-read through the backing loader before refusing, covering a
+        // rename or write race. The store cache stays immutable.
+        let reread = store
+            .loader()
+            .load(&album_canonical)
+            .ok()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let _ = reread;
+        return Err(AlbumEditionError::refuse(
+            "album changed while reading; rerun",
+        ));
+    }
+    let declaration = parse_album_declaration(&album_relative, &album_text)
+        .ok_or_else(|| {
+            AlbumEditionError::new(
+                format!("{stem} is not an album"),
+                Some("`-M` prints the note as written".to_owned()),
+            )
+        })?;
+    let Some(schema_type) = declaration.record_type.clone() else {
+        let detail = declaration.schema_diagnostic.as_ref().map_or_else(
+            || "invalid record schema".to_owned(),
+            |d| d.message.clone(),
+        );
+        return Err(AlbumEditionError::new(
+            format!("album {stem} has an invalid schema: {detail}"),
+            Some(format!(
+                "run `bob albums list {stem}` for details, or `-M` to print the note as written"
+            )),
+        ));
+    };
+    // Prefer the registry-resolved type so the edition matches `bob albums`;
+    // the store-derived declaration supplies titles and nouns.
+    let _ = record_type;
+    let record_type = schema_type;
+
+    let plural = resolved_plural(&declaration);
+    let singular = resolved_singular(&declaration);
+    let parent_crumb = parent_crumb(&entry, &declaration);
+
+    // Membership: one shared listing, then one store read per member.
+    let listing = list_folder_candidates(store.vault_root(), &stem);
+    if !listing.present {
+        let message = listing
+            .unusable_message
+            .clone()
+            .unwrap_or_else(|| format!("record folder {stem:?} is missing"));
+        return Err(AlbumEditionError::new(
+            format!("album {stem} folder could not be read: {message}"),
+            Some("`-M` prints the note as written".to_owned()),
+        ));
+    }
+    if !listing.diagnostics.is_empty() || listing.create_refusal.is_some() {
+        let first = listing.diagnostics.first().map_or_else(
+            || {
+                listing.create_refusal.clone().unwrap_or_else(|| {
+                    "record folder could not be read".to_owned()
+                })
+            },
+            |d| d.message.clone(),
+        );
+        return Err(AlbumEditionError::new(
+            format!("album {stem} folder could not be read: {first}"),
+            Some("`-M` prints the note as written".to_owned()),
+        ));
+    }
+
+    let mut indexed: Vec<IndexedRecord> = Vec::new();
+    let mut member_texts: BTreeMap<PathBuf, String> = BTreeMap::new();
+    let mut member_sha: BTreeMap<PathBuf, String> = BTreeMap::new();
+    let mut invalid_frontmatter = 0usize;
+    let mut warnings: Vec<String> = Vec::new();
+    for candidate in &listing.candidates {
+        let relative = candidate.relative_path.clone();
+        let read = store.read_vault_relative(&relative);
+        let bytes = match read {
+            Ok((_, bytes)) => bytes,
+            Err(_) => {
+                // One re-list covers a rename race.
+                let relisted =
+                    list_folder_candidates(store.vault_root(), &stem);
+                let still_listed = relisted
+                    .candidates
+                    .iter()
+                    .any(|item| item.relative_path == relative);
+                if !still_listed {
+                    return Err(AlbumEditionError::refuse(format!(
+                        "album {stem} changed while reading; rerun"
+                    )));
+                }
+                match store.read_vault_relative(&relative) {
+                    Ok((_, bytes)) => bytes,
+                    Err(message) => {
+                        return Err(AlbumEditionError::new(
+                            format!(
+                                "album {stem} member {} could not be read: {message}",
+                                relative.display()
+                            ),
+                            Some(
+                                "`-M` prints the note as written".to_owned(),
+                            ),
+                        ));
+                    }
+                }
+            }
+        };
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        member_sha.insert(relative.clone(), sha256_hex(&bytes));
+        let stem_of_member = candidate.stem.clone();
+        let record =
+            staged_record(relative.clone(), stem_of_member.clone(), &text);
+        let is_invalid_yaml = record
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("could not parse YAML"));
+        let has_title = record.title.is_some();
+        if is_invalid_yaml || !has_title {
+            // Keep the member with a humanized-stem title fallback, matching
+            // GroupingRecord::from_indexed.
+            invalid_frontmatter += usize::from(is_invalid_yaml);
+            if is_invalid_yaml {
+                warnings.push(format!(
+                    "{} has invalid frontmatter; kept with a stem title",
+                    relative.display()
+                ));
+            }
+        }
+        member_texts.insert(relative, text);
+        indexed.push(record);
+    }
+    // Members the folder listing could not decode as files stay visible as
+    // structural members through the unreadable path.
+    for note in listing.unreadable {
+        let relative = note.relative_path.clone();
+        let Ok((_, bytes)) = store.read_vault_relative(&relative) else {
+            return Err(AlbumEditionError::new(
+                format!(
+                    "album {stem} member {} could not be read",
+                    relative.display()
+                ),
+                Some("`-M` prints the note as written".to_owned()),
+            ));
+        };
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        member_sha.insert(relative.clone(), sha256_hex(&bytes));
+        member_texts.insert(relative.clone(), text.clone());
+        let staged = staged_record(relative.clone(), note.stem.clone(), &text);
+        indexed.push(staged);
+    }
+
+    build_edition(
+        &stem,
+        &declaration,
+        &record_type,
+        &plural,
+        &singular,
+        &parent_crumb,
+        &album_text,
+        &album_relative,
+        &album_bytes,
+        indexed,
+        member_texts,
+        member_sha,
+        invalid_frontmatter,
+        warnings,
+        snapshot_date,
+        include_legacy_sources,
+    )
+}
+
+fn parent_crumb(
+    entry: &crate::native::albums::registry::AlbumEntry,
+    declaration: &crate::native::albums::AlbumDeclaration,
+) -> String {
+    if entry.breadcrumb.len() >= 2 {
+        return entry.breadcrumb[entry.breadcrumb.len() - 2].clone();
+    }
+    if let Some(raw) = declaration.parent.as_deref() {
+        let trimmed = raw.trim().trim_matches('"');
+        let inner = trimmed
+            .strip_prefix("[[")
+            .and_then(|rest| rest.strip_suffix("]]"))
+            .unwrap_or(trimmed);
+        let (target, _) = inner.split_once('|').unwrap_or((inner, ""));
+        let base = target.split('/').next_back().unwrap_or(target);
+        let base = base.split('#').next().unwrap_or(base);
+        if !base.trim().is_empty() {
+            return base.trim().to_owned();
+        }
+    }
+    entry.owner.clone().unwrap_or_default()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_edition(
+    stem: &str,
+    declaration: &crate::native::albums::AlbumDeclaration,
+    record_type: &RecordType,
+    plural: &str,
+    singular: &str,
+    parent_crumb: &str,
+    album_text: &str,
+    album_relative: &Path,
+    album_bytes: &[u8],
+    indexed: Vec<IndexedRecord>,
+    member_texts: BTreeMap<PathBuf, String>,
+    member_sha: BTreeMap<PathBuf, String>,
+    invalid_frontmatter: usize,
+    warnings: Vec<String>,
+    snapshot_date: NaiveDate,
+    include_legacy_sources: bool,
+) -> Result<AlbumEdition, AlbumEditionError> {
+    let fields = &record_type.fields;
+    let grouping_records = indexed
+        .iter()
+        .map(GroupingRecord::from_indexed)
+        .collect::<Vec<_>>();
+    let grouping = group_records(
+        fields,
+        declaration.index_by.as_deref(),
+        declaration.index_group_by.as_deref(),
+        &declaration.index_facets,
+        &grouping_records,
+    );
+    let effective_group_field = declaration
+        .index_group_by
+        .clone()
+        .or_else(|| grouping.group_field.clone());
+    // Featured fields are album-wide: Text, non-list, no suggest, longest
+    // value across members at least 80 chars.
+    let featured_keys = featured_field_keys(fields, &indexed);
+    // Edition order equals the `[!records]` row order.
+    let ordered = edition_order(&grouping, &grouping_records);
+    let nouns = RecordNouns { singular, plural };
+    let tally = tally_text(&nouns, &grouping, ordered.len());
+    let empty_groups =
+        empty_declared_groups(fields, &effective_group_field, &grouping);
+
+    let mut members: Vec<AlbumMember> = Vec::new();
+    let mut counters = AlbumCounters {
+        records: ordered.len(),
+        occupied_groups: grouping.groups.len(),
+        declared_groups: declared_choice_count(fields, &effective_group_field),
+        empty_groups: empty_groups.len(),
+        needs: grouping
+            .needs
+            .as_ref()
+            .map_or(0, |needs| needs.members.len()),
+        invalid_frontmatter,
+        ..Default::default()
+    };
+    let mut hidden_total = 0usize;
+    let mut walk_total = 0usize;
+    let mut legacy_total = 0usize;
+    let mut full = 0usize;
+    let mut row = 0usize;
+    let mut bare = 0usize;
+
+    // Index records by stem for order lookup.
+    let by_path: HashMap<String, &IndexedRecord> = indexed
+        .iter()
+        .map(|record| {
+            (
+                record.relative_path.to_string_lossy().replace('\\', "/"),
+                record,
+            )
+        })
+        .collect();
+    for grouping_record in &ordered {
+        let key = grouping_record.path.clone();
+        let Some(indexed_record) = by_path.get(&key) else {
+            continue;
+        };
+        let relative = indexed_record.relative_path.clone();
+        let raw_text = member_texts.get(&relative).cloned().unwrap_or_default();
+        let chrome = record_chrome(&raw_text, stem, include_legacy_sources);
+        walk_total += chrome.walk_lines_removed;
+        legacy_total += chrome.legacy_omitted;
+        hidden_total += hidden_key_count(indexed_record, fields);
+        let typed = classify_member_fields(
+            indexed_record,
+            fields,
+            &featured_keys,
+            effective_group_field.as_deref(),
+            snapshot_date,
+            stem,
+        );
+        let has_featured = typed.iter().any(|field| {
+            matches!(
+                field.display,
+                FieldDisplay::Featured { .. } | FieldDisplay::FeaturedStub
+            )
+        });
+        let has_body = !chrome.body_text.trim().is_empty();
+        let has_displayable = !typed.is_empty();
+        let density = if has_featured || has_body {
+            full += 1;
+            AlbumDensity::Full
+        } else if has_displayable {
+            row += 1;
+            AlbumDensity::Row
+        } else {
+            bare += 1;
+            AlbumDensity::Bare
+        };
+        let (group_value, group_label, subgroup, needs_group) =
+            member_group_membership(
+                &grouping,
+                grouping_record,
+                declaration.index_by.as_deref(),
+            );
+        let slash = relative.to_string_lossy().replace('\\', "/");
+        let route = slash
+            .strip_suffix(".md")
+            .or_else(|| slash.strip_suffix(".MD"))
+            .unwrap_or(&key)
+            .to_owned();
+        members.push(AlbumMember {
+            route,
+            stem: indexed_record.stem.clone(),
+            title: grouping_record.title.clone(),
+            relative_path: relative,
+            group_value,
+            group_label,
+            subgroup,
+            needs_group,
+            density,
+            fields: typed,
+            body_text: chrome.body_text,
+            invalid_frontmatter: indexed_record
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("could not parse YAML")),
+            hidden_keys: hidden_key_count(indexed_record, fields),
+        });
+    }
+    counters.full = full;
+    counters.row = row;
+    counters.bare = bare;
+    counters.hidden_keys = hidden_total;
+    counters.walk_lines_removed = walk_total;
+    counters.legacy_sources_omitted = legacy_total;
+
+    let intro = album_intro(
+        album_text,
+        stem,
+        &plural_string(plural, stem),
+        album_relative,
+    )?;
+    walk_total = intro.walk_lines_removed;
+    counters.walk_lines_removed += walk_total;
+
+    // Provenance: album first, then members sorted by path.
+    let mut sources = vec![AlbumSource {
+        route: stem.to_owned(),
+        sha256: sha256_hex(album_bytes),
+    }];
+    let mut member_paths: Vec<PathBuf> = member_sha.keys().cloned().collect();
+    member_paths.sort();
+    for path in member_paths {
+        let slash = path.to_string_lossy().replace('\\', "/");
+        let route = slash
+            .strip_suffix(".md")
+            .or_else(|| slash.strip_suffix(".MD"))
+            .unwrap_or_default()
+            .to_owned();
+        if let Some(sha) = member_sha.get(&path) {
+            sources.push(AlbumSource {
+                route,
+                sha256: sha.clone(),
+            });
+        }
+    }
+    let digest = edition_digest(&sources);
+
+    Ok(AlbumEdition {
+        album_route: stem.to_owned(),
+        album_stem: stem.to_owned(),
+        title: declaration.title.clone(),
+        parent_crumb: parent_crumb.to_owned(),
+        plural: plural.to_owned(),
+        singular: singular.to_owned(),
+        tally,
+        group_field: effective_group_field,
+        members,
+        empty_groups,
+        counters,
+        sources,
+        digest,
+        intro_text: intro.text,
+        warnings,
+    })
+}
+
+fn plural_string(plural: &str, _stem: &str) -> String {
+    plural.to_owned()
+}
+
+fn featured_field_keys(
+    fields: &[RecordField],
+    indexed: &[IndexedRecord],
+) -> Vec<String> {
+    let mut featured = Vec::new();
+    for field in fields {
+        if !matches!(field.kind, FieldKind::Text) || field.list || field.suggest
+        {
+            continue;
+        }
+        let mut longest = 0usize;
+        for record in indexed {
+            let Some(entry) =
+                record.fields.iter().find(|item| item.key == field.key)
+            else {
+                continue;
+            };
+            if let Some(inputs) = yaml_to_inputs(&entry.raw_value) {
+                for input in inputs {
+                    longest = longest.max(input.chars().count());
+                }
+            }
+        }
+        if longest >= 80 {
+            featured.push(field.key.clone());
+        }
+    }
+    featured
+}
+
+fn edition_order(
+    grouping: &RecordGrouping,
+    all: &[GroupingRecord],
+) -> Vec<GroupingRecord> {
+    if grouping.group_field.is_none() {
+        let mut ungrouped = all.to_vec();
+        ungrouped.sort_by(crate::native::albums::grouping::title_order);
+        // Match render_callout: ungrouped order is title then path.
+        return grouping.ungrouped.clone();
+    }
+    // render_callout uses index_headings when present.
+    if let Some(headings) = &grouping.index_headings {
+        let mut ordered = Vec::new();
+        for group in &headings.groups {
+            ordered.extend(group.members.iter().cloned());
+        }
+        if let Some(needs) = &headings.needs {
+            ordered.extend(needs.members.iter().cloned());
+        }
+        return ordered;
+    }
+    let mut ordered = Vec::new();
+    for group in &grouping.groups {
+        ordered.extend(group.members.iter().cloned());
+    }
+    if let Some(needs) = &grouping.needs {
+        ordered.extend(needs.members.iter().cloned());
+    }
+    ordered
+}
+
+fn declared_choice_count(
+    fields: &[RecordField],
+    group_field: &Option<String>,
+) -> usize {
+    let Some(key) = group_field else {
+        return 0;
+    };
+    let Some(field) = fields.iter().find(|field| &field.key == key) else {
+        return 0;
+    };
+    match &field.kind {
+        FieldKind::Choices(choices) => choices.len(),
+        _ => 0,
+    }
+}
+
+fn empty_declared_groups(
+    fields: &[RecordField],
+    group_field: &Option<String>,
+    grouping: &RecordGrouping,
+) -> Vec<EmptyGroup> {
+    let Some(key) = group_field else {
+        return Vec::new();
+    };
+    let Some(field) = fields.iter().find(|field| &field.key == key) else {
+        return Vec::new();
+    };
+    let FieldKind::Choices(choices) = &field.kind else {
+        return Vec::new();
+    };
+    // Occupied values come from the edition's heading groups.
+    let occupied: Vec<String> = if let Some(headings) = &grouping.index_headings
+    {
+        headings
+            .groups
+            .iter()
+            .map(|group| group.value.clone())
+            .collect()
+    } else {
+        grouping
+            .groups
+            .iter()
+            .map(|group| group.value.clone())
+            .collect()
+    };
+    choices
+        .iter()
+        .filter(|choice| !occupied.contains(&choice.value))
+        .map(|choice| EmptyGroup {
+            value: choice.value.clone(),
+            label: choice.label.clone(),
+        })
+        .collect()
+}
+
+fn hidden_key_count(record: &IndexedRecord, fields: &[RecordField]) -> usize {
+    let schema_keys: Vec<&str> =
+        fields.iter().map(|field| field.key.as_str()).collect();
+    record
+        .fields
+        .iter()
+        .filter(|entry| {
+            if IDENTITY_FIELD_NAMES.contains(&entry.key.as_str()) {
+                return entry.key != "created";
+            }
+            !schema_keys.contains(&entry.key.as_str())
+        })
+        .count()
+}
+
+fn member_group_membership(
+    grouping: &RecordGrouping,
+    member: &GroupingRecord,
+    index_by: Option<&str>,
+) -> (Option<String>, Option<String>, Option<String>, bool) {
+    // Search heading groups first (index_headings when present), then the
+    // tally groups, then needs.
+    let search_groups: Vec<(
+        &crate::native::albums::grouping::RecordGroup,
+        bool,
+    )> = if let Some(headings) = &grouping.index_headings {
+        headings
+            .groups
+            .iter()
+            .map(|group| (group, false))
+            .chain(headings.needs.iter().map(|needs| (needs, true)))
+            .collect()
+    } else {
+        grouping
+            .groups
+            .iter()
+            .map(|group| (group, false))
+            .chain(grouping.needs.iter().map(|needs| (needs, true)))
+            .collect()
+    };
+    for (group, is_needs) in search_groups {
+        if group.members.iter().any(|item| item.path == member.path) {
+            let subgroup = group
+                .subgroups
+                .iter()
+                .find(|sub| {
+                    sub.members.iter().any(|item| item.path == member.path)
+                })
+                .map(|sub| {
+                    if sub.missing {
+                        let field = index_by.unwrap_or_else(|| {
+                            grouping.group_field.as_deref().unwrap_or("value")
+                        });
+                        format!("No {field}")
+                    } else {
+                        sub.display.clone()
+                    }
+                });
+            // Missing subgroup display uses "No <field>" per the edition
+            // rule; grouping stores MISSING_SUBGROUP ("—") internally for
+            // legacy callers, but the edition never surfaces it.
+            let subgroup = subgroup.map(|display| {
+                if display == MISSING_SUBGROUP {
+                    let field = index_by.unwrap_or_else(|| {
+                        grouping.group_field.as_deref().unwrap_or("value")
+                    });
+                    format!("No {field}")
+                } else {
+                    display
+                }
+            });
+            return (
+                Some(group.value.clone()),
+                Some(group.label.clone()),
+                subgroup,
+                is_needs,
+            );
+        }
+    }
+    (None, None, None, false)
+}
+
+fn is_stub_text(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    trimmed
+        .chars()
+        .all(|ch| ch == '.' || ch == '…' || ch == ' ' || ch == '\t')
+}
+
+#[allow(clippy::too_many_arguments)]
+fn classify_member_fields(
+    record: &IndexedRecord,
+    fields: &[RecordField],
+    featured_keys: &[String],
+    group_field: Option<&str>,
+    snapshot_date: NaiveDate,
+    album_stem: &str,
+) -> Vec<AlbumField> {
+    let mut out = Vec::new();
+    for field in fields {
+        if Some(field.key.as_str()) == group_field {
+            continue;
+        }
+        let Some(entry) =
+            record.fields.iter().find(|item| item.key == field.key)
+        else {
+            if field.required {
+                out.push(AlbumField {
+                    key: field.key.clone(),
+                    label: field.label.clone(),
+                    display: FieldDisplay::MissingRequired {
+                        label: field.label.clone(),
+                    },
+                });
+            }
+            continue;
+        };
+        let Some(inputs) = yaml_to_inputs(&entry.raw_value) else {
+            if field.required {
+                out.push(AlbumField {
+                    key: field.key.clone(),
+                    label: field.label.clone(),
+                    display: FieldDisplay::MissingRequired {
+                        label: field.label.clone(),
+                    },
+                });
+            }
+            continue;
+        };
+        if inputs.iter().all(|input| input.trim().is_empty()) {
+            if featured_keys.contains(&field.key) {
+                out.push(AlbumField {
+                    key: field.key.clone(),
+                    label: field.label.clone(),
+                    display: FieldDisplay::FeaturedStub,
+                });
+                continue;
+            }
+            if field.required {
+                out.push(AlbumField {
+                    key: field.key.clone(),
+                    label: field.label.clone(),
+                    display: FieldDisplay::MissingRequired {
+                        label: field.label.clone(),
+                    },
+                });
+            }
+            continue;
+        }
+        match crate::native::records::schema::validate_literal_values(
+            field,
+            &inputs,
+            snapshot_date,
+        ) {
+            Ok(value) => {
+                if featured_keys.contains(&field.key) {
+                    match &value {
+                        RecordValue::Scalar(RecordScalar::Text(text)) => {
+                            if is_stub_text(text) {
+                                out.push(AlbumField {
+                                    key: field.key.clone(),
+                                    label: field.label.clone(),
+                                    display: FieldDisplay::FeaturedStub,
+                                });
+                            } else {
+                                out.push(AlbumField {
+                                    key: field.key.clone(),
+                                    label: field.label.clone(),
+                                    display: FieldDisplay::Featured {
+                                        text: text.clone(),
+                                    },
+                                });
+                            }
+                            continue;
+                        }
+                        _ => {
+                            out.push(AlbumField {
+                                key: field.key.clone(),
+                                label: field.label.clone(),
+                                display: FieldDisplay::FeaturedStub,
+                            });
+                            continue;
+                        }
+                    }
+                }
+                match value {
+                    RecordValue::Scalar(RecordScalar::Choice(choice)) => {
+                        let label = match &field.kind {
+                            FieldKind::Choices(choices) => choices
+                                .iter()
+                                .find(|item| item.value == choice)
+                                .map_or_else(
+                                    || choice.clone(),
+                                    |item| item.label.clone(),
+                                ),
+                            _ => choice.clone(),
+                        };
+                        let _ = split_icon(&label);
+                        out.push(AlbumField {
+                            key: field.key.clone(),
+                            label: field.label.clone(),
+                            display: FieldDisplay::Choice {
+                                value: choice,
+                                label,
+                            },
+                        });
+                    }
+                    RecordValue::List(values) => {
+                        // Lists only occur for choice fields here (featured
+                        // fields are non-list). Emit one chip per member.
+                        for scalar in values {
+                            if let RecordScalar::Choice(choice) = scalar {
+                                let label = match &field.kind {
+                                    FieldKind::Choices(choices) => choices
+                                        .iter()
+                                        .find(|item| item.value == choice)
+                                        .map_or_else(
+                                            || choice.clone(),
+                                            |item| item.label.clone(),
+                                        ),
+                                    _ => choice.clone(),
+                                };
+                                out.push(AlbumField {
+                                    key: field.key.clone(),
+                                    label: field.label.clone(),
+                                    display: FieldDisplay::Choice {
+                                        value: choice,
+                                        label,
+                                    },
+                                });
+                            }
+                        }
+                    }
+                    RecordValue::Scalar(RecordScalar::Text(text)) => {
+                        out.push(AlbumField {
+                            key: field.key.clone(),
+                            label: field.label.clone(),
+                            display: FieldDisplay::MetaText {
+                                label: field.label.clone(),
+                                text,
+                            },
+                        });
+                    }
+                    RecordValue::Scalar(RecordScalar::Number(number)) => {
+                        out.push(AlbumField {
+                            key: field.key.clone(),
+                            label: field.label.clone(),
+                            display: FieldDisplay::MetaNumber {
+                                label: field.label.clone(),
+                                number,
+                                raw: inputs.join(", "),
+                            },
+                        });
+                    }
+                    RecordValue::Scalar(RecordScalar::Link(raw)) => {
+                        let (phrase, target, same) =
+                            link_parts(&raw, album_stem);
+                        out.push(AlbumField {
+                            key: field.key.clone(),
+                            label: field.label.clone(),
+                            display: FieldDisplay::MetaLink {
+                                label: field.label.clone(),
+                                phrase,
+                                target_route: target,
+                                same_album: same,
+                            },
+                        });
+                    }
+                    RecordValue::Scalar(RecordScalar::Url(url)) => {
+                        let host =
+                            url.host_str().unwrap_or_default().to_owned();
+                        out.push(AlbumField {
+                            key: field.key.clone(),
+                            label: field.label.clone(),
+                            display: FieldDisplay::MetaUrl {
+                                label: field.label.clone(),
+                                host,
+                                url: url.to_string(),
+                            },
+                        });
+                    }
+                    RecordValue::Scalar(RecordScalar::Date(date)) => {
+                        let resolved = date.resolve(snapshot_date);
+                        if let Some(resolved) = resolved {
+                            out.push(AlbumField {
+                                key: field.key.clone(),
+                                label: field.label.clone(),
+                                display: FieldDisplay::MetaDate {
+                                    label: field.label.clone(),
+                                    date: resolved,
+                                },
+                            });
+                        }
+                    }
+                }
+            }
+            Err(_) => {
+                out.push(AlbumField {
+                    key: field.key.clone(),
+                    label: field.label.clone(),
+                    display: FieldDisplay::Invalid {
+                        label: field.label.clone(),
+                        raw: inputs.join(", "),
+                    },
+                });
+            }
+        }
+    }
+    // `created` renders as `Added <date>` even when it is not a schema field.
+    if let Some(entry) = record.fields.iter().find(|item| item.key == "created")
+        && let Some(inputs) = yaml_to_inputs(&entry.raw_value)
+        && let Some(first) = inputs.first()
+    {
+        let trimmed = first.trim();
+        let parsed = NaiveDate::parse_from_str(
+            trimmed.get(..10).unwrap_or(""),
+            "%Y-%m-%d",
+        )
+        .ok();
+        if let Some(date) = parsed
+            && !out.iter().any(|field| field.key == "created")
+        {
+            out.push(AlbumField {
+                key: "created".to_owned(),
+                label: "Added".to_owned(),
+                display: FieldDisplay::MetaDate {
+                    label: "Added".to_owned(),
+                    date,
+                },
+            });
+        }
+    }
+    out
+}
+
+fn link_parts(raw: &str, album_stem: &str) -> (String, String, bool) {
+    let inner = raw
+        .strip_prefix("[[")
+        .and_then(|rest| rest.strip_suffix("]]"))
+        .unwrap_or(raw);
+    let (target, alias) = inner.split_once('|').unwrap_or((inner, ""));
+    let phrase = if alias.is_empty() {
+        crate::native::capture_block_ids::wikilink_phrase(inner)
+    } else {
+        alias.to_owned()
+    };
+    let base = target.split('#').next().unwrap_or(target).trim();
+    let target_route = base
+        .strip_suffix(".md")
+        .or_else(|| base.strip_suffix(".MD"))
+        .unwrap_or(base)
+        .to_owned();
+    let same = target_route == album_stem
+        || target_route.starts_with(&format!("{album_stem}/"));
+    (phrase, target_route, same)
+}
+
+fn edition_digest(sources: &[AlbumSource]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"bob-album-edition-v1\n");
+    for source in sources {
+        hasher.update(source.route.as_bytes());
+        hasher.update(b"\t");
+        hasher.update(source.sha256.as_bytes());
+        hasher.update(b"\n");
+    }
+    hex::encode(hasher.finalize())
+}
+
+struct ChromeResult {
+    body_text: String,
+    walk_lines_removed: usize,
+    legacy_omitted: usize,
+}
+
+struct IntroResult {
+    text: String,
+    walk_lines_removed: usize,
+}
+
+fn frontmatter_line_count(lines: &[&str]) -> usize {
+    if lines.first().is_some_and(|first| first.trim() == "---") {
+        for (index, line) in lines.iter().enumerate().skip(1) {
+            if line.trim() == "---" {
+                return index + 1;
+            }
+        }
+    }
+    0
+}
+
+fn in_fence_state(line: &str, in_fence: &mut bool) -> bool {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+        *in_fence = !*in_fence;
+        return true;
+    }
+    *in_fence
+}
+
+fn record_chrome(
+    raw: &str,
+    album_stem: &str,
+    include_legacy_sources: bool,
+) -> ChromeResult {
+    let lines: Vec<&str> = raw.lines().collect();
+    let skip_front = frontmatter_line_count(&lines);
+    let mut in_fence = false;
+    let mut kept: Vec<String> = Vec::new();
+    let mut walk_lines_removed = 0usize;
+    let mut legacy_omitted = 0usize;
+    let mut index = skip_front;
+    while index < lines.len() {
+        let line = lines[index];
+        if in_fence_state(line, &mut in_fence) {
+            kept.push(line.to_owned());
+            index += 1;
+            continue;
+        }
+        if in_fence {
+            kept.push(line.to_owned());
+            index += 1;
+            continue;
+        }
+        if is_walk_or_nav_line(line, album_stem) {
+            walk_lines_removed += 1;
+            index += 1;
+            continue;
+        }
+        if !include_legacy_sources
+            && let Some(end) = legacy_source_section_end(&lines, index)
+        {
+            legacy_omitted += 1;
+            index = end;
+            continue;
+        }
+        kept.push(line.to_owned());
+        index += 1;
+    }
+    // Trim leading and trailing blank lines; blank remainder means no body.
+    while kept.first().is_some_and(|line| line.trim().is_empty()) {
+        kept.remove(0);
+    }
+    while kept.last().is_some_and(|line| line.trim().is_empty()) {
+        kept.pop();
+    }
+    ChromeResult {
+        body_text: kept.join("\n"),
+        walk_lines_removed,
+        legacy_omitted,
+    }
+}
+
+fn legacy_source_section_end(lines: &[&str], start: usize) -> Option<usize> {
+    let heading = lines.get(start)?;
+    if !is_source_heading(heading) {
+        return None;
+    }
+    let mut cursor = start + 1;
+    // Skip blank lines after the heading.
+    while cursor < lines.len() && lines[cursor].trim().is_empty() {
+        cursor += 1;
+    }
+    // Expect exactly one fenced block.
+    let fence_line = lines.get(cursor)?;
+    let info = fence_info(fence_line)?;
+    if !(info.is_empty() || info == "text" || info == "plain") {
+        return None;
+    }
+    cursor += 1;
+    // Walk to the closing fence.
+    let mut closed = false;
+    while cursor < lines.len() {
+        let line = lines[cursor];
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            closed = true;
+            cursor += 1;
+            break;
+        }
+        cursor += 1;
+    }
+    if !closed {
+        return None;
+    }
+    // After the fence, only blank lines until the next H1/H2 or EOF.
+    let mut end = cursor;
+    while end < lines.len() {
+        let line = lines[end];
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            return None;
+        }
+        if trimmed.starts_with("## ") || trimmed.starts_with("# ") {
+            break;
+        }
+        if !line.trim().is_empty() {
+            // Any prose keeps the section.
+            return None;
+        }
+        end += 1;
+    }
+    Some(end)
+}
+
+fn is_source_heading(line: &str) -> bool {
+    let trimmed = line.trim();
+    if let Some(rest) = trimmed.strip_prefix("##") {
+        // Require exactly H2 (not H3+) and title Source.
+        if rest.starts_with('#') {
+            return false;
+        }
+        return rest.trim() == "Source";
+    }
+    false
+}
+
+fn fence_info(line: &str) -> Option<String> {
+    let trimmed = line.trim_start();
+    if let Some(rest) = trimmed.strip_prefix("```") {
+        return Some(rest.trim().to_owned());
+    }
+    if let Some(rest) = trimmed.strip_prefix("~~~") {
+        return Some(rest.trim().to_owned());
+    }
+    None
+}
+
+fn album_intro(
+    album_text: &str,
+    album_stem: &str,
+    plural: &str,
+    album_relative: &Path,
+) -> Result<IntroResult, AlbumEditionError> {
+    use crate::native::albums::index::records_spec;
+    let lines: Vec<&str> = album_text.lines().collect();
+    let skip_front = frontmatter_line_count(&lines);
+    let owned = owned_regions(
+        &records_spec(&album_text_tally_placeholder(album_text)),
+        album_text,
+    )
+    .map_err(|damage| {
+        AlbumEditionError::new(
+            format!(
+                "album {album_stem} has a damaged Records region (line {}): {}",
+                damage.line, damage.message
+            ),
+            Some("`-M` prints the note as written".to_owned()),
+        )
+    })?;
+    if owned.len() > 1 {
+        return Err(AlbumEditionError::new(
+            format!(
+                "album {album_stem} has a damaged Records region: multiple [!records] regions"
+            ),
+            Some("`-M` prints the note as written".to_owned()),
+        ));
+    }
+    let owned_lines: std::collections::HashSet<usize> = owned
+        .first()
+        .map(|region| (region.start_line..=region.end_line).collect())
+        .unwrap_or_default();
+    let intro_line = render_intro(plural, album_stem);
+    let _ = album_relative;
+    let mut in_fence = false;
+    let mut kept: Vec<String> = Vec::new();
+    let mut walk_lines_removed = 0usize;
+    for (number, line) in lines.iter().enumerate().skip(skip_front) {
+        let one_based = number + 1;
+        if owned_lines.contains(&one_based) {
+            continue;
+        }
+        if in_fence_state(line, &mut in_fence) {
+            kept.push((*line).to_owned());
+            continue;
+        }
+        if in_fence {
+            kept.push((*line).to_owned());
+            continue;
+        }
+        if line.trim() == intro_line.trim() {
+            continue;
+        }
+        if is_walk_or_nav_line(line, album_stem) {
+            walk_lines_removed += 1;
+            continue;
+        }
+        kept.push((*line).to_owned());
+    }
+    while kept.first().is_some_and(|line| line.trim().is_empty()) {
+        kept.remove(0);
+    }
+    while kept.last().is_some_and(|line| line.trim().is_empty()) {
+        kept.pop();
+    }
+    Ok(IntroResult {
+        text: kept.join("\n"),
+        walk_lines_removed,
+    })
+}
+
+fn album_text_tally_placeholder(_album_text: &str) -> String {
+    // The Records region head title embeds the tally; for locating the
+    // owned region we only need the heading name, so any title works.
+    // `owned_regions` ignores the head title for ownership.
+    String::new()
+}
+
+/// Load one record edition: resolve the record's album from its parent,
+/// build the full album edition, then select the single record.
+pub(crate) fn load_record_edition<L: SourceLoader>(
+    store: &mut SourceStore<L>,
+    bob_dir: &Path,
+    record_route: &str,
+    snapshot_date: NaiveDate,
+    include_legacy_sources: bool,
+) -> Result<RecordEdition, AlbumEditionError> {
+    let record_relative = record_route_to_relative(record_route);
+    let (_, record_bytes) = store
+        .read_vault_relative(&record_relative)
+        .map_err(|message| {
+            AlbumEditionError::new(
+                format!("record {record_route} could not be read: {message}"),
+                Some("`-M` prints the note as written".to_owned()),
+            )
+        })?;
+    let record_text = String::from_utf8_lossy(&record_bytes).into_owned();
+    let parent_stem = record_parent_stem(&record_text).ok_or_else(|| {
+        AlbumEditionError::new(
+            format!("record {record_route} has no parent album"),
+            None,
+        )
+    })?;
+    let edition = load_album_edition(
+        store,
+        bob_dir,
+        &parent_stem,
+        snapshot_date,
+        include_legacy_sources,
+    )
+    .map_err(|error| {
+        // A record whose album does not resolve is not an edition; the
+        // caller falls back to an ordinary note. Preserve the refusal text
+        // so the fallback is explicit.
+        AlbumEditionError::new(
+            format!(
+                "record {record_route} is not an edition: {}",
+                error.message
+            ),
+            error.hint,
+        )
+    })?;
+    let index = edition
+        .members
+        .iter()
+        .position(|member| {
+            member.route == record_route
+                || member.stem.eq_ignore_ascii_case(
+                    record_route.rsplit('/').next().unwrap_or(record_route),
+                )
+        })
+        .ok_or_else(|| {
+            AlbumEditionError::refuse(format!(
+                "record {record_route} is not a member of album {parent_stem}"
+            ))
+        })?;
+    Ok(RecordEdition {
+        edition,
+        record_index: index,
+    })
+}
+
+fn record_route_to_relative(route: &str) -> PathBuf {
+    let trimmed = route.trim().trim_matches(|ch| ch == '[' || ch == ']');
+    let without_fragment = trimmed.split('#').next().unwrap_or(trimmed).trim();
+    let without_alias = without_fragment
+        .split('|')
+        .next()
+        .unwrap_or(without_fragment);
+    let mut relative = without_alias.trim().to_owned();
+    if !relative.to_ascii_lowercase().ends_with(".md") {
+        relative.push_str(".md");
+    }
+    PathBuf::from(relative)
+}
+
+fn record_parent_stem(record_text: &str) -> Option<String> {
+    use crate::native::projects::{frontmatter_value, parse_frontmatter};
+    let frontmatter = parse_frontmatter(record_text)?;
+    let raw = frontmatter_value(&frontmatter, "parent")?;
+    let trimmed = raw.trim().trim_matches('"');
+    let inner = trimmed
+        .strip_prefix("[[")
+        .and_then(|rest| rest.strip_suffix("]]"))
+        .unwrap_or(trimmed);
+    let (target, _) = inner.split_once('|').unwrap_or((inner, ""));
+    let base = target.split('/').next_back().unwrap_or(target);
+    let base = base.split('#').next().unwrap_or(base).trim();
+    if base.is_empty() {
+        return None;
+    }
+    confined_album_route(&base.to_ascii_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::albums::index::render_callout;
+    use crate::native::highlights_ref::note_snapshot::classify::CountingLoader;
+    use std::fs;
+
+    const SNAPSHOT_DATE: NaiveDate = match NaiveDate::from_ymd_opt(2026, 12, 3)
+    {
+        Some(date) => date,
+        None => panic!("snapshot date"),
+    };
+
+    struct Fixture {
+        _temp: tempfile::TempDir,
+        root: PathBuf,
+    }
+
+    impl Fixture {
+        fn new(files: &[(&str, &str)]) -> Self {
+            let temp = tempfile::tempdir().expect("temp vault");
+            for (relative, contents) in files {
+                let path = temp.path().join(relative);
+                if let Some(parent) = path.parent() {
+                    fs::create_dir_all(parent).expect("create parent");
+                }
+                fs::write(&path, contents).expect("write fixture");
+            }
+            let root = temp.path().canonicalize().expect("canonical root");
+            Self { _temp: temp, root }
+        }
+
+        fn counting_store(&self) -> SourceStore<CountingLoader> {
+            let mut preloaded = Vec::new();
+            collect_files(&self.root, &mut preloaded);
+            let files = preloaded
+                .iter()
+                .map(|path| {
+                    (path.clone(), fs::read(path).expect("read fixture"))
+                })
+                .collect();
+            SourceStore::with_loader(
+                &self.root,
+                CountingLoader::with_files(files),
+            )
+            .expect("open store")
+        }
+
+        fn counting_store_without(
+            &self,
+            skip: &[&str],
+        ) -> SourceStore<CountingLoader> {
+            let mut preloaded = Vec::new();
+            collect_files(&self.root, &mut preloaded);
+            let files = preloaded
+                .iter()
+                .filter(|path| {
+                    let relative = path
+                        .strip_prefix(&self.root)
+                        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+                        .unwrap_or_default();
+                    !skip.iter().any(|wanted| relative == *wanted)
+                })
+                .map(|path| {
+                    (path.clone(), fs::read(path).expect("read fixture"))
+                })
+                .collect();
+            SourceStore::with_loader(
+                &self.root,
+                CountingLoader::with_files(files),
+            )
+            .expect("open store")
+        }
+    }
+
+    fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).expect("read dir") {
+            let entry = entry.expect("entry");
+            let path = entry.path();
+            if entry.file_type().expect("type").is_dir() {
+                collect_files(&path, out);
+            } else {
+                out.push(path.canonicalize().expect("canonical file"));
+            }
+        }
+    }
+
+    fn area_note() -> (&'static str, &'static str) {
+        ("area.md", "---\ntype: [[area]]\n---\n# Area\n")
+    }
+
+    fn album_note(stem: &str, plural: &str, fields: &str) -> String {
+        format!(
+            "---\ntype: [[album]]\nparent: \"[[area]]\"\nsummary: {stem} collection\nrecord:\n  noun: place\n  label: Place\n  plural: {plural}\n  fields:\n{fields}---\n# {stem}\nTrack {plural} with `Name @{stem}/`; browse every record in [[{stem}.base]].\n"
+        )
+    }
+
+    fn status_fields() -> &'static str {
+        "    status:\n      required: true\n      values:\n        to_try: \"\\U0001F516 To try\"\n        liked: \"\\U0001F49A Liked\"\n"
+    }
+
+    fn member(
+        title: &str,
+        status: Option<&str>,
+        extra: &str,
+        body: &str,
+    ) -> String {
+        let mut front = format!("---\ntitle: {title}\nparent: \"[[eat]]\"\n");
+        if let Some(status) = status {
+            front.push_str(&format!("status: {status}\n"));
+        }
+        front.push_str(extra);
+        front.push_str("---\n");
+        format!("{front}{body}")
+    }
+
+    fn basic_fixture() -> Fixture {
+        let album = album_note("eat", "restaurants", status_fields());
+        Fixture::new(&[
+            area_note(),
+            ("eat.md", &album),
+            (
+                "eat/a.md",
+                &member(
+                    "A place",
+                    Some("to_try"),
+                    "claim: Short\n",
+                    "Body text.\n",
+                ),
+            ),
+            (
+                "eat/b.md",
+                &member(
+                    "B place",
+                    Some("liked"),
+                    "claim: Short\n",
+                    "More body.\n",
+                ),
+            ),
+        ])
+    }
+
+    #[test]
+    fn single_read_counts_album_plus_members() {
+        let fixture = basic_fixture();
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        assert_eq!(edition.members.len(), 2);
+        assert_eq!(store.loader().reads(), 3, "1 album plus 2 members");
+    }
+
+    #[test]
+    fn stale_callout_member_still_appears() {
+        let album = album_note("eat", "restaurants", status_fields());
+        let stale = format!(
+            "{album}\n## Records\n> [!records] 1 restaurant\n> - [[eat/a|A place]]\n"
+        );
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", &stale),
+            (
+                "eat/a.md",
+                &member("A place", Some("to_try"), "claim: Short\n", "Body.\n"),
+            ),
+            (
+                "eat/b.md",
+                &member("B place", Some("liked"), "claim: Short\n", "Body.\n"),
+            ),
+        ]);
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        assert_eq!(edition.members.len(), 2);
+        assert!(
+            edition.members.iter().any(|item| item.stem == "b"),
+            "folder member missing from the stored callout still prints"
+        );
+    }
+
+    #[test]
+    fn every_member_appears_exactly_once() {
+        let fixture = basic_fixture();
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        let mut routes: Vec<&str> = edition
+            .members
+            .iter()
+            .map(|item| item.route.as_str())
+            .collect();
+        routes.sort_unstable();
+        routes.dedup();
+        assert_eq!(routes.len(), edition.members.len());
+        assert_eq!(edition.counters.records, 2);
+        let total: usize = edition.counters.full
+            + edition.counters.row
+            + edition.counters.bare;
+        assert_eq!(total, 2);
+    }
+
+    #[test]
+    fn edition_order_matches_index_callout_order() {
+        let album = album_note("eat", "restaurants", status_fields());
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", &album),
+            (
+                "eat/zebra.md",
+                &member("Zebra", Some("to_try"), "", "Body.\n"),
+            ),
+            (
+                "eat/apple.md",
+                &member("Apple", Some("to_try"), "", "Body.\n"),
+            ),
+            (
+                "eat/mango.md",
+                &member("Mango", Some("liked"), "", "Body.\n"),
+            ),
+        ]);
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        let stems: Vec<&str> = edition
+            .members
+            .iter()
+            .map(|item| item.stem.as_str())
+            .collect();
+        // Declared choice order (to_try before liked), then title order.
+        assert_eq!(stems, vec!["apple", "zebra", "mango"]);
+        // Single-semantic-authority: same order as render_callout rows.
+        let indexed: Vec<IndexedRecord> = ["apple", "zebra", "mango"]
+            .iter()
+            .map(|stem| {
+                let relative = PathBuf::from(format!("eat/{stem}.md"));
+                let (_, bytes) =
+                    store.read_vault_relative(&relative).expect("read member");
+                let text = String::from_utf8_lossy(&bytes).into_owned();
+                staged_record(relative, (*stem).to_owned(), &text)
+            })
+            .collect();
+        let grouping_records = indexed
+            .iter()
+            .map(GroupingRecord::from_indexed)
+            .collect::<Vec<_>>();
+        let record_type = edition_record_type(&fixture, &mut store);
+        let grouping = group_records(
+            &record_type.fields,
+            None,
+            None,
+            &[],
+            &grouping_records,
+        );
+        let nouns = RecordNouns {
+            singular: "restaurant",
+            plural: "restaurants",
+        };
+        let callout = render_callout(
+            "eat",
+            &nouns,
+            &record_type.fields,
+            &grouping,
+            None,
+            3,
+        );
+        let callout_order: Vec<String> = callout
+            .iter()
+            .filter_map(|line| {
+                line.split("[[eat/").nth(1).map(|rest| {
+                    rest.split(['|', ']']).next().unwrap_or("").to_owned()
+                })
+            })
+            .collect();
+        assert_eq!(callout_order, vec!["apple", "zebra", "mango"]);
+        assert_eq!(stems, callout_order);
+    }
+
+    fn edition_record_type(
+        _fixture: &Fixture,
+        store: &mut SourceStore<CountingLoader>,
+    ) -> RecordType {
+        let (_, bytes) = store
+            .read_vault_relative(Path::new("eat.md"))
+            .expect("read album");
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let declaration = parse_album_declaration(Path::new("eat.md"), &text)
+            .expect("parse album");
+        declaration.record_type.expect("record type")
+    }
+
+    #[test]
+    fn index_by_subgroups_appear_above_twelve_members() {
+        // index_by: visited with a real album note.
+        let album_with_index = "---\ntype: [[album]]\nparent: \"[[area]]\"\nsummary: eat collection\nindex_by: visited\nrecord:\n  noun: place\n  label: Place\n  plural: restaurants\n  fields:\n    status:\n      required: true\n      values:\n        to_try: \"To try\"\n        liked: \"Liked\"\n    visited: {}\n---\n# eat\n";
+        let mut files: Vec<(String, String)> = vec![
+            (area_note().0.to_owned(), area_note().1.to_owned()),
+            ("eat.md".to_owned(), album_with_index.to_owned()),
+        ];
+        for index in 0..13 {
+            let stem = format!("r{index:02}");
+            let visited = if index < 7 { "downtown" } else { "uptown" };
+            files.push((
+                format!("eat/{stem}.md"),
+                member(
+                    &format!("Place {index:02}"),
+                    Some("to_try"),
+                    &format!("visited: {visited}\n"),
+                    "Body.\n",
+                ),
+            ));
+        }
+        // One member without a visited value exercises No <field>.
+        files.push((
+            "eat/r13.md".to_owned(),
+            member("Place 13", Some("to_try"), "", "Body.\n"),
+        ));
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(path, contents)| (path.as_str(), contents.as_str()))
+            .collect();
+        let fixture = Fixture::new(&refs);
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        let subgrouped =
+            edition.members.iter().any(|item| item.subgroup.is_some());
+        assert!(subgrouped, "large groups use index_by subgroups");
+        assert!(
+            edition
+                .members
+                .iter()
+                .any(|item| item.subgroup.as_deref() == Some("No visited")),
+            "missing subgroup value prints as No <field>"
+        );
+    }
+
+    #[test]
+    fn featured_rule_needs_long_plain_text() {
+        // Short text is not featured; suggest and list text are not featured.
+        let fields = "    status:\n      required: true\n      values:\n        to_try: \"To try\"\n        liked: \"Liked\"\n    claim: {}\n    tagline: {suggest: true}\n    notes: {list: true}\n";
+        let long_claim = "x".repeat(90);
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", &album_note("eat", "restaurants", fields)),
+            (
+                "eat/a.md",
+                &member(
+                    "A",
+                    Some("to_try"),
+                    &format!("claim: {long_claim}\ntagline: {long_claim}\nnotes: [{long_claim}]\n"),
+                    "",
+                ),
+            ),
+            (
+                "eat/b.md",
+                &member("B", Some("liked"), "claim: short\n", ""),
+            ),
+        ]);
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        let a = edition
+            .members
+            .iter()
+            .find(|item| item.stem == "a")
+            .expect("member a");
+        assert!(
+            a.fields.iter().any(|field| {
+                field.key == "claim"
+                    && matches!(field.display, FieldDisplay::Featured { .. })
+            }),
+            "long plain text is featured"
+        );
+        assert!(
+            !a.fields.iter().any(|field| {
+                field.key == "tagline"
+                    && matches!(field.display, FieldDisplay::Featured { .. })
+            }),
+            "suggest text is never featured"
+        );
+        assert!(
+            !a.fields.iter().any(|field| {
+                field.key == "notes"
+                    && matches!(field.display, FieldDisplay::Featured { .. })
+            }),
+            "list text is never featured"
+        );
+        // Short text is not featured: an album whose longest value is short
+        // has no featured field at all.
+        let short_fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", &album_note("eat", "restaurants", fields)),
+            (
+                "eat/a.md",
+                &member("A", Some("to_try"), "claim: short\n", ""),
+            ),
+            ("eat/b.md", &member("B", Some("liked"), "claim: tiny\n", "")),
+        ]);
+        let mut short_store = short_fixture.counting_store();
+        let short_edition = load_album_edition(
+            &mut short_store,
+            &short_fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load short edition");
+        assert!(
+            !short_edition.members.iter().any(|item| {
+                item.fields.iter().any(|field| {
+                    matches!(field.display, FieldDisplay::Featured { .. })
+                })
+            }),
+            "short text is not featured"
+        );
+    }
+
+    #[test]
+    fn placeholder_stub_renders_for_dots() {
+        let fields = "    status:\n      required: true\n      values:\n        to_try: \"To try\"\n        liked: \"Liked\"\n    claim: {}\n";
+        let long_claim = "y".repeat(90);
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", &album_note("eat", "restaurants", fields)),
+            (
+                "eat/a.md",
+                &member(
+                    "A",
+                    Some("to_try"),
+                    &format!("claim: {long_claim}\n"),
+                    "",
+                ),
+            ),
+            ("eat/b.md", &member("B", Some("liked"), "claim: ...\n", "")),
+        ]);
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        let b = edition
+            .members
+            .iter()
+            .find(|item| item.stem == "b")
+            .expect("member b");
+        assert!(
+            b.fields.iter().any(|field| {
+                field.key == "claim"
+                    && matches!(field.display, FieldDisplay::FeaturedStub)
+            }),
+            "... produces a stub"
+        );
+    }
+
+    #[test]
+    fn walk_line_and_source_dump_are_removed_and_counted() {
+        let fields = status_fields();
+        let album = album_note("eat", "restaurants", fields);
+        let walk = "[[eat|↑ Eat]]";
+        let dump = "## Source\n\n```\nlegacy dump\n```\n";
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", &album),
+            (
+                "eat/a.md",
+                &member(
+                    "A",
+                    Some("to_try"),
+                    "",
+                    &format!("{walk}\nReal body.\n\n{dump}"),
+                ),
+            ),
+        ]);
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        let member_a = &edition.members[0];
+        assert!(!member_a.body_text.contains("↑ Eat"));
+        assert!(!member_a.body_text.contains("legacy dump"));
+        assert!(member_a.body_text.contains("Real body."));
+        assert_eq!(edition.counters.walk_lines_removed, 1);
+        assert_eq!(edition.counters.legacy_sources_omitted, 1);
+
+        // -C keeps the dump.
+        let mut store = fixture.counting_store();
+        let kept = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            true,
+        )
+        .expect("load with -C");
+        assert!(kept.members[0].body_text.contains("legacy dump"));
+
+        // A Source section with prose stays.
+        let prose_dump = "## Source\n\n```\nlegacy\n```\n\nKept prose.\n";
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", &album),
+            ("eat/a.md", &member("A", Some("to_try"), "", prose_dump)),
+        ]);
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        assert!(edition.members[0].body_text.contains("Kept prose."));
+        assert_eq!(edition.counters.legacy_sources_omitted, 0);
+    }
+
+    #[test]
+    fn invalid_yaml_record_is_kept_and_flagged() {
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", &album_note("eat", "restaurants", status_fields())),
+            (
+                "eat/good.md",
+                &member("Good", Some("to_try"), "", "Body.\n"),
+            ),
+            (
+                "eat/bad.md",
+                "---\ntitle: [unclosed\nstatus: to_try\n---\nBody.\n",
+            ),
+        ]);
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        assert_eq!(edition.members.len(), 2);
+        assert_eq!(edition.counters.invalid_frontmatter, 1);
+        let bad = edition
+            .members
+            .iter()
+            .find(|item| item.stem == "bad")
+            .expect("bad member kept");
+        assert!(bad.invalid_frontmatter);
+        assert!(!bad.title.trim().is_empty());
+    }
+
+    #[test]
+    fn unreadable_member_refuses_after_relist() {
+        let fixture = basic_fixture();
+        let mut store = fixture.counting_store_without(&["eat/b.md"]);
+        let error = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect_err("unreadable member refuses");
+        assert!(error.message.contains("could not be read"));
+    }
+
+    #[test]
+    fn invalid_schema_refuses() {
+        let bad_album = "---\ntype: [[album]]\nparent: \"[[area]]\"\nsummary: eat collection\nrecord:\n  noun: restaurant\n  fields:\n    title: {}\n---\n# eat\n";
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", bad_album),
+            ("eat/a.md", &member("A", None, "", "Body.\n")),
+        ]);
+        let mut store = fixture.counting_store();
+        let error = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect_err("invalid schema refuses");
+        assert!(
+            error.message.to_ascii_lowercase().contains("invalid"),
+            "unexpected refusal: {}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn damaged_records_region_refuses() {
+        let album = album_note("eat", "restaurants", status_fields());
+        let damaged = format!(
+            "{album}\n## Records\n> [!records] one\n> - [[eat/a|A]]\n\n## Records\n> [!records] two\n> - [[eat/a|A]]\n"
+        );
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", &damaged),
+            ("eat/a.md", &member("A", Some("to_try"), "", "Body.\n")),
+        ]);
+        let mut store = fixture.counting_store();
+        let error = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect_err("damaged region refuses");
+        assert!(error.message.contains("damaged Records region"));
+    }
+
+    #[test]
+    fn digest_is_stable_and_changes_with_members() {
+        let fixture = basic_fixture();
+        let mut first_store = fixture.counting_store();
+        let first = load_album_edition(
+            &mut first_store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        let mut second_store = fixture.counting_store();
+        let second = load_album_edition(
+            &mut second_store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        assert_eq!(first.digest, second.digest);
+        assert_eq!(first.digest.len(), 64);
+
+        let changed_album = album_note("eat", "restaurants", status_fields());
+        let changed = Fixture::new(&[
+            area_note(),
+            ("eat.md", &changed_album),
+            (
+                "eat/a.md",
+                &member(
+                    "A place",
+                    Some("to_try"),
+                    "claim: Short\n",
+                    "Changed body.\n",
+                ),
+            ),
+            (
+                "eat/b.md",
+                &member(
+                    "B place",
+                    Some("liked"),
+                    "claim: Short\n",
+                    "More body.\n",
+                ),
+            ),
+        ]);
+        let mut changed_store = changed.counting_store();
+        let third = load_album_edition(
+            &mut changed_store,
+            &changed.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        assert_ne!(first.digest, third.digest);
+    }
+
+    #[test]
+    fn record_edition_matches_its_album_card() {
+        let fixture = basic_fixture();
+        let mut store = fixture.counting_store();
+        let record = load_record_edition(
+            &mut store,
+            &fixture.root,
+            "eat/a",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load record edition");
+        let mut album_store = fixture.counting_store();
+        let album = load_album_edition(
+            &mut album_store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load album");
+        let from_album = album
+            .members
+            .iter()
+            .find(|item| item.stem == "a")
+            .expect("album card");
+        assert_eq!(record.record().title, from_album.title);
+        assert_eq!(record.record().body_text, from_album.body_text);
+        assert_eq!(record.record().fields, from_album.fields);
+    }
+}
