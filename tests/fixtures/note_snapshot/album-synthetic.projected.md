@@ -1,0 +1,128 @@
+---
+title: 📇 Synthetic Album · 2026-12-03
+bob-snapshot: true
+bob-kicker: ALBUM · AREA
+bob-display-title: 📇 Synthetic Album
+bob-dek: A synthetic grouped collection\.
+bob-meta:
+- 6 zettels · 🌱 2 seed · 📝 2 draft · ⚠️ 2 need a status
+- Grouped by Section
+bob-stats: []
+bob-omitted: 1 legacy Source sections \(\-C restores\) · 15 hidden keys
+bob-snapshot-line: Snapshot of 📇 Synthetic Album · eat · Dec 3\, 2026
+bob-footer: 📇 Synthetic Album · Dec 3\, 2026
+bob-glyph-table: glyphs.lua
+bob-return-links: true
+bob-kind: album
+bob-edition:
+  digest: 3e7bd448c50c01790152de970a6f3695595e361476d0ed475b9389d316373151
+  members: 6
+  sources:
+  - route: eat
+    sha256: d9a5cb9499fddf97733cfe840e72ddb8a7d5c41069800eab9d6ed6533ab661e3
+  - route: eat/r1
+    sha256: 924fd8dcdcfde91386c3611df0c6a1f95cd8f40587a77f6ed42241d4bb212a1d
+  - route: eat/r2
+    sha256: 8ee0019e2857fef95d2cd7c882cd941fa92e17844e3cf50c030ec18c58cd7e23
+  - route: eat/r3
+    sha256: 5a96ca3c5b612e350d132caa4a0f07da5645c21dc94c3d7ea6526a4a4b7ece35
+  - route: eat/r4
+    sha256: a6ce0c41e2363752f05e928c24ff6158dd90a1977507fdbb7e9fe8ee03751a52
+  - route: eat/r5
+    sha256: ae8d7b6ec7ac9059a94ad97c6c5f5d818c4006d6d95c358d42465bd2f023f839
+  - route: eat/r6
+    sha256: 35e417187f52149a646d3c42cdde8bb6d5e238c186f7f2f18cff04111e2ceaba
+---
+
+The album intro\.
+
+::: {.bob-contents}
+- [🧠 Memory](<#grp-memory>)
+  - [Claim Stub](<#rec-r2>)
+  - [Long Claim](<#rec-r1>)
+- [🛠️ Tools](<#grp-tools>)
+  - [Bare Row](<#rec-r5>)
+  - [Body Card](<#rec-r3>)
+  - [Compact Row](<#rec-r4>)
+- [⚠️ Needs section](<#grp-needs>)
+  - [r6](<#rec-r6>)
+:::
+
+::: {.bob-contents-empty}
+No zettels yet \(1\)\: 🎨 Art
+:::
+
+# 🧠 Memory {#grp-memory .bob-group kicker="Section 1 of 3 · 2 zettels"}
+
+## Claim Stub {#rec-r2 .bob-record}
+
+::: {.bob-record-meta}
+[📝 Draft]{.chip} ·  [↗](<#rec-r2>)
+:::
+
+::: {.bob-field .bob-field-missing label="Claim"}
+[*Not written yet*]{.muted}
+:::
+
+## Long Claim {#rec-r1 .bob-record}
+
+::: {.bob-record-meta}
+[🌱 Seed]{.chip} ·  [↗](<#rec-r1>)
+:::
+
+::: {.bob-field label="Claim"}
+A careful claim contains a literal \\\< sign and remains readable after the field serializer escapes it exactly once\.
+
+:::
+
+::: {.bob-record-body}
+[Details]{.bob-micro #rec-r1--details}
+
+A heading target for same\-album fragment links\.
+:::
+
+# 🛠️ Tools {#grp-tools .bob-group kicker="Section 2 of 3 · 3 zettels"}
+
+## Bare Row {#rec-r5 .bob-record .bob-row}
+
+::: {.bob-record-meta}
+ [↗](<#rec-r5>)
+:::
+
+## Body Card {#rec-r3 .bob-record}
+
+::: {.bob-record-meta}
+[🌱 Seed]{.chip} ·  [↗](<#rec-r3>)
+:::
+
+::: {.bob-record-body}
+- [Dec 1\, 2025]{.muted} dated note lead
+
+[Body Details]{.bob-micro #rec-r3--body-details}
+
+A same\-album jump to [r1](<#rec-r1>) and a fragment jump to [r1](<#rec-r1--details>)\.
+
+``` rust
+fn sample() {}
+```
+
+![Cover](<assets/1.svg>)
+:::
+
+## Compact Row {#rec-r4 .bob-record .bob-row}
+
+::: {.bob-record-meta}
+[📝 Draft]{.chip} ·  [↗](<#rec-r4>)
+:::
+
+# ⚠️ Needs section {#grp-needs .bob-group kicker="Section 3 of 3 · 1 zettels"}
+
+## r6 {#rec-r6 .bob-record}
+
+::: {.bob-record-meta}
+ [↗](<#rec-r6>)
+:::
+
+::: {.bob-record-body}
+[Invalid YAML Record]{.bob-micro #rec-r6--invalid-yaml-record}
+:::

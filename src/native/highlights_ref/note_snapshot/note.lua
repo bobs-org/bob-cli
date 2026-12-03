@@ -644,7 +644,11 @@ local function process_album_group_header(blk)
   end
   blk.content = process_inlines(blk.content)
   out[#out + 1] = blk
-  local safe = album_safe_by_id[blk.identifier or ""]
+  local id = blk.identifier or ""
+  if id:match("^[%w:._-]+$") then
+    out[#out + 1] = raw_block("\\hypertarget{" .. id .. "}{}")
+  end
+  local safe = album_safe_by_id[id]
   if safe then out[#out + 1] = raw_block("\\label{" .. safe .. "}") end
   return out
 end
@@ -653,7 +657,11 @@ local function process_album_record_header(blk)
   local need = is_row and 3 or 7
   blk.content = process_inlines(blk.content)
   local out = { raw_block("\\needspace{" .. need .. "\\baselineskip}"), blk }
-  local safe = album_safe_by_id[blk.identifier or ""]
+  local id = blk.identifier or ""
+  if id:match("^[%w:._-]+$") then
+    out[#out + 1] = raw_block("\\hypertarget{" .. id .. "}{}")
+  end
+  local safe = album_safe_by_id[id]
   if safe then out[#out + 1] = raw_block("\\label{" .. safe .. "}") end
   out[#out + 1] = raw_block("\\nopagebreak")
   return out

@@ -472,6 +472,7 @@ pub(super) fn contract_view() -> SnapshotView {
             }),
             message: "no synthetic note named 'Missing Note'".to_string(),
         }],
+        edition: None,
         anchors,
     }
 }
@@ -521,6 +522,7 @@ fn generated_view() -> SnapshotView {
         assets: Vec::new(),
         summary: SnapshotSummary::default(),
         warnings: Vec::new(),
+        edition: None,
         anchors: vec![heading_anchor],
     }
 }

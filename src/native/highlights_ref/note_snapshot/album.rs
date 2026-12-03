@@ -199,6 +199,8 @@ pub(crate) struct AlbumEdition {
     pub(crate) singular: String,
     pub(crate) tally: String,
     pub(crate) group_field: Option<String>,
+    pub(crate) group_field_label: Option<String>,
+    pub(crate) dated_notes: bool,
     pub(crate) members: Vec<AlbumMember>,
     pub(crate) empty_groups: Vec<EmptyGroup>,
     pub(crate) counters: AlbumCounters,
@@ -550,6 +552,20 @@ fn build_edition(
         .index_group_by
         .clone()
         .or_else(|| grouping.group_field.clone());
+    let group_field_label = effective_group_field.as_ref().and_then(|key| {
+        fields
+            .iter()
+            .find(|field| &field.key == key)
+            .map(|field| field.label.clone())
+    });
+    let subgroup_field_label = declaration
+        .index_by
+        .as_deref()
+        .and_then(|key| fields.iter().find(|field| field.key == key))
+        .map_or_else(
+            || declaration.index_by.clone().unwrap_or_default(),
+            |field| field.label.clone(),
+        );
     // Featured fields are album-wide: Text, non-list, no suggest, longest
     // value across members at least 80 chars.
     let featured_keys = featured_field_keys(fields, &indexed);
@@ -632,6 +648,7 @@ fn build_edition(
                 &grouping,
                 grouping_record,
                 declaration.index_by.as_deref(),
+                &subgroup_field_label,
             );
         let slash = relative.to_string_lossy().replace('\\', "/");
         let route = slash
@@ -706,6 +723,8 @@ fn build_edition(
         singular: singular.to_owned(),
         tally,
         group_field: effective_group_field,
+        group_field_label,
+        dated_notes: record_type.dated_notes,
         members,
         empty_groups,
         counters,
@@ -855,6 +874,7 @@ fn member_group_membership(
     grouping: &RecordGrouping,
     member: &GroupingRecord,
     index_by: Option<&str>,
+    index_by_label: &str,
 ) -> (Option<String>, Option<String>, Option<String>, bool) {
     // Search heading groups first (index_headings when present), then the
     // tally groups, then needs.
@@ -886,9 +906,16 @@ fn member_group_membership(
                 })
                 .map(|sub| {
                     if sub.missing {
-                        let field = index_by.unwrap_or_else(|| {
-                            grouping.group_field.as_deref().unwrap_or("value")
-                        });
+                        let field = if index_by_label.is_empty() {
+                            index_by.unwrap_or_else(|| {
+                                grouping
+                                    .group_field
+                                    .as_deref()
+                                    .unwrap_or("value")
+                            })
+                        } else {
+                            index_by_label
+                        };
                         format!("No {field}")
                     } else {
                         sub.display.clone()
@@ -899,9 +926,13 @@ fn member_group_membership(
             // legacy callers, but the edition never surfaces it.
             let subgroup = subgroup.map(|display| {
                 if display == MISSING_SUBGROUP {
-                    let field = index_by.unwrap_or_else(|| {
-                        grouping.group_field.as_deref().unwrap_or("value")
-                    });
+                    let field = if index_by_label.is_empty() {
+                        index_by.unwrap_or_else(|| {
+                            grouping.group_field.as_deref().unwrap_or("value")
+                        })
+                    } else {
+                        index_by_label
+                    };
                     format!("No {field}")
                 } else {
                     display

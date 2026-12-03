@@ -11,6 +11,7 @@ mod plan;
 pub(crate) mod profile;
 
 pub(crate) mod album;
+pub(crate) mod album_projection;
 mod bob;
 mod classify;
 mod obsidian;
@@ -58,14 +59,16 @@ pub(crate) use resolve::{
 pub(crate) use serialize::serialize_projected_markdown;
 #[allow(unused_imports)]
 pub(crate) use transclusion::{
-    project_bob_snapshot, project_snapshot, project_snapshot_from_syntax,
-    SnapshotProjection, SnapshotProjectionOptions,
+    project_bob_snapshot, project_edition_body, project_snapshot,
+    project_snapshot_from_syntax, EditionBodyProjection, SnapshotProjection,
+    SnapshotProjectionOptions,
 };
 #[allow(unused_imports)]
 pub(crate) use view::{
     AnchorIdentity, AnchorKind, AssetMediaKind, Block, Chip, ChipKind,
-    HeadingClass, HeadingLevel, Inline, LinkTarget, ListItem, ListKind,
-    ParsedSource, ParsedTaskLine, SnapshotAnchor, SnapshotAsset,
+    EditionField, EditionGroup, EditionKind, EditionRecord, EditionSource,
+    EditionView, HeadingClass, HeadingLevel, Inline, LinkTarget, ListItem,
+    ListKind, ParsedSource, ParsedTaskLine, SnapshotAnchor, SnapshotAsset,
     SnapshotHeading, SnapshotLinkCounts, SnapshotMasthead, SnapshotSection,
     SnapshotSummary, SnapshotTask, SnapshotTaskStatus, SnapshotView,
     SnapshotWarning, SnapshotWarningKind, SourceExtent, SourceFrontmatter,

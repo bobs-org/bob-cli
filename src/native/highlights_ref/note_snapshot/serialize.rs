@@ -3,9 +3,9 @@
 use serde::Serialize;
 
 use super::view::{
-    Block, Chip, ChipKind, HeadingClass, Inline, LinkTarget, ListKind,
-    SnapshotHeading, SnapshotSection, SnapshotTask, SnapshotTaskStatus,
-    SnapshotView,
+    Block, Chip, ChipKind, EditionField, EditionGroup, EditionRecord,
+    EditionView, HeadingClass, Inline, LinkTarget, ListKind, SnapshotHeading,
+    SnapshotSection, SnapshotTask, SnapshotTaskStatus, SnapshotView,
 };
 
 #[derive(Serialize)]
@@ -33,6 +33,23 @@ struct ProjectedMetadata {
     bob_glyph_table: String,
     #[serde(rename = "bob-return-links")]
     bob_return_links: bool,
+    #[serde(rename = "bob-kind", skip_serializing_if = "Option::is_none")]
+    bob_kind: Option<&'static str>,
+    #[serde(rename = "bob-edition", skip_serializing_if = "Option::is_none")]
+    bob_edition: Option<ProjectedEdition>,
+}
+
+#[derive(Serialize)]
+struct ProjectedEdition {
+    digest: String,
+    members: usize,
+    sources: Vec<ProjectedEditionSource>,
+}
+
+#[derive(Serialize)]
+struct ProjectedEditionSource {
+    route: String,
+    sha256: String,
 }
 
 #[derive(Serialize)]
@@ -77,6 +94,19 @@ pub(crate) fn serialize_projected_markdown(
         bob_footer: render_inlines(view, &masthead.footer),
         bob_glyph_table: masthead.glyph_table.clone(),
         bob_return_links: masthead.return_links,
+        bob_kind: view.edition.as_ref().map(|edition| edition.kind.as_str()),
+        bob_edition: view.edition.as_ref().map(|edition| ProjectedEdition {
+            digest: edition.digest.clone(),
+            members: edition.members,
+            sources: edition
+                .sources
+                .iter()
+                .map(|source| ProjectedEditionSource {
+                    route: source.route.clone(),
+                    sha256: source.sha256.clone(),
+                })
+                .collect(),
+        }),
     };
     let yaml = serde_yaml::to_string(&metadata)?;
 
@@ -84,6 +114,11 @@ pub(crate) fn serialize_projected_markdown(
     output.push_str("---\n");
     output.push_str(&yaml);
     output.push_str("---\n\n");
+
+    if let Some(edition) = &view.edition {
+        output.push_str(&render_edition(view, edition));
+        return Ok(output);
+    }
 
     let preamble = render_blocks(view, &view.preamble, 0);
     if !preamble.is_empty() {
@@ -238,6 +273,11 @@ fn render_block(view: &SnapshotView, block: &Block, indent: usize) -> String {
     let rendered = match block {
         Block::Paragraph(content) => render_inline_flow(view, content),
         Block::Heading(heading) => render_heading(view, heading),
+        Block::MicroHeading { anchor, content } => format!(
+            "[{}]{{.bob-micro #{}}}",
+            render_inlines(view, content),
+            safe_anchor_id(&anchor.id)
+        ),
         Block::List { kind, items } => render_list(view, *kind, items),
         Block::Code { language, text } => {
             render_code(language.as_deref(), text)
@@ -317,6 +357,211 @@ fn render_block(view: &SnapshotView, block: &Block, indent: usize) -> String {
         }
     };
     indent_lines(&rendered, indent)
+}
+
+fn render_edition(view: &SnapshotView, edition: &EditionView) -> String {
+    let mut parts = Vec::new();
+    let intro = render_blocks(view, &edition.intro, 0);
+    if !intro.is_empty() {
+        parts.push(intro);
+    }
+    if edition.kind == super::view::EditionKind::Record {
+        if let Some(record) = edition
+            .record_index
+            .and_then(|index| edition.records.get(index))
+        {
+            parts.push(render_record_edition_content(view, record));
+        }
+        return parts.join("\n\n");
+    }
+
+    if edition.contents {
+        parts.push(render_edition_contents(view, edition));
+    }
+    if let Some(empty) = &edition.empty_groups {
+        parts.push(render_div(
+            view,
+            "bob-contents-empty",
+            &[],
+            &[Block::Paragraph(vec![Inline::Text(empty.clone())])],
+        ));
+    }
+    if edition.grouped {
+        for (group_index, group) in edition.groups.iter().enumerate() {
+            let mut group_parts =
+                vec![render_edition_group_heading(view, group)];
+            let mut prior_subgroup: Option<&str> = None;
+            for record_index in &group.records {
+                let Some(record) = edition.records.get(*record_index) else {
+                    continue;
+                };
+                if let Some(subgroup) = record.subgroup.as_deref()
+                    && prior_subgroup != Some(subgroup)
+                {
+                    group_parts.push(format!(
+                        "[{}]{{.bob-subgroup}}",
+                        escape_text(subgroup)
+                    ));
+                    prior_subgroup = Some(subgroup);
+                }
+                group_parts.push(render_edition_record(view, record));
+            }
+            let _ = group_index;
+            parts.push(group_parts.join("\n\n"));
+        }
+    } else {
+        let mut prior_subgroup: Option<&str> = None;
+        for record in &edition.records {
+            if let Some(subgroup) = record.subgroup.as_deref()
+                && prior_subgroup != Some(subgroup)
+            {
+                parts.push(format!(
+                    "[{}]{{.bob-subgroup}}",
+                    escape_text(subgroup)
+                ));
+                prior_subgroup = Some(subgroup);
+            }
+            parts.push(render_edition_record(view, record));
+        }
+    }
+    parts.join("\n\n")
+}
+
+fn render_edition_contents(
+    view: &SnapshotView,
+    edition: &EditionView,
+) -> String {
+    let mut items = Vec::new();
+    if edition.grouped {
+        for group in &edition.groups {
+            let mut nested = Vec::new();
+            for record_index in &group.records {
+                if let Some(record) = edition.records.get(*record_index) {
+                    nested.push(edition_contents_item(
+                        &record.title,
+                        &record.anchor,
+                        Vec::new(),
+                    ));
+                }
+            }
+            let children = if nested.is_empty() {
+                Vec::new()
+            } else {
+                vec![Block::List {
+                    kind: ListKind::Unordered,
+                    items: nested,
+                }]
+            };
+            items.push(edition_contents_item(
+                &group.label,
+                &group.anchor,
+                children,
+            ));
+        }
+    } else {
+        for record in &edition.records {
+            items.push(edition_contents_item(
+                &record.title,
+                &record.anchor,
+                Vec::new(),
+            ));
+        }
+    }
+    render_div(
+        view,
+        "bob-contents",
+        &[],
+        &[Block::List {
+            kind: ListKind::Unordered,
+            items,
+        }],
+    )
+}
+
+fn edition_contents_item(
+    label: &str,
+    anchor: &super::view::SnapshotAnchor,
+    children: Vec<Block>,
+) -> super::view::ListItem {
+    super::view::ListItem {
+        content: vec![Inline::Link {
+            label: vec![Inline::Text(label.to_string())],
+            target: LinkTarget::Internal(anchor.identity.clone()),
+        }],
+        children,
+        source: None,
+    }
+}
+
+fn render_edition_group_heading(
+    view: &SnapshotView,
+    group: &EditionGroup,
+) -> String {
+    let heading = format!(
+        "# {} {{#{} .bob-group kicker=\"{}\"}}",
+        render_inlines(view, &[Inline::Text(group.label.clone())]),
+        safe_anchor_id(&group.anchor.id),
+        escape_attribute(&group.kicker)
+    );
+    heading
+}
+
+fn render_edition_record(
+    view: &SnapshotView,
+    record: &EditionRecord,
+) -> String {
+    let mut parts = Vec::new();
+    let row_class = if record.row { " .bob-row" } else { "" };
+    parts.push(format!(
+        "## {} {{#{} .bob-record{row_class}}}",
+        render_inlines(view, &[Inline::Text(record.title.clone())]),
+        safe_anchor_id(&record.anchor.id)
+    ));
+    if !record.meta.is_empty() {
+        parts.push(render_div(
+            view,
+            "bob-record-meta",
+            &[],
+            &[Block::Paragraph(record.meta.clone())],
+        ));
+    }
+    for field in &record.fields {
+        parts.push(render_edition_field(view, field));
+    }
+    if !record.body.is_empty() {
+        parts.push(render_div(view, "bob-record-body", &[], &record.body));
+    }
+    parts.join("\n\n")
+}
+
+fn render_record_edition_content(
+    view: &SnapshotView,
+    record: &EditionRecord,
+) -> String {
+    let mut parts = record
+        .fields
+        .iter()
+        .map(|field| render_edition_field(view, field))
+        .collect::<Vec<_>>();
+    if !record.body.is_empty() {
+        parts.push(render_div(view, "bob-record-body", &[], &record.body));
+    }
+    parts.join("\n\n")
+}
+
+fn render_edition_field(view: &SnapshotView, field: &EditionField) -> String {
+    let classes = if field.missing {
+        ".bob-field .bob-field-missing"
+    } else {
+        ".bob-field"
+    };
+    let content =
+        render_blocks(view, &[Block::Paragraph(field.content.clone())], 0);
+    let fence = ":".repeat(dynamic_fence_len(&content, ':'));
+    format!(
+        "{fence} {{{classes} label=\"{}\"}}\n{content}\n{fence}",
+        escape_attribute(&field.label)
+    )
 }
 
 fn render_heading(view: &SnapshotView, heading: &SnapshotHeading) -> String {

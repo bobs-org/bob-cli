@@ -281,6 +281,12 @@ pub(crate) struct ListItem {
 pub(crate) enum Block {
     Paragraph(Vec<Inline>),
     Heading(SnapshotHeading),
+    /// A record-body heading rendered as a micro-kicker with a namespaced
+    /// source anchor rather than as an outline heading.
+    MicroHeading {
+        anchor: SnapshotAnchor,
+        content: Vec<Inline>,
+    },
     List {
         kind: ListKind,
         items: Vec<ListItem>,
@@ -452,7 +458,77 @@ pub(crate) struct SnapshotView {
     pub assets: Vec<SnapshotAsset>,
     pub summary: SnapshotSummary,
     pub warnings: Vec<SnapshotWarning>,
+    /// Structured album/record edition content. Ordinary note snapshots leave
+    /// this unset and keep using `preamble` and `sections`.
+    pub edition: Option<EditionView>,
     /// Final anchors visible in the serialized document. Bob-layer filtering updates
     /// this set before serialization; absent internal targets become plain labels.
     pub anchors: Vec<SnapshotAnchor>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum EditionKind {
+    Album,
+    Record,
+}
+
+impl EditionKind {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Album => "album",
+            Self::Record => "record",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct EditionSource {
+    pub route: String,
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct EditionView {
+    pub kind: EditionKind,
+    pub digest: String,
+    /// Number of cards visible in this particular edition (one for a record
+    /// edition, or the selected album members after group filtering).
+    pub members: usize,
+    pub sources: Vec<EditionSource>,
+    pub intro: Vec<Block>,
+    pub contents: bool,
+    pub grouped: bool,
+    pub groups: Vec<EditionGroup>,
+    pub records: Vec<EditionRecord>,
+    pub empty_groups: Option<String>,
+    /// In a record edition, the one visible record index.
+    pub record_index: Option<usize>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct EditionGroup {
+    pub label: String,
+    pub value: String,
+    pub anchor: SnapshotAnchor,
+    pub kicker: String,
+    pub records: Vec<usize>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct EditionRecord {
+    pub route: String,
+    pub title: String,
+    pub anchor: SnapshotAnchor,
+    pub row: bool,
+    pub subgroup: Option<String>,
+    pub meta: Vec<Inline>,
+    pub fields: Vec<EditionField>,
+    pub body: Vec<Block>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct EditionField {
+    pub label: String,
+    pub content: Vec<Inline>,
+    pub missing: bool,
 }

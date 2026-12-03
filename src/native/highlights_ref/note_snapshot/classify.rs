@@ -30,13 +30,14 @@ use super::view::SourceIdentity;
 use crate::native::{
     is_always_excluded_note_directory_name,
     projects::{
-        frontmatter_is_area, frontmatter_is_project, frontmatter_value,
-        parse_frontmatter, ProjectStatus,
+        frontmatter_is_album, frontmatter_is_area, frontmatter_is_project,
+        frontmatter_is_record, frontmatter_value, parse_frontmatter,
+        ProjectStatus,
     },
 };
 
 /// How a snapshot input was classified.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NoteKind {
     /// A vault note without area/project frontmatter.
     Ordinary,
@@ -48,6 +49,11 @@ pub(crate) enum NoteKind {
     /// `canceled`) status. The Bob layer still needs the raw frontmatter
     /// for its own status handling; this variant only records eligibility.
     TerminalProject,
+    /// Frontmatter `type` is `[[album]]`.
+    Album,
+    /// Frontmatter `type` is `[[record]]`. Planning promotes it to a record
+    /// edition only when its parent album resolves successfully.
+    Record,
 }
 
 impl NoteKind {
@@ -57,6 +63,8 @@ impl NoteKind {
             Self::Area => "area",
             Self::Project => "project",
             Self::TerminalProject => "terminal-project",
+            Self::Album => "album",
+            Self::Record => "record",
         }
     }
 }
@@ -415,6 +423,12 @@ pub(crate) fn classify_note_kind(source_text: &str) -> NoteKind {
     let Some(frontmatter) = parse_frontmatter(source_text) else {
         return NoteKind::Ordinary;
     };
+    if frontmatter_is_album(&frontmatter) {
+        return NoteKind::Album;
+    }
+    if frontmatter_is_record(&frontmatter) {
+        return NoteKind::Record;
+    }
     if frontmatter_is_area(&frontmatter) {
         return NoteKind::Area;
     }
@@ -707,6 +721,9 @@ mod tests {
         "---\ntype: [[project]]\nstatus: done\n---\n# Done\n";
     const CANCELED_PROJECT: &str =
         "---\ntype: '[[project]]'\nstatus: canceled\n---\n# Gone\n";
+    const ALBUM: &str = "---\ntype: [[album]]\n---\n# Album\n";
+    const RECORD: &str =
+        "---\ntype: [[record]]\nparent: [[Album]]\n---\n# Record\n";
 
     #[test]
     fn kind_comes_from_cached_frontmatter_not_paths() {
@@ -717,6 +734,8 @@ mod tests {
             ("projects/Done.md", NoteKind::TerminalProject),
             ("projects/Gone.md", NoteKind::TerminalProject),
             ("zk/subfolder/Sub Idea.md", NoteKind::Project),
+            ("Album.md", NoteKind::Album),
+            ("Album/Record.md", NoteKind::Record),
         ] {
             let vault = SyntheticVault::new(&[(
                 relative,
@@ -731,6 +750,8 @@ mod tests {
                             DONE_PROJECT
                         }
                     }
+                    NoteKind::Album => ALBUM,
+                    NoteKind::Record => RECORD,
                 },
             )]);
             let mut store = vault.counting_store();

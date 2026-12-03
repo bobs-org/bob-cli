@@ -1154,6 +1154,9 @@ fn block_has_visible_content(block: &Block) -> bool {
         Block::Heading(heading) => {
             heading.content.iter().any(inline_has_visible_content)
         }
+        Block::MicroHeading { content, .. } => {
+            content.iter().any(inline_has_visible_content)
+        }
         Block::List { items, .. } => items.iter().any(|item| {
             item.content.iter().any(inline_has_visible_content)
                 || item.children.iter().any(block_has_visible_content)
@@ -1485,6 +1488,10 @@ fn collect_block_anchor_ids(blocks: &[Block], used: &mut BTreeSet<String>) {
             Block::Heading(heading) => {
                 used.insert(heading.anchor.id.clone());
                 collect_inline_anchor_ids(&heading.content, used);
+            }
+            Block::MicroHeading { anchor, content } => {
+                used.insert(anchor.id.clone());
+                collect_inline_anchor_ids(content, used);
             }
             Block::Task(task) => {
                 if let Some(anchor) = &task.anchor {

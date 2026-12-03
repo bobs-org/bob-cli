@@ -1,0 +1,1448 @@
+//! Convert the engine-neutral album model into the note-snapshot view and
+//! projected-Markdown contract.
+
+use std::collections::{HashMap, HashSet};
+
+use chrono::NaiveDate;
+
+use super::{
+    album::{
+        load_album_edition, load_record_edition, AlbumCounters, AlbumDensity,
+        AlbumEdition, AlbumField, FieldDisplay,
+    },
+    classify::{
+        source_identity, ClassifiedNote, NoteKind, SourceLoader, SourceStore,
+    },
+    obsidian::SnapshotSettings,
+    resolve::{obsidian_uri, AttachmentIndex},
+    transclusion::{
+        project_edition_body, EditionBodyProjection, SnapshotProjection,
+    },
+    view::{
+        AnchorIdentity, AnchorKind, Block, Chip, ChipKind, EditionField,
+        EditionGroup, EditionKind, EditionRecord, EditionSource, EditionView,
+        Inline, LinkTarget as ViewLinkTarget, SnapshotAnchor, SnapshotMasthead,
+        SnapshotSummary, SnapshotView, SnapshotWarning,
+    },
+};
+
+use super::plan::SnapshotTitleSource;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AlbumEditionSummary {
+    pub kind: EditionKind,
+    pub counters: AlbumCounters,
+    pub record_anchor_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct AlbumProjectionPlan {
+    pub projection: SnapshotProjection,
+    pub display_title: String,
+    pub identity_title: String,
+    pub title_source: SnapshotTitleSource,
+    pub consumed_title_heading: Option<String>,
+    pub source_digest: String,
+    pub source_kind: &'static str,
+    pub album: AlbumEditionSummary,
+}
+
+pub(crate) fn project_album_snapshot<L: SourceLoader>(
+    store: &mut SourceStore<L>,
+    note: &ClassifiedNote,
+    settings: &SnapshotSettings,
+    snapshot_date: NaiveDate,
+    title_override: Option<&str>,
+    include_legacy_sources: bool,
+    section_names: &[String],
+    syntax: &super::obsidian::SyntaxProjection,
+    selected_title: (String, SnapshotTitleSource, Option<String>),
+) -> Result<Option<AlbumProjectionPlan>, String> {
+    let bob_dir = store.vault_root().to_path_buf();
+    let (kind, edition, selected_member) = match note.kind {
+        NoteKind::Album => (
+            EditionKind::Album,
+            load_album_edition(
+                store,
+                &bob_dir,
+                &note.identity.route,
+                snapshot_date,
+                include_legacy_sources,
+            )
+            .map_err(|error| error.to_string())?,
+            None,
+        ),
+        NoteKind::Record => {
+            let Ok(record_edition) = load_record_edition(
+                store,
+                &bob_dir,
+                &note.identity.route,
+                snapshot_date,
+                include_legacy_sources,
+            ) else {
+                // A typed record without a resolvable parent album keeps the
+                // ordinary-note route.
+                return Ok(None);
+            };
+            let selected = record_edition.record_index;
+            (EditionKind::Record, record_edition.edition, Some(selected))
+        }
+        _ => return Ok(None),
+    };
+
+    let original_member_count = edition.members.len();
+    let mut selected_indices: Vec<usize> = match selected_member {
+        Some(index) => vec![index],
+        None => (0..edition.members.len()).collect(),
+    };
+    if kind == EditionKind::Album && !section_names.is_empty() {
+        let requested = section_names
+            .iter()
+            .map(|name| name.trim().to_lowercase())
+            .collect::<HashSet<_>>();
+        if requested.contains("") {
+            return Err("section names cannot be empty".to_string());
+        }
+        let matched = edition
+            .members
+            .iter()
+            .enumerate()
+            .filter(|(_, member)| {
+                member.group_label.as_ref().is_some_and(|label| {
+                    requested.contains(&label.to_lowercase())
+                }) || member.group_value.as_ref().is_some_and(|value| {
+                    requested.contains(&value.to_lowercase())
+                }) || (member.needs_group && requested.contains("needs"))
+            })
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        if matched.is_empty() {
+            let available = edition
+                .members
+                .iter()
+                .filter_map(|member| member.group_label.clone())
+                .collect::<HashSet<_>>();
+            return Err(format!(
+                "none of the requested album groups exist: {}; available groups: {}",
+                section_names.join(", "),
+                if available.is_empty() {
+                    "none".to_string()
+                } else {
+                    let mut labels = available.into_iter().collect::<Vec<_>>();
+                    labels.sort();
+                    labels.join(" · ")
+                }
+            ));
+        }
+        selected_indices = matched;
+    }
+
+    let (selected_root_title, title_source, consumed_title_heading) =
+        selected_title;
+    let display_title =
+        if let Some(title) = title_override.filter(|title| !title.is_empty()) {
+            title.to_string()
+        } else if kind == EditionKind::Record {
+            edition
+                .members
+                .get(selected_member.unwrap_or_default())
+                .map(|member| member.title.clone())
+                .unwrap_or(selected_root_title)
+        } else {
+            selected_root_title
+        };
+    let identity_title =
+        if title_override.is_some_and(|title| !title.is_empty()) {
+            display_title.clone()
+        } else {
+            format!("{} · {}", display_title, snapshot_date.format("%Y-%m-%d"))
+        };
+    let date_label = snapshot_date.format("%b %-d, %Y").to_string();
+
+    let mut attachments =
+        AttachmentIndex::new(store.vault_root().to_path_buf());
+    let mut summary = SnapshotSummary::default();
+    let mut warnings: Vec<SnapshotWarning> = Vec::new();
+    let mut assets = Vec::new();
+    let mut intro = Vec::new();
+    if kind == EditionKind::Album && !edition.intro_text.trim().is_empty() {
+        let projected = project_edition_body(
+            store,
+            &mut attachments,
+            &note.identity,
+            &syntax.parsed.raw_bytes,
+            &edition.intro_text,
+            settings,
+        )?;
+        intro = projected.blocks.clone();
+        if let Some(consumed) = &consumed_title_heading {
+            intro.retain(|block| {
+                !matches!(block, Block::Heading(heading) if heading.anchor.id == *consumed)
+            });
+        }
+        merge_projection_result(
+            &mut summary,
+            &mut assets,
+            &mut warnings,
+            projected,
+        );
+    }
+
+    let mut projected_records: Vec<EditionRecord> = Vec::new();
+    let mut used_record_ids = HashSet::new();
+    for index in &selected_indices {
+        let member = edition.members.get(*index).ok_or_else(|| {
+            format!("album edition member index {index} is invalid")
+        })?;
+        let (canonical, bytes) = store
+            .read_vault_relative(&member.relative_path)
+            .map_err(|error| {
+                format!("record {} could not be read: {error}", member.route)
+            })?;
+        let member_identity = source_identity(store.vault_root(), &canonical)
+            .ok_or_else(|| {
+            format!("record {} is outside the vault", member.route)
+        })?;
+        let projected = project_edition_body(
+            store,
+            &mut attachments,
+            &member_identity,
+            &bytes,
+            &member.body_text,
+            settings,
+        )?;
+        let mut body = projected.blocks.clone();
+        if edition.dated_notes {
+            apply_dated_note_leads(&mut body, snapshot_date);
+        }
+        let mut used_micro_ids = HashSet::new();
+        namespace_body_headings(&mut body, &member.stem, &mut used_micro_ids);
+        merge_projection_result(
+            &mut summary,
+            &mut assets,
+            &mut warnings,
+            projected,
+        );
+        let anchor =
+            record_anchor(&member_identity, &member.stem, &mut used_record_ids);
+        let record_uri = obsidian_uri(
+            store.vault_name(),
+            &member.relative_path.to_string_lossy().replace('\\', "/"),
+        );
+        let (meta, fields) = render_fields(
+            &member.fields,
+            (kind == EditionKind::Album).then_some(record_uri.as_str()),
+            store.vault_name(),
+        );
+        projected_records.push(EditionRecord {
+            route: member.route.clone(),
+            title: member.title.clone(),
+            anchor,
+            row: member.density != AlbumDensity::Full,
+            subgroup: member.subgroup.clone(),
+            meta,
+            fields,
+            body,
+        });
+    }
+
+    // All card anchors are known before links are rewritten, so filtered
+    // members naturally retain their Obsidian link instead of dangling.
+    let record_anchors = if kind == EditionKind::Album {
+        projected_records
+            .iter()
+            .map(|record| (record.route.to_lowercase(), record.anchor.clone()))
+            .collect::<HashMap<_, _>>()
+    } else {
+        HashMap::new()
+    };
+    let mut heading_anchors = HashMap::new();
+    for record in &projected_records {
+        collect_body_heading_anchors(&record.body, &mut heading_anchors);
+    }
+    for record in &mut projected_records {
+        rewrite_blocks(&mut record.body, &record_anchors, &heading_anchors);
+        rewrite_inlines(&mut record.meta, &record_anchors, &heading_anchors);
+    }
+    rewrite_blocks(&mut intro, &record_anchors, &heading_anchors);
+
+    let mut view_anchors = Vec::new();
+    let mut groups = Vec::new();
+    let grouped = kind == EditionKind::Album
+        && edition.group_field.is_some()
+        && occupied_group_count(&edition) > 1;
+    if kind == EditionKind::Album && grouped {
+        let all_groups = edition_groups(&edition);
+        let section_count = all_groups.len();
+        let record_index_by_route = projected_records
+            .iter()
+            .enumerate()
+            .map(|(index, record)| (record.route.to_lowercase(), index))
+            .collect::<HashMap<_, _>>();
+        for (group_index, (value, label, member_routes)) in
+            all_groups.into_iter().enumerate()
+        {
+            let records = member_routes
+                .iter()
+                .filter_map(|route| {
+                    record_index_by_route.get(&route.to_lowercase()).copied()
+                })
+                .collect::<Vec<_>>();
+            if records.is_empty() {
+                continue;
+            }
+            let anchor =
+                group_anchor(&note.identity, &value, &mut view_anchors);
+            let count = records.len();
+            groups.push(EditionGroup {
+                label,
+                value,
+                anchor,
+                kicker: format!(
+                    "Section {} of {} · {} {}",
+                    group_index + 1,
+                    section_count,
+                    count,
+                    edition.plural
+                ),
+                records,
+            });
+        }
+    }
+
+    for record in &projected_records {
+        if kind == EditionKind::Album {
+            view_anchors.push(record.anchor.clone());
+        }
+        collect_body_anchors(&record.body, &mut view_anchors);
+    }
+    collect_body_anchors(&intro, &mut view_anchors);
+    deduplicate_anchors(&mut view_anchors);
+
+    let shown_member_count = projected_records.len();
+    let contents = kind == EditionKind::Album && shown_member_count >= 6;
+    let empty_groups = if contents && section_names.is_empty() {
+        let labels = edition
+            .empty_groups
+            .iter()
+            .map(|group| group.label.as_str())
+            .collect::<Vec<_>>();
+        (!labels.is_empty()).then(|| {
+            format!(
+                "No {} yet ({}): {}",
+                edition.plural,
+                labels.len(),
+                labels.join(" · ")
+            )
+        })
+    } else {
+        None
+    };
+    let group_field = edition.group_field_label.as_deref();
+    let mut masthead_meta = Vec::new();
+    if kind == EditionKind::Album {
+        masthead_meta.push(vec![Inline::Text(edition.tally.clone())]);
+        if let Some(label) = group_field {
+            masthead_meta
+                .push(vec![Inline::Text(format!("Grouped by {label}"))]);
+        }
+        if shown_member_count != original_member_count {
+            let plural = if let Some(label) = group_field {
+                format!("{label}s")
+            } else {
+                edition.plural.clone()
+            };
+            masthead_meta.push(vec![Inline::Text(format!(
+                "Showing {shown_member_count} of {original_member_count} {plural}"
+            ))]);
+        }
+    } else if let Some(record) = projected_records.first()
+        && !record.meta.is_empty()
+    {
+        masthead_meta.push(record.meta.clone());
+    }
+    let summary_text = syntax
+        .parsed
+        .frontmatter
+        .as_ref()
+        .and_then(|front| front.metadata.get("summary"))
+        .and_then(|value| value.as_str())
+        .filter(|summary| !summary.trim().is_empty())
+        .map(str::to_string);
+    let omitted = if kind == EditionKind::Album {
+        let mut parts = Vec::new();
+        if edition.counters.legacy_sources_omitted > 0 {
+            parts.push(format!(
+                "{} legacy Source sections (-C restores)",
+                edition.counters.legacy_sources_omitted
+            ));
+        }
+        if edition.counters.hidden_keys > 0 {
+            parts.push(format!("{} hidden keys", edition.counters.hidden_keys));
+        }
+        (!parts.is_empty()).then(|| vec![Inline::Text(parts.join(" · "))])
+    } else {
+        None
+    };
+    let kicker = match kind {
+        EditionKind::Album => {
+            format!("ALBUM · {}", edition.parent_crumb.to_uppercase())
+        }
+        EditionKind::Record => {
+            format!("RECORD · {}", edition.title.to_uppercase())
+        }
+    };
+    let masthead = SnapshotMasthead {
+        title: identity_title.clone(),
+        kicker: vec![Inline::Text(kicker)],
+        display_title: vec![Inline::Text(display_title.clone())],
+        dek: summary_text.map(|summary| vec![Inline::Text(summary)]),
+        meta: masthead_meta,
+        stats: Vec::new(),
+        omitted,
+        snapshot_line: vec![Inline::Text(format!(
+            "Snapshot of {display_title} · {} · {date_label}",
+            note.identity.route,
+        ))],
+        footer: vec![Inline::Text(format!("{display_title} · {date_label}"))],
+        glyph_table: "glyphs.lua".to_string(),
+        return_links: true,
+    };
+
+    let sources = edition
+        .sources
+        .iter()
+        .map(|source| EditionSource {
+            route: source.route.clone(),
+            sha256: source.sha256.clone(),
+        })
+        .collect();
+    let record_index = (kind == EditionKind::Record).then_some(0);
+    let edition_view = EditionView {
+        kind,
+        digest: edition.digest.clone(),
+        members: shown_member_count,
+        sources,
+        intro,
+        contents,
+        grouped,
+        groups,
+        records: projected_records,
+        empty_groups,
+        record_index,
+    };
+    validate_edition_coverage(&edition_view, selected_indices.len())?;
+    let record_anchor_ids = edition_view
+        .records
+        .iter()
+        .map(|record| record.anchor.id.clone())
+        .collect();
+    let album_summary = AlbumEditionSummary {
+        kind,
+        counters: edition.counters.clone(),
+        record_anchor_ids,
+    };
+    let source_digest = edition.digest.clone();
+    let source_kind = kind.as_str();
+    let view = SnapshotView {
+        source: note.identity.clone(),
+        masthead,
+        preamble: Vec::new(),
+        sections: Vec::new(),
+        closed: None,
+        assets,
+        summary,
+        warnings,
+        edition: Some(edition_view),
+        anchors: view_anchors,
+    };
+    let projection = SnapshotProjection {
+        view,
+        parsed_source: syntax.parsed.clone(),
+        title_candidate: syntax.title_candidate.clone(),
+    };
+    Ok(Some(AlbumProjectionPlan {
+        projection,
+        display_title,
+        identity_title,
+        title_source,
+        consumed_title_heading,
+        source_digest,
+        source_kind,
+        album: album_summary,
+    }))
+}
+
+fn merge_projection_result(
+    summary: &mut SnapshotSummary,
+    assets: &mut Vec<super::view::SnapshotAsset>,
+    warnings: &mut Vec<SnapshotWarning>,
+    projected: EditionBodyProjection,
+) {
+    summary.links.resolved += projected.summary.links.resolved;
+    summary.links.unresolved += projected.summary.links.unresolved;
+    summary.transclusions += projected.summary.transclusions;
+    summary.guarded_omissions += projected.summary.guarded_omissions;
+    summary.missing_images += projected.summary.missing_images;
+    for asset in projected.assets {
+        if !assets.iter().any(|existing| existing.id == asset.id) {
+            assets.push(asset);
+        }
+    }
+    summary.assets = assets.len() as u64;
+    warnings.extend(projected.warnings);
+}
+
+fn occupied_group_count(edition: &AlbumEdition) -> usize {
+    let mut groups = HashSet::new();
+    for member in &edition.members {
+        if member.needs_group {
+            groups.insert("__needs".to_string());
+        } else if let Some(value) = &member.group_value {
+            groups.insert(value.clone());
+        }
+    }
+    groups.len()
+}
+
+fn edition_groups(
+    edition: &AlbumEdition,
+) -> Vec<(String, String, Vec<String>)> {
+    let mut groups: Vec<(String, String, Vec<String>)> = Vec::new();
+    for member in &edition.members {
+        let value = if member.needs_group {
+            "__needs".to_string()
+        } else {
+            member
+                .group_value
+                .clone()
+                .unwrap_or_else(|| "__ungrouped".to_string())
+        };
+        let label = member.group_label.clone().unwrap_or_else(|| {
+            if member.needs_group {
+                "⚠️ Needs attention".to_string()
+            } else {
+                "No group".to_string()
+            }
+        });
+        if let Some((last_value, _, routes)) = groups.last_mut()
+            && *last_value == value
+        {
+            routes.push(member.route.clone());
+        } else {
+            groups.push((value, label, vec![member.route.clone()]));
+        }
+    }
+    groups
+}
+
+fn group_anchor(
+    source: &super::view::SourceIdentity,
+    value: &str,
+    all: &mut Vec<SnapshotAnchor>,
+) -> SnapshotAnchor {
+    let mut used = all
+        .iter()
+        .map(|anchor| anchor.id.clone())
+        .collect::<HashSet<_>>();
+    let id = unique_id("grp", value, &mut used);
+    let anchor = SnapshotAnchor {
+        identity: AnchorIdentity {
+            source: source.clone(),
+            kind: AnchorKind::Heading,
+            fragment: format!("edition-group-{value}"),
+        },
+        id,
+    };
+    all.push(anchor.clone());
+    anchor
+}
+
+fn record_anchor(
+    source: &super::view::SourceIdentity,
+    stem: &str,
+    used: &mut HashSet<String>,
+) -> SnapshotAnchor {
+    SnapshotAnchor {
+        identity: AnchorIdentity {
+            source: source.clone(),
+            kind: AnchorKind::Block,
+            fragment: "edition-record".to_string(),
+        },
+        id: unique_id("rec", stem, used),
+    }
+}
+
+fn unique_id(prefix: &str, value: &str, used: &mut HashSet<String>) -> String {
+    let base = format!("{prefix}-{}", slug(value));
+    let mut candidate = base.clone();
+    let mut suffix = 2;
+    while !used.insert(candidate.clone()) {
+        candidate = format!("{base}-{suffix}");
+        suffix += 1;
+    }
+    candidate
+}
+
+fn slug(value: &str) -> String {
+    let mut output = String::new();
+    let mut dash = false;
+    for character in value.to_ascii_lowercase().chars() {
+        if character.is_ascii_alphanumeric() {
+            if dash && !output.is_empty() {
+                output.push('-');
+            }
+            output.push(character);
+            dash = false;
+        } else {
+            dash = true;
+        }
+    }
+    if output.is_empty() {
+        "item".to_string()
+    } else {
+        output
+    }
+}
+
+fn render_fields(
+    fields: &[AlbumField],
+    record_uri: Option<&str>,
+    vault_name: &str,
+) -> (Vec<Inline>, Vec<EditionField>) {
+    let mut meta = Vec::new();
+    let mut featured = Vec::new();
+    for field in fields {
+        match &field.display {
+            FieldDisplay::Choice { label, .. } => {
+                push_separator(&mut meta);
+                meta.push(Inline::Chip(Chip {
+                    content: vec![Inline::Text(label.clone())],
+                    kind: ChipKind::Normal,
+                    target: None,
+                }));
+            }
+            FieldDisplay::Featured { text } => featured.push(EditionField {
+                label: field.label.clone(),
+                content: vec![Inline::Text(text.clone())],
+                missing: false,
+            }),
+            FieldDisplay::FeaturedStub => featured.push(EditionField {
+                label: field.label.clone(),
+                content: vec![Inline::Muted(vec![Inline::Emphasis(vec![
+                    Inline::Text("Not written yet".to_string()),
+                ])])],
+                missing: true,
+            }),
+            FieldDisplay::MetaText { label, text } => {
+                push_separator(&mut meta);
+                meta.push(Inline::Text(format!("{label} {text}")));
+            }
+            FieldDisplay::MetaNumber { label, raw, .. } => {
+                push_separator(&mut meta);
+                meta.push(Inline::Text(format!("{label} {raw}")));
+            }
+            FieldDisplay::MetaLink {
+                label,
+                phrase,
+                target_route,
+                ..
+            } => {
+                push_separator(&mut meta);
+                let file = if target_route.ends_with(".md") {
+                    target_route.clone()
+                } else {
+                    format!("{target_route}.md")
+                };
+                meta.push(Inline::Text(format!("{label} ")));
+                meta.push(Inline::Link {
+                    label: vec![Inline::Text(phrase.clone())],
+                    target: ViewLinkTarget::ObsidianUri(obsidian_uri(
+                        vault_name, &file,
+                    )),
+                });
+            }
+            FieldDisplay::MetaUrl { label, host, url } => {
+                push_separator(&mut meta);
+                meta.push(Inline::Text(format!("{label} ")));
+                meta.push(Inline::Link {
+                    label: vec![Inline::Text(format!("{host}\u{00a0}↗"))],
+                    target: ViewLinkTarget::Url(url.clone()),
+                });
+            }
+            FieldDisplay::MetaDate { label, date } => {
+                push_separator(&mut meta);
+                let shown = if label == "Added" {
+                    format!("Added {}", date.format("%b %-d, %Y"))
+                } else {
+                    format!("{label} {}", date.format("%b %-d, %Y"))
+                };
+                meta.push(Inline::Text(shown));
+            }
+            FieldDisplay::MissingRequired { label } => {
+                push_separator(&mut meta);
+                meta.push(Inline::Muted(vec![Inline::Emphasis(vec![
+                    Inline::Text(format!("{label} missing")),
+                ])]));
+            }
+            FieldDisplay::Invalid { label, raw } => {
+                push_separator(&mut meta);
+                meta.push(Inline::Chip(Chip {
+                    content: vec![Inline::Text("⚠".to_string())],
+                    kind: ChipKind::Accent,
+                    target: None,
+                }));
+                meta.push(Inline::Text(format!(" {label} {raw}")));
+            }
+        }
+    }
+    if let Some(uri) = record_uri {
+        push_separator(&mut meta);
+        meta.push(Inline::Text("\u{00a0}".to_string()));
+        meta.push(Inline::Link {
+            label: vec![Inline::Text("↗".to_string())],
+            target: ViewLinkTarget::ObsidianUri(uri.to_string()),
+        });
+    }
+    (meta, featured)
+}
+
+fn push_separator(meta: &mut Vec<Inline>) {
+    if !meta.is_empty() {
+        meta.push(Inline::Text(" · ".to_string()));
+    }
+}
+
+fn apply_dated_note_leads(blocks: &mut [Block], snapshot_date: NaiveDate) {
+    for block in blocks {
+        let Block::List {
+            kind: super::view::ListKind::Unordered,
+            items,
+        } = block
+        else {
+            continue;
+        };
+        for item in items {
+            let Some(Inline::Text(first)) = item.content.first_mut() else {
+                continue;
+            };
+            let Some((date, rest)) = first.split_once(": ") else {
+                continue;
+            };
+            let Ok(date) = NaiveDate::parse_from_str(date, "%Y-%m-%d") else {
+                continue;
+            };
+            let shown = if date.year() == snapshot_date.year() {
+                date.format("%b %-d").to_string()
+            } else {
+                date.format("%b %-d, %Y").to_string()
+            };
+            let replacement = vec![
+                Inline::Muted(vec![Inline::Text(shown)]),
+                Inline::Text(format!(" {rest}")),
+            ];
+            item.content.splice(0..1, replacement);
+        }
+    }
+}
+
+fn namespace_body_headings(
+    blocks: &mut Vec<Block>,
+    record_stem: &str,
+    used: &mut HashSet<String>,
+) {
+    for block in blocks.iter_mut() {
+        match block {
+            Block::Heading(heading) => {
+                let text = inline_text(&heading.content);
+                let base =
+                    format!("rec-{}--{}", slug(record_stem), slug(&text));
+                let mut id = base.clone();
+                let mut suffix = 2;
+                while !used.insert(id.clone()) {
+                    id = format!("{base}-{suffix}");
+                    suffix += 1;
+                }
+                let mut anchor = heading.anchor.clone();
+                anchor.id = id.clone();
+                *block = Block::MicroHeading {
+                    anchor,
+                    content: heading.content.clone(),
+                };
+            }
+            Block::List { items, .. } => {
+                for item in items {
+                    namespace_body_headings(
+                        &mut item.children,
+                        record_stem,
+                        used,
+                    );
+                }
+            }
+            Block::Task(task) => {
+                namespace_body_headings(&mut task.children, record_stem, used)
+            }
+            Block::Embed { blocks, .. }
+            | Block::LiveQuery { blocks }
+            | Block::Callout { blocks, .. }
+            | Block::Compact { blocks } => {
+                namespace_body_headings(blocks, record_stem, used)
+            }
+            _ => {}
+        }
+    }
+}
+
+fn inline_text(inlines: &[Inline]) -> String {
+    let mut result = String::new();
+    for inline in inlines {
+        match inline {
+            Inline::Text(text) | Inline::Code(text) => result.push_str(text),
+            Inline::Emphasis(items)
+            | Inline::Strong(items)
+            | Inline::Muted(items)
+            | Inline::Strike(items) => result.push_str(&inline_text(items)),
+            Inline::Chip(chip) => result.push_str(&inline_text(&chip.content)),
+            Inline::Link { label, .. } => result.push_str(&inline_text(label)),
+            _ => {}
+        }
+    }
+    result
+}
+
+fn collect_body_heading_anchors(
+    blocks: &[Block],
+    output: &mut HashMap<(String, String), SnapshotAnchor>,
+) {
+    for block in blocks {
+        match block {
+            Block::MicroHeading { anchor, .. } => {
+                let fragment = match anchor.identity.kind {
+                    AnchorKind::Heading => {
+                        super::resolve::normalize_heading_key(
+                            &anchor.identity.fragment,
+                        )
+                        .to_lowercase()
+                    }
+                    AnchorKind::Block => {
+                        anchor.identity.fragment.to_lowercase()
+                    }
+                };
+                output.insert(
+                    (anchor.identity.source.route.to_lowercase(), fragment),
+                    anchor.clone(),
+                );
+            }
+            Block::List { items, .. } => {
+                for item in items {
+                    collect_body_heading_anchors(&item.children, output);
+                }
+            }
+            Block::Task(task) => {
+                collect_body_heading_anchors(&task.children, output)
+            }
+            Block::Embed { blocks, .. }
+            | Block::LiveQuery { blocks }
+            | Block::Callout { blocks, .. }
+            | Block::Compact { blocks } => {
+                collect_body_heading_anchors(blocks, output)
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_body_anchors(blocks: &[Block], output: &mut Vec<SnapshotAnchor>) {
+    for block in blocks {
+        match block {
+            Block::Paragraph(inlines) | Block::EmptyState(inlines) => {
+                collect_inline_anchors(inlines, output);
+            }
+            Block::Heading(heading) => {
+                output.push(heading.anchor.clone());
+                collect_inline_anchors(&heading.content, output);
+            }
+            Block::MicroHeading { anchor, content } => {
+                output.push(anchor.clone());
+                collect_inline_anchors(content, output);
+            }
+            Block::Task(task) => {
+                if let Some(anchor) = &task.anchor {
+                    output.push(anchor.clone());
+                }
+                collect_inline_anchors(&task.content, output);
+                for chip in &task.chips {
+                    collect_inline_anchors(&chip.content, output);
+                }
+                collect_body_anchors(&task.children, output);
+            }
+            Block::List { items, .. } => {
+                for item in items {
+                    collect_inline_anchors(&item.content, output);
+                    collect_body_anchors(&item.children, output);
+                }
+            }
+            Block::LabeledRow { label, items } => {
+                collect_inline_anchors(label, output);
+                for item in items {
+                    collect_inline_anchors(item, output);
+                }
+            }
+            Block::LogRow {
+                label,
+                date,
+                content,
+                ..
+            } => {
+                collect_inline_anchors(label, output);
+                if let Some(date) = date {
+                    collect_inline_anchors(date, output);
+                }
+                collect_inline_anchors(content, output);
+            }
+            Block::MissingImage { label } => {
+                collect_inline_anchors(label, output)
+            }
+            Block::Embed { blocks, .. }
+            | Block::LiveQuery { blocks }
+            | Block::Compact { blocks } => collect_body_anchors(blocks, output),
+            Block::Callout { title, blocks, .. } => {
+                collect_inline_anchors(title, output);
+                collect_body_anchors(blocks, output);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_inline_anchors(
+    inlines: &[Inline],
+    output: &mut Vec<SnapshotAnchor>,
+) {
+    for inline in inlines {
+        match inline {
+            Inline::Anchor(anchor) => output.push(anchor.clone()),
+            Inline::Link { label, .. }
+            | Inline::Emphasis(label)
+            | Inline::Strong(label)
+            | Inline::Strike(label)
+            | Inline::Muted(label) => collect_inline_anchors(label, output),
+            Inline::Chip(chip) => collect_inline_anchors(&chip.content, output),
+            Inline::EmbeddedBlock(block) => collect_body_anchors(
+                std::slice::from_ref(block.as_ref()),
+                output,
+            ),
+            _ => {}
+        }
+    }
+}
+
+fn deduplicate_anchors(anchors: &mut Vec<SnapshotAnchor>) {
+    let mut seen = HashSet::new();
+    anchors.retain(|anchor| seen.insert(anchor.id.clone()));
+}
+
+fn validate_edition_coverage(
+    edition: &EditionView,
+    expected: usize,
+) -> Result<(), String> {
+    let mut routes = HashSet::new();
+    if edition
+        .records
+        .iter()
+        .any(|record| !routes.insert(record.route.to_lowercase()))
+    {
+        return Err(
+            "internal album edition error: a record was projected more than once"
+                .to_string(),
+        );
+    }
+    if routes.len() != expected {
+        return Err(
+            "internal album edition error: a record is missing from the body"
+                .to_string(),
+        );
+    }
+    if edition.contents {
+        let mut listed = if edition.grouped {
+            edition
+                .groups
+                .iter()
+                .flat_map(|group| group.records.iter().copied())
+                .collect::<Vec<_>>()
+        } else {
+            (0..expected).collect()
+        };
+        listed.sort_unstable();
+        if listed != (0..expected).collect::<Vec<_>>() {
+            return Err(
+                "internal album edition error: Contents must list every record exactly once"
+                    .to_string(),
+            );
+        }
+    }
+    if edition.grouped {
+        let mut grouped = edition
+            .groups
+            .iter()
+            .flat_map(|group| group.records.iter().copied())
+            .collect::<Vec<_>>();
+        grouped.sort_unstable();
+        if grouped != (0..expected).collect::<Vec<_>>() {
+            return Err(
+                "internal album edition error: each record must appear exactly once in its group"
+                    .to_string(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn rewrite_blocks(
+    blocks: &mut [Block],
+    record_anchors: &HashMap<String, SnapshotAnchor>,
+    heading_anchors: &HashMap<(String, String), SnapshotAnchor>,
+) {
+    for block in blocks {
+        match block {
+            Block::Paragraph(items) | Block::EmptyState(items) => {
+                rewrite_inlines(items, record_anchors, heading_anchors)
+            }
+            Block::Heading(heading) => rewrite_inlines(
+                &mut heading.content,
+                record_anchors,
+                heading_anchors,
+            ),
+            Block::MicroHeading { content, .. } => {
+                rewrite_inlines(content, record_anchors, heading_anchors)
+            }
+            Block::List { items, .. } => {
+                for item in items {
+                    rewrite_inlines(
+                        &mut item.content,
+                        record_anchors,
+                        heading_anchors,
+                    );
+                    rewrite_blocks(
+                        &mut item.children,
+                        record_anchors,
+                        heading_anchors,
+                    );
+                }
+            }
+            Block::Task(task) => {
+                rewrite_inlines(
+                    &mut task.content,
+                    record_anchors,
+                    heading_anchors,
+                );
+                for chip in &mut task.chips {
+                    rewrite_inlines(
+                        &mut chip.content,
+                        record_anchors,
+                        heading_anchors,
+                    );
+                    rewrite_target(
+                        &mut chip.target,
+                        record_anchors,
+                        heading_anchors,
+                    );
+                }
+                rewrite_blocks(
+                    &mut task.children,
+                    record_anchors,
+                    heading_anchors,
+                );
+            }
+            Block::LabeledRow { label, items } => {
+                rewrite_inlines(label, record_anchors, heading_anchors);
+                for item in items {
+                    rewrite_inlines(item, record_anchors, heading_anchors);
+                }
+            }
+            Block::LogRow {
+                label,
+                date,
+                content,
+                ..
+            } => {
+                rewrite_inlines(label, record_anchors, heading_anchors);
+                if let Some(date) = date {
+                    rewrite_inlines(date, record_anchors, heading_anchors);
+                }
+                rewrite_inlines(content, record_anchors, heading_anchors);
+            }
+            Block::MissingImage { label } => {
+                rewrite_inlines(label, record_anchors, heading_anchors)
+            }
+            Block::Embed { blocks, .. }
+            | Block::LiveQuery { blocks }
+            | Block::Compact { blocks } => {
+                rewrite_blocks(blocks, record_anchors, heading_anchors)
+            }
+            Block::Callout { title, blocks, .. } => {
+                rewrite_inlines(title, record_anchors, heading_anchors);
+                rewrite_blocks(blocks, record_anchors, heading_anchors);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn rewrite_inlines(
+    inlines: &mut [Inline],
+    record_anchors: &HashMap<String, SnapshotAnchor>,
+    heading_anchors: &HashMap<(String, String), SnapshotAnchor>,
+) {
+    for inline in inlines {
+        match inline {
+            Inline::Link { label, target } => {
+                rewrite_inlines(label, record_anchors, heading_anchors);
+                rewrite_target_value(target, record_anchors, heading_anchors);
+            }
+            Inline::Chip(chip) => {
+                rewrite_inlines(
+                    &mut chip.content,
+                    record_anchors,
+                    heading_anchors,
+                );
+                rewrite_target(
+                    &mut chip.target,
+                    record_anchors,
+                    heading_anchors,
+                );
+            }
+            Inline::Emphasis(items)
+            | Inline::Strong(items)
+            | Inline::Strike(items)
+            | Inline::Muted(items) => {
+                rewrite_inlines(items, record_anchors, heading_anchors)
+            }
+            Inline::EmbeddedBlock(block) => rewrite_blocks(
+                std::slice::from_mut(block.as_mut()),
+                record_anchors,
+                heading_anchors,
+            ),
+            _ => {}
+        }
+    }
+}
+
+fn rewrite_target(
+    target: &mut Option<ViewLinkTarget>,
+    record_anchors: &HashMap<String, SnapshotAnchor>,
+    heading_anchors: &HashMap<(String, String), SnapshotAnchor>,
+) {
+    if let Some(target) = target {
+        rewrite_target_value(target, record_anchors, heading_anchors);
+    }
+}
+
+fn rewrite_target_value(
+    target: &mut ViewLinkTarget,
+    record_anchors: &HashMap<String, SnapshotAnchor>,
+    heading_anchors: &HashMap<(String, String), SnapshotAnchor>,
+) {
+    let ViewLinkTarget::ObsidianUri(uri) = target else {
+        return;
+    };
+    let Some((route, fragment)) = route_and_fragment(uri) else {
+        return;
+    };
+    let route_key = route.to_lowercase();
+    let anchor = if let Some(fragment) = fragment {
+        let normalized = if let Some(block) = fragment.strip_prefix('^') {
+            block.to_lowercase()
+        } else {
+            super::resolve::normalize_heading_key(&fragment).to_lowercase()
+        };
+        heading_anchors
+            .get(&(route_key.clone(), normalized.clone()))
+            .or_else(|| {
+                heading_anchors.iter().find_map(
+                    |((route, fragment), anchor)| {
+                        (route == &route_key && fragment == &normalized)
+                            .then_some(anchor)
+                    },
+                )
+            })
+    } else {
+        record_anchors.get(&route_key)
+    };
+    if let Some(anchor) = anchor {
+        *target = ViewLinkTarget::Internal(anchor.identity.clone());
+    }
+}
+
+fn route_and_fragment(uri: &str) -> Option<(String, Option<String>)> {
+    let encoded = uri.split_once("&file=")?.1.split('&').next()?;
+    let decoded =
+        crate::native::highlights_ref::clip_url::percent_decode(encoded);
+    let (route, fragment) = decoded
+        .split_once('#')
+        .map_or((decoded.as_str(), None), |(route, fragment)| {
+            (route, Some(fragment.to_string()))
+        });
+    let route = route
+        .strip_suffix(".md")
+        .or_else(|| route.strip_suffix(".MD"))
+        .unwrap_or(route)
+        .to_string();
+    Some((route, fragment))
+}
+
+use chrono::Datelike;
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::PathBuf};
+
+    use super::*;
+    use crate::native::highlights_ref::note_snapshot::{
+        classify_target, project_obsidian_syntax, serialize_projected_markdown,
+        SnapshotTarget, SourceStore,
+    };
+
+    const DATE: NaiveDate = match NaiveDate::from_ymd_opt(2026, 12, 3) {
+        Some(date) => date,
+        None => panic!("snapshot date"),
+    };
+
+    fn album_file() -> String {
+        "---\ntype: [[album]]\nparent: [[Area]]\nsummary: A synthetic grouped collection.\nindex_group_by: section\nrecord:\n  noun: zettel\n  label: Zettel\n  plural: zettels\n  dated_notes: true\n  fields:\n    section:\n      required: true\n      values:\n        memory: \"🧠 Memory\"\n        tools: \"🛠️ Tools\"\n        art: \"🎨 Art\"\n    status:\n      values:\n        seed: \"🌱 Seed\"\n        draft: \"📝 Draft\"\n    claim: {}\n    district: {}\n---\n# 📇 Synthetic Album\n\nThe album intro.\n"
+            .to_string()
+    }
+
+    fn record(
+        title: &str,
+        section: &str,
+        status: Option<&str>,
+        claim: &str,
+        body: &str,
+    ) -> String {
+        let mut frontmatter = format!(
+            "---\ntype: [[record]]\ntitle: \"{title}\"\nparent: [[eat]]\nsection: {section}\n"
+        );
+        if let Some(status) = status {
+            frontmatter.push_str(&format!("status: {status}\n"));
+        }
+        if !claim.is_empty() {
+            frontmatter.push_str(&format!("claim: {claim}\n"));
+        }
+        frontmatter.push_str("---\n");
+        format!("{frontmatter}{body}")
+    }
+
+    fn synthetic_files() -> Vec<(String, String)> {
+        let long_claim = "A careful claim contains a literal \\< sign and remains readable after the field serializer escapes it exactly once."
+            .to_string();
+        vec![
+            ("Area.md".to_string(), "---\ntype: [[area]]\n---\n# Food\n".to_string()),
+            ("eat.md".to_string(), album_file()),
+            (
+                "eat/r1.md".to_string(),
+                record(
+                    "Long Claim",
+                    "memory",
+                    Some("seed"),
+                    &format!("|\n  {long_claim}"),
+                    "## Details\nA heading target for same-album fragment links.\n",
+                ),
+            ),
+            (
+                "eat/r2.md".to_string(),
+                record("Claim Stub", "memory", Some("draft"), "...", ""),
+            ),
+            (
+                "eat/r3.md".to_string(),
+                record(
+                    "Body Card",
+                    "tools",
+                    Some("seed"),
+                    "",
+                    "[[eat|↑ Eat]]\n\n- 2025-12-01: dated note lead\n\n## Body Details\nA same-album jump to [[eat/r1]] and a fragment jump to [[eat/r1#Details]].\n\n```rust\nfn sample() {}\n```\n\n![Cover](cover.svg)\n\n## Source\n\n```text\nlegacy source dump\n```\n",
+                ),
+            ),
+            (
+                "eat/r4.md".to_string(),
+                record("Compact Row", "tools", Some("draft"), "", ""),
+            ),
+            (
+                "eat/r5.md".to_string(),
+                record("Bare Row", "tools", None, "", ""),
+            ),
+            (
+                "eat/r6.md".to_string(),
+                "---\ntitle: [broken\n---\n# Invalid YAML Record\n".to_string(),
+            ),
+            (
+                "eat/cover.svg".to_string(),
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect width=\"10\" height=\"10\"/></svg>\n".to_string(),
+            ),
+        ]
+    }
+
+    fn project_fixture(
+        files: Vec<(String, String)>,
+        target: &str,
+    ) -> (String, AlbumProjectionPlan) {
+        let temp = tempfile::tempdir().expect("vault fixture");
+        for (relative, text) in files {
+            let path = temp.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent"))
+                .expect("make parent");
+            fs::write(path, text).expect("write fixture");
+        }
+        let root = temp.path().canonicalize().expect("canonical root");
+        let mut store = SourceStore::open(&root).expect("open source store");
+        let display_path = root.join(target).to_string_lossy().into_owned();
+        let note = match classify_target(&mut store, &display_path)
+            .expect("classify target")
+        {
+            SnapshotTarget::VaultNote(note) => note,
+            other => panic!("expected vault note, got {other:?}"),
+        };
+        let mut attachments = AttachmentIndex::new(root.clone());
+        let settings = SnapshotSettings::read(&root);
+        let syntax = project_obsidian_syntax(
+            &mut store,
+            &mut attachments,
+            &note.identity,
+            &settings,
+        )
+        .expect("project root syntax");
+        let stem = target
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .strip_suffix(".md")
+            .unwrap_or(target);
+        let title = super::super::plan::select_title(&syntax, stem, None);
+        let projection = project_album_snapshot(
+            &mut store,
+            &note,
+            &settings,
+            DATE,
+            None,
+            false,
+            &[],
+            &syntax,
+            title,
+        )
+        .expect("project album edition")
+        .expect("edition route");
+        let output = serialize_projected_markdown(&projection.projection.view)
+            .expect("serialize edition");
+        let normalized = output.replace(
+            &format!(
+                "vault={}",
+                super::super::resolve::percent_encode(store.vault_name())
+            ),
+            "vault=VAULT",
+        );
+        (normalized, projection)
+    }
+
+    fn assert_golden(actual: &str, name: &str) {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/note_snapshot")
+            .join(format!("{name}.projected.md"));
+        if std::env::var_os("BOB_UPDATE_GOLDENS").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+        {
+            fs::write(&path, actual).expect("write album projection golden");
+            return;
+        }
+        let expected = fs::read_to_string(&path).unwrap_or_else(|error| {
+            panic!("read album projection golden {}: {error}", path.display());
+        });
+        assert_eq!(
+            actual,
+            expected,
+            "album projection golden: {}",
+            path.display()
+        );
+    }
+
+    #[test]
+    fn album_synthetic_projection_golden() {
+        let (output, plan) = project_fixture(synthetic_files(), "eat.md");
+        assert_eq!(plan.source_kind, "album");
+        assert_eq!(plan.album.kind, EditionKind::Album);
+        assert_eq!(plan.album.record_anchor_ids.len(), 6);
+        assert!(output.contains("bob-kind: album"));
+        assert!(!output.contains("legacy source dump"));
+        assert!(output.contains("#rec-r1"));
+        assert!(output.contains("#rec-r1--details"));
+        assert_golden(&output, "album-synthetic");
+    }
+
+    #[test]
+    fn stale_callout_projection_golden_uses_folder_membership() {
+        let mut files = synthetic_files();
+        let album = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat.md")
+            .expect("album fixture");
+        album.1.push_str(
+            "\n## Records\n> [!records] 1 zettel\n> - [[eat/r1|Long Claim]]\n",
+        );
+        let (output, plan) = project_fixture(files, "eat.md");
+        assert_eq!(plan.album.record_anchor_ids.len(), 6);
+        assert!(output.contains("Compact Row"));
+        assert_golden(&output, "album-stale-callout");
+    }
+
+    #[test]
+    fn record_edition_projection_golden() {
+        let (output, plan) = project_fixture(synthetic_files(), "eat/r1.md");
+        assert_eq!(plan.source_kind, "record");
+        assert_eq!(plan.album.kind, EditionKind::Record);
+        assert_eq!(plan.album.record_anchor_ids.len(), 1);
+        assert!(output.contains("bob-kind: record"));
+        assert!(!output.contains(".bob-record}"));
+        assert_golden(&output, "record-edition");
+    }
+
+    #[test]
+    fn index_by_projection_golden_has_subgroups_and_missing_label() {
+        let mut files = vec![
+            (
+                "Area.md".to_string(),
+                "---\ntype: [[area]]\n---\n# Food\n".to_string(),
+            ),
+            (
+                "eat.md".to_string(),
+                album_file().replace(
+                    "index_group_by: section",
+                    "index_group_by: section\nindex_by: district",
+                ),
+            ),
+        ];
+        for index in 0..13 {
+            let district = if index == 12 {
+                String::new()
+            } else if index < 7 {
+                "district: downtown\n".to_string()
+            } else {
+                "district: uptown\n".to_string()
+            };
+            let mut note = record(
+                &format!("Place {index:02}"),
+                "memory",
+                Some("seed"),
+                "",
+                "",
+            );
+            note = note.replace(
+                "status: seed\n",
+                &format!("status: seed\n{district}"),
+            );
+            files.push((format!("eat/r{index:02}.md"), note));
+        }
+        let (output, _) = project_fixture(files, "eat.md");
+        assert!(output.contains(".bob-subgroup"));
+        assert!(output.contains("No District"));
+        assert_golden(&output, "album-index-by");
+    }
+}

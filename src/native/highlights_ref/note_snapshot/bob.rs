@@ -270,6 +270,9 @@ fn apply_to_block(block: &mut Block, context: &BobTaskContext) {
         Block::Heading(heading) => {
             apply_to_inlines(&mut heading.content, context);
         }
+        Block::MicroHeading { content, .. } => {
+            apply_to_inlines(content, context);
+        }
         Block::LabeledRow { label, items } => {
             apply_to_inlines(label, context);
             for item in items {

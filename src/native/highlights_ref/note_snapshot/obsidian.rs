@@ -3535,6 +3535,9 @@ mod tests {
                 heading.level.marker(),
                 flatten_inlines(&heading.content)
             ),
+            Block::MicroHeading { content, .. } => {
+                format!("MH:{}", flatten_inlines(content))
+            }
             Block::Task(task) => format!(
                 "T:{}:{}",
                 task.status.as_str(),
@@ -5042,6 +5045,7 @@ mod tests {
             assets: projection.assets.clone(),
             summary: SnapshotSummary::default(),
             warnings: Vec::new(),
+            edition: None,
             anchors,
         }
     }

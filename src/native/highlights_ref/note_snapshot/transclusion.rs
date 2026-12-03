@@ -77,6 +77,87 @@ pub(crate) struct SnapshotProjection {
     pub title_candidate: Option<TitleCandidate>,
 }
 
+/// One projected edition body, retaining the normal Obsidian semantics and
+/// one-level embed expansion while allowing the album assembler to choose its
+/// surrounding card structure.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct EditionBodyProjection {
+    pub blocks: Vec<Block>,
+    pub anchors: Vec<SnapshotAnchor>,
+    pub assets: Vec<SnapshotAsset>,
+    pub summary: SnapshotSummary,
+    pub warnings: Vec<SnapshotWarning>,
+}
+
+pub(crate) fn project_edition_body<L: SourceLoader>(
+    store: &mut SourceStore<L>,
+    attachments: &mut AttachmentIndex,
+    identity: &SourceIdentity,
+    full_source: &[u8],
+    selected_text: &str,
+    settings: &SnapshotSettings,
+) -> Result<EditionBodyProjection, String> {
+    let syntax = project_obsidian_syntax_selection(
+        store,
+        attachments,
+        identity,
+        full_source,
+        selected_text,
+        1,
+        settings,
+    )?;
+    let SyntaxProjection {
+        mut blocks,
+        pending_embeds,
+        warnings,
+        anchors,
+        assets,
+        links_resolved,
+        links_unresolved,
+        ..
+    } = syntax;
+    let mut expander =
+        Expander::new(store, attachments, settings, identity.clone(), anchors);
+    expander.warnings = warnings;
+    expander.asset_paths.extend(
+        assets
+            .iter()
+            .map(|asset| asset.canonical_source_path.clone()),
+    );
+    expander.assets = assets;
+    expander.summary.links.resolved = links_resolved;
+    expander.summary.links.unresolved = links_unresolved;
+    let mut request_index = 0;
+    expander.expand_blocks(
+        &mut blocks,
+        &pending_embeds,
+        identity,
+        &mut request_index,
+        true,
+    );
+    let mut anchors = Vec::new();
+    collect_block_anchors(&blocks, &mut anchors);
+    expander.summary.assets = unique_asset_count(&expander.assets) as u64;
+    expander.summary.missing_images = expander
+        .warnings
+        .iter()
+        .filter(|warning| {
+            matches!(
+                warning.kind,
+                SnapshotWarningKind::MissingImage
+                    | SnapshotWarningKind::AmbiguousImage
+            )
+        })
+        .count() as u64;
+    Ok(EditionBodyProjection {
+        blocks,
+        anchors,
+        assets: expander.assets,
+        summary: expander.summary,
+        warnings: expander.warnings,
+    })
+}
+
 /// Project a classified note with one shared source cache and attachment index.
 ///
 /// The returned source record is the exact cached root byte slice used for its digest;
@@ -340,6 +421,7 @@ pub(crate) fn project_snapshot_from_syntax<L: SourceLoader>(
         assets: expander.assets,
         summary,
         warnings: expander.warnings,
+        edition: None,
         anchors,
     };
     Ok(SnapshotProjection {
@@ -1716,6 +1798,7 @@ fn heading_rank(level: HeadingLevel) -> usize {
 fn block_has_visible_content(block: &Block) -> bool {
     match block {
         Block::Heading(_) => false,
+        Block::MicroHeading { .. } => true,
         Block::Paragraph(content) | Block::EmptyState(content) => {
             !plain_inline_text(content).is_empty()
                 || inline_has_visible_content(content)
@@ -1987,6 +2070,10 @@ fn collect_block_anchors(blocks: &[Block], anchors: &mut Vec<SnapshotAnchor>) {
                 anchors.push(heading.anchor.clone());
                 collect_inline_anchors(&heading.content, anchors);
             }
+            Block::MicroHeading { anchor, content } => {
+                anchors.push(anchor.clone());
+                collect_inline_anchors(content, anchors);
+            }
             Block::Task(task) => {
                 if let Some(anchor) = &task.anchor {
                     anchors.push(anchor.clone());
@@ -2173,6 +2260,14 @@ fn remap_block_anchors(
                 }
                 remap_inline_anchors(&mut heading.content, mapping);
             }
+            Block::MicroHeading { anchor, content } => {
+                if let Some(mapped) =
+                    mapping.get(&(anchor.identity.clone(), anchor.id.clone()))
+                {
+                    *anchor = mapped.clone();
+                }
+                remap_inline_anchors(content, mapping);
+            }
             Block::Task(task) => {
                 if let Some(original) = &task.anchor
                     && let Some(anchor) = mapping
@@ -2284,6 +2379,13 @@ fn rewrite_local_links(
             }
             Block::Heading(heading) => rewrite_inlines(
                 &mut heading.content,
+                source,
+                local_anchors,
+                full_index,
+                vault_name,
+            ),
+            Block::MicroHeading { content, .. } => rewrite_inlines(
+                content,
                 source,
                 local_anchors,
                 full_index,
@@ -3432,6 +3534,10 @@ parent: \"[[area]]\"\n\
                 Block::Heading(heading) => {
                     output.push(flatten(&heading.content));
                     view_inlines(&heading.content, output);
+                }
+                Block::MicroHeading { content, .. } => {
+                    output.push(flatten(content));
+                    view_inlines(content, output);
                 }
                 Block::Task(task) => {
                     output.push(flatten(&task.content));

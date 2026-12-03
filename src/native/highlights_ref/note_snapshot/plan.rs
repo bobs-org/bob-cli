@@ -4,6 +4,7 @@ use chrono::NaiveDate;
 use serde_yaml::Value as YamlValue;
 
 use super::{
+    album_projection::project_album_snapshot,
     classify::{ClassifiedNote, NoteKind, SourceLoader, SourceStore},
     obsidian::{project_obsidian_syntax, SnapshotSettings},
     resolve::AttachmentIndex,
@@ -55,6 +56,8 @@ pub(crate) struct SnapshotPlan {
     pub parent_default_reason: Option<String>,
     pub summary: SnapshotSummary,
     pub warnings: Vec<SnapshotWarning>,
+    /// Edition coverage and counters consumed by the create integration.
+    pub album: Option<super::album_projection::AlbumEditionSummary>,
 }
 
 /// Select defaults and build the snapshot projection from one cached syntax pass.
@@ -88,8 +91,9 @@ pub(crate) fn plan_snapshot<L: SourceLoader>(
         .ok_or_else(|| {
             format!("note route has no filename stem: {}", note.identity.route)
         })?;
+    let selected_title = select_title(&syntax, source_stem, title_override);
     let (display_title, title_source, consumed_title_heading) =
-        select_title(&syntax, source_stem, title_override);
+        selected_title.clone();
     let identity_title = if title_source == SnapshotTitleSource::Override {
         display_title.clone()
     } else {
@@ -105,6 +109,44 @@ pub(crate) fn plan_snapshot<L: SourceLoader>(
         )
     })?;
     let source_digest = syntax.parsed.sha256.clone();
+    if matches!(note.kind, NoteKind::Album | NoteKind::Record)
+        && let Some(edition) = project_album_snapshot(
+            store,
+            &note,
+            settings,
+            snapshot_date,
+            title_override,
+            include_closed,
+            section_names,
+            &syntax,
+            selected_title,
+        )?
+    {
+        let projected_markdown =
+            serialize_projected_markdown(&edition.projection.view)
+                .map_err(|error| format!("serialize note snapshot: {error}"))?;
+        let summary = edition.projection.view.summary.clone();
+        let warnings = edition.projection.view.warnings.clone();
+        return Ok(SnapshotPlan {
+            note,
+            projection: edition.projection,
+            projected_markdown,
+            source_markdown,
+            source_digest: edition.source_digest,
+            source_kind: edition.source_kind,
+            display_title: edition.display_title,
+            identity_title: edition.identity_title,
+            title_source: edition.title_source,
+            consumed_title_heading: edition.consumed_title_heading,
+            snapshot_date,
+            dated_stem,
+            parent: Some(parent),
+            parent_default_reason,
+            summary,
+            warnings,
+            album: Some(edition.album),
+        });
+    }
     let masthead = note_masthead(
         &note,
         &identity_title,
@@ -222,6 +264,10 @@ pub(crate) fn plan_snapshot<L: SourceLoader>(
         NoteKind::Ordinary => "note",
         NoteKind::Area => "area",
         NoteKind::Project | NoteKind::TerminalProject => "project",
+        NoteKind::Album => "album",
+        // A record without a resolvable parent album falls back to the
+        // ordinary-note rendering path.
+        NoteKind::Record => "note",
     };
 
     Ok(SnapshotPlan {
@@ -241,6 +287,7 @@ pub(crate) fn plan_snapshot<L: SourceLoader>(
         parent_default_reason,
         summary,
         warnings,
+        album: None,
     })
 }
 
@@ -316,7 +363,7 @@ fn count_section_tasks(
     }
 }
 
-fn select_title(
+pub(super) fn select_title(
     syntax: &super::obsidian::SyntaxProjection,
     source_stem: &str,
     title_override: Option<&str>,

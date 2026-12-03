@@ -2488,6 +2488,11 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             .join("tests/fixtures/note_snapshot/album-record.projected.md")
     }
 
+    fn album_synthetic_path() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/note_snapshot/album-synthetic.projected.md")
+    }
+
     fn album_fixture_ids(path: &Path) -> (Vec<String>, Vec<String>) {
         let text = fs::read_to_string(path).expect("read album fixture");
         let mut groups = Vec::new();
@@ -2741,6 +2746,54 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
                 .expect("pdffonts");
             let text = String::from_utf8_lossy(&out.stdout);
             assert!(!text.contains("Type 3"), "pdffonts Type 3: {text}");
+        }
+    }
+
+    #[test]
+    fn album_synthetic_renders_with_every_record_destination() {
+        if super::super::super::create::pandoc_command().is_none() {
+            eprintln!("skipping album synthetic render: pandoc is required");
+            return;
+        }
+        if std::process::Command::new("xelatex")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping album synthetic render: xelatex is required");
+            return;
+        }
+        if skip_if_missing_note_profile_packages("album synthetic render") {
+            return;
+        }
+        let temp = tempfile::tempdir().expect("tempdir");
+        let scratch = temp.path().join("scratch");
+        fs::create_dir_all(&scratch).expect("scratch");
+        stage_synthetic_image(&scratch);
+        let filters = write_filters_for_render(&scratch);
+        let projected = fs::read_to_string(album_synthetic_path())
+            .expect("album fixture")
+            .replace("assets/1.svg", "assets/quay_crane.png");
+        let outcome =
+            render_note_pdf(&projected, &scratch, &filters, &test_meta())
+                .expect("render album synthetic fixture");
+        assert!(
+            outcome.warnings.is_empty(),
+            "no overfull and no tripwire: {:?}",
+            outcome.warnings
+        );
+        let document =
+            lopdf::Document::load(&outcome.pdf).expect("load album PDF");
+        let (_, records) = album_fixture_ids(&album_synthetic_path());
+        let destinations =
+            crate::native::highlights_ref::pdf_dests::named_dest_pages(
+                &document,
+            );
+        for record in records {
+            assert!(
+                destinations.contains_key(&record),
+                "record destination {record} exists: {destinations:?}"
+            );
         }
     }
 
