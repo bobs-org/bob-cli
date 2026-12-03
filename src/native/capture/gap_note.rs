@@ -139,7 +139,6 @@ pub(super) fn apply_follow(
         &after_day,
         &pre_join,
         &after_sections,
-        &policy,
         FollowScope::Write,
     );
     let warnings = spent_warnings(&plan, &pre_join);
@@ -162,7 +161,7 @@ pub(super) fn finish_gap_note(
     batch: &PlannedCaptureBatch,
     request: &CaptureRequest,
     written: Option<GapNoteWrittenJson>,
-    moves: Vec<FollowMove>,
+    mut moves: Vec<FollowMove>,
     warnings: Vec<CaptureWarning>,
 ) -> (Option<CaptureGapNoteJson>, Vec<CaptureWarning>) {
     let threshold = offer_threshold();
@@ -173,6 +172,7 @@ pub(super) fn finish_gap_note(
     };
     if written.is_some() {
         offer = None;
+        relocate_move_lines(batch, request, &mut moves);
     }
     let moved: Vec<GapNoteMovedJson> = moves
         .into_iter()
@@ -213,6 +213,35 @@ pub(super) fn finish_gap_note(
         }),
     };
     (json, warnings)
+}
+
+/// Point each move's receipt line at its row in the final staged day
+/// file. `-g` stages after the follow step and can insert a row above a
+/// moved note, so the follow plan's line may be one row short. Only the
+/// Gaps rows are reparsed; the day span is not recomputed.
+fn relocate_move_lines(
+    batch: &PlannedCaptureBatch,
+    request: &CaptureRequest,
+    moves: &mut [FollowMove],
+) {
+    if moves.is_empty() {
+        return;
+    }
+    let day_file = pomodoro::day_file_for(&request.bob_dir);
+    let Some(file) = day_file_ref(&batch.text_files, &day_file) else {
+        return;
+    };
+    let rows = notes_from(&file.updated_target);
+    for movement in moves.iter_mut() {
+        let Ok(pin) = u16::try_from(movement.to) else {
+            continue;
+        };
+        if let Some(row) = rows.iter().find(|row| {
+            row.kind == GapRowKind::Note && row.minutes == Some(pin)
+        }) {
+            movement.line = row.line;
+        }
+    }
 }
 
 /// Covered warnings for the spent notes: attached before, still covered

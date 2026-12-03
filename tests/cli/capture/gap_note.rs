@@ -434,6 +434,22 @@ fn dash_g_writes_while_a_move_lands() {
             && day_after.contains("- **0900** lunch"),
         "move and -g land together: {day_after}"
     );
+    // The -g row sorts above the moved row, so both receipts must name
+    // their rows in the final committed file.
+    let line_of = |needle: &str| {
+        day_after
+            .lines()
+            .position(|line| line == needle)
+            .map(|index| index + 1)
+            .expect("row present")
+    };
+    assert!(line_of("- **0900** lunch") < line_of("- **1210** breakfast"));
+    assert_eq!(
+        gap["written"]["line"],
+        line_of("- **0900** lunch"),
+        "{json}"
+    );
+    assert_eq!(moved[0]["line"], line_of("- **1210** breakfast"), "{json}");
 }
 
 #[test]

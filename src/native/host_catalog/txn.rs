@@ -941,8 +941,7 @@ pub(crate) fn apply_and_commit<T>(
     // Refuse stale deletes before the first write, including when the write
     // batch itself is empty.
     if let Err(error) = deps.validate(vault).and_then(|()| {
-        validate_removals(&removals)
-            .map_err(|message| changed_after_planning(message))
+        validate_removals(&removals).map_err(changed_after_planning)
     }) {
         let stale = error.typed == Some(CaptureFailureKind::NoteChanged);
         return Err(failure(

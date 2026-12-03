@@ -318,6 +318,16 @@ pub(crate) const ENTRIES: &[Row] = &[
         )
     },
     Row {
+        ..reads(
+            "gaps-check",
+            &["gaps", "check"],
+            "Check today's Gap Notes",
+            &["gaps", "check", "lint", "notes", "covered"],
+            Presentation::Report,
+            60,
+        )
+    },
+    Row {
         slots: &[("NOTE", "area-note"), ("note", "area-note")],
         ..reads(
             "ready",

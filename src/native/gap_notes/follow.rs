@@ -119,10 +119,8 @@ pub(crate) fn plan_with_joins(
     after_day: &DaySpan,
     after_join: &Join,
     after_sections: &[GapsSection],
-    policy: &DaySpanPolicy,
     scope: FollowScope,
 ) -> FollowPlan {
-    let _ = policy;
     plan_with_computed_ref(
         before,
         after,
@@ -282,8 +280,7 @@ fn plan_with_computed_ref(
 
 fn attached_map(join: &Join) -> BTreeMap<i64, StretchInfo> {
     let mut map: BTreeMap<i64, StretchInfo> = BTreeMap::new();
-    for (gap_start, gap_end, notes) in &join.attached {
-        let _ = (gap_start, gap_end);
+    for (_, _, notes) in &join.attached {
         for note in notes {
             map.entry(note.at).or_insert_with(|| StretchInfo {
                 end: note.end,
@@ -395,13 +392,10 @@ fn write_slice_end(
     pre_end: i64,
 ) -> Option<(i64, bool)> {
     if live_contains(after_day, candidate) {
-        let (since, live_end) = match &after_day.live {
-            Some(LiveView::OpenGap { since, minutes, .. }) => {
-                (*since, *since + *minutes)
-            }
+        let live_end = match &after_day.live {
+            Some(LiveView::OpenGap { since, minutes, .. }) => *since + *minutes,
             _ => return None,
         };
-        let _ = since;
         let next_pin = after_join
             .live
             .iter()
@@ -516,20 +510,12 @@ fn ledger_moves_for(
 
     let mut winners: BTreeSet<i64> = BTreeSet::new();
     for (session_key, pins) in &by_session {
-        let (session_start, session_end, _) = *session_key;
+        let (_, session_end, _) = *session_key;
         let mut qualified: Vec<i64> = pins
             .iter()
             .copied()
             .filter(|pin| {
-                ledger_proven(
-                    *pin,
-                    session_start,
-                    session_end,
-                    &sessions,
-                    day,
-                    join,
-                    sections,
-                )
+                ledger_proven(*pin, session_end, &sessions, day, join, sections)
             })
             .collect();
         qualified.sort_unstable();
@@ -541,9 +527,8 @@ fn ledger_moves_for(
     winners
         .into_iter()
         .filter_map(|pin| {
-            let (start, end, _) =
+            let (_, end, _) =
                 session_of.get(&pin).copied().unwrap_or((pin, pin, 0));
-            let _ = start;
             Some(FollowMove {
                 from: pin,
                 to: end,
@@ -566,14 +551,12 @@ fn ledger_moves_for(
 
 fn ledger_proven(
     pin: i64,
-    session_start: i64,
     session_end: i64,
     sessions: &[(i64, i64)],
     day: &DaySpan,
     join: &Join,
     sections: &[GapsSection],
 ) -> bool {
-    let _ = session_start;
     let destination = session_end;
     // No session starts strictly inside (pin, destination). Stacked or
     // swallowed sessions stay unproven.
@@ -679,7 +662,7 @@ fn apply_moves(
                 updated = next;
                 accepted.push((from, to, basis));
             }
-            Err(error) => {
+            Err(_) => {
                 // Stretches are disjoint, so a refusal means the ledger
                 // changed under the plan. A taken destination keeps a
                 // write-basis note spent; ledger-basis notes just drop.
@@ -688,8 +671,7 @@ fn apply_moves(
                         final_text(&updated, from).unwrap_or_else(|| {
                             format!("gap note at {}", format_pin(from))
                         });
-                    let line = cover_line(after_day, &updated, from);
-                    let _ = error;
+                    let line = cover_line(&updated, from);
                     if !spent.iter().any(|entry| entry.at == from) {
                         spent.push(FollowSpent {
                             at: from,
@@ -782,7 +764,7 @@ fn format_pin(pin: i64) -> String {
     format!("{:02}:{:02}", pin.div_euclid(60), pin.rem_euclid(60))
 }
 
-fn cover_line(_day: &DaySpan, updated: &str, pin: i64) -> usize {
+fn cover_line(updated: &str, pin: i64) -> usize {
     let needle = u16::try_from(pin).ok();
     let Some(needle) = needle else {
         return 0;
@@ -843,10 +825,6 @@ mod tests {
             now,
             None,
         )
-    }
-
-    fn policy_past() -> DaySpanPolicy {
-        DaySpanPolicy::past(NaiveDate::from_ymd_opt(2026, 12, 1).expect("date"))
     }
 
     #[test]
@@ -913,7 +891,6 @@ mod tests {
         let proven = proven_move(contents, &policy_today(12 * 60), 540);
         assert!(proven.is_some());
         assert_eq!(proven.expect("move").to, 550);
-        let _ = policy_past();
     }
 
     fn hhmm_to_minutes(id: &str, text: &str) -> i64 {
@@ -1157,7 +1134,6 @@ mod tests {
             &after_day,
             &after_join,
             &after_sections,
-            &policy,
             FollowScope::Write,
         );
         assert!(planned.moves.is_empty());
@@ -1199,7 +1175,6 @@ mod tests {
             &after_day,
             &after_join,
             &after_sections,
-            &policy,
             FollowScope::Write,
         );
         assert_eq!(planned.moves.len(), 1);

@@ -348,7 +348,9 @@ the followed ledger. The follow step runs only when the day file changed,
 with the write basis, and writes the move back into the staged day file
 so it commits atomically. It reuses the before/after joins that
 `gap_note_covered` already computes and reuses the post-write day for
-move receipts, so the lane gains no extra day-span work.
+move receipts, so the lane gains no extra day-span work. Each
+`moved[].line` names the row in the final committed file, after any
+`-g` row sorted above it.
 
 Human output prints one dim line per move after the success lines and
 before the offer hint: `◦ gap note 11:55 → 12:10 · More procrastinating
