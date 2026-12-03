@@ -795,6 +795,14 @@ const LOGS_MEMBERS: &[Member] = &[Member {
 
 const GAPS_MEMBERS: &[Member] = &[
     Member {
+        name: "check",
+        about: "Check Gap Notes for a day or Stats range",
+        leaf: Leaf {
+            native_command: NativeCommand::GapsCheck,
+            script_command: None,
+        },
+    },
+    Member {
         name: "list",
         about: "List Gap Time and notes for one day (default)",
         leaf: Leaf {
@@ -824,6 +832,9 @@ const GAPS_AFTER_HELP: &str = "\
 Bare `bob gaps` lists today's gaps and notes.
 
 Examples:
+  bob gaps check                  Check today's Gap Notes
+  bob gaps check -D yesterday    Inspect yesterday's notes
+  bob gaps check -r 30d          Check a Stats range
   bob gaps                         Show today's Gap Time ribbon
   bob gaps list -D yesterday       Inspect another day
   bob gaps list -u                 Show unnoted gaps worth a note
@@ -2956,6 +2967,7 @@ mod tests {
             NativeCommand::ClipboardStatus,
             NativeCommand::Completion,
             NativeCommand::Freshness,
+            NativeCommand::GapsCheck,
             NativeCommand::GapsList,
             NativeCommand::GapsNote,
             NativeCommand::GapsOffer,

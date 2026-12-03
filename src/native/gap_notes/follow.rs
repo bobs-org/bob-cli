@@ -150,9 +150,12 @@ pub(crate) fn proven_move(
     policy: &DaySpanPolicy,
     pin: i64,
 ) -> Option<FollowMove> {
-    let (day, join, sections) = join_for(contents, policy);
-    let moves = ledger_moves(&day, &join, &sections);
-    moves.into_iter().find(|candidate| candidate.from == pin)
+    plan(None, contents, policy, FollowScope::Repair)
+        .moves
+        .into_iter()
+        .find(|candidate| {
+            candidate.from == pin && candidate.basis == FollowBasis::Ledger
+        })
 }
 
 fn join_for(

@@ -5,13 +5,12 @@ description: Machine-readable Bob output contracts.
 
 # JSON outputs
 
-Examples use an isolated synthetic vault (`HOME`/`XDG_*`,
-`BOB_NOW='2026-10-20 12:00:00'`, `TZ=UTC`).
+Examples: `BOB_NOW`, `TZ=UTC`.
 
 ## Framing
 
-JSON is stdout, chatter stderr; usage errors exit 2.
-Tables list versions. Some helper errors are unversioned
+JSON is stdout; chatter is stderr. Usage errors exit 2.
+Some helper errors are unversioned
 `{"ok":false,"error":"…"}`.
 
 `…` marks omitted fields.
@@ -420,7 +419,8 @@ defines actions, eligibility, and errors.
 | `bob freshness` and `bob freshness list` | `-f json` | Review queue (`config` stages/limits; per-row `keeps`/`decide`/`stage`/`stage_rank`/`stage_total`) | `schema_version: 16` | [Freshness](../freshness.md) |
 | `bob freshness seed` | `-f json` | Seed dry-run: stamped counts, buckets, skipped | `schema_version: 16` | [Freshness](../freshness.md) |
 | `bob gaps list` | `-f json` | `day_span`, `gaps[]` with note slices, `covered`, `outside`, `warnings`; `-r` adds `range` and `by_note` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
-| `bob gaps note` | `-f json` | `date`, `note` (null after clear), `replaced`, `cleared`, `dry_run` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
+| `bob gaps check` | `-f json` | `days[]` findings and summary counts | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
+| `bob gaps note` | `-f json` | `date`, `note`, operation flags; moves add `moved_from` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
 | `bob gaps offer` | `-f json` | `threshold_minutes`, `offer` (object or null); read-only | `schema_version: 1` | [Gap Notes](../gap-notes.md#offer-rule) |
 | `bob walks` | `-f json` | `s`/`w`/`b` attention (`available`, `attention`, `tier`, `label`; family extras) | `schema_version: 1` | [Walk attention](../walks.md) |
 | `bob stats overview` | `-f json` | Glance plus `gap_time`, including phrase totals in `by_note` | `schema_version: 1` | [Stats](../stats.md) |
@@ -574,8 +574,6 @@ These public non-JSON formats use their own flags.
 | Table | `bob plugins -f table`, `bob gkeep -f table`, `bob gcal calendars -f table` | Human tables; the default for those families |
 | Markdown | `bob query -f markdown`, `bob ref find -f markdown`, `bob ref list -f markdown`, `bob ref show -f markdown` | Rendered notes output |
 | Paths | `bob query` default (`-f paths`) | Newline-separated vault paths |
-
-Adapters and on-disk state are outside this command-output index.
 
 ## Related
 

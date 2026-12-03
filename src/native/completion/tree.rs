@@ -125,6 +125,9 @@ impl NativeCommand {
             NativeCommand::Freshness => {
                 crate::native::freshness::cli::completion_command()
             }
+            NativeCommand::GapsCheck => {
+                crate::native::gap_notes::cli::check_command()
+            }
             NativeCommand::GapsList => {
                 crate::native::gap_notes::cli::list_command()
             }

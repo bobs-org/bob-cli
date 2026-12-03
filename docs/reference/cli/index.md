@@ -15,6 +15,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob capture`](capture.md) | Capture tasks, bullets, record notes, notebook notes, and Pomodoro commands into the vault |
 | [`bob freshness`](freshness.md) | Walk the tiered freshness review queue |
 | [`bob gaps`](gaps.md) | List Gap Time and write short notes about what filled gaps |
+| [`bob gaps check`](gaps.md#bob-gaps-check) | Check Gap Notes for a day or Stats range |
 | [`bob gaps list`](gaps.md#bob-gaps-list) | List Gap Time and notes for one day (default) |
 | [`bob gaps note`](gaps.md#bob-gaps-note) | Write, replace, or clear one Gap Note |
 | [`bob gaps offer`](gaps.md#bob-gaps-offer) | Client protocol: offer a Gap Note for a ledger line |

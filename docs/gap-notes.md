@@ -103,6 +103,22 @@ configuration](reference/configuration.md#gaps).
 
 ## CLI
 
+`bob gaps check [-b DIR] [-D DAY | -r RANGE] [-f human|json]` is a
+read-only lint for today's Gap Notes, one `-D` daily note, or every
+existing daily note in a Stats `-r` range (including today when the range
+contains it). `-D` and `-r` are mutually exclusive. A note without
+`## Gaps` has no findings. Exit status is 1 for any error, 0 for a clean
+or warning-only report, and 2 for usage errors.
+
+Each finding includes its code, severity, source line, pin when available,
+text, and explanation. Covered notes include their session; a ledger-proven
+move also includes `move_to` and an exact `bob gaps note -a FROM -m TO`
+command. Other covered and outside notes offer an exact clear command.
+Row errors name the line and require a hand edit. `future`, `too_long`, and
+`duplicate_section` are warnings; covered, outside, duplicate-pin, malformed,
+and indented-row findings are errors. Reconcile moves today's proven notes
+on its next run.
+
 `bob gaps` and `bob gaps list` show the selected daily note's colored
 timeline ribbon and one row per settled gap, plus today's live open tail.
 `-D/--date DAY` accepts `today`, `yesterday`, `YYYY-MM-DD`, `YYYYMMDD`,
@@ -110,7 +126,8 @@ or a canonical daily-note path. `-u/--unnoted` keeps only unnoted gaps at
 or above `gaps.note_prompt` (or five minutes when offers are off). Noted
 rows carry their text; covered and outside pins remain under **Not on a gap**
 with their reason. Only the first unnoted row shows the `bob gaps note`
-teaching hint.
+teaching hint. A covered row appends `→ HH:MM` when a move is proven, and
+the **Not on a gap** block ends with a hint to run `bob gaps check`.
 
 `-r/--range RANGE` adds **Where the gaps went** phrase totals. It uses Stats
 range syntax and includes complete displayed days only. Phrases share Log
@@ -122,7 +139,8 @@ by `unnoted`.
 `-f/--format json` returns schema version 1 with the shared `day_span`
 block, `gaps[]` entries and their note slices, `covered`, `outside`, and
 `warnings`. Each gap includes `noteworthy`; the separate live tail is
-marked `open`.
+marked `open`. A covered row gains `move_to` when the ledger proves a safe
+destination.
 
 `bob gaps note [OPTIONS] -- TEXT` writes one phrase to the selected day.
 Without `-a/--at HHMM`, Bob chooses the day's latest unnoted gap, including
@@ -131,6 +149,11 @@ replaces its text and keeps its children. `-c/--clear -a/--at HHMM` removes
 the note slice holding that pin; an exact-pin row can also be cleared after
 a later session covers it or moves it outside the span. `-d/--dry-run`
 previews without writing. `-D/--date DAY` enables past-day notes.
+
+`-m/--move-to HHMM` with `-a/--at FROM` moves one exact row and its child
+subtree to a free pin inside a gap. It cannot be combined with clear or
+TEXT. `-d/--dry-run` previews the move. A successful JSON receipt adds
+`moved_from`; other note operations omit it.
 
 The writer reports `gap_note_pin_covered`, `gap_note_outside_span`,
 `gap_note_future`, `gap_note_empty`, `gap_note_multiline`,

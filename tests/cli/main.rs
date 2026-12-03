@@ -19,6 +19,7 @@ mod dataview_oom;
 mod docs_reference;
 mod epipe;
 mod freshness;
+mod gap_notes_check;
 mod gap_notes_join;
 mod gap_notes_offer;
 mod help;

@@ -1,4 +1,4 @@
-//! `bob gaps list`, `bob gaps note`, and `bob gaps offer`.
+//! `bob gaps check`, `bob gaps list`, `bob gaps note`, and `bob gaps offer`.
 
 use std::{
     ffi::OsString,
@@ -31,6 +31,7 @@ use crate::native::{
 };
 
 const LIST_NAME: &str = "bob gaps list";
+const CHECK_NAME: &str = "bob gaps check";
 const NOTE_NAME: &str = "bob gaps note";
 const OFFER_NAME: &str = "bob gaps offer";
 const SCHEMA_VERSION: u32 = 1;
@@ -43,11 +44,19 @@ Examples:\n  \\
   bob gaps list -r 30d\n\n\
 See docs/gap-notes.md for the pin and read-time join contract.";
 
+const CHECK_AFTER_HELP: &str = "\
+Examples:\n  \\
+  bob gaps check\n  \\
+  bob gaps check -D yesterday -f json\n  \\
+  bob gaps check -r 30d\n\n\
+This command reads daily notes and never writes. See docs/gap-notes.md.";
+
 const NOTE_AFTER_HELP: &str = "\
 Examples:\n  \\
   bob gaps note -- lunch and school pickup\n  \\
   bob gaps note -a 1415 -- bob rabbit hole\n  \\
   bob gaps note -D yesterday -a 1210 -- lunch\n  \\
+  bob gaps note -a 1155 -m 1210\n  \\
   bob gaps note -a 1415 -c\n  \\
   bob gaps note -a 1415 -d -- lunch\n\n\
 Gap notes explain a gap; they never record or change time.";
@@ -95,6 +104,83 @@ struct CoveredEntry {
     session_end: String,
     session_name: Option<String>,
     session_line: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    move_to: Option<MoveTarget>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct MoveTarget {
+    at: String,
+    start: String,
+    end: String,
+    minutes: i64,
+    open: bool,
+}
+
+impl MoveTarget {
+    fn from_follow(movement: &super::follow::FollowMove) -> Self {
+        Self {
+            at: format_hhmm(movement.to),
+            start: format_hhmm(movement.start),
+            end: if movement.open {
+                "now".to_string()
+            } else {
+                format_hhmm(movement.end)
+            },
+            minutes: movement.minutes,
+            open: movement.open,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct CheckSession {
+    name: Option<String>,
+    start: String,
+    end: String,
+    line: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct CheckFinding {
+    code: String,
+    severity: String,
+    line: usize,
+    at: Option<String>,
+    text: String,
+    message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fix: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session: Option<CheckSession>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    move_to: Option<MoveTarget>,
+}
+
+#[derive(Debug, Serialize)]
+struct CheckDay {
+    date: String,
+    path: String,
+    findings: Vec<CheckFinding>,
+    #[serde(skip)]
+    note_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct CheckCounts {
+    days_checked: usize,
+    days_with_findings: usize,
+    errors: usize,
+    warnings: usize,
+    movable: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct CheckReport {
+    schema_version: u32,
+    ok: bool,
+    days: Vec<CheckDay>,
+    counts: CheckCounts,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -154,6 +240,8 @@ struct NoteReport {
     replaced: bool,
     cleared: bool,
     dry_run: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    moved_from: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -250,6 +338,45 @@ pub(crate) fn run_list(args: Vec<OsString>) -> i32 {
     }
 }
 
+pub(crate) fn run_check(args: Vec<OsString>) -> i32 {
+    let mut command = check_command();
+    let matches = match command.try_get_matches_from_mut(
+        iter::once(OsString::from(CHECK_NAME)).chain(args.iter().cloned()),
+    ) {
+        Ok(matches) => matches,
+        Err(error) => {
+            let json_mode = asks_for_json(&args);
+            let exit_code = error.exit_code();
+            print_clap_error(error, CHECK_NAME, json_mode);
+            return exit_code;
+        }
+    };
+    let json_mode = matches
+        .get_one::<String>("format")
+        .is_some_and(|format| format == "json");
+    match execute_check(&matches) {
+        Ok(report) => {
+            if json_mode {
+                print_json(&report);
+            } else {
+                print_check_human(
+                    &report,
+                    matches.get_one::<String>("range").is_some(),
+                );
+            }
+            if report.ok {
+                0
+            } else {
+                1
+            }
+        }
+        Err(error) => {
+            print_error(&error, CHECK_NAME, json_mode);
+            error.exit_code
+        }
+    }
+}
+
 pub(crate) fn run_note(args: Vec<OsString>) -> i32 {
     let mut command = note_command();
     let matches = match command.try_get_matches_from_mut(
@@ -331,6 +458,21 @@ pub(crate) fn list_command() -> ClapCommand {
         .after_help(LIST_AFTER_HELP)
 }
 
+pub(crate) fn check_command() -> ClapCommand {
+    ClapCommand::new(CHECK_NAME)
+        .about("Check Gap Notes against the daily ledger")
+        .long_about(
+            "Read Gap Notes for one day or a Stats range. Error findings include exact fix commands; proven covered notes can move to the remaining part of their gap. Exits 1 on errors, 0 when clean or warning-only, and never writes.",
+        )
+        .disable_help_flag(true)
+        .arg(bob_dir_arg())
+        .arg(date_arg().conflicts_with("range"))
+        .arg(format_arg())
+        .arg(help_arg())
+        .arg(range_arg().conflicts_with("date"))
+        .after_help(CHECK_AFTER_HELP)
+}
+
 pub(crate) fn note_command() -> ClapCommand {
     ClapCommand::new(NOTE_NAME)
         .about("Write or replace a Gap Note")
@@ -345,6 +487,7 @@ pub(crate) fn note_command() -> ClapCommand {
         .arg(dry_run_arg())
         .arg(format_arg())
         .arg(help_arg())
+        .arg(move_to_arg())
         .arg(text_arg())
         .after_help(NOTE_AFTER_HELP)
 }
@@ -410,6 +553,7 @@ fn execute_list(matches: &ArgMatches) -> Result<ListReport, GapError> {
     let contents = read_daily(&path)?;
     let threshold = load_threshold()?;
     let (day, join, as_of) = read_day(&contents, date, today, now, threshold);
+    let policy = day_policy(date, today, now);
     let display_join = join
         .clone()
         .unwrap_or_else(|| super::join::join(&day, &[], threshold));
@@ -432,6 +576,11 @@ fn execute_list(matches: &ArgMatches) -> Result<ListReport, GapError> {
                     session_end: format_hhmm(note.session_end),
                     session_name: note.session_name.clone(),
                     session_line: note.session_line,
+                    move_to: super::follow::proven_move(
+                        &contents, &policy, note.at,
+                    )
+                    .as_ref()
+                    .map(MoveTarget::from_follow),
                 })
                 .collect()
         })
@@ -496,6 +645,249 @@ fn execute_list(matches: &ArgMatches) -> Result<ListReport, GapError> {
     })
 }
 
+fn execute_check(matches: &ArgMatches) -> Result<CheckReport, GapError> {
+    let now = bob_env::current_datetime();
+    let today = now.date();
+    let vault = bob_dir(matches);
+    let dates = if let Some(range) = matches.get_one::<String>("range") {
+        let mut request =
+            stats::StatsRequest::new(vault.clone(), config::config_path())
+                .with_now(now);
+        request.range = Some(range.clone());
+        request.selection = MetricSelection::Overview;
+        let report = stats::compute(&request).map_err(|error| {
+            GapError::new("range_invalid", error.to_string()).with_hint(
+                "use a Stats range such as 7d, 4w, all, or START..END",
+            )
+        })?;
+        let mut dates = Vec::new();
+        if report.range.days > 0 {
+            let mut date = report.range.start;
+            while date <= report.range.end {
+                dates.push(date);
+                let Some(next) = date.succ_opt() else {
+                    break;
+                };
+                date = next;
+            }
+        }
+        if report.range.includes_today && !dates.contains(&today) {
+            dates.push(today);
+        }
+        dates
+    } else {
+        vec![resolve_day(matches, today)?]
+    };
+
+    let threshold = load_threshold()?;
+    let mut days = Vec::new();
+    for date in dates {
+        let relative = NoteSubject::day_path(date);
+        let path = vault.join(&relative);
+        let contents = match fs::read_to_string(&path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                continue;
+            }
+            Err(error) => {
+                return Err(GapError::io(format!(
+                    "read {}: {error}",
+                    path.display()
+                )));
+            }
+        };
+        let sections =
+            parse_all_sections(&contents.lines().collect::<Vec<_>>());
+        let note_count = sections
+            .iter()
+            .flat_map(|section| &section.rows)
+            .filter(|row| row.kind == super::parse::GapRowKind::Note)
+            .count();
+        let (day, join, _) = read_day(&contents, date, today, now, threshold);
+        let policy = day_policy(date, today, now);
+        let findings = check_findings(
+            &contents,
+            &sections,
+            &day,
+            join.as_ref(),
+            &policy,
+            date,
+            today,
+        );
+        days.push(CheckDay {
+            date: date.format("%Y-%m-%d").to_string(),
+            path: relative.to_string_lossy().replace('\\', "/"),
+            findings,
+            note_count,
+        });
+    }
+
+    let errors = days
+        .iter()
+        .flat_map(|day| &day.findings)
+        .filter(|finding| finding.severity == "error")
+        .count();
+    let warnings = days
+        .iter()
+        .flat_map(|day| &day.findings)
+        .filter(|finding| finding.severity == "warning")
+        .count();
+    let movable = days
+        .iter()
+        .flat_map(|day| &day.findings)
+        .filter(|finding| finding.move_to.is_some())
+        .count();
+    let days_with_findings =
+        days.iter().filter(|day| !day.findings.is_empty()).count();
+    Ok(CheckReport {
+        schema_version: SCHEMA_VERSION,
+        ok: errors == 0,
+        counts: CheckCounts {
+            days_checked: days.len(),
+            days_with_findings,
+            errors,
+            warnings,
+            movable,
+        },
+        days,
+    })
+}
+
+fn check_findings(
+    contents: &str,
+    sections: &[super::parse::GapsSection],
+    _day: &DaySpan,
+    join: Option<&Join>,
+    policy: &DaySpanPolicy,
+    date: NaiveDate,
+    today: NaiveDate,
+) -> Vec<CheckFinding> {
+    let mut findings = Vec::new();
+    let source_lines = contents.lines().collect::<Vec<_>>();
+    if let Some(join) = join {
+        for note in &join.covered {
+            let proven = super::follow::proven_move(contents, policy, note.at);
+            let move_to = proven.as_ref().map(MoveTarget::from_follow);
+            let session_name =
+                note.session_name.as_deref().unwrap_or("session");
+            let mut message = format!(
+                "covered by {session_name} {}–{}",
+                format_hhmm(note.session_start),
+                format_hhmm(note.session_end)
+            );
+            if let Some(movement) = &move_to {
+                message.push_str(&format!("; can move to {}", movement.at));
+            }
+            let fix = if let Some(movement) = &move_to {
+                Some(fix_move_command(
+                    date,
+                    today,
+                    note.at,
+                    movement.at.as_str(),
+                ))
+            } else {
+                Some(fix_clear_command(date, today, note.at))
+            };
+            findings.push(CheckFinding {
+                code: "covered".to_string(),
+                severity: "error".to_string(),
+                line: note.line,
+                at: Some(format_hhmm(note.at)),
+                text: note.text.clone(),
+                message,
+                fix,
+                session: Some(CheckSession {
+                    name: note.session_name.clone(),
+                    start: format_hhmm(note.session_start),
+                    end: format_hhmm(note.session_end),
+                    line: note.session_line,
+                }),
+                move_to,
+            });
+        }
+        for note in &join.outside {
+            let code = note.reason.as_str();
+            let severity = if code == "future" { "warning" } else { "error" };
+            findings.push(CheckFinding {
+                code: code.to_string(),
+                severity: severity.to_string(),
+                line: note.line,
+                at: Some(format_hhmm(note.at)),
+                text: note.text.clone(),
+                message: outside_reason(code).to_string(),
+                fix: Some(fix_clear_command(date, today, note.at)),
+                session: None,
+                move_to: None,
+            });
+        }
+        for warning in &join.warnings {
+            let row = sections
+                .iter()
+                .flat_map(|section| &section.rows)
+                .find(|row| row.line == warning.line);
+            let severity = match warning.code {
+                "duplicate_section" | "too_long" => "warning",
+                _ => "error",
+            };
+            findings.push(CheckFinding {
+                code: warning.code.to_string(),
+                severity: severity.to_string(),
+                line: warning.line,
+                at: row
+                    .and_then(|row| row.minutes)
+                    .map(i64::from)
+                    .map(format_hhmm),
+                text: row.and_then(|row| row.text.clone()).unwrap_or_else(
+                    || {
+                        source_lines
+                            .get(warning.line.saturating_sub(1))
+                            .copied()
+                            .unwrap_or_default()
+                            .to_string()
+                    },
+                ),
+                message: warning.message.clone(),
+                fix: None,
+                session: None,
+                move_to: None,
+            });
+        }
+    }
+    findings.sort_by(|left, right| {
+        left.line
+            .cmp(&right.line)
+            .then_with(|| left.code.cmp(&right.code))
+    });
+    findings
+}
+
+fn fix_clear_command(date: NaiveDate, today: NaiveDate, at: i64) -> String {
+    let mut command = String::from("bob gaps note");
+    if date != today {
+        command.push_str(&format!(" -D {}", date.format("%Y-%m-%d")));
+    }
+    command.push_str(&format!(" -a {} -c", compact_hhmm(&format_hhmm(at))));
+    command
+}
+
+fn fix_move_command(
+    date: NaiveDate,
+    today: NaiveDate,
+    from: i64,
+    to: &str,
+) -> String {
+    let mut command = String::from("bob gaps note");
+    if date != today {
+        command.push_str(&format!(" -D {}", date.format("%Y-%m-%d")));
+    }
+    command.push_str(&format!(
+        " -a {} -m {}",
+        compact_hhmm(&format_hhmm(from)),
+        compact_hhmm(to)
+    ));
+    command
+}
+
 fn execute_note(
     matches: &ArgMatches,
 ) -> Result<(NoteReport, String), GapError> {
@@ -547,6 +939,7 @@ fn execute_note(
             replaced: false,
             cleared,
             dry_run,
+            moved_from: None,
         };
         let message = if cleared {
             format!("Cleared the Gap Note at {}.", format_hhmm(i64::from(pin)))
@@ -554,6 +947,75 @@ fn execute_note(
             format!("No Gap Note to clear at {}.", format_hhmm(i64::from(pin)))
         };
         return Ok((receipt, message));
+    }
+
+    if let Some(to_text) = matches.get_one::<String>("move-to") {
+        let from = requested_pin.expect("clap requires --at for --move-to");
+        let source_exists =
+            super::parse::parse_section(&before.lines().collect::<Vec<_>>())
+                .is_some_and(|section| {
+                    section.rows.iter().any(|row| {
+                        row.kind == super::parse::GapRowKind::Note
+                            && row.minutes == Some(from)
+                    })
+                });
+        if !source_exists {
+            return Err(GapError::new(
+                "gap_note_missing",
+                "no gap note owns that pin",
+            ));
+        }
+        let to = parse_move_pin(to_text)?;
+        validate_pin(&day, i64::from(to), date == today, now_minutes(now))?;
+        let after =
+            super::write::move_pin(&before, from, to).map_err(|refusal| {
+                GapError::new(
+                    match refusal {
+                        super::write::MoveRefusal::Missing => {
+                            "gap_note_missing"
+                        }
+                        super::write::MoveRefusal::Taken => {
+                            "gap_note_pin_taken"
+                        }
+                    },
+                    refusal.message(),
+                )
+            })?;
+        commit_note(&path, &before, &after, dry_run)?;
+        let (_post_day, post_join, _) =
+            read_day(&after, date, today, now, threshold);
+        let note = post_join
+            .as_ref()
+            .and_then(|join| receipt_for_pin(join, i64::from(to)))
+            .ok_or_else(|| {
+                GapError::new(
+                    "gap_note_outside_span",
+                    "the moved pin did not join to a gap",
+                )
+            })?;
+        let action = if dry_run { "Would move" } else { "Moved" };
+        let message = format!(
+            "{action} {} → {} ({}–{} · {}): {}",
+            format_hhmm(i64::from(from)),
+            format_hhmm(i64::from(to)),
+            note.start,
+            note.end,
+            format_minutes(note.minutes),
+            note.text,
+        );
+        return Ok((
+            NoteReport {
+                schema_version: SCHEMA_VERSION,
+                ok: true,
+                date: date.format("%Y-%m-%d").to_string(),
+                note: Some(note),
+                replaced: false,
+                cleared: false,
+                dry_run,
+                moved_from: Some(format_hhmm(i64::from(from))),
+            },
+            message,
+        ));
     }
 
     let text = matches
@@ -623,6 +1085,7 @@ fn execute_note(
             replaced,
             cleared: false,
             dry_run,
+            moved_from: None,
         },
         message,
     ))
@@ -636,17 +1099,28 @@ fn read_day(
     threshold: i64,
 ) -> (DaySpan, Option<Join>, Option<String>) {
     let rows = day_span::adapter::adapt_contents(contents);
-    let is_today = date == today;
-    let as_of = is_today.then(|| stats::span::as_of_rfc3339(now)).flatten();
-    let policy = if is_today {
-        DaySpanPolicy::today(date, now_minutes(now), as_of.clone())
-    } else {
-        DaySpanPolicy::past(date)
-    };
+    let policy = day_policy(date, today, now);
+    let as_of = policy.as_of.clone();
     let day = day_span::compute::compute(&rows, &policy);
     let inputs = GapNotesInputs::from_contents(contents);
     let join = inputs.join(&day, threshold);
     (day, join, as_of)
+}
+
+fn day_policy(
+    date: NaiveDate,
+    today: NaiveDate,
+    now: NaiveDateTime,
+) -> DaySpanPolicy {
+    if date == today {
+        DaySpanPolicy::today(
+            date,
+            now_minutes(now),
+            stats::span::as_of_rfc3339(now),
+        )
+    } else {
+        DaySpanPolicy::past(date)
+    }
 }
 
 fn range_insight(
@@ -1040,6 +1514,115 @@ fn print_offer_human(report: &OfferReport) {
     }
 }
 
+fn print_check_human(report: &CheckReport, is_range: bool) {
+    let styler = Styler::detect();
+    if is_range {
+        for day in &report.days {
+            if day.findings.is_empty() {
+                continue;
+            }
+            println!("\n{}", styler.bold(&day.date));
+            print_check_findings(day, &styler);
+        }
+        println!(
+            "{} days · {} errors · {} warnings · {} movable",
+            report.counts.days_checked,
+            report.counts.errors,
+            report.counts.warnings,
+            report.counts.movable
+        );
+        return;
+    }
+
+    let Some(day) = report.days.first() else {
+        println!("✓ Gap Notes check · no daily notes in this range");
+        return;
+    };
+    let label = NaiveDate::parse_from_str(&day.date, "%Y-%m-%d")
+        .map(|date| date.format("%a %b %-d").to_string())
+        .unwrap_or_else(|_| day.date.clone());
+    if day.findings.is_empty() {
+        println!(
+            "{}",
+            styler.green(&format!(
+                "✓ Gap Notes check · {label} · {} notes, all on their gaps",
+                day.note_count
+            ))
+        );
+        return;
+    }
+    println!("{}", styler.bold(&format!("Gap Notes check · {label}")));
+    print_check_findings(day, &styler);
+    print_check_summary(&report.counts, &styler);
+}
+
+fn print_check_findings(day: &CheckDay, styler: &Styler) {
+    let today = bob_env::current_datetime().date();
+    let is_today = NaiveDate::parse_from_str(&day.date, "%Y-%m-%d")
+        .is_ok_and(|date| date == today);
+    for finding in &day.findings {
+        let marker = if finding.severity == "error" {
+            styler.red("✗")
+        } else {
+            styler.yellow("!")
+        };
+        let where_at = finding
+            .at
+            .as_deref()
+            .map(|at| styler.bold(at))
+            .unwrap_or_else(|| format!("line {}", finding.line));
+        if finding.text.is_empty() {
+            println!("  {marker} {where_at}");
+        } else {
+            println!("  {marker} {where_at}  {}", finding.text);
+        }
+        if let Some(session) = &finding.session {
+            let name = session.name.as_deref().unwrap_or("session");
+            let mut detail =
+                format!("covered by {name} {}–{}", session.start, session.end);
+            if let Some(movement) = &finding.move_to {
+                detail.push_str(&format!(
+                    " → moves to {} · {}–{} · {}",
+                    movement.at,
+                    movement.start,
+                    movement.end,
+                    format_minutes(movement.minutes)
+                ));
+            }
+            println!("      {}", styler.dim(&detail));
+        } else {
+            println!("      {}", styler.dim(&finding.message));
+        }
+        if let Some(fix) = &finding.fix {
+            if is_today && finding.move_to.is_some() {
+                println!(
+                    "      {}   {}",
+                    styler.cyan(fix),
+                    styler.dim("· reconcile moves it on its next run")
+                );
+            } else {
+                println!("      {}", styler.cyan(fix));
+            }
+        }
+    }
+}
+
+fn print_check_summary(counts: &CheckCounts, styler: &Styler) {
+    let summary = format!(
+        "{} error{} · {} warning{} · {} movable",
+        counts.errors,
+        if counts.errors == 1 { "" } else { "s" },
+        counts.warnings,
+        if counts.warnings == 1 { "" } else { "s" },
+        counts.movable
+    );
+    if counts.errors > 0 {
+        println!("{}", styler.red(&format!("✗ {summary}")));
+    } else {
+        println!("{}", styler.green(&format!("✓ {summary}")));
+    }
+}
+
 fn print_list_human(report: &ListReport) {
     let styler = Styler::detect();
     let day = serde_json::from_value::<Value>(report.day_span.clone()).ok();
@@ -1125,13 +1708,19 @@ fn print_list_human(report: &ListReport) {
         println!("\n{}", styler.dim("Not on a gap"));
         for note in &report.covered {
             let session = note.session_name.as_deref().unwrap_or("session");
+            let hint = note
+                .move_to
+                .as_ref()
+                .map(|movement| format!(" → {}", movement.at))
+                .unwrap_or_default();
             println!(
-                "  ◦ {} {} — covered by {}–{} {}",
+                "  ◦ {} {} — covered by {}–{} {}{}",
                 note.at,
                 note.text,
                 note.session_start,
                 note.session_end,
-                session
+                session,
+                hint
             );
         }
         for note in &report.outside {
@@ -1142,6 +1731,10 @@ fn print_list_human(report: &ListReport) {
                 outside_reason(&note.reason)
             );
         }
+        println!(
+            "  {}",
+            styler.dim("bob gaps check explains and fixes these")
+        );
     }
     for warning in &report.warnings {
         let line = warning
@@ -1254,10 +1847,18 @@ fn compact_hhmm(text: &str) -> String {
 }
 
 fn parse_pin(text: &str) -> Result<u16, GapError> {
+    parse_pin_named(text, "--at")
+}
+
+fn parse_move_pin(text: &str) -> Result<u16, GapError> {
+    parse_pin_named(text, "--move-to")
+}
+
+fn parse_pin_named(text: &str, option: &str) -> Result<u16, GapError> {
     if text.len() != 4 || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(GapError::new(
             "pin_invalid",
-            "--at expects a four-digit HHMM clock pin",
+            format!("{option} expects a four-digit HHMM clock pin"),
         ));
     }
     day_span::interval::parse_hhmm(text)
@@ -1265,7 +1866,7 @@ fn parse_pin(text: &str) -> Result<u16, GapError> {
         .ok_or_else(|| {
             GapError::new(
                 "pin_invalid",
-                "--at must be a valid time from 0000 to 2359",
+                format!("{option} must be a valid time from 0000 to 2359"),
             )
         })
 }
@@ -1430,6 +2031,17 @@ fn at_arg() -> Arg {
         .help("Pin the note to this clock time")
 }
 
+fn move_to_arg() -> Arg {
+    Arg::new("move-to")
+        .long("move-to")
+        .short('m')
+        .value_name("HHMM")
+        .requires("at")
+        .conflicts_with("clear")
+        .conflicts_with("text")
+        .help("Move the note at --at to this pin")
+}
+
 fn clear_arg() -> Arg {
     Arg::new("clear")
         .long("clear")
@@ -1437,6 +2049,7 @@ fn clear_arg() -> Arg {
         .action(ArgAction::SetTrue)
         .requires("at")
         .conflicts_with("text")
+        .conflicts_with("move-to")
         .help("Remove the note slice at --at")
 }
 
@@ -1467,18 +2080,28 @@ mod tests {
     #[test]
     fn list_and_note_help_are_built_with_sorted_public_options() {
         let list = list_command();
+        let check = check_command();
         let note = note_command();
         let offer = offer_command();
         list.clone().debug_assert();
+        check.clone().debug_assert();
         note.clone().debug_assert();
         offer.clone().debug_assert();
         assert_eq!(list.get_name(), LIST_NAME);
+        assert_eq!(check.get_name(), CHECK_NAME);
         assert_eq!(note.get_name(), NOTE_NAME);
         assert_eq!(offer.get_name(), OFFER_NAME);
         assert!(list
             .get_arguments()
             .any(|arg| arg.get_long() == Some("range")));
         assert!(note.get_arguments().any(|arg| arg.get_short() == Some('a')));
+        assert!(note
+            .get_arguments()
+            .any(|arg| arg.get_long() == Some("move-to")
+                && arg.get_short() == Some('m')));
+        assert!(check
+            .get_arguments()
+            .any(|arg| arg.get_long() == Some("range")));
         assert!(offer
             .get_arguments()
             .any(|arg| arg.get_short() == Some('l')));

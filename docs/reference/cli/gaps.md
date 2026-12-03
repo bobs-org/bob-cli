@@ -16,6 +16,7 @@ Bare `bob gaps` runs the read-only list for today.
 Usage: bob gaps [COMMAND]
 
 Commands:
+  check  Check Gap Notes for a day or Stats range
   list   List Gap Time and notes for one day (default)
   note   Write, replace, or clear one Gap Note
   offer  Client protocol: offer a Gap Note for a ledger line
@@ -26,6 +27,9 @@ Options:
 Bare `bob gaps` lists today's gaps and notes.
 
 Examples:
+  bob gaps check                  Check today's Gap Notes
+  bob gaps check -D yesterday    Inspect yesterday's notes
+  bob gaps check -r 30d          Check a Stats range
   bob gaps                         Show today's Gap Time ribbon
   bob gaps list -D yesterday       Inspect another day
   bob gaps list -u                 Show unnoted gaps worth a note
@@ -36,6 +40,45 @@ Examples:
 
 See docs/gap-notes.md for the pin, writer, and JSON contracts.
 Run 'bob gaps <command> --help' for more information on a command.
+```
+
+## bob gaps check
+
+Check Gap Notes for a day or Stats range
+
+```text title="bob gaps check --help"
+Read Gap Notes for one day or a Stats range. Error findings include exact fix commands; proven covered notes can move to the remaining part of their gap. Exits 1 on errors, 0 when clean or warning-only, and never writes.
+
+Usage: bob gaps check [OPTIONS]
+
+Options:
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -D, --date <DAY>
+          Daily note: today, yesterday, YYYY-MM-DD, YYYYMMDD, or path
+
+  -f, --format <FORMAT>
+          Output format: human or json
+
+          [default: human]
+          [possible values: human, json]
+
+  -h, --help
+          Show help
+
+  -r, --range <RANGE>
+          Add phrase totals over a Stats range
+
+Examples:
+  \
+  bob gaps check
+  \
+  bob gaps check -D yesterday -f json
+  \
+  bob gaps check -r 30d
+
+This command reads daily notes and never writes. See docs/gap-notes.md.
 ```
 
 ## bob gaps list
@@ -120,6 +163,9 @@ Options:
   -h, --help
           Show help
 
+  -m, --move-to <HHMM>
+          Move the note at --at to this pin
+
 Examples:
   \
   bob gaps note -- lunch and school pickup
@@ -127,6 +173,8 @@ Examples:
   bob gaps note -a 1415 -- bob rabbit hole
   \
   bob gaps note -D yesterday -a 1210 -- lunch
+  \
+  bob gaps note -a 1155 -m 1210
   \
   bob gaps note -a 1415 -c
   \
