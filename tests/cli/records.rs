@@ -3877,6 +3877,21 @@ fn tidy_sync_command(
     command
 }
 
+fn add_tidy_restamp_record(vault: &PathBuf) {
+    let album_path = vault.join("eat.md");
+    let album = fs::read_to_string(&album_path)
+        .expect("read restaurant album")
+        .replace(
+            "  noun: restaurant\n",
+            "  noun: restaurant\n  dated_notes: true\n",
+        );
+    write_file(&album_path, &album);
+    write_file(
+        &vault.join("eat/restamped.md"),
+        "---\nparent: \"[[eat]]\"\ntype: \"[[record]]\"\ntitle: Restamped\nstatus: liked\ncategory: Ramen\nlocation: Clark\n---\n\n## Notes\n- 2026-11-15: Seeded the garden\n- 2026-11-15 08:05: Call from Pat\n",
+    );
+}
+
 #[test]
 fn tidy_dry_run_writes_nothing_and_leaves_head_unchanged() {
     let fixture = tidy_fixture();
@@ -3994,6 +4009,7 @@ fn tidy_type_scoping_and_json_shape() {
     assert_eq!(payload["dry_run"], true);
     assert_eq!(payload["counts"]["scanned"], 7);
     assert_eq!(payload["counts"]["changed"], 4);
+    assert_eq!(payload["counts"]["notes_restamped"], 0);
     assert_eq!(payload["counts"]["h1_removed"], 4);
     assert_eq!(payload["counts"]["h1_kept"], 2);
     let paths = payload["changes"]
@@ -4013,6 +4029,7 @@ fn tidy_type_scoping_and_json_shape() {
     );
     assert!(payload["changes"][0].get("diff").is_some());
     assert_eq!(payload["changes"][0]["notes_removed"], true);
+    assert_eq!(payload["changes"][0]["notes_restamped"], 0);
     assert_eq!(payload["changes"][0]["h1_removed"], true);
     assert!(payload["changes"][0]["h1_kept_reason"].is_null());
     assert_eq!(payload["changes"][2]["notes_removed"], false);
@@ -4055,6 +4072,73 @@ fn tidy_type_scoping_and_json_shape() {
         .as_str()
         .unwrap()
         .contains("records: tidy (1 notes)"));
+}
+
+#[test]
+fn tidy_restamps_dated_album_notes_with_additive_json_and_one_commit() {
+    let temp = TempDir::new("bob-cli-records-tidy-restamp");
+    let (vault, config) = tidy_sync_fixture(&temp);
+    add_tidy_restamp_record(&vault);
+    git_in(&vault, ["add", "-A"]);
+    git_in(&vault, ["commit", "-q", "-m", "restamp fixture"]);
+    git_in(&vault, ["push", "-q"]);
+
+    let dry = tidy_sync_command(
+        &vault,
+        &config,
+        &temp,
+        &["tidy", "eat", "-d", "-f", "json"],
+    )
+    .output()
+    .expect("tidy restamp dry-run");
+    assert_success(&dry);
+    let dry_json = json(&dry);
+    assert_eq!(dry_json["counts"]["notes_restamped"], 2);
+    let restamped = dry_json["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|change| change["path"] == "eat/restamped.md")
+        .expect("restamped record in changes");
+    assert_eq!(restamped["notes_restamped"], 2);
+    let diff = restamped["diff"].as_str().expect("dry-run diff");
+    assert!(diff.contains("- 2026-11-15: Seeded the garden"), "{diff}");
+    assert!(
+        diff.contains("+ *2026-11-15 00:00* — Seeded the garden"),
+        "{diff}"
+    );
+    assert!(
+        diff.contains("+ *2026-11-15 08:05* — Call from Pat"),
+        "{diff}"
+    );
+
+    let real =
+        tidy_sync_command(&vault, &config, &temp, &["tidy", "-f", "json"])
+            .output()
+            .expect("tidy restamp real run");
+    assert_success(&real);
+    let real_json = json(&real);
+    assert_eq!(real_json["counts"]["notes_restamped"], 2);
+    let real_change = real_json["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|change| change["path"] == "eat/restamped.md")
+        .expect("restamped real change");
+    assert_eq!(real_change["notes_restamped"], 2);
+    assert!(real_change.get("diff").is_none());
+    assert_eq!(
+        real_json["commit"]["subject"].as_str().unwrap(),
+        format!("records: tidy ({} notes)", real_json["counts"]["changed"])
+    );
+    let contents = fs::read_to_string(vault.join("eat/restamped.md"))
+        .expect("read tidied record");
+    assert!(contents.contains("- *2026-11-15 00:00* — Seeded the garden\n"));
+    assert!(contents.contains("- *2026-11-15 08:05* — Call from Pat\n"));
+    assert_eq!(
+        stdout(&git_in(&vault, ["log", "-1", "--format=%s"])),
+        real_json["commit"]["subject"].as_str().unwrap()
+    );
 }
 
 #[test]

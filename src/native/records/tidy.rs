@@ -1,5 +1,5 @@
-//! `bob records tidy`: remove empty `## Notes` sections and redundant H1s
-//! from record notes.
+//! `bob records tidy`: restamp legacy date-colon notes, remove empty
+//! `## Notes` sections, and remove redundant H1s from record notes.
 
 use std::{
     cell::RefCell,
@@ -16,7 +16,8 @@ use serde_json::{json, Value};
 use similar::TextDiff;
 
 use super::notes_section::{
-    strip_empty_notes_sections, strip_redundant_h1_for_album, H1Strip,
+    restamp_dated_notes, strip_empty_notes_sections,
+    strip_redundant_h1_for_album, H1Strip,
 };
 use crate::native::{
     albums::registry::{AlbumRegistry, DiscoveryHealth},
@@ -39,6 +40,7 @@ pub(crate) struct ChangedFile {
     pub(crate) before: String,
     pub(crate) after: String,
     pub(crate) notes_removed: bool,
+    pub(crate) notes_restamped: usize,
     pub(crate) h1_removed: bool,
     pub(crate) h1_kept_reason: Option<String>,
 }
@@ -59,6 +61,7 @@ struct TidyPlan {
     changes: Vec<ChangedFile>,
     kept_h1: Vec<KeptH1>,
     edits: Vec<FileEdit>,
+    verify_hosts: Vec<(PathBuf, bool)>,
     dependencies: ReadDependencies,
     io_errors: Vec<String>,
 }
@@ -121,6 +124,11 @@ impl TidyReport {
             .iter()
             .filter(|change| change.h1_removed)
             .count();
+        let notes_restamped = self
+            .changes
+            .iter()
+            .map(|change| change.notes_restamped)
+            .sum::<usize>();
         let mut payload = json!({
             "schema_version": SCHEMA_VERSION,
             "ok": self.ok(),
@@ -129,6 +137,7 @@ impl TidyReport {
             "counts": {
                 "scanned": self.scanned,
                 "changed": self.changes.len(),
+                "notes_restamped": notes_restamped,
                 "h1_removed": h1_removed,
                 "h1_kept": self.kept_h1.len(),
             },
@@ -136,6 +145,7 @@ impl TidyReport {
                 let mut item = json!({
                     "path": change.path.clone(),
                     "notes_removed": change.notes_removed,
+                    "notes_restamped": change.notes_restamped,
                     "h1_removed": change.h1_removed,
                     "h1_kept_reason": change.h1_kept_reason.clone(),
                 });
@@ -198,7 +208,7 @@ impl TidyReport {
                 );
             } else if !self.changes.is_empty() {
                 println!(
-                    "{} dry run: {} {} would change ({}; {}); nothing was written",
+                    "{} dry run: {} {} would change ({}); nothing was written",
                     styler.yellow("!"),
                     self.changes.len(),
                     if self.changes.len() == 1 {
@@ -206,20 +216,7 @@ impl TidyReport {
                     } else {
                         "notes"
                     },
-                    removal_summary(
-                        self.changes
-                            .iter()
-                            .filter(|change| change.notes_removed)
-                            .count(),
-                        "empty Notes section",
-                    ),
-                    removal_summary(
-                        self.changes
-                            .iter()
-                            .filter(|change| change.h1_removed)
-                            .count(),
-                        "redundant H1",
-                    ),
+                    change_totals(&self.changes),
                 );
             }
             self.print_kept(&styler);
@@ -241,10 +238,10 @@ impl TidyReport {
                     },
                     &commit.sha[..commit.sha.len().min(9)],
                     self.scanned,
-                    removal_totals(&self.changes),
+                    change_totals(&self.changes),
                 );
                 for change in &self.changes {
-                    println!("  {} ({})", change.path, removal_names(change));
+                    println!("  {} ({})", change.path, change_names(change));
                 }
             }
             None => {
@@ -294,15 +291,25 @@ impl TidyReport {
     }
 }
 
-/// `"N empty Notes sections"` / `"1 redundant H1"` for the summary lines.
+/// `"N empty Notes sections"` / `"1 redundant H1"` for summary lines.
 fn removal_summary(count: usize, kind: &str) -> String {
     format!("{count} {kind}{}", if count == 1 { "" } else { "s" })
 }
 
-/// `"2 empty Notes sections, 1 redundant H1"` for the commit line.
-fn removal_totals(changes: &[ChangedFile]) -> String {
+fn restamp_summary(count: usize) -> String {
     format!(
-        "{}, {}",
+        "restamped {count} note{}",
+        if count == 1 { "" } else { "s" }
+    )
+}
+
+/// Restamp and removal totals for the summary line.
+fn change_totals(changes: &[ChangedFile]) -> String {
+    format!(
+        "{}, {}, {}",
+        restamp_summary(
+            changes.iter().map(|change| change.notes_restamped).sum(),
+        ),
         removal_summary(
             changes.iter().filter(|change| change.notes_removed).count(),
             "empty Notes section",
@@ -314,18 +321,20 @@ fn removal_totals(changes: &[ChangedFile]) -> String {
     )
 }
 
-/// `"empty Notes, redundant H1"` naming one changed note's removals.
-fn removal_names(change: &ChangedFile) -> String {
-    // Short labels: the pluralized counts ride the summary line.
+/// Name the work done to one changed note.
+fn change_names(change: &ChangedFile) -> String {
     let mut kinds = Vec::new();
+    if change.notes_restamped > 0 {
+        kinds.push(restamp_summary(change.notes_restamped));
+    }
     if change.notes_removed {
-        kinds.push("empty Notes");
+        kinds.push("empty Notes".to_owned());
     }
     if change.h1_removed {
-        kinds.push("redundant H1");
+        kinds.push("redundant H1".to_owned());
     }
     if kinds.is_empty() {
-        kinds.push("unchanged");
+        kinds.push("unchanged".to_owned());
     }
     kinds.join(", ")
 }
@@ -352,9 +361,9 @@ pub(crate) fn color_diff(diff: &str, styler: &Styler) -> String {
 
 pub(crate) fn build_cli_tidy() -> ClapCommand {
     ClapCommand::new("bob records tidy")
-        .about("Remove empty `## Notes` sections and redundant H1s from Record Notes")
+        .about("Tidy Record Notes: remove empty `## Notes` sections, remove redundant H1s, and restamp date-colon notes")
         .long_about(
-            "Remove every empty level-2 `## Notes` section from record notes: a Notes section is empty when every line after its heading until the next level-1 or level-2 heading (or EOF) is blank. Any other content keeps the section. Also remove a redundant H1: the first non-blank body line outside fenced code, when it is a level-1 heading whose text equals the frontmatter `title` exactly. A differing H1, an H1 that is not the first body content, and any later H1 are kept. Only record bodies change. A real run follows the shared maintenance lifecycle: it takes the shared vault lock, pre-syncs, guards each rewritten note by its full preimage, verifies that no rewritten note keeps an empty Notes section or a redundant H1, makes one scoped `records: tidy (N notes)` commit when any note changed, and post-syncs only when it committed. TYPE accepts a noun or album stem, as `bob records check` does.",
+            "Restamp first-level date-colon bullets in `## Notes` sections of albums with `dated_notes: true` as `*YYYY-MM-DD HH:MM* — body`; date-only leads use `00:00`. Invalid dates, blank bodies, nested bullets, continuation lines, other sections, and fenced code stay unchanged. Remove every empty level-2 `## Notes` section: a Notes section is empty when every line after its heading until the next level-1 or level-2 heading (or EOF) is blank. Also remove a redundant H1: the first non-blank body line outside fenced code, when it is a level-1 heading whose text equals the frontmatter `title` exactly. A differing H1, an H1 that is not the first body content, and any later H1 are kept. Only record bodies change. A real run follows the shared maintenance lifecycle: it takes the shared vault lock, pre-syncs, guards each rewritten note by its full preimage, verifies that no restampable date-colon note or empty Notes section or redundant H1 remains, makes one scoped `records: tidy (N notes)` commit when any note changed, and post-syncs only when it committed. TYPE accepts a noun or album stem, as `bob records check` does.",
         )
         .after_help(
             "Examples:\n  bob records tidy\n  bob records tidy -d\n  bob records tidy eat -d\n  bob records tidy -f json\n\nSee docs/records.md for the Notes rule and lifecycle.",
@@ -793,6 +802,7 @@ fn plan_tidy(
     let mut changes = Vec::new();
     let mut kept_h1 = Vec::new();
     let mut edits = Vec::new();
+    let mut verify_hosts = Vec::new();
     let mut dependencies = ReadDependencies::default();
     let mut io_errors = Vec::new();
 
@@ -862,8 +872,14 @@ fn plan_tidy(
                 continue;
             }
             scanned += 1;
+            let dated = album
+                .declaration
+                .record_type
+                .as_ref()
+                .is_some_and(|record_type| record_type.dated_notes);
             let title = record_title(&contents);
-            let pass = tidy_note(&contents, title.as_deref(), Some(&folder));
+            let pass =
+                tidy_note(&contents, title.as_deref(), Some(&folder), dated);
             if let Some(reason) = pass.kept {
                 kept_h1.push(KeptH1 {
                     path: slash(&relative),
@@ -874,7 +890,7 @@ fn plan_tidy(
                 continue;
             };
             // Defensive: a planned write must itself be clean.
-            if tidy_note(&after, title.as_deref(), Some(&folder))
+            if tidy_note(&after, title.as_deref(), Some(&folder), dated)
                 .after
                 .is_some()
             {
@@ -884,10 +900,12 @@ fn plan_tidy(
                 path: slash(&relative),
                 before: contents.clone(),
                 notes_removed: pass.notes_removed,
+                notes_restamped: pass.notes_restamped,
                 h1_removed: pass.h1_removed,
                 h1_kept_reason: pass.kept.map(str::to_owned),
                 after: after.clone(),
             });
+            verify_hosts.push((relative.clone(), dated));
             edits.push(FileEdit {
                 path: relative.clone(),
                 before: contents.clone(),
@@ -906,6 +924,7 @@ fn plan_tidy(
         changes,
         kept_h1,
         edits,
+        verify_hosts,
         dependencies,
         io_errors,
     })
@@ -919,12 +938,20 @@ fn tidy_note(
     contents: &str,
     title: Option<&str>,
     album_stem: Option<&str>,
+    dated_notes: bool,
 ) -> TidyPass {
     let mut notes_removed = false;
+    let mut notes_restamped = 0usize;
     let mut current = contents.to_owned();
     if let Some(stripped) = strip_empty_notes_sections(&current) {
         notes_removed = true;
         current = stripped;
+    }
+    if dated_notes
+        && let Some((restamped, count)) = restamp_dated_notes(&current)
+    {
+        current = restamped;
+        notes_restamped = count;
     }
     let mut h1_removed = false;
     let mut kept = None;
@@ -937,7 +964,7 @@ fn tidy_note(
         }
         kept = strip.kept;
     }
-    let after = if notes_removed || h1_removed {
+    let after = if notes_removed || notes_restamped > 0 || h1_removed {
         Some(current)
     } else {
         None
@@ -945,6 +972,7 @@ fn tidy_note(
     TidyPass {
         after,
         notes_removed,
+        notes_restamped,
         h1_removed,
         kept,
     }
@@ -954,6 +982,7 @@ fn tidy_note(
 struct TidyPass {
     after: Option<String>,
     notes_removed: bool,
+    notes_restamped: usize,
     h1_removed: bool,
     kept: Option<&'static str>,
 }
@@ -971,7 +1000,7 @@ fn record_title(contents: &str) -> Option<String> {
 }
 
 fn planned_txn(vault: &Path, plan: TidyPlan) -> PlannedTxn<TidyContext> {
-    let hosts = plan.edits.iter().map(|edit| edit.path.clone()).collect();
+    let hosts = plan.verify_hosts;
     let files = host_catalog::staged_rewrites(vault, &plan.edits);
     let count = files.len();
     let verify_vault = vault.to_path_buf();
@@ -992,8 +1021,11 @@ fn planned_txn(vault: &Path, plan: TidyPlan) -> PlannedTxn<TidyContext> {
     }
 }
 
-fn verify_clean(vault: &Path, hosts: Vec<PathBuf>) -> Result<(), String> {
-    for relative in hosts {
+fn verify_clean(
+    vault: &Path,
+    hosts: Vec<(PathBuf, bool)>,
+) -> Result<(), String> {
+    for (relative, dated) in hosts {
         let contents =
             fs::read_to_string(vault.join(&relative)).map_err(|error| {
                 format!("could not re-read {}: {error}", slash(&relative))
@@ -1004,14 +1036,23 @@ fn verify_clean(vault: &Path, hosts: Vec<PathBuf>) -> Result<(), String> {
                 slash(&relative)
             ));
         }
+        if dated && restamp_dated_notes(&contents).is_some() {
+            return Err(format!(
+                "{} still holds a date-colon note after the write",
+                slash(&relative)
+            ));
+        }
         let title = record_title(&contents);
         let stem = relative
             .parent()
             .and_then(|parent| parent.file_name())
             .and_then(|stem| stem.to_str());
-        if tidy_note(&contents, title.as_deref(), stem).after.is_some() {
+        if tidy_note(&contents, title.as_deref(), stem, dated)
+            .after
+            .is_some()
+        {
             return Err(format!(
-                "{} still holds a redundant H1 after the write",
+                "{} still needs tidy after the write",
                 slash(&relative)
             ));
         }
@@ -1096,8 +1137,17 @@ mod tests {
     use std::fs;
 
     fn album_note(noun: &str) -> String {
+        album_note_with_dated_notes(noun, false)
+    }
+
+    fn album_note_with_dated_notes(noun: &str, dated_notes: bool) -> String {
+        let dated = if dated_notes {
+            "  dated_notes: true\n"
+        } else {
+            ""
+        };
         format!(
-            "---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Test.\nrecord:\n  noun: {noun}\n  fields: {{}}\n---\n\n# Albums\n"
+            "---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Test.\nrecord:\n  noun: {noun}\n{dated}  fields: {{}}\n---\n\n# Albums\n"
         )
     }
 
@@ -1354,7 +1404,7 @@ mod tests {
         };
         let before =
             "---\ntype: \"[[record]]\"\ntitle: \"One\"\n---\n\n# One\n\n## Notes\n";
-        let after = tidy_note(before, Some("One"), Some("eat"))
+        let after = tidy_note(before, Some("One"), Some("eat"), false)
             .after
             .expect("tidies");
         assert_ne!(before, after);
@@ -1366,6 +1416,34 @@ mod tests {
             record_fingerprint(&right, schema),
             "frontmatter-only fingerprint survives tidy"
         );
+    }
+
+    #[test]
+    fn restamps_only_when_album_record_type_is_dated() {
+        let legacy = record("Call", "## Notes\n- 2026-11-15: From Pat\n", "");
+        let (_temp, vault) = fixture("restaurant", &[("call", &legacy)]);
+
+        let undated = dry_run_report(&vault, None);
+        assert!(undated.changes.is_empty());
+
+        fs::write(
+            vault.join("eat.md"),
+            album_note_with_dated_notes("restaurant", true),
+        )
+        .expect("enable dated notes");
+        let dated = dry_run_report(&vault, None);
+        assert_eq!(dated.changes.len(), 1);
+        assert_eq!(dated.changes[0].notes_restamped, 1);
+        assert!(dated.changes[0]
+            .after
+            .contains("- *2026-11-15 00:00* — From Pat\n"));
+        let payload = dated.to_json();
+        assert_eq!(payload["counts"]["notes_restamped"], 1);
+        assert_eq!(payload["changes"][0]["notes_restamped"], 1);
+        assert!(payload["changes"][0]["diff"]
+            .as_str()
+            .unwrap()
+            .contains("*2026-11-15 00:00* — From Pat"));
     }
 
     #[test]

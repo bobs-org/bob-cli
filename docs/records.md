@@ -235,7 +235,14 @@ catalog rows to the humanized stem. Apply tidy only once every host that
 runs album sync has this bob; albums created by this bob already have no
 H1.
 
-### Tidying empty Notes sections and redundant H1s
+### Tidying record Notes
+
+In albums with `dated_notes: true`, tidy restamps valid date-colon leads on
+first-level `- ` bullets inside `## Notes` sections as
+`*YYYY-MM-DD HH:MM* — body`. A date without a time gets `00:00`. Invalid dates,
+blank bodies, nested bullets, continuation lines, other sections, fenced code,
+and albums without `dated_notes: true` stay unchanged. Tidy never invents a
+date.
 
 An empty `## Notes` section holds only blank lines between its heading and the
 next level-1 or level-2 heading (or EOF). Any other content keeps the section:
@@ -247,8 +254,9 @@ kept. The H1 probe skips the album's walk line and nav-like `↑` lines, so an
 H1 directly below the walk line is still redundant and is stripped, leaving
 `---␤␤<walk>␤␤## Notes…`. Tidy never inserts, rewrites, or removes walk
 lines, and the blank-body collapse never fires while a walk line exists.
-`bob records tidy [TYPE]` removes every empty `## Notes` section and
-every redundant H1 from record bodies in one pass:
+`bob records tidy [TYPE]` restamps date-colon notes in dated albums, removes
+every empty `## Notes` section, and removes every redundant H1 from record
+bodies in one pass:
 
 ```sh
 bob records tidy -d
@@ -267,20 +275,21 @@ notes are skipped and reported in `io_errors[]`.
 writing files, running Git, or syncing the vault. A real run takes the shared
 maintenance lock, pre-syncs, guards each rewritten note by its full preimage,
 verifies that no rewritten note keeps an empty Notes section or a redundant
-H1, makes one scoped `records: tidy (N notes)` commit when any note changed,
-and post-syncs only when it committed. A no-op writes and commits nothing and
-skips post-sync. A preimage race fails the transaction with nothing written
-and exits 1.
+H1 or date-colon note, makes one scoped `records: tidy (N notes)` commit when
+any note changed, and post-syncs only when it committed. A no-op writes and
+commits nothing and skips post-sync. A preimage race fails the transaction
+with nothing written and exits 1.
 
 JSON uses schema version 1 with `command: "tidy"`,
-`counts {scanned, changed, h1_removed, h1_kept}`, `changes[]` (`path`,
-`notes_removed`, `h1_removed`, `h1_kept_reason`, plus `diff` on dry runs),
+`counts {scanned, changed, notes_restamped, h1_removed, h1_kept}`, `changes[]`
+(`path`, `notes_removed`, `notes_restamped`, `h1_removed`, `h1_kept_reason`,
+plus `diff` on dry runs),
 `kept_h1[]` (`path`, `reason` for every H1 left in place),
 `commit`, `sync`, `warnings[]`, and `io_errors[]`. `ok` is false on runtime
-or guard failure. The human output names both kinds of removal per note and
-lists kept H1s with their reasons. `bob nightly` runs the lock-free tidy core
-after `albums` and before the final `vault-sync`; a failure never stops that
-final publish.
+or guard failure. Human output reports the number of notes restamped and
+names each note's restamps and removals, and lists kept H1s with their
+reasons. `bob nightly` runs the lock-free tidy core after `albums` and before
+the final `vault-sync`; a failure never stops that final publish.
 
 Human `list` groups albums by root with root hues, record and group counts,
 freshness (`today` / `Nd` / `Nw`, using `BOB_NOW` when set), and `!N` / `~N`
@@ -819,7 +828,7 @@ the noun or folder stem, such as `restaurant` or `eat`. It is separate from
 | `bob records list` | Show kinds, albums, folders, note counts, and required fields. |
 | `bob records new TYPE TITLE` | Create one record through the same planner used by capture. |
 | `bob records show TYPE [STEM]` | Show the schema, choice labels, defaults, and common suggested values; with STEM, read one record. |
-| `bob records tidy [TYPE]` | Remove empty `## Notes` sections and redundant H1s from record bodies in one guarded commit. |
+| `bob records tidy [TYPE]` | Restamp date-colon notes in dated albums, remove empty `## Notes` sections, and remove redundant H1s from record bodies in one guarded commit. |
 | `bob records update TYPE STEM` | Edit one existing record in place through the shared update planner, or apply a guarded JSON envelope with `-i FILE`. |
 
 Every command accepts `-f json`. The human output is intended for a terminal;

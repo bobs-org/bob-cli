@@ -4,6 +4,8 @@
 //! section from a record note, preserving frontmatter bytes, BOM, line
 //! endings, and every other line.
 
+use super::note_stamp::{classify_note_text, NoteLead};
+
 #[derive(Debug, Clone)]
 struct Line {
     content: String,
@@ -80,6 +82,86 @@ fn parse_headings(lines: &[Line]) -> Vec<Heading> {
 
 fn is_notes_heading(heading: &Heading) -> bool {
     heading.level == 2 && heading.title.trim() == "Notes"
+}
+
+/// Rewrite legacy date-colon bullets in first-level `## Notes` sections.
+///
+/// Only column-0 `- ` bullets outside fenced code are considered. The caller
+/// decides whether the containing album has `dated_notes: true`; this helper
+/// still requires a closed frontmatter block so it only edits record notes.
+/// The returned count is the number of bullets rewritten.
+pub(crate) fn restamp_dated_notes(original: &str) -> Option<(String, usize)> {
+    let lines = split_preserving_ends(original);
+    if lines.is_empty() {
+        return None;
+    }
+    let first_content = lines[0]
+        .content
+        .strip_prefix('\u{feff}')
+        .unwrap_or(lines[0].content.as_str());
+    if first_content != "---" {
+        return None;
+    }
+    let closing = lines
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, line)| line.content == "---")
+        .map(|(index, _)| index)?;
+    let body_start = closing + 1;
+    let body = &lines[body_start..];
+    let headings = parse_headings(body);
+    let mut body_out = body.to_vec();
+    let mut restamped = 0usize;
+
+    for heading in headings.iter().filter(|heading| is_notes_heading(heading)) {
+        let end = headings
+            .iter()
+            .filter(|next| next.line > heading.line && next.level <= 2)
+            .map(|next| next.line)
+            .min()
+            .unwrap_or(body.len());
+        let mut fence = None;
+        for line in &mut body_out[heading.line + 1..end] {
+            if let Some(open) = fence {
+                if crate::native::markdown::closes_fence(&line.content, open) {
+                    fence = None;
+                }
+                continue;
+            }
+            if let Some(open) =
+                crate::native::markdown::fence_marker(&line.content)
+            {
+                fence = Some(open);
+                continue;
+            }
+            let Some(text) = line.content.strip_prefix("- ") else {
+                continue;
+            };
+            let Some(NoteLead::DateColon { date, time, body }) =
+                classify_note_text(text)
+            else {
+                continue;
+            };
+            let time = time.as_deref().unwrap_or("00:00");
+            line.content = format!("- *{date} {time}* — {body}");
+            restamped += 1;
+        }
+    }
+
+    if restamped == 0 {
+        return None;
+    }
+    let mut out = String::new();
+    for line in &lines[..body_start] {
+        out.push_str(&line.content);
+        out.push_str(&line.ending);
+    }
+    for line in &body_out {
+        out.push_str(&line.content);
+        out.push_str(&line.ending);
+    }
+    Some((out, restamped))
 }
 
 /// Outcome of the redundant-H1 pass over one record note.
@@ -357,7 +439,7 @@ pub(crate) fn strip_empty_notes_sections(original: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        strip_empty_notes_sections, strip_redundant_h1,
+        restamp_dated_notes, strip_empty_notes_sections, strip_redundant_h1,
         strip_redundant_h1_for_album, H1Strip,
     };
 
@@ -585,6 +667,78 @@ mod tests {
         let before = note("# T\n\n## Notes\n");
         let once = strip_empty_notes_sections(&before).expect("first strip");
         assert_eq!(strip_empty_notes_sections(&once), None);
+    }
+
+    #[test]
+    fn restamps_only_valid_first_level_notes_bullets() {
+        let before = note(
+            "## Notes\n\
+- 2026-11-15: Seeded the garden\n\
+- 2026-11-15 08:05: Call from Pat\n\
+- *2026-11-15 08:05* — Already canonical\n\
+- 2026-11-15: Garden visit\n\
+\x20\x20lazy continuation\n\
+- Menu items on the board\n\
+\x20\x20- 2026-11-15: nested child\n\
+- 2026-13-01: invalid month\n\
+- 2026-11-15:    \n\
+\x20\x20lazy continuation\n\
+\n\
+## Source\n\
+- 2026-11-15: source section\n\
+```text\n\
+- 2026-11-15: fenced source\n\
+```\n\
+\n\
+## Future Work\n\
+- 2026-11-15: named section\n",
+        );
+        let (after, count) = restamp_dated_notes(&before).expect("restamps");
+        assert_eq!(count, 3, "unexpected rewritten notes:\n{after}");
+        assert_eq!(
+            after,
+            note(
+                "## Notes\n\
+- *2026-11-15 00:00* — Seeded the garden\n\
+- *2026-11-15 08:05* — Call from Pat\n\
+- *2026-11-15 08:05* — Already canonical\n\
+- *2026-11-15 00:00* — Garden visit\n\
+\x20\x20lazy continuation\n\
+- Menu items on the board\n\
+\x20\x20- 2026-11-15: nested child\n\
+- 2026-13-01: invalid month\n\
+- 2026-11-15:    \n\
+\x20\x20lazy continuation\n\
+\n\
+## Source\n\
+- 2026-11-15: source section\n\
+```text\n\
+- 2026-11-15: fenced source\n\
+```\n\
+\n\
+## Future Work\n\
+- 2026-11-15: named section\n",
+            )
+        );
+    }
+
+    #[test]
+    fn restamp_preserves_bom_crlf_and_is_idempotent() {
+        let before = "\u{feff}---\r\ntype: \"[[record]]\"\r\ntitle: T\r\n---\r\n\r\n## Notes\r\n- 2026-11-15: Call\r\n";
+        let (after, count) = restamp_dated_notes(before).expect("restamps");
+        assert_eq!(count, 1);
+        assert!(after.starts_with('\u{feff}'));
+        assert!(after.contains("- *2026-11-15 00:00* — Call\r\n"));
+        assert!(after.match_indices('\n').all(
+            |(index, _)| index > 0 && after.as_bytes()[index - 1] == b'\r'
+        ));
+        assert_eq!(restamp_dated_notes(&after), None);
+    }
+
+    #[test]
+    fn restamp_requires_a_closed_frontmatter_block() {
+        assert_eq!(restamp_dated_notes("## Notes\n- 2026-11-15: Call\n"), None);
+        assert_eq!(restamp_dated_notes("---\ntype: record\n"), None);
     }
 
     #[test]

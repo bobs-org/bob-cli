@@ -24,7 +24,7 @@ workflow:
   7. sync project lifecycles and sub-project catalogs (one scoped commit when any changed)
   8. repair generated notebook catalogs (one scoped commit when any changed)
   9. repair generated album records indexes and owner catalogs (one scoped commit when any changed)
-  10. remove empty record `## Notes` sections (one scoped commit when any changed)
+  10. restamp date-colon notes in dated albums and tidy record `## Notes` sections (one scoped commit when any changed)
   11. run vault-sync against the vault
 
 environment:
