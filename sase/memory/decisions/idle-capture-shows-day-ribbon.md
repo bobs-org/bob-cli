@@ -2,7 +2,8 @@
 keyword: Idle Capture Shows The Day Ribbon
 summary: The empty capture panel paints Bob's live day ribbon from the agenda result.
 metadata:
-  status: accepted
+  status: superseded-in-part
+  superseded_by: decisions:start-now-shows-the-gap-it-brackets
 ---
 
 **Applies to.** bob-cli `capture-pomodoros --tasks` and Bob Mac Capture's idle
@@ -29,3 +30,10 @@ eye-line layout can no longer fit the row.
 
 Evidence: epic `bob-cli-s8`, plan `plan:202611/gap_time.md`, and the landed
 capture agenda and Mac day-ribbon implementation.
+
+Superseded in part: the bead-on-thread ribbon shape and the live open-gap
+hint as the cost answer are retired by
+[[decisions:start-now-shows-the-gap-it-brackets]], which paints the channel
+ribbon with its hero line and start-now projection. The thin-client rule —
+bob supplies the intervals and totals, the app only advances the live edge —
+stands.

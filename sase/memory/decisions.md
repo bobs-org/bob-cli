@@ -255,7 +255,8 @@ place.
       as s/w/b marks in the idle agenda title row, from an independent `bob walks`
       refresh lane.
 53. **Idle Capture Shows The Day Ribbon** (`idle-capture-shows-day-ribbon`)
-    - The empty capture panel paints Bob's live day ribbon from the agenda result.
+    - _[partly superseded by `decisions:start-now-shows-the-gap-it-brackets`]_ The empty
+      capture panel paints Bob's live day ribbon from the agenda result.
 54. **meet-filing-follows-google-until-edited**
     (`meet-filing-follows-google-until-edited`) - _[partly superseded by
     `decisions:past-day-sync-closes-bob-filed-meetings`]_ Google time or parsed buffer
@@ -404,79 +405,83 @@ place.
     - Capture shows a "Similar tasks" band only after typing settles and only when a
       match clears bob's calibrated bars; every row action is an explicit draft edit and
       Return never changes.
-88. **Subprojects Inherit Project Blocking** (`subprojects-inherit-project-blocking`)
+88. **Start Now Shows The Gap It Brackets** (`start-now-shows-the-gap-it-brackets`)
+    - While a gap is open, the day ribbon shows exactly how much Gap Time a bare =
+      started right now would add, computed by bob with the start writer's own
+      resolution.
+89. **Subprojects Inherit Project Blocking** (`subprojects-inherit-project-blocking`)
     - _[partly superseded by `decisions:unblocked-tasks-are-offered`]_ A blocked project
       passes its dependency or schedule reason through its project descendants, with
       reconcile as the authority and the ^prj tag as the proxy for other engines.
-89. **sync-sorts-event-task-links** (`sync-sorts-event-task-links`)
+90. **sync-sorts-event-task-links** (`sync-sorts-event-task-links`)
     - Every bob gcal sync run reorders each Pomodoro entry's same-note Event Task links
       by meeting span; other children keep their slots.
-90. **Synced Meetings Are Linked By Phase At Birth** (`synced-meetings-link-by-phase`)
+91. **Synced Meetings Are Linked By Phase At Birth** (`synced-meetings-link-by-phase`)
     - _[partly superseded by `decisions:untracked-sessions-omit-t-field`,
       `decisions:event-buffers-widen-the-span`, `decisions:sync-sorts-event-task-links`,
       `decisions:ended-synced-meetings-are-born-done`,
       `decisions:meet-filing-follows-google-until-edited`]_ A new Event Task is filed
       under a past, running, or planned MEET at birth: closed clusters for ended
       meetings, one open MEET for current and future.
-91. **Task Decay Is One Ladder** (`task-decay-is-one-ladder`)
+92. **Task Decay Is One Ladder** (`task-decay-is-one-ladder`)
     - Repeated freshness keeps on WIP, Next, Ready, and P-level tasks follow one
       consent-based decay ladder (WIP → Next → Ready → P1 → … → P4): each rung allows a
       configured number of due keeps, then the next due keep opens one rung-aware card
       whose Enter steps exactly one rung down and whose Alt+F stays and restarts the
       count.
-92. **Task Dependencies Are Links On One Depends-On Line**
+93. **Task Dependencies Are Links On One Depends-On Line**
     (`task-deps-are-depends-on-links`) - _[partly superseded by
     `decisions:capture-link-drops-blocking-deps`]_ A task's prerequisites live as plain
     task dependency links on one managed Depends-On first-child line; that line is the
     source of truth and the [dependsOn::] / [id::] fields are derived from it.
-93. **Task Log Entries Are Stamped At Write** (`task-log-entries-are-stamped-at-write`)
+94. **Task Log Entries Are Stamped At Write** (`task-log-entries-are-stamped-at-write`)
     - Every new Work, Schedule, Rotten, Cancel, and Reopen Log entry leads with a
       YYYY-MM-DD HH:MM stamp of the minute it was written; one gesture shares one stamp
       across all of its logs, and legacy date-only entries stay valid.
-94. **Task Requirements Are Met With Their Task** (`task-reqs-are-met-with-their-task`)
+95. **Task Requirements Are Met With Their Task** (`task-reqs-are-met-with-their-task`)
     - A req is a non-#task checkbox child of a task or of another req; it is met or moot
       with its owner and never written as completed; only drop and carry write to it.
-95. **The Mac `w` Mark Counts Lane Excess** (`w-count-reads-lane-excess`)
+96. **The Mac `w` Mark Counts Lane Excess** (`w-count-reads-lane-excess`)
     - The Mac `w` mark shows Bob's summed WIP/NEXT/READY lane excess.
-96. **Theme Hue Is Config Then Pin Then Exempt Then Unconfigured Then Area Then Hash**
+97. **Theme Hue Is Config Then Pin Then Exempt Then Unconfigured Then Area Then Hash**
     (`theme-hue-is-config-pin-exempt-area-hash`) - _[partly superseded by
     `decisions:areas-hang-from-the-vault-root`]_ A theme's hue is configured themes
     color, then journal pin, then plan.exempt mute, then the unconfigured mute, then
     top-level area stem, then name hash; clients render the hue Bob reports.
-97. **Theme Hue Is Pin Then Exempt Then Area Then Hash**
+98. **Theme Hue Is Pin Then Exempt Then Area Then Hash**
     (`theme-hue-is-pin-exempt-area-hash`) - _[superseded by
     `decisions:theme-hue-is-config-pin-exempt-area-hash`]_ A theme's hue is journal pin,
     then plan.exempt mute, then top-level area stem, then name hash; clients render the
     hue Bob reports.
-98. **Theme Preferences Live In A Per-Host Journal**
+99. **Theme Preferences Live In A Per-Host Journal**
     (`theme-prefs-live-in-per-host-journal`) - Hide, unhide, color, and rename events
     live in vault-synced `.bob/themes/<host>.jsonl`; fold is last-writer-wins and bob is
     the only writer.
-99. **Today Is Read From The Ledger, Never Written To Tasks**
-    (`today-is-read-from-the-ledger`) - _[partly superseded by
-    `ready-is-freshness-gated`]_ Today is the open tasks with a dedicated Task Link
-    under today's open Pomodoros, computed at read time by bob plan and
-    bob-ledger-tools; never a tag, task-line field, or file-path filter; #now is
-    retired.
-100. **Tree Notes Walk Sibling Rings And Tour Their Parents**
+100. **Today Is Read From The Ledger, Never Written To Tasks**
+     (`today-is-read-from-the-ledger`) - _[partly superseded by
+     `ready-is-freshness-gated`]_ Today is the open tasks with a dedicated Task Link
+     under today's open Pomodoros, computed at read time by bob plan and
+     bob-ledger-tools; never a tag, task-line field, or file-path filter; #now is
+     retired.
+101. **Tree Notes Walk Sibling Rings And Tour Their Parents**
      (`tree-notes-walk-sibling-rings`) - Area, project, notebook, and prose notes walk
      derived same-type sibling rings that wrap, with project lanes and occupied parents
      toured in outline order; nothing is written, authored nav lines win, and the rail
      is the card's floor.
-101. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
+102. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
      - Every would-be successor link from a managed Done gesture is offered for explicit
        selection; recovery remains automatic.
-102. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
+103. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
      - _[partly superseded by `decisions:unblocked-tasks-are-offered`,
        `decisions:gmail-reply-wait-is-a-tagged-hold`]_ Every automatic Blocked-to-Ready
        recovery records [unblocked:: today] unless a WRITE skip applies, so the task is
        TICKLER in the next morning review; a keep on that row leaves the streak
        unchanged.
-103. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
+104. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
      - _[superseded by `decisions:off-clock-pomodoros-count-apart`]_ A timed ledger row
        without [t::] is an untracked session; writers decide trackedness when they write
        a span and readers only look at the row.
-104. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
+105. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
      - The untyped, parentless, taskless root.md hub is identified by its exact path,
        with one Root Card owner, and @root refuses tasks.
 

@@ -215,16 +215,16 @@ the capture panel's idle view.
 
 | Element        | Obsidian (CSS)                                                  | Mac (SwiftUI) | Terminal |
 | -------------- | --------------------------------------------------------------- | ------------- | -------- |
-| Track          | span-scaled, 8 px row; faint 1 px hour ticks under it           | 16 pt fixed row | ~48 cells |
-| Worked bead    | 6 px, 2 px radius, lane hue; 1 px notch between touching beads  | root hue slot, else neutral | `█` in hue |
-| Off-clock bead | same hue at a light tint with a 1 px dashed outline             | dash `[3, 2]` | `▒` |
-| Gap            | 1 px hairline thread in `--text-faint`                          | `.tertiary` hairline | `·` |
-| Noted gap      | hollow ring at the note's slice midpoint                        | hollow ring | `◦` |
-| Labelled gap   | `1h 25m`, 10 px tabular `--text-muted`, centred with padding    | only when ≥ 44 pt wide | — |
-| Open gap       | 1 px dashed thread to now in `--interactive-accent` at ~55%     | accent dashed | `┄` |
-| Running bead   | filled to now with a 2 px accent leading edge                   | pink (the Now colour) | `█` |
-| Now tick       | 1 px × 12 px hairline, accent                                   | hairline | `│` |
-| Ends           | start time left, end (or now) right; 10 px tabular muted        | caption, monospaced digits | `07:35 … 17:45` |
+| Track          | span-scaled, 8 px row; faint 1 px hour ticks under it           | channel: 12 pt rounded rect in a 16 pt Canvas | ~48 cells |
+| Worked bead    | 6 px, 2 px radius, lane hue; 1 px notch between touching beads  | session fill clipped to channel; 1 pt seams; hue else neutral | `█` in hue |
+| Off-clock bead | same hue at a light tint with a 1 px dashed outline             | same colour at 0.22 + 1 pt `[3, 2]` dashed inset stroke | `▒` |
+| Gap            | 1 px hairline thread in `--text-faint`                          | unfilled channel showing through | `·` |
+| Noted gap      | hollow ring at the note's slice midpoint                        | 5 pt ring at slice centre (≥ 8 pt); yields to labels | `◦` |
+| Labelled gap   | `1h 25m`, 10 px tabular `--text-muted`, centred with padding    | in-channel; only when width + 8 pt fits | — |
+| Open gap       | 1 px dashed thread to now in `--interactive-accent` at ~55%     | accent fill 0.10 + dashed accent stroke 0.6 | `┄` |
+| Running bead   | filled to now with a 2 px accent leading edge                   | Now colour fill | `█` |
+| Now tick       | 1 px × 12 px hairline, accent                                   | 1.5 pt primary line, full height, clamped | `│` |
+| Ends           | start time left, end (or now) right; 10 px tabular muted        | edge + hour labels via shared layout; never outside | `07:35 … 17:45` |
 | Doubtful data  | `◆ 1 open row needs closing` in `--text-warning`                | `.orange` text | `◆` |
 
 Copy (exact strings, shared everywhere):
@@ -387,23 +387,48 @@ probing. See [Obsidian Stats block](stats.md#obsidian-stats-block).
 
 ### Capture panel
 
-The empty capture panel shows today's recorded sessions and gaps
-immediately beneath Today, with settled coverage and gap totals, a live
-edge, and Bob's fill hint. The full form shows span labels, right-aligned
-`37% · 6h 00m gaps` (plus `· ┄ 35m open` for an open gap), and a 16-point
-track; the compact form is one text line. Partial quality replaces the
-coverage portion with an orange `◆` indicator. Settled totals always come
-from `display`; the open gap extends beyond the settled span and never
-joins settled minutes or coverage. Live minutes advance one whole minute at
-a time from the offset-aware `as_of`; a backward clock never retracts, and
-yesterday's row hides on rollover. Missing span, `not_started`, `none`,
-missing/null `day_span`, and unsupported versions draw no row. The ribbon
-shows even with no open groups, sits fixed after title and before headline,
-tries its compact form before the group/Calendar/Later-today fold ladder,
-ticks each minute only for live running/open-gap ribbons, and speaks Bob's
-`display.summary` with advancing live minutes in its value. Gap Time records
-absence of sessions, not idleness, and hints are read-only text in this
-phase with no clicks or copy actions.
+The empty capture panel paints a channel ribbon immediately beneath
+Today: a recessed rounded track running from the day's span start to the
+live edge. Sessions fill the channel; wherever no session sits, the channel
+shows through, so gap length reads as area. The full form has three rows —
+a hero line, the 16-point track, and an 11-point hour axis — while the
+compact form is one text line.
+
+The hero line leads with the day's settled Gap Time beside coverage:
+`Gaps 1h 35m · 48% tracked`, plus `· ◦ N noted` when bob reports noted
+gaps. While an open gap is live and bob supplies a step for the current
+minute, the right side projects the cost of starting now —
+`= now +27m → 2h 02m` — with bob's fill hint (`· x=~0903 fills it`) when it
+fits. The projection hides while a session runs; against an older bob
+without `start_now`, the right side falls back to today's `┄ 23m open` text
+and `display.open_hint`. Nothing in the hero line ever turns orange.
+Partial quality replaces the coverage portion with an orange `◆` indicator.
+
+On the track, touching or overlapping sessions join with a 1-point seam,
+never a rounded notch. Gap labels sit inside the channel and appear only
+where bob marks the gap `labelled` and the measured label plus padding
+fits; note rings sit at the note slice's centre and yield to labels. The
+open tail wears the established open-gap accent, and a now marker spans the
+track at the live edge. The axis pins the span start (leading) and `now` or
+the span end (trailing) at the edges, with hour ticks strictly inside the
+domain; a shared label layout hides any label that would overlap a neighbour
+or an edge label and never places one outside the bounds. The Calendar rail
+below routes its tick labels through the same layout, so edge hour labels
+align inward and the free-time label yields to them. All geometry is a pure
+CaptureCore plan; the view only draws the planned primitives.
+
+Settled totals always come from `display`; the open gap extends beyond the
+settled span and never joins settled minutes or coverage. Live minutes
+advance one whole minute at a time from the offset-aware `as_of`; a backward
+clock never retracts, and yesterday's row hides on rollover. Missing span,
+`not_started`, `none`, missing/null `day_span`, and unsupported versions draw
+no row. The ribbon shows even with no open groups, sits fixed after title and
+before headline, tries its compact form before the group/Calendar/Later-today
+fold ladder, ticks each minute only for live running/open-gap ribbons, and
+speaks Bob's `display.summary` with advancing live minutes in its value —
+plus the projection's spoken text while a step applies, with the step's
+tooltip in help. Gap Time records absence of sessions, not idleness, and
+hints are read-only text in this phase with no clicks or copy actions.
 
 ### Menu bar
 
