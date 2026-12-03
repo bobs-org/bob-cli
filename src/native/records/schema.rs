@@ -17,7 +17,7 @@ const RESERVED_RECORD_IDS: &[&str] = &[
 ];
 const ALBUM_RESERVED_RECORD_IDS: &[&str] = &[
     "project", "area", "ref", "day", "done", "mail", "article", "prose",
-    "type", "notebook", "album", "record",
+    "type", "notebook", "album", "record", "track",
 ];
 const ALBUM_RECORD_KEYS: &[&str] =
     &["noun", "label", "plural", "dated_notes", "fields", "legacy"];

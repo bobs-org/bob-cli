@@ -31,7 +31,7 @@ use crate::native::{
     albums::{
         grouping::group_field, registry::RecordTypeSource,
         report::schema_fingerprint, walk as album_walk, write as album_write,
-        AlbumDeclaration,
+        AlbumDeclaration, TrackSelection,
     },
     env as bob_env,
     notebooks::rules,
@@ -718,7 +718,14 @@ fn album_schema_fingerprint(
         .find(|entry| entry.declaration.path == *path);
     let plural = entry.and_then(|entry| entry.declaration.plural.as_deref());
     let walk_by = entry.and_then(|entry| entry.declaration.walk_by.as_deref());
-    schema_fingerprint(record_type, plural, walk_by)
+    let tracks = entry.map(|entry| &entry.declaration.tracks);
+    let default_tracks = TrackSelection::Default;
+    schema_fingerprint(
+        record_type,
+        plural,
+        walk_by,
+        tracks.unwrap_or(&default_tracks),
+    )
 }
 
 fn yaml_string(mapping: &serde_yaml::Mapping, key: &str) -> Option<String> {

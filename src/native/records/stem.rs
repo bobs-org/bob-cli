@@ -50,9 +50,18 @@ pub(crate) fn is_valid_explicit_stem(stem: &str) -> bool {
     is_valid_block_id('^', stem)
 }
 
+/// Record stems bob reserves for generated track pages: no album record may
+/// be created with this stem (new or capture), so `<album>/tracks/` never
+/// collides with a member note.
+pub(crate) fn is_reserved_record_stem(stem: &str) -> bool {
+    stem.eq_ignore_ascii_case("tracks")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{is_valid_explicit_stem, normalize_stem};
+    use super::{
+        is_reserved_record_stem, is_valid_explicit_stem, normalize_stem,
+    };
 
     #[test]
     fn normalizes_unicode_punctuation_and_ampersand_boundaries() {
@@ -76,5 +85,15 @@ mod tests {
         assert!(is_valid_explicit_stem("Techmeme"));
         assert!(!is_valid_explicit_stem("talk_python"));
         assert!(!is_valid_explicit_stem(""));
+    }
+
+    #[test]
+    fn tracks_stem_is_reserved_case_insensitively() {
+        assert!(is_reserved_record_stem("tracks"));
+        assert!(is_reserved_record_stem("Tracks"));
+        assert!(is_reserved_record_stem("TRACKS"));
+        assert!(!is_reserved_record_stem("track"));
+        assert!(!is_reserved_record_stem("soundtracks"));
+        assert!(!is_reserved_record_stem(""));
     }
 }

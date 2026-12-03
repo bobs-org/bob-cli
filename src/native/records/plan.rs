@@ -27,7 +27,7 @@ use super::{
         RecordDiagnosticCode, RecordField, RecordFieldInput, RecordScalar,
         RecordType, RecordValue, RecordsConfig, ValidatedFieldInput,
     },
-    stem::{is_valid_explicit_stem, normalize_stem},
+    stem::{is_reserved_record_stem, is_valid_explicit_stem, normalize_stem},
 };
 
 /// Inputs needed to plan one new Record Note. `now` is Bob's already-resolved
@@ -137,6 +137,7 @@ pub(crate) enum RecordPlanErrorCode {
     EmptyTitle,
     ExplicitStemRequired,
     InvalidExplicitStem,
+    ReservedStem,
     PathCollision,
     FolderUnavailable,
 }
@@ -148,6 +149,7 @@ impl RecordPlanErrorCode {
             Self::PathCollision => "record_exists",
             Self::UnknownRecordType
             | Self::InvalidExplicitStem
+            | Self::ReservedStem
             | Self::FolderUnavailable => "record_invalid_value",
         }
     }
@@ -246,6 +248,14 @@ pub(crate) fn plan_create_with_identity(
     } else {
         RecordStemSource::Title
     };
+    if is_reserved_record_stem(&stem) {
+        return Err(plan_error(
+            RecordPlanErrorCode::ReservedStem,
+            "record stem `tracks` is reserved for generated track pages (`<album>/tracks/<field>/<value>.md`); choose another title or explicit stem".to_owned(),
+            Vec::new(),
+            Vec::new(),
+        ));
+    }
 
     let folder = catalog.folder(&record_type.dir);
     if let Some(reason) = folder.create_refusal() {
@@ -1947,6 +1957,43 @@ records:
         .unwrap_err();
         assert_eq!(empty_title.code, RecordPlanErrorCode::EmptyTitle);
         assert_eq!(empty_title.code.diagnostic_code(), "record_title");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn tracks_stem_is_refused_for_new_and_capture_records() {
+        let root = temp_dir("reserved-stem");
+        let config = config();
+        let fields = required_fields();
+        for (title, explicit_stem) in [
+            ("Tracks", None),
+            ("TRACKS", None),
+            ("Something else", Some("tracks")),
+        ] {
+            let mut catalog = RecordCatalog::new(&root);
+            let error = plan_create(
+                RecordCreateRequest {
+                    config: &config,
+                    record_type: "restaurant",
+                    title,
+                    explicit_stem,
+                    fields: &fields,
+                    notes: &[],
+                    now: NaiveDate::from_ymd_opt(2026, 11, 8)
+                        .unwrap()
+                        .and_hms_opt(12, 41, 7)
+                        .unwrap(),
+                    timezone: None,
+                    vault_root: &root,
+                    reserved_paths: &[],
+                },
+                &mut catalog,
+            )
+            .unwrap_err();
+            assert_eq!(error.code, RecordPlanErrorCode::ReservedStem);
+            assert_eq!(error.code.diagnostic_code(), "record_invalid_value");
+            assert!(error.message.contains("`tracks` is reserved"), "{title}");
+        }
         fs::remove_dir_all(root).unwrap();
     }
 

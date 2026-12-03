@@ -185,6 +185,7 @@ pub(crate) fn plan_update(
         before_type,
         entry.declaration.plural.as_deref(),
         entry.declaration.walk_by.as_deref(),
+        &entry.declaration.tracks,
     );
     if envelope.expect != before_fingerprint {
         return Err(plan_error(
@@ -320,6 +321,7 @@ pub(crate) fn plan_update(
         after_type,
         proposed.declaration.plural.as_deref(),
         proposed.declaration.walk_by.as_deref(),
+        &proposed.declaration.tracks,
     );
     let index = plan_album_write(
         &proposed.declaration,
@@ -614,6 +616,7 @@ mod tests {
             record_type,
             registry.albums[0].declaration.plural.as_deref(),
             registry.albums[0].declaration.walk_by.as_deref(),
+            &registry.albums[0].declaration.tracks,
         );
         let request = format!(
             r#"{{"schema_version":1,"expect":"{expect}","ops":[{{"op":"choice.set","field":"status","value":"ready","set":{{"label":"Available"}}}}]}}"#
@@ -652,6 +655,7 @@ mod tests {
             record_type,
             registry.albums[0].declaration.plural.as_deref(),
             registry.albums[0].declaration.walk_by.as_deref(),
+            &registry.albums[0].declaration.tracks,
         );
         let request =
             format!(r#"{{"schema_version":1,"expect":"{expect}","ops":[]}}"#);
@@ -679,7 +683,12 @@ mod tests {
         let registry = AlbumRegistry::from_snapshot(&vault, &snapshot);
         let record_type =
             registry.albums[0].declaration.record_type.as_ref().unwrap();
-        let expect = schema_fingerprint(record_type, None, None);
+        let expect = schema_fingerprint(
+            record_type,
+            None,
+            None,
+            &crate::native::albums::TrackSelection::Default,
+        );
         let request =
             format!(r#"{{"schema_version":1,"expect":"{expect}","ops":[]}}"#);
         let envelope =

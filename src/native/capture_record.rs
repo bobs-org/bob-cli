@@ -1070,7 +1070,8 @@ fn plan_issue(
         | RecordPlanErrorCode::ExplicitStemRequired => intent.title_range,
         RecordPlanErrorCode::EmptyTitle
         | RecordPlanErrorCode::FolderUnavailable => Some(intent.route_range),
-        RecordPlanErrorCode::InvalidExplicitStem => intent.stem_range,
+        RecordPlanErrorCode::InvalidExplicitStem
+        | RecordPlanErrorCode::ReservedStem => intent.stem_range,
         RecordPlanErrorCode::UnknownRecordType => intent.route_range.into(),
     };
     RecordParseIssue {

@@ -7,10 +7,12 @@ pub(crate) mod create_run;
 pub(crate) mod grouping;
 pub(crate) mod index;
 pub(crate) mod output;
+pub(crate) mod projection;
 pub(crate) mod registry;
 pub(crate) mod report;
 pub(crate) mod sync;
 pub(crate) mod tidy;
+pub(crate) mod tracks;
 pub(crate) mod update;
 pub(crate) mod walk;
 pub(crate) mod write;
@@ -71,6 +73,18 @@ pub(crate) enum FrontmatterTitle {
     Invalid,
 }
 
+/// The album's optional top-level `tracks:` key: which Choices fields mint
+/// stored track pages. `Default` (absent or `true`) tracks every Choices
+/// field in schema order; `Off` (`false`) tracks none; `Listed` tracks the
+/// named fields in schema order; `Invalid` holds all tracks until fixed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TrackSelection {
+    Default,
+    Listed(Vec<String>),
+    Off,
+    Invalid,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AlbumDeclaration {
     pub(crate) path: String,
@@ -98,6 +112,13 @@ pub(crate) struct AlbumDeclaration {
     /// the auto-picked status field.
     pub(crate) index_group_by: Option<String>,
     pub(crate) index_facets: Vec<String>,
+    /// Effective track field selection from the optional top-level
+    /// `tracks:` key. `Invalid` (or an invalid album) holds all tracks:
+    /// nothing is created, updated, or deleted until fixed.
+    pub(crate) tracks: TrackSelection,
+    /// Whether a top-level `tracks:` key is present, including invalid
+    /// authored values whose effective selection holds tracks.
+    pub(crate) tracks_authored: bool,
     /// Physical 1-based line of the `record:` key, when present.
     pub(crate) record_line: Option<usize>,
     /// Physical 1-based lines for schema field keys, keyed by field name.
@@ -372,8 +393,15 @@ pub(crate) fn parse_album_declaration(
         &line_by_path,
         &mut findings,
     );
+    let (tracks, tracks_authored) = parse_tracks_selection(
+        &frontmatter,
+        &path,
+        &line_by_path,
+        parsed_schema.record_type.as_ref(),
+        &mut findings,
+    );
 
-    Some(AlbumDeclaration {
+    let mut declaration = AlbumDeclaration {
         path,
         stem,
         title,
@@ -387,6 +415,8 @@ pub(crate) fn parse_album_declaration(
         walk_by_authored,
         index_group_by,
         index_facets,
+        tracks,
+        tracks_authored,
         record_line: record_section_line,
         schema_field_lines,
         noun_claim: parsed_schema.noun_claim,
@@ -395,7 +425,174 @@ pub(crate) fn parse_album_declaration(
         record_type: parsed_schema.record_type,
         schema_diagnostic: parsed_schema.diagnostic,
         findings,
-    })
+    };
+    declaration
+        .findings
+        .extend(track_key_findings(&declaration, &line_by_path));
+    Some(declaration)
+}
+
+/// Decode the optional top-level `tracks:` key from its own span: the first
+/// column-0 `tracks:` line plus any indented or blank continuation lines up
+/// to the next column-0 non-blank line, parsed as a one-key mapping.
+/// Absent means every Choices field; `true` means the same explicitly;
+/// `false` tracks none; a list names tracked fields; anything else holds
+/// tracks until fixed. Entries naming an undeclared or non-Choices field
+/// warn for that entry while the valid entries still apply.
+fn parse_tracks_selection(
+    frontmatter: &Frontmatter<'_>,
+    path: &str,
+    line_by_path: &HashMap<String, usize>,
+    record_type: Option<&RecordType>,
+    findings: &mut Vec<AlbumFinding>,
+) -> (TrackSelection, bool) {
+    let Some(start) = frontmatter.lines.iter().position(|line| {
+        line.strip_prefix("tracks")
+            .is_some_and(|rest| rest.starts_with(':'))
+    }) else {
+        return (TrackSelection::Default, false);
+    };
+    let mut end = start + 1;
+    while end < frontmatter.lines.len() {
+        let line = frontmatter.lines[end];
+        if !line.starts_with([' ', '\t']) && !line.trim().is_empty() {
+            break;
+        }
+        end += 1;
+    }
+    let yaml = frontmatter.lines[start..end].join("\n");
+    let key_line = line_by_path.get("tracks").copied().or(Some(start + 2));
+    let value = match serde_yaml::from_str::<Value>(&yaml) {
+        Ok(Value::Mapping(mapping)) => mapping_get(&mapping, "tracks").cloned(),
+        _ => None,
+    };
+    match value {
+        None => {
+            findings.push(tracks_invalid_finding(path, key_line));
+            (TrackSelection::Invalid, true)
+        }
+        Some(Value::Bool(true)) => (TrackSelection::Default, true),
+        Some(Value::Bool(false)) => (TrackSelection::Off, true),
+        Some(Value::Sequence(items)) => {
+            let mut listed = Vec::with_capacity(items.len());
+            for item in &items {
+                match item.as_str() {
+                    Some(name) if !name.trim().is_empty() => {
+                        listed.push(name.to_owned());
+                    }
+                    _ => {
+                        findings.push(tracks_invalid_finding(path, key_line));
+                        return (TrackSelection::Invalid, true);
+                    }
+                }
+            }
+            let Some(record_type) = record_type else {
+                return (TrackSelection::Listed(listed), true);
+            };
+            let mut valid = Vec::with_capacity(listed.len());
+            for key in listed {
+                match record_type.field(&key) {
+                    None => findings.push(finding(
+                        "album_tracks_invalid",
+                        AlbumIssueSeverity::Warning,
+                        path,
+                        line_by_path
+                            .get(&format!("tracks.{key}"))
+                            .copied()
+                            .or(key_line),
+                        Some(format!("tracks.{key}")),
+                        format!("tracks names undeclared field {key:?}"),
+                    )),
+                    Some(field)
+                        if !matches!(&field.kind, FieldKind::Choices(_)) =>
+                    {
+                        findings.push(finding(
+                            "album_tracks_invalid",
+                            AlbumIssueSeverity::Warning,
+                            path,
+                            line_by_path
+                                .get(&format!("tracks.{key}"))
+                                .copied()
+                                .or(key_line),
+                            Some(format!("tracks.{key}")),
+                            format!(
+                                "tracks entry {key:?} must name a choices field"
+                            ),
+                        ));
+                    }
+                    Some(_) => valid.push(key),
+                }
+            }
+            (TrackSelection::Listed(valid), true)
+        }
+        Some(_) => {
+            findings.push(tracks_invalid_finding(path, key_line));
+            (TrackSelection::Invalid, true)
+        }
+    }
+}
+
+/// One `album_tracks_invalid` warning for a `tracks:` value that is neither
+/// `true`, `false`, nor a list of field names. The album's tracks are held
+/// until fixed.
+fn tracks_invalid_finding(path: &str, key_line: Option<usize>) -> AlbumFinding {
+    finding(
+        "album_tracks_invalid",
+        AlbumIssueSeverity::Warning,
+        path,
+        key_line,
+        Some("tracks".to_owned()),
+        "tracks must be true, false, or a list of choices field names"
+            .to_owned(),
+    )
+}
+
+/// One `album_track_key_unsafe` warning per declared choice key of every
+/// effective track field that is not path-safe (reserved characters or an
+/// ASCII case-twin in the same field). The track for that key is skipped.
+fn track_key_findings(
+    declaration: &AlbumDeclaration,
+    line_by_path: &HashMap<String, usize>,
+) -> Vec<AlbumFinding> {
+    let fields =
+        crate::native::albums::tracks::effective_track_fields(declaration);
+    let mut out = Vec::new();
+    for field in fields {
+        let FieldKind::Choices(choices) = &field.kind else {
+            continue;
+        };
+        for choice in choices {
+            if crate::native::albums::tracks::track_key_is_path_safe(
+                field,
+                &choice.value,
+            ) {
+                continue;
+            }
+            out.push(finding(
+                "album_track_key_unsafe",
+                AlbumIssueSeverity::Warning,
+                &declaration.path,
+                line_by_path
+                    .get(&format!(
+                        "record.fields.{}.values.{}",
+                        field.key, choice.value
+                    ))
+                    .copied()
+                    .or_else(|| {
+                        declaration.schema_field_lines.get(&field.key).copied()
+                    }),
+                Some(format!(
+                    "record.fields.{}.values.{}",
+                    field.key, choice.value
+                )),
+                format!(
+                    "track key {:?} in field {:?} is not path-safe; this track is skipped",
+                    choice.value, field.key
+                ),
+            ));
+        }
+    }
+    out
 }
 
 fn valid_album_stem(stem: &str) -> bool {
@@ -1525,5 +1722,170 @@ mod tests {
         assert!(declaration.schema_diagnostic.is_some());
         assert_eq!(declaration.title, "Restaurants");
         assert!(title_findings(&declaration).is_empty());
+    }
+
+    fn tracks_album(extra: &str) -> super::AlbumDeclaration {
+        let text = format!(
+            "---\ntype: [[album]]\n{extra}record:\n  noun: spot\n  fields:\n    status:\n      values:\n        to_try: To try\n        liked: Liked\n    slot: {{list: true, values: {{morning: Morning}}}}\n    note: {{}}\n---\n"
+        );
+        parse_album_declaration(Path::new("eat.md"), &text)
+            .expect("album declaration")
+    }
+
+    fn tracks_findings<'a>(
+        declaration: &'a super::AlbumDeclaration,
+        code: &str,
+    ) -> Vec<&'a super::AlbumFinding> {
+        declaration
+            .findings
+            .iter()
+            .filter(|finding| finding.code == code)
+            .collect()
+    }
+
+    #[test]
+    fn tracks_key_absent_or_true_tracks_everything_unset_keeps_fingerprint() {
+        use super::TrackSelection;
+        use crate::native::albums::report::schema_fingerprint;
+
+        let absent = tracks_album("");
+        assert_eq!(absent.tracks, TrackSelection::Default);
+        assert!(!absent.tracks_authored);
+        assert!(tracks_findings(&absent, "album_tracks_invalid").is_empty());
+
+        let explicit = tracks_album("tracks: true\n");
+        assert_eq!(explicit.tracks, TrackSelection::Default);
+        assert!(explicit.tracks_authored);
+        assert!(tracks_findings(&explicit, "album_tracks_invalid").is_empty());
+
+        let record_type = absent.record_type.as_ref().unwrap();
+        let plural = absent.plural.as_deref();
+        let base = schema_fingerprint(
+            record_type,
+            plural,
+            absent.walk_by.as_deref(),
+            &TrackSelection::Default,
+        );
+        let authored = schema_fingerprint(
+            record_type,
+            plural,
+            absent.walk_by.as_deref(),
+            &explicit.tracks,
+        );
+        assert_eq!(base, authored);
+    }
+
+    #[test]
+    fn tracks_lists_and_scalars_share_one_selection() {
+        let block = tracks_album("tracks:\n  - slot\n  - status\n");
+        assert_eq!(
+            block.tracks,
+            super::TrackSelection::Listed(vec![
+                "slot".to_owned(),
+                "status".to_owned()
+            ])
+        );
+        assert!(block.tracks_authored);
+
+        for line in [
+            "tracks: [slot, status]",
+            "tracks: [\"slot\", 'status']",
+            "tracks: [slot] # just mornings",
+        ] {
+            let listed = tracks_album(&format!("{line}\n"));
+            assert!(listed.tracks_authored, "{line}");
+            assert!(
+                tracks_findings(&listed, "album_tracks_invalid").is_empty(),
+                "{line}: {:?}",
+                listed.findings
+            );
+        }
+    }
+
+    #[test]
+    fn tracks_invalid_shapes_hold_with_line_and_key_path() {
+        use super::TrackSelection;
+
+        for (extra, line) in [
+            ("tracks: false\n", 3),
+            ("tracks: status\n", 3),
+            ("tracks: 42\n", 3),
+            ("tracks:\n", 3),
+        ] {
+            let declaration = tracks_album(extra);
+            if extra == "tracks: false\n" {
+                assert_eq!(declaration.tracks, TrackSelection::Off);
+                assert!(tracks_findings(&declaration, "album_tracks_invalid")
+                    .is_empty());
+                continue;
+            }
+            assert_eq!(declaration.tracks, TrackSelection::Invalid, "{extra}");
+            assert!(declaration.tracks_authored, "{extra}");
+            let findings =
+                tracks_findings(&declaration, "album_tracks_invalid");
+            assert_eq!(findings.len(), 1, "{extra}");
+            assert_eq!(findings[0].severity, AlbumIssueSeverity::Warning);
+            assert_eq!(findings[0].line_number, Some(line), "{extra}");
+            assert_eq!(
+                findings[0].key_path.as_deref(),
+                Some("tracks"),
+                "{extra}"
+            );
+        }
+    }
+
+    #[test]
+    fn tracks_fingerprint_changes_only_on_effective_selection() {
+        use super::TrackSelection;
+        use crate::native::albums::report::schema_fingerprint;
+
+        let baseline = tracks_album("");
+        let record_type = baseline.record_type.as_ref().unwrap();
+        let plural = baseline.plural.as_deref();
+        let fingerprint = |tracks: &TrackSelection| {
+            schema_fingerprint(record_type, plural, None, tracks)
+        };
+
+        let off = tracks_album("tracks: false\n");
+        let invalid = tracks_album("tracks: 42\n");
+        let listed = tracks_album("tracks: [status]\n");
+        let reordered = tracks_album("tracks: [slot, status]\n");
+        let single = tracks_album("tracks: [status, slot]\n");
+
+        assert_ne!(fingerprint(&off.tracks), fingerprint(&baseline.tracks));
+        assert_ne!(fingerprint(&invalid.tracks), fingerprint(&baseline.tracks));
+        assert_ne!(fingerprint(&off.tracks), fingerprint(&invalid.tracks));
+        assert_ne!(fingerprint(&listed.tracks), fingerprint(&baseline.tracks));
+        // Authored order never affects the hash: both lists select the same
+        // schema-ordered fields.
+        assert_eq!(fingerprint(&reordered.tracks), fingerprint(&single.tracks));
+    }
+
+    #[test]
+    fn unsafe_track_keys_warn_and_hold_their_tracks() {
+        let declaration = parse_album_declaration(
+            Path::new("eat.md"),
+            "---\ntype: [[album]]\nrecord:\n  noun: spot\n  fields:\n    status:\n      values:\n        liked: Liked\n        a/b: Slash\n---\n",
+        )
+        .unwrap();
+        let findings = tracks_findings(&declaration, "album_track_key_unsafe");
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].severity, AlbumIssueSeverity::Warning);
+        assert_eq!(
+            findings[0].key_path.as_deref(),
+            Some("record.fields.status.values.a/b")
+        );
+        assert!(findings[0].line_number.is_some());
+    }
+
+    #[test]
+    fn track_noun_is_reserved_for_builtin_note_types() {
+        let declaration =
+            parse("---\ntype: [[album]]\nrecord: {noun: track}\n---\n");
+        assert_eq!(declaration.noun_claim.as_deref(), Some("track"));
+        assert!(declaration.schema_diagnostic.is_some());
+        assert!(tracks_findings(&declaration, "album_schema_invalid")
+            .iter()
+            .any(|finding| finding.severity == AlbumIssueSeverity::Error));
     }
 }

@@ -12,7 +12,7 @@ use super::{
     registry::{AlbumEntry, AlbumRegistry, DiscoveryHealth},
     walk::{self, AlbumWalkState, WalkGroup, WalkLineState, WalkScope},
     write::folder_complete,
-    AlbumDeclaration, AlbumFinding, AlbumIssueSeverity,
+    AlbumDeclaration, AlbumFinding, AlbumIssueSeverity, TrackSelection,
 };
 use crate::native::records::{
     schema::{
@@ -564,6 +564,7 @@ pub(crate) fn project_album_from_folder(
             record_type,
             declaration.plural.as_deref(),
             declaration.walk_by.as_deref(),
+            &declaration.tracks,
         )
     });
     let singular = declaration
@@ -614,11 +615,15 @@ pub(crate) fn project_album_from_folder(
 /// effective `walk_by` selection binds into the fingerprint: `None` keeps
 /// the hash byte-identical to the schema-only hash, while `Some(field)`
 /// derives an opaque hash from that base plus the field key with an
-/// unambiguous, domain-separated encoding.
+/// unambiguous, domain-separated encoding. The `tracks:` selection binds
+/// the same way: an unset or default selection keeps the walk hash
+/// byte-identical (YAML formatting and source lines never affect it), while
+/// an explicit list, `false`, or invalid value derives an opaque hash.
 pub(crate) fn schema_fingerprint(
     record_type: &RecordType,
     plural: Option<&str>,
     walk_by: Option<&str>,
+    tracks: &TrackSelection,
 ) -> String {
     let base = album_schema_fingerprint(
         &record_type.id,
@@ -626,16 +631,46 @@ pub(crate) fn schema_fingerprint(
         plural.unwrap_or(""),
         record_type,
     );
-    let Some(selected) = walk_by else {
-        return base;
+    let walked = match walk_by {
+        None => base,
+        Some(selected) => {
+            let bytes = serde_json::to_vec(&serde_json::json!([
+                "bob-album-walk-by-v1",
+                base,
+                selected,
+            ]))
+            .expect("walk fingerprint model is serializable");
+            format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
+        }
     };
-    let bytes = serde_json::to_vec(&serde_json::json!([
-        "bob-album-walk-by-v1",
-        base,
-        selected,
-    ]))
-    .expect("walk fingerprint model is serializable");
-    format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
+    match tracks {
+        TrackSelection::Default => walked,
+        TrackSelection::Off | TrackSelection::Invalid => {
+            let tag = match tracks {
+                TrackSelection::Off => "off",
+                _ => "invalid",
+            };
+            let bytes = serde_json::to_vec(&serde_json::json!([
+                "bob-album-tracks-v1",
+                walked,
+                tag,
+            ]))
+            .expect("tracks fingerprint model is serializable");
+            format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
+        }
+        TrackSelection::Listed(keys) => {
+            let mut ordered = keys.clone();
+            ordered.sort();
+            let bytes = serde_json::to_vec(&serde_json::json!([
+                "bob-album-tracks-v1",
+                walked,
+                "listed",
+                ordered,
+            ]))
+            .expect("tracks fingerprint model is serializable");
+            format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
+        }
+    }
 }
 
 pub(crate) fn resolved_plural(declaration: &AlbumDeclaration) -> String {

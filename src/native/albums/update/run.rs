@@ -505,6 +505,7 @@ fn verify_installed(
         record_type,
         entry.declaration.plural.as_deref(),
         entry.declaration.walk_by.as_deref(),
+        &entry.declaration.tracks,
     );
     if fingerprint != *expected_fingerprint {
         return Err(format!(

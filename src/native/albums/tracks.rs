@@ -1,0 +1,689 @@
+//! Track model: which Choices fields mint stored track pages, which records
+//! belong to each track, and how a track file is identified by path.
+//!
+//! Pure projections only: no file I/O. `bob albums sync` (a later phase)
+//! renders and writes the planned tracks.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+use chrono::NaiveDate;
+
+use super::{grouping::GroupingRecord, TrackSelection};
+use crate::native::{
+    albums::AlbumDeclaration,
+    records::{
+        schema::{
+            validate_literal_values, FieldKind, RecordScalar, RecordValue,
+        },
+        IndexedFieldValue,
+    },
+};
+
+/// One declared track value plus its member records in canonical walk order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)] // consumed by the track_render phase emitter
+pub(crate) struct TrackMembership {
+    pub(crate) field: String,
+    pub(crate) value: String,
+    pub(crate) label: String,
+    pub(crate) members: Vec<GroupingRecord>,
+}
+
+/// Choices fields that mint tracks, in schema order: every Choices field by
+/// default, the valid listed entries for an explicit list, and none when
+/// tracks are off or held.
+pub(crate) fn effective_track_fields(
+    declaration: &AlbumDeclaration,
+) -> Vec<&crate::native::records::schema::RecordField> {
+    let Some(record_type) = declaration.record_type.as_ref() else {
+        return Vec::new();
+    };
+    match &declaration.tracks {
+        TrackSelection::Default => record_type
+            .fields
+            .iter()
+            .filter(|field| matches!(&field.kind, FieldKind::Choices(_)))
+            .collect(),
+        TrackSelection::Listed(keys) => record_type
+            .fields
+            .iter()
+            .filter(|field| {
+                matches!(&field.kind, FieldKind::Choices(_))
+                    && keys.iter().any(|key| key == &field.key)
+            })
+            .collect(),
+        TrackSelection::Off | TrackSelection::Invalid => Vec::new(),
+    }
+}
+
+/// Whether a declared choice key is safe to use as a track filename.
+/// Unsafe when it is empty or over 64 bytes, contains a path separator,
+/// reserved character, or control character, starts with a dot, is `.` or
+/// `..`, ends with a space or dot, or has an ASCII case-twin among the same
+/// field's keys.
+pub(crate) fn track_key_is_path_safe(
+    field: &crate::native::records::schema::RecordField,
+    key: &str,
+) -> bool {
+    if key.is_empty() || key.len() > 64 {
+        return false;
+    }
+    if key == "." || key == ".." {
+        return false;
+    }
+    if key.starts_with('.') {
+        return false;
+    }
+    if key.ends_with(' ') || key.ends_with('.') {
+        return false;
+    }
+    if key.bytes().any(|byte| {
+        byte < 0x20
+            || byte == 0x7f
+            || matches!(
+                byte,
+                b'/' | b'\\'
+                    | b':'
+                    | b'*'
+                    | b'?'
+                    | b'"'
+                    | b'<'
+                    | b'>'
+                    | b'|'
+                    | b'#'
+                    | b'['
+                    | b']'
+            )
+    }) {
+        return false;
+    }
+    // One segment only: no separators survived the byte check, but reject
+    // anything the path printer would split.
+    if key.split('/').count() != 1 {
+        return false;
+    }
+    let FieldKind::Choices(choices) = &field.kind else {
+        return false;
+    };
+    if !choices.iter().any(|choice| choice.value == key) {
+        return false;
+    }
+    choices
+        .iter()
+        .filter(|choice| choice.value.eq_ignore_ascii_case(key))
+        .count()
+        <= 1
+}
+
+/// Project one entry per declared value of every effective field (empty
+/// values included; path-unsafe keys skipped), with members filtered from
+/// the album's canonical walk order (`walk_order` holds member paths in
+/// `walk::project_walk` slot order). A record joins a track when its
+/// validated value equals the key (scalar) or its validated list contains
+/// it (list, deduplicated); unparseable or undeclared values join nothing,
+/// and a record invalid in an unrelated field still joins through the
+/// fields that validate.
+#[allow(dead_code)] // consumed by the track_sync phase planner
+pub(crate) fn project_track_membership(
+    fields: &[&crate::native::records::schema::RecordField],
+    records: &[GroupingRecord],
+    walk_order: &[String],
+) -> Vec<TrackMembership> {
+    let position: HashMap<&str, usize> = walk_order
+        .iter()
+        .enumerate()
+        .map(|(index, path)| (path.as_str(), index))
+        .collect();
+    let mut out = Vec::new();
+    for field in fields {
+        let FieldKind::Choices(choices) = &field.kind else {
+            continue;
+        };
+        for choice in choices {
+            if !track_key_is_path_safe(field, &choice.value) {
+                continue;
+            }
+            let mut members: Vec<GroupingRecord> = records
+                .iter()
+                .filter(|record| {
+                    record_joins_track(field, record, &choice.value)
+                })
+                .cloned()
+                .collect();
+            members.sort_by(|left, right| {
+                position
+                    .get(left.path.as_str())
+                    .copied()
+                    .unwrap_or(usize::MAX)
+                    .cmp(
+                        &position
+                            .get(right.path.as_str())
+                            .copied()
+                            .unwrap_or(usize::MAX),
+                    )
+                    .then_with(|| {
+                        crate::native::albums::grouping::title_order(
+                            left, right,
+                        )
+                    })
+            });
+            out.push(TrackMembership {
+                field: field.key.clone(),
+                value: choice.value.clone(),
+                label: choice.label.clone(),
+                members,
+            });
+        }
+    }
+    out
+}
+
+/// Whether one record belongs to one track value: its stored value for the
+/// field validates and equals (scalar) or contains (list) the key.
+#[allow(dead_code)] // consumed by the track_sync phase planner
+fn record_joins_track(
+    field: &crate::native::records::schema::RecordField,
+    record: &GroupingRecord,
+    key: &str,
+) -> bool {
+    let Some((_, value)) =
+        record.fields.iter().find(|(name, _)| name == &field.key)
+    else {
+        return false;
+    };
+    let raw: Vec<String> = match value {
+        IndexedFieldValue::Scalar(text) if !text.trim().is_empty() => {
+            vec![text.clone()]
+        }
+        IndexedFieldValue::List(items) if field.list => items
+            .iter()
+            .filter(|item| !item.trim().is_empty())
+            .cloned()
+            .collect(),
+        IndexedFieldValue::Scalar(_)
+        | IndexedFieldValue::List(_)
+        | IndexedFieldValue::Null
+        | IndexedFieldValue::Unsupported => return false,
+    };
+    if raw.is_empty() {
+        return false;
+    }
+    // Stored members are already delimited; literal semantics keep a member
+    // such as "Science, fiction" intact.
+    let today = NaiveDate::from_ymd_opt(1970, 1, 1).expect("epoch");
+    let Ok(validated) = validate_literal_values(field, &raw, today) else {
+        return false;
+    };
+    match validated {
+        RecordValue::Scalar(RecordScalar::Choice(choice)) => choice == key,
+        RecordValue::List(values) => values.iter().any(|scalar| {
+            matches!(scalar, RecordScalar::Choice(choice) if choice == key)
+        }),
+        _ => false,
+    }
+}
+
+/// Canonical track path: `<stem>/tracks/<field>/<key>.md`.
+#[allow(dead_code)] // consumed by the track_sync phase planner
+pub(crate) fn track_path(stem: &str, field: &str, key: &str) -> PathBuf {
+    PathBuf::from(format!("{stem}/tracks/{field}/{key}.md"))
+}
+
+/// Whether a vault-relative path sits under a root album's `tracks/`
+/// directory: exactly `<stem>/tracks/…` where `is_album_stem(stem)` holds.
+/// Never matches a directory merely named `tracks` elsewhere.
+#[allow(dead_code)] // consumed by the track_isolation phase scanners
+pub(crate) fn is_album_tracks_path(
+    path: &Path,
+    is_album_stem: impl Fn(&str) -> bool,
+) -> bool {
+    let mut components = path.components();
+    let (Some(first), Some(second)) = (components.next(), components.next())
+    else {
+        return false;
+    };
+    let (Some(first), Some(second)) =
+        (first.as_os_str().to_str(), second.as_os_str().to_str())
+    else {
+        return false;
+    };
+    second == "tracks" && is_album_stem(first)
+}
+
+/// Split an exact canonical track path `<stem>/tracks/<field>/<key>.md`
+/// into its stem, field, and key. Anything else (wrong depth, wrong
+/// directory, missing extension) is not a track.
+#[allow(dead_code)] // consumed by the track_sync phase verifier
+pub(crate) fn parse_track_path(
+    path: &Path,
+) -> Option<(String, String, String)> {
+    let mut components = path.components();
+    let stem = components.next()?.as_os_str().to_str()?;
+    let tracks = components.next()?.as_os_str().to_str()?;
+    let field = components.next()?.as_os_str().to_str()?;
+    let file = components.next()?.as_os_str().to_str()?;
+    if components.next().is_some() {
+        return None;
+    }
+    if tracks != "tracks" || field.is_empty() {
+        return None;
+    }
+    let key = file
+        .strip_suffix(".md")
+        .or_else(|| file.strip_suffix(".MD"))?;
+    if key.is_empty() {
+        return None;
+    }
+    Some((stem.to_owned(), field.to_owned(), key.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::albums::parse_album_declaration;
+
+    const SCHEMA: &str = concat!(
+        "---\n",
+        "type: [[album]]\n",
+        "record:\n",
+        "  noun: spot\n",
+        "  fields:\n",
+        "    status: {values: {to_try: To try, liked: Liked}}\n",
+        "    slot: {list: true, values: {morning: Morning, evening: Evening}}\n",
+        "    note: {}\n",
+        "---\n",
+    );
+
+    fn track_album(extra: &str) -> AlbumDeclaration {
+        let text = SCHEMA.replacen("---\n", &format!("---\n{extra}"), 1);
+        parse_album_declaration(Path::new("eat.md"), &text)
+            .expect("album declaration")
+    }
+
+    fn record(
+        stem: &str,
+        title: &str,
+        fields: Vec<(&str, IndexedFieldValue)>,
+    ) -> GroupingRecord {
+        GroupingRecord {
+            path: format!("eat/{stem}.md"),
+            stem: stem.to_owned(),
+            title: title.to_owned(),
+            created: None,
+            fields: fields
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect(),
+        }
+    }
+
+    fn scalar(value: &str) -> IndexedFieldValue {
+        IndexedFieldValue::Scalar(value.to_owned())
+    }
+
+    fn list(values: &[&str]) -> IndexedFieldValue {
+        IndexedFieldValue::List(
+            values.iter().map(|value| (*value).to_owned()).collect(),
+        )
+    }
+
+    #[test]
+    fn default_tracks_every_choices_field_in_schema_order() {
+        let declaration = track_album("");
+        assert_eq!(declaration.tracks, TrackSelection::Default);
+        assert!(!declaration.tracks_authored);
+        let fields = effective_track_fields(&declaration);
+        assert_eq!(
+            fields
+                .iter()
+                .map(|field| field.key.as_str())
+                .collect::<Vec<_>>(),
+            ["status", "slot"]
+        );
+        assert!(fields.iter().any(|field| field.list));
+    }
+
+    #[test]
+    fn listed_selection_keeps_schema_order_and_drops_invalid_entries() {
+        let declaration = track_album("tracks: [slot, status]\n");
+        assert_eq!(
+            declaration.tracks,
+            TrackSelection::Listed(vec![
+                "slot".to_owned(),
+                "status".to_owned()
+            ])
+        );
+        assert!(declaration.tracks_authored);
+        // Effective order follows the schema, not the authored order.
+        let fields = effective_track_fields(&declaration);
+        assert_eq!(
+            fields
+                .iter()
+                .map(|field| field.key.as_str())
+                .collect::<Vec<_>>(),
+            ["status", "slot"]
+        );
+
+        let mixed = track_album("tracks: [missing, note, status]\n");
+        assert_eq!(
+            mixed.tracks,
+            TrackSelection::Listed(vec!["status".to_owned()])
+        );
+        assert!(mixed
+            .findings
+            .iter()
+            .any(|finding| finding.code == "album_tracks_invalid"
+                && finding.key_path.as_deref() == Some("tracks.missing")));
+        // `note` is text, not choices.
+        assert!(mixed
+            .findings
+            .iter()
+            .any(|finding| finding.code == "album_tracks_invalid"
+                && finding.key_path.as_deref() == Some("tracks.note")));
+        let fields = effective_track_fields(&mixed);
+        assert_eq!(
+            fields
+                .iter()
+                .map(|field| field.key.as_str())
+                .collect::<Vec<_>>(),
+            ["status"]
+        );
+    }
+
+    #[test]
+    fn off_and_invalid_hold_every_track() {
+        let off = track_album("tracks: false\n");
+        assert_eq!(off.tracks, TrackSelection::Off);
+        assert!(off.tracks_authored);
+        assert!(effective_track_fields(&off).is_empty());
+
+        for shape in [
+            "tracks: status\n",
+            "tracks: 42\n",
+            "tracks: {status: true}\n",
+            "tracks:\n",
+            "tracks: [status, 42]\n",
+        ] {
+            let held = track_album(shape);
+            assert_eq!(held.tracks, TrackSelection::Invalid, "{shape}");
+            assert!(held.tracks_authored, "{shape}");
+            assert!(effective_track_fields(&held).is_empty(), "{shape}");
+            let finding = held
+                .findings
+                .iter()
+                .find(|finding| finding.code == "album_tracks_invalid")
+                .unwrap_or_else(|| panic!("{shape}: {:?}", held.findings));
+            assert_eq!(finding.key_path.as_deref(), Some("tracks"));
+        }
+    }
+
+    #[test]
+    fn path_safe_keys_pass_and_reserved_or_twin_keys_fail() {
+        let declaration = track_album("");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let field = record_type.field("status").unwrap();
+        assert!(track_key_is_path_safe(field, "to_try"));
+        assert!(track_key_is_path_safe(field, "liked"));
+        let long = "x".repeat(65);
+        let mut unsafe_keys = vec![
+            "",
+            "a/b",
+            "a\\b",
+            "a:b",
+            "a*b",
+            "a?b",
+            "a\"b",
+            "a<b",
+            "a>b",
+            "a|b",
+            "a#b",
+            "a[b",
+            "a]b",
+            "a\tb",
+            ".hidden",
+            ".",
+            "..",
+            "trailing ",
+            "trailing.",
+        ];
+        unsafe_keys.push(long.as_str());
+        for unsafe_key in unsafe_keys {
+            assert!(
+                !track_key_is_path_safe(field, unsafe_key),
+                "{unsafe_key:?}"
+            );
+        }
+        // Undeclared keys never mint tracks.
+        assert!(!track_key_is_path_safe(field, "missing"));
+
+        let twinned = parse_album_declaration(
+            Path::new("eat.md"),
+            "---\ntype: [[album]]\nrecord:\n  noun: spot\n  fields:\n    status: {values: {Liked: A, liked: B}}\n---\n",
+        )
+        .unwrap();
+        let record_type = twinned.record_type.as_ref().unwrap();
+        let field = record_type.field("status").unwrap();
+        assert!(!track_key_is_path_safe(field, "Liked"));
+        assert!(!track_key_is_path_safe(field, "liked"));
+        assert!(
+            twinned
+                .findings
+                .iter()
+                .filter(|finding| finding.code == "album_track_key_unsafe")
+                .count()
+                >= 2
+        );
+        let finding = twinned
+            .findings
+            .iter()
+            .find(|finding| finding.code == "album_track_key_unsafe")
+            .unwrap();
+        assert_eq!(
+            finding.key_path.as_deref(),
+            Some("record.fields.status.values.Liked")
+                .or(Some("record.fields.status.values.liked"))
+        );
+    }
+
+    #[test]
+    fn scalar_and_list_membership_follow_validated_values() {
+        let declaration = track_album("");
+        let fields = effective_track_fields(&declaration);
+        let status = fields.iter().find(|field| field.key == "status").unwrap();
+        let slot = fields.iter().find(|field| field.key == "slot").unwrap();
+        let records = vec![
+            record("a", "A", vec![("status", scalar("liked"))]),
+            record(
+                "b",
+                "B",
+                vec![
+                    ("status", scalar("to_try")),
+                    ("slot", list(&["morning", "evening"])),
+                ],
+            ),
+            record("c", "C", vec![("status", scalar("nope"))]),
+            record("d", "D", vec![("slot", list(&["morning", "morning"]))]),
+            record("e", "E", vec![]),
+            // Invalid in an unrelated field still joins through status.
+            record(
+                "f",
+                "F",
+                vec![("status", scalar("liked")), ("slot", list(&["bogus"]))],
+            ),
+        ];
+        let order: Vec<String> =
+            records.iter().map(|record| record.path.clone()).collect();
+        let membership =
+            project_track_membership(&[status, slot], &records, &order);
+
+        let liked = membership
+            .iter()
+            .find(|entry| entry.field == "status" && entry.value == "liked")
+            .unwrap();
+        assert_eq!(
+            liked
+                .members
+                .iter()
+                .map(|member| member.stem.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "f"]
+        );
+        let morning = membership
+            .iter()
+            .find(|entry| entry.field == "slot" && entry.value == "morning")
+            .unwrap();
+        // One record lands on both list tracks; duplicates join once.
+        assert_eq!(
+            morning
+                .members
+                .iter()
+                .map(|member| member.stem.as_str())
+                .collect::<Vec<_>>(),
+            ["b", "d"]
+        );
+        let evening = membership
+            .iter()
+            .find(|entry| entry.field == "slot" && entry.value == "evening")
+            .unwrap();
+        assert_eq!(
+            evening
+                .members
+                .iter()
+                .map(|member| member.stem.as_str())
+                .collect::<Vec<_>>(),
+            ["b"]
+        );
+        // Every declared value gets an entry, empty ones included.
+        assert_eq!(membership.len(), 4);
+        let to_try = membership
+            .iter()
+            .find(|entry| entry.field == "status" && entry.value == "to_try")
+            .unwrap();
+        assert_eq!(to_try.label, "To try");
+        assert_eq!(to_try.members.len(), 1);
+    }
+
+    #[test]
+    fn members_follow_walk_order_not_title_order() {
+        let declaration = track_album("");
+        let fields = effective_track_fields(&declaration);
+        let status = fields.iter().find(|field| field.key == "status").unwrap();
+        let records = vec![
+            record("b", "Zebra", vec![("status", scalar("liked"))]),
+            record("a", "Apple", vec![("status", scalar("liked"))]),
+            record("c", "Mango", vec![("status", scalar("liked"))]),
+        ];
+        // Walk order disagrees with title order.
+        let order = vec![
+            "eat/c.md".to_owned(),
+            "eat/a.md".to_owned(),
+            "eat/b.md".to_owned(),
+        ];
+        let membership = project_track_membership(&[status], &records, &order);
+        let liked = membership
+            .iter()
+            .find(|entry| entry.value == "liked")
+            .unwrap();
+        assert_eq!(
+            liked
+                .members
+                .iter()
+                .map(|member| member.stem.as_str())
+                .collect::<Vec<_>>(),
+            ["c", "a", "b"]
+        );
+    }
+
+    #[test]
+    fn members_follow_project_walk_slot_order() {
+        use crate::native::albums::walk::{project_walk, walk_field};
+
+        let text = SCHEMA.replacen("---\n", "---\nwalk_by: status\n", 1);
+        let declaration =
+            parse_album_declaration(Path::new("eat.md"), &text).unwrap();
+        let records = vec![
+            record("b", "Bravo", vec![("status", scalar("liked"))]),
+            record("a", "Alpha", vec![("status", scalar("liked"))]),
+            record("c", "Charlie", vec![("status", scalar("to_try"))]),
+        ];
+        let projection = project_walk(&records, walk_field(&declaration));
+        // `to_try` sorts before `liked` (declared order), so Charlie leads.
+        let order: Vec<String> = projection
+            .slots
+            .iter()
+            .map(|slot| slot.member.path.clone())
+            .collect();
+        assert_eq!(order[0], "eat/c.md");
+        let fields = effective_track_fields(&declaration);
+        let status = fields.iter().find(|field| field.key == "status").unwrap();
+        let membership = project_track_membership(&[status], &records, &order);
+        let liked = membership
+            .iter()
+            .find(|entry| entry.value == "liked")
+            .unwrap();
+        assert_eq!(
+            liked
+                .members
+                .iter()
+                .map(|member| member.stem.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+    }
+
+    #[test]
+    fn canonical_paths_round_trip_and_reject_non_tracks() {
+        assert_eq!(
+            track_path("eat", "status", "liked"),
+            PathBuf::from("eat/tracks/status/liked.md")
+        );
+        assert_eq!(
+            parse_track_path(Path::new("eat/tracks/status/liked.md")),
+            Some(("eat".to_owned(), "status".to_owned(), "liked".to_owned()))
+        );
+        for rejected in [
+            "eat/tracks/status.md",
+            "eat/tracks/status/liked.txt",
+            "eat/tracks/status/liked/deep.md",
+            "eat/status/liked.md",
+            "eat/tracks/status/.md",
+            "tracks/status/liked.md",
+        ] {
+            assert_eq!(
+                parse_track_path(Path::new(rejected)),
+                None,
+                "{rejected}"
+            );
+        }
+    }
+
+    #[test]
+    fn tracks_predicate_matches_only_album_tracks_dirs() {
+        let is_album = |stem: &str| stem == "eat";
+        for matched in [
+            "eat/tracks/status/liked.md",
+            "eat/tracks/status.md",
+            "eat/tracks/a/b/c.md",
+        ] {
+            assert!(
+                is_album_tracks_path(Path::new(matched), is_album),
+                "{matched}"
+            );
+        }
+        for unmatched in [
+            "tv/tracks/status/liked.md",
+            "eat/status/liked.md",
+            "eat/tracks.md",
+            "projects/eat/tracks/status/liked.md",
+            "eat.md",
+        ] {
+            assert!(
+                !is_album_tracks_path(Path::new(unmatched), is_album),
+                "{unmatched}"
+            );
+        }
+    }
+}
