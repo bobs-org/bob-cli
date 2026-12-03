@@ -357,7 +357,7 @@ pub(super) fn contract_view() -> SnapshotView {
         masthead: SnapshotMasthead {
             title: "Snapshot: \"contract\" {draft}".to_string(),
             kicker: vec![text("NOTE")],
-            display_title: vec![text("Snapshot Contract")],
+            display_title: vec![text("Snapshot-Contract")],
             dek: Some(vec![text("A \"quoted\" dek: {inputs} & checks.")]),
             meta: vec![
                 vec![text("Started Oct 15")],
@@ -394,7 +394,7 @@ pub(super) fn contract_view() -> SnapshotView {
             ],
             omitted: Some(vec![text("8 closed not shown")]),
             snapshot_line: vec![text("Snapshot Oct 16 · 8 shown")],
-            footer: vec![text("Generated for the contract tests.")],
+            footer: vec![text("Snapshot-Contract · Dec 3, 2026")],
             glyph_table: "glyphs.lua".to_string(),
             return_links: true,
         },

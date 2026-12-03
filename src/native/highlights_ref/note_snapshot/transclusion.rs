@@ -1311,15 +1311,15 @@ fn compose_bob_masthead<L: SourceLoader>(
     snapshot_line.extend(masthead.display_title.iter().cloned());
     snapshot_line.push(Inline::Text(format!(" · {} · {date}", source.route)));
     masthead.snapshot_line = snapshot_line;
-    masthead.footer = vec![Inline::Text(format!(
-        "Source: {} · {date}{}",
-        source.route,
+    masthead.footer = masthead.display_title.clone();
+    masthead.footer.push(Inline::Text(format!(
+        " · {date}{}",
         if include_closed {
             " · closed tasks included"
         } else {
             ""
         }
-    ))];
+    )));
 }
 
 fn date_label(date: chrono::NaiveDate) -> String {

@@ -386,8 +386,7 @@ fn note_masthead(
             note.identity.route
         ))],
         footer: vec![Inline::Text(format!(
-            "Source: {} · {date}{}",
-            note.identity.route,
+            "{display_title} · {date}{}",
             if include_closed {
                 " · closed tasks included"
             } else {
@@ -467,6 +466,10 @@ mod tests {
         assert_eq!(plan.title_source, SnapshotTitleSource::Heading);
         assert!(plan.consumed_title_heading.is_some());
         assert_eq!(plan.identity_title, "Harbor Cranes · 2026-10-16");
+        assert_eq!(
+            plan.projection.view.masthead.footer,
+            vec![Inline::Text("Harbor Cranes · Oct 16, 2026".to_string())]
+        );
         assert_eq!(plan.dated_stem, "harbor_cranes_261016");
         assert_eq!(
             plan.parent.as_ref().map(|parent| parent.route.as_str()),

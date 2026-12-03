@@ -665,6 +665,12 @@ function Pandoc(doc)
   end
   local snap = meta_to_inlines(doc.meta["bob-snapshot-line"])
   if snap then mast[#mast + 1] = para_wrapped("\\BobSnapshotLineBegin{}", process_inlines(snap), "\\BobSnapshotLineEnd{}") end
+  local footer = meta_to_inlines(doc.meta["bob-footer"])
+  if footer and #footer > 0 then
+    mast[#mast + 1] = raw_block("\\BobFooterBegin{}")
+    mast[#mast + 1] = pandoc.Para(process_inlines(footer))
+    mast[#mast + 1] = raw_block("\\BobFooterEnd{}")
+  end
   mast[#mast + 1] = raw_block("\\BobMastheadRule{}")
   mast[#mast + 1] = raw_block("\\BobMastheadEnd{}")
   local new_blocks = {}

@@ -136,8 +136,14 @@ const STRUCTURAL_TAGS: &[&str] =
 
 /// Fence info names (first word, case-insensitive) treated as live-query
 /// placeholders instead of code. Queries are never executed.
-const QUERY_FENCE_NAMES: &[&str] =
-    &["dataview", "dataviewjs", "tasks", "task", "base"];
+const QUERY_FENCE_NAMES: &[&str] = &[
+    "dataview",
+    "dataviewjs",
+    "tasks",
+    "task",
+    "base",
+    "bob-bank",
+];
 
 /// A word this long with no whitespace becomes a code span so the
 /// code-break filter can wrap it. Bare URLs are autolinked first, so this
@@ -1809,6 +1815,19 @@ impl<'a, L: SourceLoader> Projector<'a, L> {
                 ));
             }
             return Some((vec![Inline::Code(content)], consumed));
+        }
+        // CommonMark backslash escapes are limited to ASCII punctuation.
+        // Recognize them before links/emphasis so the escaped marker stays
+        // literal and is serialized with exactly one Markdown escape.
+        if let Some(escaped) = rest
+            .strip_prefix('\\')
+            .and_then(|tail| tail.chars().next())
+            .filter(|character| character.is_ascii_punctuation())
+        {
+            return Some((
+                vec![Inline::Text(escaped.to_string())],
+                1 + escaped.len_utf8(),
+            ));
         }
         if rest.starts_with("![[")
             && let Some(end) = rest.find("]]")
@@ -4696,11 +4715,12 @@ mod tests {
     #[test]
     fn queries_become_linked_placeholders_without_executing() {
         let (_dir, projection) = host_only(
-            "```dataview\nTABLE x FROM y\n```\n\n```tasks\nnot done\n```\n\nSee `= 2 + 2` and `a=b`.\n",
+            "```dataview\nTABLE x FROM y\n```\n\n```tasks\nnot done\n```\n\n```bob-bank\nview: queue\n```\n\nSee `= 2 + 2` and `a=b`.\n",
         );
-        assert_eq!(projection.blocks.len(), 3);
+        assert_eq!(projection.blocks.len(), 4);
         assert!(matches!(projection.blocks[0], Block::LiveQuery { .. }));
         assert!(matches!(projection.blocks[1], Block::LiveQuery { .. }));
+        assert!(matches!(projection.blocks[2], Block::LiveQuery { .. }));
         let Block::LiveQuery { blocks } = &projection.blocks[0] else {
             unreachable!();
         };
@@ -4714,7 +4734,7 @@ mod tests {
                 ..
             }
         ));
-        let Block::Paragraph(inlines) = &projection.blocks[2] else {
+        let Block::Paragraph(inlines) = &projection.blocks[3] else {
             panic!("para: {:?}", projection.blocks);
         };
         assert!(inlines.iter().any(|inline| matches!(
@@ -4878,6 +4898,40 @@ mod tests {
         for token in ["café", "—", "naïve", "λ", "→"] {
             assert!(serialized.contains(token), "{serialized}");
         }
+    }
+
+    #[test]
+    fn commonmark_escapes_round_trip_in_titles_and_album_catalog_rows() {
+        let (_dir, projection) = project_host(
+            &[
+                (
+                    "Host.md",
+                    "# Literal \\<title\n\n## Albums\n\n> [!albums]\n>\n> - [[Other\\|Album \\<Title]]\n",
+                ),
+                ("Other.md", "# Other\n"),
+            ],
+            "Host.md",
+        );
+        assert_eq!(
+            projection
+                .title_candidate
+                .as_ref()
+                .map(|candidate| candidate.display_text.as_str()),
+            Some("Literal <title")
+        );
+        let targets = link_targets(&projection.blocks);
+        assert!(
+            targets
+                .iter()
+                .any(|target| target.starts_with("Album <Title=>obs:")),
+            "table-escaped catalog alias: {targets:?}"
+        );
+        let view = syntax_test_view(&projection.parsed.identity, &projection);
+        let serialized = serialize_projected_markdown(&view)
+            .expect("serialize escaped syntax");
+        assert_eq!(serialized.matches("\\<").count(), 2, "{serialized}");
+        assert!(serialized.contains("Literal \\<title"), "{serialized}");
+        assert!(serialized.contains("Album \\<Title"), "{serialized}");
     }
 
     #[test]

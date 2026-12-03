@@ -22,7 +22,7 @@ bob-stats:
   count: 0
 bob-omitted: 'Omitted\: 100 closed · 0 self\-snapshot'
 bob-snapshot-line: Snapshot of Selected display title · Generated · Oct 16\, 2026
-bob-footer: 'Source\: Generated · Oct 16\, 2026'
+bob-footer: Selected display title · Oct 16\, 2026
 bob-glyph-table: glyphs.lua
 bob-return-links: false
 ---

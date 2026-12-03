@@ -2,7 +2,7 @@
 % Loaded after pandoc's LaTeX template plus the code-break/listen and
 % return-link headers. It must not reload geometry, fontspec, xcolor,
 % hyperref, graphicx, needspace, tikz, fvextra, or upquote: those come from
-% the template or the shared headers. Only the six note-only packages below
+% the template or the shared headers. Only the seven note-only packages below
 % are new, and every one is declared in render_tex::RENDER_TEX_PACKAGES.
 \usepackage{titlesec}
 \usepackage{enumitem}
@@ -10,6 +10,7 @@
 \usepackage{lastpage}
 \usepackage{refcount}
 \usepackage{xurl}
+\usepackage{framed}
 \definecolor{BobInk}{HTML}{1F2328}
 \definecolor{BobMuted}{HTML}{6E7781}
 \definecolor{BobRule}{HTML}{D0D7DE}
@@ -24,11 +25,11 @@
 % Body and UI faces by relative Path=fonts/ with common ligatures off.
 % The pandoc template already loads fontspec for xelatex.
 \setmainfont{SourceSerif4SmText-Regular.otf}[Path=fonts/,BoldFont=SourceSerif4SmText-Semibold.otf,ItalicFont=SourceSerif4SmText-It.otf,BoldItalicFont=SourceSerif4SmText-SemiboldIt.otf,Ligatures=NoCommon,Scale=1.0]
-\setsansfont{Inter-Regular.otf}[Path=fonts/,BoldFont=Inter-SemiBold.otf,ItalicFont=Inter-Italic.otf,BoldItalicFont=Inter-SemiBoldItalic.otf,Ligatures=NoCommon,Scale=1.0]
+\setsansfont{Inter-Regular.otf}[Path=fonts/,BoldFont=Inter-SemiBold.otf,ItalicFont=Inter-Italic.otf,BoldItalicFont=Inter-SemiBoldItalic.otf,Ligatures=NoCommon,RawFeature={-calt,-case},Scale=1.0]
 \setmonofont{JetBrainsMono-Regular.ttf}[Path=fonts/,BoldFont=JetBrainsMono-Bold.ttf,ItalicFont=JetBrainsMono-Regular.ttf,BoldItalicFont=JetBrainsMono-Bold.ttf,Ligatures=NoCommon,Scale=0.86]
-\newfontfamily\BobDisplayFont{InterDisplay-SemiBold.otf}[Path=fonts/,Ligatures=NoCommon]
-\newfontfamily\BobChipFont{Inter-Medium.otf}[Path=fonts/,Ligatures=NoCommon]
-\newfontfamily\BobLabelFont{Inter-SemiBold.otf}[Path=fonts/,Ligatures=NoCommon]
+\newfontfamily\BobDisplayFont{InterDisplay-SemiBold.otf}[Path=fonts/,Ligatures=NoCommon,RawFeature={-calt,-case}]
+\newfontfamily\BobChipFont{Inter-Medium.otf}[Path=fonts/,Ligatures=NoCommon,RawFeature={-calt,-case}]
+\newfontfamily\BobLabelFont{Inter-SemiBold.otf}[Path=fonts/,Ligatures=NoCommon,RawFeature={-calt,-case}]
 \newfontfamily\BobFallbackFont{NotoEmoji-Regular.ttf}[Path=fonts/,Ligatures=NoCommon,Scale=1.0]
 \renewcommand{\normalsize}{\fontsize{10.75pt}{14.75pt}\selectfont}
 \setlength{\parskip}{5pt}
@@ -66,11 +67,20 @@
 \newenvironment{BobTasks}{\begin{itemize}[leftmargin=1.6em,labelsep=0.5em,itemsep=2.5pt,parsep=0pt,topsep=3pt]}{\end{itemize}}
 \newcommand{\BobTask}[1]{\item[\BobStatusGlyph{#1}]\needspace{2\baselineskip}\noindent\hangindent=\dimexpr\leftmargin-\labelwidth\relax\hangafter=1\ignorespaces}
 \newcommand{\BobOrdinaryItem}{\item}
-% Each image stays an AST node between these fixed wrappers. The lrbox makes
-% the frame indivisible; no user path or text is interpolated into TeX.
+% Each image stays an AST node between these fixed wrappers. The complete
+% frame is indivisible and scales down when it exceeds the page-height budget.
 \newsavebox{\BobImageBox}
+\newsavebox{\BobImageFrameBox}
+\newlength{\BobImageMaxHeight}
+\newlength{\BobImageHeight}
 \newcommand{\BobImageBegin}{\begingroup\setlength{\fboxsep}{0pt}\setlength{\fboxrule}{0.4pt}\begin{lrbox}{\BobImageBox}}
-\newcommand{\BobImageEnd}{\end{lrbox}\fcolorbox{BobHairline}{white}{\usebox{\BobImageBox}}\endgroup}
+\newcommand{\BobImageEnd}{\end{lrbox}%
+  \begin{lrbox}{\BobImageFrameBox}\fcolorbox{BobHairline}{white}{\usebox{\BobImageBox}}\end{lrbox}%
+  \setlength{\BobImageMaxHeight}{0.75\textheight}%
+  \setlength{\BobImageHeight}{\dimexpr\ht\BobImageFrameBox+\dp\BobImageFrameBox\relax}%
+  \ifdim\BobImageHeight>\BobImageMaxHeight
+    \resizebox*{!}{\BobImageMaxHeight}{\usebox{\BobImageFrameBox}}%
+  \else\usebox{\BobImageFrameBox}\fi\endgroup}
 % Chips, labels, muted, missing, and glyph fallbacks use begin/end wrappers
 % so Lua never stringifies user content into a TeX argument.
 \newcommand{\BobChipBegin}{\tikz[baseline=(chip.base)]\node[fill=BobChipFill,draw=none,rounded corners=1.5pt,inner xsep=3.2pt,inner ysep=1.6pt](chip)\bgroup\BobChipFont\fontsize{7pt}{8.5pt}\selectfont\color{BobMuted}\ignorespaces}
@@ -120,21 +130,40 @@
 \newcommand{\BobNavPage}[1]{\ifnum\getpagerefnumber{LastPage}>8\relax\space p.~\pageref*{#1}\fi}
 \newcommand{\BobLaneBegin}{\par\noindent\bgroup\BobLabelFont\fontsize{7.5pt}{10pt}\selectfont\color{BobMuted}}
 \newcommand{\BobLaneEnd}{\egroup\par}
-% Embeds, live queries, callouts, and compact rows.
-\newenvironment{BobEmbed}{\par\medskip\noindent\hspace{1em}\begin{minipage}{\dimexpr\linewidth-1em\relax}\textcolor{BobEmbedRule}{\vrule width 2pt}\hspace{0.6em}\begin{minipage}{\dimexpr\linewidth-2pt-0.6em-1em\relax}}{\end{minipage}\end{minipage}\par\medskip}
+% Embeds and callouts share a MakeFramed rule that can split across pages.
+% BobRuledBegin/End are also the reusable frame for later featured prose.
+\newcommand{\BobRuledWithIndent}[1]{%
+  \par\medskip\begingroup%
+  \def\FrameCommand##1{\hspace{#1}\textcolor{BobEmbedRule}{\vrule width 2pt}\hspace{0.6em}##1}%
+  \MakeFramed{\advance\hsize-\width \FrameRestore}%
+}
+\newcommand{\BobRuledBegin}{\BobRuledWithIndent{0pt}}
+\newcommand{\BobEmbedBegin}{\BobRuledWithIndent{1em}}
+\newcommand{\BobRuledEnd}{\endMakeFramed\endgroup\par\medskip}
+\newenvironment{BobRuled}{\BobRuledBegin}{\BobRuledEnd}
+\newenvironment{BobEmbed}{\BobEmbedBegin}{\BobRuledEnd}
 \newcommand{\BobEmbedSourceBegin}{\par\noindent\bgroup\BobLabelFont\fontsize{7.5pt}{10pt}\selectfont\color{BobMuted}}
 \newcommand{\BobEmbedSourceEnd}{\egroup\par\vspace{2pt}}
 \newenvironment{BobLiveQuery}{\par\medskip\noindent{\sffamily\small\color{BobMuted}Live query --- open in Obsidian.}\par}{\par\medskip}
-\newenvironment{BobCallout}[1]{\par\medskip\noindent\begin{minipage}{\linewidth}\textcolor{BobEmbedRule}{\vrule width 2pt}\hspace{0.6em}\begin{minipage}{\dimexpr\linewidth-2pt-0.6em\relax}}{\end{minipage}\end{minipage}\par\medskip}
+\newenvironment{BobCallout}[1]{\BobRuledBegin}{\BobRuledEnd}
 \newcommand{\BobCalloutTitleBegin}{\par\noindent\bgroup\BobLabelFont\fontsize{7.5pt}{10pt}\selectfont\color{BobNextWip}}
 \newcommand{\BobCalloutTitleEnd}{\egroup\par\vspace{2pt}}
 \newenvironment{BobCompact}{\par\vspace{2pt}}{\par\vspace{2pt}}
 % Footer: short title/date left, n / N right, no header.
 \makeatletter
+% note.lua stores the metadata AST inside this fixed vbox. It stays selectable
+% text and never passes through a stringified TeX argument.
+\newsavebox{\BobFooterBox}
+\newcommand{\BobFooterBegin}{%
+  \global\setbox\BobFooterBox=\vbox\bgroup
+  \hsize=\dimexpr\headwidth-4em\relax
+  \parindent=0pt\raggedright\sffamily\fontsize{7.5pt}{9pt}\selectfont\color{BobMuted}%
+}
+\newcommand{\BobFooterEnd}{\par\egroup}
 \pagestyle{fancy}
 \fancyhf{}
 \fancyhead{}
-\fancyfoot[L]{\sffamily\fontsize{7.5pt}{9pt}\selectfont\color{BobMuted}\@title}
+\fancyfoot[L]{\ifvoid\BobFooterBox\sffamily\fontsize{7.5pt}{9pt}\selectfont\color{BobMuted}\@title\else\usebox{\BobFooterBox}\fi}
 \fancyfoot[R]{\sffamily\fontsize{7.5pt}{9pt}\selectfont\color{BobMuted}\thepage\ /\ \pageref*{LastPage}}
 \renewcommand{\headrulewidth}{0pt}
 \renewcommand{\footrulewidth}{0pt}

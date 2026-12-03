@@ -131,6 +131,12 @@ canceled catalog rows are omitted even with `-C/--closed`, which restores
 closed tasks, not catalog rows. A catalog with no open rows is omitted from
 the PDF. `-M/--plain` bypasses this catalog filtering and chip conversion.
 
+Callouts and embedded notes keep their left rule and can continue across page
+breaks. Images, including tall images, are scaled to fit the page. If TeX
+reports a page box clipped by more than 2 pt, snapshot creation refuses before
+installing the PDF and suggests `-M/--plain` as an escape hatch. `bob-bank`
+fences print as live-query placeholders; Bob does not run the query.
+
 Note snapshot and research-report Markdown PDFs use a clean text layer: ragged
 right, no hyphenation, `Ligatures=NoCommon` for serif, sans, and mono fonts,
 and no Type 3 body fonts. Snapshots render through pandoc and XeLaTeX because

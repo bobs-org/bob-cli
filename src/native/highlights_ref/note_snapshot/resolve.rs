@@ -157,7 +157,7 @@ pub(crate) fn parse_link_target(raw: &str) -> ParsedLinkTarget {
         text = stripped;
     }
     let text = text.trim();
-    let (before_alias, alias) = match text.split_once('|') {
+    let (before_alias, alias) = match split_wikilink_alias(text) {
         Some((note, alias)) => {
             let alias = alias.trim();
             (note.trim(), (!alias.is_empty()).then(|| alias.to_string()))
@@ -184,6 +184,29 @@ pub(crate) fn parse_link_target(raw: &str) -> ParsedLinkTarget {
         alias,
         fragment,
     }
+}
+
+/// Split an Obsidian alias while accepting the backslash that CommonMark
+/// tables require before a pipe. That slash protects the table cell; it is
+/// not part of the note route or alias separator.
+fn split_wikilink_alias(text: &str) -> Option<(&str, &str)> {
+    for (index, character) in text.char_indices() {
+        if character != '|' {
+            continue;
+        }
+        let backslashes = text[..index]
+            .bytes()
+            .rev()
+            .take_while(|byte| *byte == b'\\')
+            .count();
+        let note_end = if backslashes % 2 == 1 {
+            index - 1
+        } else {
+            index
+        };
+        return Some((&text[..note_end], &text[index + 1..]));
+    }
+    None
 }
 
 /// Typed note-resolution failures for actionable diagnostics.
@@ -1400,6 +1423,14 @@ mod tests {
             ParsedLinkTarget {
                 note: "Deep Note".to_string(),
                 alias: Some("read it".to_string()),
+                fragment: None,
+            }
+        );
+        assert_eq!(
+            parse_link_target("[[note\\|table alias]]"),
+            ParsedLinkTarget {
+                note: "note".to_string(),
+                alias: Some("table alias".to_string()),
                 fragment: None,
             }
         );

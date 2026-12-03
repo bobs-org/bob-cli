@@ -74,6 +74,8 @@ pub(crate) enum NoteWarning {
     MissingGlyph(String),
     /// An `Overfull` box wider than 20pt.
     Overfull(String),
+    /// A page box taller than TeX's output area, with its page when known.
+    ClippedPage { page: Option<u32>, detail: String },
 }
 
 impl NoteWarning {
@@ -86,6 +88,10 @@ impl NoteWarning {
             NoteWarning::Overfull(detail) => {
                 format!("overfull: {detail}")
             }
+            NoteWarning::ClippedPage { page, detail } => match page {
+                Some(page) => format!("clipped page {page}: {detail}"),
+                None => format!("clipped page: {detail}"),
+            },
         }
     }
 }
@@ -416,7 +422,7 @@ pub(crate) fn render_note_pdf(
     }
     let subject = format!("Snapshot of {}", meta.source_path);
     let keywords = format!("bob,snapshot,{}", meta.kind);
-    render_profile_pdf(
+    let rendered = render_profile_pdf(
         projected_md,
         scratch,
         filters,
@@ -432,7 +438,20 @@ pub(crate) fn render_note_pdf(
             creator: "bob ref create (note snapshot)",
             extra_metadata: &extra,
         },
-    )
+    )?;
+    if let Some(NoteWarning::ClippedPage { page, detail }) = rendered
+        .warnings
+        .iter()
+        .find(|warning| matches!(warning, NoteWarning::ClippedPage { .. }))
+    {
+        let page = page
+            .map(|page| format!(" on page {page}"))
+            .unwrap_or_default();
+        return Err(CommandError::new(format!(
+            "clipped page content detected{page} ({detail}); hint: use -M/--plain to render the vault note without the snapshot profile"
+        )));
+    }
+    Ok(rendered)
 }
 
 /// Discover xelatex through `BOB_XELATEX_COMMAND` then PATH, mirroring the
@@ -471,17 +490,32 @@ fn resolve_path_for_cwd(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Typed, deduplicated warnings from a xelatex log: `Missing character` and
-/// `Overfull` wider than 20pt (20pt and smaller do not warn).
+/// Typed, deduplicated diagnostics from a xelatex log. Vertical page overflow
+/// above 2pt is clipping and refuses note snapshots; horizontal boxes keep the
+/// existing >20pt warning threshold.
 fn collect_warnings(log: &str) -> Vec<NoteWarning> {
     use std::collections::BTreeSet;
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    for line in log.lines() {
+    let lines = log.lines().collect::<Vec<_>>();
+    for (index, line) in lines.iter().enumerate() {
         if line.contains("Missing character") {
             let key = format!("missing:{line}");
             if seen.insert(key) {
                 out.push(NoteWarning::MissingGlyph(line.trim().to_string()));
+            }
+        } else if let Some(height) = clipped_vbox_height_pt(line)
+            && height > 2.0
+        {
+            let page = lines[index..(index + 5).min(lines.len())]
+                .iter()
+                .find_map(|candidate| page_number_in_line(candidate));
+            let detail = format!(
+                "{height}pt too high while the output page was assembled"
+            );
+            let key = format!("clipped:{page:?}:{detail}");
+            if seen.insert(key) {
+                out.push(NoteWarning::ClippedPage { page, detail });
             }
         } else if line.contains("Overfull")
             && let Some(width) = overfull_width_pt(line)
@@ -494,6 +528,45 @@ fn collect_warnings(log: &str) -> Vec<NoteWarning> {
         }
     }
     out
+}
+
+/// Parse only the page-box overflow that means TeX clipped content at shipout.
+fn clipped_vbox_height_pt(line: &str) -> Option<f64> {
+    if !line.contains("Overfull \\vbox")
+        || !line.contains("too high")
+        || !line.contains("has occurred while \\output is active")
+    {
+        return None;
+    }
+    let start = line.find('(')?;
+    let rest = line.get(start + 1..)?;
+    let end = rest.find("pt too high")?;
+    rest.get(..end)?.trim().parse::<f64>().ok()
+}
+
+/// TeX may print the shipout page marker on the overflow line or in the next
+/// few log lines. The page is optional because some output routines omit it.
+fn page_number_in_line(line: &str) -> Option<u32> {
+    if let Some(position) = line.find("page ") {
+        let digits = line[position + 5..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect::<String>();
+        if !digits.is_empty() {
+            return digits.parse().ok();
+        }
+    }
+    for (position, _) in line.match_indices('[') {
+        let rest = &line[position + 1..];
+        let digits = rest
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect::<String>();
+        if !digits.is_empty() && rest[digits.len()..].starts_with(']') {
+            return digits.parse().ok();
+        }
+    }
+    None
 }
 
 /// Parse `Overfull \hbox (12.3pt too wide)` width, if present.
@@ -675,6 +748,26 @@ Overfull \\hbox (20.1pt too wide) in paragraph\n";
         assert!(matches!(warnings[0], NoteWarning::MissingGlyph(_)));
         assert!(matches!(warnings[1], NoteWarning::Overfull(_)));
         assert!(warnings[1].message().contains("20.1pt"));
+    }
+
+    #[test]
+    fn vertical_page_overflow_is_a_clip_error_above_two_points() {
+        let log = "\\
+Overfull \\vbox (2.0pt too high) has occurred while \\output is active\n\\
+Overfull \\vbox (2.1pt too high) has occurred while \\output is active\n\\
+[3]\n\\
+Overfull \\vbox (9pt too high) detected at line 22\n\\
+Overfull \\hbox (30pt too wide) in paragraph\n";
+        let warnings = collect_warnings(log);
+        assert_eq!(warnings.len(), 2, "warnings: {warnings:?}");
+        assert!(matches!(
+            &warnings[0],
+            NoteWarning::ClippedPage {
+                page: Some(3),
+                detail
+            } if detail.contains("2.1pt")
+        ));
+        assert!(matches!(&warnings[1], NoteWarning::Overfull(_)));
     }
 
     #[test]
@@ -919,6 +1012,21 @@ Overfull \\hbox (20.1pt too wide) in paragraph\n";
         let assets = scratch.join("assets");
         fs::create_dir_all(&assets).expect("assets dir");
         fs::write(assets.join("quay_crane.png"), PNG).expect("synthetic image");
+    }
+
+    fn stage_tall_image(scratch: &Path) {
+        use std::io::Cursor;
+
+        let image =
+            image::RgbImage::from_pixel(300, 3000, image::Rgb([46, 125, 79]));
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("encode 300x3000 PNG");
+        let assets = scratch.join("assets");
+        fs::create_dir_all(&assets).expect("assets dir");
+        fs::write(assets.join("tall.png"), png.into_inner())
+            .expect("write tall image");
     }
 
     #[test]
@@ -1435,6 +1543,26 @@ Overfull \\hbox (20.1pt too wide) in paragraph\n";
             .expect("pdftotext");
         assert!(text_out.status.success(), "{text_out:?}");
         let text = String::from_utf8_lossy(&text_out.stdout).into_owned();
+        let footer_text = std::process::Command::new("mutool")
+            .args(["draw", "-F", "text", "-o", "-"])
+            .arg(&outcome.pdf)
+            .output()
+            .expect("mutool text extraction");
+        assert!(footer_text.status.success(), "mutool: {footer_text:?}");
+        let footer_text =
+            String::from_utf8_lossy(&footer_text.stdout).into_owned();
+        assert!(
+            footer_text.contains("Snapshot-Contract"),
+            "display title in footer text layer: {footer_text:?}"
+        );
+        assert!(
+            footer_text.contains("Dec 3, 2026"),
+            "human date in footer text layer: {footer_text:?}"
+        );
+        assert!(
+            !footer_text.contains("Source:"),
+            "footer is decoupled from the source route: {footer_text:?}"
+        );
         assert!(text.contains("Open task"), "task words");
         assert!(text.contains("sched Oct 17"), "chip text");
         let open_task_line = text
@@ -1507,6 +1635,177 @@ Overfull \\hbox (20.1pt too wide) in paragraph\n";
             String::from_utf8_lossy(&corpus_text_out.stdout).into_owned();
         assert!(corpus_text.contains("→"), "corpus arrow in text");
         assert!(corpus_text.contains("▸"), "▸ per-role regression in text");
+    }
+
+    #[test]
+    fn tall_callouts_and_embeds_break_across_pages_with_all_text_present() {
+        if super::super::super::create::pandoc_command().is_none() {
+            eprintln!("skipping framed render: pandoc is required");
+            return;
+        }
+        if std::process::Command::new("xelatex")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping framed render: xelatex is required");
+            return;
+        }
+        if skip_if_missing_note_profile_packages("framed render") {
+            return;
+        }
+
+        let callout = (0..120)
+            .map(|index| format!("CALLOUTLINE{index:03}"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let embed = (0..120)
+            .map(|index| format!("EMBEDLINE{index:03}"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let projected = format!(
+            "---\n\
+             bob-snapshot: true\n\
+             bob-kicker: NOTE\n\
+             bob-display-title: Framed content\n\
+             bob-snapshot-line: Snapshot\n\
+             bob-footer: Framed content\n\
+             bob-glyph-table: glyphs.lua\n\
+             bob-return-links: false\n\
+             ---\n\n\
+             # Framed content\n\n\
+             ::: {{.callout kind=\"note\" title=\"Long callout\"}}\n\
+             {callout}\n\
+             :::\n\n\
+             ::: {{.embed source=\"Long embedded note\"}}\n\
+             {embed}\n\
+             :::\n"
+        );
+        let temp = tempfile::tempdir().expect("tempdir");
+        let scratch = temp.path().join("scratch");
+        fs::create_dir_all(&scratch).expect("scratch");
+        let filters = write_filters_for_render(&scratch);
+        let outcome = render_note_pdf(
+            &projected,
+            &scratch,
+            &filters,
+            &NoteMeta {
+                identity_title: "Framed content · 2026-12-03".to_string(),
+                source_path: "framed.md".to_string(),
+                kind: "note".to_string(),
+                listen_uri: None,
+            },
+        )
+        .expect("render tall framed blocks");
+        assert!(
+            outcome.warnings.is_empty(),
+            "framed blocks should not clip: {:?}",
+            outcome.warnings
+        );
+        let text = std::process::Command::new("pdftotext")
+            .args(["-layout"])
+            .arg(&outcome.pdf)
+            .arg("-")
+            .output()
+            .expect("extract framed text");
+        assert!(text.status.success(), "pdftotext: {text:?}");
+        let text = String::from_utf8_lossy(&text.stdout).into_owned();
+        for index in 0..120 {
+            for marker in ["CALLOUTLINE", "EMBEDLINE"] {
+                let expected = format!("{marker}{index:03}");
+                assert!(text.contains(&expected), "missing {expected}");
+            }
+        }
+        let document = lopdf::Document::load(&outcome.pdf).expect("load PDF");
+        assert!(
+            document.get_pages().len() >= 6,
+            "each framed block should exceed two pages; got {} pages",
+            document.get_pages().len()
+        );
+    }
+
+    #[test]
+    fn tall_photo_is_capped_before_the_page_clip_tripwire() {
+        if super::super::super::create::pandoc_command().is_none() {
+            eprintln!("skipping tall image render: pandoc is required");
+            return;
+        }
+        if std::process::Command::new("xelatex")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping tall image render: xelatex is required");
+            return;
+        }
+        if skip_if_missing_note_profile_packages("tall image render") {
+            return;
+        }
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let scratch = temp.path().join("scratch");
+        fs::create_dir_all(&scratch).expect("scratch");
+        stage_tall_image(&scratch);
+        let filters = write_filters_for_render(&scratch);
+        let projected = "---\nbob-snapshot: true\nbob-kicker: NOTE\nbob-display-title: Tall image\nbob-snapshot-line: Snapshot\nbob-footer: Tall image · Dec 3, 2026\nbob-glyph-table: glyphs.lua\nbob-return-links: false\n---\n\n# Tall image\n\n![tall image](assets/tall.png)\n";
+        let outcome = render_note_pdf(
+            projected,
+            &scratch,
+            &filters,
+            &NoteMeta {
+                identity_title: "Tall image · 2026-12-03".to_string(),
+                source_path: "tall_image.md".to_string(),
+                kind: "note".to_string(),
+                listen_uri: None,
+            },
+        )
+        .expect("render tall image");
+        assert!(
+            outcome.warnings.is_empty(),
+            "tall image is bounded including its frame: {:?}",
+            outcome.warnings
+        );
+        assert!(outcome.pdf.is_file());
+    }
+
+    #[test]
+    fn clipped_page_refuses_snapshot_with_plain_markdown_hint() {
+        if super::super::super::create::pandoc_command().is_none() {
+            eprintln!("skipping clip render: pandoc is required");
+            return;
+        }
+        if std::process::Command::new("xelatex")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping clip render: xelatex is required");
+            return;
+        }
+        if skip_if_missing_note_profile_packages("clip render") {
+            return;
+        }
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let scratch = temp.path().join("scratch");
+        fs::create_dir_all(&scratch).expect("scratch");
+        let filters = write_filters_for_render(&scratch);
+        let projected = "---\nbob-snapshot: true\nbob-kicker: NOTE\nbob-display-title: Clipped page\nbob-snapshot-line: Snapshot\nbob-footer: Clipped page\nbob-glyph-table: glyphs.lua\nbob-return-links: false\n---\n\n# Clipped page\n\n```{=latex}\n\\rule{1pt}{900pt}\n```\n";
+        let error = render_note_pdf(
+            projected,
+            &scratch,
+            &filters,
+            &NoteMeta {
+                identity_title: "Clipped page · 2026-12-03".to_string(),
+                source_path: "clipped.md".to_string(),
+                kind: "note".to_string(),
+                listen_uri: None,
+            },
+        )
+        .expect_err("a tall unbreakable page box must refuse");
+        let message = error.to_string();
+        assert!(message.contains("clipped page content"), "{message}");
+        assert!(message.contains("-M/--plain"), "{message}");
     }
 
     #[test]
