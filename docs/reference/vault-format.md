@@ -793,7 +793,8 @@ time has no Review. Intentions, reflection, and Notes are user-owned. See
 
 ### Vault root
 
-`root.md` is the vault root: the untyped, parentless, taskless hub where every
+`root.md` is the [vault root](https://bobs-org.github.io/reference/plugins/root-card/):
+the untyped, parentless, taskless hub where every
 `parent:` chain ends. Path-identified, with `aliases: [org]`; `@root` refuses
 tasks (`root_holds_no_tasks` → `@mac_inbox`).
 

@@ -205,11 +205,16 @@ and a keycap) over a body that opens in place. Cabinets stack in one fixed
 order, with the **Properties** cabinet always last and numbered `0`. Above it
 come content cabinets (Areas, Projects, Notebooks, Albums, and Prose on an
 [Area Card](#area-card) or [Project Card](#project-card); Records on an [Album Card](#album-card); Prose on a prose
-card; Outline on a prose card), then configuration cabinets (Schema on an
-album card, Setup on the [Bank Card](#bank-card)). The Prose cabinet lists
+card; Outline on a prose card; Branches on the [Root Card](#root-card); Areas on the
+Root Card when `root.md` stores the `[!areas]` catalog), then configuration
+cabinets (Schema on an album card, Setup on the [Bank Card](#bank-card)). The Prose cabinet lists
 direct child [Prose Note](#prose-note)s derived from their `parent:` keys, with each child's
 summary shown and a `＋ Add summary` ghost when it is missing; when any child lacks
-one the header carries a missing-summary attention chip counting them. It stands in for no callout and hides nothing. Empty catalogs get none. A cabinet starts
+one the header carries a missing-summary attention chip counting them. It stands in for no callout and hides nothing.
+The Root Card's Branches cabinet lists every direct child of `root.md` that
+LIFE and TIME do not show, each with its summary or a `＋ Add summary` ghost;
+a missing-summary attention chip counts children that lack one. It stands in
+for no callout and hides nothing. Empty catalogs get none. A cabinet starts
 closed unless Bob's `cabinets:` config opens it for that card type, either
 outright or when its header count is within `open_up_to`. A count rule decides
 the first paint in a session, and the choice then holds for that session.
@@ -892,7 +897,7 @@ A Bob vault note for one period above the day, in whole ISO weeks:
 - `all_time.md`: the singleton.
 
 Each `parent` is the next period up (a daily note's is its week, a year's is
-`all_time`, and `all_time`'s is `org`), so the tree is also an exact partition of
+`all_time`, and `all_time`'s is `root`), so the tree is also an exact partition of
 days. bob creates them, create-only and one week ahead (`bob periods ensure`).
 
 Each opens with a [Stats Strip](#stats-strip) and a live parts table that summarizes every child
@@ -1021,7 +1026,7 @@ without that tag remain recognized. See `docs/projects.md` and
 *Aliases: card family.*
 
 The shared family of title-slot album, record, day, period, [Area Card](#area-card),
-[Project Card](#project-card), [Bank Card](#bank-card), [Notebook Card](#notebook-card), [Prose Card](#prose-card), and
+[Project Card](#project-card), [Bank Card](#bank-card), [Root Card](#root-card), [Notebook Card](#notebook-card), [Prose Card](#prose-card), and
 [Ref Card](#ref-card) views,
 built on the bob-ledger-tools kit.
 The kit owns `.bob-property-card` chrome, the `=` species-editor dispatcher,
@@ -1033,7 +1038,8 @@ Ref Card also gates on `props_v1` alone; its `=` extension opens the Reference
 editor under `props_ref_contract_v1`, else focus-or-add on `title`. The
 path-canonical `bank.md` hub is
 untyped and taskless; its one Bank Card uses `props_v1` and never has Area
-semantics. The foot is the Properties [Cabinet](#cabinet): `created` and every
+semantics. The path-canonical `root.md` vault root is untyped and taskless;
+its one Root Card gates on `props_v1`, and `=` focuses `summary`. The foot is the Properties [Cabinet](#cabinet): `created` and every
 top-level key. In Live Preview Vim normal mode, `-` always arms the cabinet
 pick; `-0` toggles Properties, `-1` through `-9` toggle numbered cabinets
 above it, and `--` takes one step through the stack. It closes open Properties
@@ -1260,6 +1266,36 @@ notes the task links to the PDF: `[ ]` means `ready`, `[*]` means `next`, `[/]` 
 reconciles this with note and PDF status. New lines include `#ref`; legacy lines
 without that tag remain recognized. Follow-up tasks track separate work. See
 `docs/highlights-ref-sync.md`.
+
+### Root Card {#root-card}
+
+*Aliases: vault root card.*
+
+The [Property Card](#property-card) for the vault's one root note, `root.md` at the vault
+root (formerly `org.md`), where every `parent:` chain ends. Like the
+[Bank Card](#bank-card)'s hub, it is identified by its exact path, never by a `type:`.
+It is untyped, parentless, and taskless, and a stray `type:` never hands it
+to another card. A medallion tile bearing a tree, ringed by one arc per
+top-level area in that area's hue, and a `ROOT` kicker name the species. The
+title comes from the eligible H1, first alias, or stem; there are no crumbs
+and no walk rail. The authored `summary:` is the dek, with a `＋ Add summary`
+ghost when it is missing. A quiet lint chip names a stray `type:` or
+`parent:` and opens that key. LIFE shows each top-level area as a hue-dot
+chip from the cached areas report, and is absent (never empty, never zero)
+when the report is cold. TIME walks down from All time through this ISO
+year, quarter, and week to today, opening only notes that exist; missing
+period notes stay dashed and `aria-disabled`. The kit foot is the
+Properties [Cabinet](#cabinet). Branches (derived direct children LIFE and TIME do
+not show) and Areas (when `root.md` stores `[!areas]`) belong above it. No
+Today, Ready, or lane counts appear; `dash` owns operations. `-` arms the
+cabinet pick, `--` toggles Properties when it is the only rung, `=` focuses
+`summary`, and `+` opens the Property Editor. Painting reads local
+metadata, confirmed source, and cached reports, and never writes or spawns
+bob. Missing data stays absent, never zero, and uncertain evidence restores
+native Properties. Not a [Root Parent](#root-parent), a `root: true` project or its ROOT
+pill, a `[root:: NOTE]` field, the `area.md` type note, or `dash.md`. See
+`docs/reference/plugins/root-card.md` and
+[Vault Root Is Path Canonical](../develop/decisions.md#vault-root-is-path-canonical).
 
 ### Root Parent {#root-parent}
 
