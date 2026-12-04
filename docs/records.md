@@ -194,11 +194,12 @@ false on damage or runtime failure.
 ## Album tracks
 
 An album can render every declared value of a `Choices` field as a stored
-Markdown page at `<album>/tracks/<field>/<value>.md`. The album's top-level
-`tracks:` key selects which Choices fields are included; when absent, every
-Choices field is included in schema order. Each declared choice gets a page,
-including values with no records. Choice keys are filenames and identity;
-choice labels are displayed as titles.
+Markdown page at `<album>/tracks/<field>/<key>.md`. Here `<album>` is the
+root album note's filename without `.md`; `<field>` and `<key>` are schema
+keys, not display labels. The album's top-level `tracks:` key selects the
+Choices fields: absent or `true` includes all of them in schema order.
+Each declared choice gets a page, even with no matching records; its label
+becomes the page title.
 
 Use `tracks: false` to disable tracks, or `tracks: [status, category]` to
 select fields. The list still follows schema order. An unknown or non-Choices
@@ -220,29 +221,28 @@ does not repeat that field's breakdown. Otherwise, it shows nonempty status
 groups in declared order. Empty tracks teach how to assign the value or
 capture a record into the album.
 
-Each member appears in album walk order under an H2 with the record title.
-The following meta line links to the record, then shows its other schema
-values in schema order and its Added date. Choice labels stay plain; links
-keep their aliases; URLs show their host; and missing required or invalid
-values carry a warning. A long text field is featured under the shared
-album-wide rule: Text, scalar, not suggest, with a value of at least 80
-characters.
+Each matching record appears in album walk order under an H2 with its title.
+The meta line links to the source record, then shows non-featured schema
+values in schema order and an Added date when available. The track's own
+value is omitted; other values in the same list field appear as `also …`.
+Choice labels stay plain, links keep aliases, URLs show their host, and
+missing required or invalid values carry a warning. The first eligible
+featured field appears below as a quote: a scalar Text field without
+`suggest`, whose longest value anywhere in the album is at least 80 characters.
 
-The record body follows the meta line with its headings one level deeper.
+The record body follows, with headings nested below the record's H2.
 Bob removes the record walk line, redundant title H1, empty `## Notes`, and
 legacy `## Source` dump. H1 and H2 headings become H3; H3 through H5 descend
 one level; H6 becomes a bold paragraph. Setext headings become ATX headings.
 Bob strips block IDs, namespaces footnotes with the record stem, repoints
-same-note links to the record, and changes task-shaped bullets to inert
-checkbox symbols. Fenced code stays unchanged. The result contains no task
-rows or duplicated block IDs.
+same-note wikilinks to the record, and changes `[ ]`, `[x]`, and `[X]`
+bullets to checkbox symbols. Fenced code stays unchanged.
 
 Track bytes use LF endings, one final newline, and a final
 `<!-- bob:track v1 sha256:… -->` trailer. Its SHA-256 is computed over all
-preceding bytes after replacing each wikilink and embed with `[[]]`, so
-Obsidian link-target rewrites remain distinguishable from hand edits. The
-render is deterministic and does not include a clock or host name. Structural
-`bob records tidy` changes do not make a track's rendered bytes change.
+preceding bytes after replacing each entire wikilink or embed with `[[]]`.
+The render is deterministic and does not include a clock or host name.
+Structural `bob records tidy` changes do not make a track's rendered bytes change.
 
 `bob albums list` and `bob albums check` include a `tracks` object for each
 album. Its `state` is `current`, `stale`, `held`, `off`, or `empty`; `selection`
@@ -254,9 +254,10 @@ and reports each page's member count and `current`, `missing`, `stale`, or
 
 Missing and stale pages, plus obsolete pages whose trailer proves Bob wrote
 them, make the album's track state stale and warn `album_tracks_stale`.
-Hand-edited pages warn `album_track_edited` and are never overwritten; delete
-one to let sync regenerate it. An unowned Markdown file under `tracks/` warns
-`album_track_orphan` and is left alone. Invalid albums and invalid `tracks:`
+Pages classified as `edited` warn `album_track_edited` and are left intact.
+To regenerate one, preserve any wanted edits in its source records, delete
+the track, then run `bob albums sync`. An unowned Markdown file under `tracks/`
+warns `album_track_orphan` and is left alone. Invalid albums and invalid `tracks:`
 shapes hold track writes and deletes. Sync plans track creates, updates, and
 Bob-owned deletions in the same guarded transaction as indexes, record walks,
 and owner catalogs. Each record body and the track-directory membership are
@@ -265,11 +266,11 @@ The sync JSON marks these changes with `kind: "track"` and
 `action: "create"`, `"update"`, or `"delete"`; `counts.tracks` counts those
 changes. Dry-run diffs show an empty side for creates and deletes.
 
-Tracks refresh on nightly sync, the existing album frontmatter auto-sync, a
-manual `bob albums sync`, or when opening a stale or missing track in Obsidian.
-Record body edits do not trigger immediate refresh. A membership flip usually
-rewrites the affected track and any track whose tally or ring changed (typically
-one to four pages); a second sync is a no-op. To keep generated pages out of
+Tracks refresh on nightly sync or a manual `bob albums sync`. Bob Ledger Tools
+also requests sync after relevant album or record frontmatter changes and
+when opening a track reported as stale or missing in Obsidian. Record body edits
+do not trigger immediate refresh. Sync writes only changed projections;
+repeating it with unchanged inputs is a no-op. To keep generated pages out of
 Obsidian's search and graph, add `/^[^/]+\/tracks\//` under **Settings → Files
 and links → Excluded files**.
 

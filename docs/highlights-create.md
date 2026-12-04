@@ -192,8 +192,9 @@ order: choices become chips, the grouping field is hidden on cards, dates
 print as `Mon D, YYYY`, and links to members of the same album jump inside
 the PDF. Record bodies project through the ordinary Obsidian pipeline with
 walk lines, frontmatter, and legacy `## Source` dumps removed. Legacy album
-intros also lose only their own generated chrome — an empty Records heading, a
-`Schema:` line, and teaching or `.base` sentences — while authored prose stays.
+intros also omit an empty `## Records` heading, the recognized `Schema:` line
+for the album's record noun, and recognized capture or `.base` teaching
+sentences for that album. Other prose remains.
 
 Ordering equals the index: grouping field, declared choice order,
 `index_by` subgroups, `title_order`, and the trailing needs group. Group
