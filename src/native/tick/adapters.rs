@@ -846,6 +846,7 @@ pub(super) fn tasks(output: &RawRunOutput, reason: &str) -> Adapted {
         "canonicalized_dependency_lines",
         "blocks_line_updates",
         "settled",
+        "sorted_pomodoros",
         "coalesced_pomodoros",
         "gap_notes_moved",
     ] {

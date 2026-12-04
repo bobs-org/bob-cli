@@ -46,6 +46,7 @@ pub(super) fn print_human_result(result: &SyncResult) {
         + result.linked_from_line_updates.len()
         + result.minted_relation_source_block_ids.len()
         + result.settled.len()
+        + result.sorted_pomodoros.len()
         + result.coalesced_pomodoros.len()
         + result.gap_notes_moved.len();
     let prefix = if result.dry_run {
@@ -155,6 +156,7 @@ pub(super) fn print_human_result(result: &SyncResult) {
     print_duplicate_line_section(result);
     print_empty_pomodoro_section(result);
     print_settled_section(result);
+    print_sorted_pomodoros_section(result);
     print_gap_notes_moved_section(&styler, result);
     print_coalesced_section(result);
     print_type_agreement_section(result);
@@ -206,7 +208,7 @@ pub(super) fn print_human_result(result: &SyncResult) {
         );
     }
     println!(
-        "Summary: {} marked next, {} marked in progress, {} cleared, {} cleared in progress, {} blocked, {} unblocked, {} struck, {} moved, {} marked, {} unmarked, {} canceled-reference triggers, {} duplicate-line removals, {} empty Pomodoros removed, {} grouped sections, {} dependency projected, {} adopted, {} healed, {} canonicalized, {} warnings, {} \u{1F9F1} BLOCKS, {} minted, {} \u{1FAA2} LINKED FROM, {} relation minted, {} relation warnings, {} project-blocked tags added, {} stripped, {} unblocked fields written, {} pruned, {} blocked-reference consumptions, {} settled, {} coalesced",
+        "Summary: {} marked next, {} marked in progress, {} cleared, {} cleared in progress, {} blocked, {} unblocked, {} struck, {} moved, {} marked, {} unmarked, {} canceled-reference triggers, {} duplicate-line removals, {} empty Pomodoros removed, {} grouped sections, {} dependency projected, {} adopted, {} healed, {} canonicalized, {} warnings, {} \u{1F9F1} BLOCKS, {} minted, {} \u{1FAA2} LINKED FROM, {} relation minted, {} relation warnings, {} project-blocked tags added, {} stripped, {} unblocked fields written, {} pruned, {} blocked-reference consumptions, {} settled, {} coalesced, {} sorted",
         result.marked_next.len(),
         result.marked_in_progress.len(),
         result.cleared.len(),
@@ -237,7 +239,8 @@ pub(super) fn print_human_result(result: &SyncResult) {
         result.unblocked_fields_pruned.len(),
         result.consumed_blocked_references.len(),
         result.settled.len(),
-        result.coalesced_pomodoros.len()
+        result.coalesced_pomodoros.len(),
+        result.sorted_pomodoros.len()
     );
 }
 
@@ -301,6 +304,24 @@ pub(super) fn print_settled_section(result: &SyncResult) {
                 item.title, item.span
             );
         }
+    }
+}
+
+pub(super) fn print_sorted_pomodoros_section(result: &SyncResult) {
+    if result.sorted_pomodoros.is_empty() {
+        return;
+    }
+    println!();
+    println!(
+        "  {} closed Pomodoros",
+        if result.dry_run {
+            "would sort"
+        } else {
+            "sorted"
+        }
+    );
+    for item in &result.sorted_pomodoros {
+        println!("    ↕ {} {}", item.span, item.name);
     }
 }
 

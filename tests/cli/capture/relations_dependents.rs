@@ -239,6 +239,7 @@ fn assert_reconcile_no_changes(result: &serde_json::Value) {
         "unblocked_fields_written",
         "unblocked_fields_pruned",
         "settled",
+        "sorted_pomodoros",
         "coalesced_pomodoros",
     ] {
         assert_eq!(

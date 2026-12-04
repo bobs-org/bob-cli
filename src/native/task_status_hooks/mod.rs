@@ -122,6 +122,10 @@ type components and child indentation; MEET rows never coalesce. A join is \
 accepted only when it preserves every linked task's and type component's \
 credited minutes, and reconcile repeats the pass to a fixed point for an \
 idempotent result. \
+Canonical daily notes also sort completed timed Pomodoros by start time \
+after settling; ties keep file order, and each moved entry carries its \
+children. Sorting is structural and follows the quiet-period and stale-input \
+guards. \
 Completed linked-task references \
 are retired as struck, non-embedded links. References found under open \
 Pomodoros keep the existing policy of moving their containing bullets beneath \

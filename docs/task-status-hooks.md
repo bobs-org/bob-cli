@@ -35,6 +35,9 @@ In practice it:
   placeholder into closed `[off:: Nm]` MEETs, trimmed around on-clock
   sessions, and completes their task rows (see
   [Settled off-clock events](#settled-off-clock-events))
+- Sorts completed timed Pomodoros in canonical daily notes by start time,
+  carrying each moved entry's child block with it (see
+  [Sorted closed Pomodoros](#sorted-closed-pomodoros))
 - Keeps today's Gap Notes on the unrecorded part of their stretch, repairing
   covered pins when the ledger proves the move (see
   [Gap Notes follow their stretch](#gap-notes-follow-their-stretch))
@@ -65,6 +68,7 @@ subtree from an open Pomodoro without changing the canceled task itself.
 - [Guard rails](#guard-rails)
 - [Retries](#retries)
 - [Output](#output)
+- [Sorted closed Pomodoros](#sorted-closed-pomodoros)
 - [Coalesced continuous sessions](#coalesced-continuous-sessions)
 
 ## Usage
@@ -300,6 +304,22 @@ Human output prints `◌ settled {title} {span} off the clock` per event
 (`would settle` under `--dry-run`); JSON adds a `settled[]` array with the
 event `title`, one-based `line_number`, `span`, `block_id`, created
 `entry_line`, and `minutes`.
+
+### Sorted closed Pomodoros
+
+After settling, reconcile sorts completed Pomodoros with a valid `HHMM-HHMM`
+span in the canonical daily note by start time. Ties keep file order. Only
+those timed closed entries trade slots; open entries (including the running
+row), placeholders, canceled or untimed entries, separators, prose, and fenced
+lines keep their relative order. A moved
+entry carries its full child block, including indented continuation lines and
+blank lines followed by indented content. The pass repairs out-of-order
+history on each reconcile and is idempotent. Sorting is structural, so the
+quiet period and stale-input guard apply.
+
+Human output prints a `sorted closed Pomodoros` section (`would sort` under
+`--dry-run`); JSON adds `sorted_pomodoros[]` with each moved row's `name` and
+`span`. The `Summary:` line includes the moved-row count.
 
 ### Gap Notes follow their stretch
 
@@ -813,7 +833,8 @@ the PDL vectors.
 `[scheduled::]` values on recognized open `#task` rows become `[?]` when the
 date is later than the selected day, then eligible area and project notes get
 their status groups and badges refreshed. It preserves the line endings and
-returns a line map for rows that survive grouping. A future schedule never
+returns a line map for rows that survive grouping. On canonical daily notes,
+settle also sorts timed closed Pomodoro rows in start-time order. A future schedule never
 unblocks a task or writes `[unblocked::]`; when marking the task blocked, the
 pass prunes a stale `[unblocked::]` field using the same rule as reconcile.
 
@@ -1190,8 +1211,8 @@ and mails only failures; see
 
 Human output lists every Next promotion, In-Progress promotion, daily-note
 Next clear, Blocked transition, unblock, duplicate line removal,
-empty Pomodoro removal, retired reference, move, marker repair, and settled
-off-clock event, plus every
+empty Pomodoro removal, retired reference, move, marker repair, settled
+off-clock event, and sorted closed Pomodoro, plus every
 canceled-reference list-item trigger, followed by a summary. The legacy
 `cleared in progress` section is retained but always empty, and the kept line
 (`kept X already next · Y in progress`) counts only daily-note Next grace
@@ -1410,6 +1431,10 @@ Task under an unstarted placeholder. The value is an RFC 3339 timestamp.
       "entry_line": 9,
       "minutes": 60
     }
+  ],
+  "sorted_pomodoros": [
+    { "name": "READ", "span": "0755-0820" },
+    { "name": "MEET", "span": "0830-0845" }
   ],
   "gap_notes_moved": [
     {
@@ -1633,6 +1658,8 @@ counters such as
 decremented by this cleanup. `settled` contains one item per settled
 off-clock Event Task with its `title`, one-based event `line_number`, `span`,
 `block_id`, created closed-MEET `entry_line`, and `minutes`.
+`sorted_pomodoros` is always present and contains one `{name, span}` item per
+closed row moved by the start-time sort.
 `coalesced_pomodoros` is always present and contains one item per final
 coalesced row with its original `name`, resulting `span`, `clock`, summed
 `minutes`, and ordered `sources[]` (`span` and `minutes`). Each unresolved reference

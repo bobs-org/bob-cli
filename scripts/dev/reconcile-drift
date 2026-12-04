@@ -83,6 +83,7 @@ LEDGER_FIELDS = (
     "removed_duplicate_lines",
     "removed_empty_pomodoros",
     "settled",
+    "sorted_pomodoros",
     "coalesced_pomodoros",
     "type_agreement",
 )

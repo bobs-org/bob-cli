@@ -6531,6 +6531,8 @@ than the calendar event run. A recorded row is inserted chronologically
 among completed rows and before open rows. Carried links keep a continuation
 at the source placeholder's slot; when nothing carries, Bob leaves no empty
 replacement placeholder. Any running session stays in place and unchanged.
+Any capture write leaves the day's timed closed rows in start-time order. For
+example, closing a running row can move it above a later closed MEET.
 
 Before recording the stack, Bob checks every member against all timed rows in
 today's Pomodoros section. Intervals are half-open, so touching endpoints do

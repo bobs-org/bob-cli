@@ -12,7 +12,7 @@ use similar::{Algorithm, DiffOp};
 
 use super::{
     freshness::placement::prune_unblocked,
-    pomodoro as native_pomodoro,
+    ledger_place, pomodoro as native_pomodoro,
     task_status_groups::{
         self, GroupedSection, GroupingWarning, TaskClassification,
         TransformOutput,
@@ -113,22 +113,35 @@ pub(crate) fn settle_note(
     daily_path: &Path,
 ) -> SettleOutput {
     let scheduled = settle_local_schedules(contents, today, classification);
+    let daily =
+        task_status_hooks::canonical_daily_date(relative_path).is_some();
+    let sorted = daily.then(|| ledger_place::sort_closed_pomodoros(&scheduled));
+    let locally_settled = sorted
+        .as_ref()
+        .map(|result| result.contents.as_str())
+        .unwrap_or(&scheduled);
     let transformed = if grouping_eligible_relative_note(
         relative_path,
-        &scheduled,
+        locally_settled,
         daily_path,
     ) {
-        task_status_groups::transform(&scheduled, classification)
+        task_status_groups::transform(locally_settled, classification)
     } else {
         TransformOutput {
-            contents: scheduled.clone(),
+            contents: locally_settled.to_string(),
             changed: false,
             grouped_sections: Vec::new(),
             warnings: Vec::new(),
         }
     };
-    let line_map =
-        map_surviving_lines(contents, &transformed.contents, classification);
+    let line_map = if daily {
+        sorted
+            .as_ref()
+            .map(|result| result.line_map.clone())
+            .unwrap_or_default()
+    } else {
+        map_surviving_lines(contents, &transformed.contents, classification)
+    };
     SettleOutput {
         changed: transformed.contents != contents,
         contents: transformed.contents,

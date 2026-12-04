@@ -323,6 +323,7 @@ pub(super) struct SyncResult {
     pub(super) unblocked_fields_pruned: Vec<UnblockedFieldChange>,
     pub(super) plan_budget: Option<plan_budget::PlanReport>,
     pub(super) settled: Vec<SettledEvent>,
+    pub(super) sorted_pomodoros: Vec<SortedPomodoro>,
     pub(super) coalesced_pomodoros: Vec<CoalescedPomodoro>,
     pub(super) gap_notes_moved: Vec<GapNoteMoved>,
     pub(super) type_agreement: Vec<TypeAgreementRename>,
@@ -423,6 +424,13 @@ pub(crate) struct SettledEvent {
     pub(crate) block_id: String,
     pub(crate) entry_line: usize,
     pub(crate) minutes: u64,
+}
+
+/// One closed Pomodoro row that moved into start-time order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct SortedPomodoro {
+    pub(super) name: String,
+    pub(super) span: String,
 }
 
 #[derive(Debug, Clone)]

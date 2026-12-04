@@ -20,6 +20,7 @@ use crate::native::gap_notes::{
     follow::{self, FollowScope},
     offer::format_colon,
 };
+use crate::native::ledger_place;
 use crate::native::pomodoro_homes::HomeResolver;
 use chrono::Timelike;
 
@@ -785,6 +786,8 @@ pub(super) fn plan_pending(
     apply_phase_hooks::run_during_planning();
     let mut settled_events: Vec<SettledEvent> = Vec::new();
     let mut settle_removed_empty: Vec<RemovedEmptyPomodoro> = Vec::new();
+    let mut sorted_pomodoros = Vec::new();
+    let mut closed_sort_changed = false;
     let mut next_boundary = bob_env::next_day_boundary_utc(planning_now);
     if let Some(daily_rel) = daily_relative {
         let daily_rel_buf = daily_rel.to_path_buf();
@@ -843,6 +846,38 @@ pub(super) fn plan_pending(
             updated_pomodoro_model =
                 scan_pomodoros(&updated_lines, updated_section.clone());
         }
+
+        let sorted = ledger_place::sort_closed_pomodoros(&normalized_daily);
+        if sorted.changed {
+            for event in &mut settled_events {
+                if let Some(mapped) =
+                    sorted.line_map.get(&event.line_number.saturating_sub(1))
+                {
+                    event.line_number = mapped + 1;
+                }
+                if let Some(mapped) =
+                    sorted.line_map.get(&event.entry_line.saturating_sub(1))
+                {
+                    event.entry_line = mapped + 1;
+                }
+            }
+            normalized_daily = sorted.contents;
+            updated_lines = logical_lines(&normalized_daily);
+            updated_section =
+                native_pomodoro::pomodoros_section_range(&updated_lines)
+                    .expect("sorting preserves the Pomodoros section");
+            updated_pomodoro_model =
+                scan_pomodoros(&updated_lines, updated_section.clone());
+            closed_sort_changed = true;
+        }
+        sorted_pomodoros = sorted
+            .moved
+            .into_iter()
+            .map(|item| SortedPomodoro {
+                name: item.name,
+                span: item.span,
+            })
+            .collect();
     }
     if let Some(error) = home_store.take_error() {
         return Err(error);
@@ -1347,6 +1382,22 @@ pub(super) fn plan_pending(
         &structural_files,
         &pre_reconcile,
     );
+    if closed_sort_changed {
+        if let Some(output) = compose.outputs.iter_mut().find(|output| {
+            output.path == daily_path
+                || canonical_daily_path.as_ref().is_some_and(|daily| {
+                    output.path.canonicalize().ok().as_ref() == Some(daily)
+                })
+        }) {
+            output.structural_regrouping = true;
+        } else {
+            compose.outputs.push(ComposedOutput {
+                path: daily_path.clone(),
+                contents: normalized_daily.clone(),
+                structural_regrouping: true,
+            });
+        }
+    }
     // Second rewrite pass after transitions (§13.5): consume live
     // links to the final Blocked set, then empty Pomodoros. Promotion
     // already seeded from those links via `direct_desired`.
@@ -1514,6 +1565,7 @@ pub(super) fn plan_pending(
             unblocked_fields_pruned,
             plan_budget: None,
             settled: settled_events,
+            sorted_pomodoros,
             coalesced_pomodoros,
             gap_notes_moved,
             type_agreement,

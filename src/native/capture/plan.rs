@@ -1329,6 +1329,7 @@ fn plan_capture_batch_inner(
     settle_capture_notes(
         &mut planner,
         &request.bob_dir,
+        &mut block_tracker,
         &mut task_tracker,
         &mut clip_lines,
         &mut items,
@@ -1534,6 +1535,7 @@ fn track_item_clip_lines(
 fn settle_capture_notes(
     planner: &mut CaptureBatchPlanner,
     bob_dir: &Path,
+    block_tracker: &mut super::pomodoro_blocks::PomodoroBlockTracker,
     task_tracker: &mut TaskBlockTracker,
     clip_lines: &mut super::clip_blocks::ClipLineTracker,
     items: &mut [PlannedCaptureItem],
@@ -1639,6 +1641,92 @@ fn settle_capture_notes(
             let abs = bob_dir.join(relative);
             maps.get(&abs).cloned()
         };
+
+    let remap_close = |close: &mut super::output::PomodoroCloseSummaryJson,
+                       map: &BTreeMap<usize, usize>,
+                       contents: &str| {
+        close.pomodoro_line =
+            remap_line(close.pomodoro_line, None, map, contents);
+        for link in &mut close.task_links {
+            link.ledger_line =
+                remap_line(link.ledger_line, None, map, contents);
+        }
+        for task in &mut close.tasks {
+            task.ledger_line =
+                remap_line(task.ledger_line, None, map, contents);
+        }
+        if let Some(next) = close.next_pomodoro.as_mut() {
+            next.line = remap_line(next.line, None, map, contents);
+        }
+        let lines = contents.lines().collect::<Vec<_>>();
+        if let Some(section) =
+            crate::native::pomodoro::pomodoros_section_range(&lines)
+        {
+            close.pomodoro_section_offset = close
+                .pomodoro_line
+                .saturating_sub(1)
+                .saturating_sub(section.start);
+        }
+    };
+
+    let remap_start = |start: &mut super::batch::PomodoroStartSummary,
+                       map: &BTreeMap<usize, usize>,
+                       contents: &str| {
+        start.pomodoro_line =
+            remap_line(start.pomodoro_line, None, map, contents);
+        if let Some(tasks) = start.tasks.as_mut() {
+            for task in tasks {
+                task.ledger_line =
+                    remap_line(task.ledger_line, None, map, contents);
+            }
+        }
+        for task in &mut start.dropped {
+            task.ledger_line =
+                remap_line(task.ledger_line, None, map, contents);
+        }
+        if let Some(override_) = start.r#override.as_mut() {
+            if let Some(previous) = override_.previous.as_mut() {
+                previous.pomodoro_line =
+                    remap_line(previous.pomodoro_line, None, map, contents);
+            }
+            if let Some(demoted) = override_.demoted.as_mut() {
+                demoted.pomodoro_line =
+                    remap_line(demoted.pomodoro_line, None, map, contents);
+            }
+        }
+        if let Some(run) = start.event_run.as_mut() {
+            for event in &mut run.events {
+                event.line = remap_line(event.line, None, map, contents);
+            }
+        }
+        if let Some(fit) = start.default_fit.as_mut() {
+            fit.event.line = remap_line(fit.event.line, None, map, contents);
+        }
+        if let Some(conflict) = start.event_conflict.as_mut() {
+            conflict.event.line =
+                remap_line(conflict.event.line, None, map, contents);
+        }
+        if let Some(event) = start.event_in_progress.as_mut() {
+            event.event.line =
+                remap_line(event.event.line, None, map, contents);
+        }
+    };
+
+    let remap_past = |past: &mut super::output::PomodoroPastSummaryJson,
+                      map: &BTreeMap<usize, usize>,
+                      contents: &str| {
+        past.line = remap_line(past.line, None, map, contents);
+        past.target.line = remap_line(past.target.line, None, map, contents);
+        for trim in &mut past.trims {
+            trim.line = remap_line(trim.line, None, map, contents);
+        }
+        if let Some(segment) = past.segment.as_mut()
+            && let Some(line) = segment.line.as_mut()
+        {
+            *line = remap_line(*line, None, map, contents);
+        }
+        remap_close(&mut past.close, map, contents);
+    };
 
     // Forward item rows that name a routed task through its inbox-route
     // move before settle remaps. Matches the tracker's
@@ -1769,6 +1857,7 @@ fn settle_capture_notes(
     }
     // Type-agreement lines live in the day file.
     if let Some((map, contents)) = day_entry.clone() {
+        block_tracker.remap_settled_note(&map);
         for entry in type_agreement.iter_mut() {
             entry.line = remap_line(entry.line, None, &map, &contents);
         }
@@ -1806,6 +1895,77 @@ fn settle_capture_notes(
     for item in items.iter_mut() {
         let target_abs = Path::new(&item.result.target).to_path_buf();
         let target_map = maps.get(&target_abs).cloned();
+        if let Some((day_map, day_contents)) = day_entry.clone() {
+            if let Some(close) = item.result.pomodoro_close.as_mut() {
+                remap_close(close, &day_map, &day_contents);
+            }
+            if let Some(start) = item.result.pomodoro_start.as_mut() {
+                remap_start(start, &day_map, &day_contents);
+            }
+            if let Some(adjust) = item.result.pomodoro_adjust.as_mut() {
+                adjust.pomodoro_line = remap_line(
+                    adjust.pomodoro_line,
+                    None,
+                    &day_map,
+                    &day_contents,
+                );
+            }
+            if let Some(shift) = item.result.pomodoro_shift.as_mut() {
+                shift.pomodoro_line = remap_line(
+                    shift.pomodoro_line,
+                    None,
+                    &day_map,
+                    &day_contents,
+                );
+            }
+            if let Some(split) = item.result.pomodoro_split.as_mut() {
+                split.entry_line =
+                    remap_line(split.entry_line, None, &day_map, &day_contents);
+                for created in &mut split.created {
+                    created.line =
+                        remap_line(created.line, None, &day_map, &day_contents);
+                }
+            }
+            if let Some(merge) = item.result.pomodoro_merge.as_mut() {
+                merge.entry_line =
+                    remap_line(merge.entry_line, None, &day_map, &day_contents);
+                for absorbed in &mut merge.absorbed {
+                    absorbed.from_line = remap_line(
+                        absorbed.from_line,
+                        None,
+                        &day_map,
+                        &day_contents,
+                    );
+                }
+            }
+            if let Some(past) = item.result.pomodoro_past.as_mut() {
+                remap_past(past, &day_map, &day_contents);
+            }
+            if let Some(reset) = item.result.pomodoro_reset.as_mut() {
+                reset.previous_pomodoro_line = remap_line(
+                    reset.previous_pomodoro_line,
+                    None,
+                    &day_map,
+                    &day_contents,
+                );
+                reset.pomodoro_line = remap_line(
+                    reset.pomodoro_line,
+                    None,
+                    &day_map,
+                    &day_contents,
+                );
+            }
+            for endpoint in [
+                item.result.pomodoro_link_source.as_mut(),
+                item.result.pomodoro_link_destination.as_mut(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                endpoint.line =
+                    remap_line(endpoint.line, None, &day_map, &day_contents);
+            }
+        }
         // parent_line refers to the item's own target note.
         if let (Some((map, _)), Some(parent_line)) =
             (target_map.clone(), item.result.parent_line.as_mut())

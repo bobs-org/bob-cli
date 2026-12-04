@@ -162,6 +162,53 @@ fn settle_vectors_pin_bytes_maps_and_skip_codes() {
 }
 
 #[test]
+fn canonical_daily_settle_sorts_closed_pomodoros_and_non_daily_does_not() {
+    let vectors = fixture();
+    let classification = classification(&vectors["classification"]);
+    let today = NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+    let input = concat!(
+        "## Pomodoros\n",
+        "- [x] (**0830-0845** [off:: 15m]) — MEET\n",
+        "  - 🍅 ~~[[#^meet]]~~\n",
+        "- [x] (**0755-0820** [t:: 25m]) — READ\n",
+        "  - note\n",
+        "    - nested\n",
+    );
+    let daily = settle_note(
+        Path::new("2026/20261204.md"),
+        input,
+        today,
+        &classification,
+        Path::new("2026/20261204.md"),
+    );
+    assert_eq!(
+        daily.contents,
+        concat!(
+            "## Pomodoros\n",
+            "- [x] (**0755-0820** [t:: 25m]) — READ\n",
+            "  - note\n",
+            "    - nested\n",
+            "- [x] (**0830-0845** [off:: 15m]) — MEET\n",
+            "  - 🍅 ~~[[#^meet]]~~\n",
+        )
+    );
+    assert_eq!(
+        daily.line_map,
+        BTreeMap::from([(0, 0), (1, 4), (2, 5), (3, 1), (4, 2), (5, 3)])
+    );
+
+    let ordinary = settle_note(
+        Path::new("notes/meeting.md"),
+        input,
+        today,
+        &classification,
+        Path::new("2026/20261204.md"),
+    );
+    assert_eq!(ordinary.contents, input);
+    assert!(!ordinary.changed);
+}
+
+#[test]
 fn command_settle_leaves_gmail_filing_with_nothing_note_local() {
     // Fixture proof for phase command-settle (`bob gmail sync`): a filed
     // task appended at intake plus a future-scheduled row settle to a fixed

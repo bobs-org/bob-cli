@@ -164,6 +164,19 @@ impl PomodoroBlockTracker {
         }
     }
 
+    /// Forward every surviving tracked row through the final note-local
+    /// settle map. Removed rows retain their pre-image coordinates.
+    pub(super) fn remap_settled_note(
+        &mut self,
+        line_map: &std::collections::BTreeMap<usize, usize>,
+    ) {
+        for tracked in &mut self.tracked {
+            if let Some(mapped) = line_map.get(&tracked.current) {
+                tracked.current = *mapped;
+            }
+        }
+    }
+
     /// Record one item's effect on the day file. `pre` is the text peeked
     /// before the item (or the file's `original` when the item loaded it
     /// first); `post` is the text after. Both `None` when the day file is

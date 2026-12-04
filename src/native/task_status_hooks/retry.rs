@@ -655,6 +655,7 @@ mod tests {
             unblocked_fields_pruned: Vec::new(),
             plan_budget: None,
             settled: Vec::new(),
+            sorted_pomodoros: Vec::new(),
             coalesced_pomodoros: Vec::new(),
             gap_notes_moved: Vec::new(),
             type_agreement: Vec::new(),

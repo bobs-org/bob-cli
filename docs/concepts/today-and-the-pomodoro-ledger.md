@@ -49,6 +49,7 @@ Exempt PLAN entries can still contribute Today tasks. The plan budget ignores ex
 ## Reading the ledger
 
 `bob plan` is read-only. It reports types, distinct Task Links, Today, and lane counts from the ledger as written; it never promotes, releases, or cleans up links. Reconcile and capture gestures perform the writes, and a second `bob plan` run shows their result. Exact caps, entry syntax, markers, and resolution rules belong in the contract; the model here is only that the ledger is input, the plan is a view, and writers act separately.
+Closed entries stay in start-time order.
 
 ## Related
 

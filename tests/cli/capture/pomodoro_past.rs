@@ -153,6 +153,48 @@ fn record_single_past_placeholders() {
 }
 
 #[test]
+fn recording_into_an_existing_disordered_ledger_sorts_the_day_file() {
+    let day_before = concat!(
+        "## Pomodoros\n",
+        "- [x] (**1000-1010** [off:: 10m]) — MEET\n",
+        "- [x] (**0800-0810** [off:: 10m]) — MEET\n",
+    );
+    let (_temp, vault, day) =
+        basic_vault("bob-cli-past-sort-existing", day_before);
+    let value = capture_json_dry_run_matches_real(
+        &vault,
+        &day,
+        "2026-11-04 09:21:00",
+        &["x=build"],
+    );
+    let after = fs::read_to_string(&day).unwrap();
+    let line = |needle: &str| {
+        after
+            .lines()
+            .position(|text| text.contains(needle))
+            .map(|index| index + 1)
+            .unwrap_or_else(|| panic!("missing {needle:?}:\n{after}"))
+    };
+    let early = line("0800-0810");
+    let recorded = line("— BUILD");
+    let late = line("1000-1010");
+    assert!(
+        early < recorded && recorded < late,
+        "sorted ledger:\n{after}"
+    );
+    let past = &value["pomodoro_past"];
+    assert_eq!(past["line"], recorded, "{value}");
+    assert_eq!(past["close"]["pomodoro_line"], recorded, "{value}");
+    let recorded_block = value["pomodoro_blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|block| block["name"] == "BUILD")
+        .expect("recorded BUILD block");
+    assert_eq!(recorded_block["line"], recorded, "{value}");
+}
+
+#[test]
 fn record_two_member_stack_windows_and_identical_spellings() {
     let (_t, vault, day) = basic_vault(
         "bob-cli-past-stack",

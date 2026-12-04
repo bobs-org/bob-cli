@@ -293,6 +293,11 @@ fn note_local_counts(payload: &Value) -> BTreeMap<&'static str, usize> {
 }
 
 fn assert_nothing_note_local(step: &str, payload: &Value) {
+    assert_eq!(
+        payload["sorted_pomodoros"].as_array().map(Vec::len),
+        Some(0),
+        "{step}: reconcile still plans closed Pomodoro sorting: {payload}"
+    );
     let counts = note_local_counts(payload);
     let total: usize = counts.values().sum();
     assert_eq!(

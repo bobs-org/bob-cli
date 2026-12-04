@@ -1939,6 +1939,65 @@ fn capture_pomodoro_close_task_reports_closed_and_next() {
     assert_eq!(blocks[1]["created"], true);
 }
 
+#[test]
+fn close_sorts_the_ledger_and_forwards_close_coordinates() {
+    let temp = TempDir::new("bob-cli-close-sorts-ledger");
+    let vault = temp.path().join("vault");
+    let day_file = vault.join("2026/20261204.md");
+    write_toggle_task_settings(&vault);
+    write_file(
+        &day_file,
+        concat!(
+            "## Pomodoros\n",
+            "- [x] (**0700-0710** [t:: 10m]) — FIX\n",
+            "- [ ] (**0755-0820** [t:: 25m]) — READ\n",
+            "  - 🍅 [[tasks#^read]]\n",
+            "- [ ] () — WRITE\n",
+            "- [x] (**0830-0845** [off:: 15m]) — MEET\n",
+            "  - 🍅 ~~[[#^meet]]~~\n",
+        ),
+    );
+    write_file(&vault.join("tasks.md"), "- [ ] #task Read ^read\n");
+
+    let json = capture_json_dry_run_matches_real(
+        &vault,
+        &day_file,
+        "2026-12-04 08:51:00",
+        &["x"],
+    );
+    let day = fs::read_to_string(&day_file).expect("read sorted daily note");
+    let close = &json["pomodoro_close"];
+    let read_line = headline_line(&day, "— READ");
+    let meet_line = headline_line(&day, "— MEET");
+    assert!(read_line < meet_line, "closed row order:\n{day}");
+    assert_eq!(close["pomodoro_line"], read_line, "{json}");
+    assert_eq!(
+        close["entry_line"],
+        day.lines().nth(read_line - 1).unwrap(),
+        "{json}\n{day}"
+    );
+    for key in ["task_links", "tasks"] {
+        for row in close[key].as_array().into_iter().flatten() {
+            let line = row["ledger_line"].as_u64().unwrap() as usize;
+            assert!(
+                day.lines().nth(line - 1).unwrap().contains("tasks#^read"),
+                "{key} coordinate {line} does not point to the READ link:\n{day}"
+            );
+        }
+    }
+    if let Some(line) = close["next_pomodoro"]["line"].as_u64() {
+        assert!(
+            day.lines()
+                .nth(line as usize - 1)
+                .unwrap()
+                .starts_with("- "),
+            "next line must point to a ledger entry:\n{day}"
+        );
+    }
+    let read_block = block_named(&json, "READ");
+    assert_eq!(read_block["line"], read_line, "{json}");
+}
+
 /// bob-cli-qa fixture: empty open BUILD, then a closed timed WORK with a
 /// child Task Link. `x=build` at 11:00 records BUILD and files it after
 /// WORK without dropping WORK's time or child.

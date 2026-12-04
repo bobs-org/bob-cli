@@ -250,6 +250,7 @@ class ClassifyTests(unittest.TestCase):
             "unblocked": [{"block_id": "wake"}],
             "removed_duplicate_lines": [{}],
             "settled": [{}],
+            "sorted_pomodoros": [{}],
             "healed_dependency_links": [{}],
             "absorbed_plain_links": [{}],
             "unblocked_fields_written": [{}],
@@ -262,7 +263,7 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(counts["recurring_spawn_flip"], 1)
         self.assertEqual(counts["linked_from_mention_strip"], 1)
         self.assertEqual(counts["midnight_wake_or_unblock"], 1)
-        self.assertEqual(counts["ledger_hygiene"], 2)
+        self.assertEqual(counts["ledger_hygiene"], 3)
         self.assertEqual(counts["dependency_or_field_healing"], 4)
         self.assertEqual(counts["other"], 2)
 
