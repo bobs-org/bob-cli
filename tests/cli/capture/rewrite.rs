@@ -464,11 +464,6 @@ fn capture_rewrite_json_leaves_item_start_slash_literal_and_does_not_teach_at()
         false,
         "a continuation-line dot stays literal"
     );
-    assert_eq!(
-        capture_rewrite_json("@", Some(1)).get("sigil_alias_tip"),
-        Some(&serde_json::Value::Null),
-        "item-start @ no longer has a dot lesson"
-    );
 }
 
 #[test]
@@ -1448,7 +1443,7 @@ fn capture_rewrite_json_leaves_a_continuation_line_backslash_literal() {
 }
 
 #[test]
-fn capture_rewrite_json_leaves_an_item_start_backslash_literal() {
+fn capture_rewrite_json_expands_an_item_start_backslash_route_alias() {
     let output = bob_command()
         .arg("capture-rewrite")
         .arg("-c")
@@ -1465,11 +1460,53 @@ fn capture_rewrite_json_leaves_an_item_start_backslash_literal() {
     let json: serde_json::Value = serde_json::from_str(stdout(&output).trim())
         .expect("capture-rewrite JSON");
     assert_eq!(json["ok"], true);
+    assert_eq!(json["schema_version"], 1);
     assert_eq!(json["input"], "\\");
-    assert_eq!(json["text"], "\\");
-    assert_eq!(json["changed"], false);
-    assert!(json.get("rule").is_none(), "{json}");
-    assert_eq!(json["edits"], serde_json::json!([]), "{json}");
+    assert_eq!(json["text"], "@");
+    assert_eq!(json["changed"], true);
+    assert_eq!(json["cursor"], 1);
+    assert_eq!(json["rule"], "expand_sigil_alias");
+    assert_eq!(
+        json["edits"],
+        serde_json::json!([
+            { "range": { "start": 0, "end": 1 }, "replacement": "@" },
+        ])
+    );
+    assert_eq!(json["summary"], "Typed @ for \\");
+    assert_eq!(
+        json["alias"],
+        serde_json::json!({ "id": "route_item_start", "key": "\\", "sigil": "@" }),
+    );
+}
+
+#[test]
+fn capture_rewrite_json_expands_a_later_item_backslash_route_alias() {
+    let draft = "Buy milk\n\n\\";
+    let json = capture_rewrite_json(draft, Some(11));
+    assert_eq!(json["input"], draft, "{json}");
+    assert_eq!(json["text"], "Buy milk\n\n@", "{json}");
+    assert_eq!(json["changed"], true, "{json}");
+    assert_eq!(json["cursor"], 11, "{json}");
+    assert_eq!(json["rule"], "expand_sigil_alias", "{json}");
+    assert_eq!(
+        json["alias"],
+        serde_json::json!({ "id": "route_item_start", "key": "\\", "sigil": "@" }),
+        "{json}"
+    );
+}
+
+#[test]
+fn capture_rewrite_json_expands_a_bullet_backslash_directive_alias() {
+    let json = capture_rewrite_json("- \\", Some(3));
+    assert_eq!(json["text"], "- %", "{json}");
+    assert_eq!(json["changed"], true, "{json}");
+    assert_eq!(json["cursor"], 3, "{json}");
+    assert_eq!(json["rule"], "expand_sigil_alias", "{json}");
+    assert_eq!(
+        json["alias"],
+        serde_json::json!({ "id": "directive_menu", "key": "\\", "sigil": "%" }),
+        "{json}"
+    );
 }
 
 #[test]
@@ -1781,6 +1818,18 @@ fn capture_rewrite_json_tips_name_every_key_that_would_have_typed_the_sigil() {
         ("Buy milk #", "hash_menu", vec!["/"], Some("after a word")),
         ("#", "hash_item_start", vec!["."], Some("at an item start")),
         (
+            "@",
+            "route_item_start",
+            vec!["\\"],
+            Some("at an item start"),
+        ),
+        (
+            "Buy milk\n\n@",
+            "route_item_start",
+            vec!["\\"],
+            Some("at an item start"),
+        ),
+        (
             "Buy milk %",
             "directive_menu",
             vec!["\\"],
@@ -1884,6 +1933,7 @@ fn capture_rewrite_json_omits_the_tip_without_a_cursor_or_after_a_change() {
 fn capture_rewrite_json_stamps_the_alias_on_forward_sigil_aliases() {
     for (draft, id, key, sigil) in [
         ("Buy milk .", "route_after_text", ".", "@"),
+        ("\\", "route_item_start", "\\", "@"),
         (".", "hash_item_start", ".", "#"),
         ("Buy milk /", "hash_menu", "/", "#"),
         ("Buy milk \\", "directive_menu", "\\", "%"),

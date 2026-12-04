@@ -35,8 +35,12 @@ key. The aliases:
   already field text (`=/`, `[[folder/`) and right after an album route (`@eat/` is
   the record route; type `#` for the section menu). As a whole draft, `/` opens Go To
   Tasks and `//` opens Go To Notes; those are picker actions, not sigil aliases.
+- `\` → `@` at an empty item start wherever a bare `@` opens route completion
+  (`\` → `@`, `\eat/` → `@eat/`). Only spaces or tabs may follow it on that
+  line; a continuation line or a backslash before title text stays literal.
 - `\` → `%` wherever a bare `%` would open the directive menu (`Buy milk \` →
-  `Buy milk %`). Never at an item start, glued to a word, or after another `\`.
+  `Buy milk %`). Never at a line start (an empty item start types `@`), glued to a
+  word, or after another `\`.
 - `-` or `.` → `~` inside an `x=` past token (`x=2-` → `x=2~`, `x=build1.` → `x=build1~`); a spaced `-` or `.` keeps its other meaning.
 - `=` → `~` after a space or tab where the Links To relation picker would open, while
   `~=` / `~~=` flip to `~~` / `~` ([[decisions:relation-equals-alias-and-flips]]).
@@ -52,7 +56,8 @@ Parent Task picker, and `.` acts as `^` in the `- ^` Move picker. In the relatio
 and label card, `=` flips direction like `~`. Each alias can be escaped: by Undo; by a fast
 second `=`, the spaced `.`/`;` fallbacks, or the item-start `.` (350 ms), which type one
 literal (`===` gives `==`; `..` and `;;` give one `.` or `;`); by a second `\`/`/` at any
-speed; or by Space or Escape on the still-empty picker the alias opened (the item-start
+speed (a second `\` after the item-start `@` leaves one `\`, so `\\#fix` types `\#fix`);
+or by Space or Escape on the still-empty picker the alias opened (the item-start
 `.` restores `.`). Aliases that change
 meaning (`x`/`s`, and `-` or a glued `.` in `x=`) hold later edits and
 Return until bob answers. On a timeout the key stays literal and Return is dropped ("Bob

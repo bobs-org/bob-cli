@@ -466,11 +466,15 @@ recognized as the first token of an item's first line. A single-token, \
 single-line item starting with ':' is a task-picker query: it reports mode \
 'incomplete' needing `task_link` with one `interactive_placeholder` span \
 over the whole token (sigil included) and no diagnostics, and it is never \
-captured. A whole draft that is one `\\` token (with no second `\\`) reports \
+captured. A whole draft that is one `/` token (with no second `/`) reports \
 'incomplete' needing `task_goto` with one `interactive_placeholder` span; \
-`bob capture` refuses it. This includes a lone escaped sigil such as `\\#fix`. \
-A whole draft that is one `\\\\` token (third byte, \
-if any, not `\\`) reports 'incomplete' needing `note_goto` with one \
+`bob capture` refuses it. A whole draft that is one `@route^id` token \
+(route charset, non-empty block ID, no body, seal, section, type, or \
+directives) reports mode `task_goto` with empty `needs` and an additive \
+top-level `goto` object (found, missing_note, missing_block_id, or \
+duplicate_block_id); `bob capture` refuses it with the T5 teaching error. \
+A whole draft that is one `//` token (third byte, \
+if any, not `/`) reports 'incomplete' needing `note_goto` with one \
 `interactive_placeholder` span; `bob capture` refuses it. A `+query` token that is the item's whole remaining body after `&`/`*` \
 modifiers leave (leading `+ &foo:bar` or trailing `&foo:bar +`) is an \
 unresolved parent-task selector: it reports `incomplete` needing \

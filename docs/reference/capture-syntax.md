@@ -396,8 +396,8 @@ Contract: [Bulk templates](../capture.md#bulk-templates).
 ## Block IDs and linked tasks
 
 Editor `capture-rewrite` aliases include `@route.` / `@route;` → `^` / `:`,
-whole-item `;` → `:`, item-start `.` → `#`, and spaced `.` / `;` → route or
-dependency pickers.
+whole-item `;` → `:`, item-start `.` → `#`, item-start `\` → `@`, and spaced
+`.` / `;` → route or dependency pickers.
 A trailing `.` toggles complete `@route:id` ↔ `@route^id`, including sealed
 project markers and task-list IDs; the `.` side resolves to `^`, whose
 whole-draft form opens the scoped Go To browse. Direct CLI capture never
@@ -1576,11 +1576,12 @@ Contract: [Directives (`%`)](../capture.md#directives) · [Clipboard](../capture
 
 A bare `#` at an item edge needs a type; completion lists configured types,
 then recent ones. `\#` escapes a literal hash, both inside a draft (`Ask
-about \#fix`) and as a whole draft (`\#fix` captures the text `#fix`).
+about \#fix`) and as a whole draft (`\#fix` captures `#fix`; editor: `\\#fix`
+or Undo the item-start `@`).
 
 `.` types `#` at an empty item start where the task-type menu opens. Blank
-drafts `/` and `//` search tasks and notes, respectively. `/` and `\` do not
-alias at a line start.
+drafts `/` and `//` search tasks and notes, respectively. `/` does not alias
+at a line start; `\` types `@` at an empty item start.
 
 Contract: [Typing tasks with `#<type>`](../capture.md#typing-tasks-with-type).
 

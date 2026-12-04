@@ -20,8 +20,9 @@ use super::record::RecordRoutePolicy;
 use super::tokens::{is_block_id, link_eq_suffix};
 
 /// Optional vault-backed policies for the `/` -> `#` alias and its typing
-/// tip. The item-start `.` -> `#` alias needs no policy lookup. The caller
-/// performs any I/O; rewrite itself never touches the filesystem.
+/// tip. The item-start `.` -> `#` and `\` -> `@` aliases need no policy
+/// lookup. The caller performs any I/O; rewrite itself never touches the
+/// filesystem.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct RewritePolicies<'a> {
     pub(crate) notebook: Option<&'a NotebookRoutePolicy>,
@@ -727,7 +728,10 @@ fn collapse_global_destination(
 /// stays literal. The `.` lane has one close-specific exception: a bare
 /// first-level Work Log bullet head may become `*` when the shared parser
 /// proves that star head. At an empty item start, `.` tries the `#` task-type
-/// alias before either route or dependency completion.
+/// alias before either route or dependency completion. At an empty item
+/// start, `\` tries `@` route completion before the directive `%` alias; the
+/// two cannot both match because the `%` lane already refuses a line-start
+/// `\`.
 /// A comma glued to a complete `@route:id` / `@route^id` is claimed earlier
 /// by `switch_block_id_separator`, before this alias lane runs. A glued `.`
 /// inside an `x=` past token is claimed earlier by the past-segment alias,
@@ -750,7 +754,8 @@ fn expand_sigil_alias(
             .or_else(|| expand_relation_equals_alias(raw_text, start, cursor));
     }
     if alias == "\\" {
-        return expand_directive_alias(raw_text, start, cursor);
+        return expand_item_start_route_alias(raw_text, start, cursor)
+            .or_else(|| expand_directive_alias(raw_text, start, cursor));
     }
     if alias == "/" {
         return expand_hash_alias(raw_text, start, cursor, policies);
@@ -1850,6 +1855,49 @@ fn expand_merge_in_source_comma_alias(
     })
 }
 
+/// Typing `\` at an empty item start aliases `@` only where a bare `@`
+/// would open route completion. The physical line must otherwise be empty
+/// (spaces or tabs may follow the caret); later lines of the same item, such
+/// as child bullets, may exist. A continuation line, `\` before existing
+/// title text, and any item start where the swapped `@` would not open
+/// `Route` stay literal. This path only asks the lexical completion grammar
+/// for the replacement field and does no vault I/O.
+fn expand_item_start_route_alias(
+    raw_text: &str,
+    start: usize,
+    cursor: usize,
+) -> Option<DraftRewrite> {
+    if !item_start_alias_position_ok(raw_text, start) {
+        return None;
+    }
+    let line_end = raw_text[cursor..]
+        .find('\n')
+        .map_or(raw_text.len(), |index| cursor + index);
+    let suffix = raw_text.get(cursor..line_end)?;
+    if !suffix.bytes().all(|byte| byte == b' ' || byte == b'\t') {
+        return None;
+    }
+    let mut candidate = raw_text.to_string();
+    candidate.replace_range(start..cursor, "@");
+    if wikilink_claims(&candidate, cursor) {
+        return None;
+    }
+    let field = super::completion::completion_field_at(&candidate, cursor)?;
+    if field.context != super::completion::CompletionContext::Route
+        || field.replacement != (cursor, cursor)
+    {
+        return None;
+    }
+    Some(finish_sigil_alias(
+        raw_text,
+        &candidate,
+        start,
+        cursor,
+        AliasStamp::new(AliasId::RouteItemStart, "\\", '@')
+            .at("at an item start"),
+    ))
+}
+
 /// Typing `key` at an empty item start aliases `#` only where a bare `#`
 /// would open the task-type menu. The physical line must otherwise be empty
 /// (spaces or tabs may follow the caret); later lines of the same item, such
@@ -1901,7 +1949,8 @@ fn expand_item_start_hash_alias(
 /// headings first, then the marker grammar's `#` menus.
 ///
 /// Typing `\` where a bare `%` would open the directive menu swaps that byte
-/// to `%` instead (see [`expand_directive_alias`]).
+/// to `%` instead (see [`expand_directive_alias`]). At an empty item start
+/// the same key becomes `@` first (see [`expand_item_start_route_alias`]).
 fn expand_hash_alias(
     raw_text: &str,
     start: usize,
@@ -2018,11 +2067,12 @@ fn expand_hash_alias(
 }
 
 /// Typing `\` where a bare `%` would open the directive menu swaps that byte
-/// to `%`. A `\` at a line start (or after only spaces or tabs on its line)
-/// stays literal, so a blank-draft `\`, a continuation-line `\`, and a `\`
-/// typed in front of existing title text (including `\#fix`) keep their
-/// escape; the item-start `#` alias is `.` (see
-/// [`expand_item_start_hash_alias`]). Keys glued to a word,
+/// to `%`. A `\` with only whitespace before it on its physical line never
+/// becomes `%`; that line-start guard is why this lane cannot overlap the
+/// item-start `@` alias (see [`expand_item_start_route_alias`]), which runs
+/// first. A continuation-line `\` and a `\` typed in front of existing title
+/// text (including `\#fix`) keep their escape; the item-start `#` alias is
+/// `.` (see [`expand_item_start_hash_alias`]). Keys glued to a word,
 /// doubled after another `\`, mid-line with body text after the caret,
 /// after `|`, in template drafts, and no-cursor calls stay
 /// literal too: the swapped `%` must open a bare-`%` directive field at the

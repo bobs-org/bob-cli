@@ -10,6 +10,7 @@ use super::*;
 /// reverse check through `assert_alias_applied`.
 const FORWARD_FIXTURES: &[(&str, AliasId)] = &[
     ("Buy milk .", AliasId::RouteAfterText),
+    ("\\", AliasId::RouteItemStart),
     (".", AliasId::HashItemStart),
     ("Buy milk /", AliasId::HashMenu),
     ("Buy milk \\", AliasId::DirectiveMenu),
@@ -73,6 +74,7 @@ fn the_tipped_classification_matches_the_v1_lessons() {
         tipped,
         BTreeSet::from([
             "route_after_text",
+            "route_item_start",
             "hash_menu",
             "hash_item_start",
             "directive_menu",
@@ -181,6 +183,20 @@ fn sigil_alias_tip_proves_each_positive_row() {
             Some("at an item start"),
         ),
         (
+            "@",
+            AliasId::RouteItemStart,
+            &["\\"],
+            '@',
+            Some("at an item start"),
+        ),
+        (
+            "Buy milk\n\n@",
+            AliasId::RouteItemStart,
+            &["\\"],
+            '@',
+            Some("at an item start"),
+        ),
+        (
             "@errands#",
             AliasId::HashMenu,
             &["/"],
@@ -253,9 +269,14 @@ fn work_log_star_does_not_offer_a_typing_tip() {
 }
 
 #[test]
-fn item_start_route_sigil_no_longer_teaches_dot() {
-    assert!(tip_at_end("@").is_none());
-    assert!(tip_at_end("Buy milk\n\n@").is_none());
+fn item_start_at_teaches_backslash_not_dot() {
+    let tip = tip_at_end("@").expect("item-start @ tip");
+    assert_eq!(tip.id, AliasId::RouteItemStart);
+    assert_eq!(tip.keys, ["\\"]);
+    assert_eq!(tip.position, Some("at an item start"));
+    let later = tip_at_end("Buy milk\n\n@").expect("later-item @ tip");
+    assert_eq!(later.id, AliasId::RouteItemStart);
+    assert_eq!(later.keys, ["\\"]);
 }
 
 #[test]
@@ -327,8 +348,6 @@ fn sigil_alias_tip_only_looks_at_the_sigil_ending_at_the_cursor() {
 #[test]
 fn sigil_alias_tip_stays_silent_for_the_negative_corpus() {
     for (raw, cursor) in [
-        ("@", 1),
-        ("Buy milk\n\n@", "Buy milk\n\n@".len()),
         ("- @", 3),
         ("- [ ] @", 7),
         ("@cash Buy milk @", 16),
@@ -376,6 +395,8 @@ fn sigil_alias_tip_agrees_with_the_forward_rewrite_for_every_prefix() {
         "@cash+",
         "Buy milk #",
         "#",
+        "@",
+        "Buy milk\n\n@",
         "Buy milk %",
         "Buy milk\n- %",
         "Fix it ~",

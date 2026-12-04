@@ -372,29 +372,22 @@ mod tests {
 
     fn pandoc_latex_with_reader(source: &str, reader: &str) -> Option<String> {
         let pandoc = crate::native::highlights_ref::create::pandoc_command()?;
-        let dir = std::env::temp_dir().join(format!(
-            "bob-callouts-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0),
-        ));
-        std::fs::create_dir_all(&dir).ok()?;
+        // Unique per call so parallel libtest threads cannot share source.md.
+        let dir = tempfile::tempdir().ok()?;
         let projected = separate_callout_headers(source);
-        std::fs::write(dir.join("source.md"), projected.as_ref()).ok()?;
-        std::fs::write(dir.join("callouts.lua"), super::FILTER).ok()?;
+        std::fs::write(dir.path().join("source.md"), projected.as_ref())
+            .ok()?;
+        std::fs::write(dir.path().join("callouts.lua"), super::FILTER).ok()?;
         let output = std::process::Command::new(&pandoc)
-            .arg(dir.join("source.md"))
+            .arg(dir.path().join("source.md"))
             .arg("-f")
             .arg(reader)
             .arg("-t")
             .arg("latex")
             .arg("--lua-filter")
-            .arg(dir.join("callouts.lua"))
+            .arg(dir.path().join("callouts.lua"))
             .output()
             .ok()?;
-        let _ = std::fs::remove_dir_all(&dir);
         if !output.status.success() {
             panic!(
                 "pandoc callout filter failed: {}",

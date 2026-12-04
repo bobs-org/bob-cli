@@ -1334,6 +1334,57 @@ fn rewrite_draft_expands_dot_route_alias() {
 }
 
 #[test]
+fn rewrite_draft_expands_item_start_backslash_route_alias() {
+    for (raw, expected) in [
+        ("\\", "@"),
+        ("  \\", "  @"),
+        ("\t\\", "\t@"),
+        ("Buy milk\n\n\\", "Buy milk\n\n@"),
+        ("@@cash\n\n\\", "@@cash\n\n@"),
+        ("x\n\n\\", "x\n\n@"),
+        ("\\\n- child", "@\n- child"),
+        ("\\  ", "@  "),
+    ] {
+        let cursor = raw.find('\\').expect("item-start backslash") + 1;
+        let rewrite = rewrite_draft(raw, Some(cursor));
+        assert_eq!(
+            assert_alias_applied(raw, &rewrite),
+            AliasId::RouteItemStart,
+            "{raw:?}"
+        );
+        assert_eq!(rewrite.text, expected, "{raw:?}");
+        assert_eq!(rewrite.cursor, Some(cursor), "{raw:?}");
+        assert_eq!(
+            rewrite.summary.as_deref(),
+            Some("Typed @ for \\"),
+            "{raw:?}"
+        );
+        assert_eq!(rewrite.edits.len(), 1, "{raw:?}");
+        assert_eq!(rewrite.edits[0].start, cursor - 1, "{raw:?}");
+        assert_eq!(rewrite.edits[0].end, cursor, "{raw:?}");
+        assert_eq!(rewrite.edits[0].replacement, "@", "{raw:?}");
+        let again = rewrite_draft(&rewrite.text, rewrite.cursor);
+        assert_eq!(again.rule, None, "idempotent {raw:?}");
+        assert_eq!(again.text, expected, "idempotent {raw:?}");
+    }
+
+    for raw in ["\\Buy milk", "\\#fix", "Buy milk\n\\", "\\\\"] {
+        let rewrite = rewrite_draft(raw, Some(raw.find('\\').unwrap() + 1));
+        assert_eq!(rewrite.rule, None, "{raw:?}");
+        assert_eq!(rewrite.text, raw, "{raw:?}");
+    }
+
+    let no_cursor = rewrite_draft("\\", None);
+    assert_eq!(no_cursor.rule, None);
+    assert_eq!(no_cursor.text, "\\");
+
+    let template = "Do work @file:{0}^ %t\n\n\\";
+    let rewrite = rewrite_draft(template, Some(template.len()));
+    assert_eq!(rewrite.rule, None);
+    assert_eq!(rewrite.text, template);
+}
+
+#[test]
 fn rewrite_draft_expands_item_start_dot_hash_alias() {
     for (raw, expected) in [
         (".", "#"),
@@ -2434,9 +2485,11 @@ fn rewrite_draft_expands_slash_hash_alias() {
 
 #[test]
 fn rewrite_draft_leaves_backslash_goto_drafts_literal() {
-    for (raw, cursor) in
-        [("\\", 1), ("\\cash", 5), ("\\\\", 2), ("\\\\cash", 6)]
-    {
+    // A lone `\` at an empty item start is `route_item_start` (covered
+    // by `rewrite_draft_expands_item_start_backslash_route_alias`). These
+    // Go To-shaped drafts stay literal: query text, a doubled `\\`, and
+    // a doubled `\\` plus query text.
+    for (raw, cursor) in [("\\cash", 5), ("\\\\", 2), ("\\\\cash", 6)] {
         let rewrite = rewrite_draft(raw, Some(cursor));
         assert_eq!(rewrite.rule, None, "{raw:?}");
         assert_eq!(rewrite.text, raw, "{raw:?}");

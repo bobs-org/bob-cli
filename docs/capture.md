@@ -7540,7 +7540,8 @@ Route-first (`@eat/ Ramen Nagi`) and title-first (`Ramen Nagi @eat/`) are
 the same claim. A bare `@eat/` needs a title (`record_title`); it is never
 a task-list header or a note pull. In Bob Mac Capture, typing `/` after an
 album route keeps `@eat/`, and a draft that is only `@eat/` lists the
-album's records. `%t` expands across record rows. A local
+album's records. In Bob Mac Capture, `\` at an empty item start types `@`, so
+`\eat/` starts the route without Shift. `%t` expands across record rows. A local
 record route wins over a draft-wide `@@route`; sibling tasks still inherit
 that declaration.
 
@@ -8142,7 +8143,7 @@ merge hand-off offer rows, omitted when empty) and `repaired_files[]`;
 ordinary items omit the empty fields. Merge-only offers get their own Pull-In
 copy (`Link “T” in place of “S”` / `Link “T” in place of N merged tasks`), and
 the CLI's dependent rows print titles from `consequences`.
-`capture-parse` and `capture-complete` report grammar revision 43. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. An empty task-item start's `.` types `#`; `/` is not an alias at an empty task-item start. Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
+`capture-parse` and `capture-complete` report grammar revision 43. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. An empty task-item start's `.` types `#`; `/` is not an alias at an empty task-item start. In the editor, an empty item start's `\` types `@`. Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
 refuses an operator-only first-line body after an existing-task link start,
 teaching a glued later-start `+` for a single `++[N]` operator. Grammar 18
 treats trailing `+` after a bare start name as later-start timing (`=fix2+`,
@@ -10617,7 +10618,11 @@ same notebook check; for a typed `@eat#` after an album route it stays silent.
 For example, `Buy milk /` becomes `Buy milk #` and
 `@cash+goog-exit/` becomes `@cash+goog-exit#`, while `=/` stays a split.
 
-Typing `\` never becomes `#` and does not open Go To. Elsewhere, typing `\` becomes
+Typing `\` never becomes `#` and does not open Go To. At an empty item start,
+`\` becomes `@` wherever the swapped `@` opens route completion; spaces or
+tabs may follow the caret. That alias reports lesson id `route_item_start`
+with `key: "\\"`. In the editor, Undo or a second `\` restores the backslash.
+Elsewhere, typing `\` becomes
 `%` wherever a bare `%` would open the directive menu: at either edge of an
 item line, with only other markers between it and that edge. A backslash at
 a line start does not become `%`. Glued to a word, doubled after another
@@ -10855,25 +10860,26 @@ bob capture-rewrite --cursor 10 --format json -- 'Buy milk @'
 ```
 
 bob proves a tip by running the forward rewrite, never by a table. For the
-sigil `@ # % ^ : + ~ & *` at the caret, it swaps each candidate key (`.` for
-`@`, `/` for `#`, `\` for `%`, `.` for `^`, `;` for `:`, `,` for `+`,
-`=` for `~`, `.` for `&`, `;` for `*`) in for that byte and runs the whole
-rewrite pipeline; a key is kept only when the result is an
+sigil `@ # % ^ : + ~ & *` at the caret, it swaps each candidate key (`.` or
+`\` for `@`, `/` or `.` for `#`, `\` for `%`, `.` for `^`, `;` for `:`, `,`
+for `+`, `=` for `~`, `.` for `&`, `;` for `*`) in for that byte and runs the
+whole rewrite pipeline; a key is kept only when the result is an
 `expand_sigil_alias` that yields exactly the original draft with the caret
 unchanged and a tipped alias id. `range` is the UTF-8 byte range of the typed
 sigil, `keys` lists the kept keys in bob's preference order for the first
 proved id, and `where` is a short true phrase (`after a word`,
 `right after a route`, `at an item start`, `on a move bullet`, `once routed`)
 that bob omits when none applies. Template drafts never tip. The tipped ids are
-`route_after_text`, `hash_menu`, `hash_item_start`,
+`route_after_text`, `route_item_start`, `hash_menu`, `hash_item_start`,
 `directive_menu`, `block_id_after_route`, `link_after_route`, `task_link_item`,
 `move_bullet_caret`, `move_bullet_colon`, `parent_task`, `relation`,
 `dependency`, and `blocked_task`. The other forward aliases still
 carry an `alias` id (`relation_flip`, `move_choice`, `next_parent`,
 `past_segment`, `close_complete`, `close_park`) but are never taught. `/`
 types `#` where a menu opens except at a line start; `.` types `#` at an
-empty item start. `\` types `%` where the directive menu opens, and whole-draft
-`/` and `//` open Go To Tasks and Go To Notes.
+empty item start. `\` types `@` at an empty item start and `%` where the
+directive menu opens, and whole-draft `/` and `//` open Go To Tasks and Go To
+Notes.
 
 ## `bob capture-complete`
 
