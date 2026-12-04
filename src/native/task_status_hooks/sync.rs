@@ -1420,7 +1420,7 @@ pub(super) fn plan_pending(
     // Repair Gap Notes against the final composed ledger. Moves are
     // structural and share this plan's guarded snapshot, recovery,
     // dry-run, and quiet-period write path.
-    let gap_notes_moved = apply_gap_note_follow(
+    let (gap_notes_moved, gap_note_boundary) = apply_gap_note_follow(
         &mut compose,
         &daily_path,
         canonical_daily_path.as_ref(),
@@ -1429,6 +1429,11 @@ pub(super) fn plan_pending(
         anchor,
         planning_now,
     );
+    if let Some(boundary) = gap_note_boundary {
+        next_boundary = Some(
+            next_boundary.map_or(boundary, |current| current.min(boundary)),
+        );
+    }
     if let Some(error) = home_store.take_error() {
         return Err(error);
     }
@@ -1537,7 +1542,7 @@ fn apply_gap_note_follow(
     normalized_daily: &str,
     daily_date: NaiveDate,
     planning_now: NaiveDateTime,
-) -> Vec<GapNoteMoved> {
+) -> (Vec<GapNoteMoved>, Option<DateTime<Utc>>) {
     let daily_output_index = compose.outputs.iter().position(|output| {
         output.path == daily_path
             || canonical_daily_path.is_some_and(|daily| {
@@ -1547,6 +1552,8 @@ fn apply_gap_note_follow(
     let daily_text = daily_output_index
         .map(|index| compose.outputs[index].contents.clone())
         .unwrap_or_else(|| normalized_daily.to_string());
+    let next_boundary =
+        future_open_timed_row_start(&daily_text, daily_date, planning_now);
     let policy = if daily_date == planning_now.date() {
         DaySpanPolicy::today(
             daily_date,
@@ -1575,7 +1582,7 @@ fn apply_gap_note_follow(
             });
         }
     }
-    planned
+    let moved = planned
         .moves
         .into_iter()
         .map(|item| GapNoteMoved {
@@ -1589,7 +1596,42 @@ fn apply_gap_note_follow(
             open: item.open,
             basis: item.basis.as_str().to_string(),
         })
-        .collect()
+        .collect();
+    (moved, next_boundary)
+}
+
+/// Earliest future start of a valid open timed row that today's follow
+/// policy currently skips. Its start can change whether a Gap Note is
+/// covered without any file edit, so reconcile publishes this tick edge.
+/// The other time-dependent input is today's live open-gap tail: as now
+/// advances, newly attached notes can only make a ledger move unsafe, which
+/// the follow unit test proves does not require another boundary.
+fn future_open_timed_row_start(
+    contents: &str,
+    daily_date: NaiveDate,
+    planning_now: NaiveDateTime,
+) -> Option<DateTime<Utc>> {
+    if daily_date != planning_now.date() {
+        return None;
+    }
+    let now_minutes =
+        i64::from(planning_now.hour()) * 60 + i64::from(planning_now.minute());
+    crate::native::day_span::adapter::adapt_contents(contents)
+        .into_iter()
+        .filter(|row| {
+            row.open
+                && !row.canceled
+                && !row.malformed
+                && row.start > now_minutes
+                && row.start < 24 * 60
+        })
+        .filter_map(|row| {
+            let boundary = daily_date
+                .and_hms_opt(0, 0, 0)?
+                .checked_add_signed(chrono::Duration::minutes(row.start))?;
+            bob_env::local_datetime_to_utc(boundary)
+        })
+        .min()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

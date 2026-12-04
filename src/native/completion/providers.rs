@@ -11,7 +11,7 @@
 //! `!message pass --route first` (or `pass --task first`) instead of
 //! guessing.
 
-use std::{ffi::OsStr, fs, path::Path};
+use std::{ffi::OsStr, fs, path::Path, time::Duration};
 
 use super::{context::Context, kinds::Kind, protocol};
 use crate::native::{
@@ -60,7 +60,10 @@ pub(crate) fn vault_lines(
 
 /// Gap Note phrases in the Log Recall frecency order.
 fn gap_phrases(bob_dir: &Path) -> Vec<String> {
-    let Ok(catalog) = crate::native::log_history::load(bob_dir, None) else {
+    let Ok(catalog) = crate::native::log_history::load(
+        bob_dir,
+        Some(Duration::from_secs(30)),
+    ) else {
         return Vec::new();
     };
     crate::native::log_history::rank_phrases(

@@ -893,6 +893,43 @@ mod tests {
         assert_eq!(proven.expect("move").to, 550);
     }
 
+    #[test]
+    fn a_growing_open_tail_can_only_block_a_ledger_move() {
+        let contents = concat!(
+            "## Pomodoros\n",
+            "- [x] (**0800-0900** [t:: 60m]) — MEET\n",
+            "## Gaps\n",
+            "- **0830** covered note\n",
+            "- **0905** later live note\n",
+        );
+
+        // Before the tail reaches the second pin, the first note can
+        // follow its session to the open gap. As now advances, that pin
+        // joins the same live tail and makes the move unsafe.
+        let before_pin = plan(
+            None,
+            contents,
+            &policy_today(9 * 60 + 3),
+            FollowScope::Repair,
+        );
+        assert_eq!(before_pin.moves.len(), 1);
+        assert_eq!(
+            (before_pin.moves[0].from, before_pin.moves[0].to),
+            (510, 540)
+        );
+
+        let after_pin = plan(
+            None,
+            contents,
+            &policy_today(9 * 60 + 6),
+            FollowScope::Repair,
+        );
+        assert!(
+            after_pin.moves.is_empty(),
+            "a later live-tail boundary may refuse an earlier move, not require a new one"
+        );
+    }
+
     fn hhmm_to_minutes(id: &str, text: &str) -> i64 {
         let (left, right) = text
             .split_once(':')

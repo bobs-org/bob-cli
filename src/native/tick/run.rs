@@ -169,6 +169,8 @@ pub(super) fn execute(mut options: Options) -> Result<i32, Error> {
         } else {
             prior.clone()
         };
+        let boundary_due = matches!(step.name, "projects" | "tasks")
+            && prior.next_boundary.is_some_and(|boundary| at >= boundary);
         let selection = schedule::decide(
             cadence,
             &effective_prior,
@@ -177,6 +179,7 @@ pub(super) fn execute(mut options: Options) -> Result<i32, Error> {
             options.names.iter().any(|n| n == step.name),
             step.follows_intake,
             intake_ran,
+            boundary_due,
         );
         if selection.clock_reversed {
             eprintln!("bob tick: warning: {} last start is in the future; ignoring it", step.name);
@@ -554,6 +557,7 @@ pub(super) fn execute(mut options: Options) -> Result<i32, Error> {
                 Trigger::Scheduled,
                 false,
                 step.follows_intake,
+                false,
                 false,
             )
             .next_due_at;

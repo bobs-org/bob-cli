@@ -100,6 +100,19 @@ fn assert_tasks_ran(receipt: &Value, at: &str) {
     );
 }
 
+fn assert_tasks_skipped(receipt: &Value, at: &str) {
+    let tasks = receipt["steps"]
+        .as_array()
+        .unwrap_or_else(|| panic!("tick receipt has no steps: {receipt}"))
+        .iter()
+        .find(|step| step["name"] == "tasks")
+        .unwrap_or_else(|| panic!("tick receipt has no tasks step: {receipt}"));
+    assert!(
+        tasks["started_at"].is_null(),
+        "tasks step ran before its time boundary at {at}: {tasks}"
+    );
+}
+
 #[test]
 fn tick_reconcile_waits_for_the_buffered_meeting_end() {
     let fixture = Fixture::new();
@@ -141,4 +154,32 @@ fn tick_reconcile_waits_for_the_buffered_meeting_end() {
         after.contains("- [x] #task **1200-1300** Lunch"),
         "event task row should close after the settle window:\n{after}"
     );
+}
+
+#[test]
+fn tick_reconcile_reruns_when_a_future_open_row_starts() {
+    let fixture = Fixture::new();
+    write_file(
+        &fixture.daily,
+        concat!(
+            "# 2026-11-30\n\n",
+            "## Pomodoros\n\n",
+            "- [x] (**1200-1230** [t:: 30m]) — BUILD\n",
+            "- [ ] (**1310-1400**) — FUTURE\n",
+            "\n## Gaps\n\n",
+            "- **1245** Lunch break\n",
+        ),
+    );
+
+    let before_start = "2026-11-30T13:05:00Z";
+    let initial = fixture.tick(before_start);
+    assert_tasks_ran(&initial, before_start);
+
+    let still_future = "2026-11-30T13:06:00Z";
+    let skipped = fixture.tick(still_future);
+    assert_tasks_skipped(&skipped, still_future);
+
+    let row_start = "2026-11-30T13:10:00Z";
+    let rerun = fixture.tick(row_start);
+    assert_tasks_ran(&rerun, row_start);
 }

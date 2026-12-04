@@ -651,6 +651,8 @@ fn completion_is_read_only() {
         vec!["bob", "capture", "@cash+fix-sink#"],
         vec!["bob", "capture", "^"],
         vec!["bob", "capture", "=#"],
+        vec!["bob", "capture", "--gap-note", ""],
+        vec!["bob", "gaps", "note", "--", ""],
         vec!["bob", "capture-parse", "fix", "it", "@dev:"],
         vec!["bob", "capture-rewrite", "fix", "it", "@dev:"],
     ]

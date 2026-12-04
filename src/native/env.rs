@@ -844,6 +844,16 @@ mod tests {
                 "each {name} clock read must name {boundary_kind}",
             );
         }
+
+        let reconcile = include_str!("task_status_hooks/sync.rs");
+        let follow_call = reconcile
+            .split("let (gap_notes_moved, gap_note_boundary) = apply_gap_note_follow(")
+            .nth(1)
+            .expect("reconcile's Gap Note follow call");
+        assert!(
+            follow_call.lines().take(10).any(|line| line.trim() == "planning_now,"),
+            "Gap Note follow must use reconcile's boundary-typed planning clock"
+        );
     }
 
     #[test]

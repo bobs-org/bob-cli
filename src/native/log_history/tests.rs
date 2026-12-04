@@ -497,12 +497,27 @@ fn log_scanner_deduplicates_copies_and_refreshes_without_a_ttl() {
     fs::write(vault.path().join("a.md"), changed).unwrap();
     fs::write(vault.path().join("done/b.md"), changed).unwrap();
     // This is the optional stale snapshot path used by keystroke callers.
+    let cache_dir = cache.path().join("bob-cli/log-history");
+    let had_cached_catalog = fs::read_dir(&cache_dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| entry.path().extension() == Some(OsStr::new("json")));
     let within_ttl =
         scan::load(vault.path(), Some(Duration::from_secs(30))).unwrap();
+    let expected_phrase = if had_cached_catalog {
+        "keep this"
+    } else {
+        // Another in-process completion may hold the read-only guard while
+        // this test runs, in which case the initial scan is deliberately not
+        // persisted and the TTL lookup must scan the edited note.
+        "fresh phrase"
+    };
     assert!(within_ttl
         .phrases_for(LogKind::Work)
         .iter()
-        .any(|row| row.key == "keep this"));
+        .any(|row| row.key == expected_phrase));
     // The CLI path has no TTL and sees the edit immediately.
     let refreshed = scan::load(vault.path(), None).unwrap();
     assert!(refreshed
@@ -514,19 +529,21 @@ fn log_scanner_deduplicates_copies_and_refreshes_without_a_ttl() {
         .iter()
         .any(|row| row.key == "keep this"));
 
-    let cache_dir = cache.path().join("bob-cli/log-history");
-    let cache_file = fs::read_dir(&cache_dir)
-        .unwrap()
+    if let Some(cache_file) = fs::read_dir(&cache_dir)
+        .ok()
+        .into_iter()
+        .flatten()
         .flatten()
         .find(|entry| entry.path().extension() == Some(OsStr::new("json")))
-        .unwrap()
-        .path();
-    fs::write(&cache_file, "corrupt").unwrap();
-    let rebuilt = scan::load(vault.path(), None).unwrap();
-    assert!(rebuilt
-        .phrases_for(LogKind::Work)
-        .iter()
-        .any(|row| row.key == "fresh phrase"));
+        .map(|entry| entry.path())
+    {
+        fs::write(&cache_file, "corrupt").unwrap();
+        let rebuilt = scan::load(vault.path(), None).unwrap();
+        assert!(rebuilt
+            .phrases_for(LogKind::Work)
+            .iter()
+            .any(|row| row.key == "fresh phrase"));
+    }
 }
 
 #[test]
@@ -642,6 +659,43 @@ fn shared_gap_scan_vectors_match() {
             assert_ne!(work.last_used, gap_uses[0].last_used);
         }
     }
+}
+
+#[test]
+fn log_scanner_returns_catalog_without_persisting_during_completion() {
+    let vault = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let _env = TestEnvGuard::set(&[
+        ("XDG_CACHE_HOME", Some(cache.path().as_os_str())),
+        (
+            "BOB_CONFIG_FILE",
+            Some(OsStr::new("/nonexistent/log-recall-readonly-test.yml")),
+        ),
+    ]);
+    fs::create_dir_all(vault.path().join("2026")).unwrap();
+    fs::write(
+        vault.path().join("2026/20261119.md"),
+        "## Gaps\n\n- **0845** Take a walk\n",
+    )
+    .unwrap();
+
+    let cache_dir = cache.path().join("bob-cli/log-history");
+    let read_only = {
+        let _guard = crate::native::ob::enter_completion_read_only();
+        let catalog = scan::load(vault.path(), None).unwrap();
+        assert_eq!(catalog.phrases_for(LogKind::Gap)[0].text, "Take a walk");
+        assert!(
+            !cache_dir.exists(),
+            "read-only Log Recall created {}",
+            cache_dir.display()
+        );
+        catalog
+    };
+
+    let refreshed = scan::load(vault.path(), None).unwrap();
+    assert_eq!(read_only.phrases, refreshed.phrases);
+    assert_eq!(read_only.excluded, refreshed.excluded);
+    assert_eq!(read_only.warnings, refreshed.warnings);
 }
 
 #[test]

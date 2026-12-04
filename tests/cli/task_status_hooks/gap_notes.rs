@@ -114,6 +114,33 @@ fn reconcile_repairs_the_screenshot_gap_note_and_is_idempotent() {
 }
 
 #[test]
+fn reconcile_publishes_the_next_future_open_timed_row_start() {
+    let temp = TempDir::new("bob-cli-reconcile-gap-note-boundary");
+    let vault = temp.path().join("vault");
+    let daily = vault.join("2026/20260716.md");
+    write_config(&vault);
+    write_file(
+        &daily,
+        concat!(
+            "# Daily\n\n",
+            "## Pomodoros\n\n",
+            "- [x] (**1200-1230** [t:: 30m]) — BUILD\n",
+            "- [ ] (**1400-1500**) — FUTURE\n",
+            "\n## Gaps\n\n",
+            "- **1215** A note covered by the earlier session\n",
+        ),
+    );
+
+    let output =
+        run_reconcile(&vault, &daily, "2026-07-16 13:30", "json", true);
+    assert_success(&output);
+    let result: serde_json::Value =
+        serde_json::from_slice(stdout(&output).trim().as_bytes())
+            .expect("reconcile JSON");
+    assert_eq!(result["next_boundary"], "2026-07-16T14:00:00Z");
+}
+
+#[test]
 fn settled_meet_moves_a_gap_note_on_the_write_basis() {
     let temp = TempDir::new("bob-cli-reconcile-gap-note-settled");
     let vault = temp.path().join("vault");

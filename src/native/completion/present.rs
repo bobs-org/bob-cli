@@ -887,6 +887,7 @@ mod tests {
     #[test]
     fn gaps_note_text_completes_from_the_gap_recall_catalog() {
         let vault = tempfile::tempdir().expect("vault");
+        let cache = tempfile::tempdir().expect("cache");
         let daily = vault.path().join("2026/20261202.md");
         std::fs::create_dir_all(daily.parent().unwrap()).unwrap();
         std::fs::write(
@@ -898,6 +899,7 @@ mod tests {
         let _env = TestEnvGuard::set(&[
             ("BOB_DIR", Some(OsStr::new(&vault_path))),
             ("BOB_NOW", Some(OsStr::new("2026-12-02 14:00:00"))),
+            ("XDG_CACHE_HOME", Some(cache.path().as_os_str())),
         ]);
         let output = lines(&["bob", "gaps", "note", "--", "l"]);
         let values = values_of(&output);

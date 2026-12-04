@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::native::{
-    capture_dependency_tasks, collect_done, env as bob_env,
+    capture_dependency_tasks, collect_done, env as bob_env, ob,
     task_status_hooks::canonical_daily_date,
 };
 
@@ -140,9 +140,12 @@ pub(crate) fn load(
     cache.catalog = catalog.clone();
     cache.last_scan_unix = now_unix();
     if let Ok(text) = serde_json::to_string(&cache)
-        && collect_done::atomic_write(&path, &text).is_ok()
+        && let Some(admission) = ob::try_admit_cache_write()
     {
-        sweep_stale_temps(path.parent().unwrap_or(Path::new(".")));
+        if collect_done::atomic_write(&path, &text).is_ok() {
+            sweep_stale_temps(path.parent().unwrap_or(Path::new(".")));
+        }
+        drop(admission);
     }
     Ok(catalog)
 }
