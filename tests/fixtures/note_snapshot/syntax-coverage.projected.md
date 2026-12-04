@@ -51,7 +51,7 @@ kept  here
 ::: {.embed source="Other"}
 :::
 
-::: {.callout kind="note"}
+:::: {.callout kind="note"}
 ::: {.callout-title}
 A note
 :::
