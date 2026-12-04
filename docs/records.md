@@ -215,11 +215,14 @@ one alias made from the album, field, and choice labels. It has no `parent`.
 Its walk line links to the previous and next declared choice and back to the
 album. One-value fields link only to the album.
 
-The `[!track]` callout gives the record tally and describes the selected
-value. When the track field is the album's status grouping field, the tally
-does not repeat that field's breakdown. Otherwise, it shows nonempty status
-groups in declared order. Empty tracks teach how to assign the value or
-capture a record into the album.
+The `[!track]` callout has three lines: a title containing only the record
+tally; a sentence describing the selected value (`Every <noun> in <album>
+whose <field> is|includes <value>`); and a generated-by sentence directing
+edits to the records. On an empty track, the membership sentence also teaches
+how to assign or capture the value. When the track field is the album's status
+grouping field, the tally does not repeat that field's breakdown. Otherwise,
+it shows nonempty status groups in declared order. In Obsidian, Bob Ledger
+Tools frames the page with the [Track Card](reference/plugins/track-card.md).
 
 Each matching record appears in album walk order under an H2 with its title.
 The meta line links to the source record, then shows non-featured schema
@@ -248,9 +251,15 @@ Structural `bob records tidy` changes do not make a track's rendered bytes chang
 album. Its `state` is `current`, `stale`, `held`, `off`, or `empty`; `selection`
 is `default`, `listed`, `off`, or `invalid`. `fields[]` reports each selected
 field and its track count. `items[]` follows field and choice declaration order
-and reports each page's member count and `current`, `missing`, `stale`, or
-`edited` state. `counts` summarizes those states and orphan files. The
-`album_tracks_v1` capability identifies this report contract.
+and reports each page's member count, `current`, `missing`, `stale`, or
+`edited` state, and `latest` Added date among its members (or `null` when no
+member has one). `breakdown` reports the status grouping field and its
+nonempty groups, with counts and the number of members needing a status; it is
+`null` when no status grouping field applies or the track itself is for that
+field. An empty track has a `null` `latest` and an empty `breakdown.groups`
+when a status breakdown applies. `counts` summarizes those states and orphan
+files. These additive item fields do not change the `album_tracks_v1`
+capability, which identifies this report contract.
 
 Missing and stale pages, plus obsolete pages whose trailer proves Bob wrote
 them, make the album's track state stale and warn `album_tracks_stale`.

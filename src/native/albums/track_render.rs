@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use super::TrackMembership;
 use crate::native::{
     albums::{
-        grouping::{group_records, GroupingRecord},
+        grouping::{group_records, GroupingRecord, RecordGrouping},
         index::{tally_text, RecordNouns},
         projection::{
             classify_grouping_member_fields, featured_grouping_field_keys,
@@ -86,11 +86,9 @@ pub(crate) fn render_track(
     ));
     out.push_str("\n\n");
 
-    let grouping = group_records(
+    let grouping = track_membership_grouping(
+        declaration,
         &record_type.fields,
-        declaration.index_by.as_deref(),
-        declaration.index_group_by.as_deref(),
-        &declaration.index_facets,
         &membership.members,
     );
     let mut tally_grouping = grouping.clone();
@@ -112,13 +110,12 @@ pub(crate) fn render_track(
     let member_noun = inert_text(&singular.to_lowercase());
     let album_label =
         sanitize_walk_label(&declaration.title, &declaration.stem);
-    out.push_str(&format!(
-        "> [!track] {tally} Every {member_noun} in [[{}|{}]]\n",
-        declaration.stem, album_label
-    ));
+    out.push_str(&format!("> [!track] {tally}\n"));
     let relation = if field.list { "includes" } else { "is" };
     out.push_str(&format!(
-        "> whose {} {relation} {}{}\n",
+        "> Every {member_noun} in [[{}|{}]] whose {} {relation} {}{}\n",
+        declaration.stem,
+        album_label,
         inert_text(&field.label),
         inert_text(&membership.label),
         if membership.members.is_empty() {
@@ -200,6 +197,21 @@ pub(crate) fn render_track(
     let content = format!("{}\n", out.trim_end_matches('\n'));
     let digest = link_blind_digest(&content);
     format!("{content}<!-- bob:track v{TRACK_VERSION} sha256:{digest} -->\n")
+}
+
+/// Group a track's members with the same album rule used by its stored tally.
+pub(crate) fn track_membership_grouping(
+    declaration: &AlbumDeclaration,
+    fields: &[crate::native::records::schema::RecordField],
+    members: &[GroupingRecord],
+) -> RecordGrouping {
+    group_records(
+        fields,
+        declaration.index_by.as_deref(),
+        declaration.index_group_by.as_deref(),
+        &declaration.index_facets,
+        members,
+    )
 }
 
 fn render_track_walk_line(
@@ -1119,7 +1131,10 @@ mod tests {
             std::slice::from_ref(&coffee),
         );
         assert_render_contract(&rendered);
-        assert!(rendered.contains("> [!track] 1 restaurant Every restaurant"));
+        assert!(rendered.contains("> [!track] 1 restaurant\n"));
+        assert!(rendered.contains(
+            "> Every restaurant in [[eat|Eat]] whose Status is 💚 Liked.\n"
+        ));
         assert!(!rendered.contains("💚 1 liked"));
         assert!(!rendered.contains("Hidden title"));
         assert!(!rendered.contains("old import dump"));
@@ -1129,6 +1144,19 @@ mod tests {
             "Site: [example.com ↗](https://example.com/cafes/blue-bottle)"
         ));
         assert!(rendered.contains("Visited: 2026-11-24"));
+
+        let (_, _, current_content) =
+            trailer_content(&rendered).expect("rendered track trailer");
+        let legacy_content = current_content.replace(
+            "> [!track] 1 restaurant\n> Every restaurant in [[eat|Eat]] whose Status is 💚 Liked.\n",
+            "> [!track] 1 restaurant Every restaurant in [[eat|Eat]]\n> whose Status is 💚 Liked.\n",
+        );
+        assert_ne!(legacy_content, current_content);
+        let legacy = format!(
+            "{legacy_content}<!-- bob:track v1 sha256:{} -->\n",
+            link_blind_digest(&legacy_content)
+        );
+        assert_eq!(classify_track(Some(&legacy), &rendered), TrackState::Stale);
         check_golden("eat-liked", &rendered);
     }
 

@@ -2,6 +2,7 @@
 
 use crate::support::*;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -46,6 +47,32 @@ fn tracks_fixture(temp: &TempDir) -> PathBuf {
     );
     commit_all(&vault, "enable album tracks");
     vault
+}
+
+fn link_blind_track_digest(text: &str) -> String {
+    let mut collapsed = String::with_capacity(text.len());
+    let mut cursor = 0;
+    while cursor < text.len() {
+        let remaining = &text[cursor..];
+        let embed = remaining.starts_with("![[");
+        let link = remaining.starts_with("[[");
+        if embed || link {
+            let inner_start = cursor + if embed { 3 } else { 2 };
+            if let Some(relative_end) = text[inner_start..].find("]]") {
+                let end = inner_start + relative_end + 2;
+                collapsed.push_str("[[]]");
+                cursor = end;
+                continue;
+            }
+        }
+        let next = remaining.chars().next().expect("valid string cursor");
+        collapsed.push(next);
+        cursor += next.len_utf8();
+    }
+    Sha256::digest(collapsed.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn walk_fixture(temp: &TempDir, records: &[(&str, &str)]) -> PathBuf {
@@ -200,6 +227,11 @@ fn track_sync_creates_all_choices_once_and_reports_json() {
         listed_tracks["items"][1]["path"],
         "eat/tracks/status/liked.md"
     );
+    assert!(listed_tracks["items"][0]["latest"].is_null());
+    assert!(listed_tracks["items"][0]["breakdown"].is_null());
+    assert_eq!(listed_tracks["items"][1]["count"], 0);
+    assert!(listed_tracks["items"][1]["latest"].is_null());
+    assert!(listed_tracks["items"][1]["breakdown"].is_null());
     assert!(listed_json["capabilities"]
         .as_array()
         .unwrap()
@@ -251,6 +283,151 @@ fn track_sync_creates_all_choices_once_and_reports_json() {
     assert_eq!(second.status.code(), Some(0), "{}", format_output(&second));
     assert_eq!(json(&second)["changed"], serde_json::json!([]));
     assert_eq!(json(&second)["counts"]["tracks"], 0);
+}
+
+#[test]
+fn track_report_includes_latest_status_breakdown_and_empty_track() {
+    let temp = TempDir::new("album-track-report-breakdown");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+    fs::create_dir_all(vault.join("eat")).expect("eat folder");
+    write(&vault, "body.md", "---\ntype: [[area]]\n---\n\n# Body\n");
+    write(
+        &vault,
+        "eat.md",
+        "---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Notes.\ntracks: [section]\nrecord:\n  noun: zettel\n  fields:\n    status:\n      values: {seed: Seed, ready: Ready}\n    section:\n      values: {focus: Focus, backlog: Backlog}\n---\n\n# Notes\n",
+    );
+    write(
+        &vault,
+        "eat/first.md",
+        "---\ntype: [[record]]\nparent: \"[[eat]]\"\ntitle: First\ncreated: 2026-12-01\nstatus: ready\nsection: focus\n---\n",
+    );
+    write(
+        &vault,
+        "eat/second.md",
+        "---\ntype: [[record]]\nparent: \"[[eat]]\"\ntitle: Second\ncreated: 2026-12-03\nstatus: seed\nsection: focus\n---\n",
+    );
+    write(
+        &vault,
+        "eat/third.md",
+        "---\ntype: [[record]]\nparent: \"[[eat]]\"\ntitle: Third\ncreated: 2026-12-02\nsection: focus\n---\n",
+    );
+    commit_all(&vault, "track report fixture");
+
+    let listed = run(&vault, &temp, &["list", "-f", "json"]);
+    assert_eq!(listed.status.code(), Some(0), "{}", format_output(&listed));
+    let listed_json = json(&listed);
+    let items = listed_json["albums"][0]["tracks"]["items"]
+        .as_array()
+        .expect("track items");
+    let focus = items
+        .iter()
+        .find(|item| item["value"] == "focus")
+        .expect("focus item");
+    assert_eq!(focus["latest"], "2026-12-03");
+    assert_eq!(focus["breakdown"]["field"], "status");
+    assert_eq!(focus["breakdown"]["needs_status"], 1);
+    assert_eq!(focus["breakdown"]["groups"].as_array().unwrap().len(), 2);
+    assert!(focus["breakdown"]["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|group| group["value"] == "ready" && group["count"] == 1));
+    assert!(focus["breakdown"]["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|group| group["value"] == "seed" && group["count"] == 1));
+
+    let backlog = items
+        .iter()
+        .find(|item| item["value"] == "backlog")
+        .expect("empty backlog item");
+    assert_eq!(backlog["count"], 0);
+    assert!(backlog["latest"].is_null());
+    assert_eq!(backlog["breakdown"]["field"], "status");
+    assert_eq!(backlog["breakdown"]["groups"], serde_json::json!([]));
+    assert_eq!(backlog["breakdown"]["needs_status"], 0);
+}
+
+#[test]
+fn track_report_breakdown_is_null_without_status_grouping() {
+    let temp = TempDir::new("album-track-report-no-status");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+    fs::create_dir_all(vault.join("eat")).expect("eat folder");
+    write(&vault, "body.md", "---\ntype: [[area]]\n---\n\n# Body\n");
+    write(
+        &vault,
+        "eat.md",
+        "---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Notes.\ntracks: [section]\nrecord:\n  noun: zettel\n  fields:\n    category:\n      values: {essay: Essay, note: Note}\n    section:\n      values: {focus: Focus}\n---\n\n# Notes\n",
+    );
+    write(
+        &vault,
+        "eat/first.md",
+        "---\ntype: [[record]]\nparent: \"[[eat]]\"\ntitle: First\ncategory: essay\nsection: focus\n---\n",
+    );
+    commit_all(&vault, "track report without status fixture");
+
+    let listed = run(&vault, &temp, &["list", "-f", "json"]);
+    assert_eq!(listed.status.code(), Some(0), "{}", format_output(&listed));
+    let item = &json(&listed)["albums"][0]["tracks"]["items"][0];
+    assert_eq!(item["value"], "focus");
+    assert!(item["breakdown"].is_null());
+}
+
+#[test]
+fn valid_legacy_track_is_stale_and_sync_rewrites_its_header() {
+    let temp = TempDir::new("album-track-legacy-header");
+    let vault = tracks_fixture(&temp);
+    let initial = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(
+        initial.status.code(),
+        Some(0),
+        "{}",
+        format_output(&initial)
+    );
+
+    let path = vault.join("eat/tracks/status/to_try.md");
+    let current = fs::read_to_string(&path).expect("generated track");
+    let (content, _) = current
+        .split_once("<!-- bob:track v1 sha256:")
+        .expect("track trailer");
+    let legacy_content = content.replace(
+        "> [!track] 1 restaurant\n> Every restaurant in [[eat|Restaurants]] whose Status is To try.\n",
+        "> [!track] 1 restaurant Every restaurant in [[eat|Restaurants]]\n> whose Status is To try.\n",
+    );
+    assert_ne!(legacy_content, content);
+    let legacy = format!(
+        "{legacy_content}<!-- bob:track v1 sha256:{} -->\n",
+        link_blind_track_digest(&legacy_content)
+    );
+    assert!(legacy.contains(
+        "> [!track] 1 restaurant Every restaurant in [[eat|Restaurants]]\n> whose Status is To try."
+    ));
+    write(&vault, "eat/tracks/status/to_try.md", &legacy);
+    commit_all(&vault, "restore legacy track header shape");
+
+    let listed = run(&vault, &temp, &["list", "-f", "json"]);
+    assert_eq!(listed.status.code(), Some(0), "{}", format_output(&listed));
+    assert_eq!(
+        json(&listed)["albums"][0]["tracks"]["items"][0]["state"],
+        "stale"
+    );
+
+    let refreshed = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(
+        refreshed.status.code(),
+        Some(0),
+        "{}",
+        format_output(&refreshed)
+    );
+    assert_eq!(json(&refreshed)["counts"]["tracks"], 1);
+    let rewritten = fs::read_to_string(path).expect("rewritten track");
+    assert!(rewritten.contains(
+        "> [!track] 1 restaurant\n> Every restaurant in [[eat|Restaurants]] whose Status is To try."
+    ));
+    assert!(!rewritten.contains(
+        "> [!track] 1 restaurant Every restaurant in [[eat|Restaurants]]"
+    ));
 }
 
 #[test]

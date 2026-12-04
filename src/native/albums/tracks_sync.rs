@@ -12,8 +12,8 @@ use super::{
     grouping::GroupingRecord,
     tracks::{
         classify_orphan, classify_track, effective_track_fields,
-        project_track_membership, render_track, track_path, TrackMembership,
-        TrackState,
+        project_track_membership, render_track, track_membership_grouping,
+        track_path, TrackMembership, TrackState,
     },
     AlbumDeclaration, AlbumFinding, AlbumIssueSeverity, TrackSelection,
 };
@@ -49,7 +49,23 @@ pub(crate) struct TrackItemReport {
     pub(crate) label: String,
     pub(crate) count: usize,
     pub(crate) path: String,
+    pub(crate) latest: Option<String>,
+    pub(crate) breakdown: Option<TrackBreakdown>,
     state: ItemState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TrackBreakdown {
+    field: String,
+    groups: Vec<TrackBreakdownGroup>,
+    needs_status: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TrackBreakdownGroup {
+    value: String,
+    label: String,
+    count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +171,16 @@ impl AlbumTracksReport {
                 "count": item.count,
                 "path": item.path,
                 "state": item.state.as_str(),
+                "latest": item.latest,
+                "breakdown": item.breakdown.as_ref().map(|breakdown| json!({
+                    "field": breakdown.field,
+                    "groups": breakdown.groups.iter().map(|group| json!({
+                        "value": group.value,
+                        "label": group.label,
+                        "count": group.count,
+                    })).collect::<Vec<_>>(),
+                    "needs_status": breakdown.needs_status,
+                })),
             })).collect::<Vec<_>>(),
             "orphans": self.orphans.iter().map(|orphan| json!({
                 "path": orphan.path,
@@ -369,12 +395,35 @@ pub(crate) fn plan_tracks(
             }
         };
         let path_text = slash(&relative);
+        let grouping = track_membership_grouping(
+            declaration,
+            &record_type.fields,
+            &membership.members,
+        );
+        let breakdown = (grouping.group_field.as_deref() == Some("status")
+            && grouping.group_field.as_deref()
+                != Some(membership.field.as_str()))
+        .then(|| TrackBreakdown {
+            field: "status".to_owned(),
+            groups: grouping
+                .groups
+                .iter()
+                .map(|group| TrackBreakdownGroup {
+                    value: group.value.clone(),
+                    label: group.label.clone(),
+                    count: group.count,
+                })
+                .collect(),
+            needs_status: grouping.needs_status,
+        });
         report.items.push(TrackItemReport {
             field: membership.field.clone(),
             value: membership.value.clone(),
             label: membership.label.clone(),
             count: membership.members.len(),
             path: path_text.clone(),
+            latest: grouping.last_record,
+            breakdown,
             state,
         });
         let prior = existing_text.unwrap_or_default();
