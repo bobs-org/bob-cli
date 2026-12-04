@@ -22,6 +22,16 @@ use crate::native::{
     },
 };
 
+#[path = "track_render.rs"]
+#[allow(dead_code)] // consumed by the track_sync phase planner
+mod render;
+
+#[allow(unused_imports)] // consumed by the track_sync phase planner
+pub(crate) use render::{
+    classify_orphan, classify_track, link_blind_digest, parse_trailer,
+    render_track, TrackState,
+};
+
 /// One declared track value plus its member records in canonical walk order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(dead_code)] // consumed by the track_render phase emitter

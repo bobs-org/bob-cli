@@ -9,6 +9,7 @@
 use chrono::NaiveDate;
 
 use crate::native::{
+    albums::grouping::GroupingRecord,
     albums::{output::split_icon, walk::is_walk_or_nav_line},
     markdown::{closes_fence, fence_marker, MarkdownFence},
     records::{
@@ -17,6 +18,7 @@ use crate::native::{
         schema::{
             validate_literal_values, FieldKind, RecordScalar, RecordValue,
         },
+        IndexedFieldValue,
     },
 };
 
@@ -53,6 +55,7 @@ pub(crate) enum FieldDisplay {
         phrase: String,
         target_route: String,
         same_album: bool,
+        raw: String,
     },
     MetaUrl {
         label: String,
@@ -86,30 +89,84 @@ pub(crate) fn featured_field_keys(
     fields: &[crate::native::records::schema::RecordField],
     indexed: &[IndexedRecord],
 ) -> Vec<String> {
-    let mut featured = Vec::new();
-    for field in fields {
-        if !matches!(field.kind, FieldKind::Text) || field.list || field.suggest
-        {
-            continue;
-        }
-        let mut longest = 0usize;
-        for record in indexed {
-            let Some(entry) =
-                record.fields.iter().find(|item| item.key == field.key)
-            else {
-                continue;
-            };
-            if let Some(inputs) = yaml_to_inputs(&entry.raw_value) {
-                for input in inputs {
-                    longest = longest.max(input.chars().count());
+    let longest: std::collections::HashMap<String, usize> = indexed
+        .iter()
+        .flat_map(|record| {
+            record.fields.iter().filter_map(|entry| {
+                yaml_to_inputs(&entry.raw_value)
+                    .map(|inputs| (entry.key.clone(), inputs))
+            })
+        })
+        .fold(
+            std::collections::HashMap::new(),
+            |mut values, (key, inputs)| {
+                let count = inputs
+                    .iter()
+                    .map(|input| input.chars().count())
+                    .max()
+                    .unwrap_or_default();
+                values
+                    .entry(key)
+                    .and_modify(|old| *old = (*old).max(count))
+                    .or_insert(count);
+                values
+            },
+        );
+    featured_keys(fields, longest)
+}
+
+/// The same album-wide featured rule for records already projected through
+/// the album grouping model.
+#[allow(dead_code)] // consumed by the track_render phase emitter
+pub(crate) fn featured_grouping_field_keys(
+    fields: &[crate::native::records::schema::RecordField],
+    records: &[GroupingRecord],
+) -> Vec<String> {
+    let longest: std::collections::HashMap<String, usize> = records
+        .iter()
+        .flat_map(|record| record.fields.iter())
+        .filter_map(|(key, value)| {
+            let inputs = match value {
+                IndexedFieldValue::Scalar(text) => vec![text],
+                IndexedFieldValue::List(items) => items.iter().collect(),
+                IndexedFieldValue::Null | IndexedFieldValue::Unsupported => {
+                    return None;
                 }
-            }
-        }
-        if longest >= 80 {
-            featured.push(field.key.clone());
-        }
-    }
-    featured
+            };
+            Some((key.clone(), inputs))
+        })
+        .fold(
+            std::collections::HashMap::new(),
+            |mut values, (key, inputs)| {
+                let count = inputs
+                    .iter()
+                    .map(|input| input.chars().count())
+                    .max()
+                    .unwrap_or_default();
+                values
+                    .entry(key)
+                    .and_modify(|old| *old = (*old).max(count))
+                    .or_insert(count);
+                values
+            },
+        );
+    featured_keys(fields, longest)
+}
+
+fn featured_keys(
+    fields: &[crate::native::records::schema::RecordField],
+    longest: std::collections::HashMap<String, usize>,
+) -> Vec<String> {
+    fields
+        .iter()
+        .filter(|field| {
+            matches!(field.kind, FieldKind::Text)
+                && !field.list
+                && !field.suggest
+                && longest.get(&field.key).copied().unwrap_or_default() >= 80
+        })
+        .map(|field| field.key.clone())
+        .collect()
 }
 
 /// Stub claim text: empty or punctuation only (`...` or `…`).
@@ -135,14 +192,83 @@ pub(crate) fn classify_member_fields(
     snapshot_date: NaiveDate,
     album_stem: &str,
 ) -> Vec<AlbumField> {
+    let values: std::collections::HashMap<String, Option<Vec<String>>> = record
+        .fields
+        .iter()
+        .map(|entry| (entry.key.clone(), yaml_to_inputs(&entry.raw_value)))
+        .collect();
+    let created = values
+        .get("created")
+        .and_then(Option::as_ref)
+        .and_then(|inputs| created_date(inputs));
+    classify_member_values(
+        &record
+            .fields
+            .iter()
+            .map(|entry| entry.key.clone())
+            .collect::<Vec<_>>(),
+        &values,
+        created,
+        fields,
+        featured_keys,
+        group_field,
+        snapshot_date,
+        album_stem,
+    )
+}
+
+/// Classify one already-projected album member. Track rendering consumes the
+/// same value model as album editions, while avoiding a second YAML parse of
+/// the full record note.
+#[allow(dead_code)] // consumed by the track_render phase emitter
+pub(crate) fn classify_grouping_member_fields(
+    record: &GroupingRecord,
+    fields: &[crate::native::records::schema::RecordField],
+    featured_keys: &[String],
+    group_field: Option<&str>,
+    snapshot_date: NaiveDate,
+    album_stem: &str,
+) -> Vec<AlbumField> {
+    let mut values = std::collections::HashMap::new();
+    let mut keys = Vec::with_capacity(record.fields.len());
+    for (key, value) in &record.fields {
+        keys.push(key.clone());
+        let inputs = match value {
+            IndexedFieldValue::Scalar(text) => Some(vec![text.clone()]),
+            IndexedFieldValue::List(items) => Some(items.clone()),
+            IndexedFieldValue::Null | IndexedFieldValue::Unsupported => None,
+        };
+        values.insert(key.clone(), inputs);
+    }
+    classify_member_values(
+        &keys,
+        &values,
+        record.created,
+        fields,
+        featured_keys,
+        group_field,
+        snapshot_date,
+        album_stem,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn classify_member_values(
+    keys: &[String],
+    values: &std::collections::HashMap<String, Option<Vec<String>>>,
+    created: Option<NaiveDate>,
+    fields: &[crate::native::records::schema::RecordField],
+    featured_keys: &[String],
+    group_field: Option<&str>,
+    snapshot_date: NaiveDate,
+    album_stem: &str,
+) -> Vec<AlbumField> {
     let mut out = Vec::new();
     for field in fields {
         if Some(field.key.as_str()) == group_field {
             continue;
         }
-        let Some(entry) =
-            record.fields.iter().find(|item| item.key == field.key)
-        else {
+        if !keys.iter().any(|key| key == &field.key) {
             if field.required {
                 out.push(AlbumField {
                     key: field.key.clone(),
@@ -153,8 +279,9 @@ pub(crate) fn classify_member_fields(
                 });
             }
             continue;
-        };
-        let Some(inputs) = yaml_to_inputs(&entry.raw_value) else {
+        }
+        let Some(inputs) = values.get(&field.key).and_then(Option::as_ref)
+        else {
             if field.required {
                 out.push(AlbumField {
                     key: field.key.clone(),
@@ -298,6 +425,7 @@ pub(crate) fn classify_member_fields(
                                 phrase,
                                 target_route: target,
                                 same_album: same,
+                                raw,
                             },
                         });
                     }
@@ -342,30 +470,25 @@ pub(crate) fn classify_member_fields(
         }
     }
     // `created` renders as `Added <date>` even when it is not a schema field.
-    if let Some(entry) = record.fields.iter().find(|item| item.key == "created")
-        && let Some(inputs) = yaml_to_inputs(&entry.raw_value)
-        && let Some(first) = inputs.first()
+    if let Some(date) = created
+        && !out.iter().any(|field| field.key == "created")
     {
-        let trimmed = first.trim();
-        let parsed = NaiveDate::parse_from_str(
-            trimmed.get(..10).unwrap_or(""),
-            "%Y-%m-%d",
-        )
-        .ok();
-        if let Some(date) = parsed
-            && !out.iter().any(|field| field.key == "created")
-        {
-            out.push(AlbumField {
-                key: "created".to_owned(),
+        out.push(AlbumField {
+            key: "created".to_owned(),
+            label: "Added".to_owned(),
+            display: FieldDisplay::MetaDate {
                 label: "Added".to_owned(),
-                display: FieldDisplay::MetaDate {
-                    label: "Added".to_owned(),
-                    date,
-                },
-            });
-        }
+                date,
+            },
+        });
     }
     out
+}
+
+fn created_date(inputs: &[String]) -> Option<NaiveDate> {
+    let first = inputs.first()?;
+    NaiveDate::parse_from_str(first.trim().get(..10).unwrap_or(""), "%Y-%m-%d")
+        .ok()
 }
 
 /// Split a raw link value into display phrase, target route, and whether the

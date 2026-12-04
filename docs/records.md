@@ -191,6 +191,52 @@ path, `kind` (`index`, `catalog`, `walk`), and dry-run diff. `commit`,
 `sync`, `warnings[]`, and `io_errors[]` report transaction state; `ok` is
 false on damage or runtime failure.
 
+## Album tracks
+
+An album can render every declared value of a `Choices` field as a stored
+Markdown page at `<album>/tracks/<field>/<value>.md`. The album's top-level
+`tracks:` key selects which Choices fields are included; when absent, every
+Choices field is included in schema order. Each declared choice gets a page,
+including values with no records. Choice keys are filenames and identity;
+choice labels are displayed as titles.
+
+`bob albums sync` is the only writer. Track pages are read-only projections:
+edit the records in the album, then sync to refresh their tracks. A track has
+`type: "[[track]]"`, an `album` link, `track_field`, `track_value`, `title`, and
+one alias made from the album, field, and choice labels. It has no `parent`.
+Its walk line links to the previous and next declared choice and back to the
+album. One-value fields link only to the album.
+
+The `[!track]` callout gives the record tally and describes the selected
+value. When the track field is the album's status grouping field, the tally
+does not repeat that field's breakdown. Otherwise, it shows nonempty status
+groups in declared order. Empty tracks teach how to assign the value or
+capture a record into the album.
+
+Each member appears in album walk order under an H2 with the record title.
+The following meta line links to the record, then shows its other schema
+values in schema order and its Added date. Choice labels stay plain; links
+keep their aliases; URLs show their host; and missing required or invalid
+values carry a warning. A long text field is featured under the shared
+album-wide rule: Text, scalar, not suggest, with a value of at least 80
+characters.
+
+The record body follows the meta line with its headings one level deeper.
+Bob removes the record walk line, redundant title H1, empty `## Notes`, and
+legacy `## Source` dump. H1 and H2 headings become H3; H3 through H5 descend
+one level; H6 becomes a bold paragraph. Setext headings become ATX headings.
+Bob strips block IDs, namespaces footnotes with the record stem, repoints
+same-note links to the record, and changes task-shaped bullets to inert
+checkbox symbols. Fenced code stays unchanged. The result contains no task
+rows or duplicated block IDs.
+
+Track bytes use LF endings, one final newline, and a final
+`<!-- bob:track v1 sha256:… -->` trailer. Its SHA-256 is computed over all
+preceding bytes after replacing each wikilink and embed with `[[]]`, so
+Obsidian link-target rewrites remain distinguishable from hand edits. The
+render is deterministic and does not include a clock or host name. Structural
+`bob records tidy` changes do not make a track's rendered bytes change.
+
 ### Tidying album titles
 
 `bob albums tidy [STEM]` moves each root album's title into a bob-owned
