@@ -48,14 +48,21 @@ when it uses the shared cache (see [Namespaces](#namespaces)).
 | `wikilink-facts` | 1 | `wikilink-facts-v1` | Every Markdown note in the vault, skipping dot-directories and Bob's shared excluded note directories. | Per-note `[[` facts: aliases (plus alias warnings), headings, blocks, and outbound link targets. | Path tiers (recomputed from paths) and cross-note inbound counts derived from the cached outbound targets. |
 | `archive-pairs` | 1 | `archive-pairs-v1` | Every Markdown note the pair census walks (dot-directories skipped; `done/` included). | Per-note `done_tasks:` / archive `parent:` targets. Unreadable notes stay failures so lookups refuse instead of claiming no pair. | Source/archive bindings, refusals, and orphans. Mutating consumers (`collect-done`, writers) keep a fresh uncached census. |
 | `gmail-list-facts` | 1 | Configured mail-folder path | Hidden mail directories are included. Index membership is lowercase `.md` inside the mail folder; backlink input is case-insensitive Markdown across the vault. | Saved-mail frontmatter, note-local wikilink targets, Gmail URL digests, and zorg-generated flags. | Live archive and dead-link journals, account scoping, and the configured link template. |
-| `stats-facts` | 2 | Serialized Tasks settings used by the stats parser | Ordinary Markdown, skipping dot-directories plus `_conflicts`, `_generated`, and `_templates`. Includes notes the Tasks inventory may omit. | Per-file task facts, daily session/field inputs (including parsed `## Gaps` rows), unresolved parent targets, and retained note bodies (needed by homes, archive pairing, and period briefs). | Archive residence, parent resolution, date validity, journal state (`.bob/stats/review/*.jsonl` is always reread), day spans, Gap Time, Gap Notes join, and clock attribution. |
 | `reconcile-facts` | 1 | Namespace prefix plus the raw Tasks settings bytes (not just the parsed filter) | The reconcile captured read-set. Archive notes loaded on demand after the initial scan keep their direct parse path. | Per-note task lines plus the pomodoro theme and root-area hue inputs derived from the same captured bytes. | Dependency assembly, schedule judgments, journal folding, edits, and reports. |
+
+`stats` and `periods` use no vault-cache namespace. They run a parallel
+direct scan (`read_markdown_parallel` plus `parse_markdown_files_parallel`)
+over ordinary Markdown — skipping dot-directories plus `_conflicts`,
+`_generated`, and `_templates`, including notes the Tasks inventory may
+omit — and rebuild archive residence, parent resolution, date validity,
+day spans, Gap Time, Gap Notes joins, and clock attribution on every run.
+Journal state (`.bob/stats/review/*.jsonl`) is reread every time.
 
 ## Loader variants
 
 Callers pick one entrypoint:
 
-- **Strict** (`load_namespace`): used by Tasks and stats. A source-file read or parse
+- **Strict** (`load_namespace`): used by Tasks. A source-file read or parse
   error is fatal to the command. Cache-storage failures stay silent misses.
 - **Lenient** (`load_namespace_lenient`): used by projects, refs, Gmail, notebooks, and
   the archive pair census. Unreadable files leave no cache entry so the next load
@@ -115,10 +122,9 @@ medians live in that epic's acceptance artifact.
 - `gmail list` is the closest scan to a 3× warm gain (warm 89 ms versus bypass 228 ms).
   A Markdown walk+stat of the same vault is about 34 ms, so most of the remaining warm
   time is list assembly and JSON emit.
-- The `stats-facts` envelope retains note bodies (19.8 MB on the author's vault) so
-  homes, archive pairing, and period briefs can hydrate without reopening unchanged
-  notes. On a warm `stats show -a` run, namespace decode is about 105 ms and post-load
-  hydrate/homes/journal is about 105 ms; report construction sits on top of that.
+- `stats` and `periods` run a parallel direct scan on every invocation, so
+  there is no warm envelope to decode: each run rereads the vault, and
+  `BOB_NO_CACHE=1` output is identical by construction.
 - The drawer and relation-label catalogs are separate per-note indexes. Capture writes
   and relation renames mark only the paths they wrote stale; the next catalog load
   rereads those notes and retains the other cached facts. An unchanged TTL sweep stats
@@ -135,8 +141,8 @@ medians live in that epic's acceptance artifact.
   entries but never writes. Its facts also provide dependency graphs and LINKS rows
   without reopening unchanged notes.
 - The archive pair census uses `archive-pairs`, resolving `bob-cli-jg`. Read-only
-  consumers (`capture-related`, `ref list`) reuse warm facts; `stats` already builds
-  its pair index from cached `stats-facts` bodies. Mutating consumers keep
+  consumers (`capture-related`, `ref list`) reuse warm facts; `stats` builds
+  its pair index from the scan's buffers. Mutating consumers keep
   `ArchivePairIndex::read_vault`.
 
 ## Related

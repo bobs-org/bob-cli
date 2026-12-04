@@ -15,8 +15,7 @@ use super::{
     Home, HomeResolver, HomeSource, Hue, SessionKind, SessionState,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SessionLink {
     pub(crate) target: String,
     pub(crate) block_id: String,

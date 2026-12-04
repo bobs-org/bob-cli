@@ -116,8 +116,7 @@ fn parse_file_facts(
 
 /// Minimal task facts needed by Daily Stats, parsed by the same Tasks
 /// parser and settings context used by vault queries.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StatsTaskRecord {
     pub(crate) path: String,
     pub(crate) status_type: String,
@@ -158,14 +157,6 @@ impl StatsTaskParser {
 
     pub(crate) fn is_dataview(&self) -> bool {
         self.settings.task_format == super::settings::TaskFormat::Dataview
-    }
-
-    /// Settings that affect the canonical one-file parser. The current date
-    /// is deliberately excluded: StatsIndex rehydrates date validity from
-    /// these authored raw values on every load.
-    pub(crate) fn cache_fingerprint(&self) -> Vec<u8> {
-        serde_json::to_vec(&self.settings)
-            .expect("Tasks settings are serializable")
     }
 
     pub(crate) fn parse_file(

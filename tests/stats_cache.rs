@@ -1,8 +1,9 @@
-use std::{
-    fs::{self, OpenOptions},
-    path::Path,
-    time::SystemTime,
-};
+//! Stats direct-scan parity: `stats` and `periods brief` reread the vault
+//! on every run through the parallel scan, so default runs, `BOB_NO_CACHE=1`
+//! runs, and copied-binary runs agree byte-for-byte and no `stats-facts`
+//! envelope is ever written.
+
+use std::{fs, path::Path};
 
 use serde_json::Value;
 
@@ -124,7 +125,7 @@ fn run_at(
         .env("BOB_NOW", now);
     command
         .output()
-        .expect("run stats cache consumer at fixed date")
+        .expect("run stats direct-scan consumer at fixed date")
 }
 
 fn run_stats(
@@ -147,17 +148,17 @@ fn json(output: &std::process::Output) -> Value {
     serde_json::from_slice(&output.stdout).expect("stats JSON")
 }
 
-fn cache(harness: &Harness) -> std::path::PathBuf {
+fn stats_envelope(harness: &Harness) -> std::path::PathBuf {
     harness.cache_file("stats-facts")
 }
 
-fn restore_mtime(path: &Path, mtime: SystemTime) {
-    OpenOptions::new()
-        .write(true)
-        .open(path)
-        .expect("open note to restore mtime")
-        .set_times(fs::FileTimes::new().set_modified(mtime))
-        .expect("restore mtime");
+fn assert_no_stats_envelope(harness: &Harness) {
+    let cache = stats_envelope(harness);
+    assert!(
+        !cache.exists(),
+        "stats uses a parallel direct scan and must not write {}",
+        cache.display()
+    );
 }
 
 fn home_kind(report: &Value, path: &str) -> Option<String> {
@@ -174,27 +175,23 @@ fn clock_drift(report: &Value) -> u64 {
         .unwrap_or(0)
 }
 
-/// Copied-binary rejection for this namespace is covered by
-/// `stats_cache_warm_bypass_and_cross_binary_parity`. That same envelope
-/// is what `periods brief` and `periods show` read.
+/// Direct scan: repeated runs, bypass runs, and copied-binary runs agree,
+/// and no envelope is written. This replaces the old warm-cache test.
 #[test]
-fn stats_cache_warm_bypass_and_cross_binary_parity() {
+fn stats_direct_scan_bypass_and_cross_binary_parity() {
     let harness = Harness::new();
     fixture(&harness);
 
-    let cold = harness.run(Path::new(BOB_BIN), &STATS_ARGS, false);
-    assert_ok(&cold);
-    let cache = cache(&harness);
-    assert!(cache.exists(), "stats-facts namespace was written");
-    let original_cache = fs::read(&cache).expect("read stats cache");
+    let first = harness.run(Path::new(BOB_BIN), &STATS_ARGS, false);
+    assert_ok(&first);
+    assert_no_stats_envelope(&harness);
 
-    let warm = harness.run(Path::new(BOB_BIN), &STATS_ARGS, false);
-    assert!(warm.status.success());
-    assert_same_output(&cold, &warm);
-    assert_eq!(fs::read(&cache).unwrap(), original_cache);
+    let second = harness.run(Path::new(BOB_BIN), &STATS_ARGS, false);
+    assert_same_output(&first, &second);
+    assert_no_stats_envelope(&harness);
 
-    // The authored date facts stay warm while future-date validity follows
-    // the current request date. Period validity itself is never cached.
+    // The authored date facts stay current while future-date validity follows
+    // the request date. Period validity itself is never cached.
     let later = run_at(
         &harness,
         Path::new(BOB_BIN),
@@ -203,7 +200,7 @@ fn stats_cache_warm_bypass_and_cross_binary_parity() {
         false,
     );
     assert!(later.status.success());
-    let initial_json = json(&cold);
+    let initial_json = json(&first);
     let later_json = json(&later);
     assert_eq!(initial_json["health"]["tasks"]["invalid_dates"], 1);
     assert_eq!(later_json["health"]["tasks"]["invalid_dates"], 0);
@@ -215,71 +212,51 @@ fn stats_cache_warm_bypass_and_cross_binary_parity() {
         true,
     );
     assert_same_output(&later, &later_bypass);
-    assert_eq!(fs::read(&cache).unwrap(), original_cache);
+    assert_no_stats_envelope(&harness);
 
-    let before_bypass = fs::read(&cache).unwrap();
     let bypass = harness.run(Path::new(BOB_BIN), &STATS_ARGS, true);
     assert!(bypass.status.success());
-    assert_same_output(&cold, &bypass);
-    assert_eq!(fs::read(&cache).unwrap(), before_bypass);
-
-    // A changed cached raw date must affect the warm report. The copied
-    // executable then proves the build identity rejects that poisoned fact.
-    let initial_envelope = harness.read_envelope(&cache);
-    assert_eq!(
-        initial_envelope["files"]["tasks.md"]["facts"][0]["tasks"][0]
-            ["created"],
-        "2026-07-01"
-    );
-    harness.poison_fact(&cache, "tasks.md", 0, "tasks.0.created", "2026-07-10");
-
-    let poisoned = harness.run(Path::new(BOB_BIN), &STATS_ARGS, false);
-    assert!(poisoned.status.success());
-    assert_ne!(poisoned.stdout, cold.stdout, "warm cache fact was used");
+    assert_same_output(&first, &bypass);
+    assert_no_stats_envelope(&harness);
 
     let copied = harness.copy_binary(Path::new(BOB_BIN), "bob-stats-copy");
     let rebuilt = harness.run(&copied, &STATS_ARGS, false);
     assert_ok(&rebuilt);
-    assert_same_output(&cold, &rebuilt);
-    let rebuilt_envelope = harness.read_envelope(&cache);
-    assert_eq!(
-        rebuilt_envelope["build"]["executable"],
-        copied.to_string_lossy().as_ref()
-    );
-    assert!(!rebuilt_envelope.to_string().contains("2026-07-10"));
+    assert_same_output(&first, &rebuilt);
+    assert_no_stats_envelope(&harness);
 }
 
 #[test]
-fn periods_brief_matches_stats_cache_bypass() {
+fn periods_brief_matches_bypass_with_no_envelope() {
     let harness = Harness::new();
     fixture(&harness);
     let args = PERIODS_ARGS;
 
-    let cold = harness.run(Path::new(BOB_BIN), &args, false);
-    assert_ok(&cold);
-    let cache = cache(&harness);
-    assert!(cache.exists(), "periods brief uses stats-facts");
+    let first = harness.run(Path::new(BOB_BIN), &args, false);
+    assert_ok(&first);
+    assert_no_stats_envelope(&harness);
 
-    let warm = harness.run(Path::new(BOB_BIN), &args, false);
-    assert!(warm.status.success());
-    assert_same_output(&cold, &warm);
+    let second = harness.run(Path::new(BOB_BIN), &args, false);
+    assert!(second.status.success());
+    assert_same_output(&first, &second);
 
-    let before_bypass = fs::read(&cache).unwrap();
     let bypass = harness.run(Path::new(BOB_BIN), &args, true);
     assert!(bypass.status.success());
-    assert_same_output(&cold, &bypass);
-    assert_eq!(fs::read(cache).unwrap(), before_bypass);
+    assert_same_output(&first, &bypass);
+    assert_no_stats_envelope(&harness);
 }
 
 #[test]
-fn custom_status_settings_change_the_input_fingerprint() {
+fn custom_status_settings_change_results_and_match_bypass() {
     let harness = Harness::new();
     write_settings(&harness, DATAVIEW_SETTINGS);
+    // The `*` row has no completion date: as an unknown symbol it parses as
+    // TODO (no closed-without-date), while a custom DONE status makes it a
+    // DONE row missing its done date.
     harness.write(
         "tasks.md",
         concat!(
-            "- [*] #task Custom done [created:: 2026-07-01] ",
-            "[completion:: 2026-07-09]\n",
+            "- [*] #task Custom pending [created:: 2026-07-01]\n",
             "- [x] #task Regular done [created:: 2026-07-01] ",
             "[completion:: 2026-07-09]\n",
         ),
@@ -294,9 +271,7 @@ fn custom_status_settings_change_the_input_fingerprint() {
 
     let cold = run_stats(&harness, &STATS_ARGS, false);
     assert_ok(&cold);
-    let cache = cache(&harness);
-    let first_fingerprint =
-        harness.read_envelope(&cache)["input_sha256"].clone();
+    assert_no_stats_envelope(&harness);
     let first = json(&cold);
     assert_eq!(first["health"]["tasks"]["closed_without_date"], 0);
 
@@ -315,22 +290,17 @@ fn custom_status_settings_change_the_input_fingerprint() {
     );
     let updated = run_stats(&harness, &STATS_ARGS, false);
     assert_ok(&updated);
-    let second_fingerprint =
-        harness.read_envelope(&cache)["input_sha256"].clone();
-    assert_ne!(
-        first_fingerprint, second_fingerprint,
-        "custom statuses must fingerprint stats-facts inputs"
-    );
+    assert_no_stats_envelope(&harness);
     let bypass = run_stats(&harness, &STATS_ARGS, true);
     assert_same_output(&updated, &bypass);
-
-    harness.poison_fact(&cache, "tasks.md", 0, "tasks.0.created", "2026-07-10");
-    let poisoned = run_stats(&harness, &STATS_ARGS, false);
-    assert_ok(&poisoned);
-    assert_ne!(
-        poisoned.stdout, updated.stdout,
-        "warm facts after the settings rebuild were reused"
+    // Custom statuses change the parse: the `*` row now counts as DONE.
+    assert_eq!(
+        json(&updated)["health"]["tasks"]["closed_without_date"],
+        1,
+        "custom DONE status must mark the dateless `*` row: {}",
+        String::from_utf8_lossy(&updated.stdout)
     );
+    assert_ne!(cold.stdout, updated.stdout);
 }
 
 #[test]
@@ -359,10 +329,11 @@ fn non_dataview_task_format_refuses_identically() {
         String::from_utf8_lossy(&cold.stdout),
         String::from_utf8_lossy(&cold.stderr)
     );
+    assert_no_stats_envelope(&harness);
 }
 
 #[test]
-fn archive_bind_change_leaves_untouched_archive_facts() {
+fn archive_bind_change_is_reflected_without_envelope() {
     let harness = Harness::new();
     write_settings(&harness, DATAVIEW_SETTINGS);
     harness.write(
@@ -391,8 +362,7 @@ fn archive_bind_change_leaves_untouched_archive_facts() {
 
     let cold = run_stats(&harness, &STATS_ARGS, false);
     assert_ok(&cold);
-    let cache = cache(&harness);
-    assert!(cache.exists());
+    assert_no_stats_envelope(&harness);
 
     fs::rename(
         harness.vault().join("work.md"),
@@ -409,31 +379,19 @@ fn archive_bind_change_leaves_untouched_archive_facts() {
     age_named(&harness, &["job.md"]);
     let rebound = run_stats(&harness, &STATS_ARGS, false);
     assert_ok(&rebound);
+    assert_no_stats_envelope(&harness);
     let bypass = run_stats(&harness, &STATS_ARGS, true);
     assert_same_output(&rebound, &bypass);
-
-    harness.poison_fact(
-        &cache,
-        "done/work_done.md",
-        0,
-        "tasks.0.created",
-        "2026-07-10",
-    );
-    let poisoned = run_stats(&harness, &STATS_ARGS, false);
-    assert_ok(&poisoned);
-    assert_ne!(
-        poisoned.stdout, rebound.stdout,
-        "untouched archive facts must be reused after the source rename"
-    );
 }
 
 #[test]
-fn parent_only_edit_rehydrates_homes_from_child_facts() {
+fn parent_only_edit_rehydrates_homes_from_direct_scan() {
     let harness = Harness::new();
     attribution_fixture(&harness);
 
     let cold = run_stats(&harness, &WORKED_ARGS, false);
     assert_ok(&cold);
+    assert_no_stats_envelope(&harness);
     let cold_json = json(&cold);
     assert_eq!(
         home_kind(&cold_json, "area.md").as_deref(),
@@ -446,6 +404,7 @@ fn parent_only_edit_rehydrates_homes_from_child_facts() {
     age_named(&harness, &["area.md"]);
     let warm = run_stats(&harness, &WORKED_ARGS, false);
     assert_ok(&warm);
+    assert_no_stats_envelope(&harness);
     let warm_json = json(&warm);
     assert_ne!(
         home_kind(&warm_json, "area.md").as_deref(),
@@ -454,21 +413,6 @@ fn parent_only_edit_rehydrates_homes_from_child_facts() {
     );
     let bypass = run_stats(&harness, &WORKED_ARGS, true);
     assert_same_output(&warm, &bypass);
-
-    let cache = cache(&harness);
-    harness.poison_fact(
-        &cache,
-        "Alpha.md",
-        0,
-        "contents",
-        "POISONED CACHE BODY",
-    );
-    let poisoned = run_stats(&harness, &WORKED_ARGS, false);
-    assert_ok(&poisoned);
-    assert_ne!(
-        poisoned.stdout, warm.stdout,
-        "child facts must stay warm while the parent note is reread"
-    );
 }
 
 #[test]
@@ -478,6 +422,7 @@ fn area_offclock_default_recomputes_untouched_task_clock() {
 
     let cold = run_stats(&harness, &WORKED_ARGS, false);
     assert_ok(&cold);
+    assert_no_stats_envelope(&harness);
     let cold_json = json(&cold);
     assert_eq!(
         clock_drift(&cold_json),
@@ -492,40 +437,41 @@ fn area_offclock_default_recomputes_untouched_task_clock() {
     age_named(&harness, &["area.md"]);
     let warm = run_stats(&harness, &WORKED_ARGS, false);
     assert_ok(&warm);
+    assert_no_stats_envelope(&harness);
     let warm_json = json(&warm);
     assert_eq!(
         clock_drift(&warm_json),
         1,
-        "area offclock: true must recompute live task clock on warm facts: {warm_json}"
+        "area offclock: true must recompute live task clock: {warm_json}"
     );
     let bypass = run_stats(&harness, &WORKED_ARGS, true);
     assert_same_output(&warm, &bypass);
 
-    let cache = cache(&harness);
-    harness.poison_fact(
-        &cache,
+    // A task-note edit still recomputes the clock default on the next scan.
+    harness.write(
         "Alpha.md",
-        0,
-        "contents",
-        "POISONED CACHE BODY",
+        concat!(
+            "---\nparent: \"[[area]]\"\ntype: \"[[project]]\"\n---\n",
+            "# Alpha\n\n",
+            "- [ ] #task Ship it [created:: 2026-07-01]\n",
+        ),
     );
-    let poisoned = run_stats(&harness, &WORKED_ARGS, false);
-    assert_ok(&poisoned);
-    assert_ne!(
-        poisoned.stdout, warm.stdout,
-        "task-note facts must stay warm across the clock-default edit"
-    );
+    age_named(&harness, &["Alpha.md"]);
+    let edited = run_stats(&harness, &WORKED_ARGS, false);
+    assert_ok(&edited);
+    assert_no_stats_envelope(&harness);
+    let edited_bypass = run_stats(&harness, &WORKED_ARGS, true);
+    assert_same_output(&edited, &edited_bypass);
 }
 
 #[test]
-fn journal_only_edit_updates_health_without_rewriting_note_facts() {
+fn journal_only_edit_updates_health_without_envelope() {
     let harness = Harness::new();
     fixture(&harness);
 
     let cold = run_stats(&harness, &STATS_ARGS, false);
     assert_ok(&cold);
-    let cache = cache(&harness);
-    let before = fs::read(&cache).expect("note envelope");
+    assert_no_stats_envelope(&harness);
     assert_eq!(json(&cold)["health"]["journal"]["malformed_lines"], 0);
 
     harness.write(
@@ -539,21 +485,17 @@ fn journal_only_edit_updates_health_without_rewriting_note_facts() {
     );
     let journaled = run_stats(&harness, &STATS_ARGS, false);
     assert_ok(&journaled);
+    assert_no_stats_envelope(&harness);
     let report = json(&journaled);
     assert_eq!(report["health"]["journal"]["malformed_lines"], 1);
     assert_eq!(report["health"]["journal"]["hosts"][0]["host"], "athena");
     assert_eq!(report["health"]["journal"]["hosts"][0]["events"], 1);
-    assert_eq!(
-        fs::read(&cache).expect("envelope after journal"),
-        before,
-        "journal files are live inputs and must not rewrite note facts"
-    );
     let bypass = run_stats(&harness, &STATS_ARGS, true);
     assert_same_output(&journaled, &bypass);
 }
 
 #[test]
-fn day_spans_open_timed_follow_bob_now_on_warm_facts() {
+fn day_spans_open_timed_follow_bob_now_without_envelope() {
     let harness = Harness::new();
     write_settings(&harness, DATAVIEW_SETTINGS);
     harness.write(
@@ -575,6 +517,7 @@ fn day_spans_open_timed_follow_bob_now_on_warm_facts() {
 
     let same_day = run_stats(&harness, &WORKED_ARGS, false);
     assert_ok(&same_day);
+    assert_no_stats_envelope(&harness);
     let same_json = json(&same_day);
     assert!(
         same_json["health"]["homes"]
@@ -584,8 +527,6 @@ fn day_spans_open_timed_follow_bob_now_on_warm_facts() {
     );
     let same_bypass = run_stats(&harness, &WORKED_ARGS, true);
     assert_same_output(&same_day, &same_bypass);
-    let cache = cache(&harness);
-    let before = fs::read(&cache).expect("warm envelope");
 
     let later = run_at(
         &harness,
@@ -595,15 +536,11 @@ fn day_spans_open_timed_follow_bob_now_on_warm_facts() {
         false,
     );
     assert_ok(&later);
+    assert_no_stats_envelope(&harness);
     let later_json = json(&later);
     assert_eq!(
         later_json["health"]["homes"]["open_past_pomodoros"], 1,
         "advancing BOB_NOW must count yesterday's open timed: {later_json}"
-    );
-    assert_eq!(
-        fs::read(&cache).expect("envelope after clock"),
-        before,
-        "span health is recomputed after load"
     );
     let later_bypass = run_at(
         &harness,
@@ -637,6 +574,7 @@ fn malformed_and_missing_created_match_bypass() {
 
     let cold = run_stats(&harness, &STATS_ARGS, false);
     assert_ok(&cold);
+    assert_no_stats_envelope(&harness);
     let report = json(&cold);
     assert_eq!(report["health"]["tasks"]["invalid_dates"], 1);
     assert_eq!(report["health"]["tasks"]["missing_created"], 1);
@@ -647,13 +585,13 @@ fn malformed_and_missing_created_match_bypass() {
 }
 
 #[test]
-fn mutation_matrix_matches_bypass() {
+fn mutation_matrix_matches_bypass_without_envelope() {
     let harness = Harness::new();
     fixture(&harness);
-    let cache = cache(&harness);
 
     let cold = run_stats(&harness, &STATS_ARGS, false);
     assert_ok(&cold);
+    assert_no_stats_envelope(&harness);
 
     harness.write(
         "tasks.md",
@@ -666,6 +604,7 @@ fn mutation_matrix_matches_bypass() {
     age_named(&harness, &["tasks.md"]);
     let edited = run_stats(&harness, &STATS_ARGS, false);
     assert_ok(&edited);
+    assert_no_stats_envelope(&harness);
     assert_ne!(edited.stdout, cold.stdout);
     assert_same_output(&edited, &run_stats(&harness, &STATS_ARGS, true));
 
@@ -678,9 +617,10 @@ fn mutation_matrix_matches_bypass() {
     );
     assert_eq!(same_size.len(), fs::read(&tasks).unwrap().len());
     fs::write(&tasks, same_size).expect("same-size rewrite");
-    restore_mtime(&tasks, original_mtime);
+    filetime_restore(&tasks, original_mtime);
     let rewritten = run_stats(&harness, &STATS_ARGS, false);
     assert_ok(&rewritten);
+    assert_no_stats_envelope(&harness);
     assert_ne!(rewritten.stdout, edited.stdout);
     assert_same_output(&rewritten, &run_stats(&harness, &STATS_ARGS, true));
 
@@ -695,6 +635,7 @@ fn mutation_matrix_matches_bypass() {
     fs::rename(&replacement, &tasks).expect("atomic replace");
     let renamed_in_place = run_stats(&harness, &STATS_ARGS, false);
     assert_ok(&renamed_in_place);
+    assert_no_stats_envelope(&harness);
     assert_ne!(renamed_in_place.stdout, rewritten.stdout);
     assert_same_output(
         &renamed_in_place,
@@ -705,10 +646,8 @@ fn mutation_matrix_matches_bypass() {
     age_named(&harness, &["extra.md"]);
     let created = run_stats(&harness, &STATS_ARGS, false);
     assert_ok(&created);
+    assert_no_stats_envelope(&harness);
     assert_ne!(created.stdout, renamed_in_place.stdout);
-    assert!(harness.read_envelope(&cache)["files"]
-        .get("extra.md")
-        .is_some());
     assert_same_output(&created, &run_stats(&harness, &STATS_ARGS, true));
 
     fs::rename(
@@ -719,62 +658,63 @@ fn mutation_matrix_matches_bypass() {
     age_named(&harness, &["moved.md"]);
     let renamed = run_stats(&harness, &STATS_ARGS, false);
     assert_ok(&renamed);
-    let renamed_files = &harness.read_envelope(&cache)["files"];
-    assert!(renamed_files.get("moved.md").is_some());
-    assert!(renamed_files.get("extra.md").is_none());
+    assert_no_stats_envelope(&harness);
     assert_same_output(&renamed, &run_stats(&harness, &STATS_ARGS, true));
 
     fs::remove_file(harness.vault().join("moved.md")).expect("delete extra");
     let deleted = run_stats(&harness, &STATS_ARGS, false);
     assert_ok(&deleted);
-    let deleted_files = &harness.read_envelope(&cache)["files"];
-    assert!(deleted_files.get("moved.md").is_none());
+    assert_no_stats_envelope(&harness);
     assert_same_output(&deleted, &run_stats(&harness, &STATS_ARGS, true));
+}
 
-    fs::write(&cache, b"corrupt JSON").expect("corrupt envelope");
-    let recovered = run_stats(&harness, &STATS_ARGS, false);
-    assert_ok(&recovered);
-    assert_same_output(&deleted, &recovered);
-
-    let mut envelope = harness.read_envelope(&cache);
-    envelope["namespace_schema"] = serde_json::json!(99);
-    fs::write(&cache, serde_json::to_vec(&envelope).unwrap())
-        .expect("write schema mismatch");
-    let rebuilt = run_stats(&harness, &STATS_ARGS, false);
-    assert_ok(&rebuilt);
-    assert_same_output(&deleted, &rebuilt);
-    assert_eq!(harness.read_envelope(&cache)["namespace_schema"], 2);
+fn filetime_restore(path: &Path, mtime: std::time::SystemTime) {
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .expect("open note to restore mtime")
+        .set_times(fs::FileTimes::new().set_modified(mtime))
+        .expect("restore mtime");
 }
 
 #[test]
 fn unwritable_cache_storage_still_matches_bypass() {
     let harness = Harness::new();
     fixture(&harness);
-    let cache = cache(&harness);
+    let cache = stats_envelope(&harness);
     let bob_cli = cache.ancestors().nth(3).expect("bob-cli cache directory");
-    fs::create_dir_all(bob_cli.parent().unwrap()).expect("cache home");
+    fs::create_dir_all(bob_cli.parent().expect("cache home"))
+        .expect("cache home");
     fs::write(bob_cli, b"not a directory").expect("block cache dir");
 
     let cold = run_stats(&harness, &STATS_ARGS, false);
     assert_ok(&cold);
-    assert!(!cache.exists(), "unwritable storage must skip persistence");
+    assert!(
+        !cache.exists(),
+        "direct scan must not need writable storage"
+    );
     let bypass = run_stats(&harness, &STATS_ARGS, true);
     assert_same_output(&cold, &bypass);
 }
 
 #[test]
-fn two_vaults_stay_isolated() {
+fn two_vaults_stay_isolated_without_envelope() {
     let first = Harness::new();
     let second = Harness::new();
     fixture(&first);
     fixture(&second);
+    // Counts land inside the queried `created` range so the reports
+    // differ by content, not just by vault identity.
     first.write(
         "tasks.md",
-        "- [ ] #task First vault [created:: 2026-07-01]\n",
+        "- [ ] #task First vault [created:: 2026-07-10]\n",
     );
     second.write(
         "tasks.md",
-        "- [ ] #task Second vault [created:: 2026-07-01]\n",
+        concat!(
+            "- [ ] #task Second vault one [created:: 2026-07-10]\n",
+            "- [ ] #task Second vault two [created:: 2026-07-10]\n",
+        ),
     );
     age_named(&first, &["tasks.md"]);
     age_named(&second, &["tasks.md"]);
@@ -783,32 +723,21 @@ fn two_vaults_stay_isolated() {
     let second_out = run_stats(&second, &STATS_ARGS, false);
     assert_ok(&first_out);
     assert_ok(&second_out);
-    let first_cache = cache(&first);
-    let second_cache = cache(&second);
-    assert_ne!(first_cache, second_cache);
-
-    first.poison_fact(
-        &first_cache,
-        "tasks.md",
-        0,
-        "tasks.0.created",
-        "2026-07-10",
-    );
-    let first_warm = run_stats(&first, &STATS_ARGS, false);
-    let second_warm = run_stats(&second, &STATS_ARGS, false);
-    assert_ne!(first_warm.stdout, first_out.stdout);
-    assert_same_output(&second_out, &second_warm);
+    assert_no_stats_envelope(&first);
+    assert_no_stats_envelope(&second);
+    assert_ne!(first_out.stdout, second_out.stdout);
+    assert_same_output(&first_out, &run_stats(&first, &STATS_ARGS, true));
+    assert_same_output(&second_out, &run_stats(&second, &STATS_ARGS, true));
 }
 
 #[test]
-fn periods_reads_stats_facts_after_edit_and_poison() {
+fn periods_reflects_edits_without_envelope() {
     let harness = Harness::new();
     fixture(&harness);
 
     let cold = run_stats(&harness, &PERIODS_ARGS, false);
     assert_ok(&cold);
-    let cache = cache(&harness);
-    assert!(cache.exists(), "periods brief uses stats-facts");
+    assert_no_stats_envelope(&harness);
 
     harness.write(
         "2026/20260710.md",
@@ -821,21 +750,8 @@ fn periods_reads_stats_facts_after_edit_and_poison() {
     age_named(&harness, &["2026/20260710.md"]);
     let edited = run_stats(&harness, &PERIODS_ARGS, false);
     assert_ok(&edited);
+    assert_no_stats_envelope(&harness);
     assert_ne!(edited.stdout, cold.stdout);
     let bypass = run_stats(&harness, &PERIODS_ARGS, true);
     assert_same_output(&edited, &bypass);
-
-    let mut envelope = harness.read_envelope(&cache);
-    envelope["files"]["2026/20260710.md"]["facts"][0]["daily"]
-        ["closedPomodoros"][0]["name"] = serde_json::json!("POISONED");
-    envelope["files"]["2026/20260710.md"]["facts"][0]["daily"]
-        ["closedPomodoros"][0]["recordedMinutes"] = serde_json::json!(99);
-    fs::write(&cache, serde_json::to_vec(&envelope).unwrap())
-        .expect("poison daily session facts");
-    let poisoned = run_stats(&harness, &PERIODS_ARGS, false);
-    assert_ok(&poisoned);
-    assert_ne!(
-        poisoned.stdout, edited.stdout,
-        "periods brief must read the poisoned stats-facts envelope"
-    );
 }

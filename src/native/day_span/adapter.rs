@@ -13,17 +13,14 @@ use super::interval::parse_interval;
 /// Which clock a timed row belongs to for geometry.
 ///
 /// Credit amounts are ignored for geometry; only the clock matters.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RowClock {
     Worked,
     OffClock,
 }
 
 /// One timed input row for [`super::compute::compute`].
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SpanRow {
     /// One-based source line.
     pub(crate) line: usize,
