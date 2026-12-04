@@ -1,8 +1,9 @@
 //! Track model: which Choices fields mint stored track pages, which records
 //! belong to each track, and how a track file is identified by path.
 //!
-//! Pure projections only: no file I/O. `bob albums sync` (a later phase)
-//! renders and writes the planned tracks.
+//! Pure projections only: the path predicates below stat `<stem>.md`, but
+//! nothing here reads or writes a track. `tracks_sync` plans the writes
+//! that `bob albums sync` commits; `track_render` renders the bytes.
 
 use std::{
     collections::HashMap,
@@ -23,18 +24,13 @@ use crate::native::{
 };
 
 #[path = "track_render.rs"]
-#[allow(dead_code)] // consumed by the track_sync phase planner
 mod render;
-
-#[allow(unused_imports)] // consumed by the track_sync phase planner
 pub(crate) use render::{
-    classify_orphan, classify_track, link_blind_digest, parse_trailer,
-    render_track, TrackState,
+    classify_orphan, classify_track, render_track, TrackState,
 };
 
 /// One declared track value plus its member records in canonical walk order.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // consumed by the track_render phase emitter
 pub(crate) struct TrackMembership {
     pub(crate) field: String,
     pub(crate) value: String,
@@ -136,7 +132,6 @@ pub(crate) fn track_key_is_path_safe(
 /// it (list, deduplicated); unparseable or undeclared values join nothing,
 /// and a record invalid in an unrelated field still joins through the
 /// fields that validate.
-#[allow(dead_code)] // consumed by the track_sync phase planner
 pub(crate) fn project_track_membership(
     fields: &[&crate::native::records::schema::RecordField],
     records: &[GroupingRecord],
@@ -193,7 +188,6 @@ pub(crate) fn project_track_membership(
 
 /// Whether one record belongs to one track value: its stored value for the
 /// field validates and equals (scalar) or contains (list) the key.
-#[allow(dead_code)] // consumed by the track_sync phase planner
 fn record_joins_track(
     field: &crate::native::records::schema::RecordField,
     record: &GroupingRecord,
@@ -237,7 +231,6 @@ fn record_joins_track(
 }
 
 /// Canonical track path: `<stem>/tracks/<field>/<key>.md`.
-#[allow(dead_code)] // consumed by the track_sync phase planner
 pub(crate) fn track_path(stem: &str, field: &str, key: &str) -> PathBuf {
     PathBuf::from(format!("{stem}/tracks/{field}/{key}.md"))
 }
@@ -297,33 +290,6 @@ pub(crate) fn is_album_tracks_dir_in_vault(
         return false;
     }
     vault_root.join(format!("{first}.md")).is_file()
-}
-
-/// Split an exact canonical track path `<stem>/tracks/<field>/<key>.md`
-/// into its stem, field, and key. Anything else (wrong depth, wrong
-/// directory, missing extension) is not a track.
-#[allow(dead_code)] // consumed by the track_sync phase verifier
-pub(crate) fn parse_track_path(
-    path: &Path,
-) -> Option<(String, String, String)> {
-    let mut components = path.components();
-    let stem = components.next()?.as_os_str().to_str()?;
-    let tracks = components.next()?.as_os_str().to_str()?;
-    let field = components.next()?.as_os_str().to_str()?;
-    let file = components.next()?.as_os_str().to_str()?;
-    if components.next().is_some() {
-        return None;
-    }
-    if tracks != "tracks" || field.is_empty() {
-        return None;
-    }
-    let key = file
-        .strip_suffix(".md")
-        .or_else(|| file.strip_suffix(".MD"))?;
-    if key.is_empty() {
-        return None;
-    }
-    Some((stem.to_owned(), field.to_owned(), key.to_owned()))
 }
 
 #[cfg(test)]
@@ -681,29 +647,11 @@ mod tests {
     }
 
     #[test]
-    fn canonical_paths_round_trip_and_reject_non_tracks() {
+    fn canonical_track_path_is_album_tracks_field_key() {
         assert_eq!(
             track_path("eat", "status", "liked"),
             PathBuf::from("eat/tracks/status/liked.md")
         );
-        assert_eq!(
-            parse_track_path(Path::new("eat/tracks/status/liked.md")),
-            Some(("eat".to_owned(), "status".to_owned(), "liked".to_owned()))
-        );
-        for rejected in [
-            "eat/tracks/status.md",
-            "eat/tracks/status/liked.txt",
-            "eat/tracks/status/liked/deep.md",
-            "eat/status/liked.md",
-            "eat/tracks/status/.md",
-            "tracks/status/liked.md",
-        ] {
-            assert_eq!(
-                parse_track_path(Path::new(rejected)),
-                None,
-                "{rejected}"
-            );
-        }
     }
 
     #[test]

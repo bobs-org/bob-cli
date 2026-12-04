@@ -117,7 +117,6 @@ pub(crate) fn featured_field_keys(
 
 /// The same album-wide featured rule for records already projected through
 /// the album grouping model.
-#[allow(dead_code)] // consumed by the track_render phase emitter
 pub(crate) fn featured_grouping_field_keys(
     fields: &[crate::native::records::schema::RecordField],
     records: &[GroupingRecord],
@@ -220,7 +219,6 @@ pub(crate) fn classify_member_fields(
 /// Classify one already-projected album member. Track rendering consumes the
 /// same value model as album editions, while avoiding a second YAML parse of
 /// the full record note.
-#[allow(dead_code)] // consumed by the track_render phase emitter
 pub(crate) fn classify_grouping_member_fields(
     record: &GroupingRecord,
     fields: &[crate::native::records::schema::RecordField],

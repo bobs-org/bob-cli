@@ -682,7 +682,8 @@ fn collapse_wikilinks(text: &str) -> String {
 }
 
 /// Read a valid final track trailer as `(version, digest)`.
-pub(crate) fn parse_trailer(text: &str) -> Option<(u32, String)> {
+#[cfg(test)]
+fn parse_trailer(text: &str) -> Option<(u32, String)> {
     trailer_content(text).map(|(version, digest, _)| (version, digest))
 }
 
