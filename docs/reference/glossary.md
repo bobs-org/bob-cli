@@ -33,7 +33,7 @@ Record notes are created and updated with `bob records new|update` or capture. S
 
 ### Album Track {#album-track}
 
-*Aliases: track, track file, Track Card.*
+*Aliases: track, track file.*
 
 An Album Track is a stored, Bob-owned, read-only Markdown page at
 `<album>/tracks/<field>/<key>.md`. Its exact path identifies it: `<album>` is a root
@@ -54,13 +54,13 @@ Bob's CLI resolves track links by their full vault-relative path.
 auto-sync, an explicit sync, or opening a track reported as stale or missing can
 request that writer. Capture and `bob records` never generate tracks. A page
 reported as `edited` is left intact; preserve wanted edits in the source records,
-delete the track, then sync to regenerate it. In Obsidian, the Track Card frames
+delete the track, then sync to regenerate it. In Obsidian, a [Track Card](#track-card) frames
 the page. `[n` / `]n` step between choices of the same field; `[N` / `]N` jump to
 the first choice of the previous or next tracked field.
 
 An Album Track is not a record note, index group, `.base` view, Pomodoro trackedness,
-or a music track. See [Album Note](#album-note), [Record Note](#record-note), [Property Card](#property-card), and
-[Link Walk](#link-walk).
+or a music track. See [Album Note](#album-note), [Record Note](#record-note), [Property Card](#property-card),
+[Track Card](#track-card), and [Link Walk](#link-walk).
 
 ### Annotation Section {#annotation-section}
 
@@ -236,8 +236,8 @@ that still says what a closed cabinet holds, any attention chip or stamp,
 and a keycap) over a body that opens in place. Cabinets stack in one fixed
 order, with the **Properties** cabinet always last and numbered `0`. Above it
 come content cabinets (Areas, Projects, Notebooks, Albums, and Prose on an
-[Area Card](#area-card) or [Project Card](#project-card); Records and Tracks on an [Album Card](#album-card); Records on
-an [Album Track](#album-track) Track Card; Prose on a prose
+[Area Card](#area-card) or [Project Card](#project-card); Records and Tracks on an [Album Card](#album-card); Records and
+Tracks on a [Track Card](#track-card); Prose on a prose
 card; Outline on a prose card; Branches on the [Root Card](#root-card); Areas on the
 Root Card when `root.md` stores the `[!areas]` catalog), then configuration
 cabinets (Schema on an album card, Setup on the [Bank Card](#bank-card)). The Prose cabinet lists
@@ -1100,10 +1100,10 @@ without that tag remain recognized. See `docs/projects.md` and
 
 The shared family of title-slot album, record, day, period, [Area Card](#area-card),
 [Project Card](#project-card), [Bank Card](#bank-card), [Root Card](#root-card), [Notebook Card](#notebook-card), [Prose Card](#prose-card),
-[Ref Card](#ref-card), and [Album Track](#album-track) Track Card views,
+[Ref Card](#ref-card), and [Track Card](#track-card) views,
 built on the bob-ledger-tools kit.
-Track Cards gate on `props_v1` plus `album_tracks_v1`; every key is read-only, and `=`
-opens the album Schema Card.
+Track Cards gate on `props_v1`, and `album_tracks_v1` only patches report-derived
+state; every key is read-only, and `=` opens the album Schema Card.
 The kit owns `.bob-property-card` chrome, the `=` species-editor dispatcher,
 row and whole-frontmatter ownership, mount lifecycle, and title block. Album,
 record, and temporal cards use `props_v1`; Area and Project settings require
@@ -1835,6 +1835,28 @@ them — sets `root: true`. It is the project grain of
 [Root Parent](#root-parent) reporting: working time groups by root parent, never by
 leaf project. "Top" is never folder depth, size, or status; see
 `docs/pomodoro-homes.md`.
+
+### Track Card {#track-card}
+
+*Aliases: track title card.*
+
+The note-top [Property Card](#property-card) for an [Album Track](#album-track) page. Bob Ledger Tools
+paints it in desktop Live Preview and Reading view in place of native
+Properties and the page's stored header (walk line and `[!track]` callout),
+which stay byte-for-byte in the file for Source mode, mobile, GitHub, and PDF
+readers. A divider tile wearing the choice emoji in the album hue, else the
+Lucide `tag` icon, and a `TRACK · <Album> · <Field>` kicker lead the
+choice-label title and a tally dek; an empty track teaches how to fill it. One
+provenance slot reads Generated, or says truthfully that the page needs a
+refresh, is refreshing, could not refresh, or was edited by hand (with
+Restore). Records, Tracks, and read-only Properties cabinets stack above the
+field-walk rail at the card's floor. `=` opens the album Schema Card at this
+track's field; `＋ <noun>` copies a capture draft seeded with this choice.
+Identity paints local-first; the album report only patches state and context.
+Painting never writes the vault or spawns bob; anything uncertain shows the
+stored header and native Properties. Not the track page itself, the Album
+Card's Tracks cabinet, an [Album Card](#album-card), or a [Record Card](#record-card). See
+`docs/reference/plugins/track-card.md`.
 
 ### Walker Footer {#walker-footer}
 
