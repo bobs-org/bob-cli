@@ -30,9 +30,10 @@ use super::view::SourceIdentity;
 use crate::native::{
     is_always_excluded_note_directory_name,
     projects::{
-        frontmatter_is_album, frontmatter_is_area, frontmatter_is_project,
-        frontmatter_is_record, frontmatter_value, parse_frontmatter,
-        ProjectStatus,
+        frontmatter_has_type, frontmatter_is_album, frontmatter_is_area,
+        frontmatter_is_project, frontmatter_is_record,
+        frontmatter_top_level_value, frontmatter_value, parse_frontmatter,
+        trim_yaml_scalar, ProjectStatus,
     },
 };
 
@@ -606,8 +607,28 @@ pub(crate) fn default_parent<L: SourceLoader>(
         });
     }
 
-    let vault = store.vault_notes();
     let mut visited = HashSet::from([current_identity.canonical_path.clone()]);
+    let vault = store.vault_notes();
+    let relative_path = Path::new(&current_identity.vault_relative_path);
+    if crate::native::albums::tracks::is_album_tracks_path_in_vault(
+        store.vault_root(),
+        relative_path,
+    ) {
+        let album_link = cached_track_album_link(&current_text)?;
+        let album = vault
+            .resolve_note(relative_path, &parse_link_target(&album_link))
+            .ok()?;
+        if !visited.insert(album.canonical_path.clone()) {
+            return None;
+        }
+        let bytes = store.read_canonical(&album.canonical_path).ok()?;
+        current_text = String::from_utf8_lossy(&bytes).into_owned();
+        if classify_note_kind(&current_text) != NoteKind::Album {
+            return None;
+        }
+        current_identity =
+            source_identity(store.vault_root(), &album.canonical_path)?;
+    }
     for _ in 0..MAX_ANCESTORS {
         let parent = cached_parent_link(&current_text)?;
         let parsed = parse_link_target(&parent);
@@ -643,6 +664,24 @@ fn cached_parent_link(contents: &str) -> Option<String> {
     let frontmatter = parse_frontmatter(contents)?;
     let value = frontmatter_value(&frontmatter, "parent")?;
     let value = crate::native::projects::trim_yaml_scalar(value).trim();
+    if value.is_empty() || value.eq_ignore_ascii_case("null") {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+/// Album Tracks intentionally have no `parent:` key, so use their validated
+/// `album:` link as the start of the ordinary parent-chain walk for reference
+/// snapshots. This keeps generated pages out of album membership while still
+/// filing their reading task under the album's owner.
+fn cached_track_album_link(contents: &str) -> Option<String> {
+    let frontmatter = parse_frontmatter(contents)?;
+    if !frontmatter_has_type(&frontmatter, "[[track]]") {
+        return None;
+    }
+    let raw = frontmatter_top_level_value(&frontmatter, "album")?;
+    let value = trim_yaml_scalar(raw).trim();
     if value.is_empty() || value.eq_ignore_ascii_case("null") {
         None
     } else {
@@ -722,6 +761,7 @@ mod tests {
     const CANCELED_PROJECT: &str =
         "---\ntype: '[[project]]'\nstatus: canceled\n---\n# Gone\n";
     const ALBUM: &str = "---\ntype: [[album]]\n---\n# Album\n";
+    const TRACK: &str = "---\ntype: [[track]]\nalbum: [[eat]]\n---\n# Track\n";
     const RECORD: &str =
         "---\ntype: [[record]]\nparent: [[Album]]\n---\n# Record\n";
 
@@ -1023,6 +1063,29 @@ mod tests {
             default_parent(&mut store, &idea).expect("ancestor default");
         assert_eq!(ancestor.resolved.route, "Area");
         assert_eq!(ancestor.reason, "ancestor Area");
+    }
+
+    #[test]
+    fn default_parent_follows_album_ancestry_for_canonical_tracks() {
+        let vault = SyntheticVault::new(&[
+            ("Cash.md", AREA),
+            (
+                "eat.md",
+                "---\ntype: [[album]]\nparent: [[Cash]]\n---\n# Eat\n",
+            ),
+            ("eat/tracks/category/coffee.md", TRACK),
+        ]);
+        let mut store = vault.filesystem_store();
+        let SnapshotTarget::VaultNote(track) =
+            classify_target(&mut store, "eat/tracks/category/coffee")
+                .expect("classify track")
+        else {
+            panic!("expected vault track");
+        };
+        let inferred =
+            default_parent(&mut store, &track).expect("album owner ancestor");
+        assert_eq!(inferred.resolved.route, "Cash");
+        assert_eq!(inferred.reason, "ancestor Cash");
     }
 
     #[test]

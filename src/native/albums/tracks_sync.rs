@@ -448,16 +448,15 @@ pub(crate) fn plan_tracks(
             }
             directories.entry(path.to_path_buf()).or_default();
             directory_postimages.entry(path.to_path_buf()).or_default();
-            if !vault_root.join(path).is_dir() {
-                if let (Some(parent), Some(name)) =
+            if !vault_root.join(path).is_dir()
+                && let (Some(parent), Some(name)) =
                     (path.parent(), path.file_name())
-                    && parent.starts_with(&tracks_root)
-                {
-                    directory_postimages
-                        .entry(parent.to_path_buf())
-                        .or_default()
-                        .push(name.to_string_lossy().into_owned());
-                }
+                && parent.starts_with(&tracks_root)
+            {
+                directory_postimages
+                    .entry(parent.to_path_buf())
+                    .or_default()
+                    .push(name.to_string_lossy().into_owned());
             }
             directory = path.parent();
         }
