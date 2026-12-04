@@ -2,7 +2,6 @@
 aliases:
   - track
   - track file
-  - Track Card
 ---
 
 # Album Track
@@ -26,10 +25,10 @@ Bob's CLI resolves track links by their full vault-relative path.
 auto-sync, an explicit sync, or opening a track reported as stale or missing can
 request that writer. Capture and `bob records` never generate tracks. A page
 reported as `edited` is left intact; preserve wanted edits in the source records,
-delete the track, then sync to regenerate it. In Obsidian, the Track Card frames
+delete the track, then sync to regenerate it. In Obsidian, a [[track-card]] frames
 the page. `[n` / `]n` step between choices of the same field; `[N` / `]N` jump to
 the first choice of the previous or next tracked field.
 
 An Album Track is not a record note, index group, `.base` view, Pomodoro trackedness,
-or a music track. See [[album-note]], [[record-note]], [[property-card]], and
-[[link-walk]].
+or a music track. See [[album-note]], [[record-note]], [[property-card]],
+[[track-card]], and [[link-walk]].

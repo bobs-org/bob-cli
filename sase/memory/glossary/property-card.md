@@ -6,10 +6,10 @@ aliases:
 
 The shared family of title-slot album, record, day, period, [[area-card]],
 [[project-card]], [[bank-card]], [[root-card]], [[notebook-card]], [[prose-card]],
-[[ref-card]], and [[album-track]] Track Card views,
+[[ref-card]], and [[track-card]] views,
 built on the bob-ledger-tools kit.
-Track Cards gate on `props_v1` plus `album_tracks_v1`; every key is read-only, and `=`
-opens the album Schema Card.
+Track Cards gate on `props_v1`, and `album_tracks_v1` only patches report-derived
+state; every key is read-only, and `=` opens the album Schema Card.
 The kit owns `.bob-property-card` chrome, the `=` species-editor dispatcher,
 row and whole-frontmatter ownership, mount lifecycle, and title block. Album,
 record, and temporal cards use `props_v1`; Area and Project settings require

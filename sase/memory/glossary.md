@@ -12,18 +12,18 @@ Run `sase memory read glossary:<term> [<term> ...] -r "<why>"` before relying on
 
 <!-- sase:strands -->
 
-**GLOSSARY TERMS:** Album Card; Album Note; Album Track (track, track file, Track Card);
-Annotation Section (section tag, section card); Area Card; Area Note; Bank Badge (bank
-chip, daily bank chip); Bank Card (bob-bank, setup panel); Bank Closing (period close,
-period closing balance, closing balance); Bank Month Note (bank month, month note); Bank
-Row (bank row, transaction row); Bulk Capture (multi-item capture, batch capture);
-Cabinet (property cabinet, cabinet stack); Capture; Capture Alias (sigil alias); Capture
-Panel; Command Chip (run chip, bob-run); Command Mode (Bob Command Mode, command sheet);
-Copy Chip (chip, copy card fence, bob-copy); Daily Headline (day headline) [superseded];
-Day and Period Card (intentions card, intention card, day card, period card); Day Strip
-(day stats); Event Ack (ack, unacked, event acknowledgement, gcal ack); Event Task
-(event row, calendar task); Gap Note (noted gap, gap annotation); Gap Time (untracked
-time); Gmail Task (gmail task, email task); Inbox File (inbox note); Intention (daily
+**GLOSSARY TERMS:** Album Card; Album Note; Album Track (track, track file); Annotation
+Section (section tag, section card); Area Card; Area Note; Bank Badge (bank chip, daily
+bank chip); Bank Card (bob-bank, setup panel); Bank Closing (period close, period
+closing balance, closing balance); Bank Month Note (bank month, month note); Bank Row
+(bank row, transaction row); Bulk Capture (multi-item capture, batch capture); Cabinet
+(property cabinet, cabinet stack); Capture; Capture Alias (sigil alias); Capture Panel;
+Command Chip (run chip, bob-run); Command Mode (Bob Command Mode, command sheet); Copy
+Chip (chip, copy card fence, bob-copy); Daily Headline (day headline) [superseded]; Day
+and Period Card (intentions card, intention card, day card, period card); Day Strip (day
+stats); Event Ack (ack, unacked, event acknowledgement, gcal ack); Event Task (event
+row, calendar task); Gap Note (noted gap, gap annotation); Gap Time (untracked time);
+Gmail Task (gmail task, email task); Inbox File (inbox note); Intention (daily
 intentions, weekly intentions); Keep Streak (keeps); Leaf Project; Link Walk (n walk,
 links walk, sibling walk); Mac Menu Bar Pomodoro Indicator (mac pom); Merged Pomodoro
 (merged pomodoro, composite pomodoro, base type); Morning GTD Review Footer (review
@@ -43,6 +43,7 @@ Drawer (drawer); Task Freshness (freshness); Task Link (task block link); Task M
 (mention, text mention); Task Merge; Task Relation (relation, LINKS line, LINKED FROM
 line); Task Requirement (req, task req); Task Split; Task Successor (successor); Task
 Type (type, theme, pomodoro theme, pomodoro-theme); Top-Level Project (top project);
-Walker Footer (walk footer, lane footer, links footer, bank footer); Work Log
+Track Card (track title card); Walker Footer (walk footer, lane footer, links footer,
+bank footer); Work Log
 
 <!-- /sase:strands -->
