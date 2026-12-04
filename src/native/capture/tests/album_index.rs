@@ -679,3 +679,68 @@ fn no_capture_litter(dir: &std::path::Path) {
         .collect();
     assert!(litter.is_empty(), "temporary/backup litter: {litter:?}");
 }
+
+#[test]
+fn capture_dry_run_opens_zero_track_files() {
+    // Capture never reads, stages, or opens a track: `capture --dry-run`
+    // over a routed draft and an `@album/` draft opens zero track files.
+    // Tracks are bob-owned projections under `<album>/tracks/`.
+    let (_temp, vault, config) = album_vault();
+    let track = vault.join("eat/tracks/status/liked.md");
+    std::fs::create_dir_all(track.parent().expect("tracks dir"))
+        .expect("tracks dir");
+    std::fs::write(&track, "---\ntype: \"[[track]]\"\n---\n\n# Liked\n")
+        .expect("track fixture");
+    for (raw, expected_opened) in [
+        ("Buy milk @todo", 0),
+        (
+            "Ramen Nagi @eat/\n- status:: liked\n- category:: Ramen\n- location:: Clark",
+            1,
+        ),
+    ] {
+        let batch = plan(&vault, &config, true, raw);
+        let is_track = |absolute: &std::path::Path| {
+            absolute
+                .strip_prefix(&vault)
+                .is_ok_and(|relative| {
+                    crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                        &vault, relative,
+                    )
+                })
+        };
+        assert!(
+            batch.text_files.iter().all(|file| !is_track(&file.target)),
+            "dry-run stages no track file for {raw:?}"
+        );
+        assert!(
+            batch
+                .album_files
+                .iter()
+                .all(|file| !crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                    &vault,
+                    std::path::Path::new(&file.path),
+                )),
+            "dry-run reports no track album file for {raw:?}"
+        );
+        assert!(
+            batch.walk_files.iter().all(|file| {
+                !crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                    &vault,
+                    std::path::Path::new(&file.path),
+                )
+            }),
+            "dry-run touches no track walk file for {raw:?}"
+        );
+        // The record catalog scans direct children only, so the track
+        // subdir never counts toward files opened.
+        assert_eq!(
+            batch.record_files_opened, expected_opened,
+            "record slice never counts tracks, for {raw:?}"
+        );
+    }
+    // The track fixture is untouched.
+    assert!(
+        vault.join("eat/tracks/status/liked.md").is_file(),
+        "track fixture survives the dry-run"
+    );
+}

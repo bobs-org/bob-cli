@@ -87,6 +87,13 @@ pub(super) fn collect_markdown_files(
             }
             collect_markdown_files(vault, &path, include_done, files)?;
         } else if file_type.is_file() && is_markdown_file(&path) {
+            if let Ok(relative) = path.strip_prefix(vault)
+                && crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                    vault, relative,
+                )
+            {
+                continue;
+            }
             files.push(path);
         }
     }
@@ -99,6 +106,13 @@ pub(super) fn should_skip_directory(
     include_done: bool,
 ) -> bool {
     let relative = directory.strip_prefix(vault).unwrap_or(directory);
+    // Tracks are bob-owned projections under `<album>/tracks/`; task,
+    // stats, and done-collection scans never descend into them.
+    if crate::native::albums::tracks::is_album_tracks_dir_in_vault(
+        vault, relative,
+    ) {
+        return true;
+    }
     if !include_done
         && crate::native::done_archive::skip_archive_directory(vault, directory)
     {

@@ -183,6 +183,16 @@ fn collect_markdown_paths(
             {
                 continue;
             }
+            // Tracks are bob-owned projections under `<album>/tracks/`;
+            // snooze scans never descend into them.
+            if let Ok(relative_dir) = path.strip_prefix(root)
+                && crate::native::albums::tracks::is_album_tracks_dir_in_vault(
+                    root,
+                    relative_dir,
+                )
+            {
+                continue;
+            }
             collect_markdown_paths(root, &path, paths)?;
         } else if file_type.is_file()
             && path
@@ -191,6 +201,11 @@ fn collect_markdown_paths(
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
             && let Ok(relative) = path.strip_prefix(root)
         {
+            if crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                root, relative,
+            ) {
+                continue;
+            }
             paths.push(relative.to_path_buf());
         }
     }

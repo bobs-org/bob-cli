@@ -2116,6 +2116,16 @@ pub(super) fn collect_markdown_relative(
             {
                 continue;
             }
+            // Tracks are bob-owned projections under `<album>/tracks/`;
+            // ref sync never descends into them.
+            if let Ok(relative_dir) = path.strip_prefix(root)
+                && crate::native::albums::tracks::is_album_tracks_dir_in_vault(
+                    root,
+                    relative_dir,
+                )
+            {
+                continue;
+            }
             collect_markdown_relative(root, &path, out);
         } else if file_type.is_file()
             && path
@@ -2124,6 +2134,11 @@ pub(super) fn collect_markdown_relative(
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
             && let Ok(rel) = path.strip_prefix(root)
         {
+            if crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                root, rel,
+            ) {
+                continue;
+            }
             out.push(rel.to_path_buf());
         }
     }

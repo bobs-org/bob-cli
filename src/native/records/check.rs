@@ -670,12 +670,30 @@ fn collect_markdown(
             {
                 continue;
             }
+            // Tracks are bob-owned projections under `<album>/tracks/`;
+            // records checks never descend into them (their task lines
+            // are neutralized at render time, so this is defense in depth).
+            if let Ok(relative_dir) = path.strip_prefix(root)
+                && crate::native::albums::tracks::is_album_tracks_dir_in_vault(
+                    root,
+                    relative_dir,
+                )
+            {
+                continue;
+            }
             collect_markdown(root, &path, skip_dirs, files);
         } else if file_type.is_file()
             && path
                 .extension()
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
         {
+            if let Ok(relative) = path.strip_prefix(root)
+                && crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                    root, relative,
+                )
+            {
+                continue;
+            }
             files.push(path);
         }
     }

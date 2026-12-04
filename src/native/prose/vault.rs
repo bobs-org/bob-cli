@@ -238,6 +238,16 @@ fn walk_markdown(
             if is_always_excluded_note_directory_name(&name) {
                 continue;
             }
+            // Tracks are bob-owned projections under `<album>/tracks/`;
+            // prose discovery never descends into them.
+            if let Ok(relative_dir) = path.strip_prefix(root)
+                && crate::native::albums::tracks::is_album_tracks_dir_in_vault(
+                    root,
+                    relative_dir,
+                )
+            {
+                continue;
+            }
             walk_markdown(root, &path, paths)?;
         } else if file_type.is_file() && is_markdown_file_or_uppercase(&path) {
             let relative = path.strip_prefix(root).map_err(|_| VaultError {
@@ -248,6 +258,11 @@ fn walk_markdown(
                     "note is outside the vault root",
                 ),
             })?;
+            if crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                root, relative,
+            ) {
+                continue;
+            }
             paths.push(relative.to_path_buf());
         }
     }

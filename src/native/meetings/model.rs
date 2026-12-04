@@ -126,6 +126,9 @@ fn list_markdown_files(vault: &Path) -> Vec<PathBuf> {
                 if name.starts_with('.') || is_excluded_directory(&path) {
                     continue;
                 }
+                // Tracks are bob-owned projections; the link index keeps
+                // them for exact-path resolution via `NoteIndex`, so no
+                // basename exclusion applies here.
                 stack.push(path);
                 continue;
             }

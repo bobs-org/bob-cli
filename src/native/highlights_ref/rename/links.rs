@@ -1270,6 +1270,9 @@ fn collect_markdown_paths(
             if name.to_str().is_some_and(|name| name.starts_with('.')) {
                 continue;
             }
+            // Link-target repair walks every note including tracks: an
+            // Obsidian rename or bob link repair in a track is
+            // digest-tolerated (stale, never a hand edit).
             collect_markdown_paths(root, &path, output)?;
         } else if file_type.is_file()
             && path

@@ -3557,6 +3557,10 @@ fn ref_frontmatter_status(
 }
 
 fn collect_markdown_files(root: &Path, files: &mut Vec<PathBuf>) {
+    // Scoped to the reference library dir: tracks live under album
+    // folders (`<album>/tracks/`), so they never appear here. An
+    // explicit `bob ref create <track path>` still snapshots via
+    // exact-path resolution, which keeps tracks in `NoteIndex`.
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };

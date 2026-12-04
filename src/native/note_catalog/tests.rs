@@ -734,6 +734,33 @@ fn area_typed_bank_hub_still_classifies_as_bank() {
     assert_eq!(bank.kind, NoteKindKey::Bank);
 }
 
+#[test]
+fn track_kind_ranks_with_records_and_carries_album_field_detail() {
+    // Tracks are bob-owned projections (`type: [[track]]`): Go To
+    // shows them with kind `track`, the choice label as title, and
+    // `<Album> · <Field>` as detail, with zero extra reads.
+    let (_config, _guard) = scan_env("2026-11-12T12:00:00");
+    let vault = tempfile::tempdir().expect("vault");
+    let root = vault.path();
+    md(
+        root,
+        "eat/tracks/status/liked.md",
+        "---\ntype: \"[[track]]\"\nalbum: \"[[eat]]\"\ntrack_field: status\ntrack_value: liked\ntitle: 💚 Liked\naliases:\n  - Eat · Status · 💚 Liked\n---\n",
+    );
+    let catalog = scan(root);
+    let track = catalog
+        .rows
+        .iter()
+        .find(|row| row.note_path == "eat/tracks/status/liked.md")
+        .expect("track row");
+    assert_eq!(track.kind, NoteKindKey::Track);
+    assert_eq!(track.kind.as_str(), "track");
+    // Tracks rank with records.
+    assert_eq!(track.rank, 5);
+    assert_eq!(track.title, "💚 Liked");
+    assert_eq!(track.detail.as_deref(), Some("Eat · Status"));
+}
+
 /// Live-vault budget probe (ignored by default): row count, warm scan
 /// time, and JSON size. Run with `BOB_DIR` set against the real vault.
 #[test]

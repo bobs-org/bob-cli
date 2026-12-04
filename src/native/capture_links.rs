@@ -94,6 +94,10 @@ struct NoteEntry {
     blocks: Vec<BlockEntry>,
     inbound: usize,
     outbound_targets: Vec<String>,
+    /// Whether this note is a generated album track (`<album>/tracks/…`).
+    /// Tracks are offered by `[[` completion only on exact-path matches;
+    /// bare-stem and alias matches never insert them.
+    is_track: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -163,6 +167,22 @@ pub(crate) enum MatchKind {
     SubstringAlias,
     SubstringStem,
     SubstringPath,
+}
+
+impl MatchKind {
+    /// Whether this match came from the note's path (exact vault-relative
+    /// path or slash path without extension). Tracks are only offered on
+    /// path matches, never on stem or alias matches.
+    fn is_path_match(self) -> bool {
+        matches!(
+            self,
+            Self::ExactPath
+                | Self::PrefixPath
+                | Self::WordBoundaryPath
+                | Self::AcronymPath
+                | Self::SubstringPath
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -369,6 +389,15 @@ impl NoteIndex {
             self.notes
                 .iter()
                 .filter(|note| {
+                    // Tracks are inserted by exact path only.
+                    if note.is_track {
+                        return !query.is_empty()
+                            && (note.path.to_lowercase().contains(&lowered)
+                                || note
+                                    .insert_target
+                                    .to_lowercase()
+                                    .contains(&lowered));
+                    }
                     query.is_empty()
                         || note.stem.to_lowercase().contains(&lowered)
                         || note.path.to_lowercase().contains(&lowered)
@@ -393,8 +422,15 @@ pub(crate) fn note_candidates(
         .notes
         .iter()
         .filter_map(|note| {
-            note.best_note_match(&field.query)
-                .map(|score| (score, note))
+            note.best_note_match(&field.query).and_then(|score| {
+                // Tracks are inserted by exact path only: bare-stem and
+                // alias matches never offer them, so `[[memory]]` keeps
+                // resolving to the record.
+                if note.is_track && !score.kind.is_path_match() {
+                    return None;
+                }
+                Some((score, note))
+            })
         })
         .collect::<Vec<_>>();
     ranked.sort_by(|(left_score, left), (right_score, right)| {
@@ -1222,6 +1258,10 @@ fn collect_markdown_paths(
             if is_excluded_directory(&entry.file_name()) {
                 continue;
             }
+            // Tracks stay indexed for exact-path `[[<album>/tracks/…]]`
+            // writes; bare-name insertion always uses the exact path, so
+            // no basename exclusion applies here (link-target repairs are
+            // digest-tolerated).
             if let Err(error) =
                 collect_markdown_paths(root, &path, paths, warnings)
             {
@@ -1305,6 +1345,11 @@ impl NoteEntry {
     ) -> Self {
         let (path, tier, insert_target, stem) =
             note_identity(slash, tier_context, bob_dir);
+        let is_track =
+            crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                bob_dir,
+                Path::new(slash),
+            );
         Self {
             path,
             tier,
@@ -1315,6 +1360,7 @@ impl NoteEntry {
             blocks: fact.blocks,
             inbound: 0,
             outbound_targets: fact.outbound_targets,
+            is_track,
         }
     }
 
@@ -1325,6 +1371,11 @@ impl NoteEntry {
     ) -> Self {
         let (path, tier, insert_target, stem) =
             note_identity(slash, tier_context, bob_dir);
+        let is_track =
+            crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                bob_dir,
+                Path::new(slash),
+            );
         Self {
             path,
             tier,
@@ -1335,6 +1386,7 @@ impl NoteEntry {
             blocks: Vec::new(),
             inbound: 0,
             outbound_targets: Vec::new(),
+            is_track,
         }
     }
 
@@ -2516,6 +2568,9 @@ mod tests {
                     blocks,
                     inbound: value["inbound"].as_u64().unwrap_or(0) as usize,
                     outbound_targets: Vec::new(),
+                    // Test fixtures never model album tracks; exact-path
+                    // tests build a real vault via `NoteIndex::read`.
+                    is_track: false,
                 }
             })
             .collect();

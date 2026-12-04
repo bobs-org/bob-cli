@@ -97,6 +97,16 @@ pub(super) fn source_link_base(path: &str) -> &str {
 }
 
 pub(super) fn collect_native_markdown_paths(
+    vault: &Path,
+    directory: &Path,
+    paths: &mut Vec<PathBuf>,
+) -> Result<(), DataviewError> {
+    // Back-compat wrapper: the vault root is the walk root.
+    collect_native_markdown_paths_in_vault(vault, directory, paths)
+}
+
+fn collect_native_markdown_paths_in_vault(
+    vault: &Path,
     directory: &Path,
     paths: &mut Vec<PathBuf>,
 ) -> Result<(), DataviewError> {
@@ -124,10 +134,33 @@ pub(super) fn collect_native_markdown_paths(
             if !is_hidden_path_component(&name)
                 && name != OsStr::new("_conflicts")
             {
-                collect_native_markdown_paths(&path, paths)?;
+                // Tracks are bob-owned projections under `<album>/tracks/`;
+                // task, stats, and plan scans never descend into them.
+                let skip_track_dir = path
+                    .strip_prefix(vault)
+                    .is_ok_and(|relative_dir| {
+                        crate::native::albums::tracks::is_album_tracks_dir_in_vault(
+                            vault,
+                            relative_dir,
+                        )
+                    });
+                if !skip_track_dir {
+                    collect_native_markdown_paths_in_vault(
+                        vault, &path, paths,
+                    )?;
+                }
             }
         } else if file_type.is_file() && has_markdown_extension(&path) {
-            paths.push(path);
+            let skip_track_file = path
+                .strip_prefix(vault)
+                .is_ok_and(|relative| {
+                    crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                        vault, relative,
+                    )
+                });
+            if !skip_track_file {
+                paths.push(path);
+            }
         }
     }
 
@@ -142,6 +175,53 @@ pub(super) fn has_markdown_extension(path: &Path) -> bool {
     path.extension()
         .and_then(OsStr::to_str)
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_walk_skips_album_tracks() {
+        // Task, stats, and plan scans never see track projections.
+        let vault = tempfile::tempdir().expect("vault");
+        let root = vault.path();
+        std::fs::create_dir_all(root.join("eat/tracks/status"))
+            .expect("tracks");
+        std::fs::create_dir_all(root.join("notes/tracks")).expect("plain");
+        std::fs::write(root.join("eat.md"), "# Eat\n").expect("album");
+        std::fs::write(root.join("eat/liked.md"), "- [ ] #task x\n")
+            .expect("record");
+        std::fs::write(
+            root.join("eat/tracks/status/liked.md"),
+            "- [ ] #task track\n",
+        )
+        .expect("track");
+        std::fs::write(root.join("notes/tracks/other.md"), "# other\n")
+            .expect("plain");
+        let mut paths = Vec::new();
+        collect_native_markdown_paths(root, root, &mut paths).expect("walk");
+        let relatives: Vec<PathBuf> = paths
+            .iter()
+            .map(|absolute| absolute.strip_prefix(root).unwrap().to_path_buf())
+            .collect();
+        assert!(
+            !relatives.iter().any(|relative| {
+                crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                    root, relative,
+                )
+            }),
+            "no album track in dataview walk: {relatives:?}"
+        );
+        assert!(
+            relatives.contains(&PathBuf::from("eat/liked.md")),
+            "records still walk: {relatives:?}"
+        );
+        assert!(
+            relatives.contains(&PathBuf::from("notes/tracks/other.md")),
+            "non-album tracks dirs still walk: {relatives:?}"
+        );
+    }
 }
 
 pub(super) fn native_frontmatter_block(contents: &str) -> Option<&str> {

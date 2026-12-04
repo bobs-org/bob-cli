@@ -20,14 +20,31 @@ impl Default for NoteIndex {
     }
 }
 
+fn is_isolated_track_path(
+    path: &Path,
+    relative_paths: &BTreeSet<PathBuf>,
+) -> bool {
+    // Tracks stay resolvable by exact path but never by bare name, so
+    // `[[memory]]` keeps resolving to the record. Uses the shared
+    // `albums::is_album_tracks_path` predicate: exactly `<stem>/tracks/…`
+    // where `<stem>.md` is a root note, never any directory named tracks.
+    crate::native::albums::tracks::is_album_tracks_path(path, |stem| {
+        relative_paths.contains(&PathBuf::from(format!("{stem}.md")))
+    })
+}
+
 impl NoteIndex {
     pub(crate) fn from_paths<I>(paths: I) -> Self
     where
         I: IntoIterator<Item = PathBuf>,
     {
         let paths: Vec<PathBuf> = paths.into_iter().collect();
+        let relative_set: BTreeSet<PathBuf> = paths.iter().cloned().collect();
         let mut basename_paths = BTreeMap::new();
         for path in &paths {
+            if is_isolated_track_path(path, &relative_set) {
+                continue;
+            }
             if let Some(name) = markdown_basename(path) {
                 match basename_paths.entry(name.to_lowercase()) {
                     std::collections::btree_map::Entry::Vacant(entry) => {
@@ -96,7 +113,10 @@ impl NoteIndex {
             if next.relative_paths.contains(&path) {
                 continue;
             }
-            if let Some(name) = markdown_basename(&path) {
+            // Tracks join `relative_paths` for exact-path resolution but
+            // never enter `basename_paths` (see `from_paths`).
+            let is_track = is_isolated_track_path(&path, &next.relative_paths);
+            if !is_track && let Some(name) = markdown_basename(&path) {
                 match next.basename_paths.entry(name.to_lowercase()) {
                     std::collections::btree_map::Entry::Vacant(entry) => {
                         entry.insert(Some(path.clone()));
@@ -623,6 +643,50 @@ mod tests {
         assert_eq!(
             resolver.resolve(Path::new("daily.md"), "Secret"),
             LinkResolution::Missing
+        );
+    }
+
+    #[test]
+    fn track_paths_stay_out_of_bare_name_resolution() {
+        // `sase_blog_zettel/tracks/section/memory.md` must not steal
+        // `[[memory]]` from the record, but the exact track path still
+        // resolves. A non-album `tracks/` directory never counts.
+        let index = NoteIndex::from_paths([
+            PathBuf::from("sase_blog_zettel.md"),
+            PathBuf::from("sase_blog_zettel/memory.md"),
+            PathBuf::from("sase_blog_zettel/tracks/section/memory.md"),
+            PathBuf::from("notes/tracks/other.md"),
+        ]);
+        assert!(index
+            .contains(Path::new("sase_blog_zettel/tracks/section/memory.md")));
+        assert_eq!(
+            index.resolve(None, "memory"),
+            Some(PathBuf::from("sase_blog_zettel/memory.md"))
+        );
+        assert_eq!(
+            index.resolve(None, "sase_blog_zettel/tracks/section/memory"),
+            Some(PathBuf::from("sase_blog_zettel/tracks/section/memory.md"))
+        );
+        // A non-album tracks dir keeps its basename entry.
+        assert_eq!(
+            index.resolve(None, "other"),
+            Some(PathBuf::from("notes/tracks/other.md"))
+        );
+        // Staged tracks also stay out of the basename map.
+        let base = NoteIndex::from_paths([
+            PathBuf::from("eat.md"),
+            PathBuf::from("eat/liked.md"),
+        ]);
+        let union =
+            base.with_additional([PathBuf::from("eat/tracks/status/liked.md")]);
+        assert!(union.contains(Path::new("eat/tracks/status/liked.md")));
+        assert_eq!(
+            union.resolve(None, "liked"),
+            Some(PathBuf::from("eat/liked.md"))
+        );
+        assert_eq!(
+            union.resolve(None, "eat/tracks/status/liked"),
+            Some(PathBuf::from("eat/tracks/status/liked.md"))
         );
     }
 }

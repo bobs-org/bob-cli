@@ -111,7 +111,7 @@ struct ListDraft {
 impl DataviewIndex {
     pub(super) fn read(bob_dir: &Path) -> Result<Self, DataviewError> {
         let mut paths = Vec::new();
-        collect_native_markdown_paths(bob_dir, &mut paths)?;
+        collect_native_markdown_paths(bob_dir, bob_dir, &mut paths)?;
         paths.sort();
 
         let starred = read_starred_paths(bob_dir);

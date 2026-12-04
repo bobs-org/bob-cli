@@ -473,6 +473,17 @@ fn collect_note_paths(
             {
                 continue;
             }
+            // Tracks are bob-owned projections under `<album>/tracks/`;
+            // task pickers never descend into them (their task lines are
+            // neutralized at render time, so this is defense in depth).
+            if let Ok(relative_dir) = path.strip_prefix(root)
+                && crate::native::albums::tracks::is_album_tracks_dir_in_vault(
+                    root,
+                    relative_dir,
+                )
+            {
+                continue;
+            }
             collect_note_paths(root, &path, include_archives, paths, warnings);
         } else if file_type.is_file()
             && path
@@ -481,6 +492,11 @@ fn collect_note_paths(
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
             && let Ok(relative) = path.strip_prefix(root)
         {
+            if crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                root, relative,
+            ) {
+                continue;
+            }
             paths.push(relative.to_path_buf());
         }
     }
@@ -1536,6 +1552,43 @@ mod tests {
         assert!(
             large_work < small_work * 6,
             "dependency graph work must stay linear: small={small_work} large={large_work}"
+        );
+    }
+
+    #[test]
+    fn vault_note_paths_skips_album_tracks() {
+        // Task pickers never see track projections: `<album>/tracks/…`
+        // is skipped, while a non-album `tracks/` dir still lists.
+        let vault = tempfile::tempdir().expect("vault");
+        let root = vault.path();
+        fs::create_dir_all(root.join("eat/tracks/status")).expect("tracks");
+        fs::create_dir_all(root.join("notes/tracks")).expect("plain tracks");
+        fs::write(root.join("eat.md"), "# Eat\n").expect("album");
+        fs::write(root.join("eat/liked.md"), "- [ ] #task liked\n")
+            .expect("record");
+        fs::write(
+            root.join("eat/tracks/status/liked.md"),
+            "- [ ] #task track task\n",
+        )
+        .expect("track");
+        fs::write(root.join("notes/tracks/other.md"), "- [ ] #task other\n")
+            .expect("plain");
+        let (paths, _) = super::vault_note_paths(root);
+        assert!(
+            !paths.iter().any(|path| {
+                crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                    root, path,
+                )
+            }),
+            "no album track in vault paths: {paths:?}"
+        );
+        assert!(
+            paths.contains(&PathBuf::from("eat/liked.md")),
+            "records still list: {paths:?}"
+        );
+        assert!(
+            paths.contains(&PathBuf::from("notes/tracks/other.md")),
+            "non-album tracks dirs still list: {paths:?}"
         );
     }
 

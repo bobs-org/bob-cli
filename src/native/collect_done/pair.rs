@@ -467,6 +467,16 @@ fn collect_markdown_files(
             {
                 continue;
             }
+            if let Ok(relative_dir) = path.strip_prefix(vault)
+                && crate::native::albums::tracks::is_album_tracks_dir_in_vault(
+                    vault,
+                    relative_dir,
+                )
+            {
+                // Tracks are bob-owned projections; done-collection never
+                // descends into `<album>/tracks/`.
+                continue;
+            }
             collect_markdown_files(vault, &path, files)?;
         } else if file_type.is_file()
             && path
@@ -475,6 +485,11 @@ fn collect_markdown_files(
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
             && let Ok(relative) = path.strip_prefix(vault)
         {
+            if crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                vault, relative,
+            ) {
+                continue;
+            }
             files.push(relative.to_path_buf());
         }
     }

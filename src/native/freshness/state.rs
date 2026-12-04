@@ -1289,7 +1289,9 @@ pub(crate) fn counts(
 
 /// Paths under `_templates` or `_conflicts` never count toward
 /// `refreshed_today` or `upkeep_today`. Shared with `scan` so there
-/// is one excluded-path helper.
+/// is one excluded-path helper. Tracks need no predicate here: the
+/// freshness rows come from the dataview index, which already skips
+/// `<album>/tracks/`, and track task lines are neutralized at render.
 pub(crate) fn is_excluded_count_path(path: &str) -> bool {
     path.split('/')
         .any(|segment| segment == "_templates" || segment == "_conflicts")

@@ -29,6 +29,13 @@ pub(super) fn collect_markdown_files(
                 .and_then(OsStr::to_str)
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
         {
+            if let Ok(relative) = path.strip_prefix(vault)
+                && crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                    vault, relative,
+                )
+            {
+                continue;
+            }
             files.push(path);
         }
     }
@@ -39,6 +46,15 @@ pub(super) fn should_skip_directory(vault: &Path, directory: &Path) -> bool {
     let Some(name) = directory.file_name() else {
         return false;
     };
+    // Tracks are bob-owned projections under `<album>/tracks/`; task
+    // scans never descend into them.
+    if let Ok(relative) = directory.strip_prefix(vault)
+        && crate::native::albums::tracks::is_album_tracks_dir_in_vault(
+            vault, relative,
+        )
+    {
+        return true;
+    }
     crate::native::done_archive::skip_archive_directory(vault, directory)
         || name.to_str().is_some_and(|name| name.starts_with('.'))
         || is_always_excluded_note_directory_name(name)

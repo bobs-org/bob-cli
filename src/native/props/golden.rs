@@ -134,6 +134,7 @@ mod tests {
             "year" => NoteKind::Year,
             "all_time" => NoteKind::AllTime,
             "record" => NoteKind::Record,
+            "track" => NoteKind::Track,
             "album" => NoteKind::Album,
             "bank" => NoteKind::Bank,
             "root" => NoteKind::Root,

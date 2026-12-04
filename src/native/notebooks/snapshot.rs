@@ -547,6 +547,16 @@ pub(super) fn collect_markdown(
             {
                 continue;
             }
+            // Tracks are bob-owned projections under `<album>/tracks/`;
+            // notebook snapshots never descend into them.
+            if let Ok(relative_dir) = path.strip_prefix(root)
+                && crate::native::albums::tracks::is_album_tracks_dir_in_vault(
+                    root,
+                    relative_dir,
+                )
+            {
+                continue;
+            }
             // `_templates/` is already excluded via ALWAYS_EXCLUDED, but
             // keep the explicit guard for the notebook contract.
             if path.file_name().and_then(|name| name.to_str())
@@ -558,7 +568,13 @@ pub(super) fn collect_markdown(
             continue;
         }
         if file_type.is_file() && is_markdown_file(&path) {
-            out.push(relative_or(root, &path));
+            let relative = relative_or(root, &path);
+            if crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                root, &relative,
+            ) {
+                continue;
+            }
+            out.push(relative);
         }
     }
 }

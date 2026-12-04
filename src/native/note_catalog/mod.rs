@@ -98,6 +98,7 @@ pub(crate) enum NoteKindKey {
     Notebook,
     Album,
     Record,
+    Track,
     Ref,
     Period,
     Daily,
@@ -132,6 +133,7 @@ impl NoteKindKey {
             Self::Notebook => "notebook",
             Self::Album => "album",
             Self::Record => "record",
+            Self::Track => "track",
             Self::Ref => "ref",
             Self::Period => "period",
             Self::Daily => "daily",
@@ -152,7 +154,7 @@ impl NoteKindKey {
             Self::Project if !closed_project => 2,
             Self::Project => 5,
             Self::Notebook | Self::Album => 3,
-            Self::Record => 5,
+            Self::Record | Self::Track => 5,
             Self::Ref => 7,
             Self::Period => 6,
             Self::Daily => 8,
@@ -887,6 +889,7 @@ struct Facts {
     is_notebook: bool,
     is_album: bool,
     is_record: bool,
+    is_track: bool,
     is_ref_type: bool,
     is_day_type: bool,
 }
@@ -913,6 +916,7 @@ impl Facts {
             is_notebook: frontmatter_is_notebook(&frontmatter),
             is_album: frontmatter_is_album(&frontmatter),
             is_record: frontmatter_is_record(&frontmatter),
+            is_track: type_names.iter().any(|name| name == "track"),
             is_ref_type: type_names.iter().any(|name| name == "ref"),
             is_day_type: type_names.iter().any(|name| name == "day"),
         }
@@ -1099,6 +1103,7 @@ enum ClassifiedKind {
     Notebook,
     Album,
     Record,
+    Track,
     Ref,
     Period,
     Bank,
@@ -1147,6 +1152,11 @@ fn classify(
     }
     if facts.is_album {
         return Some(ClassifiedKind::Album);
+    }
+    // Tracks are bob-owned projections (`type: [[track]]`); they rank
+    // with records in Go To but never resolve as records elsewhere.
+    if facts.is_track {
+        return Some(ClassifiedKind::Track);
     }
     if facts.is_record {
         return Some(ClassifiedKind::Record);
@@ -1261,6 +1271,29 @@ fn file_stem(relative: &Path) -> String {
         .to_string()
 }
 
+/// `<Album> · <Field>` for a track row with zero extra reads: the stored
+/// alias is `<Album title> · <Field label> · <choice label>`, so the
+/// detail is everything before the last separator. Falls back to the
+/// track path's album and field stems when no alias is present.
+fn track_detail(relative: &Path, facts: &Facts) -> Option<String> {
+    if let Some(alias) = facts.aliases.first()
+        && let Some((detail, _)) = alias.rsplit_once(" · ")
+    {
+        let detail = detail.trim().to_string();
+        if !detail.is_empty() {
+            return Some(detail);
+        }
+    }
+    let mut components = relative.components();
+    let album = components.next()?.as_os_str().to_str()?;
+    let tracks = components.next()?.as_os_str().to_str()?;
+    let field = components.next()?.as_os_str().to_str()?;
+    if tracks != "tracks" || album.is_empty() || field.is_empty() {
+        return None;
+    }
+    Some(format!("{album} · {field}"))
+}
+
 impl ClassifiedKind {
     fn key(self) -> NoteKindKey {
         match self {
@@ -1271,6 +1304,7 @@ impl ClassifiedKind {
             Self::Notebook => NoteKindKey::Notebook,
             Self::Album => NoteKindKey::Album,
             Self::Record => NoteKindKey::Record,
+            Self::Track => NoteKindKey::Track,
             Self::Ref => NoteKindKey::Ref,
             Self::Period => NoteKindKey::Period,
             Self::Bank => NoteKindKey::Bank,
@@ -1401,6 +1435,12 @@ fn build_row(
         ClassifiedKind::Period => period_span(&stem).or(breadcrumb.clone()),
         ClassifiedKind::Notebook => {
             facts.summary.clone().or(breadcrumb.clone())
+        }
+        // Title is the choice label; detail is `<Album> · <Field>` from
+        // the stored alias (`<Album> · <Field> · <choice>`) with zero
+        // extra reads, falling back to the track path.
+        ClassifiedKind::Track => {
+            track_detail(&entry.relative, facts).or(breadcrumb.clone())
         }
         _ => breadcrumb.clone(),
     }

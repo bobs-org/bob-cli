@@ -280,6 +280,9 @@ fn plan_vault(
 }
 
 /// OLD lookalikes in `_templates/`, reported and never edited.
+/// Scoped to `_templates/`: tracks live under `<album>/tracks/`, so
+/// they never appear here; the main vault walk uses `vault_note_paths`,
+/// which already skips tracks.
 fn template_hits(vault: &Path, spec: &RenameSpec) -> Vec<TemplateHit> {
     let root = vault.join(TEMPLATES_DIR);
     let mut files = Vec::new();

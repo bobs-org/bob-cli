@@ -245,7 +245,6 @@ pub(crate) fn track_path(stem: &str, field: &str, key: &str) -> PathBuf {
 /// Whether a vault-relative path sits under a root album's `tracks/`
 /// directory: exactly `<stem>/tracks/…` where `is_album_stem(stem)` holds.
 /// Never matches a directory merely named `tracks` elsewhere.
-#[allow(dead_code)] // consumed by the track_isolation phase scanners
 pub(crate) fn is_album_tracks_path(
     path: &Path,
     is_album_stem: impl Fn(&str) -> bool,
@@ -261,6 +260,43 @@ pub(crate) fn is_album_tracks_path(
         return false;
     };
     second == "tracks" && is_album_stem(first)
+}
+
+/// Vault-filesystem version of [`is_album_tracks_path`]: exactly
+/// `<stem>/tracks/…` where `<stem>.md` exists at the vault root. Walkers
+/// that hold the vault root but no album registry use this to skip track
+/// files and prune track directories without extra reads per file beyond
+/// the one `<stem>.md` stat on `tracks/` candidates.
+pub(crate) fn is_album_tracks_path_in_vault(
+    vault_root: &Path,
+    relative_path: &Path,
+) -> bool {
+    is_album_tracks_path(relative_path, |stem| {
+        vault_root.join(format!("{stem}.md")).is_file()
+    })
+}
+
+/// Whether a vault-relative directory is or sits under a root album's
+/// `tracks/` directory. Walkers prune these directories so track files
+/// are never opened.
+pub(crate) fn is_album_tracks_dir_in_vault(
+    vault_root: &Path,
+    relative_dir: &Path,
+) -> bool {
+    let mut components = relative_dir.components();
+    let (Some(first), Some(second)) = (components.next(), components.next())
+    else {
+        return false;
+    };
+    let (Some(first), Some(second)) =
+        (first.as_os_str().to_str(), second.as_os_str().to_str())
+    else {
+        return false;
+    };
+    if second != "tracks" {
+        return false;
+    }
+    vault_root.join(format!("{first}.md")).is_file()
 }
 
 /// Split an exact canonical track path `<stem>/tracks/<field>/<key>.md`

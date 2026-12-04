@@ -797,6 +797,14 @@ fn collect_stem_matches(
         };
         let relative =
             PathBuf::from(relative.to_string_lossy().replace('\\', "/"));
+        // Tracks are bob-owned projections, never records outside
+        // their album: `bob records show eat liked` must not report
+        // `eat/tracks/status/liked.md`.
+        if crate::native::albums::tracks::is_album_tracks_path_in_vault(
+            vault, &relative,
+        ) {
+            continue;
+        }
         let immediate = PathBuf::from(format!("{album_dir}/{folded_stem}.md"));
         let immediate_orig = PathBuf::from(format!("{album_dir}/{name}.md"));
         if relative == immediate || relative == immediate_orig {
@@ -1042,4 +1050,34 @@ fn emit_error(
         eprintln!("{COMMAND}: {message}");
     }
     exit
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outside_folder_skips_track_projections() {
+        // `bob records show eat liked` must never report
+        // `eat/tracks/status/liked.md` as a record outside its album.
+        let vault = tempfile::tempdir().expect("temp vault");
+        let vault = vault.path();
+        fs::write(vault.join("eat.md"), "---\ntype: [[album]]\n---\n# Eat\n")
+            .expect("album");
+        fs::create_dir_all(vault.join("eat/tracks/status"))
+            .expect("tracks dir");
+        fs::write(
+            vault.join("eat/tracks/status/liked.md"),
+            "---\ntype: [[track]]\n---\n# Liked\n",
+        )
+        .expect("track");
+        assert_eq!(record_outside_folder(vault, "eat", "liked"), None);
+        // A real outside-album note still reports.
+        fs::write(vault.join("stray.md"), "# Stray\n").expect("stray");
+        // `stray` stem lives at the root, so it reports the root file.
+        assert_eq!(
+            record_outside_folder(vault, "eat", "stray"),
+            Some(PathBuf::from("stray.md"))
+        );
+    }
 }

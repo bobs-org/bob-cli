@@ -314,6 +314,16 @@ fn collect_markdown_inventory(
             if skip_note_directory(&path) {
                 continue;
             }
+            // Tracks are bob-owned projections under `<album>/tracks/`;
+            // the tick inventory never descends into them.
+            if let Ok(relative_dir) = path.strip_prefix(vault)
+                && crate::native::albums::tracks::is_album_tracks_dir_in_vault(
+                    vault,
+                    relative_dir,
+                )
+            {
+                continue;
+            }
             collect_markdown_inventory(vault, &path, entries)?;
         } else if metadata.is_file()
             && path
@@ -326,6 +336,12 @@ fn collect_markdown_inventory(
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .replace('\\', "/");
+            if crate::native::albums::tracks::is_album_tracks_path_in_vault(
+                vault,
+                Path::new(&relative),
+            ) {
+                continue;
+            }
             entries.push(metadata_fingerprint(&relative, &metadata));
         }
     }
