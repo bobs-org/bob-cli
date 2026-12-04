@@ -180,12 +180,14 @@ sets `one_off: true`.
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
-| `bob albums list` | `-f json` | Albums, independent index groups, `walk_by`, and `index_group_by`, walk order/groups with first-member heads, issues, owner `catalogs`, and `capabilities` (`record_walk_groups_v1`) | `schema_version: 1` | [Albums and record notes](../records.md#albums) |
+| `bob albums list` | `-f json` | Albums, groups, walks, issues, catalogs, track reports, `album_tracks_v1` capability | `schema_version: 1` | [Albums and record notes](../records.md#albums) |
 | `bob albums check` | `-f json` | Same as list | `schema_version: 1` | [Albums and record notes](../records.md#albums) |
-| `bob albums sync` | `-f json` | Index entries, grouped `walk`, owner `catalogs`, `kind`/`walk_lines`, transaction results | `schema_version: 1` | [Albums and record notes](../records.md#syncing-records-indexes) |
+| `bob albums sync` | `-f json` | Index, walk, catalog, and track changes, transaction results | `schema_version: 1` | [Albums and record notes](../records.md#syncing-records-indexes) |
 | `bob albums tidy` | `-f json` | Tidied albums, counts, kept H1s, transaction results | `schema_version: 1` | [Tidying album titles](../records.md#tidying-album-titles) |
 | `bob albums create` | `-f json` | `album`, `changed`, `changes[]`, `catalogs`, `commit`, `error` | `schema_version: 1` | [Albums and record notes](../records.md#creating-an-album) |
 | `bob albums update` | `-f json` | `stem`, grouping-bound fingerprints, ordered results, schema changes in `changes[]` including walk lines, `inverse_ops` including `walk_by.set` | `schema_version: 1` | [Album update](../records.md#updating-an-album-schema) |
+
+Details are in the [Album tracks contract](../records.md#album-tracks).
 
 ### Record reports {#record-reports}
 

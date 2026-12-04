@@ -46,13 +46,21 @@ fn album(
     extra_frontmatter: &str,
     fields: &str,
 ) -> String {
+    let default_tracks = if extra_frontmatter
+        .lines()
+        .any(|line| line.starts_with("tracks:"))
+    {
+        ""
+    } else {
+        "tracks: false\n"
+    };
     let schema = if fields.trim().is_empty() {
         format!("  noun: {noun}\n")
     } else {
         format!("  noun: {noun}\n  fields:\n{fields}")
     };
     format!(
-        "---\ntype: [[album]]\nparent: \"[[{parent}]]\"\nsummary: {summary}\n{extra_frontmatter}record:\n{schema}---\n\n# {title}\n"
+        "---\ntype: [[album]]\nparent: \"[[{parent}]]\"\nsummary: {summary}\n{extra_frontmatter}{default_tracks}record:\n{schema}---\n\n# {title}\n"
     )
 }
 
@@ -285,7 +293,8 @@ fn albums_list_and_check_json_shape() {
         serde_json::json!([
             "record_values_v1",
             "record_walk_v1",
-            "record_walk_groups_v1"
+            "record_walk_groups_v1",
+            "album_tracks_v1"
         ])
     );
     assert_eq!(eat["walk"]["state"], "stale");
@@ -1465,7 +1474,8 @@ fn walk_by_groups_the_report_independently_of_the_index() {
         serde_json::json!([
             "record_values_v1",
             "record_walk_v1",
-            "record_walk_groups_v1"
+            "record_walk_groups_v1",
+            "album_tracks_v1"
         ])
     );
     let zettel = album_by_stem(&payload, "zettel");

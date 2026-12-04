@@ -6,9 +6,10 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
+    time::{Duration, Instant},
 };
 
-const ALBUM: &str = "---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Places.\nrecord:\n  noun: restaurant\n  fields:\n    status:\n      values: {to_try: To try, liked: Liked}\n---\n\n# Restaurants\n";
+const ALBUM: &str = "---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Places.\ntracks: false\nrecord:\n  noun: restaurant\n  fields:\n    status:\n      values: {to_try: To try, liked: Liked}\n---\n\n# Restaurants\n";
 const RECORD: &str = "---\ntype: [[record]]\nparent: \"[[eat]]\"\ntitle: One\nstatus: to_try\n---\n";
 const BROKEN_ALBUM: &str = "---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Broken.\nrecord:\n  fields: {}\n---\n\n# Broken\n\n## Keep this text\n";
 
@@ -32,6 +33,18 @@ fn fixture(temp: &TempDir, with_broken: bool) -> PathBuf {
         );
     }
     commit_all(&vault, "album fixture");
+    vault
+}
+
+fn tracks_fixture(temp: &TempDir) -> PathBuf {
+    let vault = fixture(temp, false);
+    let album = fs::read_to_string(vault.join("eat.md")).expect("album");
+    write(
+        &vault,
+        "eat.md",
+        &album.replace("tracks: false", "tracks: true"),
+    );
+    commit_all(&vault, "enable album tracks");
     vault
 }
 
@@ -165,6 +178,367 @@ fn dry_run_shows_index_and_catalog_diffs_without_writing() {
     assert_eq!(fs::read(vault.join("eat.md")).unwrap(), before_album);
     assert_eq!(fs::read(vault.join("body.md")).unwrap(), before_body);
     assert!(!vault.join(".git").exists());
+}
+
+#[test]
+fn track_sync_creates_all_choices_once_and_reports_json() {
+    let temp = TempDir::new("album-track-sync-create");
+    let vault = tracks_fixture(&temp);
+    let listed = run(&vault, &temp, &["list", "-f", "json"]);
+    assert_eq!(listed.status.code(), Some(0), "{}", format_output(&listed));
+    let listed_json = json(&listed);
+    let listed_tracks = &listed_json["albums"][0]["tracks"];
+    assert_eq!(listed_tracks["state"], "stale");
+    assert_eq!(listed_tracks["selection"], "default");
+    assert_eq!(listed_tracks["total"], 2);
+    assert_eq!(listed_tracks["counts"]["missing"], 2);
+    assert_eq!(
+        listed_tracks["items"][0]["path"],
+        "eat/tracks/status/to_try.md"
+    );
+    assert_eq!(
+        listed_tracks["items"][1]["path"],
+        "eat/tracks/status/liked.md"
+    );
+    assert!(listed_json["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|capability| capability == "album_tracks_v1"));
+
+    let dry = run(&vault, &temp, &["sync", "-d", "-f", "json"]);
+    assert_eq!(dry.status.code(), Some(0), "{}", format_output(&dry));
+    let dry_json = json(&dry);
+    let dry_tracks = dry_json["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|change| change["kind"] == "track")
+        .collect::<Vec<_>>();
+    assert_eq!(dry_tracks.len(), 2);
+    assert!(dry_tracks.iter().all(|change| change["action"] == "create"));
+    assert!(dry_tracks
+        .iter()
+        .all(|change| { change["diff"].as_str().unwrap().contains("+---") }));
+    assert!(!vault.join("eat/tracks").exists());
+
+    let first = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(first.status.code(), Some(0), "{}", format_output(&first));
+    let payload = json(&first);
+    assert_eq!(payload["counts"]["tracks"], 2);
+    assert!(payload["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|change| change["kind"] == "track")
+        .all(|change| change["action"] == "create"));
+    assert_eq!(payload["commit"]["subject"], "albums: sync (5 notes)");
+    for choice in ["to_try", "liked"] {
+        let track = fs::read_to_string(
+            vault.join(format!("eat/tracks/status/{choice}.md")),
+        )
+        .expect("track file");
+        assert!(track.contains("type: \"[[track]]\""), "{track}");
+        assert!(track.contains("[!track]"), "{track}");
+        if choice == "to_try" {
+            assert!(track.contains("## One"), "{track}");
+        }
+    }
+    assert_eq!(payload["albums"][0]["tracks"]["state"], "current");
+    assert_eq!(payload["albums"][0]["tracks"]["counts"]["current"], 2);
+
+    let second = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(second.status.code(), Some(0), "{}", format_output(&second));
+    assert_eq!(json(&second)["changed"], serde_json::json!([]));
+    assert_eq!(json(&second)["counts"]["tracks"], 0);
+}
+
+#[test]
+fn track_sync_honors_false_and_prunes_empty_track_directories() {
+    let temp = TempDir::new("album-track-sync-off");
+    let vault = tracks_fixture(&temp);
+    let first = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(first.status.code(), Some(0), "{}", format_output(&first));
+
+    let album = fs::read_to_string(vault.join("eat.md")).expect("album");
+    write(
+        &vault,
+        "eat.md",
+        &album.replace("tracks: true", "tracks: false"),
+    );
+    commit_all(&vault, "disable album tracks");
+    let off = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(off.status.code(), Some(0), "{}", format_output(&off));
+    let payload = json(&off);
+    assert_eq!(payload["counts"]["tracks"], 2);
+    let track_changes = payload["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|change| change["kind"] == "track")
+        .collect::<Vec<_>>();
+    assert_eq!(track_changes.len(), 2);
+    assert!(track_changes
+        .iter()
+        .all(|change| change["action"] == "delete"));
+    assert!(!vault.join("eat/tracks").exists());
+    assert_eq!(payload["albums"][0]["tracks"]["state"], "off");
+}
+
+#[test]
+fn removed_choice_deletes_its_track_and_updates_the_ring() {
+    let temp = TempDir::new("album-track-remove-choice");
+    let vault = tracks_fixture(&temp);
+    let initial = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(
+        initial.status.code(),
+        Some(0),
+        "{}",
+        format_output(&initial)
+    );
+
+    let album = fs::read_to_string(vault.join("eat.md")).expect("album");
+    write(&vault, "eat.md", &album.replace(", liked: Liked", ""));
+    commit_all(&vault, "remove one choice");
+    let changed = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(
+        changed.status.code(),
+        Some(0),
+        "{}",
+        format_output(&changed)
+    );
+    let payload = json(&changed);
+    assert_eq!(payload["counts"]["tracks"], 2);
+    let actions = payload["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|change| change["kind"] == "track")
+        .map(|change| {
+            (
+                change["path"].as_str().unwrap(),
+                change["action"].as_str().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actions,
+        [
+            ("eat/tracks/status/liked.md", "delete"),
+            ("eat/tracks/status/to_try.md", "update"),
+        ]
+    );
+    assert!(!vault.join("eat/tracks/status/liked.md").exists());
+    let remaining =
+        fs::read_to_string(vault.join("eat/tracks/status/to_try.md"))
+            .expect("remaining choice track");
+    assert!(!remaining.contains("/liked|"), "{remaining}");
+    assert_eq!(payload["albums"][0]["tracks"]["total"], 1);
+    assert_eq!(payload["albums"][0]["tracks"]["state"], "current");
+}
+
+#[test]
+fn invalid_track_selection_holds_existing_pages() {
+    let temp = TempDir::new("album-track-invalid-selection");
+    let vault = tracks_fixture(&temp);
+    let initial = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(
+        initial.status.code(),
+        Some(0),
+        "{}",
+        format_output(&initial)
+    );
+    let before = fs::read(vault.join("eat/tracks/status/to_try.md")).unwrap();
+
+    let album = fs::read_to_string(vault.join("eat.md")).expect("album");
+    write(
+        &vault,
+        "eat.md",
+        &album.replace("tracks: true", "tracks: 42"),
+    );
+    commit_all(&vault, "author invalid tracks selector");
+    let held = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(held.status.code(), Some(0), "{}", format_output(&held));
+    let payload = json(&held);
+    assert_eq!(payload["counts"]["tracks"], 0);
+    assert_eq!(payload["albums"][0]["tracks"]["state"], "held");
+    assert_eq!(payload["albums"][0]["tracks"]["selection"], "invalid");
+    assert_eq!(
+        fs::read(vault.join("eat/tracks/status/to_try.md")).unwrap(),
+        before
+    );
+    assert!(payload["albums"][0]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|issue| issue["code"] == "album_tracks_invalid"));
+}
+
+#[test]
+fn track_planning_scales_to_a_hundred_records() {
+    let temp = TempDir::new("album-track-plan-100");
+    let vault = tracks_fixture(&temp);
+    for index in 2..=100 {
+        let stem = format!("record_{index:03}");
+        let record =
+            RECORD.replace("title: One", &format!("title: Record {index:03}"));
+        write(&vault, &format!("eat/{stem}.md"), &record);
+    }
+    commit_all(&vault, "add one hundred track records");
+
+    let started = Instant::now();
+    let output = run(&vault, &temp, &["sync", "-d", "-f", "json"]);
+    let elapsed = started.elapsed();
+    assert_eq!(output.status.code(), Some(0), "{}", format_output(&output));
+    let payload = json(&output);
+    let tracks = &payload["albums"][0]["tracks"];
+    assert_eq!(tracks["items"][0]["count"], 100);
+    assert_eq!(tracks["items"][1]["count"], 0);
+    assert_eq!(payload["counts"]["tracks"], 2);
+    assert!(
+        elapsed < Duration::from_secs(15),
+        "100-record dry plan took {elapsed:?}"
+    );
+}
+
+#[test]
+fn nightly_writes_tracks_and_records_tidy_keeps_them_current() {
+    let temp = TempDir::new("album-nightly-tracks");
+    let vault = tracks_fixture(&temp);
+    let home = temp.path().join("home-dir");
+    fs::create_dir_all(&home).expect("home");
+    let mut nightly = bob_command();
+    nightly
+        .arg("nightly")
+        .env("BOB_DIR", &vault)
+        .env("BOB_NOW", "2026-11-09 09:14:00")
+        .env("TZ", "UTC")
+        .env("NO_COLOR", "1")
+        .env("BOB_VAULT_SYNC_LOCK_FILE", vault_sync_lock_file(&temp))
+        .env("BOB_VAULT_SYNC_STATE_FILE", vault_sync_state_file(&temp))
+        .env("HOME", &home)
+        .env("HOSTNAME", "Athena Test")
+        .env("XDG_CACHE_HOME", temp.path().join("cache"));
+    let nightly_output = nightly.output().expect("run nightly");
+    assert_eq!(
+        nightly_output.status.code(),
+        Some(0),
+        "{}",
+        format_output(&nightly_output)
+    );
+    let track_path = vault.join("eat/tracks/status/to_try.md");
+    let before_tidy = fs::read(&track_path).expect("nightly track");
+
+    let mut tidy = bob_command();
+    tidy.args(["records", "tidy", "-f", "json"])
+        .env("BOB_DIR", &vault)
+        .env("BOB_NOW", "2026-11-09 09:14:00")
+        .env("TZ", "UTC")
+        .env("NO_COLOR", "1")
+        .env("BOB_VAULT_SYNC_LOCK_FILE", vault_sync_lock_file(&temp))
+        .env("BOB_VAULT_SYNC_STATE_FILE", vault_sync_state_file(&temp))
+        .env("HOME", home)
+        .env("HOSTNAME", "Athena Test")
+        .env("XDG_CACHE_HOME", temp.path().join("cache"));
+    let tidy_output = tidy.output().expect("run records tidy");
+    assert_eq!(
+        tidy_output.status.code(),
+        Some(0),
+        "{}",
+        format_output(&tidy_output)
+    );
+    assert_eq!(
+        fs::read(&track_path).expect("track after tidy"),
+        before_tidy
+    );
+    let check = run(&vault, &temp, &["check", "-f", "json"]);
+    assert_eq!(check.status.code(), Some(0), "{}", format_output(&check));
+    assert_eq!(json(&check)["albums"][0]["tracks"]["state"], "current");
+}
+
+#[test]
+fn edited_track_is_preserved_and_deleting_it_allows_regeneration() {
+    let temp = TempDir::new("album-track-edited");
+    let vault = tracks_fixture(&temp);
+    let initial = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(
+        initial.status.code(),
+        Some(0),
+        "{}",
+        format_output(&initial)
+    );
+
+    let path = vault.join("eat/tracks/status/to_try.md");
+    let before = fs::read_to_string(&path).expect("track");
+    write(
+        &vault,
+        "eat/tracks/status/to_try.md",
+        &format!("{before}\nHand edit.\n"),
+    );
+    commit_all(&vault, "edit generated track");
+    let held = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(held.status.code(), Some(0), "{}", format_output(&held));
+    let held_json = json(&held);
+    assert_eq!(held_json["counts"]["tracks"], 0);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        format!("{before}\nHand edit.\n")
+    );
+    assert!(held_json["albums"][0]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|issue| issue["code"] == "album_track_edited"));
+    assert_eq!(held_json["albums"][0]["tracks"]["counts"]["edited"], 1);
+
+    fs::remove_file(&path).expect("delete edited track");
+    commit_all(&vault, "delete edited track");
+    let regenerated = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(
+        regenerated.status.code(),
+        Some(0),
+        "{}",
+        format_output(&regenerated)
+    );
+    assert!(fs::read_to_string(&path)
+        .unwrap()
+        .contains("<!-- bob:track v1 sha256:"));
+    assert_eq!(json(&regenerated)["counts"]["tracks"], 1);
+}
+
+#[test]
+fn handmade_orphan_is_reported_and_kept() {
+    let temp = TempDir::new("album-track-orphan");
+    let vault = tracks_fixture(&temp);
+    let initial = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(
+        initial.status.code(),
+        Some(0),
+        "{}",
+        format_output(&initial)
+    );
+    let orphan = "eat/tracks/status/old.md";
+    write(&vault, orphan, "# My own page\n");
+    commit_all(&vault, "add unowned track orphan");
+
+    let output = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(output.status.code(), Some(0), "{}", format_output(&output));
+    let payload = json(&output);
+    assert_eq!(payload["counts"]["tracks"], 0);
+    assert_eq!(
+        fs::read_to_string(vault.join(orphan)).unwrap(),
+        "# My own page\n"
+    );
+    assert_eq!(payload["albums"][0]["tracks"]["orphans"][0]["path"], orphan);
+    assert_eq!(
+        payload["albums"][0]["tracks"]["orphans"][0]["bob_written"],
+        false
+    );
+    assert!(payload["albums"][0]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|issue| issue["code"] == "album_track_orphan"));
 }
 
 #[test]

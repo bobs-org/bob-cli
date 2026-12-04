@@ -45,7 +45,10 @@ pub(crate) struct ReadDependencies {
     files: BTreeMap<PathBuf, Option<Vec<u8>>>,
     frontmatter: BTreeMap<PathBuf, Option<String>>,
     directories: BTreeMap<PathBuf, Option<Vec<PathBuf>>>,
+    directory_membership_postimages: BTreeMap<PathBuf, Option<Vec<PathBuf>>>,
     directory_entries: BTreeMap<PathBuf, (Option<String>, Vec<String>)>,
+    directory_entry_postimages:
+        BTreeMap<PathBuf, (Option<String>, Vec<String>)>,
     /// Case-insensitive `*.md` / `*.base` names (any entry kind). Capture
     /// temp files use another extension, so they do not invalidate a plan.
     namespaces: BTreeMap<PathBuf, Vec<String>>,
@@ -84,6 +87,18 @@ impl ReadDependencies {
         self.directories.insert(path, expected);
     }
 
+    /// Guard directory membership at planning time while allowing one exact
+    /// postimage after staged files create their parent directories.
+    pub(crate) fn insert_directory_membership_with_postimage(
+        &mut self,
+        path: PathBuf,
+        expected: Option<Vec<PathBuf>>,
+        postimage: Option<Vec<PathBuf>>,
+    ) {
+        self.directories.insert(path.clone(), expected);
+        self.directory_membership_postimages.insert(path, postimage);
+    }
+
     /// Guard the names in a directory when a plan depends on the set of
     /// files it contains (for example bank months or host journals).
     pub(crate) fn insert_directory(
@@ -96,6 +111,26 @@ impl ReadDependencies {
         expected.dedup();
         self.directory_entries
             .insert(path, (extension.map(str::to_owned), expected));
+    }
+
+    /// Guard directory entries while allowing one exact postimage for
+    /// directories created as parents of staged files.
+    pub(crate) fn insert_directory_with_postimage(
+        &mut self,
+        path: PathBuf,
+        extension: Option<&str>,
+        mut expected: Vec<String>,
+        mut postimage: Vec<String>,
+    ) {
+        expected.sort();
+        expected.dedup();
+        postimage.sort();
+        postimage.dedup();
+        let extension = extension.map(str::to_owned);
+        self.directory_entries
+            .insert(path.clone(), (extension.clone(), expected));
+        self.directory_entry_postimages
+            .insert(path, (extension, postimage));
     }
 
     /// Guard the `*.md` / `*.base` namespace of a directory, compared
@@ -116,7 +151,11 @@ impl ReadDependencies {
         self.files.extend(other.files);
         self.frontmatter.extend(other.frontmatter);
         self.directories.extend(other.directories);
+        self.directory_membership_postimages
+            .extend(other.directory_membership_postimages);
         self.directory_entries.extend(other.directory_entries);
+        self.directory_entry_postimages
+            .extend(other.directory_entry_postimages);
         self.namespaces.extend(other.namespaces);
     }
 
@@ -195,7 +234,11 @@ impl ReadDependencies {
         }
         for (relative, expected) in &self.directories {
             let current = markdown_membership(vault, relative)?;
-            if &current != expected {
+            let matches_postimage = self
+                .directory_membership_postimages
+                .get(relative)
+                .is_some_and(|postimage| postimage == &current);
+            if &current != expected && !matches_postimage {
                 return Err(changed_after_planning(format!(
                     "Markdown membership in {} changed on disk after planning",
                     relative.display()
@@ -217,7 +260,7 @@ impl ReadDependencies {
                                     Path::new(&name).extension().is_some_and(
                                         |actual| actual == extension.as_str(),
                                     )
-                                });
+                                }) && !is_capture_staging_name(&name);
                             matches.then_some(Ok(name))
                         }
                         Err(error) => Some(Err(error)),
@@ -242,7 +285,13 @@ impl ReadDependencies {
                 }
             };
             actual.sort();
-            if &actual != expected {
+            let matches_postimage = self
+                .directory_entry_postimages
+                .get(relative)
+                .is_some_and(|(post_extension, postimage)| {
+                    post_extension == extension && postimage == &actual
+                });
+            if &actual != expected && !matches_postimage {
                 return Err(changed_after_planning(format!(
                     "directory {} changed on disk after planning",
                     relative.display()
@@ -262,6 +311,15 @@ impl ReadDependencies {
         }
         Ok(())
     }
+}
+
+/// Staging files are created beside their targets while read dependencies
+/// are revalidated. They are transaction-local scratch, not directory
+/// membership the plan depends on.
+fn is_capture_staging_name(name: &str) -> bool {
+    name.starts_with('.')
+        && name.contains(".bob-capture-")
+        && name.ends_with(".tmp")
 }
 
 fn album_namespace_names(

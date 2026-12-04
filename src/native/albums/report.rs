@@ -1,6 +1,6 @@
 //! Schema-version-1 album list/check report.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -10,6 +10,7 @@ use super::{
     grouping::{group_records, GroupingRecord, RecordGroup},
     index::{self, IndexState},
     registry::{AlbumEntry, AlbumRegistry, DiscoveryHealth},
+    tracks_sync::{self, AlbumTracksReport, TrackPlan},
     walk::{self, AlbumWalkState, WalkGroup, WalkLineState, WalkScope},
     write::folder_complete,
     AlbumDeclaration, AlbumFinding, AlbumIssueSeverity, TrackSelection,
@@ -126,6 +127,7 @@ pub(crate) struct AlbumReportEntry {
     pub(crate) last_record: Option<String>,
     pub(crate) index: IndexState,
     pub(crate) walk: AlbumWalkReport,
+    pub(crate) tracks: AlbumTracksReport,
     pub(crate) issues: Vec<AlbumIssue>,
 }
 
@@ -213,6 +215,7 @@ impl AlbumReportEntry {
             "last_record": self.last_record,
             "index": { "state": self.index.as_str() },
             "walk": self.walk.to_json(),
+            "tracks": self.tracks.to_json(),
             "issues": self.issues.iter().map(AlbumIssue::to_json).collect::<Vec<_>>(),
         })
     }
@@ -239,6 +242,7 @@ pub(crate) struct AlbumProjection {
     pub(crate) entry: AlbumReportEntry,
     pub(crate) index_plan: index::IndexPlan,
     pub(crate) walk_edits: Vec<FileEdit>,
+    pub(crate) track_plan: TrackPlan,
     pub(crate) io_errors: Vec<String>,
 }
 
@@ -299,6 +303,7 @@ impl AlbumReport {
                 "record_values_v1",
                 "record_walk_v1",
                 "record_walk_groups_v1",
+                "album_tracks_v1",
             ],
             "albums": self.albums.iter().map(AlbumReportEntry::to_json).collect::<Vec<_>>(),
             "catalogs": self.catalogs.iter().map(AlbumCatalogRecord::to_json).collect::<Vec<_>>(),
@@ -397,6 +402,23 @@ pub(crate) fn project_album_from_folder(
         .iter()
         .map(GroupingRecord::from_indexed)
         .collect();
+    let mut member_texts = HashMap::new();
+    for note in folder.notes() {
+        let path = note.relative_path.to_string_lossy().replace('\\', "/");
+        match std::fs::read_to_string(vault_root.join(&note.relative_path)) {
+            Ok(text) => {
+                member_texts.insert(path, text);
+            }
+            Err(error) => {
+                if !note.diagnostics.iter().any(|diagnostic| {
+                    diagnostic.code == RecordDiagnosticCode::NoteRead
+                }) {
+                    io_errors
+                        .push(format!("{path}: failed to read file: {error}"));
+                }
+            }
+        }
+    }
     let fields: Vec<AlbumField> = record_type
         .map(|record_type| {
             record_type
@@ -474,9 +496,18 @@ pub(crate) fn project_album_from_folder(
         declaration,
         folder,
         &[],
-        |relative| std::fs::read_to_string(vault_root.join(relative)).ok(),
+        |relative| member_texts.get(&relative.replace('\\', "/")).cloned(),
         WalkScope::All,
     );
+    let track_plan = tracks_sync::plan_tracks(
+        declaration,
+        &members,
+        &walk_plan.order,
+        &member_texts,
+        vault_root,
+        album_invalid || !complete,
+    );
+    io_errors.extend(track_plan.io_errors.iter().cloned());
     let mut walk_counts = AlbumWalkCounts {
         current: 0,
         missing: 0,
@@ -550,6 +581,7 @@ pub(crate) fn project_album_from_folder(
         .iter()
         .chain(plan.findings.iter())
         .chain(walk_findings.iter())
+        .chain(track_plan.findings.iter())
         .map(AlbumIssue::from_finding)
         .collect();
     issues.sort_by(|left, right| {
@@ -602,10 +634,12 @@ pub(crate) fn project_album_from_folder(
             last_record: grouping.last_record,
             index: plan.state,
             walk: walk_report,
+            tracks: track_plan.report.clone(),
             issues,
         },
         index_plan: plan,
         walk_edits: walk_plan.edits,
+        track_plan,
         io_errors,
     }
 }

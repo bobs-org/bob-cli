@@ -200,6 +200,13 @@ Choices field is included in schema order. Each declared choice gets a page,
 including values with no records. Choice keys are filenames and identity;
 choice labels are displayed as titles.
 
+Use `tracks: false` to disable tracks, or `tracks: [status, category]` to
+select fields. The list still follows schema order. An unknown or non-Choices
+field warns `album_tracks_invalid` and is skipped while valid entries apply;
+an invalid `tracks:` shape holds the album's tracks until corrected. Unsafe
+choice keys warn `album_track_key_unsafe` and are skipped. Keys must be one
+path-safe segment and cannot collide by ASCII case.
+
 `bob albums sync` is the only writer. Track pages are read-only projections:
 edit the records in the album, then sync to refresh their tracks. A track has
 `type: "[[track]]"`, an `album` link, `track_field`, `track_value`, `title`, and
@@ -236,6 +243,35 @@ preceding bytes after replacing each wikilink and embed with `[[]]`, so
 Obsidian link-target rewrites remain distinguishable from hand edits. The
 render is deterministic and does not include a clock or host name. Structural
 `bob records tidy` changes do not make a track's rendered bytes change.
+
+`bob albums list` and `bob albums check` include a `tracks` object for each
+album. Its `state` is `current`, `stale`, `held`, `off`, or `empty`; `selection`
+is `default`, `listed`, `off`, or `invalid`. `fields[]` reports each selected
+field and its track count. `items[]` follows field and choice declaration order
+and reports each page's member count and `current`, `missing`, `stale`, or
+`edited` state. `counts` summarizes those states and orphan files. The
+`album_tracks_v1` capability identifies this report contract.
+
+Missing and stale pages, plus obsolete pages whose trailer proves Bob wrote
+them, make the album's track state stale and warn `album_tracks_stale`.
+Hand-edited pages warn `album_track_edited` and are never overwritten; delete
+one to let sync regenerate it. An unowned Markdown file under `tracks/` warns
+`album_track_orphan` and is left alone. Invalid albums and invalid `tracks:`
+shapes hold track writes and deletes. Sync plans track creates, updates, and
+Bob-owned deletions in the same guarded transaction as indexes, record walks,
+and owner catalogs. Each record body and the track-directory membership are
+guarded through install, so an intervening edit or new file refuses the plan.
+The sync JSON marks these changes with `kind: "track"` and
+`action: "create"`, `"update"`, or `"delete"`; `counts.tracks` counts those
+changes. Dry-run diffs show an empty side for creates and deletes.
+
+Tracks refresh on nightly sync, the existing album frontmatter auto-sync, a
+manual `bob albums sync`, or when opening a stale or missing track in Obsidian.
+Record body edits do not trigger immediate refresh. A membership flip usually
+rewrites the affected track and any track whose tally or ring changed (typically
+one to four pages); a second sync is a no-op. To keep generated pages out of
+Obsidian's search and graph, add `/^[^/]+\/tracks\//` under **Settings → Files
+and links → Excluded files**.
 
 ### Tidying album titles
 

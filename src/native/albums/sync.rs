@@ -20,9 +20,12 @@ use super::{
     index::IndexState,
     registry::{AlbumRegistry, DiscoveryHealth},
     report::{self, AlbumIssue, AlbumReportEntry},
+    tracks_sync::TrackEdit,
     walk::{plan_album_walk, WalkScope},
 };
 use crate::native::{
+    capture::StagedTextFile,
+    host_catalog::txn::PlannedRemoval,
     host_catalog::{
         self, apply_and_commit, CommitInfo, FileEdit, PlannedTxn,
         ReadDependencies, TxnResult,
@@ -59,6 +62,7 @@ pub(crate) struct ChangedFile {
     pub(crate) before: String,
     pub(crate) after: String,
     pub(crate) kind: &'static str,
+    pub(crate) action: &'static str,
 }
 
 impl ChangedFile {
@@ -78,6 +82,8 @@ pub(crate) struct IndexSyncPlan {
     pub(crate) albums: Vec<AlbumReportEntry>,
     pub(crate) edits: Vec<FileEdit>,
     pub(crate) walk_edits: Vec<FileEdit>,
+    pub(crate) track_edits: Vec<TrackEdit>,
+    pub(crate) removals: Vec<PlannedRemoval>,
     pub(crate) dependencies: ReadDependencies,
     pub(crate) io_errors: Vec<String>,
 }
@@ -87,9 +93,18 @@ pub(crate) struct CombinedSyncPlan {
     pub(crate) albums: Vec<AlbumReportEntry>,
     pub(crate) catalogs: Vec<AlbumCatalogRecord>,
     pub(crate) changes: Vec<ChangedFile>,
-    pub(crate) edits: Vec<FileEdit>,
+    pub(crate) edits: Vec<PreparedEdit>,
+    pub(crate) removals: Vec<PlannedRemoval>,
     pub(crate) dependencies: ReadDependencies,
     pub(crate) io_errors: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedEdit {
+    edit: FileEdit,
+    kind: &'static str,
+    action: &'static str,
+    target_existed: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -190,7 +205,7 @@ impl SyncReport {
             "dry_run": self.dry_run,
             "changed": self.changes.iter().map(|change| change.path.clone()).collect::<Vec<_>>(),
             "changes": self.changes.iter().map(|change| {
-                let mut item = json!({"path": change.path, "action": "update", "kind": change.kind});
+                let mut item = json!({"path": change.path, "action": change.action, "kind": change.kind});
                 if self.dry_run {
                     item["diff"] = Value::String(change.diff());
                 }
@@ -208,6 +223,7 @@ impl SyncReport {
                 "errors": errors,
                 "warnings": warnings,
                 "walk_lines": self.changes.iter().filter(|change| change.kind == "walk").count(),
+                "tracks": self.changes.iter().filter(|change| change.kind == "track").count(),
             },
             "findings": findings,
             "io_errors": self.io_errors,
@@ -264,6 +280,8 @@ pub(crate) fn plan_indexes(
     let mut albums = Vec::with_capacity(registry.albums.len());
     let mut edits = Vec::new();
     let mut walk_edits = Vec::new();
+    let mut track_edits = Vec::new();
+    let mut removals = Vec::new();
     let mut io_errors = Vec::new();
     for album in &registry.albums {
         if let Some(contents) = &album.contents {
@@ -275,10 +293,18 @@ pub(crate) fn plan_indexes(
         let folder = catalog.folder(&album.declaration.stem);
         if folder.diagnostics().is_empty() {
             let members = folder.membership();
-            dependencies.insert_directory_membership(
-                PathBuf::from(folder.directory()),
-                folder.present().then_some(members),
-            );
+            if folder.present() {
+                dependencies.insert_directory_membership(
+                    PathBuf::from(folder.directory()),
+                    Some(members),
+                );
+            } else {
+                dependencies.insert_directory_membership_with_postimage(
+                    PathBuf::from(folder.directory()),
+                    None,
+                    Some(Vec::new()),
+                );
+            }
         }
         for note in folder.notes() {
             if !note.diagnostics.iter().any(|diagnostic| {
@@ -294,6 +320,9 @@ pub(crate) fn plan_indexes(
         let projection =
             report::project_album_from_folder(album, folder, vault);
         io_errors.extend(projection.io_errors);
+        dependencies.extend(projection.track_plan.dependencies.clone());
+        track_edits.extend(projection.track_plan.edits.clone());
+        removals.extend(projection.track_plan.removals.clone());
         if let Some(edit) = projection.index_plan.edit {
             edits.push(edit);
         }
@@ -324,6 +353,8 @@ pub(crate) fn plan_indexes(
         albums,
         edits,
         walk_edits,
+        track_edits,
+        removals,
         dependencies,
         io_errors,
     })
@@ -345,85 +376,143 @@ pub(crate) fn plan_sync(
         .into_iter()
         .cloned()
         .collect::<Vec<FileEdit>>();
-    let tagged: Vec<(FileEdit, &'static str)> = indexes
+    let tagged: Vec<PreparedEdit> = indexes
         .edits
         .into_iter()
-        .map(|edit| (edit, "index"))
-        .chain(indexes.walk_edits.into_iter().map(|edit| (edit, "walk")))
-        .chain(catalog_edits.into_iter().map(|edit| (edit, "catalog")))
+        .map(|edit| PreparedEdit {
+            edit,
+            kind: "index",
+            action: "update",
+            target_existed: true,
+        })
+        .chain(indexes.walk_edits.into_iter().map(|edit| PreparedEdit {
+            edit,
+            kind: "walk",
+            action: "update",
+            target_existed: true,
+        }))
+        .chain(catalog_edits.into_iter().map(|edit| PreparedEdit {
+            edit,
+            kind: "catalog",
+            action: "update",
+            target_existed: true,
+        }))
+        .chain(indexes.track_edits.into_iter().map(|track| PreparedEdit {
+            edit: track.edit,
+            kind: "track",
+            action: track.action,
+            target_existed: track.target_existed,
+        }))
         .collect();
-    let (edits, changes) = merge_edits(tagged);
+    let (edits, mut changes) = merge_edits(tagged);
+    let removals = indexes.removals;
+    for removal in &removals {
+        let path = removal
+            .target
+            .strip_prefix(vault)
+            .unwrap_or(&removal.target);
+        changes.push(ChangedFile {
+            path: slash(path),
+            before: String::from_utf8_lossy(&removal.original).into_owned(),
+            after: String::new(),
+            kind: "track",
+            action: "delete",
+        });
+    }
+    changes.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(CombinedSyncPlan {
         albums: indexes.albums,
         catalogs: catalogs.records(),
         changes,
         edits,
+        removals,
         dependencies,
         io_errors: indexes.io_errors,
     })
 }
 
 fn merge_edits(
-    tagged: Vec<(FileEdit, &'static str)>,
-) -> (Vec<FileEdit>, Vec<ChangedFile>) {
-    let mut by_path: BTreeMap<PathBuf, (FileEdit, &'static str)> =
-        BTreeMap::new();
-    for (edit, kind) in tagged {
+    tagged: Vec<PreparedEdit>,
+) -> (Vec<PreparedEdit>, Vec<ChangedFile>) {
+    let mut by_path: BTreeMap<PathBuf, PreparedEdit> = BTreeMap::new();
+    for prepared in tagged {
+        let edit = prepared.edit;
         match by_path.remove(&edit.path) {
             None => {
-                by_path.insert(edit.path.clone(), (edit, kind));
+                by_path.insert(
+                    edit.path.clone(),
+                    PreparedEdit { edit, ..prepared },
+                );
             }
-            Some((existing, existing_kind)) => {
+            Some(existing) => {
+                debug_assert_eq!(
+                    existing.kind, prepared.kind,
+                    "different sync edit kinds never share a host path"
+                );
                 debug_assert!(
-                    !(is_record_path(&existing.path)
+                    !(is_record_path(&existing.edit.path)
                         && !is_record_path(&edit.path)
-                        || !is_record_path(&existing.path)
+                        || !is_record_path(&existing.edit.path)
                             && is_record_path(&edit.path)),
                     "record walk hosts never collide with index/catalog hosts"
                 );
-                let merged_kind = if existing_kind == kind {
-                    kind
+                let merged_kind = if existing.kind == prepared.kind {
+                    prepared.kind
                 } else {
                     // Index and catalog hosts are distinct vault roots, and
                     // walk hosts are always record files, so a collision
                     // across kinds cannot happen; keep the first kind.
-                    existing_kind
+                    existing.kind
                 };
-                let merged = if existing.after == edit.before {
+                let merged = if existing.edit.after == edit.before {
                     FileEdit {
-                        path: existing.path,
-                        before: existing.before,
+                        path: existing.edit.path,
+                        before: existing.edit.before,
                         after: edit.after,
                     }
-                } else if edit.after == existing.before {
+                } else if edit.after == existing.edit.before {
                     FileEdit {
-                        path: existing.path,
+                        path: existing.edit.path,
                         before: edit.before,
-                        after: existing.after,
+                        after: existing.edit.after,
                     }
                 } else {
                     FileEdit {
-                        path: existing.path,
-                        before: existing.before,
+                        path: existing.edit.path,
+                        before: existing.edit.before,
                         after: edit.after,
                     }
                 };
-                by_path.insert(merged.path.clone(), (merged, merged_kind));
+                by_path.insert(
+                    merged.path.clone(),
+                    PreparedEdit {
+                        edit: merged,
+                        kind: merged_kind,
+                        action: existing.action,
+                        target_existed: existing.target_existed,
+                    },
+                );
             }
         }
     }
     let mut edits = Vec::with_capacity(by_path.len());
     let mut changes = Vec::with_capacity(by_path.len());
-    for (edit, kind) in by_path.into_values() {
+    for prepared in by_path.into_values() {
+        let edit = &prepared.edit;
         changes.push(ChangedFile {
             path: slash(&edit.path),
-            before: edit.before.clone(),
+            before: if prepared.action == "create" {
+                String::new()
+            } else {
+                edit.before.clone()
+            },
             after: edit.after.clone(),
-            kind,
+            kind: prepared.kind,
+            action: prepared.action,
         });
-        edits.push(edit);
+        edits.push(prepared);
     }
-    edits.sort_by(|left, right| left.path.cmp(&right.path));
+    edits.sort_by(|left, right| left.edit.path.cmp(&right.edit.path));
     changes.sort_by(|left, right| left.path.cmp(&right.path));
     (edits, changes)
 }
@@ -436,15 +525,25 @@ fn planned_txn(
     vault: &Path,
     plan: CombinedSyncPlan,
 ) -> PlannedTxn<SyncContext> {
-    let hosts = plan.edits.iter().map(|edit| edit.path.clone()).collect();
-    let files = host_catalog::staged_rewrites(vault, &plan.edits);
-    let count = files.len();
+    let verify_changes = plan.changes.clone();
+    let files = plan
+        .edits
+        .iter()
+        .map(|prepared| StagedTextFile {
+            target: vault.join(&prepared.edit.path),
+            target_existed: prepared.target_existed,
+            original_target: prepared.edit.before.clone(),
+            updated_target: prepared.edit.after.clone(),
+        })
+        .collect::<Vec<_>>();
+    let count = files.len() + plan.removals.len();
     let verify_vault = vault.to_path_buf();
-    let verify = Box::new(move || verify_current_hosts(&verify_vault, hosts));
+    let verify =
+        Box::new(move || verify_current_hosts(&verify_vault, verify_changes));
     PlannedTxn {
         files,
         appends: Vec::new(),
-        removals: Vec::new(),
+        removals: plan.removals,
         deps: plan.dependencies,
         subject: format!("albums: sync ({count} notes)"),
         verify,
@@ -460,7 +559,7 @@ fn planned_txn(
 
 fn verify_current_hosts(
     vault: &Path,
-    hosts: Vec<PathBuf>,
+    changes: Vec<ChangedFile>,
 ) -> Result<(), String> {
     let snapshot = VaultSnapshot::load(vault);
     let registry = AlbumRegistry::from_snapshot(vault, &snapshot);
@@ -472,8 +571,24 @@ fn verify_current_hosts(
     let report = report::build_report(&registry, &snapshot);
     let catalogs = catalog::plan_catalogs(&snapshot, &registry);
     let mut record_hosts: Vec<String> = Vec::new();
-    for host in hosts {
-        let key = host.to_string_lossy().replace('\\', "/");
+    for change in changes {
+        let key = change.path;
+        if change.kind == "track" {
+            if change.action == "delete" {
+                if vault.join(&key).exists() {
+                    return Err(format!("{key} still exists after the write"));
+                }
+            } else if !report
+                .albums
+                .iter()
+                .any(|album| album.tracks.item_state(&key) == Some("current"))
+            {
+                return Err(format!(
+                    "{key} is still not current after the write"
+                ));
+            }
+            continue;
+        }
         if let Some(album) =
             report.albums.iter().find(|album| album.path == key)
         {
@@ -561,6 +676,15 @@ fn report_of(result: TxnResult<SyncContext>) -> SyncReport {
     let mut catalogs = result.context.catalogs;
     if result.commit.is_some() {
         for album in &mut albums {
+            album.tracks.reconcile(&result.context.changes);
+            album.issues.retain(|issue| match issue.code {
+                "album_tracks_stale" => album.tracks.has_stale_work(),
+                "album_track_orphan" => {
+                    album.tracks.has_handmade_orphan(&issue.path)
+                }
+                "album_track_edited" => album.tracks.is_edited(&issue.path),
+                _ => true,
+            });
             if result
                 .context
                 .changes
@@ -739,16 +863,18 @@ pub(crate) fn print_human(report: &SyncReport) {
             }
         }
     }
+    print_track_findings(report, &styler);
     if report.dry_run {
         for change in &report.changes {
             print!("{}", color_diff(&change.diff(), &styler));
         }
+        print_track_summaries(&report.changes);
         if report.changes.is_empty()
             && report.failure.is_none()
             && !report.damaged()
         {
             println!(
-                "{} album indexes and catalogs are current",
+                "{} album indexes, catalogs, and tracks are current",
                 styler.green("✓")
             );
         } else if !report.changes.is_empty() {
@@ -786,6 +912,7 @@ pub(crate) fn print_human(report: &SyncReport) {
             {
                 println!("  {}", change.path);
             }
+            print_track_summaries(&report.changes);
             let mut walk_by_album: BTreeMap<&str, usize> = BTreeMap::new();
             for change in
                 report.changes.iter().filter(|change| change.kind == "walk")
@@ -805,7 +932,7 @@ pub(crate) fn print_human(report: &SyncReport) {
         }
         None if !report.damaged() => {
             println!(
-                "{} album indexes and catalogs are current",
+                "{} album indexes, catalogs, and tracks are current",
                 styler.green("✓")
             );
         }
@@ -813,6 +940,49 @@ pub(crate) fn print_human(report: &SyncReport) {
     }
     for warning in &report.warnings {
         println!("{} {warning}", styler.yellow("!"));
+    }
+}
+
+fn print_track_findings(report: &SyncReport, styler: &Styler) {
+    for issue in report.albums.iter().flat_map(|album| &album.issues) {
+        if issue.code.starts_with("album_track")
+            && issue.severity == super::AlbumIssueSeverity::Warning
+        {
+            println!(
+                "{} {} [{}] {}",
+                styler.yellow("!"),
+                issue.path,
+                issue.code,
+                issue.message
+            );
+        }
+    }
+}
+
+fn print_track_summaries(changes: &[ChangedFile]) {
+    let mut by_album: BTreeMap<&str, [usize; 3]> = BTreeMap::new();
+    for change in changes.iter().filter(|change| change.kind == "track") {
+        let album =
+            change.path.split("/tracks/").next().unwrap_or(&change.path);
+        let counts = by_album.entry(album).or_default();
+        match change.action {
+            "create" => counts[0] += 1,
+            "update" => counts[1] += 1,
+            "delete" => counts[2] += 1,
+            _ => {}
+        }
+    }
+    for (album, counts) in by_album {
+        let total = counts.iter().sum::<usize>();
+        let mut details = Vec::new();
+        for (count, verb) in
+            counts.into_iter().zip(["created", "updated", "deleted"])
+        {
+            if count > 0 {
+                details.push(format!("{count} {verb}"));
+            }
+        }
+        println!("  {album} — {total} tracks ({})", details.join(", "));
     }
 }
 
@@ -871,16 +1041,20 @@ mod tests {
     }
 
     #[test]
-    fn record_frontmatter_is_guarded_but_its_body_is_not() {
+    fn full_record_bytes_and_frontmatter_are_guarded() {
         let (_temp, vault) = fixture();
-        let plan = planned(&vault);
+        let transaction = planned_txn(&vault, planned(&vault));
         fs::write(
             vault.join("eat/one.md"),
             RECORD.replace("# One", "A longer body\n# One"),
         )
         .expect("body edit");
-        assert!(plan.dependencies.validate(&vault).is_ok());
+        let error = apply_and_commit(&vault, &Vec::new(), transaction)
+            .expect_err("body edit invalidates the full-byte track input");
+        assert_eq!(error.code, "stale_note");
+        assert!(!vault.join("eat/tracks/status/to_try.md").exists());
 
+        let plan = planned(&vault);
         fs::write(
             vault.join("eat/one.md"),
             RECORD.replace("status: to_try", "status: liked"),

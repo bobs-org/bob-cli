@@ -13,6 +13,7 @@ pub(crate) mod report;
 pub(crate) mod sync;
 pub(crate) mod tidy;
 pub(crate) mod tracks;
+pub(crate) mod tracks_sync;
 pub(crate) mod update;
 pub(crate) mod walk;
 pub(crate) mod write;
