@@ -164,9 +164,9 @@ where the Task Link picker opens. A '- .' or '- ;' first-level bullet in a \
 sealed project-note item becomes '- ^' or '- :' where the Move picker would \
 open, and '- ^.' becomes '- ^^'. Typing '.' after a space or tab that \
 follows body text becomes '@' wherever a bare '@' would open route completion \
-and the item is not already routed. At an empty item start, '.' becomes '#' \
-where the swapped '#' opens task_type; spaces or tabs may follow the caret. \
-A continuation line or a '.' before existing title text stays literal. \
+and the item is not already routed. At an empty item start, '.' becomes '@' \
+where the swapped '@' opens route completion; spaces or tabs may follow the \
+caret. A continuation line or a '.' before existing title text stays literal. \
 Other later lines of the same item stay literal. Bullet-body starts stay literal \
 except for the first-level Work Log star alias below; checkbox starts, glued \
 words, unclosed backtick spans, wikilinks, and positions with no route field \
@@ -199,8 +199,8 @@ a typed '#' converge on the same menu. Whole-draft '/query' and '//query' open \
 Go To Tasks and Go To Notes. Typing '\\' becomes '%' wherever a bare '%' would \
 open the directive menu: at either edge of an item line with only other \
 markers between it and that edge. A '\\' at a line start does not become '%'. \
-At an empty item start, '\\' becomes '@' where the swapped '@' opens route \
-completion; spaces or tabs may follow the caret. A continuation line or a \
+At an empty item start, '\\' becomes '#' where the swapped '#' opens \
+task_type; spaces or tabs may follow the caret. A continuation line or a \
 '\\' before existing title text stays literal, so '\\#fix' keeps its escape. \
 Glued to a word, doubled after another '\\', or anywhere the swapped '%' \
 would not open that menu stays literal. For example, 'Buy milk \\' becomes \
@@ -296,8 +296,8 @@ never absorbs either: a bare `@@` on the line is left untouched with an \
 Typing tips (requires --cursor): when nothing changed, the JSON \
 'sigil_alias_tip' field says whether an unshifted alias key would have typed \
 the sigil that ends at --cursor. bob proves it by swapping each candidate \
-key ('.' or '\\' for '@', '.' for '^' '&', ';' for ':' '*', ',' for '+', '=' for '~', '/' \
-or '.' for '#', '\\' for '%') in for the sigil and running the whole rewrite; a key counts \
+key ('.' for '@', '.' for '^' '&', ';' for ':' '*', ',' for '+', '=' for '~', '/' \
+or '\\' for '#', '\\' for '%') in for the sigil and running the whole rewrite; a key counts \
 only when that forward rewrite yields exactly TEXT with the caret unchanged. \
 The object carries the lesson 'id', the 'sigil', the preferred 'keys', the \
 sigil's UTF-8 byte 'range', and an optional 'where' phrase. An explicit null \
@@ -307,8 +307,8 @@ the sigil alias rule also carries an 'alias' object with its 'id', 'key', \
 and 'sigil'. For a typed `- #` in a notebook body the proof uses the same \
 notebook read, so the tip teaches `/`. For a typed `@eat#` after an album \
 route the proof uses the same album-head read, so the tip stays silent. \
-A typed '#' at an empty item start teaches '.'; after body text it teaches \
-'/'. A typed '@' at an empty item start teaches '\\'. Human output keeps 'no rewrite' \
+A typed '#' at an empty item start teaches '\\'; after body text it teaches \
+'/'. A typed '@' at an empty item start teaches '.'. Human output keeps 'no rewrite' \
 and adds one dim 'tip' line.\n\n\
 These assists are editor-only: 'bob capture' and 'bob capture-parse' keep \
 the literal TEXT, so '@file:id^' is not silently rewritten there. Only a \

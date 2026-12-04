@@ -215,8 +215,8 @@ those refs. It never writes to the vault or reads the clipboard, and takes no \
 --bob-dir. A '%c' directive still succeeds without reading the clipboard.\n\n\
 Success JSON reports `grammar: 43` for the capture-language revision while \
 `schema_version` stays 1. Whole-draft `/` opens Go To Tasks, and `//` opens Go To Notes; \
-backslash queries are ordinary capture text. At an empty task-item start, `.` types `#`; \
-`/` is not an item-start alias. An admitted requirement bullet's checkbox (`[ ] ` \
+backslash queries are ordinary capture text. At an empty task-item start, `.` types `@` and \
+`\\` types `#`; `/` is not an item-start alias. An admitted requirement bullet's checkbox (`[ ] ` \
 under a task or requirement) reports a `req_marker` span with its \
 requirement `depth`; refused positions report `req_in_drawer`, \
 `req_parent`, `req_state`, or `req_depth` on the bullet's line, and \

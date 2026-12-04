@@ -10,8 +10,8 @@ use super::*;
 /// reverse check through `assert_alias_applied`.
 const FORWARD_FIXTURES: &[(&str, AliasId)] = &[
     ("Buy milk .", AliasId::RouteAfterText),
-    ("\\", AliasId::RouteItemStart),
-    (".", AliasId::HashItemStart),
+    (".", AliasId::RouteItemStart),
+    ("\\", AliasId::HashItemStart),
     ("Buy milk /", AliasId::HashMenu),
     ("Buy milk \\", AliasId::DirectiveMenu),
     ("@errands.", AliasId::BlockIdAfterRoute),
@@ -171,28 +171,28 @@ fn sigil_alias_tip_proves_each_positive_row() {
         (
             "#",
             AliasId::HashItemStart,
-            &["."],
+            &["\\"],
             '#',
             Some("at an item start"),
         ),
         (
             "Buy milk\n\n#",
             AliasId::HashItemStart,
-            &["."],
+            &["\\"],
             '#',
             Some("at an item start"),
         ),
         (
             "@",
             AliasId::RouteItemStart,
-            &["\\"],
+            &["."],
             '@',
             Some("at an item start"),
         ),
         (
             "Buy milk\n\n@",
             AliasId::RouteItemStart,
-            &["\\"],
+            &["."],
             '@',
             Some("at an item start"),
         ),
@@ -269,20 +269,20 @@ fn work_log_star_does_not_offer_a_typing_tip() {
 }
 
 #[test]
-fn item_start_at_teaches_backslash_not_dot() {
+fn item_start_at_teaches_dot_not_backslash() {
     let tip = tip_at_end("@").expect("item-start @ tip");
     assert_eq!(tip.id, AliasId::RouteItemStart);
-    assert_eq!(tip.keys, ["\\"]);
+    assert_eq!(tip.keys, ["."]);
     assert_eq!(tip.position, Some("at an item start"));
     let later = tip_at_end("Buy milk\n\n@").expect("later-item @ tip");
     assert_eq!(later.id, AliasId::RouteItemStart);
-    assert_eq!(later.keys, ["\\"]);
+    assert_eq!(later.keys, ["."]);
 }
 
 #[test]
 fn sigil_alias_tip_keeps_only_the_keys_the_forward_rewrite_accepts() {
-    // `/` stays literal inside a `=` split and a wikilink note path, and the
-    // `\` fallback is gone: no key would have typed `#` there, so no tip.
+    // `/` stays literal inside a `=` split and a wikilink note path, and
+    // neither is an item start: no key would have typed `#` there, so no tip.
     for raw in ["=*fix#", "=#", "[[folder#"] {
         assert!(tip_at_end(raw).is_none(), "{raw:?}");
     }

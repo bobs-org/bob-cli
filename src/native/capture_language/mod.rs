@@ -104,8 +104,9 @@ mod type_marker;
 /// double-backslash queries for note_goto; slash queries were prose again,
 /// and an empty-item-start slash aliased #.
 /// Revision 43 restores whole-draft `/query` and `//query` Go To, with
-/// `\query` and `\\query` as prose. An empty item start's `.` types `#`;
-/// `/` and `\` never alias at a line start.
+/// `\query` and `\\query` as prose. The item-start alias keys are
+/// rewrite-only: an empty item start's `.` types `@` and `\` types `#`;
+/// `/` never aliases at a line start.
 pub(crate) const GRAMMAR_REVISION: u32 = 43;
 
 #[cfg(test)]
