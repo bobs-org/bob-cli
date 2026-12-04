@@ -26,6 +26,7 @@ use crate::native::{
     records::{schema::RecordType, yaml_string_scalar},
 };
 
+// Stay at 1 so existing signed pages classify Stale and the next sync adds `parent`.
 const TRACK_VERSION: u32 = 1;
 
 /// State of one exact planned track path.
@@ -51,12 +52,11 @@ pub(crate) fn render_track(
     let field = record_type
         .field(&membership.field)
         .expect("track membership names a declared field");
+    let album_link = yaml_string_scalar(&format!("[[{}]]", declaration.stem));
     let mut out = String::from("---\n");
+    out.push_str(&format!("parent: {album_link}\n"));
     out.push_str(&format!("type: {}\n", yaml_string_scalar("[[track]]")));
-    out.push_str(&format!(
-        "album: {}\n",
-        yaml_string_scalar(&format!("[[{}]]", declaration.stem))
-    ));
+    out.push_str(&format!("album: {album_link}\n"));
     out.push_str(&format!(
         "track_field: {}\n",
         yaml_string_scalar(&membership.field)
@@ -915,6 +915,23 @@ mod tests {
                 .expect("one closed YAML frontmatter block");
         let yaml = frontmatter.join("\n");
         assert_eq!(serde_yaml::Deserializer::from_str(&yaml).count(), 1);
+        let first = frontmatter.first().expect("first frontmatter key");
+        assert!(
+            first.starts_with("parent:"),
+            "first frontmatter key should be parent, got {first}"
+        );
+        let mapping: serde_yaml::Mapping =
+            serde_yaml::from_str(&yaml).expect("frontmatter mapping");
+        let parent = mapping
+            .get(serde_yaml::Value::String("parent".into()))
+            .and_then(serde_yaml::Value::as_str)
+            .expect("parent string");
+        let album = mapping
+            .get(serde_yaml::Value::String("album".into()))
+            .and_then(serde_yaml::Value::as_str)
+            .expect("album string");
+        assert_eq!(parent, album);
+        assert!(parent.starts_with("[[") && parent.ends_with("]]"));
         for line in rendered.lines() {
             assert!(
                 crate::native::collect_done::block_id_occurrences_in_text(line)

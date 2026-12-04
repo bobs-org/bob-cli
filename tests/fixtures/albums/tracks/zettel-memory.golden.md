@@ -1,4 +1,5 @@
 ---
+parent: "[[sase_blog_zettel]]"
 type: "[[track]]"
 album: "[[sase_blog_zettel]]"
 track_field: section

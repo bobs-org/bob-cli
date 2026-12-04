@@ -1,4 +1,5 @@
 ---
+parent: "[[eat]]"
 type: "[[track]]"
 album: "[[eat]]"
 track_field: status

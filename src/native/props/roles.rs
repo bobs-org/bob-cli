@@ -900,6 +900,7 @@ mod tests {
         for key in [
             "title",
             "album",
+            "parent",
             "track_field",
             "track_value",
             "aliases",

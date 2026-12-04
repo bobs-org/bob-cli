@@ -210,10 +210,11 @@ path-safe segment and cannot collide by ASCII case.
 
 `bob albums sync` is the only writer. Track pages are read-only projections:
 edit the records in the album, then sync to refresh their tracks. A track has
-`type: "[[track]]"`, an `album` link, `track_field`, `track_value`, `title`, and
-one alias made from the album, field, and choice labels. It has no `parent`.
-Its walk line links to the previous and next declared choice and back to the
-album. One-value fields link only to the album.
+`parent` linking to the album, `type: "[[track]]"`, an `album` link,
+`track_field`, `track_value`, `title`, and one alias made from the album, field,
+and choice labels. Pages written before this change read as stale, and the next
+sync adds `parent`. Its walk line links to the previous and next declared choice
+and back to the album. One-value fields link only to the album.
 
 The `[!track]` callout has three lines: a title containing only the record
 tally; a sentence describing the selected value (`Every <noun> in <album>

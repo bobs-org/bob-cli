@@ -270,7 +270,11 @@ fn track_sync_creates_all_choices_once_and_reports_json() {
             vault.join(format!("eat/tracks/status/{choice}.md")),
         )
         .expect("track file");
-        assert!(track.contains("type: \"[[track]]\""), "{track}");
+        assert!(
+            track
+                .starts_with("---\nparent: \"[[eat]]\"\ntype: \"[[track]]\"\n"),
+            "{track}"
+        );
         assert!(track.contains("[!track]"), "{track}");
         if choice == "to_try" {
             assert!(track.contains("## One"), "{track}");
@@ -278,6 +282,24 @@ fn track_sync_creates_all_choices_once_and_reports_json() {
     }
     assert_eq!(payload["albums"][0]["tracks"]["state"], "current");
     assert_eq!(payload["albums"][0]["tracks"]["counts"]["current"], 2);
+    assert_eq!(payload["albums"][0]["records"], 1);
+    assert_eq!(payload["counts"]["records"], 1);
+    assert!(
+        !payload["albums"][0]["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["code"] == "album_child_reparent"),
+        "{payload:?}"
+    );
+    assert!(
+        !payload["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["code"] == "album_child_reparent"),
+        "{payload:?}"
+    );
 
     let second = run(&vault, &temp, &["sync", "-f", "json"]);
     assert_eq!(second.status.code(), Some(0), "{}", format_output(&second));
@@ -428,6 +450,52 @@ fn valid_legacy_track_is_stale_and_sync_rewrites_its_header() {
     assert!(!rewritten.contains(
         "> [!track] 1 restaurant Every restaurant in [[eat|Restaurants]]"
     ));
+}
+
+#[test]
+fn valid_parentless_track_is_stale_and_sync_adds_its_parent() {
+    let temp = TempDir::new("album-track-parentless");
+    let vault = tracks_fixture(&temp);
+    let initial = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(
+        initial.status.code(),
+        Some(0),
+        "{}",
+        format_output(&initial)
+    );
+
+    let path = vault.join("eat/tracks/status/to_try.md");
+    let current = fs::read_to_string(&path).expect("generated track");
+    let (content, _) = current
+        .split_once("<!-- bob:track v1 sha256:")
+        .expect("track trailer");
+    let parentless_content = content.replace("parent: \"[[eat]]\"\n", "");
+    assert_ne!(parentless_content, content);
+    assert!(!parentless_content.contains("parent:"));
+    let parentless = format!(
+        "{parentless_content}<!-- bob:track v1 sha256:{} -->\n",
+        link_blind_track_digest(&parentless_content)
+    );
+    write(&vault, "eat/tracks/status/to_try.md", &parentless);
+    commit_all(&vault, "restore parentless track");
+
+    let listed = run(&vault, &temp, &["list", "-f", "json"]);
+    assert_eq!(listed.status.code(), Some(0), "{}", format_output(&listed));
+    assert_eq!(
+        json(&listed)["albums"][0]["tracks"]["items"][0]["state"],
+        "stale"
+    );
+
+    let refreshed = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(
+        refreshed.status.code(),
+        Some(0),
+        "{}",
+        format_output(&refreshed)
+    );
+    assert_eq!(json(&refreshed)["counts"]["tracks"], 1);
+    let rewritten = fs::read_to_string(path).expect("rewritten track");
+    assert!(rewritten.contains("parent: \"[[eat]]\""), "{rewritten}");
 }
 
 #[test]

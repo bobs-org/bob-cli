@@ -46,7 +46,8 @@ no record matches it. Other field kinds never make tracks.
 Each page gathers matching records in the album's walk order. Every record has one H2,
 a meta line whose link opens the source record, an optional featured text field,
 and its body with headings nested below that H2 and generated chrome removed.
-`type: "[[track]]"` and `album:` identify the page; it has no `parent`.
+`type: "[[track]]"` and `album:` identify the page, and `parent` links to its
+album, like a record's.
 Bob's CLI resolves track links by their full vault-relative path.
 
 `bob albums sync` generates and refreshes tracks. Nightly work, plugin frontmatter

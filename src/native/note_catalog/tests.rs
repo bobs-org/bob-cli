@@ -745,7 +745,7 @@ fn track_kind_ranks_with_records_and_carries_album_field_detail() {
     md(
         root,
         "eat/tracks/status/liked.md",
-        "---\ntype: \"[[track]]\"\nalbum: \"[[eat]]\"\ntrack_field: status\ntrack_value: liked\ntitle: 💚 Liked\naliases:\n  - Eat · Status · 💚 Liked\n---\n",
+        "---\nparent: \"[[eat]]\"\ntype: \"[[track]]\"\nalbum: \"[[eat]]\"\ntrack_field: status\ntrack_value: liked\ntitle: 💚 Liked\naliases:\n  - Eat · Status · 💚 Liked\n---\n",
     );
     let catalog = scan(root);
     let track = catalog

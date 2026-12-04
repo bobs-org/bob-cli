@@ -671,10 +671,12 @@ fn cached_parent_link(contents: &str) -> Option<String> {
     }
 }
 
-/// Album Tracks intentionally have no `parent:` key, so use their validated
-/// `album:` link as the start of the ordinary parent-chain walk for reference
-/// snapshots. This keeps generated pages out of album membership while still
-/// filing their reading task under the album's owner.
+/// Album Tracks name their album in both `parent:` and `album:`. The hop
+/// reads `album:` so pages written before the parent key, and parentless
+/// edited pages, resolve the same way. It also checks that the target is an
+/// album, then continues the ordinary parent-chain walk. This keeps
+/// generated pages out of album membership while still filing their reading
+/// task under the album's owner.
 fn cached_track_album_link(contents: &str) -> Option<String> {
     let frontmatter = parse_frontmatter(contents)?;
     if !frontmatter_has_type(&frontmatter, "[[track]]") {
@@ -762,6 +764,8 @@ mod tests {
         "---\ntype: '[[project]]'\nstatus: canceled\n---\n# Gone\n";
     const ALBUM: &str = "---\ntype: [[album]]\n---\n# Album\n";
     const TRACK: &str = "---\ntype: [[track]]\nalbum: [[eat]]\n---\n# Track\n";
+    const TRACK_WITH_PARENT: &str =
+        "---\nparent: [[eat]]\ntype: [[track]]\nalbum: [[eat]]\n---\n# Track\n";
     const RECORD: &str =
         "---\ntype: [[record]]\nparent: [[Album]]\n---\n# Record\n";
 
@@ -1074,6 +1078,29 @@ mod tests {
                 "---\ntype: [[album]]\nparent: [[Cash]]\n---\n# Eat\n",
             ),
             ("eat/tracks/category/coffee.md", TRACK),
+        ]);
+        let mut store = vault.filesystem_store();
+        let SnapshotTarget::VaultNote(track) =
+            classify_target(&mut store, "eat/tracks/category/coffee")
+                .expect("classify track")
+        else {
+            panic!("expected vault track");
+        };
+        let inferred =
+            default_parent(&mut store, &track).expect("album owner ancestor");
+        assert_eq!(inferred.resolved.route, "Cash");
+        assert_eq!(inferred.reason, "ancestor Cash");
+    }
+
+    #[test]
+    fn default_parent_follows_album_ancestry_for_tracks_with_parent() {
+        let vault = SyntheticVault::new(&[
+            ("Cash.md", AREA),
+            (
+                "eat.md",
+                "---\ntype: [[album]]\nparent: [[Cash]]\n---\n# Eat\n",
+            ),
+            ("eat/tracks/category/coffee.md", TRACK_WITH_PARENT),
         ]);
         let mut store = vault.filesystem_store();
         let SnapshotTarget::VaultNote(track) =

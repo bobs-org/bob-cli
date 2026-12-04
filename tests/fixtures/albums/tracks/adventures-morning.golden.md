@@ -1,4 +1,5 @@
 ---
+parent: "[[adventures]]"
 type: "[[track]]"
 album: "[[adventures]]"
 track_field: slot
