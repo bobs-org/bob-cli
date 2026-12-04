@@ -1,7 +1,7 @@
 ---
 title: 📇 Synthetic Album · 2026-12-03
 bob-snapshot: true
-bob-kicker: ALBUM · AREA
+bob-kicker: ALBUM · FOOD
 bob-display-title: 📇 Synthetic Album
 bob-dek: A synthetic grouped collection\.
 bob-meta:
@@ -75,43 +75,43 @@ No zettels yet \(2\)\: 🛠️ Tools · 🎨 Art
 ## Place 00 {#rec-r00 .bob-record .bob-row}
 
 ::: {.bob-record-meta}
-[🌱 Seed]{.chip} · District downtown ·  [↗](<#rec-r00>)
+[🌱 Seed]{.chip} · District downtown ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr00.md>)
 :::
 
 ## Place 01 {#rec-r01 .bob-record .bob-row}
 
 ::: {.bob-record-meta}
-[🌱 Seed]{.chip} · District downtown ·  [↗](<#rec-r01>)
+[🌱 Seed]{.chip} · District downtown ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr01.md>)
 :::
 
 ## Place 02 {#rec-r02 .bob-record .bob-row}
 
 ::: {.bob-record-meta}
-[🌱 Seed]{.chip} · District downtown ·  [↗](<#rec-r02>)
+[🌱 Seed]{.chip} · District downtown ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr02.md>)
 :::
 
 ## Place 03 {#rec-r03 .bob-record .bob-row}
 
 ::: {.bob-record-meta}
-[🌱 Seed]{.chip} · District downtown ·  [↗](<#rec-r03>)
+[🌱 Seed]{.chip} · District downtown ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr03.md>)
 :::
 
 ## Place 04 {#rec-r04 .bob-record .bob-row}
 
 ::: {.bob-record-meta}
-[🌱 Seed]{.chip} · District downtown ·  [↗](<#rec-r04>)
+[🌱 Seed]{.chip} · District downtown ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr04.md>)
 :::
 
 ## Place 05 {#rec-r05 .bob-record .bob-row}
 
 ::: {.bob-record-meta}
-[🌱 Seed]{.chip} · District downtown ·  [↗](<#rec-r05>)
+[🌱 Seed]{.chip} · District downtown ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr05.md>)
 :::
 
 ## Place 06 {#rec-r06 .bob-record .bob-row}
 
 ::: {.bob-record-meta}
-[🌱 Seed]{.chip} · District downtown ·  [↗](<#rec-r06>)
+[🌱 Seed]{.chip} · District downtown ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr06.md>)
 :::
 
 [uptown]{.bob-subgroup}
@@ -119,31 +119,31 @@ No zettels yet \(2\)\: 🛠️ Tools · 🎨 Art
 ## Place 07 {#rec-r07 .bob-record .bob-row}
 
 ::: {.bob-record-meta}
-[🌱 Seed]{.chip} · District uptown ·  [↗](<#rec-r07>)
+[🌱 Seed]{.chip} · District uptown ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr07.md>)
 :::
 
 ## Place 08 {#rec-r08 .bob-record .bob-row}
 
 ::: {.bob-record-meta}
-[🌱 Seed]{.chip} · District uptown ·  [↗](<#rec-r08>)
+[🌱 Seed]{.chip} · District uptown ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr08.md>)
 :::
 
 ## Place 09 {#rec-r09 .bob-record .bob-row}
 
 ::: {.bob-record-meta}
-[🌱 Seed]{.chip} · District uptown ·  [↗](<#rec-r09>)
+[🌱 Seed]{.chip} · District uptown ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr09.md>)
 :::
 
 ## Place 10 {#rec-r10 .bob-record .bob-row}
 
 ::: {.bob-record-meta}
-[🌱 Seed]{.chip} · District uptown ·  [↗](<#rec-r10>)
+[🌱 Seed]{.chip} · District uptown ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr10.md>)
 :::
 
 ## Place 11 {#rec-r11 .bob-record .bob-row}
 
 ::: {.bob-record-meta}
-[🌱 Seed]{.chip} · District uptown ·  [↗](<#rec-r11>)
+[🌱 Seed]{.chip} · District uptown ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr11.md>)
 :::
 
 [No District]{.bob-subgroup}
@@ -151,5 +151,5 @@ No zettels yet \(2\)\: 🛠️ Tools · 🎨 Art
 ## Place 12 {#rec-r12 .bob-record .bob-row}
 
 ::: {.bob-record-meta}
-[🌱 Seed]{.chip} ·  [↗](<#rec-r12>)
+[🌱 Seed]{.chip} ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr12.md>)
 :::

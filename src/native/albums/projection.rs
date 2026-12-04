@@ -313,7 +313,7 @@ fn classify_member_values(
             }
             continue;
         }
-        match validate_literal_values(field, &inputs, snapshot_date) {
+        match validate_literal_values(field, inputs, snapshot_date) {
             Ok(value) => {
                 if featured_keys.contains(&field.key) {
                     match &value {

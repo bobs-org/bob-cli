@@ -3629,6 +3629,12 @@ fn album_omitted_line(
     if album.counters.hidden_keys > 0 {
         parts.push(format!("{} hidden keys", album.counters.hidden_keys));
     }
+    if album.counters.walk_lines_removed > 0 {
+        parts.push(format!(
+            "{} walk lines removed",
+            album.counters.walk_lines_removed
+        ));
+    }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 

@@ -2789,11 +2789,42 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             crate::native::highlights_ref::pdf_dests::named_dest_pages(
                 &document,
             );
-        for record in records {
+        for record in &records {
             assert!(
-                destinations.contains_key(&record),
+                destinations.contains_key(record),
                 "record destination {record} exists: {destinations:?}"
             );
+        }
+        // Every record's source arrow is an Obsidian URI action: one per
+        // record, read with lopdf. Titles earn no return pill. Field values
+        // may add further Obsidian URIs (the synthetic district does).
+        let obsidian_uris = document
+            .objects
+            .values()
+            .filter(|object| format!("{object:?}").contains("obsidian://"))
+            .count();
+        assert!(
+            obsidian_uris >= records.len(),
+            "one Obsidian URI action per record: {obsidian_uris} vs {}",
+            records.len()
+        );
+        match &outcome.report {
+            super::super::super::return_links::ReportOutcome::Report(
+                report,
+            ) => {
+                // Same-album body jumps earn pills; record titles do not.
+                // Synthetic has two same-album jumps in r3 (r1 and r1#Details)
+                // plus one same-album field jump (r1 district -> r2).
+                assert!(
+                    report.paired >= 2,
+                    "same-album jumps pair: {report:?}"
+                );
+                assert!(
+                    report.dead.is_empty(),
+                    "no dead internal links: {report:?}"
+                );
+            }
+            other => panic!("expected return-link report, got {other:?}"),
         }
     }
 
@@ -2831,6 +2862,123 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             walk(document, outlines, &mut out);
         }
         out
+    }
+
+    #[test]
+    fn album_group_subgroup_orphans_stay_with_first_record() {
+        if super::super::super::create::pandoc_command().is_none() {
+            eprintln!("skipping orphan render: pandoc is required");
+            return;
+        }
+        if std::process::Command::new("xelatex")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping orphan render: xelatex is required");
+            return;
+        }
+        if skip_if_missing_note_profile_packages("orphan render") {
+            return;
+        }
+        if std::process::Command::new("pdftotext")
+            .arg("-v")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping orphan render: pdftotext is required");
+            return;
+        }
+        let temp = tempfile::tempdir().expect("tempdir");
+        let scratch = temp.path().join("scratch");
+        fs::create_dir_all(&scratch).expect("scratch");
+        stage_synthetic_image(&scratch);
+        let filters = write_filters_for_render(&scratch);
+        // Many compact rows force group and subgroup openers near page
+        // bottoms. One row per record keeps the fixture dense.
+        let mut projected = String::from(
+            "---\ntitle: Orphan Album · 2026-12-03\nbob-snapshot: true\nbob-kicker: ALBUM · AREA\nbob-display-title: Orphan Album\nbob-meta:\n- 30 rows\nbob-stats: []\nbob-snapshot-line: Snapshot of Orphan Album · orphan · Dec 3, 2026\nbob-footer: Orphan Album · Dec 3, 2026\nbob-glyph-table: glyphs.lua\nbob-return-links: true\nbob-kind: album\n---\n\n::: {.bob-contents}\n- [Group A](#grp-a)\n  - [Row 00](#rec-row-00)\n- [Group B](#grp-b)\n  - [Row 15](#rec-row-15)\n:::\n\n",
+        );
+        for (group, range) in [("A", 0..15), ("B", 15..30)] {
+            projected.push_str(&format!(
+                "# Group {group} {{#grp-{} .bob-group kicker=\"Section 1 of 2 · 15 rows\"}}\n\n",
+                group.to_lowercase()
+            ));
+            for index in range {
+                let subgroup = if index % 5 == 0 {
+                    format!("[Sub {index:02}]{{.bob-subgroup}}\n\n")
+                } else {
+                    String::new()
+                };
+                projected.push_str(&subgroup);
+                projected.push_str(&format!(
+                    "## Row {index:02} {{#rec-row-{index:02} .bob-record .bob-row}}\n\n::: {{.bob-record-meta}} Row meta {index:02} · \u{a0}[\u{2197}](obsidian://open?vault=test&file=row.md) :::\n\n"
+                ));
+            }
+        }
+        let outcome =
+            render_note_pdf(&projected, &scratch, &filters, &test_meta())
+                .expect("render orphan fixture");
+        assert!(
+            outcome.warnings.is_empty(),
+            "no overfull and no tripwire: {:?}",
+            outcome.warnings
+        );
+        let pages = crate::native::highlights_ref::pdf_dests::named_dest_pages(
+            &lopdf::Document::load(&outcome.pdf).expect("load orphan PDF"),
+        );
+        assert!(!pages.is_empty(), "destinations exist");
+        let page_count = std::process::Command::new("pdfinfo")
+            .arg(&outcome.pdf)
+            .output()
+            .expect("pdfinfo");
+        let info = String::from_utf8_lossy(&page_count.stdout).into_owned();
+        let total: usize = info
+            .lines()
+            .find(|line| line.starts_with("Pages:"))
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|value| value.parse().ok())
+            .expect("page count");
+        for page in 1..=total {
+            let out = std::process::Command::new("pdftotext")
+                .args([
+                    "-layout",
+                    "-f",
+                    &page.to_string(),
+                    "-l",
+                    &page.to_string(),
+                    outcome.pdf.to_string_lossy().as_ref(),
+                    "-",
+                ])
+                .output()
+                .expect("pdftotext page");
+            assert!(out.status.success(), "pdftotext page {page}");
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            let lines: Vec<&str> = text
+                .lines()
+                .map(str::trim_end)
+                .filter(|line| !line.trim().is_empty())
+                .collect();
+            let Some(last) = lines.last() else {
+                continue;
+            };
+            let upper = last.to_uppercase();
+            assert!(
+                !upper.starts_with("SECTION "),
+                "page {page} ends with group kicker: {last:?}"
+            );
+            // Group headings are H1 (all caps in TeX); subgroup labels are
+            // small muted labels like "SUB 00". A trailing group or subgroup
+            // line is an orphan.
+            assert!(
+                !upper.starts_with("GROUP "),
+                "page {page} ends with group heading: {last:?}"
+            );
+            assert!(
+                !upper.starts_with("SUB "),
+                "page {page} ends with subgroup label: {last:?}"
+            );
+        }
     }
 
     #[test]

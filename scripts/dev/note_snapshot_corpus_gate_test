@@ -58,6 +58,13 @@ while (( $# )); do
     esac
 done
 [[ -n $note && -f $note ]] || exit 0
+# Scratch-render fallback probe: fail the first render of fallback.md as
+# already captured unless BOB_NOW is set (the gate retries with next-day
+# BOB_NOW and --output still installs nothing).
+if [[ -n $output && ${note##*/} == fallback.md && -z ${BOB_NOW-} ]]; then
+    printf 'bob ref create: error: already captured: fallback (same-day edition)\n' >&2
+    exit 1
+fi
 if [[ -n $output ]]; then
     workdir=$(mktemp -d "${TMPDIR:-/tmp}/bob-create-XXXXXX")
     printf '# projected\n\n- item\n' >"$workdir/projected.md"
@@ -236,5 +243,70 @@ assert_contains "$pass_summary" "Album notes rendered: 1"
 assert_contains "$pass_summary" "notes/Host.md: warning: no file or vault note named 'old/Missing' — explanation: Genuinely missing: no exact path, matching .md path, or unique non-dot-directory basename exists."
 assert_contains "$pass_summary" "elsewhere/Last.md: warning: no vault attachment named 'img/absent.png' — explanation: Genuinely missing: no exact path, matching .md path, or unique non-dot-directory basename exists."
 assert_not_contains "$pass_summary" "FAIL:"
+
+# --- Albums-only case: renders only root albums, skips area/project and dry runs.
+albums_vault=$root/albums-vault
+init_vault "$albums_vault"
+write_note "$albums_vault/area.md" <<'EOF'
+---
+type: [[area]]
+---
+# Area
+EOF
+write_note "$albums_vault/root_album.md" <<'EOF'
+---
+type: "[[album]]"
+parent: "[[area]]"
+---
+# Root Album
+EOF
+write_note "$albums_vault/nested/nested_album.md" <<'EOF'
+---
+type: "[[album]]"
+parent: "[[area]]"
+---
+# Nested Album
+EOF
+commit_vault "$albums_vault"
+
+albums_out=$root/albums-out
+albums_status=0
+"$gate" --albums-only "$albums_vault" "$albums_out" >"$root/albums.stdout" 2>"$root/albums.stderr" || albums_status=$?
+(( albums_status == 0 )) || fail "albums-only vault exited $albums_status; expected 0"$'\n'"$(cat "$root/albums.stderr")"$'\n'"$(cat "$albums_out/summary.md")"
+albums_summary=$(cat "$albums_out/summary.md")
+assert_contains "$albums_summary" "Album notes rendered: 1"
+assert_contains "$albums_summary" "Area/project notes rendered: 0"
+assert_contains "$albums_summary" "Markdown notes dry-run: 0"
+assert_contains "$albums_summary" "Render failures: 0"
+assert_contains "$albums_summary" "Render date fallbacks: 0"
+assert_not_contains "$albums_summary" "nested_album"
+
+# --- Render fallback case: same-day album capture retries under next-day BOB_NOW.
+fallback_vault=$root/fallback-vault
+init_vault "$fallback_vault"
+write_note "$fallback_vault/area.md" <<'EOF'
+---
+type: [[area]]
+---
+# Area
+EOF
+write_note "$fallback_vault/fallback.md" <<'EOF'
+---
+type: "[[album]]"
+parent: "[[area]]"
+---
+# Fallback
+EOF
+commit_vault "$fallback_vault"
+
+fallback_out=$root/fallback-out
+fallback_status=0
+"$gate" --albums-only "$fallback_vault" "$fallback_out" >"$root/fallback.stdout" 2>"$root/fallback.stderr" || fallback_status=$?
+(( fallback_status == 0 )) || fail "fallback vault exited $fallback_status; expected 0"$'\n'"$(cat "$root/fallback.stderr")"$'\n'"$(cat "$fallback_out/summary.md")"
+fallback_summary=$(cat "$fallback_out/summary.md")
+assert_contains "$fallback_summary" "Render date fallbacks: 1"
+assert_contains "$fallback_summary" "Render failures: 0"
+fallback_log=$(cat "$fallback_out/logs"/render-*.log)
+assert_contains "$fallback_log" "Corpus render date fallback: BOB_NOW="
 
 printf 'note-snapshot-corpus-gate-test: ok\n'

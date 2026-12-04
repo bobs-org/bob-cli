@@ -619,7 +619,11 @@ local function process_album_subgroup_para(blk)
   local wrapped = { raw_latex("\\BobSubgroupBegin{}") }
   for _, n in ipairs(upped) do wrapped[#wrapped + 1] = n end
   wrapped[#wrapped + 1] = raw_latex("\\BobSubgroupEnd{}")
-  return { pandoc.Para(wrapped) }
+  return {
+    raw_block("\\needspace{4\\baselineskip}"),
+    pandoc.Para(wrapped),
+    raw_block("\\nopagebreak"),
+  }
 end
 local function process_album_micro_para(blk)
   local span = blk.content[1]
@@ -633,7 +637,7 @@ local function process_album_micro_para(blk)
 end
 local function process_album_group_header(blk)
   local out = {}
-  out[#out + 1] = raw_block("\\needspace{9\\baselineskip}")
+  out[#out + 1] = raw_block("\\needspace{12\\baselineskip}")
   local kicker = blk.attributes and blk.attributes["kicker"] or ""
   if kicker and kicker ~= "" then
     local kin = uppercase_inlines(process_inlines(parse_inlines(kicker)))
@@ -650,11 +654,12 @@ local function process_album_group_header(blk)
   end
   local safe = album_safe_by_id[id]
   if safe then out[#out + 1] = raw_block("\\label{" .. safe .. "}") end
+  out[#out + 1] = raw_block("\\nopagebreak")
   return out
 end
 local function process_album_record_header(blk)
   local is_row = has_class(blk, "bob-row")
-  local need = is_row and 3 or 7
+  local need = is_row and 2 or 7
   blk.content = process_inlines(blk.content)
   local out = { raw_block("\\needspace{" .. need .. "\\baselineskip}"), blk }
   local id = blk.identifier or ""

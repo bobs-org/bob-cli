@@ -306,7 +306,7 @@ pub(crate) fn load_album_edition<L: SourceLoader>(
 
     let plural = resolved_plural(&declaration);
     let singular = resolved_singular(&declaration);
-    let parent_crumb = parent_crumb(&entry, &declaration);
+    let parent_crumb = parent_display_crumb(store, &entry, &declaration);
 
     // Membership: one shared listing, then one store read per member.
     let listing = list_folder_candidates(store.vault_root(), &stem);
@@ -438,7 +438,7 @@ pub(crate) fn load_album_edition<L: SourceLoader>(
     )
 }
 
-fn parent_crumb(
+fn parent_stem(
     entry: &crate::native::albums::registry::AlbumEntry,
     declaration: &crate::native::albums::AlbumDeclaration,
 ) -> String {
@@ -459,6 +459,90 @@ fn parent_crumb(
         }
     }
     entry.owner.clone().unwrap_or_default()
+}
+
+fn parent_display_crumb<
+    L: crate::native::highlights_ref::note_snapshot::classify::SourceLoader,
+>(
+    store: &mut crate::native::highlights_ref::note_snapshot::classify::SourceStore<
+        L,
+    >,
+    entry: &crate::native::albums::registry::AlbumEntry,
+    declaration: &crate::native::albums::AlbumDeclaration,
+) -> String {
+    let stem = parent_stem(entry, declaration);
+    if stem.trim().is_empty() {
+        return stem;
+    }
+    // When the crumb is an area or project, use that note's display title.
+    // Reuse the title rule that area and project snapshots already use
+    // (frontmatter `title`, then first H1, then humanized stem).
+    let relative = std::path::PathBuf::from(format!(
+        "{}.md",
+        stem.trim().trim_matches(|ch| ch == '[' || ch == ']')
+    ));
+    let Ok((_, bytes)) = store.read_vault_relative(&relative) else {
+        return humanized_parent_title(&stem);
+    };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    if let Some(title) = parent_frontmatter_title(&text)
+        && !title.trim().is_empty()
+    {
+        return title;
+    }
+    if let Some(heading) = parent_first_h1(&text) {
+        return heading;
+    }
+    humanized_parent_title(&stem)
+}
+
+fn humanized_parent_title(stem: &str) -> String {
+    let base = stem
+        .rsplit('/')
+        .next()
+        .unwrap_or(stem)
+        .split('#')
+        .next()
+        .unwrap_or(stem);
+    crate::native::ref_library::migrate_zorg::titleize_id(base.trim())
+}
+
+fn parent_frontmatter_title(text: &str) -> Option<String> {
+    use crate::native::projects::{frontmatter_value, parse_frontmatter};
+    let frontmatter = parse_frontmatter(text)?;
+    let raw = frontmatter_value(&frontmatter, "title")?;
+    let trimmed = raw.trim().trim_matches('"').trim_matches('\'').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn parent_first_h1(text: &str) -> Option<String> {
+    use crate::native::albums::projection::frontmatter_line_count;
+    let lines: Vec<&str> = text.lines().collect();
+    let skip = frontmatter_line_count(&lines);
+    let mut in_fence: Option<crate::native::markdown::MarkdownFence> = None;
+    for line in lines.iter().skip(skip) {
+        if let Some(marker) = in_fence {
+            if crate::native::markdown::closes_fence(line, marker) {
+                in_fence = None;
+            }
+            continue;
+        }
+        if let Some(marker) = crate::native::markdown::fence_marker(line) {
+            in_fence = Some(marker);
+            continue;
+        }
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("# ") {
+            let title = trimmed[2..].trim();
+            if !title.is_empty() {
+                return Some(title.to_string());
+            }
+        }
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -630,6 +714,7 @@ fn build_edition(
         album_text,
         stem,
         &plural_string(plural, stem),
+        &record_type.id,
         album_relative,
     )?;
     walk_total = intro.walk_lines_removed;
@@ -884,6 +969,7 @@ fn album_intro(
     album_text: &str,
     album_stem: &str,
     plural: &str,
+    noun: &str,
     album_relative: &Path,
 ) -> Result<IntroResult, AlbumEditionError> {
     use crate::native::albums::index::records_spec;
@@ -943,8 +1029,71 @@ fn album_intro(
             walk_lines_removed += 1;
             continue;
         }
+        // Legacy album intro chrome: a `Schema:` line keyed to this album's
+        // noun. Ignore trailing whitespace and a trailing period.
+        if is_schema_chrome_line(line, noun) {
+            walk_lines_removed += 1;
+            continue;
+        }
         kept.push((*line).to_owned());
     }
+    // Teaching sentences inside paragraphs, keyed to this album's stem.
+    // Removes only whole sentences; drops a paragraph left empty.
+    let mut filtered: Vec<String> = Vec::new();
+    let mut index = 0;
+    while index < kept.len() {
+        let line = &kept[index];
+        if line.trim().is_empty()
+            || is_heading_line(line)
+            || fence_marker(line).is_some()
+        {
+            filtered.push(line.clone());
+            index += 1;
+            continue;
+        }
+        // Collect one paragraph: consecutive non-blank, non-heading lines.
+        let mut end = index;
+        while end < kept.len()
+            && !kept[end].trim().is_empty()
+            && !is_heading_line(&kept[end])
+            && fence_marker(&kept[end]).is_none()
+        {
+            end += 1;
+        }
+        let paragraph = kept[index..end].join(" ");
+        let (cleaned, removed) =
+            strip_teaching_sentences(&paragraph, album_stem);
+        walk_lines_removed += removed;
+        if cleaned.trim().is_empty() {
+            // Drop a paragraph left empty; the surrounding blanks collapse
+            // in the final trim.
+        } else if end - index == 1 {
+            // Single-line paragraph keeps its original shape when only
+            // sentences were removed.
+            filtered.push(cleaned);
+        } else {
+            filtered.push(cleaned);
+        }
+        index = end;
+    }
+    kept = filtered;
+    // An empty `## Records` heading whose `[!records]` region was already
+    // removed. Drop it when its section holds only blanks until the next
+    // H1/H2 or EOF.
+    let mut without_empty_records: Vec<String> = Vec::new();
+    let mut heading_index = 0;
+    while heading_index < kept.len() {
+        if is_records_heading(&kept[heading_index])
+            && heading_section_is_empty(&kept, heading_index)
+        {
+            walk_lines_removed += 1;
+            heading_index += 1;
+            continue;
+        }
+        without_empty_records.push(kept[heading_index].clone());
+        heading_index += 1;
+    }
+    kept = without_empty_records;
     while kept.first().is_some_and(|line| line.trim().is_empty()) {
         kept.remove(0);
     }
@@ -955,6 +1104,178 @@ fn album_intro(
         text: kept.join("\n"),
         walk_lines_removed,
     })
+}
+
+fn is_schema_chrome_line(line: &str, noun: &str) -> bool {
+    let trimmed = line.trim();
+    let expected = format!("Schema: `bob records show {noun}`");
+    // Ignore trailing whitespace and a single trailing period.
+    let mut candidate = trimmed.trim_end();
+    if let Some(stripped) = candidate.strip_suffix('.') {
+        // Only strip a period that follows the closing backtick.
+        if stripped.trim_end().ends_with('`') {
+            candidate = stripped.trim_end();
+        }
+    }
+    candidate == expected
+}
+
+fn is_heading_line(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    if !trimmed.starts_with('#') {
+        return false;
+    }
+    let hashes = trimmed.chars().take_while(|ch| *ch == '#').count();
+    if hashes == 0 || hashes > 6 {
+        return false;
+    }
+    trimmed[hashes..].starts_with([' ', '\t'])
+}
+
+fn is_records_heading(line: &str) -> bool {
+    let trimmed = line.trim();
+    if let Some(rest) = trimmed.strip_prefix("##")
+        && !rest.starts_with('#')
+    {
+        return rest.trim() == "Records";
+    }
+    false
+}
+
+fn heading_section_is_empty(kept: &[String], heading: usize) -> bool {
+    let mut index = heading + 1;
+    while index < kept.len() {
+        let line = kept[index].trim();
+        if line.is_empty() {
+            index += 1;
+            continue;
+        }
+        if is_heading_line(&kept[index]) {
+            // Next H1/H2 (or any heading) ends the section; H3+ also ends
+            // it for the Records case since Records is H2.
+            return true;
+        }
+        return false;
+    }
+    true
+}
+
+fn strip_teaching_sentences(paragraph: &str, stem: &str) -> (String, usize) {
+    let sentences = split_sentences(paragraph);
+    let mut kept_sentences = Vec::new();
+    let mut removed = 0usize;
+    for sentence in sentences {
+        if is_teaching_sentence(&sentence, stem) {
+            removed += 1;
+        } else {
+            kept_sentences.push(sentence);
+        }
+    }
+    (kept_sentences.join(" "), removed)
+}
+
+fn split_sentences(paragraph: &str) -> Vec<String> {
+    let mut sentences = Vec::new();
+    let mut start = 0usize;
+    let mut in_backtick = false;
+    let mut bracket_depth = 0usize;
+    let mut index = 0usize;
+    while index < paragraph.len() {
+        let Some(ch) = paragraph[index..].chars().next() else {
+            break;
+        };
+        let char_len = ch.len_utf8();
+        if ch == '`' {
+            in_backtick = !in_backtick;
+        } else if !in_backtick && paragraph[index..].starts_with("[[") {
+            bracket_depth += 1;
+            index += 1;
+        } else if !in_backtick
+            && bracket_depth > 0
+            && paragraph[index..].starts_with("]]")
+        {
+            bracket_depth -= 1;
+            index += 1;
+        } else if !in_backtick && bracket_depth == 0 && ch == '.' {
+            let next = paragraph[index + char_len..].chars().next();
+            match next {
+                None => {
+                    let sentence = paragraph[start..=index].trim().to_string();
+                    if !sentence.is_empty() {
+                        sentences.push(sentence);
+                    }
+                    start = index + char_len;
+                }
+                Some(' ') | Some('\t') | Some('\n') => {
+                    // Period followed by whitespace ends a sentence when
+                    // outside code and wikilinks.
+                    let sentence = paragraph[start..=index].trim().to_string();
+                    if !sentence.is_empty() {
+                        sentences.push(sentence);
+                    }
+                    // Skip the whitespace after the period.
+                    let mut next_index = index + char_len;
+                    while let Some(space) =
+                        paragraph[next_index..].chars().next()
+                    {
+                        if !matches!(space, ' ' | '\t' | '\n') {
+                            break;
+                        }
+                        next_index += space.len_utf8();
+                    }
+                    start = next_index;
+                    index = next_index.saturating_sub(1);
+                    // Realign to a char boundary when we jumped.
+                    while index < paragraph.len()
+                        && !paragraph.is_char_boundary(index)
+                    {
+                        index += 1;
+                    }
+                    index = index.saturating_sub(1);
+                }
+                _ => {}
+            }
+        }
+        index += char_len;
+    }
+    if start < paragraph.len() {
+        let tail = paragraph[start..].trim().to_string();
+        if !tail.is_empty() {
+            sentences.push(tail);
+        }
+    }
+    if sentences.is_empty() && !paragraph.trim().is_empty() {
+        sentences.push(paragraph.trim().to_string());
+    }
+    sentences
+}
+
+fn is_teaching_sentence(sentence: &str, stem: &str) -> bool {
+    let trimmed = sentence.trim();
+    let add_prefix = format!("Add one with `Name @{stem}/`");
+    if let Some(rest) = trimmed.strip_prefix(&add_prefix) {
+        let rest = rest.trim();
+        if rest == "." {
+            return true;
+        }
+        if let Some(after_semi) = rest.strip_prefix(';') {
+            let after_semi = after_semi.trim();
+            for verb in ["and sort", "every record"] {
+                let expected = format!("browse {verb} in [[{stem}.base]].");
+                if after_semi == expected {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    for verb in ["and sort", "every record"] {
+        let expected = format!("Browse {verb} in [[{stem}.base]].");
+        if trimmed == expected {
+            return true;
+        }
+    }
+    false
 }
 
 fn album_text_tally_placeholder(_album_text: &str) -> String {
@@ -1215,7 +1536,11 @@ mod tests {
         )
         .expect("load edition");
         assert_eq!(edition.members.len(), 2);
-        assert_eq!(store.loader().reads(), 3, "1 album plus 2 members");
+        assert_eq!(
+            store.loader().reads(),
+            4,
+            "1 album plus 2 members plus 1 parent for the kicker title"
+        );
     }
 
     #[test]
@@ -1619,6 +1944,165 @@ mod tests {
         .expect("load edition");
         assert!(edition.members[0].body_text.contains("Kept prose."));
         assert_eq!(edition.counters.legacy_sources_omitted, 0);
+    }
+
+    #[test]
+    fn intro_removes_legacy_chrome_movies_shape() {
+        let fields = status_fields();
+        let mut album = album_note("movies", "movies", fields);
+        album.push_str(
+            "\nMovies to watch and what we thought of them, with one record per movie. Add one with `Name @movies/`; browse and sort in [[movies.base]].\n\nSchema: `bob records show place`\n\n## Records\n",
+        );
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("movies.md", &album),
+            ("movies/a.md", &member("A", Some("to_try"), "", "Body.\n")),
+        ]);
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "movies",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        assert!(
+            edition.intro_text.contains(
+                "Movies to watch and what we thought of them, with one record per movie."
+            ),
+            "authored prose stays: {:?}",
+            edition.intro_text
+        );
+        assert!(
+            !edition.intro_text.contains("Add one with"),
+            "teaching sentence removed: {:?}",
+            edition.intro_text
+        );
+        assert!(
+            !edition.intro_text.contains("Schema:"),
+            "schema line removed: {:?}",
+            edition.intro_text
+        );
+        assert!(
+            !edition.intro_text.contains("## Records"),
+            "empty Records heading removed: {:?}",
+            edition.intro_text
+        );
+        assert!(
+            edition.counters.walk_lines_removed >= 3,
+            "chrome counted: {}",
+            edition.counters.walk_lines_removed
+        );
+    }
+
+    #[test]
+    fn intro_removes_legacy_chrome_eat_shape_and_keeps_prose() {
+        let fields = status_fields();
+        let mut album = album_note("eat", "restaurants", fields);
+        album.push_str(
+            "\nRestaurants [[kelly|Kelly]] and I have tried. Each record keeps its verdict. Add one with `Name @eat/`.\n\nCategories run morning to night, which is also the `]n` walk order.\n\nBrowse and sort in [[eat.base]]. Related: [[drink]] · [[maybe_eat]].\n\nSchema: `bob records show place` \n\n## Records\n",
+        );
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", &album),
+            ("eat/a.md", &member("A", Some("to_try"), "", "Body.\n")),
+        ]);
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        assert!(
+            edition
+                .intro_text
+                .contains("Categories run morning to night"),
+            "authored paragraph stays: {:?}",
+            edition.intro_text
+        );
+        assert!(
+            edition.intro_text.contains("Related:"),
+            "authored Related stays: {:?}",
+            edition.intro_text
+        );
+        assert!(
+            !edition.intro_text.contains("Add one with"),
+            "teaching sentence removed: {:?}",
+            edition.intro_text
+        );
+        assert!(
+            !edition.intro_text.contains("Browse and sort"),
+            "browse sentence removed: {:?}",
+            edition.intro_text
+        );
+        assert!(
+            !edition.intro_text.contains("Schema:"),
+            "schema line removed: {:?}",
+            edition.intro_text
+        );
+    }
+
+    #[test]
+    fn intro_keeps_near_miss_sentence() {
+        let fields = status_fields();
+        let mut album = album_note("eat", "restaurants", fields);
+        album.push_str(
+            "\nAdd one with `Name @other/`; browse and sort in [[other.base]].\n",
+        );
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", &album),
+            ("eat/a.md", &member("A", Some("to_try"), "", "Body.\n")),
+        ]);
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        assert!(
+            edition.intro_text.contains("Add one with `Name @other/`"),
+            "near-miss for another stem stays: {:?}",
+            edition.intro_text
+        );
+    }
+
+    #[test]
+    fn parent_project_without_title_yields_humanized_kicker() {
+        let fields = status_fields();
+        let mut album = album_note("eat", "restaurants", fields);
+        album = album.replace("[[area]]", "[[sase_blog]]");
+        let fixture = Fixture::new(&[
+            ("sase_blog.md", "---\ntype: [[project]]\n---\n"),
+            ("area.md", "---\ntype: [[area]]\n---\n# Area\n"),
+            ("eat.md", &album),
+            ("eat/a.md", &member("A", Some("to_try"), "", "Body.\n")),
+        ]);
+        let title =
+            crate::native::ref_library::migrate_zorg::titleize_id("sase_blog");
+        assert_eq!(title, "SASE Blog");
+        assert_eq!(title.to_uppercase(), "SASE BLOG");
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        assert_eq!(
+            edition.parent_crumb, "SASE Blog",
+            "parent project with no title yields humanized kicker: {:?}",
+            edition.parent_crumb
+        );
     }
 
     #[test]

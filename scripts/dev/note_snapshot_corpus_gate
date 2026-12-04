@@ -5,11 +5,13 @@ usage() {
     cat <<'EOF'
 Render every root area/project note and every album note, and dry-run every vault Markdown note.
 
-Usage: scripts/dev/note_snapshot_corpus_gate [BOB_DIR] [OUTPUT_DIR]
+Usage: scripts/dev/note_snapshot_corpus_gate [--albums-only] [BOB_DIR] [OUTPUT_DIR]
 
 BOB_DIR defaults to $BOB_DIR or ~/bob. OUTPUT_DIR defaults to a new directory
 under ${TMPDIR:-/tmp}; it must be outside the vault and empty if it exists.
 Set BOB_BIN to choose the bob executable (defaults to bob).
+--albums-only renders only root type "[[album]]" notes, skipping area/project
+renders and the vault-wide dry runs; vault status and Type 3 checks still run.
 EOF
 }
 
@@ -21,6 +23,11 @@ fail() {
 if [[ ${1-} == -h || ${1-} == --help ]]; then
     usage
     exit 0
+fi
+albums_only=0
+if [[ ${1-} == --albums-only ]]; then
+    albums_only=1
+    shift
 fi
 (( $# <= 2 )) || { usage >&2; exit 2; }
 
@@ -71,6 +78,7 @@ type3_fonts=0
 dry_unresolved=0
 dry_parent_fallbacks=0
 dry_name_fallbacks=0
+render_date_fallbacks=0
 status_chip_rows=0
 raw_block_id_labels=0
 task_rows_with_blank_line=0
@@ -326,21 +334,56 @@ dry_warning_explanation() {
     esac
 }
 
-note_index=0
-while IFS= read -r -d '' note; do
-    kind=$(frontmatter_kind "$note")
-    [[ -n $kind ]] || continue
-    rel=${note#"$bob_dir"/}
-    render_notes+=("$rel")
-done < <(find "$bob_dir" -maxdepth 1 -type f -name '*.md' -print0 | sort -z)
+next_day_bob_now() {
+    python3 - "${BOB_NOW-}" <<'PY'
+import datetime
+import sys
+raw = sys.argv[1] if len(sys.argv) > 1 else ""
+now = None
+for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+    try:
+        now = datetime.datetime.strptime(raw.strip(), fmt)
+        break
+    except Exception:
+        pass
+if now is None and raw.strip() != "":
+    try:
+        parsed = datetime.datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        now = parsed.replace(tzinfo=None)
+    except Exception:
+        now = None
+if now is None:
+    now = datetime.datetime.now()
+nxt = now + datetime.timedelta(days=1)
+print(nxt.strftime("%Y-%m-%d %H:%M:%S"))
+PY
+}
 
-while IFS= read -r -d '' note; do
-    [[ -n $(album_frontmatter_kind "$note") ]] || continue
-    rel=${note#"$bob_dir"/}
-    album_notes+=("$rel")
-done < <(find "$bob_dir" \
-    \( -type d \( -name '.*' -o -name '_conflicts' -o -name '_generated' -o -name '_templates' -o -name 'xlib' -o -name 'lib' -o -name 'lit_review' \) -prune \) -o \
-    \( -type f -name '*.md' ! -name '.md' -print0 \))
+note_index=0
+if (( albums_only == 0 )); then
+    while IFS= read -r -d '' note; do
+        kind=$(frontmatter_kind "$note")
+        [[ -n $kind ]] || continue
+        rel=${note#"$bob_dir"/}
+        render_notes+=("$rel")
+    done < <(find "$bob_dir" -maxdepth 1 -type f -name '*.md' -print0 | sort -z)
+fi
+
+if (( albums_only == 1 )); then
+    while IFS= read -r -d '' note; do
+        [[ -n $(album_frontmatter_kind "$note") ]] || continue
+        rel=${note#"$bob_dir"/}
+        album_notes+=("$rel")
+    done < <(find "$bob_dir" -maxdepth 1 -type f -name '*.md' -print0 | sort -z)
+else
+    while IFS= read -r -d '' note; do
+        [[ -n $(album_frontmatter_kind "$note") ]] || continue
+        rel=${note#"$bob_dir"/}
+        album_notes+=("$rel")
+    done < <(find "$bob_dir" \
+        \( -type d \( -name '.*' -o -name '_conflicts' -o -name '_generated' -o -name '_templates' -o -name 'xlib' -o -name 'lib' -o -name 'lit_review' \) -prune \) -o \
+        \( -type f -name '*.md' ! -name '.md' -print0 \))
+fi
 
 ((${#render_notes[@]} + ${#album_notes[@]} > 0)) || fail "no root area/project or album notes found in $bob_dir"
 
@@ -360,7 +403,11 @@ if [[ -z $dry_run_parent ]]; then
     done
 fi
 
-printf 'Rendering %d root area/project notes and %d album notes; dry-running all vault Markdown notes.\n' "${#render_notes[@]}" "${#album_notes[@]}"
+if (( albums_only == 1 )); then
+    printf 'Rendering %d root album notes; dry runs skipped (--albums-only).\n' "${#album_notes[@]}"
+else
+    printf 'Rendering %d root area/project notes and %d album notes; dry-running all vault Markdown notes.\n' "${#render_notes[@]}" "${#album_notes[@]}"
+fi
 printf 'Scratch output: %s\n' "$out_dir"
 
 for rel in "${render_notes[@]}" "${album_notes[@]}"; do
@@ -373,6 +420,33 @@ for rel in "${render_notes[@]}" "${album_notes[@]}"; do
     start_seconds=$SECONDS
     status=0
     BOB_HIGHLIGHTS_KEEP_WORKDIR=1 "$bob_bin" ref create "$note" --output "$pdf" --no-audio --bob-dir "$bob_dir" >"$log" 2>&1 || status=$?
+    # Scratch album renders: when an album render refuses as already queued or
+    # captured, retry once with BOB_NOW on the next calendar day. The dated
+    # stem then differs and --output still installs nothing. Never pass -f.
+    if (( status != 0 )) && [[ $rel == *.md ]] && [[ -n $(album_frontmatter_kind "$note") ]] \
+        && grep -Eiq -- 'already (queued|captured)' "$log"; then
+        fallback_now=$(next_day_bob_now)
+        retry_log="$log.retry"
+        retry_status=0
+        BOB_NOW="$fallback_now" BOB_HIGHLIGHTS_KEEP_WORKDIR=1 "$bob_bin" ref create "$note" --output "$pdf" --no-audio --bob-dir "$bob_dir" >"$retry_log" 2>&1 || retry_status=$?
+        if (( retry_status == 0 )); then
+            {
+                printf 'Corpus render date fallback: BOB_NOW=%s (same-day edition already captured)\n' "$fallback_now"
+                cat "$retry_log"
+            } >"$log"
+            status=0
+            ((render_date_fallbacks += 1))
+        else
+            {
+                cat "$log"
+                printf '\nCorpus render date fallback failed: BOB_NOW=%s (exit %s).\n' "$fallback_now" "$retry_status"
+                cat "$retry_log"
+            } >"$log.failed"
+            mv -- "$log.failed" "$log"
+            status=$retry_status
+        fi
+        rm -f -- "$retry_log"
+    fi
     elapsed=$((SECONDS - start_seconds))
     warning_text=$(grep -i 'warning:' "$log" || true)
     while IFS= read -r line; do
@@ -467,6 +541,7 @@ for rel in "${render_notes[@]}" "${album_notes[@]}"; do
 done
 
 dry_index=0
+if (( albums_only == 0 )); then
 while IFS= read -r -d '' note; do
     ((dry_index += 1))
     rel=${note#"$bob_dir"/}
@@ -550,6 +625,7 @@ while IFS= read -r -d '' note; do
 done < <(find "$bob_dir" \
     \( -type d \( -name '.*' -o -name '_conflicts' -o -name '_generated' -o -name '_templates' -o -name 'xlib' -o -name 'lib' -o -name 'lit_review' \) -prune \) -o \
     \( -type f -name '*.md' ! -name '.md' -print0 \))
+fi
 
 git -C "$bob_dir" status --porcelain --untracked-files=all >"$after_status" || fail "cannot read vault git status after gate"
 vault_status_clean=yes
@@ -579,6 +655,7 @@ cat >"$summary" <<EOF
 - Residue scan failures: $residue_scan_failures
 - Dry-run parent fallbacks: $dry_parent_fallbacks (route: \`$dry_run_parent\`)
 - Dry-run same-day name fallbacks: $dry_name_fallbacks
+- Render date fallbacks: $render_date_fallbacks
 - Vault git status unchanged: $vault_status_clean
 
 ## Render results

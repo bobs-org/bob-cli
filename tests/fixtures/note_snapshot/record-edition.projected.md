@@ -4,7 +4,7 @@ bob-snapshot: true
 bob-kicker: RECORD · 📇 SYNTHETIC ALBUM
 bob-display-title: Long Claim
 bob-meta:
-- '[🌱 Seed]{.chip}'
+- '[🌱 Seed]{.chip} · District [cranford](<obsidian://open?vault=VAULT&file=Area.md%23%5Ez-241117-0b>) and [r2](<obsidian://open?vault=VAULT&file=eat%2Fr2.md>)'
 bob-stats: []
 bob-snapshot-line: Snapshot of Long Claim · eat\/r1 · Dec 3\, 2026
 bob-footer: Long Claim · Dec 3\, 2026
@@ -12,13 +12,13 @@ bob-glyph-table: glyphs.lua
 bob-return-links: true
 bob-kind: record
 bob-edition:
-  digest: 3e7bd448c50c01790152de970a6f3695595e361476d0ed475b9389d316373151
+  digest: 48fe1361cd550cdd4e4d59ebd0dde4f7359c978497aac3f38bb519d20c0bf612
   members: 1
   sources:
   - route: eat
     sha256: d9a5cb9499fddf97733cfe840e72ddb8a7d5c41069800eab9d6ed6533ab661e3
   - route: eat/r1
-    sha256: 924fd8dcdcfde91386c3611df0c6a1f95cd8f40587a77f6ed42241d4bb212a1d
+    sha256: eb38215fe79069c9732c3aa78f8fd3a17dc0cd0c2c8558beb510218eaa040103
   - route: eat/r2
     sha256: 8ee0019e2857fef95d2cd7c882cd941fa92e17844e3cf50c030ec18c58cd7e23
   - route: eat/r3

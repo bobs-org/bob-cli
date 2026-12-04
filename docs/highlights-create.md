@@ -191,7 +191,9 @@ no displayable fields print as bare title rows. Field display follows schema
 order: choices become chips, the grouping field is hidden on cards, dates
 print as `Mon D, YYYY`, and links to members of the same album jump inside
 the PDF. Record bodies project through the ordinary Obsidian pipeline with
-walk lines, frontmatter, and legacy `## Source` dumps removed.
+walk lines, frontmatter, and legacy `## Source` dumps removed. Legacy album
+intros also lose only their own generated chrome — an empty Records heading, a
+`Schema:` line, and teaching or `.base` sentences — while authored prose stays.
 
 Ordering equals the index: grouping field, declared choice order,
 `index_by` subgroups, `title_order`, and the trailing needs group. Group
@@ -204,7 +206,7 @@ legacy `## Source` sections. `-M/--plain` prints the album note as written.
 A dry run prints `source: <note> (album · sha256 <8> · N records)`,
 `album: N <plural> · <occupied> of <declared> <groups> · <full> full ·
 <rows> rows · <bare> bare · <needs> need a section`, and
-`omitted: N legacy Source sections (-C restores) · N hidden keys` (segments
+`omitted: N legacy Source sections (-C restores) · N hidden keys · N walk lines removed` (segments
 only when non-zero).
 
 Creation fails closed: an invalid album, an unreadable member, a damaged

@@ -21,8 +21,9 @@ use super::{
     view::{
         AnchorIdentity, AnchorKind, Block, Chip, ChipKind, EditionField,
         EditionGroup, EditionKind, EditionRecord, EditionSource, EditionView,
-        Inline, LinkTarget as ViewLinkTarget, SnapshotAnchor, SnapshotMasthead,
-        SnapshotSummary, SnapshotView, SnapshotWarning,
+        Inline, LinkTarget as ViewLinkTarget, SnapshotAnchor, SnapshotAsset,
+        SnapshotMasthead, SnapshotSummary, SnapshotView, SnapshotWarning,
+        SourceIdentity,
     },
 };
 
@@ -203,6 +204,7 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
     }
 
     let mut projected_records: Vec<EditionRecord> = Vec::new();
+    let mut pending_arrows: Vec<Option<String>> = Vec::new();
     let mut used_record_ids = HashSet::new();
     for index in &selected_indices {
         let member = edition.members.get(*index).ok_or_else(|| {
@@ -239,15 +241,27 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         );
         let anchor =
             record_anchor(&member_identity, &member.stem, &mut used_record_ids);
+        let vault_name = store.vault_name().to_string();
         let record_uri = obsidian_uri(
-            store.vault_name(),
+            &vault_name,
             &member.relative_path.to_string_lossy().replace('\\', "/"),
         );
+        // Keep the source arrow out of the same-album rewrite: render the
+        // field meta first, rewrite only the field meta, then append the
+        // arrow. The arrow therefore never becomes a self-link.
         let (meta, fields) = render_fields(
+            store,
+            &mut attachments,
+            &member_identity,
+            &bytes,
             &member.fields,
-            (kind == EditionKind::Album).then_some(record_uri.as_str()),
-            store.vault_name(),
-        );
+            &vault_name,
+            settings,
+            &mut summary,
+            &mut assets,
+            &mut warnings,
+        )?;
+        pending_arrows.push((kind == EditionKind::Album).then_some(record_uri));
         projected_records.push(EditionRecord {
             route: member.route.clone(),
             title: member.title.clone(),
@@ -274,9 +288,17 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
     for record in &projected_records {
         collect_body_heading_anchors(&record.body, &mut heading_anchors);
     }
-    for record in &mut projected_records {
+    for (record, pending) in projected_records.iter_mut().zip(pending_arrows) {
         rewrite_blocks(&mut record.body, &record_anchors, &heading_anchors);
         rewrite_inlines(&mut record.meta, &record_anchors, &heading_anchors);
+        if let Some(uri) = pending {
+            push_separator(&mut record.meta);
+            record.meta.push(Inline::Text("\u{00a0}".to_string()));
+            record.meta.push(Inline::Link {
+                label: vec![Inline::Text("↗".to_string())],
+                target: ViewLinkTarget::ObsidianUri(uri),
+            });
+        }
     }
     rewrite_blocks(&mut intro, &record_anchors, &heading_anchors);
 
@@ -393,6 +415,12 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         }
         if edition.counters.hidden_keys > 0 {
             parts.push(format!("{} hidden keys", edition.counters.hidden_keys));
+        }
+        if edition.counters.walk_lines_removed > 0 {
+            parts.push(format!(
+                "{} walk lines removed",
+                edition.counters.walk_lines_removed
+            ));
         }
         (!parts.is_empty()).then(|| vec![Inline::Text(parts.join(" · "))])
     } else {
@@ -644,11 +672,18 @@ fn normalize_group_key(value: &str) -> String {
     stripped.trim().to_lowercase()
 }
 
-fn render_fields(
+fn render_fields<L: SourceLoader>(
+    store: &mut SourceStore<L>,
+    attachments: &mut AttachmentIndex,
+    member_identity: &SourceIdentity,
+    member_bytes: &[u8],
     fields: &[AlbumField],
-    record_uri: Option<&str>,
     vault_name: &str,
-) -> (Vec<Inline>, Vec<EditionField>) {
+    settings: &SnapshotSettings,
+    summary: &mut SnapshotSummary,
+    assets: &mut Vec<SnapshotAsset>,
+    warnings: &mut Vec<SnapshotWarning>,
+) -> Result<(Vec<Inline>, Vec<EditionField>), String> {
     let mut meta = Vec::new();
     let mut featured = Vec::new();
     for field in fields {
@@ -674,8 +709,31 @@ fn render_fields(
                 missing: true,
             }),
             FieldDisplay::MetaText { label, text } => {
+                // Project Text-kind values through the same Obsidian inline
+                // projection that record bodies use, with the record as the
+                // source identity. Wikilinks render their alias or phrase,
+                // resolved targets become obsidian:// links keeping any
+                // heading or block fragment, same-album targets later fall
+                // to the existing rewrite into internal jumps, and unresolved
+                // targets print their phrase as plain text with the same
+                // warnings bodies get.
+                let projected = project_edition_body(
+                    store,
+                    attachments,
+                    member_identity,
+                    member_bytes,
+                    text,
+                    settings,
+                )?;
+                let inlines = field_text_inlines(&projected.blocks);
+                merge_projection_result(summary, assets, warnings, projected);
                 push_separator(&mut meta);
-                meta.push(Inline::Text(format!("{label} {text}")));
+                meta.push(Inline::Text(format!("{label} ")));
+                if inlines.is_empty() {
+                    meta.push(Inline::Text(text.clone()));
+                } else {
+                    meta.extend(inlines);
+                }
             }
             FieldDisplay::MetaNumber { label, raw, .. } => {
                 push_separator(&mut meta);
@@ -735,15 +793,29 @@ fn render_fields(
             }
         }
     }
-    if let Some(uri) = record_uri {
-        push_separator(&mut meta);
-        meta.push(Inline::Text("\u{00a0}".to_string()));
-        meta.push(Inline::Link {
-            label: vec![Inline::Text("↗".to_string())],
-            target: ViewLinkTarget::ObsidianUri(uri.to_string()),
-        });
+    Ok((meta, featured))
+}
+
+fn field_text_inlines(blocks: &[Block]) -> Vec<Inline> {
+    let mut out = Vec::new();
+    let mut first = true;
+    for block in blocks {
+        let inlines = match block {
+            Block::Paragraph(inlines) | Block::EmptyState(inlines) => {
+                inlines.clone()
+            }
+            _ => continue,
+        };
+        if inlines.is_empty() {
+            continue;
+        }
+        if !first {
+            out.push(Inline::Text(" ".to_string()));
+        }
+        out.extend(inlines);
+        first = false;
     }
-    (meta, featured)
+    out
 }
 
 fn push_separator(meta: &mut Vec<Inline>) {
@@ -1275,19 +1347,21 @@ mod tests {
     fn synthetic_files() -> Vec<(String, String)> {
         let long_claim = "A careful claim contains a literal \\< sign and remains readable after the field serializer escapes it exactly once."
             .to_string();
+        let r1_base = record(
+            "Long Claim",
+            "memory",
+            Some("seed"),
+            &format!("|\n  {long_claim}"),
+            "## Details\nA heading target for same-album fragment links.\n",
+        );
+        let r1_with_district = r1_base.replace(
+            "section: memory\n",
+            "section: memory\ndistrict: \"[[Area#^z-241117-0b|cranford]] and [[eat/r2]]\"\n",
+        );
         vec![
             ("Area.md".to_string(), "---\ntype: [[area]]\n---\n# Food\n".to_string()),
             ("eat.md".to_string(), album_file()),
-            (
-                "eat/r1.md".to_string(),
-                record(
-                    "Long Claim",
-                    "memory",
-                    Some("seed"),
-                    &format!("|\n  {long_claim}"),
-                    "## Details\nA heading target for same-album fragment links.\n",
-                ),
-            ),
+            ("eat/r1.md".to_string(), r1_with_district),
             (
                 "eat/r2.md".to_string(),
                 record("Claim Stub", "memory", Some("draft"), "...", ""),
@@ -1483,5 +1557,138 @@ mod tests {
         assert!(output.contains(".bob-subgroup"));
         assert!(output.contains("No District"));
         assert_golden(&output, "album-index-by");
+    }
+
+    #[test]
+    fn record_meta_never_links_to_own_anchor() {
+        let (_, plan) = project_fixture(synthetic_files(), "eat.md");
+        let view = &plan.projection.view;
+        let edition = view.edition.as_ref().expect("album edition");
+        assert!(!edition.records.is_empty(), "synthetic has records");
+        for record in &edition.records {
+            assert!(
+                !record.meta.is_empty(),
+                "record {} has meta",
+                record.route
+            );
+            // Every album record's meta must end with an obsidian:// ↗.
+            let last_link = record.meta.iter().rev().find_map(|inline| {
+                if let Inline::Link { target, .. } = inline {
+                    Some(target)
+                } else {
+                    None
+                }
+            });
+            match last_link {
+                Some(ViewLinkTarget::ObsidianUri(uri)) => {
+                    assert!(
+                        uri.contains("obsidian://"),
+                        "record {} arrow is Obsidian: {uri}",
+                        record.route
+                    );
+                }
+                other => panic!(
+                    "record {} meta does not end with an Obsidian arrow: {other:?}",
+                    record.route
+                ),
+            }
+            // No meta link may point at the record's own anchor: an internal
+            // target whose source route is the record itself. Record anchors
+            // share the same fragment ("edition-record") across records, so
+            // the source route is the self-link signal, not the fragment.
+            for inline in &record.meta {
+                if let Inline::Link {
+                    target: ViewLinkTarget::Internal(identity),
+                    ..
+                } = inline
+                {
+                    assert_ne!(
+                        identity.source.route.to_lowercase(),
+                        record.route.to_lowercase(),
+                        "record {} meta internal link targets itself",
+                        record.route
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn metatext_projects_wikilinks_with_labels_and_uris() {
+        let (output, plan) = project_fixture(synthetic_files(), "eat.md");
+        let view = &plan.projection.view;
+        let edition = view.edition.as_ref().expect("album edition");
+        let r1 = edition
+            .records
+            .iter()
+            .find(|record| record.route == "eat/r1")
+            .expect("r1 record");
+        // District MetaText holds an aliased block-fragment wikilink plus a
+        // same-album wikilink. Both must read as links, not raw syntax.
+        let mut labels = Vec::new();
+        let mut uris = Vec::new();
+        let mut internals = 0usize;
+        for inline in &r1.meta {
+            match inline {
+                Inline::Text(text) => {
+                    assert!(
+                        !text.contains("[[") && !text.contains("]]"),
+                        "field value prints no raw wikilinks: {text:?}"
+                    );
+                    // Block-ID carets never leak outside code.
+                    if text.contains('^') {
+                        panic!(
+                            "field value prints a bare block-id caret: {text:?}"
+                        );
+                    }
+                }
+                Inline::Link { label, target } => {
+                    let text = inline_text(label);
+                    labels.push(text.clone());
+                    match target {
+                        ViewLinkTarget::ObsidianUri(uri) => {
+                            uris.push(uri.clone());
+                        }
+                        ViewLinkTarget::Internal(_) => {
+                            internals += 1;
+                        }
+                        _ => {}
+                    }
+                }
+                Inline::Chip(chip) => {
+                    for inner in &chip.content {
+                        if let Inline::Text(text) = inner {
+                            assert!(
+                                !text.contains("[["),
+                                "chip prints no raw wikilinks"
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            labels.iter().any(|label| label.contains("cranford")),
+            "aliased block-fragment label reads as phrase: {labels:?}"
+        );
+        assert!(
+            uris.iter().any(|uri| uri.contains("z-241117-0b")),
+            "block fragment kept in Obsidian URI: {uris:?}"
+        );
+        assert!(
+            internals >= 1,
+            "same-album wikilink becomes an internal jump: {labels:?}"
+        );
+        // Projected body must also carry no raw wikilink or block-ID residue
+        // outside code.
+        assert!(
+            !output.contains("[[Area"),
+            "projected body has no raw wikilink: {output}"
+        );
+        assert!(
+            !output.contains("[[eat/r2]]"),
+            "same-album wikilink projected: {output}"
+        );
     }
 }

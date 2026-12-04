@@ -436,9 +436,7 @@ fn render_member_body(
         .unwrap_or(tidy);
     let chrome =
         record_chrome(tidy.trim_start_matches('\u{feff}'), album_stem, false);
-    let body =
-        demote_and_neutralize(&chrome.body_text, album_stem, &member.stem);
-    body
+    demote_and_neutralize(&chrome.body_text, album_stem, &member.stem)
 }
 
 fn frontmatter_title(raw: &str) -> Option<String> {

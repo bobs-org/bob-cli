@@ -186,8 +186,8 @@
 \newcommand{\BobSubgroupBegin}{\par\noindent\bgroup\BobLabelFont\fontsize{7.5pt}{10pt}\selectfont\color{BobMuted}\ignorespaces}
 \newcommand{\BobSubgroupEnd}{\egroup\par\vspace{1pt}}
 % Record meta: sans 8.5pt muted paragraph; chips stay chips; arrow links stay links.
-\newcommand{\BobRecordMetaBegin}{\par\noindent\bgroup\sffamily\fontsize{8.5pt}{11.5pt}\selectfont\color{BobMuted}\ignorespaces}
-\newcommand{\BobRecordMetaEnd}{\egroup\par\vspace{1pt}}
+\newcommand{\BobRecordMetaBegin}{\par\noindent\bgroup\sffamily\fontsize{8.5pt}{10.5pt}\selectfont\color{BobMuted}\ignorespaces}
+\newcommand{\BobRecordMetaEnd}{\egroup\par\vspace{0pt}}
 \newcommand{\BobArrowBegin}{\bgroup\color{BobNextWip}}
 \newcommand{\BobArrowEnd}{\egroup}
 % Featured prose: micro label (via \BobLabel) plus serif ink inside the
@@ -199,7 +199,7 @@
 \newcommand{\BobMicroEnd}{\egroup\par}
 % Hairline between consecutive records: discardable leaders so a page never
 % starts with a rule.
-\newcommand{\BobAlbumHairline}{\par\vskip4pt{\color{BobHairline}\leaders\hrule height0.4pt\vskip0.4pt}\vskip4pt\par}
+\newcommand{\BobAlbumHairline}{\par\vskip2pt{\color{BobHairline}\leaders\hrule height0.4pt\vskip0.4pt}\vskip2pt\par}
 % Footer: short title/date left, n / N right, no header.
 \makeatletter
 % note.lua stores the metadata AST inside this fixed vbox. It stays selectable

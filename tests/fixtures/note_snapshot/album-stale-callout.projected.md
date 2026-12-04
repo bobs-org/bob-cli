@@ -1,27 +1,27 @@
 ---
 title: 📇 Synthetic Album · 2026-12-03
 bob-snapshot: true
-bob-kicker: ALBUM · AREA
+bob-kicker: ALBUM · FOOD
 bob-display-title: 📇 Synthetic Album
 bob-dek: A synthetic grouped collection\.
 bob-meta:
 - 6 zettels · 🌱 2 seed · 📝 2 draft · ⚠️ 2 need a status
 - Grouped by Section
 bob-stats: []
-bob-omitted: 1 legacy Source sections \(\-C restores\) · 15 hidden keys
+bob-omitted: 1 legacy Source sections \(\-C restores\) · 15 hidden keys · 2 walk lines removed
 bob-snapshot-line: Snapshot of 📇 Synthetic Album · eat · Dec 3\, 2026
 bob-footer: 📇 Synthetic Album · Dec 3\, 2026
 bob-glyph-table: glyphs.lua
 bob-return-links: true
 bob-kind: album
 bob-edition:
-  digest: 53f28ce06484e51cafadcbeea1c88222c23a0e501789b749f65473d72b3b450a
+  digest: c321f0146e81904b6dfcb12db71c523cd96d4e590989eb8ed517e58ae7e305dd
   members: 6
   sources:
   - route: eat
     sha256: b738a873dd657ff4aabc8951930fc1944f6d51b7a3563a9af90a60dd07a09934
   - route: eat/r1
-    sha256: 924fd8dcdcfde91386c3611df0c6a1f95cd8f40587a77f6ed42241d4bb212a1d
+    sha256: eb38215fe79069c9732c3aa78f8fd3a17dc0cd0c2c8558beb510218eaa040103
   - route: eat/r2
     sha256: 8ee0019e2857fef95d2cd7c882cd941fa92e17844e3cf50c030ec18c58cd7e23
   - route: eat/r3
@@ -35,8 +35,6 @@ bob-edition:
 ---
 
 The album intro\.
-
-## Records {#records}
 
 ::: {.bob-contents}
 - [🧠 Memory](<#grp-memory>)
@@ -59,7 +57,7 @@ No zettels yet \(1\)\: 🎨 Art
 ## Claim Stub {#rec-r2 .bob-record}
 
 ::: {.bob-record-meta}
-[📝 Draft]{.chip} ·  [↗](<#rec-r2>)
+[📝 Draft]{.chip} ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr2.md>)
 :::
 
 ::: {.bob-field .bob-field-missing label="Claim"}
@@ -69,7 +67,7 @@ No zettels yet \(1\)\: 🎨 Art
 ## Long Claim {#rec-r1 .bob-record}
 
 ::: {.bob-record-meta}
-[🌱 Seed]{.chip} ·  [↗](<#rec-r1>)
+[🌱 Seed]{.chip} · District [cranford](<obsidian://open?vault=VAULT&file=Area.md%23%5Ez-241117-0b>) and [r2](<#rec-r2>) ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr1.md>)
 :::
 
 ::: {.bob-field label="Claim"}
@@ -88,13 +86,13 @@ A heading target for same\-album fragment links\.
 ## Bare Row {#rec-r5 .bob-record .bob-row}
 
 ::: {.bob-record-meta}
- [↗](<#rec-r5>)
+ [↗](<obsidian://open?vault=VAULT&file=eat%2Fr5.md>)
 :::
 
 ## Body Card {#rec-r3 .bob-record}
 
 ::: {.bob-record-meta}
-[🌱 Seed]{.chip} ·  [↗](<#rec-r3>)
+[🌱 Seed]{.chip} ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr3.md>)
 :::
 
 ::: {.bob-record-body}
@@ -114,7 +112,7 @@ fn sample() {}
 ## Compact Row {#rec-r4 .bob-record .bob-row}
 
 ::: {.bob-record-meta}
-[📝 Draft]{.chip} ·  [↗](<#rec-r4>)
+[📝 Draft]{.chip} ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr4.md>)
 :::
 
 # ⚠️ Needs section {#grp-needs .bob-group kicker="Section 3 of 3 · 1 zettels"}
@@ -122,7 +120,7 @@ fn sample() {}
 ## r6 {#rec-r6 .bob-record}
 
 ::: {.bob-record-meta}
- [↗](<#rec-r6>)
+ [↗](<obsidian://open?vault=VAULT&file=eat%2Fr6.md>)
 :::
 
 ::: {.bob-record-body}
