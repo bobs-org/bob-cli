@@ -2,7 +2,7 @@
 title: 'Snapshot: "contract" {draft}'
 bob-snapshot: true
 bob-kicker: NOTE
-bob-display-title: Snapshot-Contract
+bob-display-title: Snapshot\-Contract
 bob-dek: 'A \"quoted\" dek\: \{inputs\} \& checks\.'
 bob-meta:
 - Started Oct 15
@@ -22,7 +22,7 @@ bob-stats:
   count: 1
 bob-omitted: 8 closed not shown
 bob-snapshot-line: Snapshot Oct 16 · 8 shown
-bob-footer: Snapshot-Contract · Dec 3, 2026
+bob-footer: Snapshot\-Contract · Dec 3\, 2026
 bob-glyph-table: glyphs.lua
 bob-return-links: true
 ---

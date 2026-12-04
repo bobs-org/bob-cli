@@ -1421,8 +1421,8 @@ mod tests {
             edition
                 .members
                 .iter()
-                .any(|item| item.subgroup.as_deref() == Some("No visited")),
-            "missing subgroup value prints as No <field>"
+                .any(|item| item.subgroup.as_deref() == Some("No Visited")),
+            "missing subgroup value prints as No <field label>"
         );
     }
 
