@@ -31,6 +31,33 @@ root parents: parent and type walks pass through them to the area or project abo
 Record notes are created and updated with `bob records new|update` or capture. See
 `docs/records.md`.
 
+### Album Track {#album-track}
+
+*Aliases: track, track file, Track Card.*
+
+An Album Track is a stored, Bob-owned, read-only Markdown page at
+`<album>/tracks/<field>/<key>.md`. Its exact path identifies it: `<album>` is a root
+album, `<field>` is an enabled Choices field, and `<key>` is the declared choice key,
+not its label. A top-level `tracks:` key selects every Choices field by default, none
+with `false`, or the named eligible fields with a list. Every declared value gets a
+page, including empty values. Other field kinds never make tracks.
+
+Each page gathers matching records in the album's walk order. Every record has one H2,
+a muted meta line whose link opens the record, the featured claim, and its body with
+headings demoted one level and generated chrome removed. `type: "[[track]]"` and
+`album:` identify the page; it has no `parent`, and links resolve only at its exact
+canonical path.
+
+`bob albums sync` is the only writer. Nightly work, plugin frontmatter auto-sync, an
+explicit sync, or opening a stale or missing track can request that writer. Capture
+and `bob records` never write tracks. A hand-edited page is reported and never
+overwritten; delete it to regenerate it. In Obsidian, the Track Card frames the page,
+and `]n` / `]N` walk its track ring.
+
+An Album Track is not a record note, index group, `.base` view, Pomodoro trackedness,
+or a music track. See [Album Note](#album-note), [Record Note](#record-note), [Property Card](#property-card), and
+[Link Walk](#link-walk).
+
 ### Annotation Section {#annotation-section}
 
 *Aliases: section tag, section card.*
@@ -205,7 +232,8 @@ that still says what a closed cabinet holds, any attention chip or stamp,
 and a keycap) over a body that opens in place. Cabinets stack in one fixed
 order, with the **Properties** cabinet always last and numbered `0`. Above it
 come content cabinets (Areas, Projects, Notebooks, Albums, and Prose on an
-[Area Card](#area-card) or [Project Card](#project-card); Records on an [Album Card](#album-card); Prose on a prose
+[Area Card](#area-card) or [Project Card](#project-card); Records and Tracks on an [Album Card](#album-card); Records on
+a [Album Track](#album-track) Track Card; Prose on a prose
 card; Outline on a prose card; Branches on the [Root Card](#root-card); Areas on the
 Root Card when `root.md` stores the `[!areas]` catalog), then configuration
 cabinets (Schema on an album card, Setup on the [Bank Card](#bank-card)). The Prose cabinet lists
@@ -1061,9 +1089,11 @@ without that tag remain recognized. See `docs/projects.md` and
 *Aliases: card family.*
 
 The shared family of title-slot album, record, day, period, [Area Card](#area-card),
-[Project Card](#project-card), [Bank Card](#bank-card), [Root Card](#root-card), [Notebook Card](#notebook-card), [Prose Card](#prose-card), and
-[Ref Card](#ref-card) views,
+[Project Card](#project-card), [Bank Card](#bank-card), [Root Card](#root-card), [Notebook Card](#notebook-card), [Prose Card](#prose-card),
+[Ref Card](#ref-card), and [Album Track](#album-track) Track Card views,
 built on the bob-ledger-tools kit.
+Track Cards gate on `props_v1` plus `album_tracks_v1`; every key is read-only, and `=`
+opens the album Schema Card.
 The kit owns `.bob-property-card` chrome, the `=` species-editor dispatcher,
 row and whole-frontmatter ownership, mount lifecycle, and title block. Album,
 record, and temporal cards use `props_v1`; Area and Project settings require

@@ -140,7 +140,7 @@ records the reason, ask Bryan rather than infer one. A record is immutable once
 accepted: if course changes, write a new record and mark the old one with
 `metadata.status` plus `superseded_by` and a `[[...]]` back-link, never edited in place.
 
-**Roster on demand.** This web's 105 decisions are not listed here. You MUST read the
+**Roster on demand.** This web's 107 decisions are not listed here. You MUST read the
 DECISIONS roster with `sase memory read roster:decisions -r "<why>"`:
 
 - before writing or revising a SASE plan (any agent using `/sase_plan`); cite each
@@ -161,38 +161,38 @@ depend on. Pass every term you need in one command — one batched read costs fa
 tokens than one read per term, because terms shared between definitions are printed
 once. Terms are separated by semicolons; aliases follow in parentheses.
 
-**GLOSSARY TERMS:** Album Card; Album Note; Annotation Section (section tag, section
-card); Area Card; Area Note; Bank Badge (bank chip, daily bank chip); Bank Card
-(bob-bank, setup panel); Bank Closing (period close, period closing balance, closing
-balance); Bank Month Note (bank month, month note); Bank Row (bank row, transaction
-row); Bulk Capture (multi-item capture, batch capture); Cabinet (property cabinet,
-cabinet stack); Capture; Capture Alias (sigil alias); Capture Panel; Command Chip (run
-chip, bob-run); Command Mode (Bob Command Mode, command sheet); Copy Chip (chip, copy
-card fence, bob-copy); Daily Headline (day headline) [superseded]; Day and Period Card
-(intentions card, intention card, day card, period card); Day Strip (day stats); Event
-Ack (ack, unacked, event acknowledgement, gcal ack); Event Task (event row, calendar
-task); Gap Note (noted gap, gap annotation); Gap Time (untracked time); Gmail Task
-(gmail task, email task); Inbox File (inbox note); Intention (daily intentions, weekly
-intentions); Keep Streak (keeps); Leaf Project; Link Walk (n walk, links walk, sibling
-walk); Mac Menu Bar Pomodoro Indicator (mac pom); Merged Pomodoro (merged pomodoro,
-composite pomodoro, base type); Morning GTD Review Footer (review footer); Note Bullet
-(task note, loose note, drawer note); Notebook (notebook note); Notebook Card (notebook
-title card); Off-Clock Pomodoro (off-clock session, untracked pomodoro, untracked
-session); Period Note (weekly note, quarterly note, yearly note, all\_time); Pomodoro;
-Project Card; Project Note (prj note); Project Note Capture (project capture,
-project-note capture); Project Task (prj task); Property Card (card family); Prose Card
-(prose title card); Prose Note (prose note, article note); Record Card (record sheet);
-Record Note; Ref Card (reference card, ref title card); Ref Panel (Bob Refs, refs
-panel); Reference Note (ref note); Reference Task (ref task); Root Card (vault root
-card); Root Parent; Rotten Log (keep log); Schedule Log; Snoozed Task (snooze, snoozed
-row, later-today task); Stats Dash (dash\_stats); Stats Strip (period strip, week strip,
-quarter strip, year strip); Successor Offer; Task Decay (decay, decay ladder, decay
-card, step down); Task Dependency Link (task dep link, dep link); Task Drawer (drawer);
-Task Freshness (freshness); Task Link (task block link); Task Mention (mention, text
-mention); Task Merge; Task Relation (relation, LINKS line, LINKED FROM line); Task
-Requirement (req, task req); Task Split; Task Successor (successor); Task Type (type,
-theme, pomodoro theme, pomodoro-theme); Top-Level Project (top project); Walker Footer
-(walk footer, lane footer, links footer, bank footer); Work Log
+**GLOSSARY TERMS:** Album Card; Album Note; Album Track (track, track file, Track Card);
+Annotation Section (section tag, section card); Area Card; Area Note; Bank Badge (bank
+chip, daily bank chip); Bank Card (bob-bank, setup panel); Bank Closing (period close,
+period closing balance, closing balance); Bank Month Note (bank month, month note); Bank
+Row (bank row, transaction row); Bulk Capture (multi-item capture, batch capture);
+Cabinet (property cabinet, cabinet stack); Capture; Capture Alias (sigil alias); Capture
+Panel; Command Chip (run chip, bob-run); Command Mode (Bob Command Mode, command sheet);
+Copy Chip (chip, copy card fence, bob-copy); Daily Headline (day headline) [superseded];
+Day and Period Card (intentions card, intention card, day card, period card); Day Strip
+(day stats); Event Ack (ack, unacked, event acknowledgement, gcal ack); Event Task
+(event row, calendar task); Gap Note (noted gap, gap annotation); Gap Time (untracked
+time); Gmail Task (gmail task, email task); Inbox File (inbox note); Intention (daily
+intentions, weekly intentions); Keep Streak (keeps); Leaf Project; Link Walk (n walk,
+links walk, sibling walk); Mac Menu Bar Pomodoro Indicator (mac pom); Merged Pomodoro
+(merged pomodoro, composite pomodoro, base type); Morning GTD Review Footer (review
+footer); Note Bullet (task note, loose note, drawer note); Notebook (notebook note);
+Notebook Card (notebook title card); Off-Clock Pomodoro (off-clock session, untracked
+pomodoro, untracked session); Period Note (weekly note, quarterly note, yearly note,
+all\_time); Pomodoro; Project Card; Project Note (prj note); Project Note Capture
+(project capture, project-note capture); Project Task (prj task); Property Card (card
+family); Prose Card (prose title card); Prose Note (prose note, article note); Record
+Card (record sheet); Record Note; Ref Card (reference card, ref title card); Ref Panel
+(Bob Refs, refs panel); Reference Note (ref note); Reference Task (ref task); Root Card
+(vault root card); Root Parent; Rotten Log (keep log); Schedule Log; Snoozed Task
+(snooze, snoozed row, later-today task); Stats Dash (dash\_stats); Stats Strip (period
+strip, week strip, quarter strip, year strip); Successor Offer; Task Decay (decay, decay
+ladder, decay card, step down); Task Dependency Link (task dep link, dep link); Task
+Drawer (drawer); Task Freshness (freshness); Task Link (task block link); Task Mention
+(mention, text mention); Task Merge; Task Relation (relation, LINKS line, LINKED FROM
+line); Task Requirement (req, task req); Task Split; Task Successor (successor); Task
+Type (type, theme, pomodoro theme, pomodoro-theme); Top-Level Project (top project);
+Walker Footer (walk footer, lane footer, links footer, bank footer); Work Log
 
 ### 3.3 Task Bead Types (task_types)
 
