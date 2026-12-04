@@ -238,7 +238,7 @@ fn tidy_changes_no_derived_output() {
     // A real sync writes every index, walk line, and catalog first.
     let synced = run(&vault, &temp, &["sync", "-f", "json"]);
     assert_eq!(synced.status.code(), Some(0), "{}", format_output(&synced));
-    assert_eq!(json(&synced)["commit"]["subject"], "albums: sync (6 notes)");
+    assert_eq!(json(&synced)["commit"]["subject"], "albums: sync (8 notes)");
 
     let records_before: Vec<Vec<u8>> = RECORDS
         .iter()

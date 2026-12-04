@@ -51,9 +51,13 @@ kept  here
 ::: {.embed source="Other"}
 :::
 
-::: {.callout kind="note" title="A note"}
-quoted body
+::: {.callout kind="note"}
+::: {.callout-title}
+A note
 :::
+
+quoted body
+::::
 
 ::: {.livequery}
 [Open live query](<obsidian://open?vault=VAULT&file=Host.md>)

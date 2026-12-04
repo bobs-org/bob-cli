@@ -27,7 +27,7 @@ bob-return-links: false
 
 # Projects {#projects}
 
-::: {.callout kind="projects" title=""}
+::: {.callout kind="projects"}
 - **[alpha](<obsidian://open?vault=synthetic-vault&file=alpha.md>)** — Ship the open child\!
 - [scheduled]{.chip} **[scheduled\_child](<obsidian://open?vault=synthetic-vault&file=scheduled_child.md>)** — Wait until later\!
 - [blocked]{.chip} **[blocked\_child](<obsidian://open?vault=synthetic-vault&file=blocked_child.md>)** — Waiting on a dependency\!

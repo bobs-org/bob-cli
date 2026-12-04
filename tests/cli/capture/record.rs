@@ -2734,9 +2734,13 @@ fn mixed_capture_create_then_group_update_uses_final_overlay() {
         sync_json["albums"][0]["walk"]["state"], "current",
         "{sync_json}"
     );
-    let changed = sync_json["changed"].as_array().unwrap();
-    assert!(
-        changed.iter().all(|path| path.as_str() == Some("body.md")),
-        "record and walk bytes stay put: {sync_json}"
+    assert_eq!(
+        sync_json["changed"],
+        serde_json::json!([
+            "body.md",
+            "eat/tracks/status/liked.md",
+            "eat/tracks/status/to_try.md"
+        ]),
+        "only the catalog and stored track projections need refresh: {sync_json}"
     );
 }

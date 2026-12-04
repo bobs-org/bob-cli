@@ -3753,7 +3753,8 @@ fn update_envelope_capability_in_album_reports() {
             serde_json::json!([
                 "record_values_v1",
                 "record_walk_v1",
-                "record_walk_groups_v1"
+                "record_walk_groups_v1",
+                "album_tracks_v1"
             ]),
             "{command} carries the capability flag"
         );
