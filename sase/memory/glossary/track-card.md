@@ -15,7 +15,9 @@ provenance slot reads Generated, or says truthfully that the page needs a
 refresh, is refreshing, could not refresh, or was edited by hand (with
 Restore). Records, Tracks, and read-only Properties cabinets stack above the
 field-walk rail at the card's floor. `=` opens the album Schema Card at this
-track's field; `＋ <noun>` copies a capture draft seeded with this choice.
+track's field; `＋ <noun>` copies a capture draft seeded with this choice. For a
+nested choice, ancestor crumbs lead to parent tracks, and the walk rail's `↑`
+opens its parent while `[n` / `]n` stay among siblings.
 Identity paints local-first; the album report only patches state and context.
 Painting never writes the vault or spawns bob; anything uncertain shows the
 stored header and native Properties. Not the track page itself, the Album

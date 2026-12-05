@@ -514,7 +514,9 @@ pub(crate) struct EditionGroup {
     pub value: String,
     pub anchor: SnapshotAnchor,
     pub kicker: String,
+    pub depth: usize,
     pub records: Vec<usize>,
+    pub children: Vec<EditionGroup>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

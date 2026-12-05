@@ -388,27 +388,8 @@ fn render_edition(view: &SnapshotView, edition: &EditionView) -> String {
         ));
     }
     if edition.grouped {
-        for (group_index, group) in edition.groups.iter().enumerate() {
-            let mut group_parts =
-                vec![render_edition_group_heading(view, group)];
-            let mut prior_subgroup: Option<&str> = None;
-            for record_index in &group.records {
-                let Some(record) = edition.records.get(*record_index) else {
-                    continue;
-                };
-                if let Some(subgroup) = record.subgroup.as_deref()
-                    && prior_subgroup != Some(subgroup)
-                {
-                    group_parts.push(format!(
-                        "[{}]{{.bob-subgroup}}",
-                        escape_text(subgroup)
-                    ));
-                    prior_subgroup = Some(subgroup);
-                }
-                group_parts.push(render_edition_record(view, record));
-            }
-            let _ = group_index;
-            parts.push(group_parts.join("\n\n"));
+        for group in &edition.groups {
+            parts.push(render_edition_group(view, edition, group, 1));
         }
     } else {
         let mut prior_subgroup: Option<&str> = None;
@@ -422,7 +403,7 @@ fn render_edition(view: &SnapshotView, edition: &EditionView) -> String {
                 ));
                 prior_subgroup = Some(subgroup);
             }
-            parts.push(render_edition_record(view, record));
+            parts.push(render_edition_record(view, record, 2));
         }
     }
     parts.join("\n\n")
@@ -435,29 +416,7 @@ fn render_edition_contents(
     let mut items = Vec::new();
     if edition.grouped {
         for group in &edition.groups {
-            let mut nested = Vec::new();
-            for record_index in &group.records {
-                if let Some(record) = edition.records.get(*record_index) {
-                    nested.push(edition_contents_item(
-                        &record.title,
-                        &record.anchor,
-                        Vec::new(),
-                    ));
-                }
-            }
-            let children = if nested.is_empty() {
-                Vec::new()
-            } else {
-                vec![Block::List {
-                    kind: ListKind::Unordered,
-                    items: nested,
-                }]
-            };
-            items.push(edition_contents_item(
-                &group.label,
-                &group.anchor,
-                children,
-            ));
+            items.push(edition_contents_group(group, edition));
         }
     } else {
         for record in &edition.records {
@@ -497,9 +456,11 @@ fn edition_contents_item(
 fn render_edition_group_heading(
     view: &SnapshotView,
     group: &EditionGroup,
+    level: usize,
 ) -> String {
     let heading = format!(
-        "# {} {{#{} .bob-group kicker=\"{}\"}}",
+        "{} {} {{#{} .bob-group kicker=\"{}\"}}",
+        "#".repeat(level.clamp(1, 6)),
         render_inlines(view, &[Inline::Text(group.label.clone())]),
         safe_anchor_id(&group.anchor.id),
         escape_attribute(&group.kicker)
@@ -510,11 +471,13 @@ fn render_edition_group_heading(
 fn render_edition_record(
     view: &SnapshotView,
     record: &EditionRecord,
+    level: usize,
 ) -> String {
     let mut parts = Vec::new();
     let row_class = if record.row { " .bob-row" } else { "" };
     parts.push(format!(
-        "## {} {{#{} .bob-record{row_class}}}",
+        "{} {} {{#{} .bob-record{row_class}}}",
+        "#".repeat(level.clamp(1, 6)),
         render_inlines(view, &[Inline::Text(record.title.clone())]),
         safe_anchor_id(&record.anchor.id)
     ));
@@ -533,6 +496,65 @@ fn render_edition_record(
         parts.push(render_div(view, "bob-record-body", &[], &record.body));
     }
     parts.join("\n\n")
+}
+
+fn render_edition_group(
+    view: &SnapshotView,
+    edition: &EditionView,
+    group: &EditionGroup,
+    level: usize,
+) -> String {
+    let mut parts = vec![render_edition_group_heading(view, group, level)];
+    let mut prior_subgroup: Option<&str> = None;
+    for record_index in &group.records {
+        let Some(record) = edition.records.get(*record_index) else {
+            continue;
+        };
+        if let Some(subgroup) = record.subgroup.as_deref()
+            && prior_subgroup != Some(subgroup)
+        {
+            parts.push(format!("[{}]{{.bob-subgroup}}", escape_text(subgroup)));
+            prior_subgroup = Some(subgroup);
+        }
+        parts.push(render_edition_record(view, record, level + 1));
+    }
+    for child in &group.children {
+        parts.push(render_edition_group(view, edition, child, level + 1));
+    }
+    parts.join("\n\n")
+}
+
+fn edition_contents_group(
+    group: &EditionGroup,
+    edition: &EditionView,
+) -> super::view::ListItem {
+    let mut children = Vec::new();
+    let record_items = group
+        .records
+        .iter()
+        .filter_map(|record_index| edition.records.get(*record_index))
+        .map(|record| {
+            edition_contents_item(&record.title, &record.anchor, Vec::new())
+        })
+        .collect::<Vec<_>>();
+    if !record_items.is_empty() {
+        children.push(Block::List {
+            kind: ListKind::Unordered,
+            items: record_items,
+        });
+    }
+    let child_items = group
+        .children
+        .iter()
+        .map(|child| edition_contents_group(child, edition))
+        .collect::<Vec<_>>();
+    if !child_items.is_empty() {
+        children.push(Block::List {
+            kind: ListKind::Unordered,
+            items: child_items,
+        });
+    }
+    edition_contents_item(&group.label, &group.anchor, children)
 }
 
 fn render_record_edition_content(

@@ -306,44 +306,26 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
     let mut groups = Vec::new();
     let grouped = kind == EditionKind::Album
         && edition.group_field.is_some()
-        && occupied_group_count(&edition) > 1;
+        && (occupied_group_count(&edition) > 1
+            || edition.groups.iter().any(group_has_children));
     if kind == EditionKind::Album && grouped {
-        let all_groups = edition_groups(&edition);
-        let section_count = all_groups.len();
+        let section_count = count_groups(&edition.groups);
         let record_index_by_route = projected_records
             .iter()
             .enumerate()
             .map(|(index, record)| (record.route.to_lowercase(), index))
             .collect::<HashMap<_, _>>();
-        for (group_index, (value, label, member_routes)) in
-            all_groups.into_iter().enumerate()
-        {
-            let records = member_routes
-                .iter()
-                .filter_map(|route| {
-                    record_index_by_route.get(&route.to_lowercase()).copied()
-                })
-                .collect::<Vec<_>>();
-            if records.is_empty() {
-                continue;
-            }
-            let anchor =
-                group_anchor(&note.identity, &value, &mut view_anchors);
-            let count = records.len();
-            groups.push(EditionGroup {
-                label,
-                value,
-                anchor,
-                kicker: format!(
-                    "Section {} of {} · {} {}",
-                    group_index + 1,
-                    section_count,
-                    count,
-                    edition.plural
-                ),
-                records,
-            });
-        }
+        let mut group_index = 0;
+        groups = project_groups(
+            &edition.groups,
+            &record_index_by_route,
+            &note.identity,
+            &mut view_anchors,
+            &mut group_index,
+            section_count,
+            edition.plural.as_str(),
+            0,
+        );
     }
 
     for record in &projected_records {
@@ -558,35 +540,69 @@ fn occupied_group_count(edition: &AlbumEdition) -> usize {
     groups.len()
 }
 
-fn edition_groups(
-    edition: &AlbumEdition,
-) -> Vec<(String, String, Vec<String>)> {
-    let mut groups: Vec<(String, String, Vec<String>)> = Vec::new();
-    for member in &edition.members {
-        let value = if member.needs_group {
-            "__needs".to_string()
-        } else {
-            member
-                .group_value
-                .clone()
-                .unwrap_or_else(|| "__ungrouped".to_string())
-        };
-        let label = member.group_label.clone().unwrap_or_else(|| {
-            if member.needs_group {
-                "⚠️ Needs attention".to_string()
-            } else {
-                "No group".to_string()
-            }
-        });
-        if let Some((last_value, _, routes)) = groups.last_mut()
-            && *last_value == value
-        {
-            routes.push(member.route.clone());
-        } else {
-            groups.push((value, label, vec![member.route.clone()]));
-        }
-    }
+fn group_has_children(group: &super::album::AlbumEditionGroup) -> bool {
+    !group.children.is_empty()
+}
+
+fn count_groups(groups: &[super::album::AlbumEditionGroup]) -> usize {
     groups
+        .iter()
+        .map(|group| 1 + count_groups(&group.children))
+        .sum()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn project_groups(
+    source: &[super::album::AlbumEditionGroup],
+    record_index_by_route: &HashMap<String, usize>,
+    identity: &super::view::SourceIdentity,
+    anchors: &mut Vec<SnapshotAnchor>,
+    index: &mut usize,
+    count: usize,
+    plural: &str,
+    depth: usize,
+) -> Vec<EditionGroup> {
+    source
+        .iter()
+        .filter_map(|group| {
+            *index += 1;
+            let section_index = *index;
+            let records = group
+                .members
+                .iter()
+                .filter_map(|route| {
+                    record_index_by_route.get(&route.to_lowercase()).copied()
+                })
+                .collect::<Vec<_>>();
+            let children = project_groups(
+                &group.children,
+                record_index_by_route,
+                identity,
+                anchors,
+                index,
+                count,
+                plural,
+                depth + 1,
+            );
+            if records.is_empty() && children.is_empty() {
+                return None;
+            }
+            let anchor = group_anchor(identity, &group.value, anchors);
+            let direct_count = records.len();
+            Some(EditionGroup {
+                label: group.label.clone(),
+                value: group.value.clone(),
+                anchor,
+                kicker: format!(
+                    "Section {} of {} · {} {}",
+                    section_index, count, direct_count, plural
+                ),
+                depth,
+                records,
+                children,
+            })
+        })
+        .collect()
 }
 
 fn group_anchor(
@@ -1076,11 +1092,7 @@ fn validate_edition_coverage(
     }
     if edition.contents {
         let mut listed = if edition.grouped {
-            edition
-                .groups
-                .iter()
-                .flat_map(|group| group.records.iter().copied())
-                .collect::<Vec<_>>()
+            group_record_indices(&edition.groups)
         } else {
             (0..expected).collect()
         };
@@ -1093,11 +1105,7 @@ fn validate_edition_coverage(
         }
     }
     if edition.grouped {
-        let mut grouped = edition
-            .groups
-            .iter()
-            .flat_map(|group| group.records.iter().copied())
-            .collect::<Vec<_>>();
+        let mut grouped = group_record_indices(&edition.groups);
         grouped.sort_unstable();
         if grouped != (0..expected).collect::<Vec<_>>() {
             return Err(
@@ -1107,6 +1115,15 @@ fn validate_edition_coverage(
         }
     }
     Ok(())
+}
+
+fn group_record_indices(groups: &[EditionGroup]) -> Vec<usize> {
+    let mut records = Vec::new();
+    for group in groups {
+        records.extend(group.records.iter().copied());
+        records.extend(group_record_indices(&group.children));
+    }
+    records
 }
 
 fn rewrite_blocks(
@@ -1488,6 +1505,49 @@ mod tests {
         assert!(output.contains("#rec-r1"));
         assert!(output.contains("#rec-r1--details"));
         assert_golden(&output, "album-synthetic");
+    }
+
+    #[test]
+    fn nested_choice_groups_project_as_nested_edition_chapters() {
+        let mut files = synthetic_files();
+        let album = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat.md")
+            .expect("album fixture");
+        album.1 = album.1.replace(
+            "memory: \"🧠 Memory\"",
+            "memory: {label: \"🧠 Memory\"}\n        nested: {label: Nested, parent: memory}",
+        );
+        files.push((
+            "eat/r7.md".to_string(),
+            record("Nested Record", "nested", Some("seed"), "", ""),
+        ));
+
+        let (output, plan) = project_fixture(files, "eat.md");
+        let edition = plan.projection.view.edition.as_ref().unwrap();
+        let parent = edition
+            .groups
+            .iter()
+            .find(|group| group.value == "memory")
+            .expect("parent chapter");
+        assert_eq!(parent.children.len(), 1);
+        assert_eq!(parent.children[0].value, "nested");
+        assert!(output.contains("# 🧠 Memory {#grp-memory"));
+        assert!(output.contains("## Nested {#grp-nested"));
+        assert!(output.contains("### Nested Record {#rec-r7"));
+        assert!(
+            output.matches("Nested").count() >= 2,
+            "nested section is linked from Contents and rendered as a chapter"
+        );
+        assert_eq!(
+            edition
+                .groups
+                .iter()
+                .flat_map(|group| group.children.iter())
+                .filter(|group| group.anchor.id == "grp-nested")
+                .count(),
+            1
+        );
     }
 
     #[test]

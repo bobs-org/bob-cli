@@ -21,7 +21,8 @@ use crate::native::{
         confined_album_route,
         create::render_intro,
         grouping::{
-            group_records, GroupingRecord, RecordGrouping, MISSING_SUBGROUP,
+            group_records, group_records_with_outlines, GroupingRecord,
+            RecordGroup, RecordGrouping, MISSING_SUBGROUP,
         },
         index::{tally_text, RecordNouns},
         parse_album_declaration,
@@ -114,6 +115,15 @@ pub(crate) struct EmptyGroup {
     pub(crate) label: String,
 }
 
+/// One nested choice heading in an album PDF edition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AlbumEditionGroup {
+    pub(crate) value: String,
+    pub(crate) label: String,
+    pub(crate) members: Vec<String>,
+    pub(crate) children: Vec<AlbumEditionGroup>,
+}
+
 /// One record in edition order.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AlbumMember {
@@ -147,6 +157,7 @@ pub(crate) struct AlbumEdition {
     pub(crate) dated_notes: bool,
     pub(crate) members: Vec<AlbumMember>,
     pub(crate) empty_groups: Vec<EmptyGroup>,
+    pub(crate) groups: Vec<AlbumEditionGroup>,
     pub(crate) counters: AlbumCounters,
     pub(crate) sources: Vec<AlbumSource>,
     pub(crate) digest: String,
@@ -569,12 +580,20 @@ fn build_edition(
         .iter()
         .map(GroupingRecord::from_indexed)
         .collect::<Vec<_>>();
-    let grouping = group_records(
+    let grouping = group_records_with_outlines(
         fields,
         declaration.index_by.as_deref(),
         declaration.index_group_by.as_deref(),
         &declaration.index_facets,
         &grouping_records,
+        declaration.effective_outline(
+            crate::native::albums::grouping::group_field(fields)
+                .map_or("", |field| field.key.as_str()),
+        ),
+        declaration
+            .index_group_by
+            .as_deref()
+            .and_then(|field| declaration.effective_outline(field)),
     );
     let effective_group_field = declaration
         .index_group_by
@@ -603,6 +622,15 @@ fn build_edition(
     let tally = tally_text(&nouns, &grouping, ordered.len());
     let empty_groups =
         empty_declared_groups(fields, &effective_group_field, &grouping);
+    let mut edition_groups: Vec<AlbumEditionGroup> = index_groups(&grouping)
+        .into_iter()
+        .map(edition_group)
+        .collect();
+    if let Some(needs) = index_needs(&grouping) {
+        let mut group = edition_group(needs);
+        group.value = "__needs".to_owned();
+        edition_groups.push(group);
+    }
 
     let mut members: Vec<AlbumMember> = Vec::new();
     let mut counters = AlbumCounters {
@@ -756,6 +784,7 @@ fn build_edition(
         dated_notes: record_type.dated_notes,
         members,
         empty_groups,
+        groups: edition_groups,
         counters,
         sources,
         digest,
@@ -782,7 +811,7 @@ fn edition_order(
     if let Some(headings) = &grouping.index_headings {
         let mut ordered = Vec::new();
         for group in &headings.groups {
-            ordered.extend(group.members.iter().cloned());
+            extend_group_members(group, &mut ordered);
         }
         if let Some(needs) = &headings.needs {
             ordered.extend(needs.members.iter().cloned());
@@ -791,12 +820,60 @@ fn edition_order(
     }
     let mut ordered = Vec::new();
     for group in &grouping.groups {
-        ordered.extend(group.members.iter().cloned());
+        extend_group_members(group, &mut ordered);
     }
     if let Some(needs) = &grouping.needs {
         ordered.extend(needs.members.iter().cloned());
     }
     ordered
+}
+
+fn extend_group_members(group: &RecordGroup, output: &mut Vec<GroupingRecord>) {
+    output.extend(group.members.iter().cloned());
+    for child in &group.children {
+        extend_group_members(child, output);
+    }
+}
+
+fn index_groups(grouping: &RecordGrouping) -> Vec<&RecordGroup> {
+    grouping.index_headings.as_ref().map_or_else(
+        || grouping.groups.iter().collect(),
+        |headings| headings.groups.iter().collect(),
+    )
+}
+
+fn index_needs(grouping: &RecordGrouping) -> Option<&RecordGroup> {
+    grouping
+        .index_headings
+        .as_ref()
+        .map_or(grouping.needs.as_ref(), |headings| headings.needs.as_ref())
+}
+
+fn collect_group_values(group: &RecordGroup, output: &mut Vec<String>) {
+    output.push(group.value.clone());
+    for child in &group.children {
+        collect_group_values(child, output);
+    }
+}
+
+fn edition_group(group: &RecordGroup) -> AlbumEditionGroup {
+    AlbumEditionGroup {
+        value: group.value.clone(),
+        label: group.label.clone(),
+        members: group
+            .members
+            .iter()
+            .map(|member| {
+                member
+                    .path
+                    .strip_suffix(".md")
+                    .or_else(|| member.path.strip_suffix(".MD"))
+                    .unwrap_or(&member.path)
+                    .to_owned()
+            })
+            .collect(),
+        children: group.children.iter().map(edition_group).collect(),
+    }
 }
 
 fn declared_choice_count(
@@ -830,20 +907,13 @@ fn empty_declared_groups(
         return Vec::new();
     };
     // Occupied values come from the edition's heading groups.
-    let occupied: Vec<String> = if let Some(headings) = &grouping.index_headings
-    {
-        headings
-            .groups
-            .iter()
-            .map(|group| group.value.clone())
-            .collect()
-    } else {
-        grouping
-            .groups
-            .iter()
-            .map(|group| group.value.clone())
-            .collect()
-    };
+    let mut occupied = Vec::new();
+    for group in index_groups(grouping) {
+        collect_group_values(group, &mut occupied);
+    }
+    if let Some(needs) = index_needs(grouping) {
+        occupied.push(needs.value.clone());
+    }
     choices
         .iter()
         .filter(|choice| !occupied.contains(&choice.value))
@@ -877,24 +947,13 @@ fn member_group_membership(
 ) -> (Option<String>, Option<String>, Option<String>, bool) {
     // Search heading groups first (index_headings when present), then the
     // tally groups, then needs.
-    let search_groups: Vec<(
-        &crate::native::albums::grouping::RecordGroup,
-        bool,
-    )> = if let Some(headings) = &grouping.index_headings {
-        headings
-            .groups
-            .iter()
-            .map(|group| (group, false))
-            .chain(headings.needs.iter().map(|needs| (needs, true)))
-            .collect()
-    } else {
-        grouping
-            .groups
-            .iter()
-            .map(|group| (group, false))
-            .chain(grouping.needs.iter().map(|needs| (needs, true)))
-            .collect()
-    };
+    let mut search_groups = Vec::new();
+    for group in index_groups(grouping) {
+        collect_group_refs(group, false, &mut search_groups);
+    }
+    if let Some(needs) = index_needs(grouping) {
+        search_groups.push((needs, true));
+    }
     for (group, is_needs) in search_groups {
         if group.members.iter().any(|item| item.path == member.path) {
             let subgroup = group
@@ -946,6 +1005,17 @@ fn member_group_membership(
         }
     }
     (None, None, None, false)
+}
+
+fn collect_group_refs<'a>(
+    group: &'a RecordGroup,
+    is_needs: bool,
+    output: &mut Vec<(&'a RecordGroup, bool)>,
+) {
+    output.push((group, is_needs));
+    for child in &group.children {
+        collect_group_refs(child, false, output);
+    }
 }
 
 fn edition_digest(sources: &[AlbumSource]) -> String {
