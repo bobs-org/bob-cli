@@ -216,18 +216,20 @@ fn render_group(
     index_by: Option<&str>,
     group: &RecordGroup,
 ) -> Vec<String> {
-    let mut lines = vec![heading_row(0, &group.label, group.count)];
+    let indent = group.depth;
+    let mut lines =
+        vec![heading_row(indent, &group.label, group.inclusive_count)];
     let grouped = !group.subgroups.is_empty();
     if grouped {
         for subgroup in &group.subgroups {
             lines.push(heading_row(
-                1,
+                indent + 1,
                 &subgroup.display,
                 subgroup.members.len(),
             ));
             for record in &subgroup.members {
                 lines.push(record_row(
-                    2,
+                    indent + 2,
                     album_stem,
                     record,
                     &row_facets(record, fields, grouping, index_by, true),
@@ -237,12 +239,20 @@ fn render_group(
     } else {
         for record in &group.members {
             lines.push(record_row(
-                1,
+                indent + 1,
                 album_stem,
                 record,
                 &row_facets(record, fields, grouping, index_by, false),
             ));
         }
+    }
+    // A choice's own records are always rendered before its child choices.
+    // `index_by` headings are part of that own-record block and therefore
+    // precede outline children as well.
+    for child in &group.children {
+        lines.extend(render_group(
+            album_stem, fields, grouping, index_by, child,
+        ));
     }
     lines
 }
@@ -436,8 +446,13 @@ fn group_is_large(count: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::albums::grouping::group_records;
-    use crate::native::records::schema::{RecordChoice, RecordField};
+    use crate::native::albums::grouping::{
+        group_records, group_records_with_outlines, LARGE_GROUP,
+    };
+    use crate::native::records::{
+        choice_outline::ChoiceOutline,
+        schema::{RecordChoice, RecordField},
+    };
 
     fn choices(key: &str, values: &[(&str, &str)]) -> RecordField {
         RecordField {
@@ -1254,6 +1269,57 @@ mod tests {
         ]
     }
 
+    fn nested_section() -> (RecordField, ChoiceOutline) {
+        let field = RecordField {
+            key: "section".to_owned(),
+            label: "Section".to_owned(),
+            kind: FieldKind::Choices(vec![
+                RecordChoice {
+                    value: "child".to_owned(),
+                    label: "📦 Child".to_owned(),
+                    parent: Some("branch".to_owned()),
+                },
+                RecordChoice {
+                    value: "root_two".to_owned(),
+                    label: "🪝 Root Two".to_owned(),
+                    parent: None,
+                },
+                RecordChoice {
+                    value: "leaf".to_owned(),
+                    label: "🍃 Leaf".to_owned(),
+                    parent: Some("child".to_owned()),
+                },
+                RecordChoice {
+                    value: "branch".to_owned(),
+                    label: "🧱 Branch".to_owned(),
+                    parent: None,
+                },
+                RecordChoice {
+                    value: "empty_child".to_owned(),
+                    label: "🕳️ Empty child".to_owned(),
+                    parent: Some("branch".to_owned()),
+                },
+                RecordChoice {
+                    value: "root_one".to_owned(),
+                    label: "🔮 Root One".to_owned(),
+                    parent: None,
+                },
+            ]),
+            required: false,
+            list: false,
+            default: None,
+            suggest: false,
+            min: None,
+            max: None,
+        };
+        let FieldKind::Choices(choices) = &field.kind else {
+            unreachable!();
+        };
+        let outline = ChoiceOutline::build("section", choices, false)
+            .expect("valid outline");
+        (field, outline)
+    }
+
     fn outline_records() -> Vec<GroupingRecord> {
         vec![
             record(
@@ -1329,6 +1395,197 @@ mod tests {
 > - **⚠️ Needs section** · 1
 >   - [[zettel/loose|Loose Note]] — ✅ Done · Unfiled"
         );
+    }
+
+    #[test]
+    fn index_group_by_renders_outline_preorder_and_inclusive_chapters() {
+        let (section, outline) = nested_section();
+        let mut fields = outline_fields();
+        fields[1] = section;
+        let records = vec![
+            record(
+                "zettel/root_two.md",
+                "Root Two",
+                &[("status", scalar("seed")), ("section", scalar("root_two"))],
+            ),
+            record(
+                "zettel/branch.md",
+                "Z Branch",
+                &[("status", scalar("seed")), ("section", scalar("branch"))],
+            ),
+            record(
+                "zettel/child.md",
+                "A Child",
+                &[("status", scalar("seed")), ("section", scalar("child"))],
+            ),
+            record(
+                "zettel/leaf.md",
+                "Leaf",
+                &[("status", scalar("seed")), ("section", scalar("leaf"))],
+            ),
+            record(
+                "zettel/root_one.md",
+                "Root One",
+                &[("status", scalar("seed")), ("section", scalar("root_one"))],
+            ),
+            record("zettel/loose.md", "Loose", &[("status", scalar("done"))]),
+        ];
+        let grouping = group_records_with_outlines(
+            &fields,
+            None,
+            Some("section"),
+            &[],
+            &records,
+            None,
+            Some(&outline),
+        );
+        let actual = join(&render_callout(
+            "zettel",
+            &nouns("zettel", "zettels"),
+            &fields,
+            &grouping,
+            None,
+            records.len(),
+        ));
+        assert_eq!(
+            actual,
+            "\
+> [!records] 6 zettels · 🌱 5 seed · ✅ 1 done
+>
+> - **🪝 Root Two** · 1
+>   - [[zettel/root_two|Root Two]] — 🌱 Seed
+> - **🧱 Branch** · 3
+>   - [[zettel/branch|Z Branch]] — 🌱 Seed
+>   - **📦 Child** · 2
+>     - [[zettel/child|A Child]] — 🌱 Seed
+>     - **🍃 Leaf** · 1
+>       - [[zettel/leaf|Leaf]] — 🌱 Seed
+> - **🔮 Root One** · 1
+>   - [[zettel/root_one|Root One]] — 🌱 Seed
+> - **⚠️ Needs section** · 1
+>   - [[zettel/loose|Loose]] — ✅ Done"
+        );
+        assert!(!actual.contains("Empty child"));
+        let branch = &grouping
+            .index_headings
+            .as_ref()
+            .expect("outline headings")
+            .groups[1];
+        assert_eq!(branch.count, 1);
+        assert_eq!(branch.inclusive_count, 3);
+        assert_eq!(branch.depth, 0);
+        assert_eq!(branch.children[0].inclusive_count, 2);
+        assert_eq!(branch.children[0].depth, 1);
+    }
+
+    #[test]
+    fn nested_index_by_subgroups_precede_outline_children() {
+        let (section, outline) = nested_section();
+        let mut fields = outline_fields();
+        fields[1] = section;
+        fields.push(text("location", true));
+        let mut records: Vec<GroupingRecord> = (0..=LARGE_GROUP)
+            .map(|index| {
+                let place = if index % 2 == 0 { "Boston" } else { "Austin" };
+                record(
+                    &format!("zettel/branch_{index:02}.md"),
+                    &format!("Branch {index:02}"),
+                    &[
+                        ("status", scalar("seed")),
+                        ("section", scalar("branch")),
+                        ("location", scalar(place)),
+                    ],
+                )
+            })
+            .collect();
+        records.push(record(
+            "zettel/child.md",
+            "Child",
+            &[
+                ("status", scalar("seed")),
+                ("section", scalar("child")),
+                ("location", scalar("Boston")),
+            ],
+        ));
+        let grouping = group_records_with_outlines(
+            &fields,
+            Some("location"),
+            Some("section"),
+            &[],
+            &records,
+            None,
+            Some(&outline),
+        );
+        let rendered = join(&render_callout(
+            "zettel",
+            &nouns("zettel", "zettels"),
+            &fields,
+            &grouping,
+            Some("location"),
+            records.len(),
+        ));
+        let austin = rendered.find("**Austin**").expect("index subgroup");
+        let boston = rendered.find("**Boston**").expect("index subgroup");
+        let child = rendered.find("**📦 Child**").expect("child heading");
+        assert!(austin < child && boston < child, "{rendered}");
+        assert!(rendered.contains("**🧱 Branch** · 14"), "{rendered}");
+        assert!(rendered.contains("**📦 Child** · 1"), "{rendered}");
+    }
+
+    #[test]
+    fn held_outline_uses_the_flat_declared_order() {
+        let invalid = RecordField {
+            key: "section".to_owned(),
+            label: "Section".to_owned(),
+            kind: FieldKind::Choices(vec![
+                RecordChoice {
+                    value: "child".to_owned(),
+                    label: "Child".to_owned(),
+                    parent: Some("missing".to_owned()),
+                },
+                RecordChoice {
+                    value: "root".to_owned(),
+                    label: "Root".to_owned(),
+                    parent: None,
+                },
+            ]),
+            required: false,
+            list: false,
+            default: None,
+            suggest: false,
+            min: None,
+            max: None,
+        };
+        let FieldKind::Choices(choices) = &invalid.kind else {
+            unreachable!();
+        };
+        assert!(ChoiceOutline::build("section", choices, false).is_err());
+        let records = vec![
+            record("zettel/root.md", "Root", &[("section", scalar("root"))]),
+            record("zettel/child.md", "Child", &[("section", scalar("child"))]),
+        ];
+        let flat = group_records_with_outlines(
+            std::slice::from_ref(&invalid),
+            None,
+            Some("section"),
+            &[],
+            &records,
+            None,
+            None,
+        );
+        let actual = join(&render_callout(
+            "zettel",
+            &nouns("zettel", "zettels"),
+            std::slice::from_ref(&invalid),
+            &flat,
+            None,
+            records.len(),
+        ));
+        assert!(
+            actual.find("**Child**").unwrap()
+                < actual.find("**Root**").unwrap()
+        );
+        assert!(!actual.contains("**Child** · 2"));
     }
 
     #[test]

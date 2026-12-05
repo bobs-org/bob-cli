@@ -8,7 +8,10 @@ use sha2::{Digest, Sha256};
 use super::TrackMembership;
 use crate::native::{
     albums::{
-        grouping::{group_records, GroupingRecord, RecordGrouping},
+        grouping::{
+            group_field, group_records_with_outlines, GroupingRecord,
+            RecordGrouping,
+        },
         index::{tally_text, RecordNouns},
         projection::{
             classify_grouping_member_fields, featured_grouping_field_keys,
@@ -205,12 +208,20 @@ pub(crate) fn track_membership_grouping(
     fields: &[crate::native::records::schema::RecordField],
     members: &[GroupingRecord],
 ) -> RecordGrouping {
-    group_records(
+    let group_outline = group_field(fields)
+        .and_then(|field| declaration.effective_outline(&field.key));
+    let index_outline = declaration
+        .index_group_by
+        .as_deref()
+        .and_then(|key| declaration.effective_outline(key));
+    group_records_with_outlines(
         fields,
         declaration.index_by.as_deref(),
         declaration.index_group_by.as_deref(),
         &declaration.index_facets,
         members,
+        group_outline,
+        index_outline,
     )
 }
 

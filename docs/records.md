@@ -75,16 +75,21 @@ record:
 - **`index_group_by`:** an optional top-level key beside `walk_by`,
   `index_by`, and `index_facets` that names the field heading the `[!records]`
   index. The field must be declared `Choices` with `list: false`, the same
-  test as `walk_by`. Headings are its choice labels in declared order, so the
-  YAML order is the outline order; empty choices are omitted, members keep
-  `title_order`, and missing, blank, malformed, list-shaped, or undeclared
-  values go last under `⚠️ Needs <field>`. A heading group larger than 12
-  still renders `index_by` subgroups. Only the index headings (and the
-  default facets below) change: the title tally, `groups`, `needs_status`,
-  peeks, the owner catalog chip, record `group` JSON, and the
-  `group_before`/`group_after` of `bob albums update` stay on the Grouping
-  field. Naming the Grouping field itself leaves the index byte-identical,
-  and an album without the key never changes. A blank, multi-line, or
+  test as `walk_by`. A flat field keeps declared choice order. A field with a
+  valid choice outline uses pre-order: roots and each parent's children follow
+  their YAML order. Empty subtrees are omitted, and missing, blank,
+  malformed, list-shaped, or undeclared values go last under `⚠️ Needs
+  <field>`. Each outline heading count includes its own records and every
+  descendant's records. A choice's own records come first, followed by its
+  child headings; `index_by` subgroups, when present for more than 12 direct
+  records with at least two distinct normalized values, stay inside that
+  choice's own-record block before its children.
+  Only the index headings (and the default facets below) change: the title
+  tally, `groups`, `needs_status`, peeks, the owner catalog chip, record
+  `group` JSON, and the `group_before`/`group_after` of `bob albums update`
+  stay on the Grouping field. Naming the Grouping field itself uses the same
+  grouping and order as the title tally; flat fields and albums without the
+  key keep today's bytes. A blank, multi-line, or
   non-string value warns `album_index_group_by_invalid`, an undeclared field
   `album_index_group_field_unknown`, and a field that is not single-value
   choices `album_index_group_by_not_choices`; each falls back to the
@@ -637,10 +642,12 @@ line. It links the record to the previous and next records in its album, so
 An album may declare `walk_by: section` at the frontmatter top level, beside
 `index_by` and `index_facets`. The value must name a declared `Choices` field
 with `list: false`. Invalid or ineligible values produce a finding and use
-flat title order. The generated `[!records]` index keeps its independent group
-field and ordering unless `index_group_by` names its heading field. For an
-outline album, pair `walk_by: section` with `index_group_by: section` so the
-index lists the same sections in the same order as `]n`.
+flat title order. A field with a valid outline uses pre-order for both the
+walk and any `[!records]` grouping that names it. The generated index keeps
+its independent group field and ordering unless `index_group_by` names its
+heading field. For an outline album, pair `walk_by: section` with
+`index_group_by: section` so index records follow the same outline pre-order
+as `]n`.
 
 ```markdown
 ---
@@ -668,11 +675,14 @@ documents `[n` / `]n` and the missing-record guard.
   Without `walk_by`, order is the album-wide `title_order` the `[!records]`
   index uses (lowercase title, then vault-relative slash path, Unicode scalar
   order). With `walk_by: <field>`, records are grouped by that field's declared
-  choice order, then ordered by the same title/path rule within each group.
+  choice order when flat, or outline pre-order when it has a valid nested
+  outline, then ordered by the same title/path rule within each choice.
   Empty choice groups are skipped. Missing, blank, malformed, list-shaped, or
   undeclared values form one trailing `⚠️ Needs <field>` group (`⚠️ Needs a
   status` for `status`). An invalid or ineligible declaration reports a
-  finding and falls back to flat title order; it does not damage walk lines.
+  finding and falls back to flat title order; an invalid outline holds only
+  that field's tracks and keeps its walk in today's flat declared order. These
+  fallbacks do not damage walk lines.
   Walk grouping is independent of the generated index's grouping and order,
   except that `index_group_by` naming the same field gives the index that
   group and member order.

@@ -7,7 +7,9 @@ use serde_json::{json, Value};
 
 use super::{
     catalog::{self, AlbumCatalogRecord},
-    grouping::{group_records, GroupingRecord, RecordGroup},
+    grouping::{
+        group_field, group_records_with_outlines, GroupingRecord, RecordGroup,
+    },
     index::{self, IndexState},
     registry::{AlbumEntry, AlbumRegistry, DiscoveryHealth},
     tracks_sync::{self, AlbumTracksReport, TrackPlan},
@@ -437,12 +439,20 @@ pub(crate) fn project_album_from_folder(
     let schema_fields: &[RecordField] = record_type
         .map(|record_type| record_type.fields.as_slice())
         .unwrap_or(&[]);
-    let grouping = group_records(
+    let group_outline = group_field(schema_fields)
+        .and_then(|field| declaration.effective_outline(&field.key));
+    let index_outline = declaration
+        .index_group_by
+        .as_deref()
+        .and_then(|key| declaration.effective_outline(key));
+    let grouping = group_records_with_outlines(
         schema_fields,
         declaration.index_by.as_deref(),
         declaration.index_group_by.as_deref(),
         &declaration.index_facets,
         &members,
+        group_outline,
+        index_outline,
     );
     let complete = folder_complete(folder);
     let plural = resolved_plural(declaration);

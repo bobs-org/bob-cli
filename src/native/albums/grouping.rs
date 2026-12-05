@@ -11,6 +11,7 @@ use crate::native::{
     highlights_ref::humanize_stem,
     records::{
         catalog::IndexedRecord,
+        choice_outline::ChoiceOutline,
         schema::{
             validate_literal_values, FieldKind, RecordField, RecordScalar,
             RecordValue,
@@ -95,12 +96,19 @@ pub(crate) struct IndexHeadings {
 pub(crate) struct RecordGroup {
     pub(crate) value: String,
     pub(crate) label: String,
+    /// Direct members, preserving the report and tally contract.
     pub(crate) count: usize,
+    /// Direct members plus every populated descendant choice.
+    pub(crate) inclusive_count: usize,
+    /// Outline depth. Flat headings have depth zero.
+    pub(crate) depth: usize,
     pub(crate) peek: Vec<String>,
     /// Nonempty only when this group actually renders `index_by` headings.
     pub(crate) subgroups: Vec<RecordSubgroup>,
     /// Members in render order: subgroup order, else title then path.
     pub(crate) members: Vec<GroupingRecord>,
+    /// Populated child groups in declared sibling order.
+    pub(crate) children: Vec<RecordGroup>,
 }
 
 /// One `index_by` subgroup inside a large choice group.
@@ -131,6 +139,29 @@ pub(crate) fn group_records(
     explicit_facets: &[String],
     records: &[GroupingRecord],
 ) -> RecordGrouping {
+    group_records_with_outlines(
+        fields,
+        index_by,
+        index_group_by,
+        explicit_facets,
+        records,
+        None,
+        None,
+    )
+}
+
+/// Album-aware grouping. The two optional outlines correspond to the
+/// auto-picked tally field and the independent `index_group_by` field.
+/// Held and flat outlines are passed as `None`, preserving declared order.
+pub(crate) fn group_records_with_outlines(
+    fields: &[RecordField],
+    index_by: Option<&str>,
+    index_group_by: Option<&str>,
+    explicit_facets: &[String],
+    records: &[GroupingRecord],
+    group_outline: Option<&ChoiceOutline>,
+    index_outline: Option<&ChoiceOutline>,
+) -> RecordGrouping {
     let last_record = records
         .iter()
         .filter_map(|record| record.created)
@@ -153,32 +184,26 @@ pub(crate) fn group_records(
         };
     };
 
-    let (occupied, needs) = bucket_choice_members(group_field, records);
-    let groups = occupied
-        .iter()
-        .map(|bucket| {
-            finish_group(
-                bucket.value.clone(),
-                bucket.label.clone(),
-                &bucket.members,
-                index_by,
-            )
-        })
-        .collect();
-    let needs_status = needs.len();
-    let needs = if needs.is_empty() {
-        None
-    } else {
-        Some(finish_group(
-            String::new(),
-            NEEDS_STATUS_LABEL.to_owned(),
-            &needs,
-            index_by,
-        ))
-    };
+    let group_outline = group_outline.filter(|outline| {
+        outline.field() == group_field.key && outline.has_nesting()
+    });
+    let (groups, needs) = groups_for_field(
+        group_field,
+        records,
+        index_by,
+        group_outline,
+        NEEDS_STATUS_LABEL,
+    );
+    let needs_status = needs.as_ref().map_or(0, |group| group.count);
 
-    let index_headings =
-        index_headings(fields, group_field, index_group_by, index_by, records);
+    let index_headings = index_headings(
+        fields,
+        group_field,
+        index_group_by,
+        index_by,
+        records,
+        index_outline,
+    );
     let heading_key = index_headings
         .as_ref()
         .map_or(group_field.key.as_str(), |headings| headings.field.as_str());
@@ -197,6 +222,95 @@ pub(crate) fn group_records(
     }
 }
 
+/// Build flat or nested choice groups for one field. Invalid values remain
+/// in the trailing needs group; a valid outline changes only choice order
+/// and index presentation, never record membership.
+fn groups_for_field(
+    field: &RecordField,
+    records: &[GroupingRecord],
+    index_by: Option<&str>,
+    outline: Option<&ChoiceOutline>,
+    needs_label: &str,
+) -> (Vec<RecordGroup>, Option<RecordGroup>) {
+    if let Some(outline) = outline {
+        let (occupied, needs) = bucket_choice_members(field, records);
+        let mut direct: std::collections::HashMap<
+            String,
+            Vec<&GroupingRecord>,
+        > = occupied
+            .into_iter()
+            .map(|bucket| (bucket.value, bucket.members))
+            .collect();
+        let mut built = std::collections::HashMap::<String, RecordGroup>::new();
+        for node in outline.preorder().iter().rev() {
+            let members = direct.remove(&node.key).unwrap_or_default();
+            let children: Vec<RecordGroup> = node
+                .children
+                .iter()
+                .filter_map(|key| built.remove(key))
+                .collect();
+            if members.is_empty() && children.is_empty() {
+                continue;
+            }
+            let mut group = finish_group(
+                node.key.clone(),
+                node.label.clone(),
+                &members,
+                index_by,
+            );
+            group.depth = node.depth;
+            group.inclusive_count = group.count
+                + children
+                    .iter()
+                    .map(|child| child.inclusive_count)
+                    .sum::<usize>();
+            group.children = children;
+            built.insert(node.key.clone(), group);
+        }
+        let roots = outline
+            .preorder()
+            .iter()
+            .filter(|node| node.parent.is_none())
+            .filter_map(|node| built.remove(&node.key))
+            .collect();
+        let needs = if needs.is_empty() {
+            None
+        } else {
+            Some(finish_group(
+                String::new(),
+                needs_label.to_owned(),
+                &needs,
+                index_by,
+            ))
+        };
+        (roots, needs)
+    } else {
+        let (occupied, needs) = bucket_choice_members(field, records);
+        let groups = occupied
+            .iter()
+            .map(|bucket| {
+                finish_group(
+                    bucket.value.clone(),
+                    bucket.label.clone(),
+                    &bucket.members,
+                    index_by,
+                )
+            })
+            .collect();
+        let needs = if needs.is_empty() {
+            None
+        } else {
+            Some(finish_group(
+                String::new(),
+                needs_label.to_owned(),
+                &needs,
+                index_by,
+            ))
+        };
+        (groups, needs)
+    }
+}
+
 /// Headings for an `index_group_by` field, or `None` when the key is unset,
 /// is not a single-value choices field, or names the auto-picked group
 /// field (that index is already today's bytes).
@@ -206,6 +320,7 @@ fn index_headings(
     index_group_by: Option<&str>,
     index_by: Option<&str>,
     records: &[GroupingRecord],
+    outline: Option<&ChoiceOutline>,
 ) -> Option<IndexHeadings> {
     let key = index_group_by?;
     let field = fields.iter().find(|field| field.key == key)?;
@@ -215,28 +330,12 @@ fn index_headings(
     {
         return None;
     }
-    let (occupied, needs) = bucket_choice_members(field, records);
-    let groups = occupied
-        .iter()
-        .map(|bucket| {
-            finish_group(
-                bucket.value.clone(),
-                bucket.label.clone(),
-                &bucket.members,
-                index_by,
-            )
-        })
-        .collect();
-    let needs = if needs.is_empty() {
-        None
-    } else {
-        Some(finish_group(
-            String::new(),
-            needs_group_label(field),
-            &needs,
-            index_by,
-        ))
-    };
+    let outline = outline.filter(|outline| {
+        outline.field() == field.key && outline.has_nesting()
+    });
+    let needs_label = needs_group_label(field);
+    let (groups, needs) =
+        groups_for_field(field, records, index_by, outline, &needs_label);
     Some(IndexHeadings {
         field: field.key.clone(),
         groups,
@@ -306,6 +405,33 @@ pub(crate) fn bucket_choice_members<'a>(
         })
         .collect();
     (occupied, needs)
+}
+
+/// Bucket records by effective outline pre-order when a valid nested
+/// outline exists; otherwise preserve declared choice order. The trailing
+/// needs bucket remains separate in both cases.
+pub(crate) fn bucket_choice_members_in_outline_order<'a>(
+    field: &RecordField,
+    records: &'a [GroupingRecord],
+    outline: Option<&ChoiceOutline>,
+) -> (Vec<ChoiceBucket<'a>>, Vec<&'a GroupingRecord>) {
+    let (occupied, needs) = bucket_choice_members(field, records);
+    let Some(outline) = outline.filter(|outline| {
+        outline.field() == field.key && outline.has_nesting()
+    }) else {
+        return (occupied, needs);
+    };
+    let mut by_value: std::collections::HashMap<String, ChoiceBucket<'a>> =
+        occupied
+            .into_iter()
+            .map(|bucket| (bucket.value.clone(), bucket))
+            .collect();
+    let ordered = outline
+        .preorder()
+        .iter()
+        .filter_map(|node| by_value.remove(&node.key))
+        .collect();
+    (ordered, needs)
 }
 
 fn facets(
@@ -413,9 +539,12 @@ fn finish_group(
         value,
         label,
         count: ordered.len(),
+        inclusive_count: ordered.len(),
+        depth: 0,
         peek,
         subgroups,
         members: ordered,
+        children: Vec::new(),
     }
 }
 

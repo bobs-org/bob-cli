@@ -10,7 +10,8 @@ use std::{
 
 use super::{
     grouping::{
-        bucket_choice_members, needs_group_label, title_order, GroupingRecord,
+        bucket_choice_members_in_outline_order, needs_group_label, title_order,
+        GroupingRecord,
     },
     index::ALIAS_DROP,
     write::{folder_complete, overlay_folder_members},
@@ -21,7 +22,9 @@ use crate::native::{
     host_catalog::FileEdit,
     markdown::{closes_fence, fence_marker, split_line_ending, MarkdownFence},
     notebooks::catalog::inert_text,
-    records::{schema::RecordField, FolderIndex},
+    records::{
+        choice_outline::ChoiceOutline, schema::RecordField, FolderIndex,
+    },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,9 +195,20 @@ pub(crate) fn walk_field(
 }
 
 /// One walk projection for slots, groups, report, and show.
+#[cfg(test)]
 pub(crate) fn project_walk(
     records: &[GroupingRecord],
     field: Option<&RecordField>,
+) -> WalkProjection {
+    project_walk_with_outline(records, field, None)
+}
+
+/// One walk projection with a valid nested outline when the selected field
+/// has one. Held and flat fields pass `None` and keep declared order.
+pub(crate) fn project_walk_with_outline(
+    records: &[GroupingRecord],
+    field: Option<&RecordField>,
+    outline: Option<&ChoiceOutline>,
 ) -> WalkProjection {
     let Some(field) = field else {
         return WalkProjection {
@@ -203,7 +217,8 @@ pub(crate) fn project_walk(
         };
     };
 
-    let (occupied, needs) = bucket_choice_members(field, records);
+    let (occupied, needs) =
+        bucket_choice_members_in_outline_order(field, records, outline);
     let mut ordered_groups: Vec<(Option<String>, String, Vec<GroupingRecord>)> =
         occupied
             .into_iter()
@@ -483,7 +498,12 @@ where
     let grouping_records: Vec<GroupingRecord> =
         members.iter().map(GroupingRecord::from_indexed).collect();
     let field = walk_field(declaration);
-    let projection = project_walk(&grouping_records, field);
+    let outline = declaration
+        .walk_by
+        .as_deref()
+        .and_then(|key| declaration.effective_outline(key));
+    let projection =
+        project_walk_with_outline(&grouping_records, field, outline);
     let slots = projection.slots;
     let groups = projection.groups;
     let order: Vec<String> =
@@ -508,7 +528,7 @@ where
                 .iter()
                 .map(GroupingRecord::from_indexed)
                 .collect();
-            project_walk(&old_records, field)
+            project_walk_with_outline(&old_records, field, outline)
                 .slots
                 .into_iter()
                 .map(|slot| {
@@ -865,6 +885,7 @@ mod tests {
         parse_album_declaration,
     };
     use crate::native::records::{
+        choice_outline::ChoiceOutline,
         schema::{FieldKind, RecordChoice, RecordField},
         IndexedFieldValue, RecordCatalog,
     };
@@ -918,7 +939,10 @@ mod tests {
             .map(|choice| RecordChoice {
                 value: choice["value"].as_str().expect("value").to_owned(),
                 label: choice["label"].as_str().expect("label").to_owned(),
-                parent: None,
+                parent: choice
+                    .get("parent")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
             })
             .collect();
         RecordField {
@@ -1260,6 +1284,82 @@ mod tests {
                 assert_eq!(actual, expected, "{} lines", case["name"]);
             }
         }
+    }
+
+    #[test]
+    fn grouped_walk_follows_outline_preorder_and_group_stops() {
+        let field = field_from(&json!({
+            "key": "section",
+            "label": "Section",
+            "choices": [
+                {"value": "child", "label": "📦 Child", "parent": "branch"},
+                {"value": "root_two", "label": "🪝 Root Two"},
+                {"value": "leaf", "label": "🍃 Leaf", "parent": "child"},
+                {"value": "branch", "label": "🧱 Branch"},
+                {"value": "empty_child", "label": "🕳️ Empty child", "parent": "branch"},
+                {"value": "root_one", "label": "🔮 Root One"}
+            ]
+        }));
+        let FieldKind::Choices(choices) = &field.kind else {
+            unreachable!();
+        };
+        let outline = ChoiceOutline::build("section", choices, false)
+            .expect("valid nested outline");
+        let records = grouped_records_from(&json!([
+            {"path":"z/root_two.md","stem":"root_two","title":"Root Two","fields":{"section":"root_two"}},
+            {"path":"z/branch.md","stem":"branch","title":"Z Branch","fields":{"section":"branch"}},
+            {"path":"z/child.md","stem":"child","title":"A Child","fields":{"section":"child"}},
+            {"path":"z/leaf.md","stem":"leaf","title":"Leaf","fields":{"section":"leaf"}},
+            {"path":"z/root_one.md","stem":"root_one","title":"Root One","fields":{"section":"root_one"}},
+            {"path":"z/loose.md","stem":"loose","title":"Loose","fields":{"section":"unknown"}}
+        ]));
+        let projection =
+            project_walk_with_outline(&records, Some(&field), Some(&outline));
+        let order: Vec<String> = projection
+            .slots
+            .iter()
+            .map(|slot| slot.member.stem.clone())
+            .collect();
+        assert_eq!(
+            order,
+            ["root_two", "branch", "child", "leaf", "root_one", "loose"]
+        );
+        assert_eq!(
+            projection
+                .groups
+                .iter()
+                .map(|group| group.value.as_deref())
+                .collect::<Vec<_>>(),
+            [
+                Some("root_two"),
+                Some("branch"),
+                Some("child"),
+                Some("leaf"),
+                Some("root_one"),
+                None,
+            ]
+        );
+        let branch = projection
+            .slots
+            .iter()
+            .find(|slot| slot.member.stem == "branch")
+            .expect("branch slot");
+        assert_eq!(
+            branch
+                .group
+                .as_ref()
+                .and_then(|group| group.next_group.as_ref())
+                .and_then(|stop| stop.value.as_deref()),
+            Some("child")
+        );
+        assert_eq!(
+            branch
+                .group
+                .as_ref()
+                .and_then(|group| group.next_group.as_ref())
+                .map(|stop| stop.head.stem.as_str()),
+            Some("child")
+        );
     }
 
     #[test]

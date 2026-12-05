@@ -797,6 +797,83 @@ mod tests {
     }
 
     #[test]
+    fn track_members_follow_outline_preorder_walk() {
+        use crate::native::albums::walk::{
+            project_walk_with_outline, walk_field,
+        };
+
+        let markdown = "---\ntype: [[album]]\nwalk_by: section\nrecord:\n  noun: spot\n  fields:\n    status: {values: {to_try: To try, liked: Liked}}\n    section:\n      values:\n        child: {label: Child, parent: branch}\n        root_two: Root Two\n        branch: Branch\n        root_one: Root One\n---\n";
+        let declaration =
+            parse_album_declaration(Path::new("eat.md"), markdown).unwrap();
+        let records = vec![
+            record(
+                "branch",
+                "Z Branch",
+                vec![
+                    ("status", scalar("liked")),
+                    ("section", scalar("branch")),
+                ],
+            ),
+            record(
+                "child",
+                "A Child",
+                vec![("status", scalar("liked")), ("section", scalar("child"))],
+            ),
+            record(
+                "root_one",
+                "Root One",
+                vec![
+                    ("status", scalar("liked")),
+                    ("section", scalar("root_one")),
+                ],
+            ),
+            record(
+                "root_two",
+                "Root Two",
+                vec![
+                    ("status", scalar("liked")),
+                    ("section", scalar("root_two")),
+                ],
+            ),
+        ];
+        let outline = declaration.effective_outline("section");
+        let walk = project_walk_with_outline(
+            &records,
+            walk_field(&declaration),
+            outline,
+        );
+        let order: Vec<String> = walk
+            .slots
+            .iter()
+            .map(|slot| slot.member.path.clone())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "eat/root_two.md",
+                "eat/branch.md",
+                "eat/child.md",
+                "eat/root_one.md",
+            ]
+        );
+        let status = declaration
+            .record_type
+            .as_ref()
+            .unwrap()
+            .field("status")
+            .unwrap();
+        let tracks = project_track_membership(&[status], &records, &order);
+        assert_eq!(
+            tracks[0]
+                .members
+                .iter()
+                .map(|member| member.stem.as_str())
+                .collect::<Vec<_>>(),
+            ["root_two", "branch", "child", "root_one"]
+        );
+    }
+
+    #[test]
     fn canonical_track_path_is_album_tracks_field_key() {
         assert_eq!(
             track_path("eat", "status", "liked"),

@@ -12,7 +12,7 @@ use std::{
 };
 
 use super::{
-    grouping::{group_records, GroupingRecord},
+    grouping::{group_field, group_records_with_outlines, GroupingRecord},
     index::{plan_index, IndexState, RecordNouns},
     report::{resolved_plural, resolved_singular},
     walk::{self, AlbumWalkPlan, WalkScope},
@@ -132,12 +132,20 @@ pub(crate) fn plan_album_write(
         .as_ref()
         .map(|record_type| record_type.fields.as_slice())
         .unwrap_or(&[]);
-    let grouping = group_records(
+    let group_outline = group_field(schema_fields)
+        .and_then(|field| declaration.effective_outline(&field.key));
+    let index_outline = declaration
+        .index_group_by
+        .as_deref()
+        .and_then(|key| declaration.effective_outline(key));
+    let grouping = group_records_with_outlines(
         schema_fields,
         declaration.index_by.as_deref(),
         declaration.index_group_by.as_deref(),
         &declaration.index_facets,
         &grouping_records,
+        group_outline,
+        index_outline,
     );
     let plural = resolved_plural(declaration);
     let singular = resolved_singular(declaration);
