@@ -185,7 +185,7 @@ sets `one_off: true`.
 | `bob albums sync` | `-f json` | Index, walk, catalog, and track changes, transaction results | `schema_version: 1` | [Albums and record notes](../records.md#syncing-records-indexes) |
 | `bob albums tidy` | `-f json` | Tidied albums, counts, kept H1s, transaction results | `schema_version: 1` | [Tidying album titles](../records.md#tidying-album-titles) |
 | `bob albums create` | `-f json` | `album`, `changed`, `changes[]`, `catalogs`, `commit`, `error` | `schema_version: 1` | [Albums and record notes](../records.md#creating-an-album) |
-| `bob albums update` | `-f json` | `stem`, grouping-bound fingerprints, ordered results, schema changes in `changes[]` including walk lines, `inverse_ops` including `walk_by.set` | `schema_version: 1` | [Album update](../records.md#updating-an-album-schema) |
+| `bob albums update` | `-f json` | `stem`, grouping-bound fingerprints, ordered results, schema changes in `changes[]` including walk lines, `inverse_ops` including `walk_by.set`, outline `tracks` (`field`, `choices[]`, `moves[]`, `rewrites`) | `schema_version: 1` | [Album update](../records.md#updating-an-album-schema) |
 
 Details are in the [Album tracks contract](../records.md#album-tracks).
 

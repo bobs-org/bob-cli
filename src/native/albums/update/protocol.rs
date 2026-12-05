@@ -154,6 +154,7 @@ pub(crate) enum Op {
         field: String,
         label: String,
         emoji: Option<String>,
+        parent: Option<String>,
         position: Option<usize>,
         restore_value: Option<String>,
     },
@@ -195,6 +196,8 @@ impl Op {
 pub(crate) struct ChoiceDraft {
     pub(crate) label: String,
     pub(crate) emoji: Option<String>,
+    /// Optional outline parent; inverse restorations preserve it.
+    pub(crate) parent: Option<String>,
 }
 
 /// Parse and strictly validate the JSON envelope.
@@ -838,7 +841,7 @@ fn parse_field_add(
                     )
                 })?;
                 for key in entry_map.keys() {
-                    if !["label", "emoji"].contains(&key.as_str()) {
+                    if !["label", "emoji", "parent"].contains(&key.as_str()) {
                         return Err(ProtocolError::op(
                             "envelope_unknown_key",
                             index,
@@ -875,9 +878,12 @@ fn parse_field_add(
                             .to_owned(),
                     ),
                 };
+                let parent =
+                    optional_parent_value(entry_map.get("parent"), index)?;
                 drafts.push(ChoiceDraft {
                     label: label_text.to_owned(),
                     emoji,
+                    parent,
                 });
             }
             drafts
@@ -975,18 +981,28 @@ fn parse_choice_add(
 ) -> Result<Op, ProtocolError> {
     reject_unknown_op_keys(
         mapping,
-        &["op", "field", "label", "emoji", "position", "restore_value"],
+        &[
+            "op",
+            "field",
+            "label",
+            "emoji",
+            "parent",
+            "position",
+            "restore_value",
+        ],
         index,
     )?;
     let field = required_string(mapping, "field", index)?;
     let label = required_string(mapping, "label", index)?;
     let emoji = optional_string(mapping, "emoji", index)?;
+    let parent = optional_parent_value(mapping.get("parent"), index)?;
     let position = optional_position(mapping, "position", index)?;
     let restore_value = optional_string(mapping, "restore_value", index)?;
     Ok(Op::ChoiceAdd {
         field,
         label,
         emoji,
+        parent,
         position,
         restore_value,
     })
@@ -1004,10 +1020,35 @@ fn parse_choice_set(
         return Err(ProtocolError::op(
             "envelope_missing_key",
             index,
-            "choice.set requires set with label and/or emoji",
+            "choice.set requires set with label, emoji, and/or parent",
         ));
     }
     Ok(Op::ChoiceSet { field, value, set })
+}
+
+/// `parent` on choice ops: a non-empty string, or JSON null / omitted for none.
+fn optional_parent_value(
+    value: Option<&JsonValue>,
+    index: usize,
+) -> Result<Option<String>, ProtocolError> {
+    match value {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(JsonValue::String(text)) => {
+            if text.is_empty() {
+                return Err(ProtocolError::op(
+                    "envelope_wrong_type",
+                    index,
+                    "parent must be a non-empty choice key or null",
+                ));
+            }
+            Ok(Some(text.clone()))
+        }
+        Some(_) => Err(ProtocolError::op(
+            "envelope_wrong_type",
+            index,
+            "parent must be a string or null",
+        )),
+    }
 }
 
 fn parse_choice_move(
@@ -1302,5 +1343,43 @@ mod tests {
         )
         .expect_err("arbitrary path refuses");
         assert_eq!(forged.code, "envelope_wrong_type");
+    }
+
+    #[test]
+    fn choice_parent_wire_fields_parse() {
+        let added = parse_envelope(
+            r#"{"schema_version":1,"expect":"sha256:x","ops":[{"op":"choice.add","field":"section","label":"Macros","parent":"what"}]}"#,
+        )
+        .expect("choice.add parent parses");
+        match &added.ops[0] {
+            Op::ChoiceAdd {
+                parent: Some(parent),
+                ..
+            } => assert_eq!(parent, "what"),
+            other => panic!("expected choice.add, got {other:?}"),
+        }
+
+        let cleared = parse_envelope(
+            r#"{"schema_version":1,"expect":"sha256:x","ops":[{"op":"choice.set","field":"section","value":"macros","set":{"parent":null}}]}"#,
+        )
+        .expect("choice.set parent null parses");
+        match &cleared.ops[0] {
+            Op::ChoiceSet { set, .. } => {
+                assert_eq!(set.get("parent"), Some(&JsonValue::Null));
+            }
+            other => panic!("expected choice.set, got {other:?}"),
+        }
+
+        let draft = parse_envelope(
+            r#"{"schema_version":1,"expect":"sha256:x","ops":[{"op":"field.add","label":"Section","kind":"choices","choices":[{"label":"Macros","parent":"what"},{"label":"What"}]}]}"#,
+        )
+        .expect("field.add choice parent parses");
+        match &draft.ops[0] {
+            Op::FieldAdd { choices, .. } => {
+                assert_eq!(choices[0].parent.as_deref(), Some("what"));
+                assert_eq!(choices[1].parent, None);
+            }
+            other => panic!("expected field.add, got {other:?}"),
+        }
     }
 }

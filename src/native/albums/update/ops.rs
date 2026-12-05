@@ -21,9 +21,10 @@ use crate::native::{
     albums::{output::split_icon, write::folder_complete},
     records::{
         catalog::FolderIndex,
+        choice_outline::{ChoiceOutline, MAX_OUTLINE_DEPTH},
         schema::{
             parse_album_record_schema, valid_identifier, FieldKind,
-            PropertyStorageKind, RecordType,
+            PropertyStorageKind, RecordChoice, RecordType,
         },
         stem::normalize_stem,
     },
@@ -166,6 +167,33 @@ pub(crate) struct OpOutcome {
     /// Authored presence after the batch, distinct from the effective
     /// selection so an explicit unset can remove an invalid key.
     pub(crate) walk_authored_after: bool,
+    /// Dry-run track-page consequence for outline-changing envelopes.
+    pub(crate) tracks: Vec<TracksConsequence>,
+}
+
+/// One field's track-page preview: changed breadcrumbs, moved pages, and
+/// rewritten neighbours. Paths are vault-relative and use the nested
+/// `<stem>/tracks/<field>/<ancestors…>/<key>.md` shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TracksConsequence {
+    pub(crate) field: String,
+    pub(crate) choices: Vec<TrackChoiceChange>,
+    pub(crate) moves: Vec<TrackMove>,
+    pub(crate) rewrites: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TrackChoiceChange {
+    pub(crate) key: String,
+    pub(crate) before: Vec<String>,
+    pub(crate) after: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TrackMove {
+    pub(crate) key: String,
+    pub(crate) from: String,
+    pub(crate) to: String,
 }
 
 /// Apply ordered ops to the raw mapping, count complete-record impacts,
@@ -211,6 +239,8 @@ pub(crate) fn apply_ops(
     let group_before = group_field_key(inputs.before_type);
     let group_after = group_field_key(&after_type);
     let consequence = build_consequence(&per_op, inputs.folder);
+    let tracks =
+        build_tracks_consequence(inputs.stem, inputs.before_type, &after_type);
 
     let mut inverse_ops = Vec::new();
     for result in per_op.iter().rev() {
@@ -242,6 +272,7 @@ pub(crate) fn apply_ops(
         walk_before,
         walk_after: walk_current,
         walk_authored_after: walk_authored,
+        tracks,
     })
 }
 
@@ -304,12 +335,14 @@ pub(crate) fn apply_one(
             field,
             label,
             emoji,
+            parent,
             position,
             restore_value,
         } => apply_choice_add(
             field,
             label,
             emoji.as_deref(),
+            parent.as_deref(),
             *position,
             restore_value.as_deref(),
             index,
@@ -865,7 +898,7 @@ fn apply_field_add(
                     );
                     values.insert(
                         YamlValue::String(value.clone()),
-                        YamlValue::String(combined),
+                        choice_yaml(&combined, draft.parent.as_deref()),
                     );
                 }
             } else {
@@ -878,7 +911,7 @@ fn apply_field_add(
                     );
                     values.insert(
                         YamlValue::String(value),
-                        YamlValue::String(combined),
+                        choice_yaml(&combined, draft.parent.as_deref()),
                     );
                 }
             }
@@ -894,6 +927,9 @@ fn apply_field_add(
                 format!("unsupported kind {kind:?}"),
             ));
         }
+    }
+    if kind == "choices" {
+        validate_field_choice_parents(&derived, &field_map, index)?;
     }
 
     // Insert at the ordered position.
@@ -966,19 +1002,7 @@ fn apply_field_set(
                 return Err(error);
             }
             "list" => {
-                let mut error = OpError::refusal(
-                    "list_change_prohibited",
-                    index,
-                    format!(
-                        "field {field:?} list shape never changes through ops"
-                    ),
-                    MIGRATION_HINT,
-                );
-                error.field = Some(field.to_owned());
-                if folder_complete(inputs.folder) {
-                    error.affected = Some(filled_for(inputs.folder, field));
-                }
-                return Err(error);
+                return Err(list_change_error(field, index, raw, inputs));
             }
             _ => {
                 return Err(unknown_set_key(
@@ -1020,19 +1044,7 @@ fn apply_field_set(
                 return Err(error);
             }
             "list" => {
-                let mut error = OpError::refusal(
-                    "list_change_prohibited",
-                    index,
-                    format!(
-                        "field {field:?} list shape never changes through ops"
-                    ),
-                    MIGRATION_HINT,
-                );
-                error.field = Some(field.to_owned());
-                if folder_complete(inputs.folder) {
-                    error.affected = Some(filled_for(inputs.folder, field));
-                }
-                return Err(error);
+                return Err(list_change_error(field, index, raw, inputs));
             }
             _ => {
                 return Err(unknown_set_key(
@@ -1454,6 +1466,7 @@ fn apply_field_remove(
             drafts.push(ChoiceDraft {
                 label: rest.to_owned(),
                 emoji: icon.map(str::to_owned),
+                parent: choice_parent_in_map(&field_map, value),
             });
             values.push(value.clone());
         }
@@ -1525,6 +1538,7 @@ fn apply_choice_add(
     field: &str,
     label: &str,
     emoji: Option<&str>,
+    parent: Option<&str>,
     position: Option<usize>,
     restore_value: Option<&str>,
     index: usize,
@@ -1612,7 +1626,13 @@ fn apply_choice_add(
     }
 
     let combined = combine_choice_label(normalized_emoji, label);
-    insert_choice(&mut field_map, &derived, &combined, insert_at);
+    validate_choice_parent(field, &derived, parent, &field_map, index, true)?;
+    insert_choice(
+        &mut field_map,
+        &derived,
+        &choice_yaml(&combined, parent),
+        insert_at,
+    );
     insert_field_mapping(raw, field, field_map);
 
     let count = count_for(inputs.folder, field, &derived);
@@ -1643,7 +1663,7 @@ fn apply_choice_set(
     raw: &mut Mapping,
     inputs: &ApplyInputs<'_>,
 ) -> Result<OpResult, OpError> {
-    const ALLOWED: &[&str] = &["label", "emoji"];
+    const ALLOWED: &[&str] = &["label", "emoji", "parent"];
     for key in set.keys() {
         if !ALLOWED.contains(&key.as_str()) {
             if key == "value" {
@@ -1670,7 +1690,7 @@ fn apply_choice_set(
         return Err(OpError::invalid(
             "envelope_missing_key",
             index,
-            "choice.set requires set with label and/or emoji",
+            "choice.set requires set with label, emoji, and/or parent",
         ));
     }
     let mut field_map = field_mapping(raw, field).ok_or_else(|| {
@@ -1716,6 +1736,38 @@ fn apply_choice_set(
     if let Some(emoji_value) = set.get("emoji") {
         require_json_string(emoji_value, "emoji", index, Some(field))?;
     }
+    let prior_parent = choice_parent_in_map(&field_map, value);
+    let next_parent = match set.get("parent") {
+        None => prior_parent.clone(),
+        Some(JsonValue::Null) => None,
+        Some(JsonValue::String(text)) => {
+            if text.is_empty() {
+                return Err(OpError::invalid(
+                    "choice_parent_invalid",
+                    index,
+                    "parent must be a non-empty choice key or null",
+                ));
+            }
+            Some(text.clone())
+        }
+        Some(_) => {
+            return Err(OpError::invalid(
+                "envelope_wrong_type",
+                index,
+                "parent must be a string or null",
+            ));
+        }
+    };
+    if set.contains_key("parent") {
+        validate_choice_parent(
+            field,
+            value,
+            next_parent.as_deref(),
+            &field_map,
+            index,
+            false,
+        )?;
+    }
 
     let (current_icon, current_rest) = split_icon(&current);
     let next_label = set
@@ -1738,7 +1790,7 @@ fn apply_choice_set(
         }
     };
     let combined = combine_choice_label(next_emoji.as_deref(), &next_label);
-    set_choice_label(&mut field_map, value, &combined);
+    set_choice_entry(&mut field_map, value, &combined, next_parent.as_deref());
     insert_field_mapping(raw, field, field_map);
 
     // Inverse restores the prior combined label exactly.
@@ -1756,6 +1808,17 @@ fn apply_choice_set(
         None => {
             inverse_set
                 .insert("emoji".to_owned(), JsonValue::String(String::new()));
+        }
+    }
+    if set.contains_key("parent") {
+        match prior_parent {
+            Some(prior) => {
+                inverse_set
+                    .insert("parent".to_owned(), JsonValue::String(prior));
+            }
+            None => {
+                inverse_set.insert("parent".to_owned(), JsonValue::Null);
+            }
         }
     }
     // When the forward op only changed one component, the inverse
@@ -1896,6 +1959,24 @@ fn apply_choice_remove(
         error.choice = Some(value.to_owned());
         error
     })?;
+    let children = choice_children_in_map(&field_map, value);
+    if !children.is_empty() {
+        let mut error = OpError::refusal(
+            "choice_has_children",
+            index,
+            format!(
+                "refused: choice {value:?} on {field:?} has {} children ({})",
+                children.len(),
+                children.join(", ")
+            ),
+            "reparent or remove the children first, then retry",
+        );
+        error.field = Some(field.to_owned());
+        error.choice = Some(value.to_owned());
+        error.affected = Some(children.len());
+        error.key_path = Some(format!("record.fields.{field}.values.{value}"));
+        return Err(error);
+    }
     if !folder_complete(inputs.folder) {
         let mut error = OpError::invalid(
             "incomplete_scan",
@@ -1936,16 +2017,19 @@ fn apply_choice_remove(
         .position(|item| item == value)
         .unwrap_or(0);
     let (icon, rest) = split_icon(&label);
+    let prior_parent = choice_parent_in_map(&field_map, value);
     let mut next_map = field_map.clone();
     remove_choice(&mut next_map, value);
     insert_field_mapping(raw, field, next_map);
 
     // Restoration retains the original stored value even when it
-    // differs from the current label, and re-inserts at the prior slot.
+    // differs from the current label, and re-inserts at the prior slot
+    // with its parent so a parented leaf round-trips.
     let inverse = vec![Op::ChoiceAdd {
         field: field.to_owned(),
         label: rest.to_owned(),
         emoji: icon.map(str::to_owned),
+        parent: prior_parent,
         position: Some(position),
         restore_value: Some(value.to_owned()),
     }];
@@ -2213,19 +2297,58 @@ fn choice_label_in_map(field_map: &Mapping, value: &str) -> Option<String> {
     crate::native::records::schema::choice_label_from_yaml(stored)
 }
 
-fn insert_choice(field_map: &mut Mapping, value: &str, label: &str, at: usize) {
-    let mut ordered: Vec<(String, String)> = choice_order(field_map)
+fn choice_entry_in_map(field_map: &Mapping, value: &str) -> Option<YamlValue> {
+    field_map
+        .get(YamlValue::String("values".to_owned()))
+        .and_then(YamlValue::as_mapping)
+        .and_then(|values| values.get(YamlValue::String(value.to_owned())))
+        .cloned()
+}
+
+fn choice_parent_in_map(field_map: &Mapping, value: &str) -> Option<String> {
+    choice_entry_in_map(field_map, value)
+        .as_ref()
+        .and_then(YamlValue::as_mapping)
+        .and_then(|entry| entry.get(YamlValue::String("parent".to_owned())))
+        .and_then(YamlValue::as_str)
+        .filter(|parent| !parent.is_empty())
+        .map(str::to_owned)
+}
+
+fn choice_children_in_map(field_map: &Mapping, value: &str) -> Vec<String> {
+    choice_order(field_map)
         .into_iter()
-        .filter_map(|key| {
-            choice_label_in_map(field_map, &key).map(|label| (key, label))
+        .filter(|key| {
+            choice_parent_in_map(field_map, key).as_deref() == Some(value)
         })
-        .collect();
-    // Remove-then-index is handled by the caller for moves; adds
-    // insert fresh keys at the requested slot.
-    ordered.insert(at.min(ordered.len()), (value.to_owned(), label.to_owned()));
+        .collect()
+}
+
+fn choice_yaml(label: &str, parent: Option<&str>) -> YamlValue {
+    match parent {
+        Some(parent) => {
+            let mut entry = Mapping::new();
+            entry.insert(
+                YamlValue::String("label".to_owned()),
+                YamlValue::String(label.to_owned()),
+            );
+            entry.insert(
+                YamlValue::String("parent".to_owned()),
+                YamlValue::String(parent.to_owned()),
+            );
+            YamlValue::Mapping(entry)
+        }
+        None => YamlValue::String(label.to_owned()),
+    }
+}
+
+fn write_choice_values(
+    field_map: &mut Mapping,
+    ordered: Vec<(String, YamlValue)>,
+) {
     let mut next = Mapping::new();
-    for (key, label) in ordered {
-        next.insert(YamlValue::String(key), YamlValue::String(label));
+    for (key, value) in ordered {
+        next.insert(YamlValue::String(key), value);
     }
     field_map.insert(
         YamlValue::String("values".to_owned()),
@@ -2233,22 +2356,64 @@ fn insert_choice(field_map: &mut Mapping, value: &str, label: &str, at: usize) {
     );
 }
 
-fn set_choice_label(field_map: &mut Mapping, value: &str, label: &str) {
-    if let Some(YamlValue::Mapping(values)) =
+fn insert_choice(
+    field_map: &mut Mapping,
+    value: &str,
+    entry: &YamlValue,
+    at: usize,
+) {
+    let mut ordered: Vec<(String, YamlValue)> = choice_order(field_map)
+        .into_iter()
+        .filter_map(|key| {
+            choice_entry_in_map(field_map, &key).map(|entry| (key, entry))
+        })
+        .collect();
+    // Remove-then-index is handled by the caller for moves; adds
+    // insert fresh keys at the requested slot.
+    ordered.insert(at.min(ordered.len()), (value.to_owned(), entry.clone()));
+    write_choice_values(field_map, ordered);
+}
+
+fn set_choice_entry(
+    field_map: &mut Mapping,
+    value: &str,
+    label: &str,
+    parent: Option<&str>,
+) {
+    let Some(YamlValue::Mapping(values)) =
         field_map.get_mut(YamlValue::String("values".to_owned()))
-    {
-        values.insert(
-            YamlValue::String(value.to_owned()),
-            YamlValue::String(label.to_owned()),
-        );
-    }
+    else {
+        return;
+    };
+    let key = YamlValue::String(value.to_owned());
+    let next = match parent {
+        None => YamlValue::String(label.to_owned()),
+        Some(parent) => {
+            // Keep an existing mapping's key order so a label-only set
+            // patches `label:` in place and leaves `parent:` bytes alone.
+            let mut entry = match values.get(&key) {
+                Some(YamlValue::Mapping(existing)) => existing.clone(),
+                _ => Mapping::new(),
+            };
+            entry.insert(
+                YamlValue::String("label".to_owned()),
+                YamlValue::String(label.to_owned()),
+            );
+            entry.insert(
+                YamlValue::String("parent".to_owned()),
+                YamlValue::String(parent.to_owned()),
+            );
+            YamlValue::Mapping(entry)
+        }
+    };
+    values.insert(key, next);
 }
 
 fn move_choice(field_map: &mut Mapping, from: usize, to: usize) {
-    let mut ordered: Vec<(String, String)> = choice_order(field_map)
+    let mut ordered: Vec<(String, YamlValue)> = choice_order(field_map)
         .into_iter()
         .filter_map(|key| {
-            choice_label_in_map(field_map, &key).map(|label| (key, label))
+            choice_entry_in_map(field_map, &key).map(|entry| (key, entry))
         })
         .collect();
     if from >= ordered.len() || to >= ordered.len() {
@@ -2256,14 +2421,7 @@ fn move_choice(field_map: &mut Mapping, from: usize, to: usize) {
     }
     let entry = ordered.remove(from);
     ordered.insert(to, entry);
-    let mut next = Mapping::new();
-    for (key, label) in ordered {
-        next.insert(YamlValue::String(key), YamlValue::String(label));
-    }
-    field_map.insert(
-        YamlValue::String("values".to_owned()),
-        YamlValue::Mapping(next),
-    );
+    write_choice_values(field_map, ordered);
 }
 
 fn remove_choice(field_map: &mut Mapping, value: &str) {
@@ -2285,6 +2443,465 @@ fn remove_choice(field_map: &mut Mapping, value: &str) {
         YamlValue::String("values".to_owned()),
         YamlValue::Mapping(next),
     );
+}
+
+fn list_change_error(
+    field: &str,
+    index: usize,
+    raw: &Mapping,
+    inputs: &ApplyInputs<'_>,
+) -> OpError {
+    if field_has_outline_parent(raw, field) {
+        let mut error = OpError::refusal(
+            "choice_parent_list_field",
+            index,
+            format!(
+                "field {field:?} has a choice outline; outlines need a single-value field"
+            ),
+            "clear every choice parent before changing list shape, or edit in YAML (`y`)",
+        );
+        error.field = Some(field.to_owned());
+        error.key_path = Some(format!("record.fields.{field}.list"));
+        if folder_complete(inputs.folder) {
+            error.affected = Some(filled_for(inputs.folder, field));
+        }
+        return error;
+    }
+    let mut error = OpError::refusal(
+        "list_change_prohibited",
+        index,
+        format!("field {field:?} list shape never changes through ops"),
+        MIGRATION_HINT,
+    );
+    error.field = Some(field.to_owned());
+    if folder_complete(inputs.folder) {
+        error.affected = Some(filled_for(inputs.folder, field));
+    }
+    error
+}
+
+fn field_has_outline_parent(raw: &Mapping, field: &str) -> bool {
+    field_mapping(raw, field).is_some_and(|map| {
+        choice_order(&map)
+            .iter()
+            .any(|key| choice_parent_in_map(&map, key).is_some())
+    })
+}
+
+fn validate_field_choice_parents(
+    field: &str,
+    field_map: &Mapping,
+    index: usize,
+) -> Result<(), OpError> {
+    for key in choice_order(field_map) {
+        validate_choice_parent(
+            field,
+            &key,
+            choice_parent_in_map(field_map, &key).as_deref(),
+            field_map,
+            index,
+            false,
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_choice_parent(
+    field: &str,
+    value: &str,
+    parent: Option<&str>,
+    field_map: &Mapping,
+    index: usize,
+    is_new: bool,
+) -> Result<(), OpError> {
+    let Some(parent) = parent else {
+        return Ok(());
+    };
+    let list = mapping_bool(field_map, "list").unwrap_or(false);
+    if list {
+        return Err(parent_invalid(
+            index,
+            field,
+            value,
+            format!(
+                "choice {value:?} in field {field:?} names a parent but outlines need a single-value field"
+            ),
+        ));
+    }
+    if parent == value {
+        return Err(parent_invalid(
+            index,
+            field,
+            value,
+            format!(
+                "choice {value:?} cannot be its own parent in field {field:?}"
+            ),
+        ));
+    }
+    if !choice_exists_in_map(field_map, parent) {
+        return Err(parent_invalid(
+            index,
+            field,
+            value,
+            format!(
+                "choice {value:?} names unknown parent {parent:?} in field {field:?}"
+            ),
+        ));
+    }
+    // Walk the proposed parent's ancestor chain. Hitting `value` means
+    // the parent is a descendant (a cycle). Cap the walk so a pre-existing
+    // cycle cannot loop.
+    let mut cursor = parent.to_owned();
+    let mut seen = HashSet::from([value.to_owned(), parent.to_owned()]);
+    loop {
+        let Some(next) = choice_parent_in_map(field_map, &cursor) else {
+            break;
+        };
+        if next == value {
+            return Err(parent_invalid(
+                index,
+                field,
+                value,
+                format!(
+                    "choice {value:?} cannot nest under descendant {parent:?} in field {field:?}; that would form a cycle"
+                ),
+            ));
+        }
+        if !seen.insert(next.clone()) {
+            break;
+        }
+        cursor = next;
+    }
+    let parent_depth = ancestor_depth(field_map, parent);
+    let subtree_height = if is_new {
+        0
+    } else {
+        subtree_height(field_map, value)
+    };
+    if parent_depth + 1 + subtree_height > MAX_OUTLINE_DEPTH {
+        return Err(parent_invalid(
+            index,
+            field,
+            value,
+            format!(
+                "choice {value:?} in field {field:?} would exceed the depth cap of {MAX_OUTLINE_DEPTH}"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn ancestor_depth(field_map: &Mapping, key: &str) -> usize {
+    let mut depth = 0;
+    let mut cursor = key.to_owned();
+    let mut seen = HashSet::from([cursor.clone()]);
+    while let Some(parent) = choice_parent_in_map(field_map, &cursor) {
+        if !seen.insert(parent.clone()) {
+            break;
+        }
+        depth += 1;
+        cursor = parent;
+    }
+    depth
+}
+
+fn subtree_height(field_map: &Mapping, key: &str) -> usize {
+    let mut max_height = 0;
+    let mut stack: Vec<(String, usize)> =
+        choice_children_in_map(field_map, key)
+            .into_iter()
+            .map(|child| (child, 1))
+            .collect();
+    let mut seen = HashSet::from([key.to_owned()]);
+    while let Some((cursor, height)) = stack.pop() {
+        if !seen.insert(cursor.clone()) {
+            continue;
+        }
+        max_height = max_height.max(height);
+        for child in choice_children_in_map(field_map, &cursor) {
+            stack.push((child, height + 1));
+        }
+    }
+    max_height
+}
+
+fn parent_invalid(
+    index: usize,
+    field: &str,
+    value: &str,
+    message: String,
+) -> OpError {
+    let mut error = OpError::refusal(
+        "choice_parent_invalid",
+        index,
+        message,
+        "declare each child under its parent",
+    );
+    error.field = Some(field.to_owned());
+    error.choice = Some(value.to_owned());
+    error.key_path =
+        Some(format!("record.fields.{field}.values.{value}.parent"));
+    error
+}
+
+fn build_tracks_consequence(
+    stem: &str,
+    before: &RecordType,
+    after: &RecordType,
+) -> Vec<TracksConsequence> {
+    let mut out = Vec::new();
+    let mut fields: Vec<String> = before
+        .fields
+        .iter()
+        .chain(after.fields.iter())
+        .filter(|field| matches!(field.kind, FieldKind::Choices(_)))
+        .map(|field| field.key.clone())
+        .collect();
+    fields.sort();
+    fields.dedup();
+    for field in fields {
+        if let Some(consequence) = tracks_for_field(stem, &field, before, after)
+        {
+            out.push(consequence);
+        }
+    }
+    out
+}
+
+fn tracks_for_field(
+    stem: &str,
+    field: &str,
+    before: &RecordType,
+    after: &RecordType,
+) -> Option<TracksConsequence> {
+    let before_choices = field_choices(before, field);
+    let after_choices = field_choices(after, field);
+    let before_list = field_is_list(before, field);
+    let after_list = field_is_list(after, field);
+    let before_outline = outline_of(field, before_choices, before_list);
+    let after_outline = outline_of(field, after_choices, after_list);
+    let before_nested = before_outline
+        .as_ref()
+        .is_some_and(ChoiceOutline::has_nesting)
+        || choices_have_parent(before_choices);
+    let after_nested = after_outline
+        .as_ref()
+        .is_some_and(ChoiceOutline::has_nesting)
+        || choices_have_parent(after_choices);
+    if !before_nested && !after_nested {
+        return None;
+    }
+    let before_keys = choice_keys(before_choices);
+    let after_keys = choice_keys(after_choices);
+    let mut keys = before_keys.clone();
+    keys.extend(after_keys.iter().cloned());
+    keys.sort();
+    keys.dedup();
+
+    let mut choices = Vec::new();
+    let mut moves = Vec::new();
+    let mut rewrite_keys: HashSet<String> = HashSet::new();
+    for key in &keys {
+        let before_crumb =
+            breadcrumb(before_outline.as_ref(), before_choices, key);
+        let after_crumb =
+            breadcrumb(after_outline.as_ref(), after_choices, key);
+        let before_path = page_path(
+            stem,
+            field,
+            before_outline.as_ref(),
+            before_choices,
+            key,
+        );
+        let after_path =
+            page_path(stem, field, after_outline.as_ref(), after_choices, key);
+        if before_crumb != after_crumb {
+            choices.push(TrackChoiceChange {
+                key: key.clone(),
+                before: before_crumb.clone(),
+                after: after_crumb.clone(),
+            });
+        }
+        match (&before_path, &after_path) {
+            (Some(from), Some(to)) if from != to => {
+                moves.push(TrackMove {
+                    key: key.clone(),
+                    from: from.clone(),
+                    to: to.clone(),
+                });
+            }
+            _ => {}
+        }
+        for neighbour in
+            ring_and_ancestors(before_outline.as_ref(), before_choices, key)
+        {
+            rewrite_keys.insert(neighbour);
+        }
+        for neighbour in
+            ring_and_ancestors(after_outline.as_ref(), after_choices, key)
+        {
+            rewrite_keys.insert(neighbour);
+        }
+        if before_crumb != after_crumb || before_path != after_path {
+            rewrite_keys.insert(key.clone());
+        }
+    }
+    let moved_paths: HashSet<String> = moves
+        .iter()
+        .flat_map(|item| [item.from.clone(), item.to.clone()])
+        .collect();
+    let mut rewrites: Vec<String> = rewrite_keys
+        .into_iter()
+        .filter_map(|key| {
+            let before_path = page_path(
+                stem,
+                field,
+                before_outline.as_ref(),
+                before_choices,
+                &key,
+            );
+            let after_path = page_path(
+                stem,
+                field,
+                after_outline.as_ref(),
+                after_choices,
+                &key,
+            );
+            after_path.or(before_path)
+        })
+        .filter(|path| !moved_paths.contains(path))
+        .collect();
+    rewrites.sort();
+    rewrites.dedup();
+    if choices.is_empty() && moves.is_empty() && rewrites.is_empty() {
+        return None;
+    }
+    Some(TracksConsequence {
+        field: field.to_owned(),
+        choices,
+        moves,
+        rewrites,
+    })
+}
+
+fn field_choices<'a>(
+    record: &'a RecordType,
+    field: &str,
+) -> &'a [RecordChoice] {
+    record
+        .field(field)
+        .and_then(|field| match &field.kind {
+            FieldKind::Choices(choices) => Some(choices.as_slice()),
+            _ => None,
+        })
+        .unwrap_or(&[])
+}
+
+fn field_is_list(record: &RecordType, field: &str) -> bool {
+    record.field(field).is_some_and(|field| field.list)
+}
+
+fn outline_of(
+    field: &str,
+    choices: &[RecordChoice],
+    is_list: bool,
+) -> Option<ChoiceOutline> {
+    if choices.is_empty() {
+        return None;
+    }
+    ChoiceOutline::build(field, choices, is_list).ok()
+}
+
+fn choices_have_parent(choices: &[RecordChoice]) -> bool {
+    choices.iter().any(|choice| {
+        crate::native::records::schema::effective_choice_parent(choice)
+            .is_some()
+    })
+}
+
+fn choice_keys(choices: &[RecordChoice]) -> Vec<String> {
+    choices.iter().map(|choice| choice.value.clone()).collect()
+}
+
+fn breadcrumb(
+    outline: Option<&ChoiceOutline>,
+    choices: &[RecordChoice],
+    key: &str,
+) -> Vec<String> {
+    if let Some(outline) = outline
+        && let Some(node) = outline.node(key)
+    {
+        let mut labels: Vec<String> = node
+            .ancestors
+            .iter()
+            .filter_map(|ancestor| {
+                outline.node(ancestor).map(|node| node.label.clone())
+            })
+            .collect();
+        labels.push(node.label.clone());
+        return labels;
+    }
+    choices
+        .iter()
+        .find(|choice| choice.value == key)
+        .map(|choice| vec![choice.label.clone()])
+        .unwrap_or_default()
+}
+
+fn page_path(
+    stem: &str,
+    field: &str,
+    outline: Option<&ChoiceOutline>,
+    choices: &[RecordChoice],
+    key: &str,
+) -> Option<String> {
+    if !choices.iter().any(|choice| choice.value == key)
+        && outline.and_then(|outline| outline.node(key)).is_none()
+    {
+        return None;
+    }
+    let mut parts =
+        vec![stem.to_owned(), "tracks".to_owned(), field.to_owned()];
+    if let Some(node) = outline.and_then(|outline| outline.node(key)) {
+        parts.extend(node.ancestors.iter().cloned());
+        parts.push(node.key.clone());
+    } else if choices.iter().any(|choice| choice.value == key) {
+        parts.push(key.to_owned());
+    } else {
+        return None;
+    }
+    Some(format!("{}.md", parts.join("/")))
+}
+
+fn ring_and_ancestors(
+    outline: Option<&ChoiceOutline>,
+    choices: &[RecordChoice],
+    key: &str,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(outline) = outline {
+        if let Some(node) = outline.node(key) {
+            out.extend(node.ancestors.iter().cloned());
+            if let Some(parent) = &node.parent {
+                out.push(parent.clone());
+            }
+            out.extend(
+                outline
+                    .siblings(key)
+                    .into_iter()
+                    .filter(|peer| peer.key != key)
+                    .map(|peer| peer.key.clone()),
+            );
+        }
+        return out;
+    }
+    out.extend(
+        choices
+            .iter()
+            .filter(|choice| choice.value != key)
+            .map(|choice| choice.value.clone()),
+    );
+    out
 }
 
 fn combine_choice_label(emoji: Option<&str>, label: &str) -> String {
@@ -2903,6 +3520,7 @@ fields:
             field: "status".to_owned(),
             label: "Regular".to_owned(),
             emoji: Some("🔁".to_owned()),
+            parent: None,
             position: None,
             restore_value: None,
         }];
@@ -2986,6 +3604,7 @@ fields:
                 field: "status".to_owned(),
                 label: "Regular".to_owned(),
                 emoji: Some("🔁".to_owned()),
+                parent: None,
                 position: Some(0),
                 restore_value: None,
             },
@@ -3082,6 +3701,7 @@ fields:
             field: "status".to_owned(),
             label: "Liked".to_owned(),
             emoji: None,
+            parent: None,
             position: None,
             restore_value: None,
         }];
@@ -3561,6 +4181,7 @@ fields:
                 field: "missing".to_owned(),
                 label: "X".to_owned(),
                 emoji: None,
+                parent: None,
                 position: None,
                 restore_value: None,
             },
@@ -3756,6 +4377,7 @@ fields:
                 field: "status".to_owned(),
                 label: "Regular".to_owned(),
                 emoji: Some("🔁".to_owned()),
+                parent: None,
                 position: Some(0),
                 restore_value: None,
             },
@@ -3876,6 +4498,7 @@ fields:
                 field: "category".to_owned(),
                 label: "New label".to_owned(),
                 emoji: None,
+                parent: None,
                 position: Some(0),
                 restore_value: None,
             },
@@ -3980,5 +4603,434 @@ fields:
             restored.after_type.field("category").unwrap().kind,
             before_type.field("category").unwrap().kind
         );
+    }
+
+    fn outlined_fixture() -> Mapping {
+        record_raw(
+            r#"
+noun: zettel
+fields:
+  section:
+    label: Section
+    values:
+      what: What
+      how: How
+      macros:
+        label: Macros
+        parent: what
+      nested:
+        label: Nested
+        parent: macros
+      tools:
+        label: Tools
+        parent: what
+"#,
+        )
+    }
+
+    fn choice_parent_of(
+        record_type: &RecordType,
+        field: &str,
+        value: &str,
+    ) -> Option<String> {
+        match &record_type.field(field).expect("field").kind {
+            FieldKind::Choices(choices) => choices
+                .iter()
+                .find(|choice| choice.value == value)
+                .and_then(|choice| choice.parent.clone()),
+            _ => panic!("expected choices"),
+        }
+    }
+
+    #[test]
+    fn choice_add_and_move_keep_mapping_form_entries() {
+        let raw = outlined_fixture();
+        let (before_type, before_plural) = parse_type(&raw, "eat");
+        let (_vault, mut catalog) = empty_folder();
+        let folder = catalog.folder("eat").clone();
+        let inputs =
+            inputs_for(&raw, &before_type, before_plural.as_deref(), &folder);
+
+        let added = apply_ops(
+            &[Op::ChoiceAdd {
+                field: "section".to_owned(),
+                label: "Intro".to_owned(),
+                emoji: None,
+                parent: None,
+                position: Some(0),
+                restore_value: None,
+            }],
+            &inputs,
+        )
+        .expect("choice.add applies");
+        assert_eq!(
+            choice_parent_of(&added.after_type, "section", "macros").as_deref(),
+            Some("what")
+        );
+        assert_eq!(
+            choice_parent_of(&added.after_type, "section", "nested").as_deref(),
+            Some("macros")
+        );
+
+        let moved = apply_ops(
+            &[Op::ChoiceMove {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                position: 0,
+            }],
+            &inputs,
+        )
+        .expect("choice.move applies");
+        assert_eq!(
+            choice_parent_of(&moved.after_type, "section", "macros").as_deref(),
+            Some("what")
+        );
+        match &moved.after_type.field("section").unwrap().kind {
+            FieldKind::Choices(choices) => {
+                assert_eq!(choices[0].value, "macros");
+            }
+            _ => panic!("section stays choices"),
+        }
+    }
+
+    #[test]
+    fn choice_set_label_keeps_parent_and_null_compacts() {
+        let raw = outlined_fixture();
+        let (before_type, before_plural) = parse_type(&raw, "eat");
+        let (_vault, mut catalog) = empty_folder();
+        let folder = catalog.folder("eat").clone();
+        let inputs =
+            inputs_for(&raw, &before_type, before_plural.as_deref(), &folder);
+
+        let relabeled = apply_ops(
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([(
+                    "label".to_owned(),
+                    JsonValue::String("Prompt language".to_owned()),
+                )]),
+            }],
+            &inputs,
+        )
+        .expect("label set applies");
+        assert_eq!(
+            choice_parent_of(&relabeled.after_type, "section", "macros")
+                .as_deref(),
+            Some("what")
+        );
+
+        let compacted = apply_ops(
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([("parent".to_owned(), JsonValue::Null)]),
+            }],
+            &inputs,
+        )
+        .expect("clearing parent applies");
+        assert_eq!(
+            choice_parent_of(&compacted.after_type, "section", "macros"),
+            None
+        );
+        let macros = field_mapping(&compacted.after_raw, "section")
+            .and_then(|map| choice_entry_in_map(&map, "macros"))
+            .expect("macros remains");
+        assert!(
+            macros.as_str().is_some(),
+            "cleared parent compact to a string: {macros:?}"
+        );
+    }
+
+    #[test]
+    fn choice_parent_refusals_name_the_case() {
+        let raw = outlined_fixture();
+        let (before_type, before_plural) = parse_type(&raw, "eat");
+        let (_vault, mut catalog) = empty_folder();
+        let folder = catalog.folder("eat").clone();
+        let inputs =
+            inputs_for(&raw, &before_type, before_plural.as_deref(), &folder);
+
+        let unknown = apply_ops(
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([(
+                    "parent".to_owned(),
+                    JsonValue::String("missing".to_owned()),
+                )]),
+            }],
+            &inputs,
+        )
+        .expect_err("unknown parent");
+        assert_eq!(unknown.code, "choice_parent_invalid");
+        assert!(unknown.message.contains("unknown parent"));
+
+        let selfie = apply_ops(
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([(
+                    "parent".to_owned(),
+                    JsonValue::String("macros".to_owned()),
+                )]),
+            }],
+            &inputs,
+        )
+        .expect_err("self parent");
+        assert_eq!(selfie.code, "choice_parent_invalid");
+        assert!(selfie.message.contains("its own parent"));
+
+        let descendant = apply_ops(
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "what".to_owned(),
+                set: HashMap::from([(
+                    "parent".to_owned(),
+                    JsonValue::String("nested".to_owned()),
+                )]),
+            }],
+            &inputs,
+        )
+        .expect_err("descendant parent");
+        assert_eq!(descendant.code, "choice_parent_invalid");
+        assert!(descendant.message.contains("descendant"));
+
+        let children = apply_ops(
+            &[Op::ChoiceRemove {
+                field: "section".to_owned(),
+                value: "what".to_owned(),
+            }],
+            &inputs,
+        )
+        .expect_err("parent with children");
+        assert_eq!(children.code, "choice_has_children");
+        assert!(children.message.contains("macros"));
+        assert!(children.message.contains("tools"));
+
+        let listed = record_raw(
+            r#"
+noun: zettel
+fields:
+  tags:
+    list: true
+    values:
+      a: A
+      b: B
+"#,
+        );
+        let (listed_type, listed_plural) = parse_type(&listed, "eat");
+        let listed_inputs = inputs_for(
+            &listed,
+            &listed_type,
+            listed_plural.as_deref(),
+            &folder,
+        );
+        let list_parent = apply_ops(
+            &[Op::ChoiceSet {
+                field: "tags".to_owned(),
+                value: "b".to_owned(),
+                set: HashMap::from([(
+                    "parent".to_owned(),
+                    JsonValue::String("a".to_owned()),
+                )]),
+            }],
+            &listed_inputs,
+        )
+        .expect_err("parent on a list field");
+        assert_eq!(list_parent.code, "choice_parent_invalid");
+        assert!(list_parent.message.contains("single-value field"));
+
+        let list_shape = apply_ops(
+            &[Op::FieldSet {
+                field: "section".to_owned(),
+                set: HashMap::from([(
+                    "list".to_owned(),
+                    JsonValue::Bool(true),
+                )]),
+                unset: Vec::new(),
+            }],
+            &inputs,
+        )
+        .expect_err("outlined field cannot become a list");
+        assert_eq!(list_shape.code, "choice_parent_list_field");
+    }
+
+    #[test]
+    fn choice_parent_depth_cap_refuses() {
+        let mut yaml = String::from(
+            "noun: zettel\nfields:\n  section:\n    values:\n      n0: N0\n",
+        );
+        for index in 1..=MAX_OUTLINE_DEPTH {
+            yaml.push_str(&format!(
+                "      n{index}:\n        label: N{index}\n        parent: n{}\n",
+                index - 1
+            ));
+        }
+        let raw = record_raw(&yaml);
+        let (before_type, before_plural) = parse_type(&raw, "eat");
+        let (_vault, mut catalog) = empty_folder();
+        let folder = catalog.folder("eat").clone();
+        let inputs =
+            inputs_for(&raw, &before_type, before_plural.as_deref(), &folder);
+        let error = apply_ops(
+            &[Op::ChoiceAdd {
+                field: "section".to_owned(),
+                label: "Too deep".to_owned(),
+                emoji: None,
+                parent: Some(format!("n{MAX_OUTLINE_DEPTH}")),
+                position: None,
+                restore_value: None,
+            }],
+            &inputs,
+        )
+        .expect_err("depth cap");
+        assert_eq!(error.code, "choice_parent_invalid");
+        assert!(error.message.contains("depth cap"));
+    }
+
+    #[test]
+    fn parented_leaf_remove_and_reparent_undo() {
+        let raw = outlined_fixture();
+        let (before_type, before_plural) = parse_type(&raw, "eat");
+        let (_vault, mut catalog) = empty_folder();
+        let folder = catalog.folder("eat").clone();
+        let inputs =
+            inputs_for(&raw, &before_type, before_plural.as_deref(), &folder);
+
+        let removed = apply_ops(
+            &[Op::ChoiceRemove {
+                field: "section".to_owned(),
+                value: "nested".to_owned(),
+            }],
+            &inputs,
+        )
+        .expect("unused nested leaf removes");
+        match &removed.inverse_ops[0] {
+            Op::ChoiceAdd {
+                parent: Some(parent),
+                restore_value: Some(value),
+                ..
+            } => {
+                assert_eq!(parent, "macros");
+                assert_eq!(value, "nested");
+            }
+            other => panic!("expected restoring add, got {other:?}"),
+        }
+        let restored = apply_ops(
+            &removed.inverse_ops,
+            &ApplyInputs {
+                before_raw: &removed.after_raw,
+                before_type: &removed.after_type,
+                before_plural: removed.after_plural.as_deref(),
+                stem: "eat",
+                folder: &folder,
+                index_refs: &EMPTY_REFS,
+                other_fields: &[],
+                today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+            },
+        )
+        .expect("remove inverse restores parent");
+        assert_eq!(
+            choice_parent_of(&restored.after_type, "section", "nested")
+                .as_deref(),
+            Some("macros")
+        );
+
+        let reparented = apply_ops(
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([(
+                    "parent".to_owned(),
+                    JsonValue::String("how".to_owned()),
+                )]),
+            }],
+            &inputs,
+        )
+        .expect("reparent applies");
+        assert_eq!(
+            choice_parent_of(&reparented.after_type, "section", "macros")
+                .as_deref(),
+            Some("how")
+        );
+        let undone = apply_ops(
+            &reparented.inverse_ops,
+            &ApplyInputs {
+                before_raw: &reparented.after_raw,
+                before_type: &reparented.after_type,
+                before_plural: reparented.after_plural.as_deref(),
+                stem: "eat",
+                folder: &folder,
+                index_refs: &EMPTY_REFS,
+                other_fields: &[],
+                today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+            },
+        )
+        .expect("reparent inverse restores prior parent");
+        assert_eq!(
+            choice_parent_of(&undone.after_type, "section", "macros")
+                .as_deref(),
+            Some("what")
+        );
+    }
+
+    #[test]
+    fn reparent_preview_lists_moves_and_rewrites() {
+        let raw = outlined_fixture();
+        let (before_type, before_plural) = parse_type(&raw, "eat");
+        let (_vault, mut catalog) = empty_folder();
+        let folder = catalog.folder("eat").clone();
+        let inputs =
+            inputs_for(&raw, &before_type, before_plural.as_deref(), &folder);
+        let outcome = apply_ops(
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([(
+                    "parent".to_owned(),
+                    JsonValue::String("how".to_owned()),
+                )]),
+            }],
+            &inputs,
+        )
+        .expect("reparent applies");
+        assert_eq!(outcome.tracks.len(), 1);
+        let tracks = &outcome.tracks[0];
+        assert_eq!(tracks.field, "section");
+        let macros = tracks
+            .choices
+            .iter()
+            .find(|choice| choice.key == "macros")
+            .expect("macros listed");
+        assert_eq!(macros.before, ["What", "Macros"]);
+        assert_eq!(macros.after, ["How", "Macros"]);
+        let nested = tracks
+            .moves
+            .iter()
+            .find(|moved| moved.key == "nested")
+            .expect("descendant moves");
+        assert_eq!(nested.from, "eat/tracks/section/what/macros/nested.md");
+        assert_eq!(nested.to, "eat/tracks/section/how/macros/nested.md");
+        let macros_move = tracks
+            .moves
+            .iter()
+            .find(|moved| moved.key == "macros")
+            .expect("macros moves");
+        assert_eq!(macros_move.from, "eat/tracks/section/what/macros.md");
+        assert_eq!(macros_move.to, "eat/tracks/section/how/macros.md");
+        assert!(tracks
+            .rewrites
+            .iter()
+            .any(|path| path.ends_with("eat/tracks/section/what.md")));
+        assert!(tracks
+            .rewrites
+            .iter()
+            .any(|path| path.ends_with("eat/tracks/section/how.md")));
+        assert!(tracks
+            .rewrites
+            .iter()
+            .any(|path| path.ends_with("eat/tracks/section/what/tools.md")));
+        assert!(!tracks.rewrites.iter().any(|path| path.contains("/macros")));
     }
 }

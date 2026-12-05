@@ -123,6 +123,7 @@ pub(crate) struct UpdateReport {
     pub(crate) sync_post: Option<&'static str>,
     pub(crate) warnings: Vec<String>,
     pub(crate) failure: Option<UpdateFailure>,
+    pub(crate) tracks: Vec<super::ops::TracksConsequence>,
 }
 
 #[derive(Debug, Clone)]
@@ -340,6 +341,7 @@ fn report_of_plan(dry_run: bool, plan: &UpdatePlan) -> UpdateReport {
         sync_post: None,
         warnings: Vec::new(),
         failure: None,
+        tracks: plan.op_outcome.tracks.clone(),
     }
 }
 
@@ -393,6 +395,7 @@ fn failed_report(
         sync_post: None,
         warnings: Vec::new(),
         failure: Some(failure),
+        tracks: Vec::new(),
     }
 }
 
@@ -447,6 +450,7 @@ struct ApplyContext {
     inverse_ops: Vec<RestoredOp>,
     changes: Vec<ChangedFile>,
     changed: bool,
+    tracks: Vec<super::ops::TracksConsequence>,
 }
 
 fn staged_subject(stem: &str, ops: &[Op], per_op: &[OpResult]) -> String {
@@ -670,6 +674,7 @@ pub(crate) fn run_standalone(
                         inverse_ops: plan.schema_edit.inverse_ops.clone(),
                         changes,
                         changed: plan.changed,
+                        tracks: plan.op_outcome.tracks.clone(),
                     };
                     if !plan.changed {
                         return Ok(PlannedTxn {
@@ -805,6 +810,7 @@ fn report_of_txn(
         sync_post: Some(result.sync_post),
         warnings,
         failure: None,
+        tracks: context.tracks.clone(),
     }
 }
 
@@ -866,6 +872,9 @@ fn op_to_json(op: &Op) -> Value {
                             if let Some(emoji) = &choice.emoji {
                                 entry["emoji"] = Value::String(emoji.clone());
                             }
+                            if let Some(parent) = &choice.parent {
+                                entry["parent"] = Value::String(parent.clone());
+                            }
                             entry
                         })
                         .collect(),
@@ -913,6 +922,7 @@ fn op_to_json(op: &Op) -> Value {
             field,
             label,
             emoji,
+            parent,
             position,
             restore_value,
         } => {
@@ -920,6 +930,9 @@ fn op_to_json(op: &Op) -> Value {
                 json!({"op": name, "field": field, "label": label});
             if let Some(emoji) = emoji {
                 payload["emoji"] = Value::String(emoji.clone());
+            }
+            if let Some(parent) = parent {
+                payload["parent"] = Value::String(parent.clone());
             }
             if let Some(position) = position {
                 payload["position"] = Value::from(*position as u64);
@@ -1050,6 +1063,7 @@ impl UpdateReport {
             "sync": sync_json(self.sync_pre, self.sync_post),
             "warnings": self.warnings,
             "error": Value::Null,
+            "tracks": tracks_json(&self.tracks),
         });
         if let Some(failure) = &self.failure {
             payload["error"] = json!({
@@ -1067,6 +1081,37 @@ impl UpdateReport {
         }
         payload
     }
+}
+
+fn tracks_json(tracks: &[super::ops::TracksConsequence]) -> Value {
+    if tracks.is_empty() {
+        return Value::Null;
+    }
+    Value::Array(
+        tracks
+            .iter()
+            .map(|item| {
+                json!({
+                    "field": item.field,
+                    "choices": item.choices.iter().map(|choice| {
+                        json!({
+                            "key": choice.key,
+                            "before": choice.before,
+                            "after": choice.after,
+                        })
+                    }).collect::<Vec<_>>(),
+                    "moves": item.moves.iter().map(|moved| {
+                        json!({
+                            "key": moved.key,
+                            "from": moved.from,
+                            "to": moved.to,
+                        })
+                    }).collect::<Vec<_>>(),
+                    "rewrites": item.rewrites,
+                })
+            })
+            .collect(),
+    )
 }
 
 fn commit_json(commit: Option<&CommitInfo>) -> Value {

@@ -484,5 +484,6 @@ fn update_run_error_report(
         sync_post: None,
         warnings: Vec::new(),
         failure: Some(failure),
+        tracks: Vec::new(),
     }
 }

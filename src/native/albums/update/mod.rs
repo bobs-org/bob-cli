@@ -19,8 +19,11 @@
 //! - `{"op":"field.remove","field":"status"}`
 //! - `{"op":"choice.add","field":"status","label":"Regular",
 //!    "emoji":"🔁","position":2}`
+//! - `{"op":"choice.add","field":"section","label":"Macros","parent":"what"}`
 //! - `{"op":"choice.set","field":"status","value":"regular",
 //!    "set":{"label":"Regular","emoji":"🔁"}}` (empty emoji removes icon)
+//! - `{"op":"choice.set","field":"section","value":"macros",
+//!    "set":{"parent":"how"}}` (`"parent":null` clears and compact)
 //! - `{"op":"choice.move","field":"status","value":"regular",
 //!    "position":0}`
 //! - `{"op":"choice.remove","field":"status","value":"regular"}`
@@ -46,7 +49,7 @@
 //!   folder, index_refs, other_fields, today }`
 //! - `ops::OpOutcome { after_raw, after_type, after_plural, per_op,
 //!   derived_keys, consequence, inverse_ops, group_before/after,
-//!   walk_before/after }`
+//!   walk_before/after, tracks }`
 //! - `ops::IndexRefs { index_by, index_group_by, index_facets, walk_by,
 //!   walk_by_authored }` and `ops::OtherAlbumField { path, key, storage,
 //!   list }` for the planner's registry overlay checks.

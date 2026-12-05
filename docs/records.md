@@ -502,7 +502,9 @@ a valid no-op.
   "schema_version": 1,
   "expect": "sha256:…",
   "ops": [
-    { "op": "choice.add", "field": "status", "label": "Regular", "emoji": "🔁", "position": 2 }
+    { "op": "choice.add", "field": "status", "label": "Regular", "emoji": "🔁", "position": 2 },
+    { "op": "choice.add", "field": "section", "label": "Macros", "parent": "what" },
+    { "op": "choice.set", "field": "section", "value": "macros", "set": { "parent": "how" } }
   ]
 }
 ```
@@ -533,14 +535,14 @@ albums output convention, preserving unchanged combined labels.
 | --------- | ------------------- |
 | `album.set` | `set` object with label, plural, dated_notes; optional `unset` array restoring the parser's absent/default state. Noun and legacy are not editable here. |
 | `walk_by.set` | Required `field`: a declared single-value choices field, or `null` to unset. Changes walk grouping and replans differing walk lines in the same transaction; the inverse restores the prior selection and authored top-level YAML span. |
-| `field.add` | label; optional kind (default text), list, suggest, position. Choices-kind additions supply a nonempty ordered `choices` array of label/emoji objects. A new field is optional; a later `field.set` may make it required. |
-| `field.set` | field key plus `set` for label, required, suggest, default, min, max, and optional `unset` property-name array. Key, kind, list, and choices are not mutable through this op. |
+| `field.add` | label; optional kind (default text), list, suggest, position. Choices-kind additions supply a nonempty ordered `choices` array of label/emoji objects, each of which may name `parent`. A new field is optional; a later `field.set` may make it required. |
+| `field.set` | field key plus `set` for label, required, suggest, default, min, max, and optional `unset` property-name array. Key, kind, list, and choices are not mutable through this op. Turning an outlined field into a list refuses `choice_parent_list_field`. Other list-shape changes refuse `list_change_prohibited`. |
 | `field.move` | field key and position. |
 | `field.remove` | field key; allowed only when the complete scan proves filled = 0 and no retained explicit index reference names it. |
-| `choice.add` | field key, label, optional emoji and position. The field must already be choices-kind. |
-| `choice.set` | field key, stored choice value, and `set` containing label and/or emoji. Omitted components retain their prior value; empty emoji explicitly removes the icon. |
-| `choice.move` | field key, stored choice value, and position. |
-| `choice.remove` | field key and stored choice value; allowed only with count = 0 and a valid remaining schema. |
+| `choice.add` | field key, label, optional emoji, optional `parent` choice key, and position. The field must already be choices-kind. A parented add writes `{label, parent}` in block style. |
+| `choice.set` | field key, stored choice value, and `set` containing label, emoji, and/or parent. Omitted components retain their prior value; empty emoji explicitly removes the icon; `parent: null` clears the parent and compacts the entry back to a string. Label and emoji edits keep `parent`. |
+| `choice.move` | field key, stored choice value, and position. Mapping-form entries move as whole YAML values. |
+| `choice.remove` | field key and stored choice value; allowed only with count = 0, no children, and a valid remaining schema. A choice with children refuses `choice_has_children` even at zero records; the message names the children. The inverse of a parented leaf restores `parent` at the prior slot. |
 
 Required, bounds, and default changes report newly invalid records without
 silently changing them or refusing a valid schema just because existing
@@ -553,7 +555,11 @@ scan that cannot prove completeness refuses. Prohibited intent refuses
 explicitly with its target and complete-scan usage count plus an
 `edit in YAML (y)` hint: field/choice key rename, kind/list-shape change,
 merge, noun change, and used removal. Typed errors carry `field`/`choice`,
-`key_path` where applicable, and `affected`. A removed field named by
+`key_path` where applicable, and `affected`. Outline refusals use
+`choice_has_children` (child count in `affected`, children named in the
+message), `choice_parent_invalid` (unknown parent, self, a descendant that
+would form a cycle, a list field, or depth greater than 16), and
+`choice_parent_list_field`. A removed field named by
 `index_by`, `index_group_by`, or `index_facets` refuses rather than changing
 those top-level bytes (the `index_group_by` refusal carries `key_path`
 `index_group_by`). The index chooses its group field independently (preferring
@@ -591,7 +597,16 @@ JSON uses schema version 1 for dry run, apply, no-op, and refusals alike:
 `ok`, `command: "update"`, `dry_run`, album `stem`/`path`, `changed`,
 before/after fingerprints, ordered per-op results, derived keys, the complete
 scan consequence, `group_before`/`group_after`, changed-file diffs,
-`inverse_ops`, `commit`, `sync`, `warnings`, and a nullable typed `error`.
+`inverse_ops`, `commit`, `sync`, `warnings`, a nullable typed `error`, and
+`tracks`. `tracks` is `null` when the envelope does not change any field's
+choice outline; otherwise it is an array of per-field objects. Each object
+names `field`, `choices[]` (`key`, `before`, `after` breadcrumb label arrays),
+`moves[]` (`key`, `from`, `to` vault-relative paths for the choice and every
+descendant), and `rewrites` (the other track pages whose bytes change:
+ancestors and ring neighbours). Paths use the nested
+`<stem>/tracks/<field>/<ancestors…>/<key>.md` shape. This preview is the
+Schema Card's confirmation text. Track pages themselves stay Bob-owned
+projections written only by `bob albums sync`.
 Per-op entries carry `index`, `op`, `summary`, `derived_key`, `filled`/`count`,
 and `newly_invalid`. Error codes stay stable and carry `op_index`, `field` /
 `choice`, `path` / `line` / `key_path`, `affected`, and a source-mode hint

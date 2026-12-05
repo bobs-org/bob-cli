@@ -1639,6 +1639,7 @@ mod tests {
         records::{catalog::RecordCatalog, schema::parse_album_record_schema},
     };
     use chrono::NaiveDate;
+    use serde_json::Value as JsonValue;
     use std::collections::HashMap;
 
     fn apply(
@@ -2245,6 +2246,168 @@ mod tests {
         );
         let (edit, raw, ty) = apply(original, &[Op::WalkBySet { field: None }]);
         assert!(!edit.contents.contains("walk_by"), "{}", edit.contents);
+        inverse_roundtrip(original, &edit, &raw, &ty);
+    }
+
+    fn mixed_choice_album() -> &'static str {
+        concat!(
+            "---\n",
+            "record:\n",
+            "  noun: place\n",
+            "  label: Place\n",
+            "  fields:\n",
+            "    section:\n",
+            "      values:\n",
+            "        what: What # string comment\n",
+            "        macros:\n",
+            "          label: Macros # mapping label\n",
+            "          parent: what # keep parent\n",
+            "        flow: {label: Flow, parent: what}\n",
+            "        how: How\n",
+            "---\n",
+        )
+    }
+
+    fn assert_untouched_mixed_choice_bytes(contents: &str) {
+        assert!(
+            contents.contains("what: What # string comment"),
+            "{contents}"
+        );
+        assert!(
+            contents.contains("flow: {label: Flow, parent: what}"),
+            "{contents}"
+        );
+        assert!(contents.contains("how: How"), "{contents}");
+    }
+
+    #[test]
+    fn mixed_choice_forms_keep_untouched_bytes() {
+        let original = mixed_choice_album();
+
+        let (added, raw, ty) = apply(
+            original,
+            &[Op::ChoiceAdd {
+                field: "section".to_owned(),
+                label: "Intro".to_owned(),
+                emoji: None,
+                parent: None,
+                position: Some(0),
+                restore_value: None,
+            }],
+        );
+        assert_untouched_mixed_choice_bytes(&added.contents);
+        assert!(
+            added.contents.contains("label: Macros # mapping label"),
+            "{}",
+            added.contents
+        );
+        assert!(
+            added.contents.contains("parent: what # keep parent"),
+            "{}",
+            added.contents
+        );
+        inverse_roundtrip(original, &added, &raw, &ty);
+
+        let (moved, raw, ty) = apply(
+            original,
+            &[Op::ChoiceMove {
+                field: "section".to_owned(),
+                value: "how".to_owned(),
+                position: 0,
+            }],
+        );
+        assert_untouched_mixed_choice_bytes(&moved.contents);
+        assert!(
+            moved.contents.contains("label: Macros # mapping label"),
+            "{}",
+            moved.contents
+        );
+        assert!(
+            moved.contents.contains("parent: what # keep parent"),
+            "{}",
+            moved.contents
+        );
+        inverse_roundtrip(original, &moved, &raw, &ty);
+
+        let (relabeled, raw, ty) = apply(
+            original,
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([(
+                    "label".to_owned(),
+                    JsonValue::String("Prompt language".to_owned()),
+                )]),
+            }],
+        );
+        assert_untouched_mixed_choice_bytes(&relabeled.contents);
+        assert!(
+            relabeled
+                .contents
+                .contains("label: Prompt language # mapping label"),
+            "{}",
+            relabeled.contents
+        );
+        assert!(
+            relabeled.contents.contains("parent: what # keep parent"),
+            "{}",
+            relabeled.contents
+        );
+        inverse_roundtrip(original, &relabeled, &raw, &ty);
+
+        let (compacted, raw, ty) = apply(
+            original,
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([("parent".to_owned(), JsonValue::Null)]),
+            }],
+        );
+        assert_untouched_mixed_choice_bytes(&compacted.contents);
+        assert!(
+            compacted.contents.contains("macros: Macros"),
+            "{}",
+            compacted.contents
+        );
+        assert!(
+            !compacted.contents.contains("parent: what # keep parent"),
+            "{}",
+            compacted.contents
+        );
+        inverse_roundtrip(original, &compacted, &raw, &ty);
+    }
+
+    #[test]
+    fn nested_choice_add_renders_block_mapping() {
+        let original = concat!(
+            "---\n",
+            "record:\n",
+            "  noun: place\n",
+            "  label: Place\n",
+            "  fields:\n",
+            "    section:\n",
+            "      values:\n",
+            "        what: What\n",
+            "---\n",
+        );
+        let (edit, raw, ty) = apply(
+            original,
+            &[Op::ChoiceAdd {
+                field: "section".to_owned(),
+                label: "Macros".to_owned(),
+                emoji: None,
+                parent: Some("what".to_owned()),
+                position: None,
+                restore_value: None,
+            }],
+        );
+        assert!(
+            edit.contents.contains(
+                "        macros:\n          label: Macros\n          parent: what\n"
+            ),
+            "{}",
+            edit.contents
+        );
         inverse_roundtrip(original, &edit, &raw, &ty);
     }
 }
