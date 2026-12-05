@@ -2290,7 +2290,7 @@ mod tests {
                 field: "section".to_owned(),
                 label: "Intro".to_owned(),
                 emoji: None,
-                description: None,
+                description: Some(Some("Start here.".to_owned())),
                 parent: None,
                 position: Some(0),
                 restore_value: None,
@@ -2448,7 +2448,7 @@ mod tests {
                 field: "section".to_owned(),
                 label: "Macros".to_owned(),
                 emoji: None,
-                description: None,
+                description: Some(Some("Reusable code sections.".to_owned())),
                 parent: Some("what".to_owned()),
                 position: None,
                 restore_value: None,
@@ -2456,7 +2456,7 @@ mod tests {
         );
         assert!(
             edit.contents.contains(
-                "        macros:\n          label: Macros\n          parent: what\n"
+                "        macros:\n          label: Macros\n          parent: what\n          description: Reusable code sections.\n"
             ),
             "{}",
             edit.contents

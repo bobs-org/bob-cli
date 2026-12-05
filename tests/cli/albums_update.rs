@@ -187,7 +187,7 @@ fn dry_run_previews_index_diff_and_reports_no_record_changes() {
     let expect = fingerprint(&vault, &temp);
     let body = envelope(
         &expect,
-        r#"{"op":"choice.add","field":"status","label":"Regular","emoji":"🔁","position":2}"#,
+        r#"{"op":"choice.add","field":"status","label":"Regular","emoji":"🔁","position":2,"description":"A regular repeat visit."}"#,
     );
     let path = write_envelope(&temp, "add.json", &body);
 
@@ -238,7 +238,7 @@ fn stdin_and_omitted_input_mean_the_same_envelope() {
     let expect = fingerprint(&vault, &temp);
     let body = envelope(
         &expect,
-        r#"{"op":"choice.add","field":"status","label":"Regular","emoji":"🔁","position":2}"#,
+        r#"{"op":"choice.add","field":"status","label":"Regular","emoji":"🔁","position":2,"description":"A regular repeat visit."}"#,
     );
 
     let via_file = run(
@@ -319,7 +319,7 @@ fn real_apply_refuses_a_busy_lock_without_planning() {
     let expect = fingerprint(&vault, &temp);
     let body = envelope(
         &expect,
-        r#"{"op":"choice.add","field":"status","label":"Regular","emoji":"🔁","position":2}"#,
+        r#"{"op":"choice.add","field":"status","label":"Regular","emoji":"🔁","position":2,"description":"A regular repeat visit."}"#,
     );
     let path = write_envelope(&temp, "add.json", &body);
     let _held = hold_lock(&temp);
@@ -381,7 +381,7 @@ fn stale_fingerprint_refuses_while_formatting_only_rewrite_accepts() {
     let vault = fixture(&temp);
     let expect = fingerprint(&vault, &temp);
 
-    let stale = envelope("sha256:0000000000000000000000000000000000000000000000000000000000000000", r#"{"op":"choice.add","field":"status","label":"Regular","position":2}"#);
+    let stale = envelope("sha256:0000000000000000000000000000000000000000000000000000000000000000", r#"{"op":"choice.add","field":"status","label":"Regular","position":2,"description":"A regular repeat visit."}"#);
     let path = write_envelope(&temp, "stale.json", &stale);
     let output = run(
         &vault,
@@ -407,7 +407,7 @@ fn stale_fingerprint_refuses_while_formatting_only_rewrite_accepts() {
             "-f",
             "json",
             "-i",
-            write_envelope(&temp, "ok.json", &envelope(&expect, r#"{"op":"choice.add","field":"status","label":"Regular","position":2}"#)).to_str().unwrap(),
+            write_envelope(&temp, "ok.json", &envelope(&expect, r#"{"op":"choice.add","field":"status","label":"Regular","position":2,"description":"A regular repeat visit."}"#)).to_str().unwrap(),
         ],
     );
     assert_eq!(output.status.code(), Some(0), "{}", format_output(&output));
@@ -573,7 +573,7 @@ fn grouping_prefers_status_and_reports_regrouping() {
     let expect = fingerprint(&vault, &temp);
     let body = envelope(
         &expect,
-        r#"{"op":"field.add","label":"Category","kind":"choices","position":1,"choices":[{"label":"Family"}]}"#,
+        r#"{"op":"field.add","label":"Category","kind":"choices","position":1,"choices":[{"label":"Family","description":"Used for a family visit."}]}"#,
     );
     let added = run(
         &vault,
@@ -707,7 +707,7 @@ fn all_nine_ops_accept_hostile_unicode_labels() {
     let added = run_step(
         4,
         &format!(
-            r#"{{"op":"choice.add","field":"status","label":"{unicode} Regular","emoji":"🔁","position":2}}"#
+            r#"{{"op":"choice.add","field":"status","label":"{unicode} Regular","emoji":"🔁","position":2,"description":"A regular repeat visit."}}"#
         ),
     );
     let value = added["derived_keys"][0].as_str().unwrap().to_owned();
@@ -766,7 +766,7 @@ fn multi_op_failure_is_all_or_none() {
     let expect = fingerprint(&vault, &temp);
     let body = envelope(
         &expect,
-        r#"{"op":"choice.add","field":"status","label":"Regular","position":2},{"op":"field.remove","field":"status"}"#,
+        r#"{"op":"choice.add","field":"status","label":"Regular","position":2,"description":"A regular repeat visit."},{"op":"field.remove","field":"status"}"#,
     );
     let output = run(
         &vault,
@@ -796,7 +796,7 @@ fn apply_commits_one_scoped_update_and_preserves_other_files() {
     let expect = fingerprint(&vault, &temp);
     let body = envelope(
         &expect,
-        r#"{"op":"choice.add","field":"status","label":"Regular","emoji":"🔁","position":2}"#,
+        r#"{"op":"choice.add","field":"status","label":"Regular","emoji":"🔁","position":2,"description":"A regular repeat visit."}"#,
     );
     let output = run(
         &vault,
@@ -862,7 +862,7 @@ fn apply_then_undo_round_trips_to_identical_bytes() {
     let expect = fingerprint(&vault, &temp);
     let body = envelope(
         &expect,
-        r#"{"op":"choice.add","field":"status","label":"Regular","emoji":"🔁","position":2}"#,
+        r#"{"op":"choice.add","field":"status","label":"Regular","emoji":"🔁","position":2,"description":"A regular repeat visit."}"#,
     );
     let forward = run(
         &vault,
@@ -1067,7 +1067,7 @@ fn usage_added_after_forward_add_makes_inverse_remove_refuse() {
     let expect = fingerprint(&vault, &temp);
     let body = envelope(
         &expect,
-        r#"{"op":"choice.add","field":"status","label":"Regular","position":2}"#,
+        r#"{"op":"choice.add","field":"status","label":"Regular","position":2,"description":"A regular repeat visit."}"#,
     );
     let forward = run(
         &vault,
@@ -1147,7 +1147,7 @@ fn post_sync_failure_keeps_local_commit_and_inverse_ops() {
     let expect = fingerprint(&vault, &temp);
     let body = envelope(
         &expect,
-        r#"{"op":"choice.add","field":"status","label":"Regular","position":2}"#,
+        r#"{"op":"choice.add","field":"status","label":"Regular","position":2,"description":"A regular repeat visit."}"#,
     );
     let output = run(
         &vault,
@@ -1570,7 +1570,7 @@ fn walk_by_guards_field_removal_and_allows_unset_then_remove() {
     // Add an unused choices field and select it for the walk.
     let body = envelope(
         &expect,
-        r#"{"op":"field.add","label":"Section","kind":"choices","choices":[{"label":"Intro"}]}"#,
+        r#"{"op":"field.add","label":"Section","kind":"choices","choices":[{"label":"Intro","description":"Start here."}]}"#,
     );
     let added = run(
         &vault,

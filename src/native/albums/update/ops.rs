@@ -892,9 +892,12 @@ fn apply_field_add(
         }
         "choices" => {
             let mut values = Mapping::new();
+            let noun = record_noun_for_message(raw);
             if let Some(stored) = restore_values {
                 for (draft, value) in choices.iter().zip(stored.iter()) {
-                    let description = choice_draft_description(draft, index)?;
+                    let description = choice_draft_description(
+                        draft, &noun, index, &derived,
+                    )?;
                     let combined = combine_choice_label(
                         draft.emoji.as_deref(),
                         &draft.label,
@@ -910,7 +913,9 @@ fn apply_field_add(
                 }
             } else {
                 for draft in choices {
-                    let description = choice_draft_description(draft, index)?;
+                    let description = choice_draft_description(
+                        draft, &noun, index, &derived,
+                    )?;
                     let value = normalize_stem(&draft.label)
                         .expect("choice value validated above");
                     let combined = combine_choice_label(
@@ -1628,11 +1633,21 @@ fn apply_choice_add(
         ));
     }
     let normalized_emoji = emoji.filter(|emoji| !emoji.is_empty());
+    let noun = record_noun_for_message(raw);
     let description = match description {
         Some(Some(text)) => {
             Some(validate_description_text(&text, index, "choice")?)
         }
-        Some(None) | None => None,
+        Some(None) => None,
+        None => {
+            return Err(missing_description_refusal(
+                "choice.add",
+                &noun,
+                label,
+                index,
+                field,
+            ));
+        }
     };
     let derived = match restore_value {
         Some(explicit) => {
@@ -2546,15 +2561,55 @@ fn set_choice_entry(
     values.insert(key, next);
 }
 
+/// Album noun for the `choice_description_required` teaching message.
+/// Falls back to a generic noun when the record mapping carries none.
+fn record_noun_for_message(raw: &Mapping) -> String {
+    raw.get(YamlValue::String("noun".to_owned()))
+        .and_then(YamlValue::as_str)
+        .map(str::trim)
+        .filter(|noun| !noun.is_empty())
+        .unwrap_or("record")
+        .to_owned()
+}
+
+fn missing_description_refusal(
+    op_name: &str,
+    noun: &str,
+    label: &str,
+    index: usize,
+    field: &str,
+) -> OpError {
+    let mut error = OpError::refusal(
+        "choice_description_required",
+        index,
+        format!(
+            "{op_name} needs \"description\": one sentence saying what makes a {noun} {label:?} and how it differs from its neighbours (or null to add it undescribed)"
+        ),
+        "pass \"description\": \"...\" or \"description\": null on the new choice",
+    );
+    error.field = Some(field.to_owned());
+    error.choice = Some(label.to_owned());
+    error
+}
+
 fn choice_draft_description(
     draft: &ChoiceDraft,
+    noun: &str,
     index: usize,
+    field: &str,
 ) -> Result<Option<String>, OpError> {
     match &draft.description {
         Some(Some(text)) => {
             validate_description_text(text, index, "choice").map(Some)
         }
-        Some(None) | None => Ok(None),
+        Some(None) => Ok(None),
+        None => Err(missing_description_refusal(
+            "field.add",
+            noun,
+            &draft.label,
+            index,
+            field,
+        )),
     }
 }
 
@@ -3709,7 +3764,7 @@ fields:
             field: "status".to_owned(),
             label: "Regular".to_owned(),
             emoji: Some("🔁".to_owned()),
-            description: None,
+            description: Some(Some("A regular repeat visit.".to_owned())),
             parent: None,
             position: None,
             restore_value: None,
@@ -3794,7 +3849,7 @@ fields:
                 field: "status".to_owned(),
                 label: "Regular".to_owned(),
                 emoji: Some("🔁".to_owned()),
-                description: None,
+                description: Some(Some("A regular repeat visit.".to_owned())),
                 parent: None,
                 position: Some(0),
                 restore_value: None,
@@ -3834,6 +3889,85 @@ fields:
         ];
         let error = apply_ops(&bad, &inputs).expect_err("batch refuses");
         assert_eq!(error.code, "missing_target");
+    }
+
+    #[test]
+    fn missing_description_refuses_with_teaching_message() {
+        let raw = base_fixture();
+        let (before_type, before_plural) = parse_type(&raw, "eat");
+        let (_vault, mut catalog) = empty_folder();
+        let folder = catalog.folder("eat").clone();
+        let inputs =
+            inputs_for(&raw, &before_type, before_plural.as_deref(), &folder);
+
+        let error = apply_ops(
+            &[Op::ChoiceAdd {
+                field: "status".to_owned(),
+                label: "Regular".to_owned(),
+                emoji: None,
+                description: None,
+                parent: None,
+                position: None,
+                restore_value: None,
+            }],
+            &inputs,
+        )
+        .expect_err("undescribed choice.add refuses");
+        assert_eq!(error.code, "choice_description_required");
+        assert!(
+            error.message.contains("choice.add needs \"description\""),
+            "{}",
+            error.message
+        );
+        assert!(
+            error.message.contains("(or null to add it undescribed)"),
+            "{}",
+            error.message
+        );
+        assert_eq!(error.field, Some("status".to_owned()));
+        assert_eq!(error.choice, Some("Regular".to_owned()));
+
+        let error = apply_ops(
+            &[Op::FieldAdd {
+                label: "Category".to_owned(),
+                kind: "choices".to_owned(),
+                list: false,
+                suggest: false,
+                position: None,
+                choices: vec![ChoiceDraft {
+                    label: "Family".to_owned(),
+                    emoji: None,
+                    description: None,
+                    parent: None,
+                }],
+                restore_key: None,
+                restore_values: None,
+            }],
+            &inputs,
+        )
+        .expect_err("undescribed field.add choice refuses");
+        assert_eq!(error.code, "choice_description_required");
+        assert!(
+            error.message.contains("field.add needs \"description\""),
+            "{}",
+            error.message
+        );
+
+        // An explicit null still adds the choice undescribed.
+        let outcome = apply_ops(
+            &[Op::ChoiceAdd {
+                field: "status".to_owned(),
+                label: "Temporary".to_owned(),
+                emoji: None,
+                description: Some(None),
+                parent: None,
+                position: None,
+                restore_value: None,
+            }],
+            &inputs,
+        )
+        .expect("explicit null choice.add applies");
+        assert_eq!(outcome.derived_keys[0].as_deref(), Some("temporary"));
     }
 
     #[test]
@@ -3892,7 +4026,7 @@ fields:
             field: "status".to_owned(),
             label: "Liked".to_owned(),
             emoji: None,
-            description: None,
+            description: Some(Some("A liked place.".to_owned())),
             parent: None,
             position: None,
             restore_value: None,
@@ -4570,7 +4704,7 @@ fields:
                 field: "status".to_owned(),
                 label: "Regular".to_owned(),
                 emoji: Some("🔁".to_owned()),
-                description: None,
+                description: Some(Some("A regular repeat visit.".to_owned())),
                 parent: None,
                 position: Some(0),
                 restore_value: None,
@@ -4692,7 +4826,7 @@ fields:
                 field: "category".to_owned(),
                 label: "New label".to_owned(),
                 emoji: None,
-                description: None,
+                description: Some(Some("A new label.".to_owned())),
                 parent: None,
                 position: Some(0),
                 restore_value: None,
@@ -4851,7 +4985,7 @@ fields:
                 field: "section".to_owned(),
                 label: "Intro".to_owned(),
                 emoji: None,
-                description: None,
+                description: Some(Some("Start here.".to_owned())),
                 parent: None,
                 position: Some(0),
                 restore_value: None,
@@ -5072,10 +5206,17 @@ fields:
             Op::ChoiceSet {
                 field: "section".to_owned(),
                 value: "macros".to_owned(),
-                set: HashMap::from([(
-                    "description".to_owned(),
-                    JsonValue::String("Reusable code sections.".to_owned()),
-                )]),
+                set: HashMap::from([
+                    (
+                        "label".to_owned(),
+                        JsonValue::String("Macros".to_owned()),
+                    ),
+                    ("emoji".to_owned(), JsonValue::String(String::new())),
+                    (
+                        "description".to_owned(),
+                        JsonValue::String("Reusable code sections.".to_owned()),
+                    ),
+                ]),
             }
         );
 
@@ -5310,7 +5451,7 @@ fields:
                 field: "section".to_owned(),
                 label: "Too deep".to_owned(),
                 emoji: None,
-                description: None,
+                description: Some(Some("A very deep choice.".to_owned())),
                 parent: Some(format!("n{MAX_OUTLINE_DEPTH}")),
                 position: None,
                 restore_value: None,
