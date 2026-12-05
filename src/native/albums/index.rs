@@ -465,6 +465,7 @@ mod tests {
                         value: (*value).to_owned(),
                         label: (*label).to_owned(),
                         parent: None,
+                        description: None,
                     })
                     .collect(),
             ),
@@ -474,6 +475,7 @@ mod tests {
             suggest: false,
             min: None,
             max: None,
+            description: None,
         }
     }
 
@@ -488,6 +490,7 @@ mod tests {
             suggest,
             min: None,
             max: None,
+            description: None,
         }
     }
 
@@ -502,6 +505,7 @@ mod tests {
             suggest: true,
             min: None,
             max: None,
+            description: None,
         }
     }
 
@@ -516,6 +520,7 @@ mod tests {
             suggest: true,
             min: None,
             max: None,
+            description: None,
         }
     }
 
@@ -1278,31 +1283,37 @@ mod tests {
                     value: "child".to_owned(),
                     label: "📦 Child".to_owned(),
                     parent: Some("branch".to_owned()),
+                    description: None,
                 },
                 RecordChoice {
                     value: "root_two".to_owned(),
                     label: "🪝 Root Two".to_owned(),
                     parent: None,
+                    description: None,
                 },
                 RecordChoice {
                     value: "leaf".to_owned(),
                     label: "🍃 Leaf".to_owned(),
                     parent: Some("child".to_owned()),
+                    description: None,
                 },
                 RecordChoice {
                     value: "branch".to_owned(),
                     label: "🧱 Branch".to_owned(),
                     parent: None,
+                    description: None,
                 },
                 RecordChoice {
                     value: "empty_child".to_owned(),
                     label: "🕳️ Empty child".to_owned(),
                     parent: Some("branch".to_owned()),
+                    description: None,
                 },
                 RecordChoice {
                     value: "root_one".to_owned(),
                     label: "🔮 Root One".to_owned(),
                     parent: None,
+                    description: None,
                 },
             ]),
             required: false,
@@ -1311,6 +1322,7 @@ mod tests {
             suggest: false,
             min: None,
             max: None,
+            description: None,
         };
         let FieldKind::Choices(choices) = &field.kind else {
             unreachable!();
@@ -1542,11 +1554,13 @@ mod tests {
                     value: "child".to_owned(),
                     label: "Child".to_owned(),
                     parent: Some("missing".to_owned()),
+                    description: None,
                 },
                 RecordChoice {
                     value: "root".to_owned(),
                     label: "Root".to_owned(),
                     parent: None,
+                    description: None,
                 },
             ]),
             required: false,
@@ -1555,6 +1569,7 @@ mod tests {
             suggest: false,
             min: None,
             max: None,
+            description: None,
         };
         let FieldKind::Choices(choices) = &invalid.kind else {
             unreachable!();

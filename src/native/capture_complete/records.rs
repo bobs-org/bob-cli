@@ -1000,6 +1000,7 @@ fn value_probe(
                     suggest: false,
                     min: None,
                     max: None,
+                    description: None,
                 }
             });
         let value_start = input.value_range.0;

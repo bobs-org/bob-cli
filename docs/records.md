@@ -480,14 +480,17 @@ and empty order/groups when held). Group entries contain the stored choice
 `value` (null for the trailing needs group), display `label`, `count`, and the
 first record as `head: {stem, path, title}`. Flat walks have no groups. The
 top level also carries `capabilities: ["record_values_v1", "record_walk_v1",
-"record_walk_groups_v1"]`; clients can use the last capability to enable
-grouped-walk controls. See
+"record_walk_groups_v1", "album_tracks_v1", "album_subtracks_v1",
+"album_choice_descriptions_v1"]`. Clients use `record_walk_groups_v1` for
+grouped-walk controls and `album_choice_descriptions_v1` to author choice
+descriptions; readers always decode a `description` when present. See
 [JSON outputs](reference/json-outputs.md#album-reports).
 
 Each album's ordered `fields[]` includes its label, kind, flags, typed default
-when set, optional numeric `min`/`max`, the 1-based source `line`, and `filled`
-record count. Choice entries add `count`, counting each record once even when
-its raw value is invalid elsewhere in the schema. `dated_notes`, `legacy`, and
+when set, optional numeric `min`/`max`, optional `description`, the 1-based
+source `line`, and `filled` record count. Choice entries add `count`, counting
+each record once even when its raw value is invalid elsewhere in the schema,
+and omit `description` when the choice is undescribed. `dated_notes`, `legacy`, and
 `schema_fingerprint` are `null` when the album schema cannot be parsed;
 otherwise `legacy` preserves order and the fingerprint is `sha256:` plus 64
 lowercase hexadecimal digits. The fingerprint hashes the parsed schema's
@@ -845,6 +848,7 @@ Fields accept these options:
 | `suggest` | Allow existing values in the same folder to be offered as suggestions. |
 | `label` | Display label; defaults from the field name. |
 | `min`, `max` | Inclusive numeric bounds for `number` fields. |
+| `description` | Optional how-to-choose sentence for any field. Choices may also carry a sibling `description` beside `label` and `parent`. |
 
 Property names shared by record types must use the same storage shape: text,
 choices, links, and URLs use string properties; dates and numbers have their own
@@ -861,6 +865,34 @@ holds only that field's tracks — no creates, updates, or deletes — and emits
 `list: true` field, non-string `parent`, depth beyond 16). Declare each child
 under its parent. Track keys ending in `.md` are path-unsafe, as is any
 descendant of a path-unsafe choice.
+
+### Choice descriptions
+
+A choice may carry a one-sentence `description` beside `label` and `parent`
+(`key: {label, parent, description}` in block or flow style; a bare
+`key: label` stays undescribed). Children never inherit a parent's
+description. Any field may add an optional how-to-choose `description`; it is
+never required.
+
+Write one sentence from the chooser's point of view: what qualifies, plus the
+boundary with the nearest neighbour. Use the present tense, aim for 100
+characters or fewer, and never exceed 140. Never restate the label or emoji.
+Lifecycle values state their entry condition; verdicts state the bar.
+Describe the category, not its outline position, so the copy survives
+reparenting. Plain text only.
+
+`bob albums check` warns; these findings never hold the index, catalogs,
+walks, or tracks.
+
+| Code | When |
+| --- | --- |
+| `album_choice_description_missing` | One per Choices field that still has an undescribed choice. |
+| `album_choice_description_long` | One per choice over 140 characters. |
+| `album_choice_description_invalid` | A non-string value, or a literal block with interior newlines. |
+| `album_field_description_long` / `album_field_description_invalid` | The same rules on the field's how-to-choose sentence. |
+
+Upgrade every host before writing a description into a vault album. An older
+bob rejects `description:` as an unknown choice key and holds the album.
 
 ## Field kinds
 

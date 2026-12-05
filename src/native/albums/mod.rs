@@ -38,8 +38,9 @@ use crate::native::{
     records::{
         choice_outline::{ChoiceOutline, OutlineProblem},
         schema::{
-            parse_album_record_schema, AlbumRecordSchemaParse, FieldKind,
-            RecordDiagnostic, RecordType,
+            description_is_invalid_sentinel, parse_album_record_schema,
+            AlbumRecordSchemaParse, FieldKind, RecordDiagnostic, RecordType,
+            DESCRIPTION_AIM, DESCRIPTION_LIMIT,
         },
     },
 };
@@ -482,6 +483,9 @@ pub(crate) fn parse_album_declaration(
     declaration
         .findings
         .extend(track_key_findings(&declaration, &line_by_path));
+    declaration
+        .findings
+        .extend(description_findings(&declaration, &line_by_path));
     Some(declaration)
 }
 
@@ -763,6 +767,149 @@ fn outline_invalid_findings(
         }
     }
     out
+}
+
+/// Choice and field description warnings. Missing descriptions are one
+/// finding per Choices field; long and invalid descriptions are one finding
+/// per offending choice or field. None of these findings are errors.
+fn description_findings(
+    declaration: &AlbumDeclaration,
+    line_by_path: &HashMap<String, usize>,
+) -> Vec<AlbumFinding> {
+    let Some(record_type) = declaration.record_type.as_ref() else {
+        return Vec::new();
+    };
+    let path = &declaration.path;
+    let mut out = Vec::new();
+    for field in &record_type.fields {
+        if let Some(raw) = field.description.as_deref() {
+            if description_is_invalid_sentinel(raw) {
+                out.push(finding(
+                    "album_field_description_invalid",
+                    AlbumIssueSeverity::Warning,
+                    path,
+                    description_line(line_by_path, &field.key, None),
+                    Some(format!("record.fields.{}.description", field.key)),
+                    format!(
+                        "the description of field {:?} must be one line of plain text",
+                        field.key
+                    ),
+                ));
+            } else if raw.chars().count() > DESCRIPTION_LIMIT {
+                out.push(finding(
+                    "album_field_description_long",
+                    AlbumIssueSeverity::Warning,
+                    path,
+                    description_line(line_by_path, &field.key, None),
+                    Some(format!("record.fields.{}.description", field.key)),
+                    format!(
+                        "keep the description of field {:?} to one short sentence (at most {DESCRIPTION_LIMIT} characters; aim for {DESCRIPTION_AIM})",
+                        field.key
+                    ),
+                ));
+            }
+        }
+        let FieldKind::Choices(choices) = &field.kind else {
+            continue;
+        };
+        let mut missing = Vec::new();
+        for choice in choices {
+            let key_path = format!(
+                "record.fields.{}.values.{}.description",
+                field.key, choice.value
+            );
+            let line =
+                description_line(line_by_path, &field.key, Some(&choice.value));
+            if let Some(raw) = choice.description.as_deref() {
+                if description_is_invalid_sentinel(raw) {
+                    out.push(finding(
+                        "album_choice_description_invalid",
+                        AlbumIssueSeverity::Warning,
+                        path,
+                        line,
+                        Some(key_path),
+                        format!(
+                            "the description of {:?} must be one line of plain text",
+                            choice.value
+                        ),
+                    ));
+                    continue;
+                }
+                if raw.chars().count() > DESCRIPTION_LIMIT {
+                    out.push(finding(
+                        "album_choice_description_long",
+                        AlbumIssueSeverity::Warning,
+                        path,
+                        line,
+                        Some(key_path),
+                        format!(
+                            "keep the description of {:?} to one short sentence (at most {DESCRIPTION_LIMIT} characters; aim for {DESCRIPTION_AIM})",
+                            choice.value
+                        ),
+                    ));
+                }
+                continue;
+            }
+            missing.push(choice.value.as_str());
+        }
+        if missing.is_empty() {
+            continue;
+        }
+        let listed = missing.join(", ");
+        let count = missing.len();
+        let noun = if count == 1 { "choice" } else { "choices" };
+        let each = if count == 1 { "" } else { " each" };
+        out.push(finding(
+            "album_choice_description_missing",
+            AlbumIssueSeverity::Warning,
+            path,
+            description_values_line(line_by_path, &field.key),
+            Some(format!("record.fields.{}.values", field.key)),
+            format!(
+                "field {:?} has {count} {noun} without a description ({listed}); add one sentence{each}: what qualifies, and how it differs from its neighbours",
+                field.key
+            ),
+        ));
+    }
+    out
+}
+
+fn description_line(
+    line_by_path: &HashMap<String, usize>,
+    field_key: &str,
+    choice_key: Option<&str>,
+) -> Option<usize> {
+    let mut paths = Vec::new();
+    if let Some(choice) = choice_key {
+        paths.push(format!(
+            "record.fields.{field_key}.values.{choice}.description"
+        ));
+        paths.push(format!("record.fields.{field_key}.values.{choice}"));
+    } else {
+        paths.push(format!("record.fields.{field_key}.description"));
+    }
+    paths.push(format!("record.fields.{field_key}"));
+    // Flow-style field lines are skipped by key_line_map; climb to the
+    // enclosing mapping.
+    paths.push("record.fields".to_owned());
+    paths.push("record".to_owned());
+    paths
+        .iter()
+        .find_map(|path| line_by_path.get(path).copied())
+}
+
+fn description_values_line(
+    line_by_path: &HashMap<String, usize>,
+    field_key: &str,
+) -> Option<usize> {
+    [
+        format!("record.fields.{field_key}.values"),
+        format!("record.fields.{field_key}"),
+        "record.fields".to_owned(),
+        "record".to_owned(),
+    ]
+    .iter()
+    .find_map(|path| line_by_path.get(path).copied())
 }
 
 /// One `album_track_key_unsafe` warning per declared choice key of every
@@ -1402,6 +1549,16 @@ mod tests {
             .expect("album declaration")
     }
 
+    fn non_description_findings(
+        declaration: &super::AlbumDeclaration,
+    ) -> Vec<&super::AlbumFinding> {
+        declaration
+            .findings
+            .iter()
+            .filter(|finding| !finding.code.contains("description"))
+            .collect()
+    }
+
     #[test]
     fn album_type_spellings_match_existing_frontmatter_grammar() {
         for type_line in [
@@ -1575,7 +1732,11 @@ mod tests {
         .unwrap();
         assert_eq!(metadata.index_by.as_deref(), Some("status"));
         assert_eq!(metadata.index_facets, ["location", "status"]);
-        assert!(metadata.findings.is_empty());
+        assert!(
+            non_description_findings(&metadata).is_empty(),
+            "{:?}",
+            metadata.findings
+        );
 
         let bad_index = parse_album_declaration(
             Path::new("sample.md"),
@@ -1598,7 +1759,11 @@ mod tests {
         assert_eq!(valid.walk_by.as_deref(), Some("section"));
         assert!(valid.walk_by_authored);
         assert_eq!(valid.index_by.as_deref(), Some("status"));
-        assert!(valid.findings.is_empty());
+        assert!(
+            non_description_findings(&valid).is_empty(),
+            "{:?}",
+            valid.findings
+        );
 
         let unknown = parse_album_declaration(
             Path::new("sample.md"),
@@ -1710,7 +1875,11 @@ mod tests {
         assert_eq!(valid.walk_by, None);
         assert!(!valid.walk_by_authored);
         assert_eq!(valid.index_by.as_deref(), Some("status"));
-        assert!(valid.findings.is_empty(), "{:?}", valid.findings);
+        assert!(
+            non_description_findings(&valid).is_empty(),
+            "{:?}",
+            valid.findings
+        );
 
         let absent = parse(
             "---\ntype: [[album]]\nrecord: {noun: sample, fields: {status: {values: {open: Open}}}}\n---\n",
@@ -2262,5 +2431,127 @@ mod tests {
             tracks_findings(&declaration, "album_choice_parent_invalid");
         assert_eq!(findings.len(), 1);
         assert!(findings[0].message.contains("parents stay in one field"));
+    }
+
+    #[test]
+    fn description_findings_cover_missing_invalid_and_long_copy() {
+        let missing = parse(
+            "---\ntype: [[album]]\nrecord:\n  noun: spot\n  fields:\n    status:\n      values:\n        draft: Draft\n        ready: Ready\n        cut: Cut\n    note: {}\n---\n",
+        );
+        assert!(missing.schema_diagnostic.is_none());
+        assert!(missing.record_type.is_some());
+        let findings =
+            tracks_findings(&missing, "album_choice_description_missing");
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].severity, AlbumIssueSeverity::Warning);
+        assert_eq!(findings[0].line_number, Some(7));
+        assert_eq!(
+            findings[0].key_path.as_deref(),
+            Some("record.fields.status.values")
+        );
+        assert_eq!(
+            findings[0].message,
+            "field \"status\" has 3 choices without a description (draft, ready, cut); add one sentence each: what qualifies, and how it differs from its neighbours"
+        );
+        assert!(tracks_findings(&missing, "album_field_description_invalid")
+            .is_empty());
+
+        let mixed = outline_album(
+            "    status:\n      values:\n        seed:\n          label: Seed\n          description: 42\n        ok: Ok\n",
+        );
+        let invalid =
+            tracks_findings(&mixed, "album_choice_description_invalid");
+        assert_eq!(invalid.len(), 1);
+        assert_eq!(invalid[0].line_number, Some(10));
+        assert_eq!(
+            invalid[0].key_path.as_deref(),
+            Some("record.fields.status.values.seed.description")
+        );
+        assert_eq!(
+            invalid[0].message,
+            "the description of \"seed\" must be one line of plain text"
+        );
+        let missing =
+            tracks_findings(&mixed, "album_choice_description_missing");
+        assert_eq!(missing.len(), 1);
+        assert!(missing[0].message.contains("(ok)"));
+        assert!(!missing[0].message.contains("seed"));
+
+        let long = "x".repeat(super::DESCRIPTION_LIMIT + 1);
+        let long_choice = outline_album(&format!(
+            "    status:\n      values:\n        seed:\n          label: Seed\n          description: {long}\n"
+        ));
+        let findings =
+            tracks_findings(&long_choice, "album_choice_description_long");
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line_number, Some(10));
+        assert!(findings[0].message.contains("at most 140 characters"));
+        assert!(findings[0].message.contains("aim for 100"));
+        assert!(tracks_findings(
+            &long_choice,
+            "album_choice_description_missing"
+        )
+        .is_empty());
+
+        let field_cases = outline_album(&format!(
+            "    status:\n      description: 7\n      values:\n        seed:\n          label: Seed\n          description: A title and a real one-sentence claim.\n    note:\n      description: {long}\n"
+        ));
+        let field_invalid =
+            tracks_findings(&field_cases, "album_field_description_invalid");
+        assert_eq!(field_invalid.len(), 1);
+        assert_eq!(
+            field_invalid[0].key_path.as_deref(),
+            Some("record.fields.status.description")
+        );
+        assert_eq!(
+            field_invalid[0].message,
+            "the description of field \"status\" must be one line of plain text"
+        );
+        let field_long =
+            tracks_findings(&field_cases, "album_field_description_long");
+        assert_eq!(field_long.len(), 1);
+        assert_eq!(
+            field_long[0].key_path.as_deref(),
+            Some("record.fields.note.description")
+        );
+        assert!(tracks_findings(
+            &field_cases,
+            "album_choice_description_missing"
+        )
+        .is_empty());
+
+        let described = outline_album(
+            "    status:\n      description: Climb Seed to Ready as it earns it.\n      values:\n        seed:\n          label: Seed\n          description: A title and a real one-sentence claim.\n        ready:\n          label: Ready\n          description: Revised and usable, not promised.\n",
+        );
+        assert!(described.schema_diagnostic.is_none());
+        assert!(tracks_findings(
+            &described,
+            "album_choice_description_missing"
+        )
+        .is_empty());
+        assert!(tracks_findings(
+            &described,
+            "album_choice_description_invalid"
+        )
+        .is_empty());
+        assert!(
+            tracks_findings(&described, "album_field_description_invalid")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn flow_style_description_findings_fall_back_to_the_field_line() {
+        let declaration = outline_album(
+            "    status: {values: {draft: Draft, ready: Ready}}\n",
+        );
+        let findings =
+            tracks_findings(&declaration, "album_choice_description_missing");
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line_number, Some(5));
+        assert_eq!(
+            findings[0].key_path.as_deref(),
+            Some("record.fields.status.values")
+        );
     }
 }

@@ -287,7 +287,7 @@ fn albums_list_and_check_json_shape() {
     assert_eq!(payload["counts"]["records"], 4);
     assert_eq!(payload["counts"]["roots"], 2);
     assert_eq!(payload["counts"]["errors"], 0);
-    assert_eq!(payload["counts"]["warnings"], 7);
+    assert_eq!(payload["counts"]["warnings"], 9);
     assert_eq!(
         payload["capabilities"],
         serde_json::json!([
@@ -295,7 +295,8 @@ fn albums_list_and_check_json_shape() {
             "record_walk_v1",
             "record_walk_groups_v1",
             "album_tracks_v1",
-            "album_subtracks_v1"
+            "album_subtracks_v1",
+            "album_choice_descriptions_v1"
         ])
     );
     assert_eq!(eat["walk"]["state"], "stale");
@@ -328,7 +329,15 @@ fn albums_list_and_check_json_shape() {
     assert_eq!(payload["ok"], true);
     assert_eq!(payload["schema_version"], 1);
     assert_eq!(payload["counts"]["errors"], 0);
-    assert_eq!(payload["counts"]["warnings"], 7);
+    assert_eq!(payload["counts"]["warnings"], 9);
+    assert!(
+        eat["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["code"] == "album_choice_description_missing"),
+        "eat missing-description finding: {eat}"
+    );
 }
 
 #[test]
@@ -349,9 +358,12 @@ fn album_schema_json_reports_attributes_usage_lines_and_fingerprint() {
         "  fields:\n",
         "    status:\n",
         "      required: true\n",
+        "      description: Climb through the list as we eat there.\n",
         "      values:\n",
         "        to_try: To try\n",
-        "        liked: Liked\n",
+        "        liked:\n",
+        "          label: Liked\n",
+        "          description: We've eaten here and would go back.\n",
         "    category:\n",
         "      suggest: true\n",
         "      default: Ramen\n",
@@ -411,6 +423,15 @@ fn album_schema_json_reports_attributes_usage_lines_and_fingerprint() {
     assert!(status.get("max").is_none());
     assert_eq!(status["choices"][0]["count"], 1);
     assert_eq!(status["choices"][1]["count"], 0);
+    assert_eq!(
+        status["description"],
+        "Climb through the list as we eat there."
+    );
+    assert!(status["choices"][0].get("description").is_none());
+    assert_eq!(
+        status["choices"][1]["description"],
+        "We've eaten here and would go back."
+    );
 
     let category = &fields[1];
     assert_eq!(category["filled"], 1);
@@ -505,7 +526,7 @@ fn albums_root_filter_accepts_md_suffix() {
     assert_eq!(payload["counts"]["roots"], 1);
     assert_eq!(payload["catalogs"].as_array().unwrap().len(), 1);
     assert_eq!(payload["catalogs"][0]["path"], "body.md");
-    assert_eq!(payload["counts"]["warnings"], 5);
+    assert_eq!(payload["counts"]["warnings"], 7);
 }
 
 #[test]
@@ -1094,12 +1115,19 @@ fn albums_schema_suggestion_and_healthy_neighbour_are_isolated() {
     assert_eq!(payload["ok"], false);
     let eat = album_by_stem(&payload, "eat");
     assert!(
+        eat["issues"].as_array().unwrap().iter().all(|issue| {
+            issue["code"] == "album_index_stale"
+                || issue["code"] == "album_choice_description_missing"
+        }),
+        "healthy neighbour keeps only index and missing-description warnings:\n{eat}"
+    );
+    assert!(
         eat["issues"]
             .as_array()
             .unwrap()
             .iter()
-            .all(|issue| issue["code"] == "album_index_stale"),
-        "healthy neighbour keeps only index warnings:\n{eat}"
+            .all(|issue| issue["code"] != "album_schema_invalid"),
+        "healthy neighbour does not inherit the neighbour schema error:\n{eat}"
     );
     let typo = album_by_stem(&payload, "typo");
     let issue = typo["issues"]
@@ -1477,7 +1505,8 @@ fn walk_by_groups_the_report_independently_of_the_index() {
             "record_walk_v1",
             "record_walk_groups_v1",
             "album_tracks_v1",
-            "album_subtracks_v1"
+            "album_subtracks_v1",
+            "album_choice_descriptions_v1"
         ])
     );
     let zettel = album_by_stem(&payload, "zettel");

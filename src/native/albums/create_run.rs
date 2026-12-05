@@ -489,7 +489,12 @@ pub(crate) fn print_human(report: &CreateReport) {
         println!("    noun: {}", plan.noun);
         println!("    fields:");
         println!("      status:");
-        println!("        values: {{to_try: To try, liked: Liked}}");
+        println!("        values:");
+        println!("          to_try:");
+        println!("            label: To try");
+        println!(
+            "            description: Somewhere we want to eat but haven't been yet."
+        );
         println!();
         println!("Run `bob albums check` to lint the new album.");
     }

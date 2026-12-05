@@ -416,6 +416,7 @@ mod tests {
             value: value.to_owned(),
             label: label.to_owned(),
             parent: None,
+            description: None,
         }
     }
 
@@ -424,6 +425,7 @@ mod tests {
             value: value.to_owned(),
             label: label.to_owned(),
             parent: Some(parent.to_owned()),
+            description: None,
         }
     }
 
@@ -434,6 +436,7 @@ mod tests {
             parent: Some(
                 crate::native::records::schema::invalid_parent_sentinel(kind),
             ),
+            description: None,
         }
     }
 

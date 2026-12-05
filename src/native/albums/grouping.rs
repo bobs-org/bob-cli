@@ -721,6 +721,7 @@ mod tests {
                         value: (*value).to_owned(),
                         label: (*label).to_owned(),
                         parent: None,
+                        description: None,
                     })
                     .collect(),
             ),
@@ -730,6 +731,7 @@ mod tests {
             suggest: false,
             min: None,
             max: None,
+            description: None,
         }
     }
 
@@ -744,6 +746,7 @@ mod tests {
             suggest,
             min: None,
             max: None,
+            description: None,
         }
     }
 

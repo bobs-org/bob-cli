@@ -34,8 +34,19 @@ const RECORD_KEYS: &[&str] = &[
     "legacy",
 ];
 const FIELD_KEYS: &[&str] = &[
-    "required", "values", "list", "default", "suggest", "label", "min", "max",
+    "required",
+    "values",
+    "list",
+    "default",
+    "suggest",
+    "label",
+    "description",
+    "min",
+    "max",
 ];
+/// Soft aim and hard warning threshold for choice and field descriptions.
+pub(crate) const DESCRIPTION_AIM: usize = 100;
+pub(crate) const DESCRIPTION_LIMIT: usize = 140;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum RecordDiagnosticCode {
@@ -379,6 +390,10 @@ pub(crate) struct RecordField {
     pub(crate) suggest: bool,
     pub(crate) min: Option<f64>,
     pub(crate) max: Option<f64>,
+    /// How-to-choose rule. `None` is absent; a NUL-prefixed sentinel is
+    /// invalid YAML (non-string or multiline) and is omitted from JSON and
+    /// the fingerprint.
+    pub(crate) description: Option<String>,
 }
 
 impl RecordField {
@@ -415,6 +430,14 @@ impl RecordField {
                             JsonValue::String(parent.to_owned()),
                         );
                     }
+                    if let Some(description) =
+                        effective_description(choice.description.as_deref())
+                    {
+                        entry.insert(
+                            "description".to_owned(),
+                            JsonValue::String(description.to_owned()),
+                        );
+                    }
                     JsonValue::Object(entry)
                 })
                 .collect::<Vec<_>>(),
@@ -443,6 +466,11 @@ impl RecordField {
             field["max"] = JsonNumber::from_f64(max)
                 .map(JsonValue::Number)
                 .unwrap_or(JsonValue::Null);
+        }
+        if let Some(description) =
+            effective_description(self.description.as_deref())
+        {
+            field["description"] = JsonValue::String(description.to_owned());
         }
         field
     }
@@ -491,17 +519,23 @@ pub(crate) fn album_schema_fingerprint(
         .fields
         .iter()
         .map(|field| {
-            json!([
-                field.key,
-                field.label,
+            let mut parts = vec![
+                json!(field.key),
+                json!(field.label),
                 field_kind_semantic_json(&field.kind),
-                field.required,
-                field.list,
-                field.suggest,
-                field.default.as_ref().map(record_value_semantic_json),
+                json!(field.required),
+                json!(field.list),
+                json!(field.suggest),
+                json!(field.default.as_ref().map(record_value_semantic_json)),
                 float_semantic_json(field.min),
                 float_semantic_json(field.max),
-            ])
+            ];
+            if let Some(description) =
+                effective_description(field.description.as_deref())
+            {
+                parts.push(json!(description));
+            }
+            JsonValue::Array(parts)
         })
         .collect::<Vec<_>>();
     let semantic = json!([
@@ -522,13 +556,7 @@ fn field_kind_semantic_json(kind: &FieldKind) -> JsonValue {
         FieldKind::Text => json!(["text"]),
         FieldKind::Choices(choices) => json!([
             "choices",
-            choices
-                .iter()
-                .map(|choice| match effective_choice_parent(choice) {
-                    Some(parent) => json!([choice.value, choice.label, parent]),
-                    None => json!([choice.value, choice.label]),
-                })
-                .collect::<Vec<_>>(),
+            choices.iter().map(choice_semantic_json).collect::<Vec<_>>(),
         ]),
         FieldKind::Date => json!(["date"]),
         FieldKind::Link => json!(["link"]),
@@ -575,6 +603,19 @@ fn float_semantic_json(value: Option<f64>) -> JsonValue {
     value
         .map(|number| json!(format!("{:016x}", number.to_bits())))
         .unwrap_or(JsonValue::Null)
+}
+
+fn choice_semantic_json(choice: &RecordChoice) -> JsonValue {
+    match (
+        effective_choice_parent(choice),
+        effective_description(choice.description.as_deref()),
+    ) {
+        (None, None) => json!([choice.value, choice.label]),
+        (Some(parent), None) => json!([choice.value, choice.label, parent]),
+        (parent, Some(description)) => {
+            json!([choice.value, choice.label, parent, description])
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -626,6 +667,10 @@ pub(crate) struct RecordChoice {
     pub(crate) value: String,
     pub(crate) label: String,
     pub(crate) parent: Option<String>,
+    /// Membership sentence. `None` is absent; a NUL-prefixed sentinel is
+    /// invalid YAML (non-string or multiline) and is omitted from JSON and
+    /// the fingerprint.
+    pub(crate) description: Option<String>,
 }
 
 /// Sentinel prefix marking a non-string `parent` YAML value. Valid choice
@@ -661,9 +706,63 @@ pub(crate) fn effective_choice_parent(choice: &RecordChoice) -> Option<&str> {
         .filter(|parent| !choice_parent_is_invalid_sentinel(parent))
 }
 
+/// Sentinel prefix marking a non-string or multiline `description` YAML
+/// value. Normalized descriptions are plain text and never contain NUL, so
+/// this prefix cannot collide with a real description.
+pub(crate) const INVALID_DESCRIPTION_SENTINEL: char = '\0';
+
+/// True when `description` carries an invalid-YAML sentinel rather than
+/// a real sentence.
+pub(crate) fn description_is_invalid_sentinel(description: &str) -> bool {
+    description.starts_with(INVALID_DESCRIPTION_SENTINEL)
+}
+
+/// Build an invalid-description sentinel carrying the offending YAML kind
+/// (`multiline`, `integer`, `mapping`, …).
+pub(crate) fn invalid_description_sentinel(kind: &str) -> String {
+    format!("{INVALID_DESCRIPTION_SENTINEL}:{kind}")
+}
+
+/// Effective description for JSON, fingerprint, and render consumers:
+/// `None` for absent, blank, null, and invalid YAML.
+pub(crate) fn effective_description(description: Option<&str>) -> Option<&str> {
+    description.filter(|text| !description_is_invalid_sentinel(text))
+}
+
+/// Collapse interior whitespace runs to single spaces and trim.
+pub(crate) fn normalize_description_text(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Parse a choice or field `description` YAML value. Blank and `null` are
+/// absent. A non-string value or a string with interior newlines is stored
+/// as an invalid sentinel (never an error). Folded scalars that YAML already
+/// folded to one line survive as a single sentence.
+fn parse_description_value(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::String(text) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                None
+            } else if trimmed.contains(['\n', '\r']) {
+                Some(invalid_description_sentinel("multiline"))
+            } else {
+                let collapsed = normalize_description_text(trimmed);
+                if collapsed.is_empty() {
+                    None
+                } else {
+                    Some(collapsed)
+                }
+            }
+        }
+        other => Some(invalid_description_sentinel(yaml_kind(other))),
+    }
+}
+
 /// Label for a choice YAML value in either supported form:
-/// a bare string or a `{label, parent}` mapping. Returns `None` for any
-/// other shape.
+/// a bare string or a `{label, parent, description}` mapping. Returns `None`
+/// for any other shape.
 pub(crate) fn choice_label_from_yaml(value: &Value) -> Option<String> {
     if let Some(label) = value.as_str() {
         return Some(label.to_owned());
@@ -1337,6 +1436,8 @@ fn parse_field(
             "min must be less than or equal to max",
         ));
     }
+    let description =
+        mapping_get(field_map, "description").and_then(parse_description_value);
     let mut field = RecordField {
         key: key.to_owned(),
         label,
@@ -1347,6 +1448,7 @@ fn parse_field(
         suggest,
         min,
         max,
+        description,
     };
     if let Some(default_value) = mapping_get(field_map, "default") {
         if key == "status" {
@@ -1424,6 +1526,7 @@ fn parse_field_kind(
                 value: choice.to_owned(),
                 label: label.to_owned(),
                 parent: None,
+                description: None,
             });
             continue;
         }
@@ -1454,11 +1557,11 @@ fn parse_field_kind(
                     ),
                 ));
             };
-            if !matches!(key, "label" | "parent") {
+            if !matches!(key, "label" | "parent" | "description") {
                 return Err(source.diagnostic(
                     RecordDiagnosticCode::InvalidChoice,
                     format!(
-                        "choice {choice:?} has unknown key {key:?}; expected label and parent",
+                        "choice {choice:?} has unknown key {key:?}; expected label, parent, and description",
                     ),
                 ));
             }
@@ -1489,10 +1592,14 @@ fn parse_field_kind(
             Some(Value::String(text)) => Some(text.clone()),
             Some(other) => Some(invalid_parent_sentinel(yaml_kind(other))),
         };
+        let description = entry
+            .get(Value::String("description".to_owned()))
+            .and_then(parse_description_value);
         parsed.push(RecordChoice {
             value: choice.to_owned(),
             label: label.to_owned(),
             parent,
+            description,
         });
     }
     Ok(FieldKind::Choices(parsed))
@@ -2287,6 +2394,7 @@ mod tests {
             suggest: false,
             min,
             max,
+            description: None,
         }
     }
 
@@ -2691,6 +2799,7 @@ records:
                 value: "liked".into(),
                 label: "Liked".into(),
                 parent: None,
+                description: None,
             }]),
             false,
             None,
@@ -2923,6 +3032,14 @@ records:
                 RecordDiagnosticCode::InvalidChoice,
                 "case: {name}"
             );
+            if name == "unknown key" {
+                assert!(
+                    error
+                        .message
+                        .contains("expected label, parent, and description"),
+                    "{error}"
+                );
+            }
         }
     }
 
@@ -2972,5 +3089,179 @@ records:
         let choices = json["choices"].as_array().unwrap();
         assert!(choices[0].get("parent").is_none());
         assert_eq!(choices[1]["parent"], "a");
+        assert!(json.get("description").is_none());
+        assert!(choices[0].get("description").is_none());
+        assert!(choices[1].get("description").is_none());
+    }
+
+    fn fingerprint_of(text: &str) -> String {
+        let parsed = parse(text).unwrap();
+        let record_type = parsed.record_type("sample").unwrap();
+        super::album_schema_fingerprint(
+            &record_type.id,
+            &record_type.label,
+            "samples",
+            record_type,
+        )
+    }
+
+    fn first_field(parsed: &RecordsConfig) -> &super::RecordField {
+        &parsed.record_type("sample").unwrap().fields[0]
+    }
+
+    fn first_choices(parsed: &RecordsConfig) -> &[super::RecordChoice] {
+        match &first_field(parsed).kind {
+            FieldKind::Choices(choices) => choices,
+            other => panic!("expected choices, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn choice_and_field_descriptions_parse_normalize_and_stay_additive() {
+        let scalar = parse(&one_field("{values: {a: A, b: B}}")).unwrap();
+        let scalar_choices = first_choices(&scalar);
+        assert_eq!(scalar_choices[0].description, None);
+        assert_eq!(scalar_choices[1].description, None);
+        assert_eq!(first_field(&scalar).description, None);
+
+        let mapping = parse(&one_field(
+            "{description: How to pick., values: {a: A, b: {label: B, parent: a, description: Child of A.}}}",
+        ))
+        .unwrap();
+        assert_eq!(
+            first_field(&mapping).description.as_deref(),
+            Some("How to pick.")
+        );
+        let mapping_choices = first_choices(&mapping);
+        assert_eq!(mapping_choices[0].description, None);
+        assert_eq!(
+            mapping_choices[1].description.as_deref(),
+            Some("Child of A.")
+        );
+        assert_eq!(mapping_choices[1].parent.as_deref(), Some("a"));
+
+        let unicode = parse(&one_field(
+            "{values: {cafe: {label: Café, description: 'Coffee and pastry, not a sit-down dinner.'}}}",
+        ))
+        .unwrap();
+        assert_eq!(
+            first_choices(&unicode)[0].description.as_deref(),
+            Some("Coffee and pastry, not a sit-down dinner.")
+        );
+
+        let collapsed = parse(&one_field(
+            "{description: '  two   spaces  ', values: {a: {label: A, description: '  trim  me  '}}}",
+        ))
+        .unwrap();
+        assert_eq!(
+            first_field(&collapsed).description.as_deref(),
+            Some("two spaces")
+        );
+        assert_eq!(
+            first_choices(&collapsed)[0].description.as_deref(),
+            Some("trim me")
+        );
+
+        let blank_or_null = parse(&one_field(
+            "{description: null, values: {a: {label: A, description: ''}, b: {label: B, description: null}}}",
+        ))
+        .unwrap();
+        assert_eq!(first_field(&blank_or_null).description, None);
+        let blank_choices = first_choices(&blank_or_null);
+        assert_eq!(blank_choices[0].description, None);
+        assert_eq!(blank_choices[1].description, None);
+
+        let invalid = parse(&one_field(
+            "{description: 42, values: {a: {label: A, description: {x: y}}, b: {label: B, description: 7}}}",
+        ))
+        .unwrap();
+        assert_eq!(
+            first_field(&invalid).description.as_deref(),
+            Some("\0:number")
+        );
+        let invalid_choices = first_choices(&invalid);
+        assert_eq!(
+            invalid_choices[0].description.as_deref(),
+            Some("\0:mapping")
+        );
+        assert_eq!(
+            invalid_choices[1].description.as_deref(),
+            Some("\0:number")
+        );
+        assert!(parse(&one_field(
+            "{description: 42, values: {a: {label: A, description: {x: y}}}}",
+        ))
+        .is_ok());
+
+        let folded = parse(
+            "records:\n  sample:\n    dir: sample\n    label: Sample\n    fields:\n      value:\n        values:\n          a:\n            label: A\n            description: >\n              Folded into one\n              sentence here.\n",
+        )
+        .unwrap();
+        assert_eq!(
+            first_choices(&folded)[0].description.as_deref(),
+            Some("Folded into one sentence here.")
+        );
+
+        let literal = parse(
+            "records:\n  sample:\n    dir: sample\n    label: Sample\n    fields:\n      value:\n        values:\n          a:\n            label: A\n            description: |\n              Line one\n              Line two.\n",
+        )
+        .unwrap();
+        assert_eq!(
+            first_choices(&literal)[0].description.as_deref(),
+            Some("\0:multiline")
+        );
+    }
+
+    #[test]
+    fn schema_json_omits_absent_and_invalid_descriptions() {
+        let parsed = parse(&one_field(
+            "{description: How to pick., values: {a: A, b: {label: B, parent: a, description: Child of A.}, c: {label: C, description: 42}}}",
+        ))
+        .unwrap();
+        let json = first_field(&parsed).schema_json(None, 0, &[0, 0, 0]);
+        assert_eq!(json["description"], "How to pick.");
+        let choices = json["choices"].as_array().unwrap();
+        assert!(choices[0].get("description").is_none());
+        assert_eq!(choices[1]["description"], "Child of A.");
+        assert!(choices[2].get("description").is_none());
+        assert_eq!(choices[1]["parent"], "a");
+
+        let invalid_field =
+            parse(&one_field("{description: 42, values: {a: A}}")).unwrap();
+        let json = first_field(&invalid_field).schema_json(None, 0, &[0]);
+        assert!(json.get("description").is_none());
+    }
+
+    #[test]
+    fn description_fingerprint_is_stable_until_a_real_sentence_lands() {
+        let undescribed = fingerprint_of(&one_field("{values: {a: A, b: B}}"));
+        assert_eq!(
+            undescribed,
+            fingerprint_of(&one_field("{values: {a: A, b: {label: B}}}"))
+        );
+        assert_eq!(
+            undescribed,
+            fingerprint_of(&one_field(
+                "{description: null, values: {a: {label: A, description: ''}, b: B}}",
+            ))
+        );
+        assert_eq!(
+            undescribed,
+            fingerprint_of(&one_field(
+                "{description: 42, values: {a: A, b: {label: B, description: {x: y}}}}",
+            ))
+        );
+        let described_choice = fingerprint_of(&one_field(
+            "{values: {a: A, b: {label: B, description: Child of A.}}}",
+        ));
+        assert_ne!(undescribed, described_choice);
+        let described_parent = fingerprint_of(&one_field(
+            "{values: {a: A, b: {label: B, parent: a, description: Child of A.}}}",
+        ));
+        assert_ne!(described_choice, described_parent);
+        let described_field = fingerprint_of(&one_field(
+            "{description: How to pick., values: {a: A, b: B}}",
+        ));
+        assert_ne!(undescribed, described_field);
     }
 }

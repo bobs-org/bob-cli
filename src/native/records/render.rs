@@ -1974,16 +1974,19 @@ mod tests {
                             value: "to_try".to_owned(),
                             label: "🔖 To try".to_owned(),
                             parent: None,
+                            description: None,
                         },
                         RecordChoice {
                             value: "liked".to_owned(),
                             label: "💚 Liked".to_owned(),
                             parent: None,
+                            description: None,
                         },
                         RecordChoice {
                             value: "not_liked".to_owned(),
                             label: "🚫 Not liked".to_owned(),
                             parent: None,
+                            description: None,
                         },
                     ]),
                     required: true,
@@ -1992,6 +1995,7 @@ mod tests {
                     suggest: false,
                     min: None,
                     max: None,
+                    description: None,
                 },
                 RecordField {
                     key: "category".to_owned(),
@@ -2003,6 +2007,7 @@ mod tests {
                     suggest: true,
                     min: None,
                     max: None,
+                    description: None,
                 },
                 RecordField {
                     key: "location".to_owned(),
@@ -2014,6 +2019,7 @@ mod tests {
                     suggest: true,
                     min: None,
                     max: None,
+                    description: None,
                 },
                 RecordField {
                     key: "companions".to_owned(),
@@ -2025,6 +2031,7 @@ mod tests {
                     suggest: false,
                     min: None,
                     max: None,
+                    description: None,
                 },
                 RecordField {
                     key: "visited".to_owned(),
@@ -2036,6 +2043,7 @@ mod tests {
                     suggest: false,
                     min: None,
                     max: None,
+                    description: None,
                 },
                 RecordField {
                     key: "url".to_owned(),
@@ -2047,6 +2055,7 @@ mod tests {
                     suggest: false,
                     min: None,
                     max: None,
+                    description: None,
                 },
             ],
             legacy: vec!["lid".to_owned(), "source_*".to_owned()],
@@ -2070,16 +2079,19 @@ mod tests {
                             value: "to_try".to_owned(),
                             label: "🔖 To try".to_owned(),
                             parent: None,
+                            description: None,
                         },
                         RecordChoice {
                             value: "subscribed".to_owned(),
                             label: "🎧 Subscribed".to_owned(),
                             parent: None,
+                            description: None,
                         },
                         RecordChoice {
                             value: "unsubscribed".to_owned(),
                             label: "🚫 Unsubscribed".to_owned(),
                             parent: None,
+                            description: None,
                         },
                     ]),
                     required: true,
@@ -2088,6 +2100,7 @@ mod tests {
                     suggest: false,
                     min: None,
                     max: None,
+                    description: None,
                 },
                 RecordField {
                     key: "category".to_owned(),
@@ -2099,6 +2112,7 @@ mod tests {
                     suggest: true,
                     min: None,
                     max: None,
+                    description: None,
                 },
                 RecordField {
                     key: "url".to_owned(),
@@ -2110,6 +2124,7 @@ mod tests {
                     suggest: false,
                     min: None,
                     max: None,
+                    description: None,
                 },
             ],
             legacy: vec!["zorg_id".to_owned(), "source_*".to_owned()],
@@ -2552,11 +2567,13 @@ mod tests {
                     value: "false".to_owned(),
                     label: "False".to_owned(),
                     parent: None,
+                    description: None,
                 },
                 RecordChoice {
                     value: "liked".to_owned(),
                     label: "Liked".to_owned(),
                     parent: None,
+                    description: None,
                 },
             ]);
         }
@@ -3370,11 +3387,13 @@ mod tests {
                 value: "Science, fiction".to_owned(),
                 label: "Fiction".to_owned(),
                 parent: None,
+                description: None,
             },
             super::super::schema::RecordChoice {
                 value: "other".to_owned(),
                 label: "Other".to_owned(),
                 parent: None,
+                description: None,
             },
         ]);
         category.list = true;

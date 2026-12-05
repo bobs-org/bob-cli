@@ -741,6 +741,7 @@ mod tests {
                 suggest: false,
                 min: None,
                 max: None,
+                description: None,
             }],
             legacy: Vec::new(),
         }

@@ -503,6 +503,12 @@ fn create_dry_run_matches_the_real_run() {
     assert!(text.contains("updated body.md"), "{text}");
     assert!(text.contains("noun: late_noun"), "{text}");
     assert!(text.contains("fields:"), "{text}");
+    assert!(
+        text.contains(
+            "description: Somewhere we want to eat but haven't been yet."
+        ),
+        "{text}"
+    );
     assert!(text.contains("bob albums check"), "{text}");
 }
 

@@ -307,6 +307,7 @@ impl AlbumReport {
                 "record_walk_groups_v1",
                 "album_tracks_v1",
                 "album_subtracks_v1",
+                "album_choice_descriptions_v1",
             ],
             "albums": self.albums.iter().map(AlbumReportEntry::to_json).collect::<Vec<_>>(),
             "catalogs": self.catalogs.iter().map(AlbumCatalogRecord::to_json).collect::<Vec<_>>(),
@@ -831,5 +832,20 @@ mod tests {
             baseline,
             fingerprint(&SCHEMA.replace("liked: Like", "liked: Love"))
         );
+    }
+
+    #[test]
+    fn undescribed_fixture_fingerprint_is_pinned() {
+        const UNDESCRIBED: &str =
+            "sha256:e3dd827af81199e7b11972cef7a4b58755ce0701e6ee773551b8baa6461540a2";
+        assert_eq!(fingerprint(SCHEMA), UNDESCRIBED);
+        let mapping_form = SCHEMA
+            .replace("        to_try: Try\n", "        to_try: {label: Try}\n");
+        assert_eq!(fingerprint(SCHEMA), fingerprint(&mapping_form));
+        let described = SCHEMA.replace(
+            "        to_try: Try\n",
+            "        to_try:\n          label: Try\n          description: On the list, not eaten yet.\n",
+        );
+        assert_ne!(fingerprint(SCHEMA), fingerprint(&described));
     }
 }

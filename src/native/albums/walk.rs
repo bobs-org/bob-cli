@@ -943,6 +943,7 @@ mod tests {
                     .get("parent")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
+                description: None,
             })
             .collect();
         RecordField {
@@ -955,6 +956,7 @@ mod tests {
             suggest: false,
             min: None,
             max: None,
+            description: None,
         }
     }
 
@@ -1083,6 +1085,7 @@ mod tests {
                         parent: None,
                         value: format!("c{index}"),
                         label: format!("C{index}"),
+                        description: None,
                     })
                     .collect(),
             ),
@@ -1092,6 +1095,7 @@ mod tests {
             suggest: false,
             min: None,
             max: None,
+            description: None,
         }
     }
 

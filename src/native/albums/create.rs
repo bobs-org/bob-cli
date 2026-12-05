@@ -808,11 +808,13 @@ mod tests {
                     value: "to_try".to_owned(),
                     label: "To try".to_owned(),
                     parent: None,
+                    description: None,
                 },
                 RecordChoice {
                     value: "liked".to_owned(),
                     label: "Liked".to_owned(),
                     parent: None,
+                    description: None,
                 },
             ]),
             required: true,
@@ -821,6 +823,7 @@ mod tests {
             suggest: false,
             min: None,
             max: None,
+            description: None,
         }];
         let legacy = ["lid".to_owned(), "source_*".to_owned()];
         let rendered = render_album_record_schema(

@@ -159,11 +159,13 @@ mod tests {
                         value: "to_try".to_owned(),
                         label: "🔖 To try".to_owned(),
                         parent: None,
+                        description: None,
                     },
                     RecordChoice {
                         value: "done".to_owned(),
                         label: "✅ Done".to_owned(),
                         parent: None,
+                        description: None,
                     },
                 ]),
                 required: true,
@@ -172,6 +174,7 @@ mod tests {
                 suggest: false,
                 min: None,
                 max: None,
+                description: None,
             }],
             legacy: Vec::new(),
         }
@@ -184,11 +187,13 @@ mod tests {
                 value: "to_watch".to_owned(),
                 label: "🔖 To watch".to_owned(),
                 parent: None,
+                description: None,
             },
             RecordChoice {
                 value: "watched".to_owned(),
                 label: "✅ Watched".to_owned(),
                 parent: None,
+                description: None,
             },
         ]);
         assert_eq!(

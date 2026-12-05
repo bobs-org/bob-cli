@@ -203,6 +203,14 @@ impl SyncReport {
             "ok": self.ok(),
             "command": "sync",
             "dry_run": self.dry_run,
+            "capabilities": [
+                "record_values_v1",
+                "record_walk_v1",
+                "record_walk_groups_v1",
+                "album_tracks_v1",
+                "album_subtracks_v1",
+                "album_choice_descriptions_v1",
+            ],
             "changed": self.changes.iter().map(|change| change.path.clone()).collect::<Vec<_>>(),
             "changes": self.changes.iter().map(|change| {
                 let mut item = json!({"path": change.path, "action": change.action, "kind": change.kind});

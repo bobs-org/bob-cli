@@ -237,6 +237,11 @@ fn track_sync_creates_all_choices_once_and_reports_json() {
         .unwrap()
         .iter()
         .any(|capability| capability == "album_tracks_v1"));
+    assert!(listed_json["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|capability| capability == "album_choice_descriptions_v1"));
 
     let dry = run(&vault, &temp, &["sync", "-d", "-f", "json"]);
     assert_eq!(dry.status.code(), Some(0), "{}", format_output(&dry));
