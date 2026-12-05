@@ -301,6 +301,69 @@ repeating it with unchanged inputs is a no-op. To keep generated pages out of
 Obsidian's search and graph, add `/^[^/]+\/tracks\//` under **Settings → Files
 and links → Excluded files**.
 
+### Album subtracks
+
+A choice of a single-value Choices field may name another choice of the same
+field as its `parent` (`key: {label, parent}` in block or flow style; a bare
+`key: label` stays a root). Records keep their flat key. Declare each child
+under its parent. Outlines apply only to single-value fields; a `parent` on a
+`list: true` field is invalid. See [Choice outlines](#choice-outlines) for the
+schema shape and the `album_choice_parent_invalid` hold.
+
+A subtrack lives at `<album>/tracks/<field>/<ancestor keys…>/<key>.md`. The
+parent page keeps today's path and gains a sibling children directory. Identity
+is `(album, field, key)`; the path encodes ancestry but never defines it.
+Reparenting moves the page and its descendants, which breaks hand-written links
+to the old path, so link to records or the album from authored notes, not to a
+subtrack.
+
+`bob albums sync` renders every parent track as a chapter, assembled from
+source records only — never from child track files. Own records come first,
+then each child in sibling order as a section:
+
+```markdown
+## 📜 Prompt language (macros)
+
+[[sase_blog_zettel/tracks/section/what/macros|↓ Section]] · 6 zettels · 🌱 6 seed
+
+### Agent Control Flow
+
+[[sase_blog_zettel/agent_control_flow|↗ Zettel]] · 🌱 Seed · Added 2026-11-15
+```
+
+The section caption is `↓ <Field label>`. An empty child (its whole subtree
+empty) is a two-line stub: the heading plus
+`[[<child path>|↓ <Field>]] · No <plural> yet`. Nested sections recurse the
+same way.
+
+Heading depth `k` is the record's or section's depth below the page (0 = the
+page's own records). Past H6, the heading becomes a bold paragraph.
+
+| Element | Level |
+| --- | --- |
+| Section at depth k ≥ 1 | H(1 + k) |
+| Record heading | H(2 + k) |
+| Record body heading L | H(max(L, 2) + 1 + k) |
+
+At k = 0 this is today's demotion, so leaves and flat albums do not churn. The
+track's own scalar field is omitted from every record's meta line on the page.
+
+A leaf's `[!track]` callout is unchanged. A parent's tally is inclusive, with
+one split segment: `N here, M in subtracks` when both are greater than zero;
+`all in subtracks` when N = 0; omitted when M = 0, so a parent whose subtracks
+are all empty reads like a leaf with stubs. Its membership sentence ends
+`… is <label> or nested under it.` A parent with occupied descendants never
+shows the empty-track teaching sentence; an all-empty parent keeps it plus its
+stubs.
+
+`[n` / `]n` walk the sibling ring under one parent. `↑`, frontmatter `parent:`,
+and `open-parent-note` climb one level (the parent track, or the album for
+roots). `[N` / `]N` still jump tracked fields. An invalid outline holds only
+that field's tracks. JSON `tracks.items[]` report inclusive `count` plus
+`parent`, `depth`, `ancestors`, `children`, and `direct`; `fields[]` report
+`subtracks` and `held`. Upgrade every host so it reports `album_subtracks_v1`
+before writing a `parent:` into a vault note.
+
 ### Tidying album titles
 
 `bob albums tidy [STEM]` moves each root album's title into a bob-owned

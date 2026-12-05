@@ -12,8 +12,9 @@ use super::{
     grouping::GroupingRecord,
     tracks::{
         classify_orphan, classify_track, effective_track_fields,
-        project_track_membership, render_track, track_membership_grouping,
-        track_path, TrackMembership, TrackState,
+        project_track_membership, render_track_with_cache,
+        track_membership_grouping, track_path, TrackBodyCache, TrackMembership,
+        TrackState,
     },
     AlbumDeclaration, AlbumFinding, AlbumIssueSeverity, TrackSelection,
 };
@@ -341,6 +342,7 @@ pub(crate) fn plan_tracks(
 
     let mut expected = HashSet::<PathBuf>::new();
     let mut rendered_by_path = Vec::<(PathBuf, TrackMembership, String)>::new();
+    let mut body_cache = TrackBodyCache::new();
     let record_type = declaration.record_type.as_ref();
     let Some(record_type) = record_type else {
         return result;
@@ -377,7 +379,7 @@ pub(crate) fn plan_tracks(
                 &membership.value,
             );
             expected.insert(path.clone());
-            let rendered = render_track(
+            let rendered = render_track_with_cache(
                 declaration,
                 record_type,
                 membership,
@@ -388,6 +390,7 @@ pub(crate) fn plan_tracks(
                     .cloned()
                     .collect::<Vec<_>>(),
                 &all_records,
+                &mut body_cache,
             );
             rendered_by_path.push((path, (*membership).clone(), rendered));
         }

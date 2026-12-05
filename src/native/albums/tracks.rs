@@ -26,8 +26,8 @@ use crate::native::{
 #[path = "track_render.rs"]
 mod render;
 pub(crate) use render::{
-    classify_orphan, classify_track, render_track, track_membership_grouping,
-    TrackState,
+    classify_orphan, classify_track, render_track_with_cache,
+    track_membership_grouping, TrackBodyCache, TrackState,
 };
 
 /// One declared track value plus its member records in canonical walk order.
@@ -35,8 +35,8 @@ pub(crate) use render::{
 /// `members` is inclusive: every record whose validated value is the page's
 /// choice or any descendant (scalar outline fields only; list fields keep
 /// today's direct behaviour). `direct_members` holds only the records whose
-/// value is exactly the page's choice; the chapter body renders those until
-/// `chapter_pages` inlines the subtree.
+/// value is exactly the page's choice. A parent chapter renders those first,
+/// then each subtrack as a nested section assembled from source records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TrackMembership {
     pub(crate) field: String,

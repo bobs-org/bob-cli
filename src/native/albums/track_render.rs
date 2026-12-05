@@ -26,11 +26,33 @@ use crate::native::{
         MarkdownFence,
     },
     notebooks::catalog::inert_text,
-    records::{schema::RecordType, yaml_string_scalar},
+    records::{
+        choice_outline::ChoiceOutline, schema::RecordType, yaml_string_scalar,
+    },
 };
 
 // Stay at 1 so existing signed pages classify Stale and the next sync adds `parent`.
 const TRACK_VERSION: u32 = 1;
+
+/// Chrome-stripped record bodies, projected once per sync and offset per
+/// placement so a record can appear on its page and every ancestor chapter.
+#[derive(Debug, Default)]
+pub(crate) struct TrackBodyCache {
+    bodies: HashMap<String, String>,
+}
+
+impl TrackBodyCache {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    fn projected(&mut self, path: &str, raw: &str, album_stem: &str) -> &str {
+        self.bodies
+            .entry(path.to_owned())
+            .or_insert_with(|| projected_member_body(raw, album_stem))
+            .as_str()
+    }
+}
 
 /// State of one exact planned track path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,13 +66,36 @@ pub(crate) enum TrackState {
 /// Render a track from the album declaration and its already-projected
 /// membership. `all_records` supplies the album-wide featured-field rule;
 /// `all_tracks_of_field` is in declared choice order for the ring.
-pub(crate) fn render_track(
+#[cfg(test)]
+fn render_track(
     declaration: &AlbumDeclaration,
     record_type: &RecordType,
     membership: &TrackMembership,
     member_texts: &HashMap<String, String>,
     all_tracks_of_field: &[TrackMembership],
     all_records: &[GroupingRecord],
+) -> String {
+    let mut cache = TrackBodyCache::new();
+    render_track_with_cache(
+        declaration,
+        record_type,
+        membership,
+        member_texts,
+        all_tracks_of_field,
+        all_records,
+        &mut cache,
+    )
+}
+
+/// Render a track, reusing chrome-stripped bodies from `cache`.
+pub(crate) fn render_track_with_cache(
+    declaration: &AlbumDeclaration,
+    record_type: &RecordType,
+    membership: &TrackMembership,
+    member_texts: &HashMap<String, String>,
+    all_tracks_of_field: &[TrackMembership],
+    all_records: &[GroupingRecord],
+    cache: &mut TrackBodyCache,
 ) -> String {
     let field = record_type
         .field(&membership.field)
@@ -137,34 +182,21 @@ pub(crate) fn render_track(
     ));
     out.push_str("\n\n");
 
-    let grouping = track_membership_grouping(
-        declaration,
-        &record_type.fields,
-        &membership.members,
-    );
-    let mut tally_grouping = grouping.clone();
-    if grouping.group_field.as_deref() == Some(membership.field.as_str()) {
-        tally_grouping.groups.clear();
-        tally_grouping.needs = None;
-        tally_grouping.needs_status = 0;
-    }
+    let children =
+        chapter_children(outline, &membership.value, all_tracks_of_field);
+    let is_parent = !children.is_empty();
+    let tally =
+        track_tally_head(declaration, record_type, membership, is_parent);
     let plural = resolved_plural(declaration);
     let singular = resolved_singular(declaration);
-    let tally = tally_text(
-        &RecordNouns {
-            singular: &singular,
-            plural: &plural,
-        },
-        &tally_grouping,
-        membership.members.len(),
-    );
     let member_noun = inert_text(&singular.to_lowercase());
     let album_label =
         sanitize_walk_label(&declaration.title, &declaration.stem);
     out.push_str(&format!("> [!track] {tally}\n"));
     let relation = if field.list { "includes" } else { "is" };
+    let nested_clause = if is_parent { " or nested under it" } else { "" };
     out.push_str(&format!(
-        "> Every {member_noun} in [[{}|{}]] whose {} {relation} {}{}\n",
+        "> Every {member_noun} in [[{}|{}]] whose {} {relation} {}{nested_clause}{}\n",
         declaration.stem,
         album_label,
         inert_text(&field.label),
@@ -187,62 +219,19 @@ pub(crate) fn render_track(
 
     let featured_keys =
         featured_grouping_field_keys(&record_type.fields, all_records);
-    // Parent pages still list their direct records only in this phase;
-    // chapters that inline the subtree arrive in `chapter_pages`.
-    for member in &membership.direct_members {
-        let typed = classify_grouping_member_fields(
-            member,
-            &record_type.fields,
-            &featured_keys,
-            None,
-            member.created.unwrap_or_else(|| {
-                NaiveDate::from_ymd_opt(1970, 1, 1).expect("valid epoch")
-            }),
-            &declaration.stem,
-        );
-        let raw = member_texts
-            .get(&member.path)
-            .map(String::as_str)
-            .unwrap_or("");
-        let body = render_member_body(raw, member, &declaration.stem);
-        let meta = render_member_meta(
-            declaration,
-            member,
-            &typed,
-            field,
-            &membership.value,
-        );
-        out.push_str(&format!(
-            "\n## {}\n\n{}\n",
-            sanitize_walk_label(&member.title, &member.stem),
-            meta
-        ));
-        if let Some(featured) = typed
-            .iter()
-            .find(|value| featured_keys.contains(&value.key))
-        {
-            match &featured.display {
-                FieldDisplay::Featured { text } => {
-                    out.push('\n');
-                    out.push_str(&render_featured(
-                        &featured.label,
-                        text,
-                        &declaration.stem,
-                        &member.stem,
-                    ));
-                    out.push('\n');
-                }
-                FieldDisplay::FeaturedStub => {
-                    out.push_str("\n> *Not written yet*\n");
-                }
-                _ => {}
-            }
-        }
-        if !body.trim().is_empty() {
-            out.push('\n');
-            out.push_str(&body);
-            out.push('\n');
-        }
+    let ctx = TrackRenderCtx {
+        declaration,
+        record_type,
+        field,
+        track_value: &membership.value,
+        member_texts,
+        all_tracks: all_tracks_of_field,
+        featured_keys: &featured_keys,
+        outline,
+    };
+    ctx.render_own_records(membership, 0, cache, &mut out);
+    for child in children {
+        ctx.render_section(child, 1, cache, &mut out);
     }
 
     // The renderer owns LF and exactly one final newline, independent of the
@@ -388,6 +377,220 @@ fn empty_track_instruction(
         " lands here. Set `{field}: {value}` on a {singular}, or capture `Title @{}/` with `- {field}:: {value}`.",
         declaration.stem
     )
+}
+
+/// Direct child pages of `value` in sibling order.
+fn chapter_children<'a>(
+    outline: Option<&ChoiceOutline>,
+    value: &str,
+    all_tracks: &'a [TrackMembership],
+) -> Vec<&'a TrackMembership> {
+    let Some(outline) = outline else {
+        return Vec::new();
+    };
+    outline
+        .children(value)
+        .into_iter()
+        .filter_map(|node| {
+            all_tracks.iter().find(|track| track.value == node.key)
+        })
+        .collect()
+}
+
+/// Callout head: inclusive tally, plus the parent split when both sides
+/// of the subtree are occupied.
+fn track_tally_head(
+    declaration: &AlbumDeclaration,
+    record_type: &RecordType,
+    membership: &TrackMembership,
+    is_parent: bool,
+) -> String {
+    let grouping = track_membership_grouping(
+        declaration,
+        &record_type.fields,
+        &membership.members,
+    );
+    let mut tally_grouping = grouping.clone();
+    if grouping.group_field.as_deref() == Some(membership.field.as_str()) {
+        tally_grouping.groups.clear();
+        tally_grouping.needs = None;
+        tally_grouping.needs_status = 0;
+    }
+    let plural = resolved_plural(declaration);
+    let singular = resolved_singular(declaration);
+    let tally = tally_text(
+        &RecordNouns {
+            singular: &singular,
+            plural: &plural,
+        },
+        &tally_grouping,
+        membership.members.len(),
+    );
+    if !is_parent {
+        return tally;
+    }
+    let direct = membership.direct_members.len();
+    let nested = membership.members.len().saturating_sub(direct);
+    let split = match (direct, nested) {
+        (_, 0) => None,
+        (0, _) => Some("all in subtracks".to_owned()),
+        (here, nested) => Some(format!("{here} here, {nested} in subtracks")),
+    };
+    insert_tally_split(&tally, split.as_deref())
+}
+
+fn insert_tally_split(tally: &str, split: Option<&str>) -> String {
+    let Some(split) = split else {
+        return tally.to_owned();
+    };
+    match tally.split_once(" · ") {
+        Some((count, rest)) => format!("{count} · {split} · {rest}"),
+        None => format!("{tally} · {split}"),
+    }
+}
+
+/// Markdown heading at `level`, or a bold paragraph past H6.
+fn heading_at(level: usize, title: &str) -> String {
+    let title = title.trim();
+    if level == 0 {
+        return title.to_owned();
+    }
+    if level > 6 {
+        format!("**{title}**")
+    } else {
+        format!("{} {title}", "#".repeat(level))
+    }
+}
+
+struct TrackRenderCtx<'a> {
+    declaration: &'a AlbumDeclaration,
+    record_type: &'a RecordType,
+    field: &'a crate::native::records::schema::RecordField,
+    track_value: &'a str,
+    member_texts: &'a HashMap<String, String>,
+    all_tracks: &'a [TrackMembership],
+    featured_keys: &'a [String],
+    outline: Option<&'a ChoiceOutline>,
+}
+
+impl TrackRenderCtx<'_> {
+    fn render_own_records(
+        &self,
+        membership: &TrackMembership,
+        depth: usize,
+        cache: &mut TrackBodyCache,
+        out: &mut String,
+    ) {
+        for member in &membership.direct_members {
+            self.render_member(member, depth, cache, out);
+        }
+    }
+
+    fn render_section(
+        &self,
+        child: &TrackMembership,
+        depth: usize,
+        cache: &mut TrackBodyCache,
+        out: &mut String,
+    ) {
+        let heading = heading_at(
+            1 + depth,
+            &sanitize_walk_label(&child.label, &child.value),
+        );
+        let path =
+            track_path_text(self.declaration, &child.field, &child.value);
+        let field_label = inert_text(&self.field.label);
+        let grandchildren =
+            chapter_children(self.outline, &child.value, self.all_tracks);
+        let tally = track_tally_head(
+            self.declaration,
+            self.record_type,
+            child,
+            !grandchildren.is_empty(),
+        );
+        out.push_str(&format!(
+            "\n{heading}\n\n[[{path}|↓ {field_label}]] · {tally}\n"
+        ));
+        if child.members.is_empty() {
+            return;
+        }
+        self.render_own_records(child, depth, cache, out);
+        for grandchild in grandchildren {
+            self.render_section(grandchild, depth + 1, cache, out);
+        }
+    }
+
+    fn render_member(
+        &self,
+        member: &GroupingRecord,
+        depth: usize,
+        cache: &mut TrackBodyCache,
+        out: &mut String,
+    ) {
+        let typed = classify_grouping_member_fields(
+            member,
+            &self.record_type.fields,
+            self.featured_keys,
+            None,
+            member.created.unwrap_or_else(|| {
+                NaiveDate::from_ymd_opt(1970, 1, 1).expect("valid epoch")
+            }),
+            &self.declaration.stem,
+        );
+        let raw = self
+            .member_texts
+            .get(&member.path)
+            .map(String::as_str)
+            .unwrap_or("");
+        let body = {
+            let projected =
+                cache.projected(&member.path, raw, &self.declaration.stem);
+            demote_and_neutralize(
+                projected,
+                &self.declaration.stem,
+                &member.stem,
+                depth,
+            )
+        };
+        let meta = render_member_meta(
+            self.declaration,
+            member,
+            &typed,
+            self.field,
+            self.track_value,
+        );
+        let heading = heading_at(
+            2 + depth,
+            &sanitize_walk_label(&member.title, &member.stem),
+        );
+        out.push_str(&format!("\n{heading}\n\n{meta}\n"));
+        if let Some(featured) = typed
+            .iter()
+            .find(|value| self.featured_keys.contains(&value.key))
+        {
+            match &featured.display {
+                FieldDisplay::Featured { text } => {
+                    out.push('\n');
+                    out.push_str(&render_featured(
+                        &featured.label,
+                        text,
+                        &self.declaration.stem,
+                        &member.stem,
+                    ));
+                    out.push('\n');
+                }
+                FieldDisplay::FeaturedStub => {
+                    out.push_str("\n> *Not written yet*\n");
+                }
+                _ => {}
+            }
+        }
+        if !body.trim().is_empty() {
+            out.push('\n');
+            out.push_str(&body);
+            out.push('\n');
+        }
+    }
 }
 
 fn render_member_meta(
@@ -553,11 +756,7 @@ fn render_featured(
     out.trim_end().to_owned()
 }
 
-fn render_member_body(
-    raw: &str,
-    member: &GroupingRecord,
-    album_stem: &str,
-) -> String {
+fn projected_member_body(raw: &str, album_stem: &str) -> String {
     let tidy =
         crate::native::records::notes_section::strip_empty_notes_sections(raw)
             .unwrap_or_else(|| raw.to_owned());
@@ -575,7 +774,7 @@ fn render_member_body(
         .unwrap_or(tidy);
     let chrome =
         record_chrome(tidy.trim_start_matches('\u{feff}'), album_stem, false);
-    demote_and_neutralize(&chrome.body_text, album_stem, &member.stem)
+    chrome.body_text
 }
 
 fn frontmatter_title(raw: &str) -> Option<String> {
@@ -591,6 +790,7 @@ fn demote_and_neutralize(
     body: &str,
     album_stem: &str,
     member_stem: &str,
+    offset: usize,
 ) -> String {
     let lines: Vec<&str> = body.lines().collect();
     let mut out = Vec::new();
@@ -614,7 +814,7 @@ fn demote_and_neutralize(
         }
         if let Some((level, title)) = atx_heading(line) {
             out.push(transform_prose_line(
-                &demoted_heading(level, title),
+                &demoted_heading(level, title, offset),
                 album_stem,
                 member_stem,
             ));
@@ -626,7 +826,7 @@ fn demote_and_neutralize(
             && let Some(level) = setext_underline(next)
         {
             out.push(transform_prose_line(
-                &demoted_heading(level, line.trim()),
+                &demoted_heading(level, line.trim(), offset),
                 album_stem,
                 member_stem,
             ));
@@ -639,16 +839,8 @@ fn demote_and_neutralize(
     out.join("\n").trim().to_owned()
 }
 
-fn demoted_heading(level: usize, title: &str) -> String {
-    if level >= 6 {
-        return format!("**{}**", title.trim());
-    }
-    let output_level = match level {
-        1 | 2 => 3,
-        3..=5 => level + 1,
-        _ => 6,
-    };
-    format!("{} {}", "#".repeat(output_level), title.trim())
+fn demoted_heading(level: usize, title: &str, offset: usize) -> String {
+    heading_at(level.max(2) + 1 + offset, title)
 }
 
 fn transform_prose_lines(
@@ -1139,7 +1331,7 @@ mod tests {
     #[test]
     fn body_transform_demotes_headings_and_neutralizes_active_syntax() {
         let body = "# H1\n\n## H2\n\nTitle\n-----\n\n###### H6\n\n[^1] [[#Notes]] ^anchor\n- [ ] open\n- [x] done\n```md\n## stays\n```\n";
-        let transformed = demote_and_neutralize(body, "eat", "z1");
+        let transformed = demote_and_neutralize(body, "eat", "z1", 0);
         assert!(transformed.contains("### H1"));
         assert!(transformed.contains("### H2"));
         assert!(transformed.contains("### Title"));
@@ -1509,7 +1701,7 @@ mod tests {
         assert!(rendered.contains("eat/tracks/section/what/tools"));
         assert!(!rendered.contains("eat/tracks/section/intro"));
 
-        // Parent page: album hub, direct-only body, inclusive tally.
+        // Parent page: album hub, chapter body, inclusive tally with split.
         let parent_rendered = render_track(
             &declaration,
             record_type,
@@ -1521,12 +1713,569 @@ mod tests {
         assert_render_contract(&parent_rendered);
         assert!(!parent_rendered.contains("track_parent:"));
         assert!(parent_rendered.contains("parent: \"[[eat]]\""));
-        assert!(parent_rendered.contains("> [!track] 3 spots"));
-        // Direct body only: B and C belong to subtracks, not to the parent.
+        assert!(parent_rendered
+            .contains("> [!track] 3 spots · 1 here, 2 in subtracks"));
+        assert!(parent_rendered.contains("or nested under it."));
         assert!(parent_rendered.contains("## A"));
-        assert!(!parent_rendered.contains("## B"));
-        assert!(!parent_rendered.contains("## C"));
+        assert!(parent_rendered.contains("## Macros"));
+        assert!(parent_rendered.contains("### B"));
+        assert!(parent_rendered.contains("## Tools"));
+        assert!(parent_rendered.contains("### C"));
+        assert!(parent_rendered
+            .contains("[[eat/tracks/section/what/macros|↓ Section]]"));
+        assert!(parent_rendered
+            .contains("[[eat/tracks/section/what/tools|↓ Section]]"));
         // Sibling ring for the parent level (intro ↔ what).
         assert!(parent_rendered.contains("eat/tracks/section/intro"));
+        // Assembled from source records: a fake child-track body is ignored.
+        let mut poisoned = texts;
+        poisoned.insert(
+            "eat/tracks/section/what/macros.md".to_owned(),
+            "POISON_CHILD_TRACK".to_owned(),
+        );
+        let poisoned_parent = render_track(
+            &declaration,
+            record_type,
+            &what,
+            &poisoned,
+            &tracks,
+            &all,
+        );
+        assert_eq!(parent_rendered, poisoned_parent);
+        assert!(!parent_rendered.contains("POISON_CHILD_TRACK"));
+    }
+
+    const PILOT_ALBUM: &str = concat!(
+        "---\n",
+        "type: [[album]]\n",
+        "title: SASE Blog Zettel\n",
+        "walk_by: section\n",
+        "record:\n",
+        "  noun: zettel\n",
+        "  label: Zettel\n",
+        "  plural: zettels\n",
+        "  fields:\n",
+        "    status: {values: {seed: '🌱 Seed'}}\n",
+        "    section:\n",
+        "      label: Section\n",
+        "      values:\n",
+        "        intro: 🪝 Intro\n",
+        "        what: 🧱 What is SASE?\n",
+        "        macros:\n",
+        "          label: 📜 Prompt language (macros)\n",
+        "          parent: what\n",
+        "        tools:\n",
+        "          label: 🛠️ Tools + Compute\n",
+        "          parent: what\n",
+        "        how: 🔍 How I use SASE\n",
+        "    claim: {label: Claim}\n",
+        "---\n",
+    );
+
+    fn outlined_tracks(
+        declaration: &AlbumDeclaration,
+        records: &[GroupingRecord],
+    ) -> Vec<TrackMembership> {
+        let field = declaration
+            .record_type
+            .as_ref()
+            .unwrap()
+            .field("section")
+            .unwrap();
+        let paths: Vec<String> =
+            records.iter().map(|record| record.path.clone()).collect();
+        super::super::project_track_membership(
+            declaration,
+            &[field],
+            records,
+            &paths,
+        )
+    }
+
+    fn by_value<'a>(
+        tracks: &'a [TrackMembership],
+        value: &str,
+    ) -> &'a TrackMembership {
+        tracks.iter().find(|track| track.value == value).unwrap()
+    }
+
+    fn chapter_record_stems(rendered: &str, album: &str) -> Vec<String> {
+        let prefix = format!("[[{album}/");
+        rendered
+            .lines()
+            .filter_map(|line| {
+                let rest = line.strip_prefix(&prefix)?;
+                let (stem, tail) = rest.split_once('|')?;
+                tail.starts_with("↗ ").then(|| stem.to_owned())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn chapter_what_and_macros_match_goldens() {
+        let declaration = album(PILOT_ALBUM, "sase_blog_zettel.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let breadth = record(
+            "sase_blog_zettel/breadth_and_depth.md",
+            "Breadth and Depth",
+            vec![
+                ("status", scalar("seed")),
+                ("section", scalar("what")),
+                (
+                    "claim",
+                    scalar("I have taken a breadth-first approach with SASE, covering the whole surface before deepening any one abstraction so the system stays inspectable."),
+                ),
+            ],
+            Some("2026-11-14"),
+        );
+        let agent = record(
+            "sase_blog_zettel/agent_control_flow.md",
+            "Agent Control Flow",
+            vec![
+                ("status", scalar("seed")),
+                ("section", scalar("macros")),
+                (
+                    "claim",
+                    scalar("Agent control-flow should stay visible: each tool call is a choice the person can read, interrupt, or rerun."),
+                ),
+            ],
+            Some("2026-11-15"),
+        );
+        let records = [breadth.clone(), agent.clone()];
+        let tracks = outlined_tracks(&declaration, &records);
+        let texts = HashMap::from([
+            (
+                breadth.path.clone(),
+                concat!(
+                    "---\n",
+                    "title: Breadth and Depth\n",
+                    "---\n",
+                    "# Breadth and Depth\n",
+                    "\n",
+                    "## Notes\n",
+                    "\n",
+                    "Keep the surface wide.\n",
+                )
+                .to_owned(),
+            ),
+            (
+                agent.path.clone(),
+                concat!(
+                    "---\n",
+                    "title: Agent Control Flow\n",
+                    "---\n",
+                    "# Agent Control Flow\n",
+                    "\n",
+                    "## Notes\n",
+                    "\n",
+                    "Control-flow stays visible.\n",
+                )
+                .to_owned(),
+            ),
+        ]);
+
+        let what = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "what"),
+            &texts,
+            &tracks,
+            &records,
+        );
+        assert_render_contract(&what);
+        assert!(what.contains("1 here, 1 in subtracks"));
+        assert!(what.contains("or nested under it."));
+        assert!(what.contains("## Breadth and Depth"));
+        assert!(what.contains("## 📜 Prompt language (macros)"));
+        assert!(what.contains("### Agent Control Flow"));
+        assert!(what.contains("#### Notes"));
+        assert!(what.contains(
+            "[[sase_blog_zettel/tracks/section/what/macros|↓ Section]]"
+        ));
+        assert!(what.contains("[[sase_blog_zettel/tracks/section/what/tools|↓ Section]] · No zettels yet"));
+        assert!(!what.contains("Set `section: what`"));
+        check_golden("chapter-what", &what);
+
+        let macros = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "macros"),
+            &texts,
+            &tracks,
+            &records,
+        );
+        assert_render_contract(&macros);
+        assert!(macros.contains("track_parent: what"));
+        assert!(macros.contains("## Agent Control Flow"));
+        assert!(!macros.contains("or nested under it."));
+        assert!(!macros.contains("↓ Section"));
+        check_golden("chapter-macros", &macros);
+    }
+
+    #[test]
+    fn chapter_all_empty_parent_keeps_teaching_and_stubs() {
+        let declaration = album(PILOT_ALBUM, "sase_blog_zettel.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let tracks = outlined_tracks(&declaration, &[]);
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "what"),
+            &HashMap::new(),
+            &tracks,
+            &[],
+        );
+        assert!(rendered.contains("> [!track] No zettels yet\n"));
+        assert!(rendered.contains("or nested under it lands here."));
+        assert!(rendered.contains("Set `section: what`"));
+        assert!(rendered.contains("## 📜 Prompt language (macros)"));
+        assert!(rendered.contains("[[sase_blog_zettel/tracks/section/what/macros|↓ Section]] · No zettels yet"));
+        assert!(rendered.contains("## 🛠️ Tools + Compute"));
+        assert!(!rendered.contains("Set `section: macros`"));
+    }
+
+    #[test]
+    fn chapter_all_in_subtracks_omits_teaching() {
+        let declaration = album(PILOT_ALBUM, "sase_blog_zettel.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let agent = record(
+            "sase_blog_zettel/agent_control_flow.md",
+            "Agent Control Flow",
+            vec![("status", scalar("seed")), ("section", scalar("macros"))],
+            Some("2026-11-15"),
+        );
+        let records = [agent.clone()];
+        let tracks = outlined_tracks(&declaration, &records);
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "what"),
+            &HashMap::new(),
+            &tracks,
+            &records,
+        );
+        assert!(rendered.contains("all in subtracks"));
+        assert!(rendered.contains("or nested under it."));
+        assert!(!rendered.contains("lands here."));
+        assert!(!rendered.contains("\n## Agent Control Flow"));
+        assert!(rendered.contains("\n### Agent Control Flow"));
+    }
+
+    #[test]
+    fn parent_record_order_matches_walk_subtree() {
+        let declaration = album(PILOT_ALBUM, "sase_blog_zettel.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let field = record_type.field("section").unwrap();
+        let what_b = record(
+            "sase_blog_zettel/zeta.md",
+            "Zeta",
+            vec![("section", scalar("what"))],
+            None,
+        );
+        let what_a = record(
+            "sase_blog_zettel/alpha.md",
+            "Alpha",
+            vec![("section", scalar("what"))],
+            None,
+        );
+        let macros_b = record(
+            "sase_blog_zettel/macros_b.md",
+            "Macros B",
+            vec![("section", scalar("macros"))],
+            None,
+        );
+        let macros_a = record(
+            "sase_blog_zettel/macros_a.md",
+            "Macros A",
+            vec![("section", scalar("macros"))],
+            None,
+        );
+        let records = [
+            what_b.clone(),
+            macros_b.clone(),
+            what_a.clone(),
+            macros_a.clone(),
+        ];
+        let outline = declaration.effective_outline("section");
+        let walk = crate::native::albums::walk::project_walk_with_outline(
+            &records,
+            Some(field),
+            outline,
+        );
+        let walk_paths: Vec<String> = walk
+            .slots
+            .iter()
+            .map(|slot| slot.member.path.clone())
+            .collect();
+        let tracks = super::super::project_track_membership(
+            &declaration,
+            &[field],
+            &records,
+            &walk_paths,
+        );
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "what"),
+            &HashMap::new(),
+            &tracks,
+            &records,
+        );
+        let chapter = chapter_record_stems(&rendered, "sase_blog_zettel");
+        let subtree: Vec<String> = walk
+            .slots
+            .iter()
+            .filter(|slot| {
+                by_value(&tracks, "what")
+                    .members
+                    .iter()
+                    .any(|member| member.path == slot.member.path)
+            })
+            .map(|slot| slot.member.stem.clone())
+            .collect();
+        assert_eq!(chapter, subtree);
+        assert_eq!(chapter, ["alpha", "zeta", "macros_a", "macros_b"]);
+    }
+
+    #[test]
+    fn edited_child_track_file_does_not_change_parent() {
+        let declaration = album(PILOT_ALBUM, "sase_blog_zettel.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let breadth = record(
+            "sase_blog_zettel/breadth_and_depth.md",
+            "Breadth and Depth",
+            vec![("status", scalar("seed")), ("section", scalar("what"))],
+            Some("2026-11-14"),
+        );
+        let agent = record(
+            "sase_blog_zettel/agent_control_flow.md",
+            "Agent Control Flow",
+            vec![("status", scalar("seed")), ("section", scalar("macros"))],
+            Some("2026-11-15"),
+        );
+        let records = [breadth.clone(), agent.clone()];
+        let tracks = outlined_tracks(&declaration, &records);
+        let texts = HashMap::from([
+            (
+                breadth.path.clone(),
+                "---\ntitle: Breadth and Depth\n---\n# Breadth and Depth\n"
+                    .to_owned(),
+            ),
+            (
+                agent.path.clone(),
+                "---\ntitle: Agent Control Flow\n---\n# Agent Control Flow\n\nFROM SOURCE RECORD\n"
+                    .to_owned(),
+            ),
+        ]);
+        let parent = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "what"),
+            &texts,
+            &tracks,
+            &records,
+        );
+        let mut texts_with_child_file = texts.clone();
+        texts_with_child_file.insert(
+            "sase_blog_zettel/tracks/section/what/macros.md".to_owned(),
+            concat!(
+                "---\ntitle: edited child\n---\n",
+                "# HAND-EDITED CHILD FILE\n\n",
+                "This string must never appear on the parent chapter.\n",
+            )
+            .to_owned(),
+        );
+        let parent_after = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "what"),
+            &texts_with_child_file,
+            &tracks,
+            &records,
+        );
+        assert_eq!(parent, parent_after);
+        assert!(!parent.contains("HAND-EDITED CHILD FILE"));
+        assert!(parent.contains("### Agent Control Flow"));
+        assert!(parent.contains("FROM SOURCE RECORD"));
+    }
+
+    #[test]
+    fn chapter_render_is_structurally_tidy_invariant() {
+        let declaration = album(PILOT_ALBUM, "sase_blog_zettel.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let agent = record(
+            "sase_blog_zettel/memory.md",
+            "The Agent CLI",
+            vec![
+                ("status", scalar("seed")),
+                ("section", scalar("macros")),
+                (
+                    "claim",
+                    scalar("Bob works best when a clear agent interface keeps tool use direct and inspectable, while still leaving every important choice visible to the person working."),
+                ),
+            ],
+            Some("2026-11-17"),
+        );
+        let what = record(
+            "sase_blog_zettel/breadth.md",
+            "Breadth",
+            vec![("status", scalar("seed")), ("section", scalar("what"))],
+            Some("2026-11-14"),
+        );
+        let records = [what.clone(), agent.clone()];
+        let tracks = outlined_tracks(&declaration, &records);
+        let texts = HashMap::from([
+            (agent.path.clone(), fixture("zettel-agent.md")),
+            (
+                what.path.clone(),
+                "---\ntitle: Breadth\n---\n# Breadth\n\n## Notes\n".to_owned(),
+            ),
+        ]);
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "what"),
+            &texts,
+            &tracks,
+            &records,
+        );
+        let raw = texts.get(&agent.path).unwrap();
+        let without_empty_notes =
+            crate::native::records::notes_section::strip_empty_notes_sections(
+                raw,
+            )
+            .unwrap_or_else(|| raw.clone());
+        let title = frontmatter_title(&without_empty_notes).unwrap();
+        let tidied = crate::native::records::notes_section::strip_redundant_h1_for_album(
+            &without_empty_notes,
+            &title,
+            Some("sase_blog_zettel"),
+        )
+        .after
+        .unwrap_or(without_empty_notes);
+        let mut tidied_texts = texts.clone();
+        tidied_texts.insert(agent.path.clone(), tidied);
+        assert_eq!(
+            rendered,
+            render_track(
+                &declaration,
+                record_type,
+                by_value(&tracks, "what"),
+                &tidied_texts,
+                &tracks,
+                &records,
+            )
+        );
+    }
+
+    #[test]
+    fn chapter_depth6_clamps_every_heading() {
+        let yaml = concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "title: Nested\n",
+            "record:\n",
+            "  noun: note\n",
+            "  label: Note\n",
+            "  plural: notes\n",
+            "  fields:\n",
+            "    section:\n",
+            "      label: Section\n",
+            "      values:\n",
+            "        a: A\n",
+            "        b: {label: B, parent: a}\n",
+            "        c: {label: C, parent: b}\n",
+            "        d: {label: D, parent: c}\n",
+            "        e: {label: E, parent: d}\n",
+            "        f: {label: F, parent: e}\n",
+            "        g: {label: G, parent: f}\n",
+            "---\n",
+        );
+        let declaration = album(yaml, "nested.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let field = record_type.field("section").unwrap();
+        let own = record(
+            "nested/own.md",
+            "Own",
+            vec![("section", scalar("a"))],
+            None,
+        );
+        let deep = record(
+            "nested/deep.md",
+            "Deep",
+            vec![("section", scalar("g"))],
+            None,
+        );
+        let records = [own.clone(), deep.clone()];
+        let paths: Vec<String> =
+            records.iter().map(|record| record.path.clone()).collect();
+        let tracks = super::super::project_track_membership(
+            &declaration,
+            &[field],
+            &records,
+            &paths,
+        );
+        let body = concat!(
+            "# H1\n",
+            "## H2\n",
+            "### H3\n",
+            "#### H4\n",
+            "##### H5\n",
+            "###### H6\n",
+        );
+        let texts = HashMap::from([
+            (own.path.clone(), format!("---\ntitle: Own\n---\n{body}")),
+            (deep.path.clone(), format!("---\ntitle: Deep\n---\n{body}")),
+        ]);
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "a"),
+            &texts,
+            &tracks,
+            &records,
+        );
+        assert_render_contract(&rendered);
+        // Section k=1..5: H2..H6; k=6 (G) clamps to a bold paragraph.
+        assert!(rendered.contains("## B\n"));
+        assert!(rendered.contains("### C\n"));
+        assert!(rendered.contains("#### D\n"));
+        assert!(rendered.contains("##### E\n"));
+        assert!(rendered.contains("###### F\n"));
+        assert!(rendered.contains("**G**"));
+        assert!(!rendered.contains("####### "));
+        // Record heading at k=0 is H2; at k=6 it clamps.
+        assert!(rendered.contains("## Own\n"));
+        assert!(rendered.contains("**Deep**"));
+        // Own-record body (k=0): H1/H2→H3, H5→H6, H6→bold.
+        let own_idx = rendered.find("## Own\n").unwrap();
+        let g_idx = rendered.find("**G**").unwrap();
+        let own_block = &rendered[own_idx..g_idx];
+        assert!(own_block.contains("### H1"));
+        assert!(own_block.contains("### H2"));
+        assert!(own_block.contains("#### H3"));
+        assert!(own_block.contains("##### H4"));
+        assert!(own_block.contains("###### H5"));
+        assert!(own_block.contains("**H6**"));
+        // Deep record body (k=6): every body heading clamps to bold.
+        let deep_block = &rendered[g_idx..];
+        assert!(deep_block.contains("**H1**"));
+        assert!(deep_block.contains("**H2**"));
+        assert!(deep_block.contains("**H6**"));
+        assert!(!deep_block.contains("### H1"));
+    }
+
+    #[test]
+    fn demoted_heading_offset_matches_depth_table() {
+        assert_eq!(demoted_heading(1, "T", 0), "### T");
+        assert_eq!(demoted_heading(2, "T", 0), "### T");
+        assert_eq!(demoted_heading(5, "T", 0), "###### T");
+        assert_eq!(demoted_heading(6, "T", 0), "**T**");
+        assert_eq!(demoted_heading(2, "T", 1), "#### T");
+        assert_eq!(demoted_heading(2, "T", 3), "###### T");
+        assert_eq!(demoted_heading(2, "T", 4), "**T**");
+        assert_eq!(heading_at(2, "Section"), "## Section");
+        assert_eq!(heading_at(6, "Cap"), "###### Cap");
+        assert_eq!(heading_at(7, "Past"), "**Past**");
     }
 }
