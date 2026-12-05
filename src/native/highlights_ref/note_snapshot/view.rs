@@ -517,6 +517,8 @@ pub(crate) struct EditionGroup {
     pub depth: usize,
     pub records: Vec<usize>,
     pub children: Vec<EditionGroup>,
+    /// Effective plain-text choice description for the group heading lede.
+    pub description: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

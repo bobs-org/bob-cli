@@ -505,6 +505,11 @@ fn render_edition_group(
     level: usize,
 ) -> String {
     let mut parts = vec![render_edition_group_heading(view, group, level)];
+    if let Some(description) = group.description.as_deref()
+        && !description.trim().is_empty()
+    {
+        parts.push(format!("*{}*", escape_text(description)));
+    }
     let mut prior_subgroup: Option<&str> = None;
     for record_index in &group.records {
         let Some(record) = edition.records.get(*record_index) else {

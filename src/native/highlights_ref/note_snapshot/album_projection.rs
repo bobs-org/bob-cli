@@ -600,6 +600,7 @@ fn project_groups(
                 depth,
                 records,
                 children,
+                description: group.description.clone(),
             })
         })
         .collect()
@@ -1547,6 +1548,50 @@ mod tests {
                 .filter(|group| group.anchor.id == "grp-nested")
                 .count(),
             1
+        );
+    }
+
+    #[test]
+    fn described_edition_groups_render_italic_ledes() {
+        let mut files = synthetic_files();
+        let album = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat.md")
+            .expect("album fixture");
+        album.1 = album.1.replace(
+            "memory: \"🧠 Memory\"",
+            "memory: {label: \"🧠 Memory\", description: \"How agents remember.\"}",
+        );
+        let (output, plan) = project_fixture(files, "eat.md");
+        let edition = plan.projection.view.edition.as_ref().unwrap();
+        let memory = edition
+            .groups
+            .iter()
+            .find(|group| group.value == "memory")
+            .expect("memory group");
+        assert_eq!(memory.description.as_deref(), Some("How agents remember."));
+        let tools = edition
+            .groups
+            .iter()
+            .find(|group| group.value == "tools")
+            .expect("tools group");
+        assert_eq!(tools.description, None);
+        let heading = output
+            .find("# 🧠 Memory {#grp-memory")
+            .expect("memory heading");
+        let after = &output[heading..];
+        assert!(
+            after.contains("*How agents remember\\.*"),
+            "described edition group carries its italic lede, got:\n{after}"
+        );
+        let tools_heading = output
+            .find("# 🛠️ Tools {#grp-tools")
+            .expect("tools heading");
+        let tools_after = &output[tools_heading..];
+        let tools_next = tools_after.find("#rec-").unwrap_or(tools_after.len());
+        assert!(
+            !tools_after[..tools_next].contains("*How agents remember"),
+            "undescribed edition group renders byte-identical"
         );
     }
 

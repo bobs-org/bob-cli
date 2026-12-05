@@ -27,7 +27,9 @@ use crate::native::{
     },
     notebooks::catalog::inert_text,
     records::{
-        choice_outline::ChoiceOutline, schema::RecordType, yaml_string_scalar,
+        choice_outline::ChoiceOutline,
+        schema::{effective_description, FieldKind, RecordType},
+        yaml_string_scalar,
     },
 };
 
@@ -153,6 +155,13 @@ pub(crate) fn render_track_with_cache(
         "title: {}\n",
         yaml_string_scalar(&membership.label)
     ));
+    if let Some(summary) = track_choice_description(
+        record_type,
+        &membership.field,
+        &membership.value,
+    ) {
+        out.push_str(&format!("summary: {}\n", yaml_string_scalar(&summary)));
+    }
     out.push_str("aliases:\n");
     let alias = match &outline {
         Some(outline) if parent_key.is_some() => {
@@ -192,7 +201,16 @@ pub(crate) fn render_track_with_cache(
     let member_noun = inert_text(&singular.to_lowercase());
     let album_label =
         sanitize_walk_label(&declaration.title, &declaration.stem);
-    out.push_str(&format!("> [!track] {tally}\n"));
+    if let Some(lede) = track_choice_description(
+        record_type,
+        &membership.field,
+        &membership.value,
+    ) {
+        out.push_str(&format!("> [!track] {tally} _{}_\n", inert_text(&lede)));
+        out.push_str(">\n");
+    } else {
+        out.push_str(&format!("> [!track] {tally}\n"));
+    }
     let relation = if field.list { "includes" } else { "is" };
     let nested_clause = if is_parent { " or nested under it" } else { "" };
     out.push_str(&format!(
@@ -511,6 +529,13 @@ impl TrackRenderCtx<'_> {
         out.push_str(&format!(
             "\n{heading}\n\n[[{path}|↓ {field_label}]] · {tally}\n"
         ));
+        if let Some(lede) = track_choice_description(
+            self.record_type,
+            &child.field,
+            &child.value,
+        ) {
+            out.push_str(&format!("\n*{}*\n", inert_text(&lede)));
+        }
         if child.members.is_empty() {
             return;
         }
@@ -726,6 +751,23 @@ fn track_choice_label(
         .iter()
         .find(|choice| choice.value == value)
         .map(|choice| choice.label.clone())
+}
+
+/// Effective plain-text description for a track's choice, or `None` when the
+/// field is not a Choices field, the choice is undescribed, or its
+/// description is an invalid-YAML sentinel. Invalid descriptions never reach
+/// stored bytes, so undescribed pages render byte-identical to today.
+fn track_choice_description(
+    record_type: &RecordType,
+    field_key: &str,
+    value: &str,
+) -> Option<String> {
+    let field = record_type.field(field_key)?;
+    let FieldKind::Choices(choices) = &field.kind else {
+        return None;
+    };
+    let choice = choices.iter().find(|choice| choice.value == value)?;
+    effective_description(choice.description.as_deref()).map(str::to_owned)
 }
 
 fn capitalize_first(text: &str) -> String {
@@ -2277,5 +2319,371 @@ mod tests {
         assert_eq!(heading_at(2, "Section"), "## Section");
         assert_eq!(heading_at(6, "Cap"), "###### Cap");
         assert_eq!(heading_at(7, "Past"), "**Past**");
+    }
+
+    const DESCRIBED_ZETTEL_ALBUM: &str = concat!(
+        "---\n",
+        "type: [[album]]\n",
+        "title: SASE Blog Zettel\n",
+        "record:\n",
+        "  noun: zettel\n",
+        "  label: Zettel\n",
+        "  plural: zettels\n",
+        "  fields:\n",
+        "    status: {values: {seed: '🌱 Seed', done: '✅ Done'}}\n",
+        "    section:\n",
+        "      label: Section\n",
+        "      values:\n",
+        "        memory: {label: '🧠 Memory', description: 'How agents remember: memory webs for glossary and decisions.'}\n",
+        "        tools: '🛠️ Tools'\n",
+        "    claim: {label: Claim}\n",
+        "---\n",
+    );
+
+    #[test]
+    fn described_flat_track_has_summary_and_callout_lede() {
+        let declaration = album(DESCRIBED_ZETTEL_ALBUM, "sase_blog_zettel.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let agent = record(
+            "sase_blog_zettel/memory.md",
+            "The Agent CLI",
+            vec![
+                ("status", scalar("seed")),
+                ("section", scalar("memory")),
+                ("claim", scalar("A claim.")),
+            ],
+            Some("2026-11-17"),
+        );
+        let memory = membership(
+            "section",
+            "memory",
+            "🧠 Memory",
+            std::slice::from_ref(&agent),
+        );
+        let tools = membership("section", "tools", "🛠️ Tools", &[]);
+        let tracks = [memory.clone(), tools.clone()];
+        let texts = HashMap::from([(
+            agent.path.clone(),
+            "---\ntitle: The Agent CLI\n---\n# The Agent CLI\n\n## Notes\n\nBody.\n"
+                .to_owned(),
+        )]);
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            &memory,
+            &texts,
+            &tracks,
+            std::slice::from_ref(&agent),
+        );
+        assert_render_contract(&rendered);
+        assert!(rendered.contains("summary:"));
+        assert!(rendered.contains(
+            "How agents remember: memory webs for glossary and decisions."
+        ));
+        assert!(rendered.contains(
+            "> [!track] 1 zettel · 🌱 1 seed _How agents remember: memory webs for glossary and decisions._\n>\n"
+        ));
+        assert!(rendered.contains(
+            "> Every zettel in [[sase_blog_zettel|SASE Blog Zettel]] whose Section is 🧠 Memory.\n"
+        ));
+        // Second render is a no-op.
+        assert_eq!(
+            rendered,
+            render_track(
+                &declaration,
+                record_type,
+                &memory,
+                &texts,
+                &tracks,
+                std::slice::from_ref(&agent),
+            )
+        );
+    }
+
+    #[test]
+    fn described_empty_track_keeps_lede_and_teaching() {
+        let declaration = album(DESCRIBED_ZETTEL_ALBUM, "sase_blog_zettel.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let memory = membership("section", "memory", "🧠 Memory", &[]);
+        let tools = membership("section", "tools", "🛠️ Tools", &[]);
+        let tracks = [memory.clone(), tools.clone()];
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            &memory,
+            &HashMap::new(),
+            &tracks,
+            &[],
+        );
+        assert_render_contract(&rendered);
+        assert!(rendered.contains("summary:"));
+        assert!(rendered.contains("How agents remember:"));
+        assert!(rendered
+            .contains("> [!track] No zettels yet _How agents remember:"));
+        assert!(rendered.contains("Set `section: memory`"));
+    }
+
+    #[test]
+    fn undescribed_sibling_track_ignores_described_choice() {
+        let declaration = album(DESCRIBED_ZETTEL_ALBUM, "sase_blog_zettel.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let plain = album(ZETTEL_ALBUM, "sase_blog_zettel.md");
+        let plain_type = plain.record_type.as_ref().unwrap();
+        let tools = membership("section", "tools", "🛠️ Tools", &[]);
+        let tracks = [
+            membership("section", "memory", "🧠 Memory", &[]),
+            tools.clone(),
+        ];
+        let described = render_track(
+            &declaration,
+            record_type,
+            &tools,
+            &HashMap::new(),
+            &tracks,
+            &[],
+        );
+        let plain_tracks = [
+            membership("section", "memory", "🧠 Memory", &[]),
+            membership("section", "tools", "🛠️ Tools", &[]),
+        ];
+        let undescribed = render_track(
+            &plain,
+            plain_type,
+            &plain_tracks[1],
+            &HashMap::new(),
+            &plain_tracks,
+            &[],
+        );
+        assert_eq!(described, undescribed);
+        assert!(!described.contains("summary:"));
+        assert!(!described.contains("_How agents remember"));
+    }
+
+    #[test]
+    fn invalid_description_renders_byte_identical_to_undescribed() {
+        let invalid = concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "title: SASE Blog Zettel\n",
+            "record:\n",
+            "  noun: zettel\n",
+            "  label: Zettel\n",
+            "  plural: zettels\n",
+            "  fields:\n",
+            "    status: {values: {seed: '🌱 Seed'}}\n",
+            "    section:\n",
+            "      label: Section\n",
+            "      values:\n",
+            "        memory: {label: '🧠 Memory', description: 42}\n",
+            "        tools: '🛠️ Tools'\n",
+            "    claim: {label: Claim}\n",
+            "---\n",
+        );
+        let declaration = album(invalid, "sase_blog_zettel.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let memory = membership("section", "memory", "🧠 Memory", &[]);
+        let tools = membership("section", "tools", "🛠️ Tools", &[]);
+        let tracks = [memory.clone(), tools.clone()];
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            &memory,
+            &HashMap::new(),
+            &tracks,
+            &[],
+        );
+        let plain = album(ZETTEL_ALBUM, "sase_blog_zettel.md");
+        let plain_type = plain.record_type.as_ref().unwrap();
+        let plain_tracks = [
+            membership("section", "memory", "🧠 Memory", &[]),
+            membership("section", "tools", "🛠️ Tools", &[]),
+        ];
+        let expected = render_track(
+            &plain,
+            plain_type,
+            &plain_tracks[0],
+            &HashMap::new(),
+            &plain_tracks,
+            &[],
+        );
+        assert_eq!(rendered, expected);
+        assert!(!rendered.contains("summary:"));
+    }
+
+    #[test]
+    fn hostile_description_stays_inert_on_track_page() {
+        let hostile = concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "title: SASE Blog Zettel\n",
+            "record:\n",
+            "  noun: zettel\n",
+            "  label: Zettel\n",
+            "  plural: zettels\n",
+            "  fields:\n",
+            "    status: {values: {seed: '🌱 Seed'}}\n",
+            "    section:\n",
+            "      label: Section\n",
+            "      values:\n",
+            "        memory: {label: '🧠 Memory', description: 'Stars * plus [[link]] plus #tag plus a|pipe plus <b>.'}\n",
+            "        tools: '🛠️ Tools'\n",
+            "    claim: {label: Claim}\n",
+            "---\n",
+        );
+        let declaration = album(hostile, "sase_blog_zettel.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let memory = membership("section", "memory", "🧠 Memory", &[]);
+        let tools = membership("section", "tools", "🛠️ Tools", &[]);
+        let tracks = [memory.clone(), tools.clone()];
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            &memory,
+            &HashMap::new(),
+            &tracks,
+            &[],
+        );
+        assert_render_contract(&rendered);
+        assert!(rendered.contains("\\*"));
+        assert!(rendered.contains("\\[\\[link\\]\\]"));
+        assert!(rendered.contains("\\#tag"));
+        assert!(rendered.contains("\\|"));
+        assert!(rendered.contains("\\<b\\>"));
+    }
+
+    #[test]
+    fn described_list_field_track_has_summary_and_lede() {
+        let yaml = concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "title: Adventures\n",
+            "record:\n",
+            "  noun: adventure\n",
+            "  label: Adventure\n",
+            "  plural: adventures\n",
+            "  fields:\n",
+            "    status: {values: {ready: '🎒 Ready'}}\n",
+            "    slot:\n",
+            "      label: Slot\n",
+            "      list: true\n",
+            "      values:\n",
+            "        morning: {label: '🌅 Morning', description: 'Fits the short morning slot before the day gets going.'}\n",
+            "        evening: '🌙 Evening'\n",
+            "---\n",
+        );
+        let declaration = album(yaml, "adventures.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let dawn = record(
+            "adventures/dawn.md",
+            "Dawn Walk",
+            vec![("status", scalar("ready")), ("slot", list(&["morning"]))],
+            None,
+        );
+        let morning = membership(
+            "slot",
+            "morning",
+            "🌅 Morning",
+            std::slice::from_ref(&dawn),
+        );
+        let evening = membership("slot", "evening", "🌙 Evening", &[]);
+        let tracks = [morning.clone(), evening];
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            &morning,
+            &HashMap::new(),
+            &tracks,
+            std::slice::from_ref(&dawn),
+        );
+        assert_render_contract(&rendered);
+        assert!(rendered.contains("summary:"));
+        assert!(rendered.contains("Fits the short morning slot"));
+        assert!(rendered.contains("> [!track] 1 adventure"));
+        assert!(rendered.contains("_Fits the short morning slot"));
+        assert!(rendered.contains("includes 🌅 Morning"));
+    }
+
+    const DESCRIBED_PILOT_ALBUM: &str = concat!(
+        "---\n",
+        "type: [[album]]\n",
+        "title: SASE Blog Zettel\n",
+        "walk_by: section\n",
+        "record:\n",
+        "  noun: zettel\n",
+        "  label: Zettel\n",
+        "  plural: zettels\n",
+        "  fields:\n",
+        "    status: {values: {seed: '🌱 Seed'}}\n",
+        "    section:\n",
+        "      label: Section\n",
+        "      values:\n",
+        "        intro: 🪝 Intro\n",
+        "        what: 🧱 What is SASE?\n",
+        "        macros:\n",
+        "          label: 📜 Prompt language (macros)\n",
+        "          parent: what\n",
+        "          description: 'Prompts as a language: macros, alternations, waits, and deterministic control flow.'\n",
+        "        tools:\n",
+        "          label: 🛠️ Tools + Compute\n",
+        "          parent: what\n",
+        "        how: 🔍 How I use SASE\n",
+        "    claim: {label: Claim}\n",
+        "---\n",
+    );
+
+    #[test]
+    fn described_chapter_mixes_described_and_undescribed_sections() {
+        let declaration = album(DESCRIBED_PILOT_ALBUM, "sase_blog_zettel.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let breadth = record(
+            "sase_blog_zettel/breadth_and_depth.md",
+            "Breadth and Depth",
+            vec![("status", scalar("seed")), ("section", scalar("what"))],
+            Some("2026-11-14"),
+        );
+        let agent = record(
+            "sase_blog_zettel/agent_control_flow.md",
+            "Agent Control Flow",
+            vec![("status", scalar("seed")), ("section", scalar("macros"))],
+            Some("2026-11-15"),
+        );
+        let records = [breadth.clone(), agent.clone()];
+        let tracks = outlined_tracks(&declaration, &records);
+        let what = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "what"),
+            &HashMap::new(),
+            &tracks,
+            &records,
+        );
+        assert_render_contract(&what);
+        assert!(what.contains(
+            "*Prompts as a language: macros, alternations, waits, and deterministic control flow.*"
+        ));
+        let macros_idx = what
+            .find("[[sase_blog_zettel/tracks/section/what/macros|↓ Section]]")
+            .expect("macros section");
+        let tools_idx = what
+            .find("[[sase_blog_zettel/tracks/section/what/tools|↓ Section]]")
+            .expect("tools section");
+        let macros_tail = &what[macros_idx..tools_idx];
+        assert!(macros_tail.contains("*Prompts as a language:"));
+        let tools_tail = &what[tools_idx..];
+        let tools_lede_end = tools_tail
+            .find("## ")
+            .map_or(tools_tail.len(), |index| index);
+        assert!(!tools_tail[..tools_lede_end].contains("*🛠️"));
+        // An empty described child still carries its lede.
+        let empty_tracks = outlined_tracks(&declaration, &[]);
+        let empty_what = render_track(
+            &declaration,
+            record_type,
+            by_value(&empty_tracks, "what"),
+            &HashMap::new(),
+            &empty_tracks,
+            &[],
+        );
+        assert!(empty_what.contains("*Prompts as a language:"));
     }
 }

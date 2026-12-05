@@ -39,7 +39,10 @@ use crate::native::{
     markdown::{closes_fence, fence_marker},
     records::{
         catalog::{list_folder_candidates, staged_record, IndexedRecord},
-        schema::{FieldKind, RecordField, RecordType, IDENTITY_FIELD_NAMES},
+        schema::{
+            effective_description, FieldKind, RecordField, RecordType,
+            IDENTITY_FIELD_NAMES,
+        },
     },
 };
 
@@ -120,6 +123,9 @@ pub(crate) struct EmptyGroup {
 pub(crate) struct AlbumEditionGroup {
     pub(crate) value: String,
     pub(crate) label: String,
+    /// Effective plain-text choice description, or `None` when undescribed
+    /// or invalid. Undescribed groups render byte-identical to today.
+    pub(crate) description: Option<String>,
     pub(crate) members: Vec<String>,
     pub(crate) children: Vec<AlbumEditionGroup>,
 }
@@ -622,13 +628,31 @@ fn build_edition(
     let tally = tally_text(&nouns, &grouping, ordered.len());
     let empty_groups =
         empty_declared_groups(fields, &effective_group_field, &grouping);
+    let group_descriptions: HashMap<String, String> = effective_group_field
+        .as_ref()
+        .and_then(|key| fields.iter().find(|field| &field.key == key))
+        .map(|field| match &field.kind {
+            FieldKind::Choices(choices) => choices
+                .iter()
+                .filter_map(|choice| {
+                    effective_description(choice.description.as_deref()).map(
+                        |description| {
+                            (choice.value.clone(), description.to_owned())
+                        },
+                    )
+                })
+                .collect(),
+            _ => HashMap::new(),
+        })
+        .unwrap_or_default();
     let mut edition_groups: Vec<AlbumEditionGroup> = index_groups(&grouping)
         .into_iter()
-        .map(edition_group)
+        .map(|group| edition_group(group, &group_descriptions))
         .collect();
     if let Some(needs) = index_needs(&grouping) {
-        let mut group = edition_group(needs);
+        let mut group = edition_group(needs, &group_descriptions);
         group.value = "__needs".to_owned();
+        group.description = None;
         edition_groups.push(group);
     }
 
@@ -856,10 +880,14 @@ fn collect_group_values(group: &RecordGroup, output: &mut Vec<String>) {
     }
 }
 
-fn edition_group(group: &RecordGroup) -> AlbumEditionGroup {
+fn edition_group(
+    group: &RecordGroup,
+    descriptions: &HashMap<String, String>,
+) -> AlbumEditionGroup {
     AlbumEditionGroup {
         value: group.value.clone(),
         label: group.label.clone(),
+        description: descriptions.get(&group.value).cloned(),
         members: group
             .members
             .iter()
@@ -872,7 +900,11 @@ fn edition_group(group: &RecordGroup) -> AlbumEditionGroup {
                     .to_owned()
             })
             .collect(),
-        children: group.children.iter().map(edition_group).collect(),
+        children: group
+            .children
+            .iter()
+            .map(|child| edition_group(child, descriptions))
+            .collect(),
     }
 }
 

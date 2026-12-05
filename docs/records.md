@@ -217,9 +217,11 @@ path-safe segment and cannot collide by ASCII case.
 edit the records in the album, then sync to refresh their tracks. A track has
 `parent` linking to the album, `type: "[[track]]"`, an `album` link,
 `track_field`, `track_value`, `title`, and one alias made from the album, field,
-and choice labels. Pages written before this change read as stale, and the next
-sync adds `parent`. Its walk line links to the previous and next declared choice
-and back to the album. One-value fields link only to the album.
+and choice labels. A described choice also gains `summary:` right after
+`title:`, carrying the choice's one-sentence description. Pages written before
+this change read as stale, and the next sync adds `parent`. Its walk line
+links to the previous and next declared choice and back to the album.
+One-value fields link only to the album.
 
 A subtrack lives at `<album>/tracks/<field>/<ancestors…>/<key>.md`, where each
 ancestor is a choice key, root first. Its `parent` names the parent track page,
@@ -235,8 +237,12 @@ whose <field> is|includes <value>`); and a generated-by sentence directing
 edits to the records. On an empty track, the membership sentence also teaches
 how to assign or capture the value. When the track field is the album's status
 grouping field, the tally does not repeat that field's breakdown. Otherwise,
-it shows nonempty status groups in declared order. In Obsidian, Bob Ledger
-Tools frames the page with the [Track Card](reference/plugins/track-card.md).
+it shows nonempty status groups in declared order. A described choice appends
+its definition to the title line in italics (`> [!track] <tally> _<meaning>_`),
+followed by a `>` blank line; an empty described track keeps the lede, since
+the definition is what helps fill it. Undescribed choices render
+byte-identical to today. In Obsidian, Bob Ledger Tools frames the page with
+the [Track Card](reference/plugins/track-card.md).
 
 Each matching record appears in album walk order under an H2 with its title.
 The meta line links to the source record, then shows non-featured schema
@@ -331,10 +337,21 @@ then each child in sibling order as a section:
 [[sase_blog_zettel/agent_control_flow|↗ Zettel]] · 🌱 Seed · Added 2026-11-15
 ```
 
-The section caption is `↓ <Field label>`. An empty child (its whole subtree
-empty) is a two-line stub: the heading plus
-`[[<child path>|↓ <Field>]] · No <plural> yet`. Nested sections recurse the
-same way.
+The section caption is `↓ <Field label>`. A described child adds its
+definition as an italic paragraph directly under the caption:
+
+```markdown
+## 📜 Prompt language (macros)
+
+[[sase_blog_zettel/tracks/section/what/macros|↓ Section]] · 6 zettels · 🌱 6 seed
+
+*Prompts as a language: macros, alternations, waits, and deterministic control flow.*
+```
+
+An empty child (its whole subtree empty) is a two-line stub: the heading plus
+`[[<child path>|↓ <Field>]] · No <plural> yet`, with the lede kept when the
+child is described. Own records get no lede. Nested sections recurse the
+same way. Undescribed sections render byte-identical to today.
 
 Heading depth `k` is the record's or section's depth below the page (0 = the
 page's own records). Past H6, the heading becomes a bold paragraph.

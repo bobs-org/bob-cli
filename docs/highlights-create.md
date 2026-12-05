@@ -199,7 +199,9 @@ sentences for that album. Other prose remains.
 Ordering equals the index: grouping field, declared choice order,
 `index_by` subgroups, `title_order`, and the trailing needs group. Group
 headings are omitted when the album has no grouping field or exactly one
-occupied group.
+occupied group. A described choice prints its one-sentence definition as an
+italic paragraph under its group heading, flat or nested; undescribed groups
+render byte-identical to today.
 
 `-S/--section` keeps only the named album groups (match by label or value,
 case-insensitive, ignoring a leading emoji). `-C/--closed` also restores
