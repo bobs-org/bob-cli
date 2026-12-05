@@ -918,6 +918,149 @@ fn apply_then_undo_round_trips_to_identical_bytes() {
 }
 
 #[test]
+fn description_updates_and_undescribed_choice_restores_round_trip() {
+    let temp = TempDir::new("album-update-descriptions");
+    let vault = fixture(&temp);
+    let original = fs::read(vault.join("eat.md")).unwrap();
+    let expect = fingerprint(&vault, &temp);
+    let body = envelope(
+        &expect,
+        concat!(
+            r#"{"op":"choice.set","field":"status","value":"liked","set":{"description":"  Good for a relaxed meal.  "}},"#,
+            r#"{"op":"field.set","field":"status","set":{"description":"  Use this for the current visit.  "}},"#,
+            r#"{"op":"choice.add","field":"status","label":"Regular","description":"An ordinary repeat."} "#
+        ),
+    );
+    let forward = run(
+        &vault,
+        &temp,
+        &[
+            "update",
+            "eat",
+            "-f",
+            "json",
+            "-i",
+            write_envelope(&temp, "descriptions.json", &body)
+                .to_str()
+                .unwrap(),
+        ],
+    );
+    assert_eq!(
+        forward.status.code(),
+        Some(0),
+        "{}",
+        format_output(&forward)
+    );
+    let applied = json(&forward);
+    let after = fs::read_to_string(vault.join("eat.md")).unwrap();
+    assert!(after.contains("Good for a relaxed meal."), "{after}");
+    assert!(after.contains("Use this for the current visit."), "{after}");
+    assert!(after.contains("An ordinary repeat."), "{after}");
+    assert_eq!(applied["inverse_ops"][0]["op"], "choice.remove");
+    assert_eq!(applied["inverse_ops"][1]["op"], "field.set");
+    assert_eq!(
+        applied["inverse_ops"][2]["set"]["description"],
+        Value::Null,
+        "undo explicitly clears a previously undescribed choice"
+    );
+
+    let undo_body = serde_json::json!({
+        "schema_version": 1,
+        "expect": applied["after_fingerprint"],
+        "ops": applied["inverse_ops"],
+    })
+    .to_string();
+    let undo = run(
+        &vault,
+        &temp,
+        &[
+            "update",
+            "eat",
+            "-f",
+            "json",
+            "-i",
+            write_envelope(&temp, "undo-descriptions.json", &undo_body)
+                .to_str()
+                .unwrap(),
+        ],
+    );
+    assert_eq!(undo.status.code(), Some(0), "{}", format_output(&undo));
+    assert_eq!(fs::read(vault.join("eat.md")).unwrap(), original);
+
+    let expect = fingerprint(&vault, &temp);
+    let add_body = envelope(
+        &expect,
+        r#"{"op":"choice.add","field":"status","label":"Temporary","description":null}"#,
+    );
+    let add = run(
+        &vault,
+        &temp,
+        &[
+            "update",
+            "eat",
+            "-f",
+            "json",
+            "-i",
+            write_envelope(&temp, "add-undescribed.json", &add_body)
+                .to_str()
+                .unwrap(),
+        ],
+    );
+    assert_eq!(add.status.code(), Some(0), "{}", format_output(&add));
+    let added = json(&add);
+    let after_add = fs::read(vault.join("eat.md")).unwrap();
+    let expect = added["after_fingerprint"].as_str().unwrap();
+    let remove_body = envelope(
+        expect,
+        r#"{"op":"choice.remove","field":"status","value":"temporary"}"#,
+    );
+    let remove = run(
+        &vault,
+        &temp,
+        &[
+            "update",
+            "eat",
+            "-f",
+            "json",
+            "-i",
+            write_envelope(&temp, "remove-undescribed.json", &remove_body)
+                .to_str()
+                .unwrap(),
+        ],
+    );
+    assert_eq!(remove.status.code(), Some(0), "{}", format_output(&remove));
+    let removed = json(&remove);
+    assert_eq!(removed["inverse_ops"][0]["description"], Value::Null);
+    let restore_body = serde_json::json!({
+        "schema_version": 1,
+        "expect": removed["after_fingerprint"],
+        "ops": removed["inverse_ops"],
+    })
+    .to_string();
+    let restore = run(
+        &vault,
+        &temp,
+        &[
+            "update",
+            "eat",
+            "-f",
+            "json",
+            "-i",
+            write_envelope(&temp, "restore-undescribed.json", &restore_body)
+                .to_str()
+                .unwrap(),
+        ],
+    );
+    assert_eq!(
+        restore.status.code(),
+        Some(0),
+        "{}",
+        format_output(&restore)
+    );
+    assert_eq!(fs::read(vault.join("eat.md")).unwrap(), after_add);
+}
+
+#[test]
 fn usage_added_after_forward_add_makes_inverse_remove_refuse() {
     let temp = TempDir::new("album-update-usage");
     let vault = fixture(&temp);

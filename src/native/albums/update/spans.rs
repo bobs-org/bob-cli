@@ -2290,6 +2290,7 @@ mod tests {
                 field: "section".to_owned(),
                 label: "Intro".to_owned(),
                 emoji: None,
+                description: None,
                 parent: None,
                 position: Some(0),
                 restore_value: None,
@@ -2378,6 +2379,57 @@ mod tests {
     }
 
     #[test]
+    fn clearing_parent_keeps_a_choice_description_and_undoes_exactly() {
+        let original = concat!(
+            "---\n",
+            "record:\n",
+            "  noun: place\n",
+            "  label: Place\n",
+            "  fields:\n",
+            "    section:\n",
+            "      values:\n",
+            "        what: What # untouched scalar\n",
+            "        macros:\n",
+            "          label: Macros # keep label\n",
+            "          parent: what # clear this line\n",
+            "          description: Reusable code sections. # keep definition\n",
+            "        how: How\n",
+            "---\n",
+        );
+        let (cleared, raw, record_type) = apply(
+            original,
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([("parent".to_owned(), JsonValue::Null)]),
+            }],
+        );
+        assert!(
+            cleared.contents.contains(
+                "description: Reusable code sections. # keep definition"
+            ),
+            "{}",
+            cleared.contents
+        );
+        assert!(
+            cleared.contents.contains("label: Macros # keep label"),
+            "{}",
+            cleared.contents
+        );
+        assert!(
+            !cleared.contents.contains("parent: what"),
+            "{}",
+            cleared.contents
+        );
+        assert!(
+            cleared.contents.contains("what: What # untouched scalar"),
+            "{}",
+            cleared.contents
+        );
+        inverse_roundtrip(original, &cleared, &raw, &record_type);
+    }
+
+    #[test]
     fn nested_choice_add_renders_block_mapping() {
         let original = concat!(
             "---\n",
@@ -2396,6 +2448,7 @@ mod tests {
                 field: "section".to_owned(),
                 label: "Macros".to_owned(),
                 emoji: None,
+                description: None,
                 parent: Some("what".to_owned()),
                 position: None,
                 restore_value: None,

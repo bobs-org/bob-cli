@@ -335,6 +335,7 @@ pub(crate) fn apply_one(
             field,
             label,
             emoji,
+            description,
             parent,
             position,
             restore_value,
@@ -342,6 +343,7 @@ pub(crate) fn apply_one(
             field,
             label,
             emoji.as_deref(),
+            description.clone(),
             parent.as_deref(),
             *position,
             restore_value.as_deref(),
@@ -892,17 +894,23 @@ fn apply_field_add(
             let mut values = Mapping::new();
             if let Some(stored) = restore_values {
                 for (draft, value) in choices.iter().zip(stored.iter()) {
+                    let description = choice_draft_description(draft, index)?;
                     let combined = combine_choice_label(
                         draft.emoji.as_deref(),
                         &draft.label,
                     );
                     values.insert(
                         YamlValue::String(value.clone()),
-                        choice_yaml(&combined, draft.parent.as_deref()),
+                        choice_yaml(
+                            &combined,
+                            draft.parent.as_deref(),
+                            description.as_deref(),
+                        ),
                     );
                 }
             } else {
                 for draft in choices {
+                    let description = choice_draft_description(draft, index)?;
                     let value = normalize_stem(&draft.label)
                         .expect("choice value validated above");
                     let combined = combine_choice_label(
@@ -911,7 +919,11 @@ fn apply_field_add(
                     );
                     values.insert(
                         YamlValue::String(value),
-                        choice_yaml(&combined, draft.parent.as_deref()),
+                        choice_yaml(
+                            &combined,
+                            draft.parent.as_deref(),
+                            description.as_deref(),
+                        ),
                     );
                 }
             }
@@ -966,13 +978,35 @@ fn apply_field_set(
     raw: &mut Mapping,
     inputs: &ApplyInputs<'_>,
 ) -> Result<OpResult, OpError> {
-    const ALLOWED_SET: &[&str] =
-        &["label", "required", "suggest", "default", "min", "max"];
-    const ALLOWED_UNSET: &[&str] =
-        &["label", "required", "suggest", "default", "min", "max"];
+    let mut normalized_set = set.clone();
+    if let Some(value) = normalized_set.get("description") {
+        let description = validate_description(value, index, "field")?;
+        normalized_set
+            .insert("description".to_owned(), JsonValue::String(description));
+    }
+    let set = &normalized_set;
+    const ALLOWED_SET: &[&str] = &[
+        "label",
+        "required",
+        "suggest",
+        "default",
+        "min",
+        "max",
+        "description",
+    ];
+    const ALLOWED_UNSET: &[&str] = &[
+        "label",
+        "required",
+        "suggest",
+        "default",
+        "min",
+        "max",
+        "description",
+    ];
     for key in set.keys() {
         match key.as_str() {
-            "label" | "required" | "suggest" | "default" | "min" | "max" => {}
+            "label" | "required" | "suggest" | "default" | "min" | "max"
+            | "description" => {}
             "key" => {
                 let mut error = OpError::refusal(
                     "field_rename_prohibited",
@@ -1016,7 +1050,8 @@ fn apply_field_set(
     }
     for key in unset {
         match key.as_str() {
-            "label" | "required" | "suggest" | "default" | "min" | "max" => {}
+            "label" | "required" | "suggest" | "default" | "min" | "max"
+            | "description" => {}
             "key" => {
                 let mut error = OpError::refusal(
                     "field_rename_prohibited",
@@ -1070,6 +1105,7 @@ fn apply_field_set(
 
     // Snapshot prior presence/values for the semantic inverse.
     let prior_label = mapping_string(&field_map, "label");
+    let prior_description = mapping_string(&field_map, "description");
     let prior_required = mapping_bool(&field_map, "required");
     let prior_suggest = mapping_bool(&field_map, "suggest");
     let prior_default = field_map
@@ -1164,6 +1200,15 @@ fn apply_field_set(
                         .insert("label".to_owned(), JsonValue::String(prior));
                 }
                 None => inverse_unset.push("label".to_owned()),
+            },
+            "description" => match prior_description.clone() {
+                Some(prior) => {
+                    inverse_set.insert(
+                        "description".to_owned(),
+                        JsonValue::String(prior),
+                    );
+                }
+                None => inverse_unset.push("description".to_owned()),
             },
             "required" => match prior_required {
                 Some(prior) => {
@@ -1440,6 +1485,7 @@ fn apply_field_remove(
         .position(|key| key == field)
         .unwrap_or(0);
     let prior_label = mapping_string(&field_map, "label");
+    let prior_description = mapping_string(&field_map, "description");
     let label_for_add =
         prior_label.clone().unwrap_or_else(|| title_case(field));
     let kind = field_kind_name(&field_map);
@@ -1452,20 +1498,28 @@ fn apply_field_remove(
         .cloned();
     let min = mapping_number(&field_map, "min");
     let max = mapping_number(&field_map, "max");
-    let original_choices: Vec<(String, String)> = choice_order(&field_map)
-        .into_iter()
-        .filter_map(|value| {
-            choice_label_in_map(&field_map, &value).map(|label| (value, label))
-        })
-        .collect();
+    let original_choices: Vec<(String, String, Option<String>)> =
+        choice_order(&field_map)
+            .into_iter()
+            .filter_map(|value| {
+                choice_label_in_map(&field_map, &value).map(|label| {
+                    (
+                        value.clone(),
+                        label,
+                        choice_description_in_map(&field_map, &value),
+                    )
+                })
+            })
+            .collect();
     let (choice_drafts, restore_values) = if kind == "choices" {
         let mut drafts = Vec::with_capacity(original_choices.len());
         let mut values = Vec::with_capacity(original_choices.len());
-        for (value, combined) in &original_choices {
+        for (value, combined, description) in &original_choices {
             let (icon, rest) = split_icon(combined);
             drafts.push(ChoiceDraft {
                 label: rest.to_owned(),
                 emoji: icon.map(str::to_owned),
+                description: Some(description.clone()),
                 parent: choice_parent_in_map(&field_map, value),
             });
             values.push(value.clone());
@@ -1508,6 +1562,10 @@ fn apply_field_remove(
     if let Some(max) = max {
         restore_set.insert("max".to_owned(), JsonValue::from(max));
     }
+    if let Some(description) = prior_description {
+        restore_set
+            .insert("description".to_owned(), JsonValue::String(description));
+    }
     if !restore_set.is_empty() || !restore_unset.is_empty() {
         restore_unset.sort();
         restore_unset.dedup();
@@ -1538,6 +1596,7 @@ fn apply_choice_add(
     field: &str,
     label: &str,
     emoji: Option<&str>,
+    description: Option<Option<String>>,
     parent: Option<&str>,
     position: Option<usize>,
     restore_value: Option<&str>,
@@ -1569,6 +1628,12 @@ fn apply_choice_add(
         ));
     }
     let normalized_emoji = emoji.filter(|emoji| !emoji.is_empty());
+    let description = match description {
+        Some(Some(text)) => {
+            Some(validate_description_text(&text, index, "choice")?)
+        }
+        Some(None) | None => None,
+    };
     let derived = match restore_value {
         Some(explicit) => {
             if explicit.is_empty() {
@@ -1630,7 +1695,7 @@ fn apply_choice_add(
     insert_choice(
         &mut field_map,
         &derived,
-        &choice_yaml(&combined, parent),
+        &choice_yaml(&combined, parent, description.as_deref()),
         insert_at,
     );
     insert_field_mapping(raw, field, field_map);
@@ -1663,7 +1728,16 @@ fn apply_choice_set(
     raw: &mut Mapping,
     inputs: &ApplyInputs<'_>,
 ) -> Result<OpResult, OpError> {
-    const ALLOWED: &[&str] = &["label", "emoji", "parent"];
+    let mut normalized_set = set.clone();
+    if let Some(value) = normalized_set.get("description")
+        && !value.is_null()
+    {
+        let description = validate_description(value, index, "choice")?;
+        normalized_set
+            .insert("description".to_owned(), JsonValue::String(description));
+    }
+    let set = &normalized_set;
+    const ALLOWED: &[&str] = &["label", "emoji", "parent", "description"];
     for key in set.keys() {
         if !ALLOWED.contains(&key.as_str()) {
             if key == "value" {
@@ -1690,7 +1764,7 @@ fn apply_choice_set(
         return Err(OpError::invalid(
             "envelope_missing_key",
             index,
-            "choice.set requires set with label, emoji, and/or parent",
+            "choice.set requires set with label, emoji, description, and/or parent",
         ));
     }
     let mut field_map = field_mapping(raw, field).ok_or_else(|| {
@@ -1737,6 +1811,7 @@ fn apply_choice_set(
         require_json_string(emoji_value, "emoji", index, Some(field))?;
     }
     let prior_parent = choice_parent_in_map(&field_map, value);
+    let prior_description = choice_description_in_map(&field_map, value);
     let next_parent = match set.get("parent") {
         None => prior_parent.clone(),
         Some(JsonValue::Null) => None,
@@ -1790,7 +1865,15 @@ fn apply_choice_set(
         }
     };
     let combined = combine_choice_label(next_emoji.as_deref(), &next_label);
-    set_choice_entry(&mut field_map, value, &combined, next_parent.as_deref());
+    let description_update: Option<Option<&str>> =
+        set.get("description").map(JsonValue::as_str);
+    set_choice_entry(
+        &mut field_map,
+        value,
+        &combined,
+        next_parent.as_deref(),
+        description_update,
+    );
     insert_field_mapping(raw, field, field_map);
 
     // Inverse restores the prior combined label exactly.
@@ -1818,6 +1901,17 @@ fn apply_choice_set(
             }
             None => {
                 inverse_set.insert("parent".to_owned(), JsonValue::Null);
+            }
+        }
+    }
+    if set.contains_key("description") {
+        match prior_description {
+            Some(prior) => {
+                inverse_set
+                    .insert("description".to_owned(), JsonValue::String(prior));
+            }
+            None => {
+                inverse_set.insert("description".to_owned(), JsonValue::Null);
             }
         }
     }
@@ -1959,6 +2053,7 @@ fn apply_choice_remove(
         error.choice = Some(value.to_owned());
         error
     })?;
+    let description = choice_description_in_map(&field_map, value);
     let children = choice_children_in_map(&field_map, value);
     if !children.is_empty() {
         let mut error = OpError::refusal(
@@ -2029,6 +2124,7 @@ fn apply_choice_remove(
         field: field.to_owned(),
         label: rest.to_owned(),
         emoji: icon.map(str::to_owned),
+        description: Some(description),
         parent: prior_parent,
         position: Some(position),
         restore_value: Some(value.to_owned()),
@@ -2297,6 +2393,20 @@ fn choice_label_in_map(field_map: &Mapping, value: &str) -> Option<String> {
     crate::native::records::schema::choice_label_from_yaml(stored)
 }
 
+fn choice_description_in_map(
+    field_map: &Mapping,
+    value: &str,
+) -> Option<String> {
+    choice_entry_in_map(field_map, value)
+        .as_ref()
+        .and_then(YamlValue::as_mapping)
+        .and_then(|entry| {
+            entry.get(YamlValue::String("description".to_owned()))
+        })
+        .and_then(YamlValue::as_str)
+        .map(str::to_owned)
+}
+
 fn choice_entry_in_map(field_map: &Mapping, value: &str) -> Option<YamlValue> {
     field_map
         .get(YamlValue::String("values".to_owned()))
@@ -2324,22 +2434,32 @@ fn choice_children_in_map(field_map: &Mapping, value: &str) -> Vec<String> {
         .collect()
 }
 
-fn choice_yaml(label: &str, parent: Option<&str>) -> YamlValue {
-    match parent {
-        Some(parent) => {
-            let mut entry = Mapping::new();
-            entry.insert(
-                YamlValue::String("label".to_owned()),
-                YamlValue::String(label.to_owned()),
-            );
-            entry.insert(
-                YamlValue::String("parent".to_owned()),
-                YamlValue::String(parent.to_owned()),
-            );
-            YamlValue::Mapping(entry)
-        }
-        None => YamlValue::String(label.to_owned()),
+fn choice_yaml(
+    label: &str,
+    parent: Option<&str>,
+    description: Option<&str>,
+) -> YamlValue {
+    if parent.is_none() && description.is_none() {
+        return YamlValue::String(label.to_owned());
     }
+    let mut entry = Mapping::new();
+    entry.insert(
+        YamlValue::String("label".to_owned()),
+        YamlValue::String(label.to_owned()),
+    );
+    if let Some(parent) = parent {
+        entry.insert(
+            YamlValue::String("parent".to_owned()),
+            YamlValue::String(parent.to_owned()),
+        );
+    }
+    if let Some(description) = description {
+        entry.insert(
+            YamlValue::String("description".to_owned()),
+            YamlValue::String(description.to_owned()),
+        );
+    }
+    YamlValue::Mapping(entry)
 }
 
 fn write_choice_values(
@@ -2379,6 +2499,7 @@ fn set_choice_entry(
     value: &str,
     label: &str,
     parent: Option<&str>,
+    description: Option<Option<&str>>,
 ) {
     let Some(YamlValue::Mapping(values)) =
         field_map.get_mut(YamlValue::String("values".to_owned()))
@@ -2386,27 +2507,95 @@ fn set_choice_entry(
         return;
     };
     let key = YamlValue::String(value.to_owned());
-    let next = match parent {
-        None => YamlValue::String(label.to_owned()),
-        Some(parent) => {
-            // Keep an existing mapping's key order so a label-only set
-            // patches `label:` in place and leaves `parent:` bytes alone.
-            let mut entry = match values.get(&key) {
-                Some(YamlValue::Mapping(existing)) => existing.clone(),
-                _ => Mapping::new(),
-            };
-            entry.insert(
-                YamlValue::String("label".to_owned()),
-                YamlValue::String(label.to_owned()),
-            );
-            entry.insert(
-                YamlValue::String("parent".to_owned()),
-                YamlValue::String(parent.to_owned()),
-            );
-            YamlValue::Mapping(entry)
+    // Preserve every unmentioned mapping key and its insertion order. A
+    // scalar is used only when label is the sole remaining attribute.
+    let mut entry = match values.get(&key) {
+        Some(YamlValue::Mapping(existing)) => existing.clone(),
+        _ => Mapping::new(),
+    };
+    entry.insert(
+        YamlValue::String("label".to_owned()),
+        YamlValue::String(label.to_owned()),
+    );
+    if let Some(parent) = parent {
+        entry.insert(
+            YamlValue::String("parent".to_owned()),
+            YamlValue::String(parent.to_owned()),
+        );
+    } else {
+        entry.remove(YamlValue::String("parent".to_owned()));
+    }
+    if let Some(description) = description {
+        match description {
+            Some(description) => {
+                entry.insert(
+                    YamlValue::String("description".to_owned()),
+                    YamlValue::String(description.to_owned()),
+                );
+            }
+            None => {
+                entry.remove(YamlValue::String("description".to_owned()));
+            }
         }
+    }
+    let next = if entry.len() == 1 {
+        YamlValue::String(label.to_owned())
+    } else {
+        YamlValue::Mapping(entry)
     };
     values.insert(key, next);
+}
+
+fn choice_draft_description(
+    draft: &ChoiceDraft,
+    index: usize,
+) -> Result<Option<String>, OpError> {
+    match &draft.description {
+        Some(Some(text)) => {
+            validate_description_text(text, index, "choice").map(Some)
+        }
+        Some(None) | None => Ok(None),
+    }
+}
+
+fn validate_description(
+    value: &JsonValue,
+    index: usize,
+    subject: &str,
+) -> Result<String, OpError> {
+    let text = value.as_str().ok_or_else(|| {
+        OpError::invalid(
+            "envelope_wrong_type",
+            index,
+            format!("{subject} description must be a string"),
+        )
+    })?;
+    validate_description_text(text, index, subject)
+}
+
+fn validate_description_text(
+    text: &str,
+    index: usize,
+    subject: &str,
+) -> Result<String, OpError> {
+    if text.contains(['\n', '\r']) {
+        return Err(OpError::invalid(
+            "choice_description_multiline",
+            index,
+            format!("{subject} description must be one line of plain text"),
+        ));
+    }
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(OpError::invalid(
+            "choice_description_blank",
+            index,
+            format!("{subject} description must not be blank"),
+        ));
+    }
+    Ok(crate::native::records::schema::normalize_description_text(
+        trimmed,
+    ))
 }
 
 fn move_choice(field_map: &mut Mapping, from: usize, to: usize) {
@@ -3520,6 +3709,7 @@ fields:
             field: "status".to_owned(),
             label: "Regular".to_owned(),
             emoji: Some("🔁".to_owned()),
+            description: None,
             parent: None,
             position: None,
             restore_value: None,
@@ -3604,6 +3794,7 @@ fields:
                 field: "status".to_owned(),
                 label: "Regular".to_owned(),
                 emoji: Some("🔁".to_owned()),
+                description: None,
                 parent: None,
                 position: Some(0),
                 restore_value: None,
@@ -3701,6 +3892,7 @@ fields:
             field: "status".to_owned(),
             label: "Liked".to_owned(),
             emoji: None,
+            description: None,
             parent: None,
             position: None,
             restore_value: None,
@@ -4181,6 +4373,7 @@ fields:
                 field: "missing".to_owned(),
                 label: "X".to_owned(),
                 emoji: None,
+                description: None,
                 parent: None,
                 position: None,
                 restore_value: None,
@@ -4377,6 +4570,7 @@ fields:
                 field: "status".to_owned(),
                 label: "Regular".to_owned(),
                 emoji: Some("🔁".to_owned()),
+                description: None,
                 parent: None,
                 position: Some(0),
                 restore_value: None,
@@ -4498,6 +4692,7 @@ fields:
                 field: "category".to_owned(),
                 label: "New label".to_owned(),
                 emoji: None,
+                description: None,
                 parent: None,
                 position: Some(0),
                 restore_value: None,
@@ -4656,6 +4851,7 @@ fields:
                 field: "section".to_owned(),
                 label: "Intro".to_owned(),
                 emoji: None,
+                description: None,
                 parent: None,
                 position: Some(0),
                 restore_value: None,
@@ -4740,6 +4936,242 @@ fields:
             macros.as_str().is_some(),
             "cleared parent compact to a string: {macros:?}"
         );
+    }
+
+    #[test]
+    fn choice_and_field_descriptions_normalize_set_clear_and_keep_parents() {
+        let raw = record_raw(
+            r#"
+noun: zettel
+fields:
+  section:
+    description: "Pick a section."
+    values:
+      what: What
+      macros:
+        label: Macros
+        parent: what
+        description: Reusable code sections.
+      how: How
+"#,
+        );
+        let (before_type, before_plural) = parse_type(&raw, "eat");
+        let (_vault, mut catalog) = empty_folder();
+        let folder = catalog.folder("eat").clone();
+        let inputs =
+            inputs_for(&raw, &before_type, before_plural.as_deref(), &folder);
+
+        let cleared_parent = apply_ops(
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([("parent".to_owned(), JsonValue::Null)]),
+            }],
+            &inputs,
+        )
+        .expect("parent clears");
+        let section = cleared_parent.after_type.field("section").unwrap();
+        assert_eq!(section.description.as_deref(), Some("Pick a section."));
+        assert_eq!(
+            choice_parent_of(&cleared_parent.after_type, "section", "macros"),
+            None
+        );
+        let FieldKind::Choices(choices) = &section.kind else {
+            panic!("section remains choices")
+        };
+        assert_eq!(
+            choices
+                .iter()
+                .find(|choice| choice.value == "macros")
+                .and_then(|choice| choice.description.as_deref()),
+            Some("Reusable code sections.")
+        );
+
+        let added = apply_ops(
+            &[
+                Op::ChoiceAdd {
+                    field: "section".to_owned(),
+                    label: "Intro".to_owned(),
+                    emoji: None,
+                    description: Some(Some("Start here.".to_owned())),
+                    parent: None,
+                    position: None,
+                    restore_value: None,
+                },
+                Op::FieldAdd {
+                    label: "Category".to_owned(),
+                    kind: "choices".to_owned(),
+                    list: false,
+                    suggest: false,
+                    position: None,
+                    choices: vec![ChoiceDraft {
+                        label: "Family".to_owned(),
+                        emoji: None,
+                        description: Some(Some(
+                            "Used for a family visit.".to_owned(),
+                        )),
+                        parent: None,
+                    }],
+                    restore_key: None,
+                    restore_values: None,
+                },
+            ],
+            &inputs,
+        )
+        .expect("described choices add");
+        let FieldKind::Choices(section_choices) =
+            &added.after_type.field("section").unwrap().kind
+        else {
+            panic!("section remains choices")
+        };
+        assert_eq!(
+            section_choices
+                .iter()
+                .find(|choice| choice.value == "intro")
+                .and_then(|choice| choice.description.as_deref()),
+            Some("Start here.")
+        );
+        let FieldKind::Choices(category_choices) =
+            &added.after_type.field("category").unwrap().kind
+        else {
+            panic!("category remains choices")
+        };
+        assert_eq!(
+            category_choices[0].description.as_deref(),
+            Some("Used for a family visit.")
+        );
+
+        let updated = apply_ops(
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([(
+                    "description".to_owned(),
+                    JsonValue::String(
+                        "  Reusable   language tools.  ".to_owned(),
+                    ),
+                )]),
+            }],
+            &inputs,
+        )
+        .expect("choice description updates");
+        let FieldKind::Choices(choices) =
+            &updated.after_type.field("section").unwrap().kind
+        else {
+            panic!("section remains choices")
+        };
+        assert_eq!(
+            choices
+                .iter()
+                .find(|choice| choice.value == "macros")
+                .and_then(|choice| choice.description.as_deref()),
+            Some("Reusable language tools.")
+        );
+        assert_eq!(
+            updated.inverse_ops[0],
+            Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([(
+                    "description".to_owned(),
+                    JsonValue::String("Reusable code sections.".to_owned()),
+                )]),
+            }
+        );
+
+        let field_updated = apply_ops(
+            &[Op::FieldSet {
+                field: "section".to_owned(),
+                set: HashMap::from([(
+                    "description".to_owned(),
+                    JsonValue::String(
+                        "  How to   group sections.  ".to_owned(),
+                    ),
+                )]),
+                unset: Vec::new(),
+            }],
+            &inputs,
+        )
+        .expect("field description updates");
+        assert_eq!(
+            field_updated
+                .after_type
+                .field("section")
+                .unwrap()
+                .description
+                .as_deref(),
+            Some("How to group sections.")
+        );
+        let field_cleared = apply_ops(
+            &[Op::FieldSet {
+                field: "section".to_owned(),
+                set: HashMap::new(),
+                unset: vec!["description".to_owned()],
+            }],
+            &inputs,
+        )
+        .expect("field description clears");
+        assert_eq!(
+            field_cleared
+                .after_type
+                .field("section")
+                .unwrap()
+                .description,
+            None
+        );
+
+        let cleared = apply_ops(
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([(
+                    "description".to_owned(),
+                    JsonValue::Null,
+                )]),
+            }],
+            &inputs,
+        )
+        .expect("description null removes it");
+        let FieldKind::Choices(choices) =
+            &cleared.after_type.field("section").unwrap().kind
+        else {
+            panic!("section remains choices")
+        };
+        assert_eq!(
+            choices
+                .iter()
+                .find(|choice| choice.value == "macros")
+                .and_then(|choice| choice.description.as_deref()),
+            None
+        );
+
+        let blank = apply_ops(
+            &[Op::FieldSet {
+                field: "section".to_owned(),
+                set: HashMap::from([(
+                    "description".to_owned(),
+                    JsonValue::String("  \t ".to_owned()),
+                )]),
+                unset: Vec::new(),
+            }],
+            &inputs,
+        )
+        .expect_err("blank description refuses");
+        assert_eq!(blank.code, "choice_description_blank");
+        let multiline = apply_ops(
+            &[Op::ChoiceAdd {
+                field: "section".to_owned(),
+                label: "Intro".to_owned(),
+                emoji: None,
+                description: Some(Some("first\nsecond".to_owned())),
+                parent: None,
+                position: None,
+                restore_value: None,
+            }],
+            &inputs,
+        )
+        .expect_err("multiline description refuses");
+        assert_eq!(multiline.code, "choice_description_multiline");
     }
 
     #[test]
@@ -4878,6 +5310,7 @@ fields:
                 field: "section".to_owned(),
                 label: "Too deep".to_owned(),
                 emoji: None,
+                description: None,
                 parent: Some(format!("n{MAX_OUTLINE_DEPTH}")),
                 position: None,
                 restore_value: None,

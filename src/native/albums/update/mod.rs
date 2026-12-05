@@ -12,18 +12,23 @@
 //! - `{"op":"album.set","set":{"label":"Eateries"},"unset":["plural"]}`
 //! - `{"op":"walk_by.set","field":"section"}` (`"field":null` unsets)
 //! - `{"op":"field.add","label":"Status","kind":"choices","position":0,
-//!    "choices":[{"label":"To try"},{"label":"Liked","emoji":"💚"}]}`
+//!    "choices":[{"label":"To try","description":"Not chosen yet."},
+//!                {"label":"Liked","emoji":"💚","description":null}]}`
 //! - `{"op":"field.set","field":"status",
 //!    "set":{"required":true},"unset":[]}`
 //! - `{"op":"field.move","field":"status","position":0}`
 //! - `{"op":"field.remove","field":"status"}`
 //! - `{"op":"choice.add","field":"status","label":"Regular",
-//!    "emoji":"🔁","position":2}`
+//!    "emoji":"🔁","description":"Used for an ordinary repeat.","position":2}`
 //! - `{"op":"choice.add","field":"section","label":"Macros","parent":"what"}`
 //! - `{"op":"choice.set","field":"status","value":"regular",
-//!    "set":{"label":"Regular","emoji":"🔁"}}` (empty emoji removes icon)
+//!    "set":{"label":"Regular","emoji":"🔁","description":"Repeats."}}`
+//!   (empty emoji removes icon; `description: null` clears the description)
 //! - `{"op":"choice.set","field":"section","value":"macros",
-//!    "set":{"parent":"how"}}` (`"parent":null` clears and compact)
+//!    "set":{"parent":"how"}}` (`"parent":null` clears; mapping keys remain)
+//! - `{"op":"field.set","field":"status",
+//!    "set":{"description":"How to choose a status."}}`
+//!   (`unset:["description"]` clears the field description)
 //! - `{"op":"choice.move","field":"status","value":"regular",
 //!    "position":0}`
 //! - `{"op":"choice.remove","field":"status","value":"regular"}`

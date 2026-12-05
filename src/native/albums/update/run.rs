@@ -872,6 +872,13 @@ fn op_to_json(op: &Op) -> Value {
                             if let Some(emoji) = &choice.emoji {
                                 entry["emoji"] = Value::String(emoji.clone());
                             }
+                            if let Some(description) = &choice.description {
+                                entry["description"] = description
+                                    .as_ref()
+                                    .map_or(Value::Null, |description| {
+                                        Value::String(description.clone())
+                                    });
+                            }
                             if let Some(parent) = &choice.parent {
                                 entry["parent"] = Value::String(parent.clone());
                             }
@@ -922,6 +929,7 @@ fn op_to_json(op: &Op) -> Value {
             field,
             label,
             emoji,
+            description,
             parent,
             position,
             restore_value,
@@ -930,6 +938,12 @@ fn op_to_json(op: &Op) -> Value {
                 json!({"op": name, "field": field, "label": label});
             if let Some(emoji) = emoji {
                 payload["emoji"] = Value::String(emoji.clone());
+            }
+            if let Some(description) = description {
+                payload["description"] =
+                    description.as_ref().map_or(Value::Null, |description| {
+                        Value::String(description.clone())
+                    });
             }
             if let Some(parent) = parent {
                 payload["parent"] = Value::String(parent.clone());

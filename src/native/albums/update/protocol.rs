@@ -154,6 +154,10 @@ pub(crate) enum Op {
         field: String,
         label: String,
         emoji: Option<String>,
+        /// `None` means the wire key was omitted; `Some(None)` is an
+        /// explicit undescribed choice, which undo needs after additions
+        /// become description-aware.
+        description: Option<Option<String>>,
         parent: Option<String>,
         position: Option<usize>,
         restore_value: Option<String>,
@@ -196,6 +200,8 @@ impl Op {
 pub(crate) struct ChoiceDraft {
     pub(crate) label: String,
     pub(crate) emoji: Option<String>,
+    /// Preserve omitted versus explicit-null for inverse serialization.
+    pub(crate) description: Option<Option<String>>,
     /// Optional outline parent; inverse restorations preserve it.
     pub(crate) parent: Option<String>,
 }
@@ -477,8 +483,15 @@ fn valid_restore_key_path(path: &str) -> bool {
         ["record", "fields", field, property] => {
             valid_schema_key(field)
                 && [
-                    "label", "required", "list", "suggest", "default", "min",
-                    "max", "values",
+                    "label",
+                    "required",
+                    "list",
+                    "suggest",
+                    "default",
+                    "min",
+                    "max",
+                    "values",
+                    "description",
                 ]
                 .contains(property)
         }
@@ -828,7 +841,7 @@ fn parse_field_add(
                 ProtocolError::op(
                     "envelope_wrong_type",
                     index,
-                    "choices must be an array of label/emoji objects",
+                    "choices must be an array of label/emoji/description objects",
                 )
             })?;
             let mut drafts = Vec::with_capacity(array.len());
@@ -841,7 +854,9 @@ fn parse_field_add(
                     )
                 })?;
                 for key in entry_map.keys() {
-                    if !["label", "emoji", "parent"].contains(&key.as_str()) {
+                    if !["label", "emoji", "parent", "description"]
+                        .contains(&key.as_str())
+                    {
                         return Err(ProtocolError::op(
                             "envelope_unknown_key",
                             index,
@@ -880,9 +895,12 @@ fn parse_field_add(
                 };
                 let parent =
                     optional_parent_value(entry_map.get("parent"), index)?;
+                let description =
+                    optional_description(entry_map.get("description"), index)?;
                 drafts.push(ChoiceDraft {
                     label: label_text.to_owned(),
                     emoji,
+                    description,
                     parent,
                 });
             }
@@ -986,6 +1004,7 @@ fn parse_choice_add(
             "field",
             "label",
             "emoji",
+            "description",
             "parent",
             "position",
             "restore_value",
@@ -995,6 +1014,7 @@ fn parse_choice_add(
     let field = required_string(mapping, "field", index)?;
     let label = required_string(mapping, "label", index)?;
     let emoji = optional_string(mapping, "emoji", index)?;
+    let description = optional_description(mapping.get("description"), index)?;
     let parent = optional_parent_value(mapping.get("parent"), index)?;
     let position = optional_position(mapping, "position", index)?;
     let restore_value = optional_string(mapping, "restore_value", index)?;
@@ -1002,6 +1022,7 @@ fn parse_choice_add(
         field,
         label,
         emoji,
+        description,
         parent,
         position,
         restore_value,
@@ -1020,10 +1041,28 @@ fn parse_choice_set(
         return Err(ProtocolError::op(
             "envelope_missing_key",
             index,
-            "choice.set requires set with label, emoji, and/or parent",
+            "choice.set requires set with label, emoji, description, and/or parent",
         ));
     }
     Ok(Op::ChoiceSet { field, value, set })
+}
+
+/// Keep absent and explicit `null` distinct. The update operation layer
+/// validates strings and normalizes their contents.
+fn optional_description(
+    value: Option<&JsonValue>,
+    index: usize,
+) -> Result<Option<Option<String>>, ProtocolError> {
+    match value {
+        None => Ok(None),
+        Some(JsonValue::Null) => Ok(Some(None)),
+        Some(JsonValue::String(text)) => Ok(Some(Some(text.clone()))),
+        Some(_) => Err(ProtocolError::op(
+            "envelope_wrong_type",
+            index,
+            "description must be a string or null",
+        )),
+    }
 }
 
 /// `parent` on choice ops: a non-empty string, or JSON null / omitted for none.
@@ -1348,14 +1387,18 @@ mod tests {
     #[test]
     fn choice_parent_wire_fields_parse() {
         let added = parse_envelope(
-            r#"{"schema_version":1,"expect":"sha256:x","ops":[{"op":"choice.add","field":"section","label":"Macros","parent":"what"}]}"#,
+            r#"{"schema_version":1,"expect":"sha256:x","ops":[{"op":"choice.add","field":"section","label":"Macros","parent":"what","description":"Reusable code."}]}"#,
         )
         .expect("choice.add parent parses");
         match &added.ops[0] {
             Op::ChoiceAdd {
                 parent: Some(parent),
+                description: Some(Some(description)),
                 ..
-            } => assert_eq!(parent, "what"),
+            } => {
+                assert_eq!(parent, "what");
+                assert_eq!(description, "Reusable code.");
+            }
             other => panic!("expected choice.add, got {other:?}"),
         }
 
@@ -1371,15 +1414,46 @@ mod tests {
         }
 
         let draft = parse_envelope(
-            r#"{"schema_version":1,"expect":"sha256:x","ops":[{"op":"field.add","label":"Section","kind":"choices","choices":[{"label":"Macros","parent":"what"},{"label":"What"}]}]}"#,
+            r#"{"schema_version":1,"expect":"sha256:x","ops":[{"op":"field.add","label":"Section","kind":"choices","choices":[{"label":"Macros","parent":"what","description":"Reusable code."},{"label":"What","description":null}]}]}"#,
         )
         .expect("field.add choice parent parses");
         match &draft.ops[0] {
             Op::FieldAdd { choices, .. } => {
                 assert_eq!(choices[0].parent.as_deref(), Some("what"));
+                assert_eq!(
+                    choices[0].description.as_ref().and_then(Option::as_deref),
+                    Some("Reusable code.")
+                );
                 assert_eq!(choices[1].parent, None);
+                assert_eq!(choices[1].description, Some(None));
             }
             other => panic!("expected field.add, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn choice_add_distinguishes_omitted_description_from_explicit_null() {
+        let omitted = parse_envelope(
+            r#"{"schema_version":1,"expect":"sha256:x","ops":[{"op":"choice.add","field":"status","label":"Regular"}]}"#,
+        )
+        .expect("omitted description parses");
+        let explicit_null = parse_envelope(
+            r#"{"schema_version":1,"expect":"sha256:x","ops":[{"op":"choice.add","field":"status","label":"Regular","description":null}]}"#,
+        )
+        .expect("null description parses");
+        assert!(matches!(
+            &omitted.ops[0],
+            Op::ChoiceAdd {
+                description: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &explicit_null.ops[0],
+            Op::ChoiceAdd {
+                description: Some(None),
+                ..
+            }
+        ));
     }
 }

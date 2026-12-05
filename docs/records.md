@@ -580,9 +580,9 @@ a valid no-op.
   "schema_version": 1,
   "expect": "sha256:…",
   "ops": [
-    { "op": "choice.add", "field": "status", "label": "Regular", "emoji": "🔁", "position": 2 },
-    { "op": "choice.add", "field": "section", "label": "Macros", "parent": "what" },
-    { "op": "choice.set", "field": "section", "value": "macros", "set": { "parent": "how" } }
+    { "op": "choice.add", "field": "status", "label": "Regular", "emoji": "🔁", "description": "Used for an ordinary repeat.", "position": 2 },
+    { "op": "choice.add", "field": "section", "label": "Macros", "parent": "what", "description": null },
+    { "op": "choice.set", "field": "section", "value": "macros", "set": { "parent": "how", "description": "A section for reusable code." } }
   ]
 }
 ```
@@ -606,19 +606,21 @@ choice-key rules. Every derived key returns indexed by op position.
 `set`/`unset` cannot name the same attribute; absent means unchanged and
 `unset` removes its YAML key. False, zero, empty strings, and empty lists stay
 distinct from absent and are accepted only when the validator accepts them.
-Null is not an implicit unset. Display label and emoji split/combine with the
-albums output convention, preserving unchanged combined labels.
+Null is not an implicit unset for ordinary field properties; `parent: null`
+clears a choice parent and `choice.set` `description: null` removes its
+description. Display label and emoji split/combine with the albums output
+convention, preserving unchanged combined labels.
 
 | Operation | Inputs and behavior |
 | --------- | ------------------- |
 | `album.set` | `set` object with label, plural, dated_notes; optional `unset` array restoring the parser's absent/default state. Noun and legacy are not editable here. |
 | `walk_by.set` | Required `field`: a declared single-value choices field, or `null` to unset. Changes walk grouping and replans differing walk lines in the same transaction; the inverse restores the prior selection and authored top-level YAML span. |
-| `field.add` | label; optional kind (default text), list, suggest, position. Choices-kind additions supply a nonempty ordered `choices` array of label/emoji objects, each of which may name `parent`. A new field is optional; a later `field.set` may make it required. |
-| `field.set` | field key plus `set` for label, required, suggest, default, min, max, and optional `unset` property-name array. Key, kind, list, and choices are not mutable through this op. Turning an outlined field into a list refuses `choice_parent_list_field`. Other list-shape changes refuse `list_change_prohibited`. |
+| `field.add` | label; optional kind (default text), list, suggest, position. Choices-kind additions supply a nonempty ordered `choices` array of label/emoji objects with optional `description` (string or explicit `null`); each may name `parent`. A new field is optional; a later `field.set` may make it required. |
+| `field.set` | field key plus `set` for label, required, suggest, default, min, max, and description, with optional `unset` property-name array (including `description`). Description strings are trimmed, must be nonblank and one line, and may exceed 140 characters with a report warning. Key, kind, list, and choices are not mutable through this op. Turning an outlined field into a list refuses `choice_parent_list_field`. Other list-shape changes refuse `list_change_prohibited`. |
 | `field.move` | field key and position. |
 | `field.remove` | field key; allowed only when the complete scan proves filled = 0 and no retained explicit index reference names it. |
-| `choice.add` | field key, label, optional emoji, optional `parent` choice key, and position. The field must already be choices-kind. A parented add writes `{label, parent}` in block style. |
-| `choice.set` | field key, stored choice value, and `set` containing label, emoji, and/or parent. Omitted components retain their prior value; empty emoji explicitly removes the icon; `parent: null` clears the parent and compacts the entry back to a string. Label and emoji edits keep `parent`. |
+| `choice.add` | field key, label, optional emoji, optional description (string or explicit `null`), optional `parent` choice key, and position. The field must already be choices-kind. A described or parented add writes a block mapping with `label` and each supplied `parent` or `description`. |
+| `choice.set` | field key, stored choice value, and `set` containing label, emoji, description, and/or parent. Omitted components retain their prior value; empty emoji removes the icon; `description: null` removes the description line; `parent: null` clears the parent while keeping every other mapping key. An entry compacts to a string only when `label` is its sole remaining key. |
 | `choice.move` | field key, stored choice value, and position. Mapping-form entries move as whole YAML values. |
 | `choice.remove` | field key and stored choice value; allowed only with count = 0, no children, and a valid remaining schema. A choice with children refuses `choice_has_children` even at zero records; the message names the children. The inverse of a parented leaf restores `parent` at the prior slot. |
 
@@ -637,7 +639,10 @@ merge, noun change, and used removal. Typed errors carry `field`/`choice`,
 `choice_has_children` (child count in `affected`, children named in the
 message), `choice_parent_invalid` (unknown parent, self, a descendant that
 would form a cycle, a list field, or depth greater than 16), and
-`choice_parent_list_field`. A removed field named by
+`choice_parent_list_field`. Description edits trim surrounding and repeated
+whitespace; blank text refuses with `choice_description_blank`, and any
+newline refuses with `choice_description_multiline`. Descriptions over 140
+characters still write and surface as album-report warnings. A removed field named by
 `index_by`, `index_group_by`, or `index_facets` refuses rather than changing
 those top-level bytes (the `index_group_by` refusal carries `key_path`
 `index_group_by`). The index chooses its group field independently (preferring
