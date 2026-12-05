@@ -19,6 +19,8 @@ bob-edition:
       sha256: '0000000000000000000000000000000000000000000000000000000000000001'
 ---
 
+[]{#rec-memory}
+
 ::: {.bob-field label="Claim"}
 AGENTS\.md files are not enough\. SASE adds structure to agentic memory\.
 :::

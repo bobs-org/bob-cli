@@ -31,6 +31,8 @@ bob-edition:
     sha256: 35e417187f52149a646d3c42cdde8bb6d5e238c186f7f2f18cff04111e2ceaba
 ---
 
+[]{#rec-r1}
+
 ::: {.bob-field label="Claim"}
 A careful claim contains a literal \\\< sign and remains readable after the field serializer escapes it exactly once\.
 

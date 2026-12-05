@@ -1618,6 +1618,7 @@ mod tests {
         assert_eq!(plan.album.kind, EditionKind::Record);
         assert_eq!(plan.album.record_anchor_ids.len(), 1);
         assert!(output.contains("bob-kind: record"));
+        assert!(output.contains("[]{#rec-r1}"));
         assert!(!output.contains(".bob-record}"));
         assert_golden(&output, "record-edition");
     }

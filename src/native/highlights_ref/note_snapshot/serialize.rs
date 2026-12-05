@@ -566,11 +566,14 @@ fn render_record_edition_content(
     view: &SnapshotView,
     record: &EditionRecord,
 ) -> String {
-    let mut parts = record
-        .fields
-        .iter()
-        .map(|field| render_edition_field(view, field))
-        .collect::<Vec<_>>();
+    let mut parts =
+        vec![format!("[]{{#{}}}", safe_anchor_id(&record.anchor.id))];
+    parts.extend(
+        record
+            .fields
+            .iter()
+            .map(|field| render_edition_field(view, field)),
+    );
     if !record.body.is_empty() {
         parts.push(render_div(view, "bob-record-body", &[], &record.body));
     }

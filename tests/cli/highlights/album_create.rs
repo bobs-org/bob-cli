@@ -204,6 +204,56 @@ fn album_real_create_installs_pdf_with_shown_line() {
 }
 
 #[test]
+fn record_real_create_installs_pdf_with_own_destination() {
+    let pandoc_available = std::process::Command::new("pandoc")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    let xelatex_available = std::process::Command::new("xelatex")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !pandoc_available || !xelatex_available {
+        eprintln!(
+            "skipping record real-create test: pandoc and xelatex are required"
+        );
+        return;
+    }
+    let temp = TempDir::new("bob-cli-record-real-create");
+    let vault = temp.path().join("vault");
+    album_vault(&vault);
+    if skip_if_missing_note_profile_packages(&vault, "record real-create test")
+    {
+        return;
+    }
+    let output = bob_command()
+        .arg("highlights")
+        .arg("create")
+        .arg("eat/a")
+        .arg("-b")
+        .arg(&vault)
+        .env("BOB_NOW", "2026-10-16 12:00:00")
+        .output()
+        .expect("real record create");
+    assert_success(&output);
+    let report = stdout(&output);
+    assert!(
+        report.contains("created note snapshot"),
+        "unexpected record create:\n{report}"
+    );
+    let notes = vault.join("xlib/notes");
+    let pdfs = fs::read_dir(&notes)
+        .expect("record create notes directory")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension().is_some_and(|extension| extension == "pdf")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(pdfs.len(), 1, "record PDF installed: {pdfs:?}");
+}
+
+#[test]
 fn album_same_day_duplicate_refuses_then_rereads() {
     let temp = TempDir::new("bob-cli-album-reread");
     let vault = temp.path().join("vault");

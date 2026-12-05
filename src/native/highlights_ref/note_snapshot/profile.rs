@@ -3022,5 +3022,15 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
         assert!(!tex.contains("\\BobNavBegin{}"), "record has no nav");
         assert!(tex.contains("\\BobFieldBegin{}"), "featured field");
         assert!(tex.contains("\\BobMicroBegin{}"), "micro kicker");
+        let document =
+            lopdf::Document::load(&outcome.pdf).expect("load record PDF");
+        let destinations =
+            crate::native::highlights_ref::pdf_dests::named_dest_pages(
+                &document,
+            );
+        assert!(
+            destinations.contains_key("rec-memory"),
+            "record destination exists: {destinations:?}"
+        );
     }
 }
