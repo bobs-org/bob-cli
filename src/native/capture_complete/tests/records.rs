@@ -1255,19 +1255,25 @@ record:
   label: Post
   fields:
     section:
+      description: Pick the section whose argument the zettel makes.
       required: true
       values:
         macros:
           label: "📜 Macros"
           parent: what
+          description: The software language layer and its syntax.
         intro: "🪝 Intro"
-        what: "🧱 What is SASE?"
+        what:
+          label: "🧱 What is SASE?"
+          description: The whole system and the bets behind its shape.
         flux:
           label: "⚗️ Flux"
           parent: macros
+          description: How the language expands and composes.
         cli:
           label: "🤖 CLIs"
           parent: what
+          description: Living with the agent command-line tools.
 ---
 # Eat
 "#;
@@ -1311,12 +1317,42 @@ fn outline_choices_come_in_preorder_with_breadcrumb_detail() {
         Some("in 🧱 What is SASE?"),
         "{rows:?}"
     );
+    assert_eq!(
+        value.record.as_ref().unwrap().field_description.as_deref(),
+        Some("Pick the section whose argument the zettel makes.")
+    );
     // Flat JSON rows omit the additive key so older clients are
     // unaffected.
     let flat = serde_json::to_value(&rows[0]).expect("serialize row");
     assert!(flat.get("detail").is_none(), "{flat}");
-    let nested = serde_json::to_value(&rows[2]).expect("serialize row");
+    assert!(flat.get("description").is_none(), "{flat}");
+    assert!(flat.get("depth").is_none(), "{flat}");
+    let root = serde_json::to_value(&rows[1]).expect("serialize root row");
+    assert_eq!(
+        root["description"], "The whole system and the bets behind its shape.",
+        "{root}"
+    );
+    assert!(root.get("depth").is_none(), "{root}");
+    let nested = serde_json::to_value(&rows[2]).expect("serialize nested row");
     assert_eq!(nested["detail"], "in 🧱 What is SASE?", "{nested}");
+    assert_eq!(
+        nested["description"], "The software language layer and its syntax.",
+        "{nested}"
+    );
+    assert_eq!(nested["depth"], 1, "{nested}");
+    let child = serde_json::to_value(&rows[3]).expect("serialize child row");
+    assert_eq!(
+        child["description"], "How the language expands and composes.",
+        "{child}"
+    );
+    assert_eq!(child["depth"], 2, "{child}");
+    let grandchild =
+        serde_json::to_value(&rows[4]).expect("serialize grandchild row");
+    assert_eq!(
+        grandchild["description"], "Living with the agent command-line tools.",
+        "{grandchild}"
+    );
+    assert_eq!(grandchild["depth"], 1, "{grandchild}");
 }
 
 #[test]

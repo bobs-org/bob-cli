@@ -11328,7 +11328,7 @@ or value requests the next missing field when any remain. Candidate
 `continuation: {cursor, next_missing_field}` is that follow-up request,
 computed from the resulting field state, and is separate from picker
 `continuation`. The last required value omits it. Responses add `record`
-metadata (type, dir, label, optional field/title, `assist_version: 1`) only
+metadata (type, dir, label, optional field/title/`field_description`, `assist_version: 1`) only
 in these contexts; `record.edit` is present only on named-field responses.
 Parse record objects carry the same `assist_version: 1`. A near-spelling
 warning uses code `record_value_near` with `authored` and `proposed` on
@@ -11338,8 +11338,13 @@ space), label `🍽️ New restaurant · 92`, and the same next-field
 continuation. On a Choices field with an outline, value rows follow outline
 pre-order and a nested choice carries additive `detail` such as
 `in 🧱 What is SASE?` (ancestors joined with ` › `); flat fields, held
-outlines, and root choices omit it. Matching stays on the choice's own key
-and label. See [Guided fields](#guided-fields).
+outlines, and root choices omit it. Described choices also carry optional
+`description`; nested choices below the root carry their outline `depth`, while
+roots and flat fields omit it. The optional field rule is returned as
+`record.field_description`. `detail` remains the breadcrumb, separate from the
+description. Matching stays on the choice's own key and label. The zsh
+record-value menu shows `label — description` when a choice has a description.
+See [Guided fields](#guided-fields).
 
 Every successful `capture-parse` and `capture-complete` response includes
 top-level `grammar: 43`; `schema_version` remains 1. An empty query opened by a

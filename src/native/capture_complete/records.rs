@@ -350,6 +350,7 @@ impl<'a> Session<'a> {
             label: record_type.label,
             emoji: record_type.emoji,
             field: None,
+            field_description: None,
             title: None,
             current: None,
             assist_version: Some(RECORD_ASSIST_VERSION),
@@ -625,6 +626,8 @@ impl<'a> Session<'a> {
                     display: value.to_string(),
                     count: None,
                     detail: None,
+                    description: None,
+                    depth: None,
                 })
                 .collect(),
             FieldKind::Text if field.suggest => folder
@@ -643,6 +646,8 @@ impl<'a> Session<'a> {
                     count: Some(suggestion.count),
                     insert: suggestion.insert,
                     detail: None,
+                    description: None,
+                    depth: None,
                 })
                 .collect(),
             FieldKind::Link => link_suggestions(
@@ -666,6 +671,8 @@ impl<'a> Session<'a> {
                 display: String::new(),
                 count: None,
                 detail: None,
+                description: None,
+                depth: None,
             });
         }
         let remaining_after = remaining_missing(entry, &field.key);
@@ -692,6 +699,8 @@ impl<'a> Session<'a> {
                 kind: field.kind.kind_name(),
                 count: suggestion.count,
                 detail: suggestion.detail,
+                description: suggestion.description,
+                depth: suggestion.depth,
                 cursor_after,
                 continuation,
             });
@@ -736,12 +745,19 @@ impl<'a> Session<'a> {
         } else {
             (!intent.title.is_empty()).then(|| intent.title.clone())
         };
+        let field_description = field.as_deref().and_then(|key| {
+            entry
+                .record_type
+                .field(key)
+                .and_then(|field| field.description.clone())
+        });
         result.record = Some(RecordCompletionMeta {
             record_type: entry.record_type.id.clone(),
             dir: intent.dir.clone(),
             label: entry.record_type.label.clone(),
             emoji: entry.record_type.emoji.clone(),
             field,
+            field_description,
             title,
             current,
             assist_version: Some(RECORD_ASSIST_VERSION),
@@ -772,6 +788,8 @@ struct SuggestedValue {
     display: String,
     count: Option<usize>,
     detail: Option<String>,
+    description: Option<String>,
+    depth: Option<usize>,
 }
 
 /// Choices value suggestions in outline pre-order with breadcrumb detail.
@@ -799,6 +817,8 @@ fn choice_suggestions(
                 display: choice.label.clone(),
                 count: None,
                 detail: None,
+                description: choice.description.clone(),
+                depth: None,
             })
             .collect()
     };
@@ -830,6 +850,11 @@ fn choice_suggestions(
                 display: node.label.clone(),
                 count: None,
                 detail,
+                description: choices
+                    .iter()
+                    .find(|choice| choice.value == node.key)
+                    .and_then(|choice| choice.description.clone()),
+                depth: (node.depth > 0).then_some(node.depth),
             }
         })
         .collect()
@@ -1556,6 +1581,8 @@ fn link_suggestions(
             count: Some(suggestion.count),
             insert: suggestion.insert,
             detail: None,
+            description: None,
+            depth: None,
         });
     }
     let index = crate::native::capture_links::NoteIndex::read(bob_dir)
@@ -1574,6 +1601,8 @@ fn link_suggestions(
             display: stem,
             count: None,
             detail: None,
+            description: None,
+            depth: None,
         });
     }
     Ok(rows)
