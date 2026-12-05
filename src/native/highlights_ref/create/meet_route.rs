@@ -488,7 +488,12 @@ fn root_edit_for(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{ffi::OsStr, fs, path::PathBuf, process::Command};
+    use std::{
+        ffi::OsStr,
+        fs,
+        path::{Path, PathBuf},
+        process::Command,
+    };
 
     use crate::native::{
         env::TestEnvGuard,
@@ -551,6 +556,33 @@ mod tests {
             let sync_state = temp.path().join("vault-sync.json");
             let state_home = temp.path().join("state");
             fs::create_dir_all(&state_home).expect("state home");
+            let bin = temp.path().join("bin");
+            fs::create_dir_all(&bin).expect("bin dir");
+            let fake_pdf = temp.path().join("fake-xelatex.pdf");
+            write_one_page_pdf(&fake_pdf);
+            let fake_pandoc = bin.join("fake-pandoc");
+            crate::native::test_stub::write_executable_stub(
+                &fake_pandoc,
+                r#"#!/bin/sh
+out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then out="$a"; fi
+  prev="$a"
+done
+printf '\\documentclass{article}\\begin{document}Hi\\end{document}\n' > "$out"
+exit 0
+"#,
+            );
+            let fake_xelatex = bin.join("fake-xelatex");
+            let quoted_pdf =
+                fake_pdf.display().to_string().replace('\'', "'\\''");
+            crate::native::test_stub::write_executable_stub(
+                &fake_xelatex,
+                &format!(
+                    "#!/bin/sh\ncp -- '{quoted_pdf}' note.pdf\nprintf 'fake log\\n' > note.log\nexit 0\n"
+                ),
+            );
             let _env = TestEnvGuard::set(&[
                 ("BOB_DIR", Some(vault.as_os_str())),
                 ("BOB_CONFIG_FILE", Some(config_path.as_os_str())),
@@ -560,6 +592,8 @@ mod tests {
                 ("BOB_VAULT_SYNC_LOCK_FILE", Some(sync_lock.as_os_str())),
                 ("BOB_VAULT_SYNC_STATE_FILE", Some(sync_state.as_os_str())),
                 ("XDG_STATE_HOME", Some(state_home.as_os_str())),
+                ("BOB_PANDOC_COMMAND", Some(fake_pandoc.as_os_str())),
+                ("BOB_XELATEX_COMMAND", Some(fake_xelatex.as_os_str())),
             ]);
             let config = Config {
                 bob_dir: vault.clone(),
@@ -669,6 +703,40 @@ mod tests {
             fs::create_dir_all(parent).expect("create parent");
         }
         fs::write(path, contents).expect("write file");
+    }
+
+    fn write_one_page_pdf(path: &Path) {
+        use lopdf::{dictionary, Document, Object, Stream};
+
+        let mut document = Document::with_version("1.4");
+        let pages_id = document.new_object_id();
+        let content_id =
+            document.add_object(Stream::new(dictionary! {}, Vec::new()));
+        let page_id = document.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![
+                Object::Integer(0),
+                Object::Integer(0),
+                Object::Integer(612),
+                Object::Integer(792),
+            ],
+            "Contents" => content_id,
+        });
+        document.set_object(
+            pages_id,
+            dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page_id)],
+                "Count" => 1,
+            },
+        );
+        let catalog_id = document.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        document.trailer.set("Root", catalog_id);
+        document.save(path).expect("write one-page PDF");
     }
 
     fn default_config() -> &'static str {
