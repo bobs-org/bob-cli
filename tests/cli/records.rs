@@ -3754,7 +3754,8 @@ fn update_envelope_capability_in_album_reports() {
                 "record_values_v1",
                 "record_walk_v1",
                 "record_walk_groups_v1",
-                "album_tracks_v1"
+                "album_tracks_v1",
+                "album_subtracks_v1"
             ]),
             "{command} carries the capability flag"
         );
