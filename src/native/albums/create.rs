@@ -807,10 +807,12 @@ mod tests {
                 RecordChoice {
                     value: "to_try".to_owned(),
                     label: "To try".to_owned(),
+                    parent: None,
                 },
                 RecordChoice {
                     value: "liked".to_owned(),
                     label: "Liked".to_owned(),
+                    parent: None,
                 },
             ]),
             required: true,

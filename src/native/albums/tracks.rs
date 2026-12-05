@@ -69,8 +69,8 @@ pub(crate) fn effective_track_fields(
 /// Whether a declared choice key is safe to use as a track filename.
 /// Unsafe when it is empty or over 64 bytes, contains a path separator,
 /// reserved character, or control character, starts with a dot, is `.` or
-/// `..`, ends with a space or dot, or has an ASCII case-twin among the same
-/// field's keys.
+/// `..`, ends with a space or dot, ends with `.md` (ASCII case-insensitive),
+/// or has an ASCII case-twin among the same field's keys.
 pub(crate) fn track_key_is_path_safe(
     field: &crate::native::records::schema::RecordField,
     key: &str,
@@ -85,6 +85,9 @@ pub(crate) fn track_key_is_path_safe(
         return false;
     }
     if key.ends_with(' ') || key.ends_with('.') {
+        return false;
+    }
+    if key.len() >= 3 && key[key.len() - 3..].eq_ignore_ascii_case(".md") {
         return false;
     }
     if key.bytes().any(|byte| {
@@ -125,6 +128,77 @@ pub(crate) fn track_key_is_path_safe(
         <= 1
 }
 
+/// The nearest path-unsafe ancestor of `key` through declared `parent`
+/// links (root first walk, iterative with a visited set). Returns the
+/// ancestor's key when one exists, `Some(key)` when the key itself is
+/// unsafe, and `None` when the whole chain is safe.
+pub(crate) fn unsafe_outline_ancestor(
+    field: &crate::native::records::schema::RecordField,
+    key: &str,
+) -> Option<String> {
+    use crate::native::records::schema::effective_choice_parent;
+    let FieldKind::Choices(choices) = &field.kind else {
+        return None;
+    };
+    let by_key: std::collections::HashMap<&str, &str> = choices
+        .iter()
+        .map(|choice| {
+            (
+                choice.value.as_str(),
+                effective_choice_parent(choice).unwrap_or(""),
+            )
+        })
+        .collect();
+    // Own key first: report itself when directly unsafe.
+    if !track_key_is_path_safe(field, key) {
+        // Distinguish "itself unsafe" from "descends from unsafe" by
+        // checking ancestors first: when an ancestor is also unsafe, name
+        // the ancestor (the root cause).
+        let mut cursor = by_key.get(key).copied().unwrap_or("");
+        let mut visited = std::collections::HashSet::new();
+        visited.insert(key.to_owned());
+        while !cursor.is_empty() {
+            if !visited.insert(cursor.to_owned()) {
+                break;
+            }
+            // Ancestor safety ignores the descendant's twin check: ask
+            // whether the ancestor key itself is path-safe.
+            if !track_key_is_path_safe(field, cursor) {
+                return Some(cursor.to_owned());
+            }
+            cursor = by_key.get(cursor).copied().unwrap_or("");
+        }
+        return Some(key.to_owned());
+    }
+    // Own key is safe; walk ancestors for an unsafe one.
+    let mut cursor = by_key.get(key).copied().unwrap_or("");
+    let mut visited = std::collections::HashSet::new();
+    visited.insert(key.to_owned());
+    while !cursor.is_empty() {
+        if !visited.insert(cursor.to_owned()) {
+            break;
+        }
+        if !track_key_is_path_safe(field, cursor) {
+            return Some(cursor.to_owned());
+        }
+        cursor = by_key.get(cursor).copied().unwrap_or("");
+    }
+    None
+}
+
+/// Effective track safety: the key itself is path-safe and no declared
+/// ancestor is path-unsafe. A descendant of a path-unsafe choice is itself
+/// skipped as unsafe.
+pub(crate) fn track_key_is_effectively_safe(
+    field: &crate::native::records::schema::RecordField,
+    key: &str,
+) -> bool {
+    if !track_key_is_path_safe(field, key) {
+        return false;
+    }
+    unsafe_outline_ancestor(field, key).is_none()
+}
+
 /// Project one entry per declared value of every effective field (empty
 /// values included; path-unsafe keys skipped), with members filtered from
 /// the album's canonical walk order (`walk_order` holds member paths in
@@ -149,7 +223,7 @@ pub(crate) fn project_track_membership(
             continue;
         };
         for choice in choices {
-            if !track_key_is_path_safe(field, &choice.value) {
+            if !track_key_is_effectively_safe(field, &choice.value) {
                 continue;
             }
             let mut members: Vec<GroupingRecord> = records
@@ -498,6 +572,81 @@ mod tests {
             finding.key_path.as_deref(),
             Some("record.fields.status.values.Liked")
                 .or(Some("record.fields.status.values.liked"))
+        );
+    }
+
+    #[test]
+    fn md_suffix_keys_are_path_unsafe() {
+        let declaration = parse_album_declaration(
+            Path::new("eat.md"),
+            "---\ntype: [[album]]\nrecord:\n  noun: spot\n  fields:\n    status: {values: {foo: Foo, bar: Bar}}\n---\n",
+        )
+        .unwrap();
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let field = record_type.field("status").unwrap();
+        assert!(track_key_is_path_safe(field, "foo"));
+        // Suffix check is ASCII case-insensitive.
+        for unsafe_key in ["foo.md", "foo.MD", "foo.Md", "a.Md"] {
+            // Undeclared keys are unsafe regardless; declare them first.
+            let declared = parse_album_declaration(
+                Path::new("eat.md"),
+                &format!(
+                    "---\ntype: [[album]]\nrecord:\n  noun: spot\n  fields:\n    status: {{values: {{{unsafe_key}: Label, ok: Ok}}}}\n---\n"
+                ),
+            )
+            .unwrap();
+            let record_type = declared.record_type.as_ref().unwrap();
+            let field = record_type.field("status").unwrap();
+            assert!(
+                !track_key_is_path_safe(field, unsafe_key),
+                "{unsafe_key:?}"
+            );
+            assert!(
+                !track_key_is_effectively_safe(field, unsafe_key),
+                "{unsafe_key:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn descendant_of_unsafe_ancestor_is_skipped_as_unsafe() {
+        let declaration = parse_album_declaration(
+            Path::new("eat.md"),
+            "---\ntype: [[album]]\nrecord:\n  noun: spot\n  fields:\n    status:\n      values:\n        ok: Ok\n        bad.md: Bad\n        child: {label: Child, parent: bad.md}\n        grandchild: {label: Grandchild, parent: child}\n---\n",
+        )
+        .unwrap();
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let field = record_type.field("status").unwrap();
+        // The unsafe ancestor itself is refused.
+        assert!(!track_key_is_effectively_safe(field, "bad.md"));
+        // Safe-looking descendants are still skipped, naming the ancestor.
+        assert!(!track_key_is_effectively_safe(field, "child"));
+        assert!(!track_key_is_effectively_safe(field, "grandchild"));
+        assert_eq!(
+            unsafe_outline_ancestor(field, "child").as_deref(),
+            Some("bad.md")
+        );
+        assert_eq!(
+            unsafe_outline_ancestor(field, "grandchild").as_deref(),
+            Some("bad.md")
+        );
+        assert!(track_key_is_effectively_safe(field, "ok"));
+        // Findings name the unsafe ancestor for descendants.
+        let unsafe_findings: Vec<_> = declaration
+            .findings
+            .iter()
+            .filter(|finding| finding.code == "album_track_key_unsafe")
+            .collect();
+        assert!(unsafe_findings.len() >= 3);
+        assert!(
+            unsafe_findings
+                .iter()
+                .any(|finding| finding.message.contains("bad.md")),
+            "{:?}",
+            unsafe_findings
+                .iter()
+                .map(|finding| &finding.message)
+                .collect::<Vec<_>>()
         );
     }
 

@@ -394,11 +394,28 @@ impl RecordField {
                 .iter()
                 .enumerate()
                 .map(|(index, choice)| {
-                    json!({
-                        "value": choice.value,
-                        "label": choice.label,
-                        "count": choice_counts.get(index).copied().unwrap_or(0),
-                    })
+                    let mut entry = serde_json::Map::with_capacity(4);
+                    entry.insert(
+                        "value".to_owned(),
+                        JsonValue::String(choice.value.clone()),
+                    );
+                    entry.insert(
+                        "label".to_owned(),
+                        JsonValue::String(choice.label.clone()),
+                    );
+                    entry.insert(
+                        "count".to_owned(),
+                        JsonValue::from(
+                            choice_counts.get(index).copied().unwrap_or(0),
+                        ),
+                    );
+                    if let Some(parent) = effective_choice_parent(choice) {
+                        entry.insert(
+                            "parent".to_owned(),
+                            JsonValue::String(parent.to_owned()),
+                        );
+                    }
+                    JsonValue::Object(entry)
                 })
                 .collect::<Vec<_>>(),
             _ => Vec::new(),
@@ -507,7 +524,10 @@ fn field_kind_semantic_json(kind: &FieldKind) -> JsonValue {
             "choices",
             choices
                 .iter()
-                .map(|choice| json!([choice.value, choice.label]))
+                .map(|choice| match effective_choice_parent(choice) {
+                    Some(parent) => json!([choice.value, choice.label, parent]),
+                    None => json!([choice.value, choice.label]),
+                })
                 .collect::<Vec<_>>(),
         ]),
         FieldKind::Date => json!(["date"]),
@@ -605,6 +625,54 @@ pub(crate) enum PropertyStorageKind {
 pub(crate) struct RecordChoice {
     pub(crate) value: String,
     pub(crate) label: String,
+    pub(crate) parent: Option<String>,
+}
+
+/// Sentinel prefix marking a non-string `parent` YAML value. Valid choice
+/// keys match `[a-z][a-z0-9_]*` and never contain NUL, so this prefix can
+/// never collide with a real parent key. `ChoiceOutline` reports the stored
+/// YAML kind; fingerprint and schema JSON treat it as absent.
+pub(crate) const INVALID_PARENT_SENTINEL: char = '\0';
+
+/// True when `parent` carries a non-string-YAML sentinel rather than a real
+/// choice key.
+pub(crate) fn choice_parent_is_invalid_sentinel(parent: &str) -> bool {
+    parent.starts_with(INVALID_PARENT_SENTINEL)
+}
+
+/// The YAML kind stored in an invalid-parent sentinel, if present.
+pub(crate) fn invalid_parent_kind(parent: &str) -> Option<&str> {
+    parent
+        .strip_prefix(INVALID_PARENT_SENTINEL)
+        .and_then(|rest| rest.strip_prefix(':'))
+}
+
+/// Build an invalid-parent sentinel carrying the offending YAML kind.
+pub(crate) fn invalid_parent_sentinel(kind: &str) -> String {
+    format!("{INVALID_PARENT_SENTINEL}:{kind}")
+}
+
+/// Effective parent key for outline, fingerprint, and JSON consumers:
+/// `None` for absent parents and for non-string-YAML sentinels.
+pub(crate) fn effective_choice_parent(choice: &RecordChoice) -> Option<&str> {
+    choice
+        .parent
+        .as_deref()
+        .filter(|parent| !choice_parent_is_invalid_sentinel(parent))
+}
+
+/// Label for a choice YAML value in either supported form:
+/// a bare string or a `{label, parent}` mapping. Returns `None` for any
+/// other shape.
+pub(crate) fn choice_label_from_yaml(value: &Value) -> Option<String> {
+    if let Some(label) = value.as_str() {
+        return Some(label.to_owned());
+    }
+    let mapping = value.as_mapping()?;
+    mapping
+        .get(Value::String("label".to_owned()))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1339,7 +1407,27 @@ fn parse_field_kind(
                 ),
             ));
         };
-        let Some(label) = label_value.as_str() else {
+        if choice.is_empty() {
+            return Err(source.diagnostic(
+                RecordDiagnosticCode::InvalidChoice,
+                "choice keys and display labels must be non-empty",
+            ));
+        }
+        if let Some(label) = label_value.as_str() {
+            if label.trim().is_empty() {
+                return Err(source.diagnostic(
+                    RecordDiagnosticCode::InvalidChoice,
+                    "choice keys and display labels must be non-empty",
+                ));
+            }
+            parsed.push(RecordChoice {
+                value: choice.to_owned(),
+                label: label.to_owned(),
+                parent: None,
+            });
+            continue;
+        }
+        let Some(entry) = label_value.as_mapping() else {
             return Err(source.diagnostic(
                 RecordDiagnosticCode::InvalidChoice,
                 format!(
@@ -1348,15 +1436,63 @@ fn parse_field_kind(
                 ),
             ));
         };
-        if choice.is_empty() || label.trim().is_empty() {
+        if entry.is_empty() {
+            return Err(source.diagnostic(
+                RecordDiagnosticCode::InvalidChoice,
+                format!(
+                    "choice {choice:?} mapping must define a non-empty label",
+                ),
+            ));
+        }
+        for key in entry.keys() {
+            let Some(key) = key.as_str() else {
+                return Err(source.diagnostic(
+                    RecordDiagnosticCode::InvalidChoice,
+                    format!(
+                        "choice {choice:?} keys must be strings; got {}",
+                        yaml_kind(key)
+                    ),
+                ));
+            };
+            if !matches!(key, "label" | "parent") {
+                return Err(source.diagnostic(
+                    RecordDiagnosticCode::InvalidChoice,
+                    format!(
+                        "choice {choice:?} has unknown key {key:?}; expected label and parent",
+                    ),
+                ));
+            }
+        }
+        let Some(label) = entry
+            .get(Value::String("label".to_owned()))
+            .and_then(Value::as_str)
+        else {
+            return Err(source.diagnostic(
+                RecordDiagnosticCode::InvalidChoice,
+                format!(
+                    "choice {choice:?} mapping must define a non-empty label as a string; got {}",
+                    entry
+                        .get(Value::String("label".to_owned()))
+                        .map(yaml_kind)
+                        .unwrap_or("nothing"),
+                ),
+            ));
+        };
+        if label.trim().is_empty() {
             return Err(source.diagnostic(
                 RecordDiagnosticCode::InvalidChoice,
                 "choice keys and display labels must be non-empty",
             ));
         }
+        let parent = match entry.get(Value::String("parent".to_owned())) {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) => Some(text.clone()),
+            Some(other) => Some(invalid_parent_sentinel(yaml_kind(other))),
+        };
         parsed.push(RecordChoice {
             value: choice.to_owned(),
             label: label.to_owned(),
+            parent,
         });
     }
     Ok(FieldKind::Choices(parsed))
@@ -2554,6 +2690,7 @@ records:
             FieldKind::Choices(vec![super::RecordChoice {
                 value: "liked".into(),
                 label: "Liked".into(),
+                parent: None,
             }]),
             false,
             None,
@@ -2739,5 +2876,101 @@ records:
             validate_field_values(&field, &[String::new()], TODAY).unwrap_err();
         assert_eq!(error.code, RecordDiagnosticCode::InvalidValue);
         assert_eq!(error.field.as_deref(), Some("name"));
+    }
+
+    #[test]
+    fn mapping_form_choices_parse_label_and_parent() {
+        // Block style.
+        let block = parse(&one_field(
+            "{values: {root: Root, child: {label: Child, parent: root}}}",
+        ))
+        .unwrap();
+        let FieldKind::Choices(choices) =
+            &block.record_type("sample").unwrap().fields[0].kind
+        else {
+            panic!("choices");
+        };
+        assert_eq!(choices[0].parent, None);
+        assert_eq!(choices[1].label, "Child");
+        assert_eq!(choices[1].parent.as_deref(), Some("root"));
+
+        // Flow style with explicit null parent.
+        let flow = parse(&one_field(
+            "{values: {child: {label: Child, parent: null}}}",
+        ))
+        .unwrap();
+        let FieldKind::Choices(choices) =
+            &flow.record_type("sample").unwrap().fields[0].kind
+        else {
+            panic!("choices");
+        };
+        assert_eq!(choices[0].parent, None);
+    }
+
+    #[test]
+    fn mapping_form_shape_errors_are_invalid_choice() {
+        for (name, values) in [
+            ("unknown key", "{a: {label: A, bogus: x}}"),
+            ("missing label", "{a: {parent: root}}"),
+            ("non-string label", "{a: {label: 42}}"),
+            ("empty mapping", "{a: {}}"),
+            ("non-mapping non-string", "{a: 42}"),
+        ] {
+            let error = parse(&one_field(&format!("{{values: {values}}}")))
+                .unwrap_err();
+            assert_eq!(
+                error.code,
+                RecordDiagnosticCode::InvalidChoice,
+                "case: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn flat_fingerprint_is_byte_stable_and_parent_changes_it() {
+        let flat = parse(&one_field("{values: {a: A, b: B}}")).unwrap();
+        let flat_type = flat.record_type("sample").unwrap();
+        let base = super::album_schema_fingerprint(
+            &flat_type.id,
+            &flat_type.label,
+            "samples",
+            flat_type,
+        );
+        // Re-parse: formatting must not affect the hash.
+        let again = parse(&one_field("{values: {a: A, b: B}}")).unwrap();
+        let again_type = again.record_type("sample").unwrap();
+        assert_eq!(
+            base,
+            super::album_schema_fingerprint(
+                &again_type.id,
+                &again_type.label,
+                "samples",
+                again_type,
+            )
+        );
+        // Adding a parent changes the hash; removing it restores it.
+        let nested =
+            parse(&one_field("{values: {a: A, b: {label: B, parent: a}}}"))
+                .unwrap();
+        let nested_type = nested.record_type("sample").unwrap();
+        let with_parent = super::album_schema_fingerprint(
+            &nested_type.id,
+            &nested_type.label,
+            "samples",
+            nested_type,
+        );
+        assert_ne!(base, with_parent);
+    }
+
+    #[test]
+    fn schema_json_includes_parent_only_when_set() {
+        let text =
+            parse(&one_field("{values: {a: A, b: {label: B, parent: a}}}"))
+                .unwrap();
+        let field = &text.record_type("sample").unwrap().fields[0];
+        let json = field.schema_json(None, 0, &[0, 0]);
+        let choices = json["choices"].as_array().unwrap();
+        assert!(choices[0].get("parent").is_none());
+        assert_eq!(choices[1]["parent"], "a");
     }
 }

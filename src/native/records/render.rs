@@ -1973,14 +1973,17 @@ mod tests {
                         RecordChoice {
                             value: "to_try".to_owned(),
                             label: "🔖 To try".to_owned(),
+                            parent: None,
                         },
                         RecordChoice {
                             value: "liked".to_owned(),
                             label: "💚 Liked".to_owned(),
+                            parent: None,
                         },
                         RecordChoice {
                             value: "not_liked".to_owned(),
                             label: "🚫 Not liked".to_owned(),
+                            parent: None,
                         },
                     ]),
                     required: true,
@@ -2066,14 +2069,17 @@ mod tests {
                         RecordChoice {
                             value: "to_try".to_owned(),
                             label: "🔖 To try".to_owned(),
+                            parent: None,
                         },
                         RecordChoice {
                             value: "subscribed".to_owned(),
                             label: "🎧 Subscribed".to_owned(),
+                            parent: None,
                         },
                         RecordChoice {
                             value: "unsubscribed".to_owned(),
                             label: "🚫 Unsubscribed".to_owned(),
+                            parent: None,
                         },
                     ]),
                     required: true,
@@ -2545,10 +2551,12 @@ mod tests {
                 RecordChoice {
                     value: "false".to_owned(),
                     label: "False".to_owned(),
+                    parent: None,
                 },
                 RecordChoice {
                     value: "liked".to_owned(),
                     label: "Liked".to_owned(),
+                    parent: None,
                 },
             ]);
         }
@@ -3361,10 +3369,12 @@ mod tests {
             super::super::schema::RecordChoice {
                 value: "Science, fiction".to_owned(),
                 label: "Fiction".to_owned(),
+                parent: None,
             },
             super::super::schema::RecordChoice {
                 value: "other".to_owned(),
                 label: "Other".to_owned(),
+                parent: None,
             },
         ]);
         category.list = true;

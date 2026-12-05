@@ -2206,12 +2206,11 @@ fn choice_exists_in_map(field_map: &Mapping, value: &str) -> bool {
 }
 
 fn choice_label_in_map(field_map: &Mapping, value: &str) -> Option<String> {
-    field_map
+    let stored = field_map
         .get(YamlValue::String("values".to_owned()))
         .and_then(YamlValue::as_mapping)
-        .and_then(|values| values.get(YamlValue::String(value.to_owned())))
-        .and_then(YamlValue::as_str)
-        .map(str::to_owned)
+        .and_then(|values| values.get(YamlValue::String(value.to_owned())))?;
+    crate::native::records::schema::choice_label_from_yaml(stored)
 }
 
 fn insert_choice(field_map: &mut Mapping, value: &str, label: &str, at: usize) {

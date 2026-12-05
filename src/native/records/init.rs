@@ -158,10 +158,12 @@ mod tests {
                     RecordChoice {
                         value: "to_try".to_owned(),
                         label: "🔖 To try".to_owned(),
+                        parent: None,
                     },
                     RecordChoice {
                         value: "done".to_owned(),
                         label: "✅ Done".to_owned(),
+                        parent: None,
                     },
                 ]),
                 required: true,
@@ -181,10 +183,12 @@ mod tests {
             RecordChoice {
                 value: "to_watch".to_owned(),
                 label: "🔖 To watch".to_owned(),
+                parent: None,
             },
             RecordChoice {
                 value: "watched".to_owned(),
                 label: "✅ Watched".to_owned(),
+                parent: None,
             },
         ]);
         assert_eq!(

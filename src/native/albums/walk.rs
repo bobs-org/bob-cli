@@ -918,6 +918,7 @@ mod tests {
             .map(|choice| RecordChoice {
                 value: choice["value"].as_str().expect("value").to_owned(),
                 label: choice["label"].as_str().expect("label").to_owned(),
+                parent: None,
             })
             .collect();
         RecordField {
@@ -1055,6 +1056,7 @@ mod tests {
             kind: FieldKind::Choices(
                 (0..count)
                     .map(|index| RecordChoice {
+                        parent: None,
                         value: format!("c{index}"),
                         label: format!("C{index}"),
                     })

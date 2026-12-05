@@ -751,6 +751,17 @@ choices, links, and URLs use string properties; dates and numbers have their own
 storage kinds. Scalar and list use must also agree. Choice sets may differ
 between types.
 
+### Choice outlines
+
+A choice of a single-value `Choices` field may name another choice of the same
+field as its `parent`: `key: {label, parent}` in block or flow style (a bare
+`key: label` stays a root). Records keep their flat key. An invalid outline
+holds only that field's tracks — no creates, updates, or deletes — and emits
+`album_choice_parent_invalid` (unknown or self parent, cycle, `parent` on a
+`list: true` field, non-string `parent`, depth beyond 16). Declare each child
+under its parent. Track keys ending in `.md` are path-unsafe, as is any
+descendant of a path-unsafe choice.
+
 ## Field kinds
 
 | Kind | Accepted values | Written representation |

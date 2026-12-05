@@ -74,6 +74,7 @@ struct TrackFieldReport {
     label: String,
     list: bool,
     tracks: usize,
+    held: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +156,7 @@ impl AlbumTracksReport {
                 "label": field.label,
                 "list": field.list,
                 "tracks": field.tracks,
+                "held": field.held,
             })).collect::<Vec<_>>(),
             "total": self.total,
             "counts": {
@@ -283,12 +285,24 @@ pub(crate) fn plan_tracks(
         }
     };
     let fields = effective_track_fields(declaration);
+    // Held outlines plan no edits or removals; their files stay guarded
+    // but never classify as orphans.
+    let held_fields: std::collections::HashSet<String> = fields
+        .iter()
+        .filter(|field| declaration.is_outline_held(&field.key))
+        .map(|field| field.key.clone())
+        .collect();
+    let live_fields: Vec<&crate::native::records::schema::RecordField> = fields
+        .iter()
+        .filter(|field| !held_fields.contains(&field.key))
+        .copied()
+        .collect();
     let walk_paths = walk_order
         .iter()
         .map(|stem| format!("{}/{stem}.md", declaration.stem))
         .collect::<Vec<_>>();
     let memberships =
-        project_track_membership(fields.as_slice(), records, &walk_paths);
+        project_track_membership(live_fields.as_slice(), records, &walk_paths);
     let all_records_by_path = records
         .iter()
         .filter_map(|record| {
@@ -319,6 +333,16 @@ pub(crate) fn plan_tracks(
         let FieldKind::Choices(_) = &field.kind else {
             continue;
         };
+        if held_fields.contains(&field.key) {
+            result.report.fields.push(TrackFieldReport {
+                key: field.key.clone(),
+                label: field.label.clone(),
+                list: field.list,
+                tracks: 0,
+                held: true,
+            });
+            continue;
+        }
         let field_memberships = memberships
             .iter()
             .filter(|membership| membership.field == field.key)
@@ -350,6 +374,7 @@ pub(crate) fn plan_tracks(
             label: field.label.clone(),
             list: field.list,
             tracks,
+            held: false,
         });
     }
 
@@ -458,6 +483,16 @@ pub(crate) fn plan_tracks(
 
     for (path, bytes) in existing {
         if expected.contains(&path) {
+            continue;
+        }
+        // Held fields guard their subtree: never classify as orphans.
+        // The bytes were already added as read dependencies above.
+        if path
+            .components()
+            .nth(2)
+            .and_then(|field| field.as_os_str().to_str())
+            .is_some_and(|field| held_fields.contains(field))
+        {
             continue;
         }
         let path_text = slash(&path);
@@ -657,4 +692,116 @@ fn read_track_files(
 
 fn slash(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::albums::parse_album_declaration;
+    use std::collections::HashMap;
+
+    fn declaration(text: &str) -> AlbumDeclaration {
+        parse_album_declaration(Path::new("eat.md"), text)
+            .expect("album declaration")
+    }
+
+    #[test]
+    fn held_field_reports_held_and_plans_no_edits_or_orphans() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let vault_root = temp.path();
+        // Album with one healthy field and one held (unknown parent) field.
+        let text = concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "record:\n",
+            "  noun: spot\n",
+            "  fields:\n",
+            "    ok: {values: {a: A}}\n",
+            "    bad:\n",
+            "      values:\n",
+            "        child: {label: Child, parent: missing}\n",
+            "---\n",
+        );
+        let decl = declaration(text);
+        assert!(decl.is_outline_held("bad"));
+        assert!(!decl.is_outline_held("ok"));
+
+        // Existing files: healthy track missing (to be created), held field
+        // has a bob-written page that would otherwise be an orphan plus a
+        // stale-kept file.
+        std::fs::create_dir_all(vault_root.join("eat/tracks/bad"))
+            .expect("mkdir");
+        let orphan_bytes =
+            b"---\nparent: \"[[eat]]\"\ntype: \"[[track]]\"\n---\n\n# Stale\n\n<!-- bob:track v1 sha256:dead -->\n".to_vec();
+        std::fs::write(
+            vault_root.join("eat/tracks/bad/stale.md"),
+            &orphan_bytes,
+        )
+        .expect("write");
+        // A handmade file under the held field must also be left alone.
+        std::fs::write(
+            vault_root.join("eat/tracks/bad/notes.md"),
+            b"# notes\n",
+        )
+        .expect("write");
+
+        let plan =
+            plan_tracks(&decl, &[], &[], &HashMap::new(), vault_root, false);
+        // Held field reports tracks: 0, held: true, no items.
+        let bad = plan
+            .report
+            .fields
+            .iter()
+            .find(|field| field.key == "bad")
+            .expect("bad field");
+        assert!(bad.held);
+        assert_eq!(bad.tracks, 0);
+        let ok = plan
+            .report
+            .fields
+            .iter()
+            .find(|field| field.key == "ok")
+            .expect("ok field");
+        assert!(!ok.held);
+        // No edits or removals touch the held subtree.
+        assert!(
+            plan.edits
+                .iter()
+                .all(|edit| !slash(&edit.edit.path)
+                    .starts_with("eat/tracks/bad/")),
+            "{:?}",
+            plan.edits
+                .iter()
+                .map(|edit| slash(&edit.edit.path))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            plan.removals.is_empty(),
+            "{:?}",
+            plan.removals
+                .iter()
+                .map(|removal| removal.target.clone())
+                .collect::<Vec<_>>()
+        );
+        // Held files are guarded as read dependencies, never orphans.
+        assert!(plan.report.orphans.is_empty());
+        // The held bytes are still on disk untouched.
+        assert_eq!(
+            std::fs::read(vault_root.join("eat/tracks/bad/stale.md"))
+                .expect("read"),
+            orphan_bytes,
+        );
+        // Healthy field still syncs (one missing track).
+        assert!(plan
+            .edits
+            .iter()
+            .any(|edit| slash(&edit.edit.path) == "eat/tracks/ok/a.md"),);
+        // JSON carries the held flag.
+        let json = plan.report.to_json();
+        let fields = json["fields"].as_array().unwrap();
+        let bad_json =
+            fields.iter().find(|field| field["key"] == "bad").unwrap();
+        assert_eq!(bad_json["held"], true);
+        assert_eq!(bad_json["tracks"], 0);
+    }
 }

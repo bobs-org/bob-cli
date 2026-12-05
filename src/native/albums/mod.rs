@@ -35,9 +35,12 @@ use crate::native::{
         frontmatter_is_album, frontmatter_top_level_value, parse_frontmatter,
         trim_yaml_scalar, Frontmatter,
     },
-    records::schema::{
-        parse_album_record_schema, AlbumRecordSchemaParse, FieldKind,
-        RecordDiagnostic, RecordType,
+    records::{
+        choice_outline::{ChoiceOutline, OutlineProblem},
+        schema::{
+            parse_album_record_schema, AlbumRecordSchemaParse, FieldKind,
+            RecordDiagnostic, RecordType,
+        },
     },
 };
 
@@ -86,6 +89,17 @@ pub(crate) enum TrackSelection {
     Invalid,
 }
 
+/// Effective per-field outline state for a Choices field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OutlineStatus {
+    /// No parent is declared; the field reads flat in declared order.
+    Flat,
+    /// A valid nested outline.
+    Outlined(ChoiceOutline),
+    /// An invalid outline; tracks for this field are held.
+    Held { problems: Vec<OutlineProblem> },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AlbumDeclaration {
     pub(crate) path: String,
@@ -132,6 +146,34 @@ pub(crate) struct AlbumDeclaration {
     pub(crate) record_type: Option<RecordType>,
     pub(crate) schema_diagnostic: Option<RecordDiagnostic>,
     pub(crate) findings: Vec<AlbumFinding>,
+    /// Effective outline state per Choices field key.
+    pub(crate) outlines: HashMap<String, OutlineStatus>,
+}
+
+impl AlbumDeclaration {
+    /// Effective outline for walk/index/completion/track consumers: `Some`
+    /// only when the field carries a valid nested outline. Held and flat
+    /// fields read as flat in declared order.
+    #[allow(dead_code)]
+    pub(crate) fn effective_outline(
+        &self,
+        field_key: &str,
+    ) -> Option<&ChoiceOutline> {
+        match self.outlines.get(field_key) {
+            Some(OutlineStatus::Outlined(outline)) if outline.has_nesting() => {
+                Some(outline)
+            }
+            _ => None,
+        }
+    }
+
+    /// True when the field's outline is held (invalid).
+    pub(crate) fn is_outline_held(&self, field_key: &str) -> bool {
+        matches!(
+            self.outlines.get(field_key),
+            Some(OutlineStatus::Held { .. })
+        )
+    }
 }
 
 /// Parse one type-recognized album note. `relative_path` is the vault-relative
@@ -402,6 +444,14 @@ pub(crate) fn parse_album_declaration(
         &mut findings,
     );
 
+    let outlines = build_outlines(parsed_schema.record_type.as_ref());
+    let mut outline_findings_list = outline_invalid_findings(
+        &path,
+        parsed_schema.record_type.as_ref(),
+        &outlines,
+        &line_by_path,
+    );
+
     let mut declaration = AlbumDeclaration {
         path,
         stem,
@@ -426,7 +476,9 @@ pub(crate) fn parse_album_declaration(
         record_type: parsed_schema.record_type,
         schema_diagnostic: parsed_schema.diagnostic,
         findings,
+        outlines,
     };
+    declaration.findings.append(&mut outline_findings_list);
     declaration
         .findings
         .extend(track_key_findings(&declaration, &line_by_path));
@@ -548,9 +600,175 @@ fn tracks_invalid_finding(path: &str, key_line: Option<usize>) -> AlbumFinding {
     )
 }
 
+/// Build the effective per-field outline state: one [`ChoiceOutline`]
+/// per Choices field, or a held state when the outline is invalid.
+fn build_outlines(
+    record_type: Option<&RecordType>,
+) -> HashMap<String, OutlineStatus> {
+    let mut outlines = HashMap::new();
+    let Some(record_type) = record_type else {
+        return outlines;
+    };
+    for field in &record_type.fields {
+        let FieldKind::Choices(choices) = &field.kind else {
+            continue;
+        };
+        // Outline validation runs for every Choices field, including list
+        // fields (any parent holds) and flat fields (no parents: Flat).
+        match ChoiceOutline::build(&field.key, choices, field.list) {
+            Ok(outline) => {
+                if outline.has_nesting() {
+                    outlines.insert(
+                        field.key.clone(),
+                        OutlineStatus::Outlined(outline),
+                    );
+                } else {
+                    outlines.insert(field.key.clone(), OutlineStatus::Flat);
+                }
+            }
+            Err(problems) => {
+                outlines.insert(
+                    field.key.clone(),
+                    OutlineStatus::Held { problems },
+                );
+            }
+        }
+    }
+    outlines
+}
+
+/// One `album_choice_parent_invalid` warning per outline problem. The
+/// `key_path` names the offending `parent` sub-key with the physical line
+/// when known. Every message names the case and the fix, and suggests the
+/// authoring convention "declare each child under its parent".
+fn outline_invalid_findings(
+    path: &str,
+    record_type: Option<&RecordType>,
+    outlines: &HashMap<String, OutlineStatus>,
+    line_by_path: &HashMap<String, usize>,
+) -> Vec<AlbumFinding> {
+    let mut out = Vec::new();
+    let Some(record_type) = record_type else {
+        return out;
+    };
+    // Other fields' keys for the cross-field hint.
+    let mut keys_by_field: HashMap<&str, Vec<&str>> = HashMap::new();
+    for field in &record_type.fields {
+        if let FieldKind::Choices(choices) = &field.kind {
+            keys_by_field.insert(
+                field.key.as_str(),
+                choices.iter().map(|choice| choice.value.as_str()).collect(),
+            );
+        }
+    }
+    for field in &record_type.fields {
+        let FieldKind::Choices(_) = &field.kind else {
+            continue;
+        };
+        let Some(OutlineStatus::Held { problems }) = outlines.get(&field.key)
+        else {
+            continue;
+        };
+        // Deduplicate cycle reports that share the same chain shape is
+        // handled in ChoiceOutline; emit one finding per problem here.
+        for problem in problems {
+            let (key, message) = match problem {
+                OutlineProblem::UnknownParent { key, parent } => {
+                    let mut message = format!(
+                        "choice {key:?} names unknown parent {parent:?} in field {:?}; declare each child under its parent",
+                        field.key
+                    );
+                    // Hint when another field declares the key.
+                    for (other_key, keys) in &keys_by_field {
+                        if *other_key != field.key.as_str()
+                            && keys.contains(&parent.as_str())
+                        {
+                            message = format!(
+                                "choice {key:?} names unknown parent {parent:?} in field {:?} (field {other_key:?} declares {parent:?}; parents stay in one field); declare each child under its parent",
+                                field.key
+                            );
+                            break;
+                        }
+                    }
+                    (key.clone(), message)
+                }
+                OutlineProblem::SelfParent { key } => (
+                    key.clone(),
+                    format!(
+                        "choice {key:?} cannot be its own parent in field {:?}; declare each child under its parent",
+                        field.key
+                    ),
+                ),
+                OutlineProblem::Cycle { chain } => {
+                    // Find one member key for the key_path (first member).
+                    let key = chain.first().cloned().unwrap_or_default();
+                    (
+                        key,
+                        format!(
+                            "choice outline in field {:?} has a cycle {}; parents must form a tree; declare each child under its parent",
+                            field.key,
+                            chain.join(" → "),
+                        ),
+                    )
+                }
+                OutlineProblem::ListField { key } => (
+                    key.clone(),
+                    format!(
+                        "choice {key:?} in field {:?} names a parent but outlines need a single-value field (list: true cannot nest); declare each child under its parent",
+                        field.key
+                    ),
+                ),
+                OutlineProblem::NonStringParent { key, kind } => (
+                    key.clone(),
+                    format!(
+                        "choice {key:?} parent in field {:?} must be a string; got {kind}; declare each child under its parent",
+                        field.key
+                    ),
+                ),
+                OutlineProblem::TooDeep { key, chain } => (
+                    key.clone(),
+                    format!(
+                        "choice {key:?} in field {:?} exceeds the depth cap of {} ({}); keep outlines to 2–3 levels; declare each child under its parent",
+                        field.key,
+                        crate::native::records::choice_outline::MAX_OUTLINE_DEPTH,
+                        chain.join(" → "),
+                    ),
+                ),
+            };
+            let key_path =
+                format!("record.fields.{}.values.{key}.parent", field.key);
+            // Cycle findings point at the first member's parent sub-key;
+            // fall back to the choice key and then the field line.
+            let choice_path =
+                format!("record.fields.{}.values.{key}", field.key);
+            let line = line_by_path
+                .get(&key_path)
+                .copied()
+                .or_else(|| line_by_path.get(&choice_path).copied())
+                .or_else(|| {
+                    // Flow-style values lines are skipped by key_line_map;
+                    // fall back to the field key line.
+                    line_by_path
+                        .get(&format!("record.fields.{}", field.key))
+                        .copied()
+                });
+            out.push(finding(
+                "album_choice_parent_invalid",
+                AlbumIssueSeverity::Warning,
+                path,
+                line,
+                Some(key_path),
+                message,
+            ));
+        }
+    }
+    out
+}
+
 /// One `album_track_key_unsafe` warning per declared choice key of every
-/// effective track field that is not path-safe (reserved characters or an
-/// ASCII case-twin in the same field). The track for that key is skipped.
+/// effective track field that is not path-safe (reserved characters, a
+/// `.md` suffix, or an ASCII case-twin in the same field), plus one per
+/// descendant of a path-unsafe choice. The track for that key is skipped.
 fn track_key_findings(
     declaration: &AlbumDeclaration,
     line_by_path: &HashMap<String, usize>,
@@ -563,12 +781,28 @@ fn track_key_findings(
             continue;
         };
         for choice in choices {
-            if crate::native::albums::tracks::track_key_is_path_safe(
+            if crate::native::albums::tracks::track_key_is_effectively_safe(
                 field,
                 &choice.value,
             ) {
                 continue;
             }
+            // Name the unsafe ancestor when this key descends from one.
+            let unsafe_ancestor =
+                crate::native::albums::tracks::unsafe_outline_ancestor(
+                    field,
+                    &choice.value,
+                );
+            let message = match unsafe_ancestor {
+                Some(ancestor) if ancestor != choice.value => format!(
+                    "track key {:?} in field {:?} descends from path-unsafe {:?}; this track is skipped",
+                    choice.value, field.key, ancestor
+                ),
+                _ => format!(
+                    "track key {:?} in field {:?} is not path-safe; this track is skipped",
+                    choice.value, field.key
+                ),
+            };
             out.push(finding(
                 "album_track_key_unsafe",
                 AlbumIssueSeverity::Warning,
@@ -586,10 +820,7 @@ fn track_key_findings(
                     "record.fields.{}.values.{}",
                     field.key, choice.value
                 )),
-                format!(
-                    "track key {:?} in field {:?} is not path-safe; this track is skipped",
-                    choice.value, field.key
-                ),
+                message,
             ));
         }
     }
@@ -1888,5 +2119,148 @@ mod tests {
         assert!(tracks_findings(&declaration, "album_schema_invalid")
             .iter()
             .any(|finding| finding.severity == AlbumIssueSeverity::Error));
+    }
+
+    fn outline_album(fields_yaml: &str) -> super::AlbumDeclaration {
+        parse(&format!(
+            "---\ntype: [[album]]\nrecord:\n  noun: spot\n  fields:\n{fields_yaml}---\n"
+        ))
+    }
+
+    #[test]
+    fn valid_outline_builds_and_exposes_effective_outline() {
+        let declaration = outline_album(
+            "    status:\n      values:\n        intro: Intro\n        what: What\n        macros: {label: Macros, parent: what}\n",
+        );
+        assert!(declaration.schema_diagnostic.is_none());
+        assert!(!declaration.is_outline_held("status"));
+        let outline =
+            declaration.effective_outline("status").expect("outlined");
+        assert!(outline.has_nesting());
+        let order: Vec<&str> = outline
+            .preorder()
+            .iter()
+            .map(|node| node.key.as_str())
+            .collect();
+        assert_eq!(order, ["intro", "what", "macros"]);
+        assert!(tracks_findings(&declaration, "album_choice_parent_invalid")
+            .is_empty());
+    }
+
+    #[test]
+    fn flat_field_has_no_effective_outline() {
+        let declaration = outline_album("    status: {values: {a: A, b: B}}\n");
+        assert!(!declaration.is_outline_held("status"));
+        assert!(declaration.effective_outline("status").is_none());
+    }
+
+    #[test]
+    fn every_invalid_outline_holds_with_parent_key_path() {
+        let cases = [
+            (
+                "unknown parent",
+                "    status:\n      values:\n        child: {label: Child, parent: missing}\n",
+                "child",
+                "missing",
+            ),
+            (
+                "self parent",
+                "    status:\n      values:\n        a: {label: A, parent: a}\n",
+                "a",
+                "a",
+            ),
+            (
+                "cycle",
+                "    status:\n      values:\n        a: {label: A, parent: c}\n        b: {label: B, parent: a}\n        c: {label: C, parent: b}\n",
+                "a",
+                "cycle",
+            ),
+            (
+                "list field",
+                "    status:\n      list: true\n      values:\n        child: {label: Child, parent: root}\n        root: Root\n",
+                "child",
+                "list",
+            ),
+            (
+                "non-string parent",
+                "    status:\n      values:\n        child: {label: Child, parent: 42}\n        root: Root\n",
+                "child",
+                "number",
+            ),
+        ];
+        for (name, fields_yaml, key, hint) in cases {
+            let declaration = outline_album(fields_yaml);
+            assert!(declaration.is_outline_held("status"), "case: {name}");
+            assert!(
+                declaration.effective_outline("status").is_none(),
+                "case: {name}"
+            );
+            let findings =
+                tracks_findings(&declaration, "album_choice_parent_invalid");
+            assert!(!findings.is_empty(), "case: {name}");
+            for finding in &findings {
+                assert_eq!(
+                    finding.key_path.as_deref(),
+                    Some(
+                        format!("record.fields.status.values.{key}.parent")
+                            .as_str()
+                    ),
+                    "case: {name}"
+                );
+                assert!(
+                    finding.message.contains("declare each child under"),
+                    "case: {name}: {}",
+                    finding.message
+                );
+            }
+            // The message names the case-specific hint.
+            assert!(
+                findings
+                    .iter()
+                    .any(|finding| finding.message.contains(hint)),
+                "case: {name} should name {hint:?}: {:?}",
+                findings
+                    .iter()
+                    .map(|finding| &finding.message)
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn deep_chain_beyond_cap_holds() {
+        let mut yaml =
+            "    status:\n      values:\n        n0: N0\n".to_owned();
+        for index in 1..=18 {
+            yaml.push_str(&format!(
+                "        n{index}: {{label: N{index}, parent: n{}}}\n",
+                index - 1
+            ));
+        }
+        let declaration = outline_album(&yaml);
+        assert!(declaration.is_outline_held("status"));
+        let findings =
+            tracks_findings(&declaration, "album_choice_parent_invalid");
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.message.contains("16")),
+            "{:?}",
+            findings
+                .iter()
+                .map(|finding| &finding.message)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn unknown_parent_in_other_field_hints_single_field_rule() {
+        let declaration = outline_album(
+            "    a: {values: {shared: Shared}}\n    status:\n      values:\n        child: {label: Child, parent: shared}\n",
+        );
+        let findings =
+            tracks_findings(&declaration, "album_choice_parent_invalid");
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].message.contains("parents stay in one field"));
     }
 }

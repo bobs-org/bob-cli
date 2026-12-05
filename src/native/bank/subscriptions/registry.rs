@@ -1062,6 +1062,7 @@ mod tests {
                     .map(|(value, label)| RecordChoice {
                         value: (*value).to_owned(),
                         label: (*label).to_owned(),
+                        parent: None,
                     })
                     .collect(),
             ),

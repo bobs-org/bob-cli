@@ -5,6 +5,7 @@
 
 pub(crate) mod catalog;
 pub(crate) mod check;
+pub(crate) mod choice_outline;
 pub(crate) mod cli;
 pub(crate) mod context;
 pub(crate) mod fingerprint;
@@ -23,6 +24,10 @@ pub(crate) mod tidy;
 pub(crate) use catalog::{
     staged_record, FolderIndex, IndexedField, IndexedFieldValue, IndexedRecord,
     NearValueHint, RecordCatalog, StemLookup, ValueSuggestion,
+};
+#[allow(unused_imports)]
+pub(crate) use choice_outline::{
+    ChoiceOutline, OutlineNode, OutlineProblem, MAX_OUTLINE_DEPTH,
 };
 #[allow(unused_imports)]
 pub(crate) use fingerprint::{
@@ -46,8 +51,10 @@ pub(crate) use render::{
 };
 #[allow(unused_imports)]
 pub(crate) use schema::{
+    choice_label_from_yaml, choice_parent_is_invalid_sentinel,
+    effective_choice_parent, invalid_parent_kind, invalid_parent_sentinel,
     record_value_json, FieldInputState, FieldKind, RecordChoice, RecordDate,
     RecordDiagnostic, RecordDiagnosticCode, RecordField, RecordFieldInput,
     RecordScalar, RecordType, RecordValue, RecordsConfig, ValidatedFieldInput,
-    IDENTITY_FIELD_NAMES,
+    IDENTITY_FIELD_NAMES, INVALID_PARENT_SENTINEL,
 };
