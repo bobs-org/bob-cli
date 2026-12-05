@@ -31,12 +31,19 @@ pub(crate) use render::{
 };
 
 /// One declared track value plus its member records in canonical walk order.
+///
+/// `members` is inclusive: every record whose validated value is the page's
+/// choice or any descendant (scalar outline fields only; list fields keep
+/// today's direct behaviour). `direct_members` holds only the records whose
+/// value is exactly the page's choice; the chapter body renders those until
+/// `chapter_pages` inlines the subtree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TrackMembership {
     pub(crate) field: String,
     pub(crate) value: String,
     pub(crate) label: String,
     pub(crate) members: Vec<GroupingRecord>,
+    pub(crate) direct_members: Vec<GroupingRecord>,
 }
 
 /// Choices fields that mint tracks, in schema order: every Choices field by
@@ -207,7 +214,13 @@ pub(crate) fn track_key_is_effectively_safe(
 /// it (list, deduplicated); unparseable or undeclared values join nothing,
 /// and a record invalid in an unrelated field still joins through the
 /// fields that validate.
+///
+/// Scalar outline fields mint inclusive members: every record whose value
+/// is the key or any descendant, in pre-order. List fields keep today's
+/// direct behaviour. Entries follow field schema order, then pre-order
+/// within each field (declared order for flat fields).
 pub(crate) fn project_track_membership(
+    declaration: &AlbumDeclaration,
     fields: &[&crate::native::records::schema::RecordField],
     records: &[GroupingRecord],
     walk_order: &[String],
@@ -219,46 +232,121 @@ pub(crate) fn project_track_membership(
         .collect();
     let mut out = Vec::new();
     for field in fields {
-        let FieldKind::Choices(choices) = &field.kind else {
+        let FieldKind::Choices(_) = &field.kind else {
             continue;
         };
-        for choice in choices {
-            if !track_key_is_effectively_safe(field, &choice.value) {
+        let outline = declaration.effective_outline(&field.key);
+        // Pre-order within the field: outline pre-order when nested,
+        // declared choice order when flat.
+        let ordered: Vec<(String, String)> = match outline {
+            Some(outline) if !field.list => outline
+                .preorder()
+                .iter()
+                .map(|node| (node.key.clone(), node.label.clone()))
+                .collect(),
+            _ => match &field.kind {
+                FieldKind::Choices(choices) => choices
+                    .iter()
+                    .map(|choice| (choice.value.clone(), choice.label.clone()))
+                    .collect(),
+                _ => Vec::new(),
+            },
+        };
+        for (key, label) in ordered {
+            if !track_key_is_effectively_safe(field, &key) {
                 continue;
             }
-            let mut members: Vec<GroupingRecord> = records
+            let mut direct_members: Vec<GroupingRecord> = records
                 .iter()
-                .filter(|record| {
-                    record_joins_track(field, record, &choice.value)
-                })
+                .filter(|record| record_joins_track(field, record, &key))
                 .cloned()
                 .collect();
-            members.sort_by(|left, right| {
-                position
-                    .get(left.path.as_str())
-                    .copied()
-                    .unwrap_or(usize::MAX)
-                    .cmp(
-                        &position
-                            .get(right.path.as_str())
-                            .copied()
-                            .unwrap_or(usize::MAX),
-                    )
-                    .then_with(|| {
-                        crate::native::albums::grouping::title_order(
-                            left, right,
+            let mut members: Vec<GroupingRecord> = match outline {
+                Some(outline) if !field.list => records
+                    .iter()
+                    .filter(|record| {
+                        record_joins_track_inclusive(
+                            declaration,
+                            field,
+                            outline,
+                            record,
+                            &key,
                         )
                     })
-            });
+                    .cloned()
+                    .collect(),
+                _ => direct_members.clone(),
+            };
+            for members in [&mut members, &mut direct_members] {
+                members.sort_by(|left, right| {
+                    position
+                        .get(left.path.as_str())
+                        .copied()
+                        .unwrap_or(usize::MAX)
+                        .cmp(
+                            &position
+                                .get(right.path.as_str())
+                                .copied()
+                                .unwrap_or(usize::MAX),
+                        )
+                        .then_with(|| {
+                            crate::native::albums::grouping::title_order(
+                                left, right,
+                            )
+                        })
+                });
+            }
             out.push(TrackMembership {
                 field: field.key.clone(),
-                value: choice.value.clone(),
-                label: choice.label.clone(),
+                value: key,
+                label,
                 members,
+                direct_members,
             });
         }
     }
     out
+}
+
+/// The record's validated scalar choice for `field`, when it holds one.
+fn record_scalar_choice(
+    field: &crate::native::records::schema::RecordField,
+    record: &GroupingRecord,
+) -> Option<String> {
+    let (_, value) =
+        record.fields.iter().find(|(name, _)| name == &field.key)?;
+    let IndexedFieldValue::Scalar(text) = value else {
+        return None;
+    };
+    if text.trim().is_empty() {
+        return None;
+    }
+    let today = NaiveDate::from_ymd_opt(1970, 1, 1).expect("epoch");
+    let validated =
+        validate_literal_values(field, &vec![text.clone()], today).ok()?;
+    match validated {
+        RecordValue::Scalar(RecordScalar::Choice(choice)) => Some(choice),
+        _ => None,
+    }
+}
+
+/// Whether one record belongs to one track value inclusively: its scalar
+/// value is the key or any descendant of the key in `outline`. List fields
+/// never use this path; they keep direct membership.
+fn record_joins_track_inclusive(
+    _declaration: &AlbumDeclaration,
+    _field: &crate::native::records::schema::RecordField,
+    outline: &crate::native::records::choice_outline::ChoiceOutline,
+    record: &GroupingRecord,
+    key: &str,
+) -> bool {
+    let Some(value) = record_scalar_choice(_field, record) else {
+        return false;
+    };
+    if value == key {
+        return true;
+    }
+    outline.is_descendant(&value, key)
 }
 
 /// Whether one record belongs to one track value: its stored value for the
@@ -305,9 +393,53 @@ fn record_joins_track(
     }
 }
 
-/// Canonical track path: `<stem>/tracks/<field>/<key>.md`.
-pub(crate) fn track_path(stem: &str, field: &str, key: &str) -> PathBuf {
-    PathBuf::from(format!("{stem}/tracks/{field}/{key}.md"))
+/// Canonical track path: `<stem>/tracks/<field>/<key>.md` for roots and
+/// `<stem>/tracks/<field>/<ancestors…>/<key>.md` for subtracks. `ancestors`
+/// are choice keys, root first.
+pub(crate) fn track_path(
+    stem: &str,
+    field: &str,
+    ancestors: &[String],
+    key: &str,
+) -> PathBuf {
+    let mut path = PathBuf::from(format!("{stem}/tracks/{field}"));
+    for ancestor in ancestors {
+        path.push(ancestor);
+    }
+    path.push(format!("{key}.md"));
+    path
+}
+
+/// Vault-relative link target for a track page (no `.md` suffix), mirroring
+/// [`track_path`] without the file extension.
+pub(crate) fn track_link(
+    stem: &str,
+    field: &str,
+    ancestors: &[String],
+    key: &str,
+) -> String {
+    let mut link = format!("{stem}/tracks/{field}");
+    for ancestor in ancestors {
+        link.push('/');
+        link.push_str(ancestor);
+    }
+    link.push('/');
+    link.push_str(key);
+    link
+}
+
+/// Ancestor keys for a track value, root first; empty for roots and flat
+/// fields. Falls back to no ancestors when the outline is absent.
+pub(crate) fn track_ancestors(
+    declaration: &AlbumDeclaration,
+    field_key: &str,
+    key: &str,
+) -> Vec<String> {
+    declaration
+        .effective_outline(field_key)
+        .and_then(|outline| outline.node(key))
+        .map(|node| node.ancestors.clone())
+        .unwrap_or_default()
 }
 
 /// Whether a vault-relative path sits under a root album's `tracks/`
@@ -678,8 +810,12 @@ mod tests {
         ];
         let order: Vec<String> =
             records.iter().map(|record| record.path.clone()).collect();
-        let membership =
-            project_track_membership(&[status, slot], &records, &order);
+        let membership = project_track_membership(
+            &declaration,
+            &[status, slot],
+            &records,
+            &order,
+        );
 
         let liked = membership
             .iter()
@@ -744,7 +880,8 @@ mod tests {
             "eat/a.md".to_owned(),
             "eat/b.md".to_owned(),
         ];
-        let membership = project_track_membership(&[status], &records, &order);
+        let membership =
+            project_track_membership(&declaration, &[status], &records, &order);
         let liked = membership
             .iter()
             .find(|entry| entry.value == "liked")
@@ -781,7 +918,8 @@ mod tests {
         assert_eq!(order[0], "eat/c.md");
         let fields = effective_track_fields(&declaration);
         let status = fields.iter().find(|field| field.key == "status").unwrap();
-        let membership = project_track_membership(&[status], &records, &order);
+        let membership =
+            project_track_membership(&declaration, &[status], &records, &order);
         let liked = membership
             .iter()
             .find(|entry| entry.value == "liked")
@@ -876,9 +1014,164 @@ mod tests {
     #[test]
     fn canonical_track_path_is_album_tracks_field_key() {
         assert_eq!(
-            track_path("eat", "status", "liked"),
+            track_path("eat", "status", &[], "liked"),
             PathBuf::from("eat/tracks/status/liked.md")
         );
+        assert_eq!(
+            track_path("eat", "section", &["what".to_owned()], "macros"),
+            PathBuf::from("eat/tracks/section/what/macros.md")
+        );
+        assert_eq!(
+            track_link("eat", "section", &["what".to_owned()], "macros"),
+            "eat/tracks/section/what/macros"
+        );
+    }
+
+    #[test]
+    fn nested_outline_mints_preorder_inclusive_membership() {
+        let declaration = parse_album_declaration(
+            Path::new("eat.md"),
+            concat!(
+                "---\n",
+                "type: [[album]]\n",
+                "record:\n",
+                "  noun: spot\n",
+                "  fields:\n",
+                "    section:\n",
+                "      label: Section\n",
+                "      values:\n",
+                "        intro: Intro\n",
+                "        what: What\n",
+                "        macros: {label: Macros, parent: what}\n",
+                "        tools: {label: Tools, parent: what}\n",
+                "        automation: {label: Automation, parent: macros}\n",
+                "---\n",
+            ),
+        )
+        .expect("nested album");
+        assert!(!declaration.is_outline_held("section"));
+        let outline =
+            declaration.effective_outline("section").expect("outlined");
+        assert!(outline.has_nesting());
+        let fields = effective_track_fields(&declaration);
+        let section = fields
+            .iter()
+            .find(|field| field.key == "section")
+            .expect("section field");
+        let records = vec![
+            record("r_intro", "Intro", vec![("section", scalar("intro"))]),
+            record("r_what", "What", vec![("section", scalar("what"))]),
+            record("r_macros", "Macros", vec![("section", scalar("macros"))]),
+            record("r_tools", "Tools", vec![("section", scalar("tools"))]),
+            record("r_auto", "Auto", vec![("section", scalar("automation"))]),
+        ];
+        let order: Vec<String> =
+            records.iter().map(|record| record.path.clone()).collect();
+        let membership = project_track_membership(
+            &declaration,
+            &[section],
+            &records,
+            &order,
+        );
+        // Pre-order: intro, what, macros, automation, tools.
+        assert_eq!(
+            membership
+                .iter()
+                .map(|entry| entry.value.as_str())
+                .collect::<Vec<_>>(),
+            ["intro", "what", "macros", "automation", "tools"]
+        );
+        let by_key = |key: &str| {
+            membership.iter().find(|entry| entry.value == key).unwrap()
+        };
+        // Inclusive members plus a direct count, in album walk order.
+        assert_eq!(
+            by_key("what")
+                .members
+                .iter()
+                .map(|member| member.stem.as_str())
+                .collect::<Vec<_>>(),
+            ["r_what", "r_macros", "r_tools", "r_auto"]
+        );
+        assert_eq!(by_key("what").direct_members.len(), 1);
+        assert_eq!(
+            by_key("macros")
+                .members
+                .iter()
+                .map(|member| member.stem.as_str())
+                .collect::<Vec<_>>(),
+            ["r_macros", "r_auto"]
+        );
+        assert_eq!(by_key("macros").direct_members.len(), 1);
+        assert_eq!(by_key("automation").direct_members.len(), 1);
+        assert_eq!(
+            by_key("automation")
+                .members
+                .iter()
+                .map(|member| member.stem.as_str())
+                .collect::<Vec<_>>(),
+            ["r_auto"]
+        );
+        // Direct bodies stay direct-only.
+        assert_eq!(
+            by_key("what")
+                .direct_members
+                .iter()
+                .map(|member| member.stem.as_str())
+                .collect::<Vec<_>>(),
+            ["r_what"]
+        );
+        // Nested paths encode ancestry.
+        assert_eq!(
+            track_path(
+                "eat",
+                "section",
+                &track_ancestors(&declaration, "section", "automation"),
+                "automation",
+            ),
+            PathBuf::from("eat/tracks/section/what/macros/automation.md")
+        );
+        assert_eq!(
+            track_ancestors(&declaration, "section", "automation"),
+            vec!["what".to_owned(), "macros".to_owned()]
+        );
+        assert!(track_ancestors(&declaration, "section", "intro").is_empty());
+    }
+
+    #[test]
+    fn list_fields_keep_direct_membership_when_outlined() {
+        // `parent` on a list field holds the outline, so the field reads
+        // flat and keeps today's direct behaviour.
+        let declaration = parse_album_declaration(
+            Path::new("eat.md"),
+            concat!(
+                "---\n",
+                "type: [[album]]\n",
+                "record:\n",
+                "  noun: spot\n",
+                "  fields:\n",
+                "    slot: {list: true, values: {morning: Morning, evening: Evening}}\n",
+                "---\n",
+            ),
+        )
+        .expect("list album");
+        let fields = effective_track_fields(&declaration);
+        let slot = fields.iter().find(|field| field.key == "slot").unwrap();
+        let records = vec![
+            record("a", "A", vec![("slot", list(&["morning"]))]),
+            record("b", "B", vec![("slot", list(&["morning", "evening"]))]),
+        ];
+        let order: Vec<String> =
+            records.iter().map(|record| record.path.clone()).collect();
+        let membership =
+            project_track_membership(&declaration, &[slot], &records, &order);
+        let morning = membership
+            .iter()
+            .find(|entry| entry.value == "morning")
+            .unwrap();
+        assert_eq!(morning.members.len(), 2);
+        assert_eq!(morning.direct_members.len(), 2);
+        assert_eq!(morning.direct_members.len(), morning.members.len());
     }
 
     #[test]

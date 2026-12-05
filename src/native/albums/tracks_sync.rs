@@ -48,6 +48,11 @@ pub(crate) struct TrackItemReport {
     pub(crate) value: String,
     pub(crate) label: String,
     pub(crate) count: usize,
+    pub(crate) direct: usize,
+    pub(crate) parent: Option<String>,
+    pub(crate) depth: usize,
+    pub(crate) ancestors: Vec<String>,
+    pub(crate) children: Vec<String>,
     pub(crate) path: String,
     pub(crate) latest: Option<String>,
     pub(crate) breakdown: Option<TrackBreakdown>,
@@ -74,6 +79,7 @@ struct TrackFieldReport {
     label: String,
     list: bool,
     tracks: usize,
+    subtracks: usize,
     held: bool,
 }
 
@@ -156,6 +162,7 @@ impl AlbumTracksReport {
                 "label": field.label,
                 "list": field.list,
                 "tracks": field.tracks,
+                "subtracks": field.subtracks,
                 "held": field.held,
             })).collect::<Vec<_>>(),
             "total": self.total,
@@ -171,6 +178,11 @@ impl AlbumTracksReport {
                 "value": item.value,
                 "label": item.label,
                 "count": item.count,
+                "direct": item.direct,
+                "parent": item.parent,
+                "depth": item.depth,
+                "ancestors": item.ancestors,
+                "children": item.children,
                 "path": item.path,
                 "state": item.state.as_str(),
                 "latest": item.latest,
@@ -301,8 +313,12 @@ pub(crate) fn plan_tracks(
         .iter()
         .map(|stem| format!("{}/{stem}.md", declaration.stem))
         .collect::<Vec<_>>();
-    let memberships =
-        project_track_membership(live_fields.as_slice(), records, &walk_paths);
+    let memberships = project_track_membership(
+        declaration,
+        live_fields.as_slice(),
+        records,
+        &walk_paths,
+    );
     let all_records_by_path = records
         .iter()
         .filter_map(|record| {
@@ -339,6 +355,7 @@ pub(crate) fn plan_tracks(
                 label: field.label.clone(),
                 list: field.list,
                 tracks: 0,
+                subtracks: 0,
                 held: true,
             });
             continue;
@@ -348,9 +365,15 @@ pub(crate) fn plan_tracks(
             .filter(|membership| membership.field == field.key)
             .collect::<Vec<_>>();
         for membership in &field_memberships {
+            let ancestors = crate::native::albums::tracks::track_ancestors(
+                declaration,
+                &membership.field,
+                &membership.value,
+            );
             let path = track_path(
                 &declaration.stem,
                 &membership.field,
+                &ancestors,
                 &membership.value,
             );
             expected.insert(path.clone());
@@ -369,11 +392,23 @@ pub(crate) fn plan_tracks(
             rendered_by_path.push((path, (*membership).clone(), rendered));
         }
         let tracks = field_memberships.len();
+        let subtracks = match declaration.effective_outline(&field.key) {
+            Some(outline) if !field.list => field_memberships
+                .iter()
+                .filter(|membership| {
+                    outline
+                        .node(&membership.value)
+                        .is_some_and(|node| node.parent.is_some())
+                })
+                .count(),
+            _ => 0,
+        };
         result.report.fields.push(TrackFieldReport {
             key: field.key.clone(),
             label: field.label.clone(),
             list: field.list,
             tracks,
+            subtracks,
             held: false,
         });
     }
@@ -441,11 +476,36 @@ pub(crate) fn plan_tracks(
                 .collect(),
             needs_status: grouping.needs_status,
         });
+        let (parent, depth, ancestors, children) = match declaration
+            .effective_outline(&membership.field)
+        {
+            Some(outline)
+                if !record_type
+                    .field(&membership.field)
+                    .is_some_and(|field| field.list) =>
+            {
+                let node = outline.node(&membership.value);
+                (
+                    node.and_then(|node| node.parent.clone()),
+                    node.map(|node| node.depth).unwrap_or(0),
+                    node.cloned()
+                        .map(|node| node.ancestors.clone())
+                        .unwrap_or_default(),
+                    node.map(|node| node.children.clone()).unwrap_or_default(),
+                )
+            }
+            _ => (None, 0, Vec::new(), Vec::new()),
+        };
         report.items.push(TrackItemReport {
             field: membership.field.clone(),
             value: membership.value.clone(),
             label: membership.label.clone(),
             count: membership.members.len(),
+            direct: membership.direct_members.len(),
+            parent,
+            depth,
+            ancestors,
+            children,
             path: path_text.clone(),
             latest: grouping.last_record,
             breakdown,
@@ -803,5 +863,233 @@ mod tests {
             fields.iter().find(|field| field["key"] == "bad").unwrap();
         assert_eq!(bad_json["held"], true);
         assert_eq!(bad_json["tracks"], 0);
+        assert_eq!(bad_json["subtracks"], 0);
+    }
+
+    fn nested_declaration() -> AlbumDeclaration {
+        declaration(concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "record:\n",
+            "  noun: spot\n",
+            "  fields:\n",
+            "    section:\n",
+            "      label: Section\n",
+            "      values:\n",
+            "        intro: Intro\n",
+            "        what: What\n",
+            "        macros: {label: Macros, parent: what}\n",
+            "        tools: {label: Tools, parent: what}\n",
+            "---\n",
+        ))
+    }
+
+    #[test]
+    fn nested_paths_json_and_repeated_sync_is_noop() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let vault_root = temp.path();
+        let decl = nested_declaration();
+        let plan =
+            plan_tracks(&decl, &[], &[], &HashMap::new(), vault_root, false);
+        // Nested paths encode ancestry.
+        let mut paths: Vec<String> = plan
+            .report
+            .items
+            .iter()
+            .map(|item| item.path.clone())
+            .collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            vec![
+                "eat/tracks/section/intro.md",
+                "eat/tracks/section/what.md",
+                "eat/tracks/section/what/macros.md",
+                "eat/tracks/section/what/tools.md",
+            ]
+        );
+        // JSON carries parent, depth, ancestors, children, direct, subtracks.
+        let json = plan.report.to_json();
+        let fields = json["fields"].as_array().unwrap();
+        let section = fields
+            .iter()
+            .find(|field| field["key"] == "section")
+            .unwrap();
+        assert_eq!(section["tracks"], 4);
+        assert_eq!(section["subtracks"], 2);
+        assert_eq!(section["held"], false);
+        let items = json["items"].as_array().unwrap();
+        let macros_json =
+            items.iter().find(|item| item["value"] == "macros").unwrap();
+        assert_eq!(macros_json["parent"], "what");
+        assert_eq!(macros_json["depth"], 1);
+        assert_eq!(macros_json["ancestors"], serde_json::json!(["what"]));
+        assert_eq!(macros_json["children"], serde_json::json!([]));
+        assert_eq!(macros_json["direct"], 0);
+        let what_json =
+            items.iter().find(|item| item["value"] == "what").unwrap();
+        assert_eq!(what_json["parent"], serde_json::Value::Null);
+        assert_eq!(what_json["depth"], 0);
+        assert_eq!(
+            what_json["children"],
+            serde_json::json!(["macros", "tools"])
+        );
+        // Items follow field order, then pre-order.
+        let order: Vec<&str> = items
+            .iter()
+            .map(|item| item["value"].as_str().unwrap())
+            .collect();
+        assert_eq!(order, vec!["intro", "what", "macros", "tools"]);
+
+        // Write every planned page, then a repeated sync plans nothing.
+        for edit in &plan.edits {
+            let absolute = vault_root.join(&edit.edit.path);
+            std::fs::create_dir_all(absolute.parent().expect("parent"))
+                .expect("mkdir");
+            std::fs::write(&absolute, &edit.edit.after).expect("write");
+        }
+        assert!(plan.removals.is_empty());
+        let again =
+            plan_tracks(&decl, &[], &[], &HashMap::new(), vault_root, false);
+        assert!(again.edits.is_empty(), "{:?}", again.edits);
+        assert!(again.removals.is_empty());
+        assert!(again
+            .report
+            .items
+            .iter()
+            .all(|item| item.state.as_str() == "current"));
+    }
+
+    #[test]
+    fn reparent_moves_subtree_and_prunes_emptied_directories() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let vault_root = temp.path();
+        // Start flat: macros beside what. The old flat page is bob-written,
+        // so a reparent must create the nested page and delete the old one
+        // in the same transaction (reads as one create plus one delete).
+        let flat = declaration(concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "record:\n",
+            "  noun: spot\n",
+            "  fields:\n",
+            "    section: {values: {what: What, macros: Macros}}\n",
+            "---\n",
+        ));
+        let flat_plan =
+            plan_tracks(&flat, &[], &[], &HashMap::new(), vault_root, false);
+        for edit in &flat_plan.edits {
+            let absolute = vault_root.join(&edit.edit.path);
+            std::fs::create_dir_all(absolute.parent().expect("parent"))
+                .expect("mkdir");
+            std::fs::write(&absolute, &edit.edit.after).expect("write");
+        }
+        assert!(vault_root.join("eat/tracks/section/macros.md").is_file());
+
+        // Reparent macros under what.
+        let nested = declaration(concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "record:\n",
+            "  noun: spot\n",
+            "  fields:\n",
+            "    section:\n",
+            "      values:\n",
+            "        what: What\n",
+            "        macros: {label: Macros, parent: what}\n",
+            "---\n",
+        ));
+        let moved =
+            plan_tracks(&nested, &[], &[], &HashMap::new(), vault_root, false);
+        assert!(
+            moved.edits.iter().any(|edit| slash(&edit.edit.path)
+                == "eat/tracks/section/what/macros.md"),
+            "{:?}",
+            moved
+                .edits
+                .iter()
+                .map(|edit| slash(&edit.edit.path))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            moved.removals.iter().any(|removal| {
+                removal.target.ends_with("eat/tracks/section/macros.md")
+            }),
+            "{:?}",
+            moved
+                .removals
+                .iter()
+                .map(|removal| removal.target.clone())
+                .collect::<Vec<_>>()
+        );
+        // Ring neighbours are rewritten (what.md gains the sibling change).
+        assert!(
+            moved
+                .edits
+                .iter()
+                .any(|edit| slash(&edit.edit.path)
+                    == "eat/tracks/section/what.md")
+        );
+    }
+
+    #[test]
+    fn hand_edited_old_page_stays_as_orphan_while_new_page_is_created() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let vault_root = temp.path();
+        let flat = declaration(concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "record:\n",
+            "  noun: spot\n",
+            "  fields:\n",
+            "    section: {values: {what: What, macros: Macros}}\n",
+            "---\n",
+        ));
+        let flat_plan =
+            plan_tracks(&flat, &[], &[], &HashMap::new(), vault_root, false);
+        for edit in &flat_plan.edits {
+            let absolute = vault_root.join(&edit.edit.path);
+            std::fs::create_dir_all(absolute.parent().expect("parent"))
+                .expect("mkdir");
+            std::fs::write(&absolute, &edit.edit.after).expect("write");
+        }
+        // Hand-edit the old flat page so it no longer carries a valid
+        // bob trailer.
+        std::fs::write(
+            vault_root.join("eat/tracks/section/macros.md"),
+            "---\ntitle: mine\n---\n\nMy notes.\n",
+        )
+        .expect("hand edit");
+
+        let nested = declaration(concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "record:\n",
+            "  noun: spot\n",
+            "  fields:\n",
+            "    section:\n",
+            "      values:\n",
+            "        what: What\n",
+            "        macros: {label: Macros, parent: what}\n",
+            "---\n",
+        ));
+        let moved =
+            plan_tracks(&nested, &[], &[], &HashMap::new(), vault_root, false);
+        // The new nested page is still created.
+        assert!(moved.edits.iter().any(|edit| slash(&edit.edit.path)
+            == "eat/tracks/section/what/macros.md"));
+        // The hand-edited old page is never deleted: it stays as an
+        // unowned orphan.
+        assert!(moved.removals.iter().all(|removal| {
+            !removal.target.ends_with("eat/tracks/section/macros.md")
+        }));
+        assert!(
+            moved.report.orphans.iter().any(|orphan| {
+                orphan.path == "eat/tracks/section/macros.md"
+                    && !orphan.bob_written
+            }),
+            "{:?}",
+            moved.report.orphans
+        );
     }
 }

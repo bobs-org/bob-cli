@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use chrono::NaiveDate;
 use sha2::{Digest, Sha256};
 
-use super::TrackMembership;
+use super::{track_ancestors, track_link, TrackMembership};
 use crate::native::{
     albums::{
         grouping::{
@@ -56,8 +56,38 @@ pub(crate) fn render_track(
         .field(&membership.field)
         .expect("track membership names a declared field");
     let album_link = yaml_string_scalar(&format!("[[{}]]", declaration.stem));
+    // Nested outline state: ancestors root-first, parent key when nested.
+    // Flat fields and list fields stay on the album hub with today's bytes.
+    let outline = if field.list {
+        None
+    } else {
+        declaration.effective_outline(&membership.field)
+    };
+    let ancestors = outline
+        .as_ref()
+        .and_then(|outline| outline.node(&membership.value))
+        .map(|node| node.ancestors.clone())
+        .unwrap_or_default();
+    let parent_key = outline
+        .as_ref()
+        .and_then(|outline| outline.node(&membership.value))
+        .and_then(|node| node.parent.clone());
+    let parent_link = match (&outline, &parent_key) {
+        (Some(_), Some(parent)) => {
+            let parent_ancestors =
+                track_ancestors(declaration, &membership.field, parent);
+            let target = track_link(
+                &declaration.stem,
+                &membership.field,
+                &parent_ancestors,
+                parent,
+            );
+            yaml_string_scalar(&format!("[[{target}]]"))
+        }
+        _ => album_link.clone(),
+    };
     let mut out = String::from("---\n");
-    out.push_str(&format!("parent: {album_link}\n"));
+    out.push_str(&format!("parent: {parent_link}\n"));
     out.push_str(&format!("type: {}\n", yaml_string_scalar("[[track]]")));
     out.push_str(&format!("album: {album_link}\n"));
     out.push_str(&format!(
@@ -68,18 +98,36 @@ pub(crate) fn render_track(
         "track_value: {}\n",
         yaml_string_scalar(&membership.value)
     ));
+    if let Some(parent) = &parent_key {
+        out.push_str(&format!(
+            "track_parent: {}\n",
+            yaml_string_scalar(parent)
+        ));
+    }
     out.push_str(&format!(
         "title: {}\n",
         yaml_string_scalar(&membership.label)
     ));
     out.push_str("aliases:\n");
-    out.push_str(&format!(
-        "  - {}\n",
-        yaml_string_scalar(&format!(
+    let alias = match &outline {
+        Some(outline) if parent_key.is_some() => {
+            let ancestor_labels = ancestors
+                .iter()
+                .filter_map(|key| outline.node(key))
+                .map(|node| node.label.as_str())
+                .collect::<Vec<_>>()
+                .join(" › ");
+            format!(
+                "{} · {} · {ancestor_labels} › {}",
+                declaration.title, field.label, membership.label
+            )
+        }
+        _ => format!(
             "{} · {} · {}",
             declaration.title, field.label, membership.label
-        ))
-    ));
+        ),
+    };
+    out.push_str(&format!("  - {}\n", yaml_string_scalar(&alias)));
     out.push_str("---\n\n");
 
     out.push_str(&render_track_walk_line(
@@ -139,7 +187,9 @@ pub(crate) fn render_track(
 
     let featured_keys =
         featured_grouping_field_keys(&record_type.fields, all_records);
-    for member in &membership.members {
+    // Parent pages still list their direct records only in this phase;
+    // chapters that inline the subtree arrive in `chapter_pages`.
+    for member in &membership.direct_members {
         let typed = classify_grouping_member_fields(
             member,
             &record_type.fields,
@@ -230,12 +280,73 @@ fn render_track_walk_line(
     membership: &TrackMembership,
     all_tracks_of_field: &[TrackMembership],
 ) -> String {
-    let ring: Vec<&TrackMembership> = all_tracks_of_field
-        .iter()
-        .filter(|entry| entry.field == membership.field)
-        .collect();
-    let hub_label = sanitize_walk_label(&declaration.title, &declaration.stem);
-    let hub = format!("[[{}|↑ {}]]", declaration.stem, hub_label);
+    // Sibling ring: same field and same parent, in sibling pre-order.
+    // Flat fields keep today's ring over every declared choice.
+    let outline = declaration.effective_outline(&membership.field);
+    let hub = match &outline {
+        Some(outline) => {
+            match outline
+                .node(&membership.value)
+                .and_then(|node| node.parent.clone())
+            {
+                Some(parent) => {
+                    let parent_ancestors = track_ancestors(
+                        declaration,
+                        &membership.field,
+                        &parent,
+                    );
+                    let target = track_link(
+                        &declaration.stem,
+                        &membership.field,
+                        &parent_ancestors,
+                        &parent,
+                    );
+                    let label = outline
+                        .node(&parent)
+                        .map(|node| node.label.as_str())
+                        .unwrap_or(parent.as_str());
+                    format!(
+                        "[[{target}|↑ {}]]",
+                        sanitize_walk_label(label, &parent)
+                    )
+                }
+                None => {
+                    let hub_label = sanitize_walk_label(
+                        &declaration.title,
+                        &declaration.stem,
+                    );
+                    format!("[[{}|↑ {}]]", declaration.stem, hub_label)
+                }
+            }
+        }
+        None => {
+            let hub_label =
+                sanitize_walk_label(&declaration.title, &declaration.stem);
+            format!("[[{}|↑ {}]]", declaration.stem, hub_label)
+        }
+    };
+    let ring: Vec<&TrackMembership> = match &outline {
+        Some(outline) => {
+            let parent = outline
+                .node(&membership.value)
+                .and_then(|node| node.parent.clone());
+            all_tracks_of_field
+                .iter()
+                .filter(|entry| {
+                    entry.field == membership.field
+                        && outline
+                            .node(&entry.value)
+                            .and_then(|node| node.parent.clone())
+                            == parent
+                })
+                .collect()
+        }
+        None => all_tracks_of_field
+            .iter()
+            .filter(|entry| entry.field == membership.field)
+            .collect(),
+    };
+    // Single-sibling rings (including today's one-value rule) link only up.
     let Some(index) = ring
         .iter()
         .position(|entry| entry.value == membership.value)
@@ -248,9 +359,9 @@ fn render_track_walk_line(
     let previous = ring[(index + ring.len() - 1) % ring.len()];
     let next = ring[(index + 1) % ring.len()];
     let previous_path =
-        track_path_text(&declaration.stem, &membership.field, &previous.value);
+        track_path_text(declaration, &membership.field, &previous.value);
     let next_path =
-        track_path_text(&declaration.stem, &membership.field, &next.value);
+        track_path_text(declaration, &membership.field, &next.value);
     format!(
         "[[{previous_path}|‹ {}]] · {hub} · [[{next_path}|{} ›]]",
         sanitize_walk_label(&previous.label, &previous.value),
@@ -258,8 +369,13 @@ fn render_track_walk_line(
     )
 }
 
-fn track_path_text(stem: &str, field: &str, value: &str) -> String {
-    format!("{stem}/tracks/{field}/{value}")
+fn track_path_text(
+    declaration: &AlbumDeclaration,
+    field: &str,
+    value: &str,
+) -> String {
+    let ancestors = track_ancestors(declaration, field, value);
+    track_link(&declaration.stem, field, &ancestors, value)
 }
 
 fn empty_track_instruction(
@@ -886,6 +1002,7 @@ mod tests {
             value: value.to_owned(),
             label: label.to_owned(),
             members: members.to_vec(),
+            direct_members: members.to_vec(),
         }
     }
 
@@ -941,7 +1058,14 @@ mod tests {
             .get(serde_yaml::Value::String("album".into()))
             .and_then(serde_yaml::Value::as_str)
             .expect("album string");
-        assert_eq!(parent, album);
+        let has_track_parent = mapping
+            .contains_key(serde_yaml::Value::String("track_parent".into()));
+        if has_track_parent {
+            assert_ne!(parent, album);
+            assert!(parent.contains("/tracks/"));
+        } else {
+            assert_eq!(parent, album);
+        }
         assert!(parent.starts_with("[[") && parent.ends_with("]]"));
         for line in rendered.lines() {
             assert!(
@@ -1203,8 +1327,12 @@ mod tests {
             ],
             Some("2026-12-01"),
         );
-        let morning =
-            membership("slot", "morning", "🌅 Morning", &[dawn.clone()]);
+        let morning = membership(
+            "slot",
+            "morning",
+            "🌅 Morning",
+            std::slice::from_ref(&dawn),
+        );
         let evening = membership("slot", "evening", "🌙 Evening", &[]);
         let tracks = [morning.clone(), evening];
         let texts = HashMap::from([(
@@ -1272,5 +1400,133 @@ mod tests {
         );
         assert!(rendered.contains("> [!track] 88 restaurants"));
         assert!(rendered.len() < 40_000, "{} bytes", rendered.len());
+    }
+
+    const NESTED_ALBUM: &str = concat!(
+        "---\n",
+        "type: [[album]]\n",
+        "title: Eat\n",
+        "record:\n",
+        "  noun: spot\n",
+        "  label: Spot\n",
+        "  plural: spots\n",
+        "  fields:\n",
+        "    section:\n",
+        "      label: Section\n",
+        "      values:\n",
+        "        intro: Intro\n",
+        "        what: What\n",
+        "        macros: {label: Macros, parent: what}\n",
+        "        tools: {label: Tools, parent: what}\n",
+        "---\n",
+    );
+
+    fn nested_membership(
+        declaration: &AlbumDeclaration,
+        value: &str,
+        direct: &[GroupingRecord],
+        inclusive: &[GroupingRecord],
+    ) -> TrackMembership {
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let label =
+            record_type
+                .field("section")
+                .and_then(|field| {
+                    let crate::native::records::schema::FieldKind::Choices(
+                        choices,
+                    ) = &field.kind
+                    else {
+                        return None;
+                    };
+                    choices
+                        .iter()
+                        .find(|choice| choice.value == value)
+                        .map(|choice| choice.label.clone())
+                })
+                .expect("choice label");
+        TrackMembership {
+            field: "section".to_owned(),
+            value: value.to_owned(),
+            label,
+            members: inclusive.to_vec(),
+            direct_members: direct.to_vec(),
+        }
+    }
+
+    #[test]
+    fn subtrack_frontmatter_alias_and_sibling_ring() {
+        let declaration = album(NESTED_ALBUM, "eat.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let what_record =
+            record("eat/a.md", "A", vec![("section", scalar("what"))], None);
+        let macros_record =
+            record("eat/b.md", "B", vec![("section", scalar("macros"))], None);
+        let tools_record =
+            record("eat/c.md", "C", vec![("section", scalar("tools"))], None);
+        let what = nested_membership(
+            &declaration,
+            "what",
+            std::slice::from_ref(&what_record),
+            &[
+                what_record.clone(),
+                macros_record.clone(),
+                tools_record.clone(),
+            ],
+        );
+        let macros = nested_membership(
+            &declaration,
+            "macros",
+            std::slice::from_ref(&macros_record),
+            std::slice::from_ref(&macros_record),
+        );
+        let tools = nested_membership(
+            &declaration,
+            "tools",
+            std::slice::from_ref(&tools_record),
+            std::slice::from_ref(&tools_record),
+        );
+        let intro = nested_membership(&declaration, "intro", &[], &[]);
+        let tracks = [intro, what.clone(), macros.clone(), tools.clone()];
+        let all = [what_record.clone(), macros_record.clone(), tools_record];
+        let texts = HashMap::new();
+
+        // Leaf subtrack: parent link, track_parent, ancestor alias, ↑ parent.
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            &macros,
+            &texts,
+            &tracks,
+            &all,
+        );
+        assert_render_contract(&rendered);
+        assert!(!rendered.contains("track_parent: macros"));
+        assert!(rendered.contains("track_parent: what"));
+        assert!(rendered.contains("parent: \"[[eat/tracks/section/what]]\""));
+        assert!(rendered.contains("Eat · Section · What › Macros"));
+        assert!(rendered.contains("[[eat/tracks/section/what|↑ What]]"));
+        // Sibling ring stays under the same parent (macros ↔ tools).
+        assert!(rendered.contains("eat/tracks/section/what/tools"));
+        assert!(!rendered.contains("eat/tracks/section/intro"));
+
+        // Parent page: album hub, direct-only body, inclusive tally.
+        let parent_rendered = render_track(
+            &declaration,
+            record_type,
+            &what,
+            &texts,
+            &tracks,
+            &all,
+        );
+        assert_render_contract(&parent_rendered);
+        assert!(!parent_rendered.contains("track_parent:"));
+        assert!(parent_rendered.contains("parent: \"[[eat]]\""));
+        assert!(parent_rendered.contains("> [!track] 3 spots"));
+        // Direct body only: B and C belong to subtracks, not to the parent.
+        assert!(parent_rendered.contains("## A"));
+        assert!(!parent_rendered.contains("## B"));
+        assert!(!parent_rendered.contains("## C"));
+        // Sibling ring for the parent level (intro ↔ what).
+        assert!(parent_rendered.contains("eat/tracks/section/intro"));
     }
 }

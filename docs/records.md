@@ -221,6 +221,14 @@ and choice labels. Pages written before this change read as stale, and the next
 sync adds `parent`. Its walk line links to the previous and next declared choice
 and back to the album. One-value fields link only to the album.
 
+A subtrack lives at `<album>/tracks/<field>/<ancestors…>/<key>.md`, where each
+ancestor is a choice key, root first. Its `parent` names the parent track page,
+it gains `track_parent` with the parent key, and its alias joins the ancestor
+labels with ` › `. Its walk line steps through the sibling ring under the same
+parent, and its `↑` climbs to the parent track. Reparenting moves the page and
+its descendants in one transaction; directories they empty are pruned. Moving a
+page breaks hand-written links to it, so link to records or the album instead.
+
 The `[!track]` callout has three lines: a title containing only the record
 tally; a sentence describing the selected value (`Every <noun> in <album>
 whose <field> is|includes <value>`); and a generated-by sentence directing
@@ -256,16 +264,20 @@ Structural `bob records tidy` changes do not make a track's rendered bytes chang
 `bob albums list` and `bob albums check` include a `tracks` object for each
 album. Its `state` is `current`, `stale`, `held`, `off`, or `empty`; `selection`
 is `default`, `listed`, `off`, or `invalid`. `fields[]` reports each selected
-field and its track count. `items[]` follows field and choice declaration order
-and reports each page's member count, `current`, `missing`, `stale`, or
-`edited` state, and `latest` Added date among its members (or `null` when no
-member has one). `breakdown` reports the status grouping field and its
-nonempty groups, with counts and the number of members needing a status; it is
-`null` when no status grouping field applies or the track itself is for that
-field. An empty track has a `null` `latest` and an empty `breakdown.groups`
-when a status breakdown applies. `counts` summarizes those states and orphan
-files. These additive item fields do not change the `album_tracks_v1`
-capability, which identifies this report contract.
+field, its track count, its subtrack count, and whether its outline is held.
+`items[]` follows field order, then pre-order within each field, and reports each
+page's inclusive member `count`, its direct count, `parent` key or `null`,
+`depth`, `ancestors` keys root first, `children` keys in sibling order, the
+`current`, `missing`, `stale`, or `edited` state, and `latest` Added date among
+its members (or `null` when no member has one). `count`, `latest`, and the
+status `breakdown` are inclusive over the page's subtree on scalar outline
+fields; list fields keep direct counts. `breakdown` reports the status grouping
+field and its nonempty groups, with counts and the number of members needing a
+status; it is `null` when no status grouping field applies or the track itself
+is for that field. An empty track has a `null` `latest` and an empty
+`breakdown.groups` when a status breakdown applies. `counts` summarizes those
+states and orphan files. These additive fields are covered by the
+`album_subtracks_v1` capability beside `album_tracks_v1`.
 
 Missing and stale pages, plus obsolete pages whose trailer proves Bob wrote
 them, make the album's track state stale and warn `album_tracks_stale`.

@@ -1116,6 +1116,32 @@ mod tests {
     }
 
     #[test]
+    fn default_parent_follows_album_ancestry_for_nested_subtracks() {
+        let vault = SyntheticVault::new(&[
+            ("Cash.md", AREA),
+            (
+                "eat.md",
+                "---\ntype: [[album]]\nparent: [[Cash]]\n---\n# Eat\n",
+            ),
+            (
+                "eat/tracks/section/what/macros.md",
+                "---\nparent: \"[[eat/tracks/section/what]]\"\ntype: \"[[track]]\"\nalbum: \"[[eat]]\"\n---\n# Macros\n",
+            ),
+        ]);
+        let mut store = vault.filesystem_store();
+        let SnapshotTarget::VaultNote(track) =
+            classify_target(&mut store, "eat/tracks/section/what/macros")
+                .expect("classify nested track")
+        else {
+            panic!("expected vault track");
+        };
+        let inferred =
+            default_parent(&mut store, &track).expect("album owner ancestor");
+        assert_eq!(inferred.resolved.route, "Cash");
+        assert_eq!(inferred.reason, "ancestor Cash");
+    }
+
+    #[test]
     fn default_parent_follows_subfolder_note_ancestry_and_rejects_cycles() {
         let vault = SyntheticVault::new(&[
             ("Area.md", AREA),
