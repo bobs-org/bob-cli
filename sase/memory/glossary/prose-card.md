@@ -20,9 +20,9 @@ desktop Live Preview and Reading view.
   without Bob Prose the card is identity-only. A `§` chip shows local
   `section_numbers` and toggles it through Bob Prose's command.
 - **Fold and title.** The outline is folded by default; without child prose
-  notes, `--` or a `to write` chip opens a bounded outline whose rows jump to
-  their sections, then findings. Outline rows show each section's summary under
-  its title. In Live Preview Vim normal mode, `-` always arms the pick. `-0` toggles
+  notes, `--` or a `to write` chip opens the outline, which lists every section
+  in place with no inner scroll; its rows jump to their sections, then findings.
+  Outline rows show each section's summary under its title. In Live Preview Vim normal mode, `-` always arms the pick. `-0` toggles
   Properties; numbered keys toggle cabinets above it; `--` closes open
   Properties first, then takes one step through the cabinet stack, following
   its remembered up/down heading when the stack is mixed. With no child prose
