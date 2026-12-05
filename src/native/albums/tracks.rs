@@ -1000,9 +1000,12 @@ mod tests {
             .unwrap()
             .field("status")
             .unwrap();
-        let tracks = project_track_membership(&[status], &records, &order);
+        let liked = project_track_membership(&[status], &records, &order)
+            .into_iter()
+            .find(|track| track.value == "liked")
+            .unwrap();
         assert_eq!(
-            tracks[0]
+            liked
                 .members
                 .iter()
                 .map(|member| member.stem.as_str())
