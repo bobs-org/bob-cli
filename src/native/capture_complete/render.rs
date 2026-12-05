@@ -579,10 +579,13 @@ pub(super) fn candidate_lines(
         Candidates::RecordValue(items) => items
             .iter()
             .map(|item| {
-                let detail = match item.count {
+                let mut detail = match item.count {
                     Some(count) => format!("{}  · {count}", item.kind),
                     None => item.kind.to_string(),
                 };
+                if let Some(extra) = item.detail.as_deref() {
+                    detail.push_str(&format!("  · {extra}"));
+                }
                 (item.display.clone(), detail)
             })
             .collect(),

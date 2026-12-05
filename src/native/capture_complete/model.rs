@@ -309,6 +309,11 @@ pub(super) struct RecordValueCandidate {
     pub(super) kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) count: Option<usize>,
+    /// Additive outline breadcrumb for nested Choices: `in <ancestor
+    /// labels joined with " › ">`. `None` on flat fields, held outlines,
+    /// and root choices, so older clients ignore it safely.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) detail: Option<String>,
     pub(super) cursor_after: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) continuation: Option<CandidateContinuation>,

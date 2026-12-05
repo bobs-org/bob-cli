@@ -11335,7 +11335,11 @@ warning uses code `record_value_near` with `authored` and `proposed` on
 complete (parse reports the same message and code with no rewrite).
 Album-backed record folders in the local route menu insert `eat/ ` (trailing
 space), label `🍽️ New restaurant · 92`, and the same next-field
-continuation. See [Guided fields](#guided-fields).
+continuation. On a Choices field with an outline, value rows follow outline
+pre-order and a nested choice carries additive `detail` such as
+`in 🧱 What is SASE?` (ancestors joined with ` › `); flat fields, held
+outlines, and root choices omit it. Matching stays on the choice's own key
+and label. See [Guided fields](#guided-fields).
 
 Every successful `capture-parse` and `capture-complete` response includes
 top-level `grammar: 43`; `schema_version` remains 1. An empty query opened by a

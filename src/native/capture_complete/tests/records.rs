@@ -1244,3 +1244,160 @@ fn record_link_values_keep_the_living_stem_on_dedup() {
         "archive twin should lose stem dedup: {values:?}"
     );
 }
+
+const OUTLINE_ALBUM_NOTE: &str = r#"---
+parent: "[[body]]"
+type: [[album]]
+summary: Posts.
+emoji: "📝"
+record:
+  noun: post
+  label: Post
+  fields:
+    section:
+      required: true
+      values:
+        macros:
+          label: "📜 Macros"
+          parent: what
+        intro: "🪝 Intro"
+        what: "🧱 What is SASE?"
+        flux:
+          label: "⚗️ Flux"
+          parent: macros
+        cli:
+          label: "🤖 CLIs"
+          parent: what
+---
+# Eat
+"#;
+
+fn outline_vault(prefix: &str, album: &str) -> RecordVault {
+    let vault = RecordVault::new(prefix);
+    write_file(&vault.path().join("eat.md"), album);
+    vault
+}
+
+#[test]
+fn outline_choices_come_in_preorder_with_breadcrumb_detail() {
+    let vault =
+        outline_vault("bob-cli-complete-record-outline", OUTLINE_ALBUM_NOTE);
+    let raw = "Post @eat/\n- section:: ";
+    let value = vault.complete(raw, raw.len());
+    assert_eq!(value.context, Some(CompletionContext::RecordValue));
+    let rows = value_rows(&value);
+    let values: Vec<&str> = rows.iter().map(|row| row.value.as_str()).collect();
+    // Declared order is macros, intro, what, flux, cli; canonical
+    // pre-order nests roots first in declared order.
+    assert_eq!(
+        values,
+        ["intro", "what", "macros", "flux", "cli"],
+        "{values:?}"
+    );
+    assert!(rows[0].detail.is_none(), "{rows:?}");
+    assert!(rows[1].detail.is_none(), "{rows:?}");
+    assert_eq!(
+        rows[2].detail.as_deref(),
+        Some("in 🧱 What is SASE?"),
+        "{rows:?}"
+    );
+    assert_eq!(
+        rows[3].detail.as_deref(),
+        Some("in 🧱 What is SASE? › 📜 Macros"),
+        "{rows:?}"
+    );
+    assert_eq!(
+        rows[4].detail.as_deref(),
+        Some("in 🧱 What is SASE?"),
+        "{rows:?}"
+    );
+    // Flat JSON rows omit the additive key so older clients are
+    // unaffected.
+    let flat = serde_json::to_value(&rows[0]).expect("serialize row");
+    assert!(flat.get("detail").is_none(), "{flat}");
+    let nested = serde_json::to_value(&rows[2]).expect("serialize row");
+    assert_eq!(nested["detail"], "in 🧱 What is SASE?", "{nested}");
+}
+
+#[test]
+fn outline_matching_stays_on_the_choice_itself() {
+    let vault = outline_vault(
+        "bob-cli-complete-record-outline-match",
+        OUTLINE_ALBUM_NOTE,
+    );
+    // "what" matches only the parent's own key/label; the nested rows
+    // stay hidden even though their breadcrumb names it.
+    let raw = "Post @eat/\n- section:: what";
+    let value = vault.complete(raw, raw.len());
+    let rows = value_rows(&value);
+    let values: Vec<&str> = rows.iter().map(|row| row.value.as_str()).collect();
+    assert_eq!(values, ["what"], "{values:?}");
+
+    let raw = "Post @eat/\n- section:: mac";
+    let value = vault.complete(raw, raw.len());
+    let rows = value_rows(&value);
+    let values: Vec<&str> = rows.iter().map(|row| row.value.as_str()).collect();
+    assert_eq!(values, ["macros"], "{values:?}");
+}
+
+#[test]
+fn held_outline_falls_back_to_declared_order_without_detail() {
+    let vault = outline_vault(
+        "bob-cli-complete-record-outline-held",
+        r#"---
+parent: "[[body]]"
+type: [[album]]
+record:
+  noun: post
+  label: Post
+  fields:
+    section:
+      values:
+        child:
+          label: "Child"
+          parent: missing
+        root: "Root"
+---
+# Eat
+"#,
+    );
+    let raw = "Post @eat/\n- section:: ";
+    let value = vault.complete(raw, raw.len());
+    assert_eq!(value.context, Some(CompletionContext::RecordValue));
+    let rows = value_rows(&value);
+    let values: Vec<&str> = rows.iter().map(|row| row.value.as_str()).collect();
+    assert_eq!(values, ["child", "root"], "{values:?}");
+    assert!(rows.iter().all(|row| row.detail.is_none()), "{rows:?}");
+}
+
+#[test]
+fn list_field_with_parents_stays_flat_without_detail() {
+    let vault = outline_vault(
+        "bob-cli-complete-record-outline-list",
+        r#"---
+parent: "[[body]]"
+type: [[album]]
+record:
+  noun: post
+  label: Post
+  fields:
+    section:
+      list: true
+      suggest: true
+      values:
+        child:
+          label: "Child"
+          parent: root
+        root: "Root"
+---
+# Eat
+"#,
+    );
+    let raw = "Post @eat/\n- section:: ";
+    let value = vault.complete(raw, raw.len());
+    assert_eq!(value.context, Some(CompletionContext::RecordValue));
+    let rows = value_rows(&value);
+    let values: Vec<&str> = rows.iter().map(|row| row.value.as_str()).collect();
+    assert_eq!(values, ["child", "root"], "{values:?}");
+    assert!(rows.iter().all(|row| row.detail.is_none()), "{rows:?}");
+}

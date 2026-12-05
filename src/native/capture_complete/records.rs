@@ -26,10 +26,10 @@ use crate::native::capture_record::{
     RecordParseEntry,
 };
 use crate::native::records::{
-    self, FieldInputState, FieldKind, FolderIndex, IndexedFieldValue,
-    IndexedRecord, NearValueHint, RecordCatalog, RecordDate, RecordField,
-    RecordPropertyState, RecordScalar, RecordType, RecordValue,
-    ValidatedFieldInput,
+    self, ChoiceOutline, FieldInputState, FieldKind, FolderIndex,
+    IndexedFieldValue, IndexedRecord, NearValueHint, RecordCatalog,
+    RecordChoice, RecordDate, RecordField, RecordPropertyState, RecordScalar,
+    RecordType, RecordValue, ValidatedFieldInput,
 };
 
 thread_local! {
@@ -614,18 +614,9 @@ impl<'a> Session<'a> {
     ) -> Result<Vec<RecordValueCandidate>, CompleteError> {
         let field = &probe.field;
         let mut suggestions = match &field.kind {
-            FieldKind::Choices(choices) => choices
-                .iter()
-                .filter(|choice| {
-                    query_matches(&probe.query, &choice.value)
-                        || query_matches(&probe.query, &choice.label)
-                })
-                .map(|choice| SuggestedValue {
-                    insert: choice.value.clone(),
-                    display: choice.label.clone(),
-                    count: None,
-                })
-                .collect(),
+            FieldKind::Choices(choices) => {
+                choice_suggestions(field, choices, &probe.query)
+            }
             FieldKind::Date => ["today", "yesterday"]
                 .into_iter()
                 .filter(|value| query_matches(&probe.query, value))
@@ -633,6 +624,7 @@ impl<'a> Session<'a> {
                     insert: value.to_string(),
                     display: value.to_string(),
                     count: None,
+                    detail: None,
                 })
                 .collect(),
             FieldKind::Text if field.suggest => folder
@@ -650,6 +642,7 @@ impl<'a> Session<'a> {
                     display: suggestion.display(),
                     count: Some(suggestion.count),
                     insert: suggestion.insert,
+                    detail: None,
                 })
                 .collect(),
             FieldKind::Link => link_suggestions(
@@ -672,6 +665,7 @@ impl<'a> Session<'a> {
                 insert: String::new(),
                 display: String::new(),
                 count: None,
+                detail: None,
             });
         }
         let remaining_after = remaining_missing(entry, &field.key);
@@ -697,6 +691,7 @@ impl<'a> Session<'a> {
                 display: suggestion.display,
                 kind: field.kind.kind_name(),
                 count: suggestion.count,
+                detail: suggestion.detail,
                 cursor_after,
                 continuation,
             });
@@ -776,6 +771,68 @@ struct SuggestedValue {
     insert: String,
     display: String,
     count: Option<usize>,
+    detail: Option<String>,
+}
+
+/// Choices value suggestions in outline pre-order with breadcrumb detail.
+///
+/// A valid nested outline orders rows in canonical pre-order and gives
+/// each nested choice `detail: "in <ancestor labels joined with " › ">"`.
+/// Flat fields, held (invalid) outlines, and list fields keep declared
+/// order with no detail. Matching stays on the choice's own key and
+/// label, never on the breadcrumb. The outline is built from the
+/// already-parsed schema, so no catalog reads happen per keystroke.
+fn choice_suggestions(
+    field: &RecordField,
+    choices: &[RecordChoice],
+    query: &str,
+) -> Vec<SuggestedValue> {
+    let plain = || {
+        choices
+            .iter()
+            .filter(|choice| {
+                query_matches(query, &choice.value)
+                    || query_matches(query, &choice.label)
+            })
+            .map(|choice| SuggestedValue {
+                insert: choice.value.clone(),
+                display: choice.label.clone(),
+                count: None,
+                detail: None,
+            })
+            .collect()
+    };
+    let outline = match ChoiceOutline::build(&field.key, choices, field.list) {
+        Ok(outline) if outline.has_nesting() => outline,
+        _ => return plain(),
+    };
+    outline
+        .preorder()
+        .iter()
+        .filter(|node| {
+            query_matches(query, &node.key) || query_matches(query, &node.label)
+        })
+        .map(|node| {
+            let detail = if node.ancestors.is_empty() {
+                None
+            } else {
+                let trail = node
+                    .ancestors
+                    .iter()
+                    .filter_map(|ancestor| outline.node(ancestor))
+                    .map(|ancestor| ancestor.label.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" › ");
+                (!trail.is_empty()).then_some(format!("in {trail}"))
+            };
+            SuggestedValue {
+                insert: node.key.clone(),
+                display: node.label.clone(),
+                count: None,
+                detail,
+            }
+        })
+        .collect()
 }
 
 struct TargetProbe {
@@ -1497,6 +1554,7 @@ fn link_suggestions(
             display: suggestion.display(),
             count: Some(suggestion.count),
             insert: suggestion.insert,
+            detail: None,
         });
     }
     let index = crate::native::capture_links::NoteIndex::read(bob_dir)
@@ -1514,6 +1572,7 @@ fn link_suggestions(
             insert,
             display: stem,
             count: None,
+            detail: None,
         });
     }
     Ok(rows)
