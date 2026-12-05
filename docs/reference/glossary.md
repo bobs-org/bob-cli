@@ -31,23 +31,54 @@ root parents: parent and type walks pass through them to the area or project abo
 Record notes are created and updated with `bob records new|update` or capture. See
 `docs/records.md`.
 
+### Album Subtrack {#album-subtrack}
+
+*Aliases: subtrack.*
+
+# Album Subtrack
+
+A choice of a single-value Choices field that names another choice of the
+same field as its `parent` (`key: {label, parent}`), and by extension the
+[Album Track](#album-track) page that choice owns. Subtracks nest recursively: a subtrack
+may itself parent further choices. The page lives at
+`<album>/tracks/<field>/<ancestor keys…>/<key>.md`, keeping the `<field>`
+segment, and is the same stored, Bob-owned, read-only species as any track —
+`bob albums sync` is its only writer. Records keep their exact flat values
+(`section: macros`, never a path), so reparenting a choice edits no record.
+
+A parent track reads as a chapter: its own records come first, then each
+subtrack's records under a `↓ <Field>` section one heading level deeper,
+recursively. `↑` climbs exactly one level (`parent:` names the parent track,
+the album for roots) while `[n` / `]n` walk the sibling choices under one
+parent, wrapping; `[N` / `]N` still jump between tracked fields. An invalid
+outline holds that field's tracks: nothing is created, moved, or deleted
+until the outline parses.
+
+An Album Subtrack is not a record, a sub-album, a nested record folder, an
+index group, a list-field value, or a music subtrack. See [Album Track](#album-track),
+[Album Note](#album-note), [Record Note](#record-note), [Track Card](#track-card), and [Link Walk](#link-walk).
+
 ### Album Track {#album-track}
 
 *Aliases: track, track file.*
 
 An Album Track is a stored, Bob-owned, read-only Markdown page at
-`<album>/tracks/<field>/<key>.md`. Its exact path identifies it: `<album>` is a root
-album's filename without `.md`, `<field>` is an enabled Choices field's key, and
-`<key>` is the declared choice key, not its label. The album's top-level `tracks:`
-key selects all Choices fields when absent or `true`, none with `false`, or the
-named eligible fields with a list. Each path-safe choice gets a page, even when
-no record matches it. Other field kinds never make tracks.
+`<album>/tracks/<field>/<ancestors…>/<key>.md`. Its exact path identifies it:
+`<album>` is a root album's filename without `.md`, `<field>` is an enabled Choices
+field's key, and each remaining segment is a declared choice key, not its label.
+The album's top-level `tracks:` key selects all Choices fields when absent or
+`true`, none with `false`, or the named eligible fields with a list. Each
+path-safe choice gets a page, even when no record matches it. Other field kinds
+never make tracks. A nested choice's `parent` links to its parent track; its
+ancestor keys supply the intervening path segments.
 
-Each page gathers matching records in the album's walk order. Every record has one H2,
-a meta line whose link opens the source record, an optional featured text field,
-and its body with headings nested below that H2 and generated chrome removed.
-`type: "[[track]]"` and `album:` identify the page, and `parent` links to its
-album, like a record's.
+Each page gathers records whose choice is that key or one of its descendants,
+in outline pre-order. Every page reads as a chapter: its own records come first,
+then each child track's records under a `↓ <Field>` section, recursively. Record
+headings nest below their section heading and generated chrome is removed. A
+meta line links to each source record and an optional featured text field may
+appear. `type: "[[track]]"` and `album:` identify the page; a root track's
+`parent` links to its album.
 Bob's CLI resolves track links by their full vault-relative path.
 
 `bob albums sync` generates and refreshes tracks. Nightly work, plugin frontmatter
@@ -55,12 +86,13 @@ auto-sync, an explicit sync, or opening a track reported as stale or missing can
 request that writer. Capture and `bob records` never generate tracks. A page
 reported as `edited` is left intact; preserve wanted edits in the source records,
 delete the track, then sync to regenerate it. In Obsidian, a [Track Card](#track-card) frames
-the page. `[n` / `]n` step between choices of the same field; `[N` / `]N` jump to
-the first choice of the previous or next tracked field.
+the page. `[n` / `]n` step through the sibling choices under one parent, wrapping;
+`↑` opens the parent track. `[N` / `]N` jump to the first choice of the previous
+or next tracked field.
 
 An Album Track is not a record note, index group, `.base` view, Pomodoro trackedness,
-or a music track. See [Album Note](#album-note), [Record Note](#record-note), [Property Card](#property-card),
-[Track Card](#track-card), and [Link Walk](#link-walk).
+or a music track. See [Album Note](#album-note), [Album Subtrack](#album-subtrack), [Record Note](#record-note),
+[Property Card](#property-card), [Track Card](#track-card), and [Link Walk](#link-walk).
 
 ### Annotation Section {#annotation-section}
 
@@ -1235,7 +1267,7 @@ A durable item in an [Album Note](#album-note)'s folder, with frontmatter `type:
 and `parent` linking to its album. Its schema-defined fields hold facts about the item;
 optional `## Notes` bullets hold observations, with dates when the album enables dated
 notes. The album's generated index catalogs its record notes. Album sync maintains one
-Bob-owned walk line on each record's first body line; the walk follows the album's title order, or with `walk_by` set, the field's choice groups in declared order and then title order, so `[n` / `]n` finish a group before entering the next and `[N` / `]N` jump between group heads; the position count is rendered live and never
+Bob-owned walk line on each record's first body line; the walk follows the album's title order, or with `walk_by` set, the field's choice groups in outline pre-order (declared order when the field has no parents), so `[n` / `]n` finish a group before entering the next and `[N` / `]N` jump between group heads; the position count is rendered live and never
 stored. Capture can create or update one with `@album/` or `@album/<stem>`;
 `bob records new|update` writes the same record-note format and `bob records check`
 validates it. Record notes are not notebooks,
@@ -1846,12 +1878,16 @@ Properties and the page's stored header (walk line and `[!track]` callout),
 which stay byte-for-byte in the file for Source mode, mobile, GitHub, and PDF
 readers. A divider tile wearing the choice emoji in the album hue, else the
 Lucide `tag` icon, and a `TRACK · <Album> · <Field>` kicker lead the
-choice-label title and a tally dek; an empty track teaches how to fill it. One
-provenance slot reads Generated, or says truthfully that the page needs a
-refresh, is refreshing, could not refresh, or was edited by hand (with
-Restore). Records, Tracks, and read-only Properties cabinets stack above the
-field-walk rail at the card's floor. `=` opens the album Schema Card at this
-track's field; `＋ <noun>` copies a capture draft seeded with this choice.
+choice-label title and a tally dek; for a nested choice the kicker wears
+ancestor crumbs back to the parent track, and an empty track teaches how to
+fill it. One provenance slot reads Generated, or says truthfully that the
+page needs a refresh, is refreshing, could not refresh, or was edited by hand
+(with Restore). Records (nesting a section per subtrack on a chapter), Tracks,
+and read-only Properties cabinets stack above the field-walk rail at the
+card's floor. `=` opens the album Schema Card at this track's field; `＋ <noun>`
+copies a capture draft seeded with this choice. For a nested choice, ancestor
+crumbs lead to parent tracks, and the walk rail's `↑` opens its parent while
+`[n` / `]n` stay among siblings.
 Identity paints local-first; the album report only patches state and context.
 Painting never writes the vault or spawns bob; anything uncertain shows the
 stored header and native Properties. Not the track page itself, the Album

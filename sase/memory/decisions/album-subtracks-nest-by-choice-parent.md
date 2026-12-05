@@ -10,28 +10,31 @@ summary: Choice parents define one recursive outline shared by tracks, record or
 **Applies to.** bob-cli album tracks, record walks, `[!records]` indexes, and
 PDF editions; bob-plugins track navigation and cards; Bob vault album schemas.
 
-**Claim.** A choice in a single-value Choices field may name another choice in
-that field as its `parent`, recursively. The choice key remains identity.
-Subtrack pages live under their ancestor keys, parent tracks read as chapters
-with their own records before nested child sections, and the record walk, index,
-and PDF edition follow the same outline pre-order. `[n` / `]n` walk siblings
-under one parent, wrapping; `↑` climbs to the parent. Invalid outlines hold
-that field's tracks. Flat choices retain their existing paths and output.
+**Claim.** The parent lives on the choice: a single-value Choices entry may
+name another choice of the same field (`key: {label, parent}`), recursively.
+Folder-note paths keep the `<field>` segment
+(`<album>/tracks/<field>/<ancestors…>/<key>.md`); the choice key remains
+identity. Records keep their exact flat values, so reparenting edits no
+record. Parent tracks render full chapters assembled from source records —
+own records first, then each subtrack as a section one heading level deeper.
+`[n` / `]n` walk sibling rings and `↑` climbs one level. Invalid outlines
+hold that field's tracks. `bob albums sync` is the one writer.
 
 **Why.** The outline gives a single structure to choice navigation, record
-ordering, track paths, nested chapter pages, indexes, and PDF editions. It makes
-the SASE zettel's stated sub-sections actual children of their abstraction
-section. Rejected alternatives were flat sibling choices, which leave the
-relationship only in prose, and separate trees for tracks and indexes, which
-can disagree.
+ordering, track paths, nested chapter pages, indexes, and PDF editions. It
+makes the SASE zettel's stated sub-sections actual children of their
+abstraction section. Rejected: flat subtrack paths, summary-only parents,
+path-shaped keys, a second field, record-to-record parents, render-only
+trees, and a top-level outline key (version-skew churn).
 
-**Cost.** Reparenting moves generated pages and can break hand-written links;
-all hosts must understand the additive schema before nested parents are
-written; readers and renderers must preserve direct membership as well as
-inclusive descendant membership.
+**Cost.** Reparents move files and break hand-written links; parents duplicate
+descendant bytes; all hosts must understand the additive schema before nested
+parents are written.
 
-**Reopens when.** A real use case needs list-valued nesting, or users prefer
-flat choices with prose-only relationships after using nested tracks.
+**Reopens when.** Link breakage bites (then use flat paths), list-field
+outlines are wanted, or chapter write-back is wanted.
 
-**Evidence.** `plan:202612/album_subtracks.md`; bob-cli `475d3ca2` (canonical
-choice outline); bob-cli `00cf41b1` (outline order and nested index).
+**Evidence.** `plan:202612/album_subtracks.md`, the album-subtrack-hierarchy
+research report, and the landing commits (bob-cli `475d3ca2` outline,
+`00cf41b1` nested pages, `25180b1d` chapter pages, `3bc5da90` walk and index
+order).

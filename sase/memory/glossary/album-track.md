@@ -35,5 +35,5 @@ the page. `[n` / `]n` step through the sibling choices under one parent, wrappin
 or next tracked field.
 
 An Album Track is not a record note, index group, `.base` view, Pomodoro trackedness,
-or a music track. See [[album-note]], [[record-note]], [[property-card]],
-[[track-card]], and [[link-walk]].
+or a music track. See [[album-note]], [[album-subtrack]], [[record-note]],
+[[property-card]], [[track-card]], and [[link-walk]].
