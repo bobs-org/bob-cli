@@ -21,8 +21,8 @@ use crate::native::{
         confined_album_route,
         create::render_intro,
         grouping::{
-            group_records, group_records_with_outlines, GroupingRecord,
-            RecordGroup, RecordGrouping, MISSING_SUBGROUP,
+            group_records_with_outlines, GroupingRecord, RecordGroup,
+            RecordGrouping, MISSING_SUBGROUP,
         },
         index::{tally_text, RecordNouns},
         parse_album_declaration,
@@ -1454,6 +1454,7 @@ fn record_parent_stem(record_text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::albums::grouping::group_records;
     use crate::native::albums::index::render_callout;
     use crate::native::highlights_ref::note_snapshot::classify::CountingLoader;
     use std::fs;
