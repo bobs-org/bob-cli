@@ -1,7 +1,10 @@
 //! Convert the engine-neutral album model into the note-snapshot view and
 //! projected-Markdown contract.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 use chrono::NaiveDate;
 
@@ -27,6 +30,11 @@ use super::{
         SnapshotWarning, SourceIdentity,
     },
 };
+use crate::native::albums::tracks::{
+    chapter_children, effective_track_fields, track_alias, track_ancestors,
+    track_choice_description, track_key_is_effectively_safe, track_path,
+    track_tally_head, TrackMembership,
+};
 
 use super::plan::SnapshotTitleSource;
 
@@ -39,6 +47,11 @@ pub(crate) struct AlbumEditionSummary {
     pub group_plural: Option<String>,
     pub shown_members: usize,
     pub total_members: usize,
+    pub track_tally: Option<String>,
+    pub track_sections: usize,
+    pub track_full: usize,
+    pub track_rows: usize,
+    pub track_bare: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -51,6 +64,31 @@ pub(crate) struct AlbumProjectionPlan {
     pub source_digest: String,
     pub source_kind: &'static str,
     pub album: AlbumEditionSummary,
+    pub dated_stem: String,
+}
+
+#[derive(Clone, Debug)]
+struct TrackEditionTarget {
+    album_route: String,
+    field: String,
+    value: String,
+}
+
+#[derive(Clone, Debug)]
+struct TrackEditionScope {
+    field: String,
+    field_label: String,
+    value: String,
+    label: String,
+    alias: String,
+    ancestor_labels: Vec<String>,
+    description: Option<String>,
+    tally: String,
+    groups: Vec<AlbumEditionGroup>,
+    member_routes: Vec<String>,
+    empty_groups: Vec<EmptyGroup>,
+    total_members: usize,
+    direct_members: Vec<String>,
 }
 
 pub(crate) fn project_album_snapshot<L: SourceLoader>(
@@ -65,6 +103,11 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
     selected_title: (String, SnapshotTitleSource, Option<String>),
 ) -> Result<Option<AlbumProjectionPlan>, String> {
     let bob_dir = store.vault_root().to_path_buf();
+    let track_target = if note.kind == NoteKind::Track {
+        Some(read_track_target(store, note, &syntax.parsed.raw_bytes)?)
+    } else {
+        None
+    };
     let (kind, edition, selected_member) = match note.kind {
         NoteKind::Album => (
             EditionKind::Album,
@@ -93,19 +136,90 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
             let selected = record_edition.record_index;
             (EditionKind::Record, record_edition.edition, Some(selected))
         }
+        NoteKind::Track => {
+            let target = track_target
+                .as_ref()
+                .expect("track targets are read before edition routing");
+            (
+                EditionKind::Track,
+                load_album_edition(
+                    store,
+                    &bob_dir,
+                    &target.album_route,
+                    snapshot_date,
+                    include_legacy_sources,
+                )
+                .map_err(|error| error.to_string())?,
+                None,
+            )
+        }
         _ => return Ok(None),
     };
 
-    let original_member_count = edition.members.len();
-    let mut selected_indices: Vec<usize> = match selected_member {
-        Some(index) => vec![index],
-        None => (0..edition.members.len()).collect(),
+    let track_scope = track_target
+        .as_ref()
+        .map(|target| resolve_track_scope(note, &edition, target))
+        .transpose()?;
+    let original_member_count = track_scope
+        .as_ref()
+        .map_or(edition.members.len(), |scope| scope.total_members);
+    let mut selected_indices: Vec<usize> = match (selected_member, &track_scope)
+    {
+        (None, Some(scope)) => {
+            member_indices_for_routes(&edition, &scope.member_routes)
+        }
+        (Some(index), _) => vec![index],
+        (None, None) => (0..edition.members.len()).collect(),
     };
     if kind == EditionKind::Record && !section_names.is_empty() {
         return Err(
             "a record edition has no groups; -S selects album groups only"
                 .to_string(),
         );
+    }
+    if kind == EditionKind::Track && !section_names.is_empty() {
+        let scope = track_scope.as_ref().expect("track scope is resolved");
+        if scope.groups.is_empty() {
+            return Err(
+                "a leaf track has no sections; -S selects a parent track's subtracks"
+                    .to_string(),
+            );
+        }
+        let requested = section_names
+            .iter()
+            .map(|name| normalize_group_key(name))
+            .collect::<HashSet<_>>();
+        if requested.contains("") {
+            return Err("section names cannot be empty".to_string());
+        }
+        let mut selected_values = HashSet::new();
+        collect_selected_group_values(
+            &scope.groups,
+            &requested,
+            false,
+            &mut selected_values,
+        );
+        let mut routes = Vec::new();
+        for membership in &edition.track_model.memberships {
+            if membership.field == scope.field
+                && selected_values.contains(&membership.value)
+            {
+                routes.extend(
+                    membership
+                        .direct_members
+                        .iter()
+                        .map(|member| member.path.clone()),
+                );
+            }
+        }
+        selected_indices = member_indices_for_routes(&edition, &routes);
+        if selected_indices.is_empty() {
+            return Err(format!(
+                "none of the requested track sections exist: {}; available groups: {}",
+                section_names.join(", "),
+                outline_group_labels(&scope.groups).join(" · ")
+            ));
+        }
     }
     if kind == EditionKind::Album && !section_names.is_empty() {
         let requested = section_names
@@ -157,12 +271,16 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
                 .get(selected_member.unwrap_or_default())
                 .map(|member| member.title.clone())
                 .unwrap_or(selected_root_title)
+        } else if let Some(scope) = &track_scope {
+            scope.label.clone()
         } else {
             selected_root_title
         };
     let identity_title =
         if title_override.is_some_and(|title| !title.is_empty()) {
             display_title.clone()
+        } else if let Some(scope) = &track_scope {
+            format!("{} · {}", scope.alias, snapshot_date.format("%Y-%m-%d"))
         } else {
             format!("{} · {}", display_title, snapshot_date.format("%Y-%m-%d"))
         };
@@ -243,24 +361,31 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         // Keep the source arrow out of the same-album rewrite: render the
         // field meta first, rewrite only the field meta, then append the
         // arrow. The arrow therefore never becomes a self-link.
+        let card_fields =
+            member_fields_for_edition(member, kind, track_scope.as_ref());
+        let density =
+            member_density_for_edition(member, kind, track_scope.as_ref());
         let (meta, fields) = render_fields(
             store,
             &mut attachments,
             &member_identity,
             &bytes,
-            &member.fields,
+            &card_fields,
             &vault_name,
             settings,
             &mut summary,
             &mut assets,
             &mut warnings,
         )?;
-        pending_arrows.push((kind == EditionKind::Album).then_some(record_uri));
+        pending_arrows.push(
+            matches!(kind, EditionKind::Album | EditionKind::Track)
+                .then_some(record_uri),
+        );
         projected_records.push(EditionRecord {
             route: member.route.clone(),
             title: member.title.clone(),
             anchor,
-            row: member.density != AlbumDensity::Full,
+            row: density != AlbumDensity::Full,
             subgroup: member.subgroup.clone(),
             meta,
             fields,
@@ -270,14 +395,17 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
 
     // All card anchors are known before links are rewritten, so filtered
     // members naturally retain their Obsidian link instead of dangling.
-    let record_anchors = if kind == EditionKind::Album {
-        projected_records
-            .iter()
-            .map(|record| (record.route.to_lowercase(), record.anchor.clone()))
-            .collect::<HashMap<_, _>>()
-    } else {
-        HashMap::new()
-    };
+    let record_anchors =
+        if matches!(kind, EditionKind::Album | EditionKind::Track) {
+            projected_records
+                .iter()
+                .map(|record| {
+                    (record.route.to_lowercase(), record.anchor.clone())
+                })
+                .collect::<HashMap<_, _>>()
+        } else {
+            HashMap::new()
+        };
     let mut heading_anchors = HashMap::new();
     for record in &projected_records {
         collect_body_heading_anchors(&record.body, &mut heading_anchors);
@@ -298,18 +426,53 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
 
     let mut view_anchors = Vec::new();
     let mut groups = Vec::new();
-    let grouped = kind == EditionKind::Album
-        && edition.group_field.is_some()
-        && (occupied_group_count(&edition) > 1
-            || edition.groups.iter().any(group_has_children));
+    let record_index_by_route = projected_records
+        .iter()
+        .enumerate()
+        .map(|(index, record)| (record.route.to_lowercase(), index))
+        .collect::<HashMap<_, _>>();
+    let track_root_routes = track_scope.as_ref().map(|scope| {
+        if section_names.is_empty() {
+            scope.direct_members.clone()
+        } else {
+            Vec::new()
+        }
+    });
+    let root_records = track_root_routes
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|route| {
+            record_index_by_route
+                .get(&relative_member_route(route).to_lowercase())
+                .copied()
+        })
+        .collect::<Vec<_>>();
+    let grouped = match kind {
+        EditionKind::Album => {
+            edition.group_field.is_some()
+                && (occupied_group_count(&edition) > 1
+                    || edition.groups.iter().any(group_has_children))
+        }
+        EditionKind::Track => track_scope
+            .as_ref()
+            .is_some_and(|scope| !scope.groups.is_empty()),
+        EditionKind::Record => false,
+    };
     if kind == EditionKind::Album && grouped {
-        let record_index_by_route = projected_records
-            .iter()
-            .enumerate()
-            .map(|(index, record)| (record.route.to_lowercase(), index))
-            .collect::<HashMap<_, _>>();
         groups = project_groups(
             &edition.groups,
+            &record_index_by_route,
+            &note.identity,
+            &mut view_anchors,
+            0,
+        );
+        let outlined = edition_is_outlined(&groups);
+        assign_group_kickers(&mut groups, edition.plural.as_str(), outlined);
+    } else if kind == EditionKind::Track && grouped {
+        let scope = track_scope.as_ref().expect("track scope is resolved");
+        groups = project_groups(
+            &scope.groups,
             &record_index_by_route,
             &note.identity,
             &mut view_anchors,
@@ -320,7 +483,7 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
     }
 
     for record in &projected_records {
-        if kind == EditionKind::Album {
+        if matches!(kind, EditionKind::Album | EditionKind::Track) {
             view_anchors.push(record.anchor.clone());
         }
         collect_body_anchors(&record.body, &mut view_anchors);
@@ -329,13 +492,25 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
     deduplicate_anchors(&mut view_anchors);
 
     let shown_member_count = projected_records.len();
-    let contents = kind == EditionKind::Album && shown_member_count >= 6;
+    let contents = matches!(kind, EditionKind::Album | EditionKind::Track)
+        && shown_member_count >= 6;
     let empty_groups = if contents && section_names.is_empty() {
-        let labels = edition
-            .empty_groups
-            .iter()
-            .map(empty_group_display)
-            .collect::<Vec<_>>();
+        let labels = track_scope.as_ref().map_or_else(
+            || {
+                edition
+                    .empty_groups
+                    .iter()
+                    .map(empty_group_display)
+                    .collect::<Vec<_>>()
+            },
+            |scope| {
+                scope
+                    .empty_groups
+                    .iter()
+                    .map(empty_group_display)
+                    .collect::<Vec<_>>()
+            },
+        );
         (!labels.is_empty()).then(|| {
             format!(
                 "No {} yet ({}): {}",
@@ -361,19 +536,34 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
                 edition.plural
             ))]);
         }
+    } else if let Some(scope) = &track_scope {
+        masthead_meta.push(vec![Inline::Text(scope.tally.clone())]);
+        if shown_member_count != original_member_count {
+            masthead_meta.push(vec![Inline::Text(format!(
+                "Showing {shown_member_count} of {original_member_count} {}",
+                edition.plural
+            ))]);
+        }
     } else if let Some(record) = projected_records.first()
         && !record.meta.is_empty()
     {
         masthead_meta.push(record.meta.clone());
     }
-    let summary_text = syntax
-        .parsed
-        .frontmatter
-        .as_ref()
-        .and_then(|front| front.metadata.get("summary"))
-        .and_then(|value| value.as_str())
-        .filter(|summary| !summary.trim().is_empty())
-        .map(str::to_string);
+    let summary_text = if let Some(scope) = &track_scope {
+        // Generated track-page bytes are only a route marker here. The
+        // current declaration owns the printed choice meaning, including an
+        // absent description; never revive a stale stored summary.
+        scope.description.clone()
+    } else {
+        syntax
+            .parsed
+            .frontmatter
+            .as_ref()
+            .and_then(|front| front.metadata.get("summary"))
+            .and_then(|value| value.as_str())
+            .filter(|summary| !summary.trim().is_empty())
+            .map(str::to_string)
+    };
     let omitted = if kind == EditionKind::Album {
         let mut parts = Vec::new();
         if edition.counters.legacy_sources_omitted > 0 {
@@ -403,6 +593,21 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
             &edition.title,
             selected_member.and_then(|index| edition.members.get(index)),
         ),
+        EditionKind::Track => {
+            let scope = track_scope.as_ref().expect("track scope is resolved");
+            let mut kicker = format!(
+                "TRACK · {} · {}",
+                edition.title.to_uppercase(),
+                scope.field_label.to_uppercase()
+            );
+            if !scope.ancestor_labels.is_empty() {
+                kicker.push_str(" · ");
+                kicker.push_str(
+                    &scope.ancestor_labels.join(" › ").to_uppercase(),
+                );
+            }
+            kicker
+        }
     };
     let masthead = SnapshotMasthead {
         title: identity_title.clone(),
@@ -412,10 +617,17 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         meta: masthead_meta,
         stats: Vec::new(),
         omitted,
-        snapshot_line: vec![Inline::Text(format!(
-            "Snapshot of {display_title} · {} · {date_label}",
-            note.identity.route,
-        ))],
+        snapshot_line: vec![Inline::Text(if let Some(scope) = &track_scope {
+            format!(
+                "Snapshot of {} · {} · {date_label}",
+                scope.alias, note.identity.route
+            )
+        } else {
+            format!(
+                "Snapshot of {display_title} · {} · {date_label}",
+                note.identity.route,
+            )
+        })],
         footer: vec![Inline::Text(format!("{display_title} · {date_label}"))],
         glyph_table: "glyphs.lua".to_string(),
         return_links: true,
@@ -432,17 +644,19 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
     // Choice values displayed as chips on printed cards, by field key. The
     // group field never classifies onto cards, so record editions add the
     // one visible record's group value for the Key's group entry.
-    let mut used_choices: HashMap<&str, HashSet<&str>> = HashMap::new();
+    let mut used_choices: HashMap<String, HashSet<String>> = HashMap::new();
     for index in &selected_indices {
         let Some(member) = edition.members.get(*index) else {
             continue;
         };
-        for field in &member.fields {
+        for field in
+            &member_fields_for_edition(member, kind, track_scope.as_ref())
+        {
             if let FieldDisplay::Choice { value, .. } = &field.display {
                 used_choices
-                    .entry(field.key.as_str())
+                    .entry(field.key.clone())
                     .or_default()
-                    .insert(value.as_str());
+                    .insert(value.clone());
             }
         }
         if kind == EditionKind::Record
@@ -452,30 +666,40 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
             )
         {
             used_choices
-                .entry(group_key)
+                .entry(group_key.to_string())
                 .or_default()
-                .insert(group_value);
+                .insert(group_value.to_string());
         }
     }
-    let contents_rule = (kind == EditionKind::Album && contents)
-        .then(|| {
-            edition.group_field.as_deref().and_then(|key| {
-                edition
-                    .key_fields
-                    .iter()
-                    .find(|field| field.key == key)
-                    .and_then(|field| field.rule.clone())
-                    .filter(|rule| !rule.trim().is_empty())
-            })
+    let contents_rule = if contents && grouped {
+        let key = match kind {
+            EditionKind::Album => edition.group_field.as_deref(),
+            EditionKind::Track => {
+                track_scope.as_ref().map(|scope| scope.field.as_str())
+            }
+            EditionKind::Record => None,
+        };
+        key.and_then(|key| {
+            edition
+                .key_fields
+                .iter()
+                .find(|field| field.key == key)
+                .and_then(|field| field.rule.clone())
+                .filter(|rule| !rule.trim().is_empty())
         })
-        .flatten();
-    // Key entries in schema order. Album editions exclude the group field:
-    // its meaning already prints as ledes. Record editions include it.
+    } else {
+        None
+    };
+    // Key entries stay in schema order. Album group fields and Track fields
+    // are omitted because their meanings print as group ledes and the dek.
     let mut key = Vec::new();
     for field in &edition.key_fields {
         let is_group =
             edition.group_field.as_deref() == Some(field.key.as_str());
-        if is_group && kind == EditionKind::Album {
+        let is_track = track_scope
+            .as_ref()
+            .is_some_and(|scope| scope.field == field.key);
+        if (is_group && kind == EditionKind::Album) || is_track {
             continue;
         }
         let rows = field
@@ -483,8 +707,8 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
             .iter()
             .filter(|value| {
                 used_choices
-                    .get(field.key.as_str())
-                    .is_some_and(|used| used.contains(value.value.as_str()))
+                    .get(&field.key)
+                    .is_some_and(|used| used.contains(&value.value))
             })
             .map(|value| KeyRow {
                 value: value.value.clone(),
@@ -512,6 +736,7 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         grouped,
         groups,
         records: projected_records,
+        root_records,
         empty_groups,
         contents_rule,
         key,
@@ -538,9 +763,69 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         group_plural,
         shown_members: selected_indices.len(),
         total_members: original_member_count,
+        track_tally: track_scope.as_ref().map(|scope| scope.tally.clone()),
+        track_sections: track_scope
+            .as_ref()
+            .map_or(0, |scope| count_track_sections(&scope.groups)),
+        track_full: selected_indices
+            .iter()
+            .filter(|index| {
+                edition.members.get(**index).is_some_and(|member| {
+                    member_density_for_edition(
+                        member,
+                        kind,
+                        track_scope.as_ref(),
+                    ) == AlbumDensity::Full
+                })
+            })
+            .count(),
+        track_rows: selected_indices
+            .iter()
+            .filter(|index| {
+                edition.members.get(**index).is_some_and(|member| {
+                    member_density_for_edition(
+                        member,
+                        kind,
+                        track_scope.as_ref(),
+                    ) == AlbumDensity::Row
+                })
+            })
+            .count(),
+        track_bare: selected_indices
+            .iter()
+            .filter(|index| {
+                edition.members.get(**index).is_some_and(|member| {
+                    member_density_for_edition(
+                        member,
+                        kind,
+                        track_scope.as_ref(),
+                    ) == AlbumDensity::Bare
+                })
+            })
+            .count(),
     };
     let source_digest = edition.digest.clone();
     let source_kind = kind.as_str();
+    let dated_stem = track_scope.as_ref().map_or_else(
+        || {
+            let source_stem = note
+                .identity
+                .route
+                .rsplit('/')
+                .next()
+                .unwrap_or(&note.identity.route);
+            format!("{source_stem}_{}", snapshot_date.format("%y%m%d"))
+        },
+        |scope| {
+            format!(
+                "{}_{}_{}_{}",
+                edition.album_stem,
+                scope.field,
+                scope.value,
+                snapshot_date.format("%y%m%d")
+            )
+        },
+    );
     let view = SnapshotView {
         source: note.identity.clone(),
         masthead,
@@ -567,6 +852,7 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         source_digest,
         source_kind,
         album: album_summary,
+        dated_stem,
     }))
 }
 
@@ -606,6 +892,370 @@ fn group_has_children(group: &super::album::AlbumEditionGroup) -> bool {
     !group.children.is_empty()
 }
 
+fn read_track_target<L: SourceLoader>(
+    store: &mut SourceStore<L>,
+    note: &ClassifiedNote,
+    source: &[u8],
+) -> Result<TrackEditionTarget, String> {
+    use crate::native::projects::{
+        frontmatter_value, parse_frontmatter, trim_yaml_scalar,
+    };
+
+    let unavailable = |reason: &str| track_unavailable(reason);
+    let text = String::from_utf8_lossy(source);
+    let Some(frontmatter) = parse_frontmatter(&text) else {
+        return Err(unavailable("track frontmatter is missing"));
+    };
+    let Some(album_raw) = frontmatter_value(&frontmatter, "album") else {
+        return Err(unavailable("track frontmatter has no album"));
+    };
+    let album_target = trim_yaml_scalar(album_raw).trim().to_owned();
+    let resolved = store
+        .vault_notes()
+        .resolve_note(
+            Path::new(&note.identity.vault_relative_path),
+            &super::resolve::parse_link_target(&album_target),
+        )
+        .map_err(|_| unavailable("the album link does not resolve"))?;
+    let album = source_identity(store.vault_root(), &resolved.canonical_path)
+        .ok_or_else(|| unavailable("the album is outside the vault"))?;
+    let album_bytes = store
+        .read_canonical(&resolved.canonical_path)
+        .map_err(|_| unavailable("the album cannot be read"))?;
+    if super::classify::classify_note_kind(&String::from_utf8_lossy(
+        &album_bytes,
+    )) != NoteKind::Album
+    {
+        return Err(unavailable("the linked note is not an album"));
+    }
+    let field = frontmatter_value(&frontmatter, "track_field")
+        .map(trim_yaml_scalar)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| unavailable("track frontmatter has no track_field"))?
+        .to_owned();
+    let value = frontmatter_value(&frontmatter, "track_value")
+        .map(trim_yaml_scalar)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| unavailable("track frontmatter has no track_value"))?
+        .to_owned();
+    Ok(TrackEditionTarget {
+        album_route: album.route,
+        field,
+        value,
+    })
+}
+
+fn resolve_track_scope(
+    note: &ClassifiedNote,
+    edition: &AlbumEdition,
+    target: &TrackEditionTarget,
+) -> Result<TrackEditionScope, String> {
+    let declaration = &edition.track_model.declaration;
+    let record_type = &edition.track_model.record_type;
+    let unavailable = |reason: String| track_unavailable(&reason);
+    if !effective_track_fields(declaration)
+        .iter()
+        .any(|field| field.key == target.field)
+    {
+        return Err(unavailable(format!(
+            "field {} has no tracks",
+            target.field
+        )));
+    }
+    if declaration.is_outline_held(&target.field) {
+        return Err(unavailable(format!("{}'s outline is held", target.field)));
+    }
+    let field = record_type
+        .field(&target.field)
+        .expect("effective track fields are declared");
+    let choice_exists = match &field.kind {
+        crate::native::records::schema::FieldKind::Choices(choices) => {
+            choices.iter().any(|choice| choice.value == target.value)
+        }
+        _ => false,
+    };
+    if !choice_exists || !track_key_is_effectively_safe(field, &target.value) {
+        return Err(unavailable(format!(
+            "{} is not a choice of {}",
+            target.value, target.field
+        )));
+    }
+    let ancestors = track_ancestors(declaration, &target.field, &target.value);
+    let expected =
+        track_path(&declaration.stem, &target.field, &ancestors, &target.value);
+    let actual = Path::new(&note.identity.vault_relative_path);
+    if actual != expected {
+        return Err(unavailable(format!(
+            "{} is not the canonical page for {}",
+            actual.to_string_lossy().replace('\\', "/"),
+            target.value
+        )));
+    }
+    let membership = edition
+        .track_model
+        .memberships
+        .iter()
+        .find(|membership| {
+            membership.field == target.field && membership.value == target.value
+        })
+        .ok_or_else(|| {
+            unavailable(format!(
+                "{} is not a choice of {}",
+                target.value, target.field
+            ))
+        })?;
+    let tracks = edition
+        .track_model
+        .memberships
+        .iter()
+        .filter(|membership| membership.field == target.field)
+        .cloned()
+        .collect::<Vec<_>>();
+    let outline = if field.list {
+        None
+    } else {
+        declaration.effective_outline(&target.field)
+    };
+    let children = chapter_children(outline, &target.value, &tracks);
+    let alias = track_alias(declaration, record_type, membership);
+    let description =
+        track_choice_description(record_type, &target.field, &target.value);
+    let tally = track_tally_head(
+        declaration,
+        record_type,
+        membership,
+        !children.is_empty(),
+    );
+    let ancestor_labels = outline
+        .and_then(|outline| {
+            outline.node(&target.value).map(|node| (outline, node))
+        })
+        .map(|(outline, node)| {
+            node.ancestors
+                .iter()
+                .filter_map(|key| outline.node(key))
+                .map(|node| node.label.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let mut member_routes = Vec::new();
+    append_track_routes(membership, outline, &tracks, &mut member_routes);
+    let direct_members = membership
+        .direct_members
+        .iter()
+        .map(|member| member.path.clone())
+        .collect();
+    let groups =
+        track_edition_groups(record_type, outline, &tracks, &children, 0, &[]);
+    let mut empty_groups = Vec::new();
+    collect_empty_track_groups(
+        outline,
+        &tracks,
+        &children,
+        &[],
+        &mut empty_groups,
+    );
+    Ok(TrackEditionScope {
+        field: target.field.clone(),
+        field_label: field.label.clone(),
+        value: target.value.clone(),
+        label: membership.label.clone(),
+        alias,
+        ancestor_labels,
+        description,
+        tally,
+        groups,
+        member_routes,
+        empty_groups,
+        total_members: membership.members.len(),
+        direct_members,
+    })
+}
+
+fn track_edition_groups(
+    record_type: &crate::native::records::schema::RecordType,
+    outline: Option<&crate::native::records::choice_outline::ChoiceOutline>,
+    tracks: &[TrackMembership],
+    children: &[&TrackMembership],
+    depth: usize,
+    ancestors: &[String],
+) -> Vec<AlbumEditionGroup> {
+    children
+        .iter()
+        .map(|child| {
+            let child_tracks = chapter_children(outline, &child.value, tracks);
+            let nested = track_edition_groups(
+                record_type,
+                outline,
+                tracks,
+                &child_tracks,
+                depth + 1,
+                &ancestors
+                    .iter()
+                    .cloned()
+                    .chain(std::iter::once(child.label.clone()))
+                    .collect::<Vec<_>>(),
+            );
+            AlbumEditionGroup {
+                value: child.value.clone(),
+                label: child.label.clone(),
+                description: track_choice_description(
+                    record_type,
+                    &child.field,
+                    &child.value,
+                ),
+                members: child
+                    .direct_members
+                    .iter()
+                    .map(|member| member.path.clone())
+                    .collect(),
+                children: nested,
+                depth,
+                count: child.members.len(),
+                ancestors: ancestors.to_vec(),
+            }
+        })
+        .collect()
+}
+
+fn append_track_routes(
+    membership: &TrackMembership,
+    outline: Option<&crate::native::records::choice_outline::ChoiceOutline>,
+    tracks: &[TrackMembership],
+    routes: &mut Vec<String>,
+) {
+    routes.extend(
+        membership
+            .direct_members
+            .iter()
+            .map(|member| member.path.clone()),
+    );
+    for child in chapter_children(outline, &membership.value, tracks) {
+        if child.members.is_empty() {
+            continue;
+        }
+        append_track_routes(child, outline, tracks, routes);
+    }
+}
+
+fn collect_empty_track_groups(
+    outline: Option<&crate::native::records::choice_outline::ChoiceOutline>,
+    tracks: &[TrackMembership],
+    children: &[&TrackMembership],
+    ancestors: &[String],
+    output: &mut Vec<EmptyGroup>,
+) {
+    for child in children {
+        if child.members.is_empty() {
+            output.push(EmptyGroup {
+                value: child.value.clone(),
+                label: child.label.clone(),
+                ancestors: ancestors.to_vec(),
+            });
+            continue;
+        }
+        let next_ancestors = ancestors
+            .iter()
+            .cloned()
+            .chain(std::iter::once(child.label.clone()))
+            .collect::<Vec<_>>();
+        let nested = chapter_children(outline, &child.value, tracks);
+        collect_empty_track_groups(
+            outline,
+            tracks,
+            &nested,
+            &next_ancestors,
+            output,
+        );
+    }
+}
+
+fn member_indices_for_routes(
+    edition: &AlbumEdition,
+    routes: &[String],
+) -> Vec<usize> {
+    let by_route = edition
+        .members
+        .iter()
+        .enumerate()
+        .map(|(index, member)| (member.route.to_lowercase(), index))
+        .collect::<HashMap<_, _>>();
+    routes
+        .iter()
+        .filter_map(|route| {
+            by_route
+                .get(&relative_member_route(route).to_lowercase())
+                .copied()
+        })
+        .collect()
+}
+
+fn relative_member_route(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    path.strip_suffix(".md")
+        .or_else(|| path.strip_suffix(".MD"))
+        .unwrap_or(&path)
+        .to_owned()
+}
+
+fn member_fields_for_edition(
+    member: &AlbumMember,
+    kind: EditionKind,
+    track_scope: Option<&TrackEditionScope>,
+) -> Vec<AlbumField> {
+    if kind == EditionKind::Track {
+        let track_field = track_scope
+            .map(|scope| scope.field.as_str())
+            .unwrap_or_default();
+        member
+            .all_fields
+            .iter()
+            .filter(|field| field.key != track_field)
+            .cloned()
+            .collect()
+    } else {
+        member.fields.clone()
+    }
+}
+
+fn member_density_for_edition(
+    member: &AlbumMember,
+    kind: EditionKind,
+    track_scope: Option<&TrackEditionScope>,
+) -> AlbumDensity {
+    let fields = member_fields_for_edition(member, kind, track_scope);
+    if !member.body_text.trim().is_empty()
+        || fields.iter().any(|field| {
+            matches!(
+                field.display,
+                FieldDisplay::Featured { .. } | FieldDisplay::FeaturedStub
+            )
+        })
+    {
+        AlbumDensity::Full
+    } else if !fields.is_empty() {
+        AlbumDensity::Row
+    } else {
+        AlbumDensity::Bare
+    }
+}
+
+fn count_track_sections(groups: &[AlbumEditionGroup]) -> usize {
+    groups
+        .iter()
+        .filter(|group| group.count > 0)
+        .map(|group| 1 + count_track_sections(&group.children))
+        .sum()
+}
+
+fn track_unavailable(reason: &str) -> String {
+    format!(
+        "track edition unavailable: {reason}; run `bob albums check` (or pass -M to print the stored page as written)"
+    )
+}
+
 fn project_groups(
     source: &[AlbumEditionGroup],
     record_index_by_route: &HashMap<String, usize>,
@@ -620,7 +1270,9 @@ fn project_groups(
                 .members
                 .iter()
                 .filter_map(|route| {
-                    record_index_by_route.get(&route.to_lowercase()).copied()
+                    record_index_by_route
+                        .get(&relative_member_route(route).to_lowercase())
+                        .copied()
                 })
                 .collect::<Vec<_>>();
             let children = project_groups(
@@ -1277,7 +1929,12 @@ fn validate_edition_coverage(
     }
     if edition.contents {
         let mut listed = if edition.grouped {
-            group_record_indices(&edition.groups)
+            edition
+                .root_records
+                .iter()
+                .copied()
+                .chain(group_record_indices(&edition.groups))
+                .collect::<Vec<_>>()
         } else {
             (0..expected).collect()
         };
@@ -1290,7 +1947,12 @@ fn validate_edition_coverage(
         }
     }
     if edition.grouped {
-        let mut grouped = group_record_indices(&edition.groups);
+        let mut grouped = edition
+            .root_records
+            .iter()
+            .copied()
+            .chain(group_record_indices(&edition.groups))
+            .collect::<Vec<_>>();
         grouped.sort_unstable();
         if grouped != (0..expected).collect::<Vec<_>>() {
             return Err(
@@ -1546,6 +2208,12 @@ mod tests {
         format!("{frontmatter}{body}")
     }
 
+    fn track_page(field: &str, value: &str, summary: &str) -> String {
+        format!(
+            "---\ntype: [[track]]\nparent: [[eat]]\nalbum: [[eat]]\ntrack_field: {field}\ntrack_value: {value}\ntitle: \"Stored {value}\"\nsummary: \"{summary}\"\n---\n# Stored {value}\n"
+        )
+    }
+
     fn synthetic_files() -> Vec<(String, String)> {
         let long_claim = "A careful claim contains a literal \\< sign and remains readable after the field serializer escapes it exactly once."
             .to_string();
@@ -1609,6 +2277,15 @@ mod tests {
         target: &str,
         section_names: &[String],
     ) -> (String, AlbumProjectionPlan) {
+        try_project_fixture_with_sections(files, target, section_names)
+            .expect("project album edition")
+    }
+
+    fn try_project_fixture_with_sections(
+        files: Vec<(String, String)>,
+        target: &str,
+        section_names: &[String],
+    ) -> Result<(String, AlbumProjectionPlan), String> {
         let temp = tempfile::tempdir().expect("vault fixture");
         for (relative, text) in files {
             let path = temp.path().join(relative);
@@ -1620,10 +2297,10 @@ mod tests {
         let mut store = SourceStore::open(&root).expect("open source store");
         let display_path = root.join(target).to_string_lossy().into_owned();
         let note = match classify_target(&mut store, &display_path)
-            .expect("classify target")
+            .map_err(|error| error.to_string())?
         {
             SnapshotTarget::VaultNote(note) => note,
-            other => panic!("expected vault note, got {other:?}"),
+            other => return Err(format!("expected vault note, got {other:?}")),
         };
         let mut attachments = AttachmentIndex::new(root.clone());
         let settings = SnapshotSettings::read(&root);
@@ -1632,8 +2309,7 @@ mod tests {
             &mut attachments,
             &note.identity,
             &settings,
-        )
-        .expect("project root syntax");
+        )?;
         let stem = target
             .rsplit('/')
             .next()
@@ -1641,7 +2317,7 @@ mod tests {
             .strip_suffix(".md")
             .unwrap_or(target);
         let title = super::super::plan::select_title(&syntax, stem, None);
-        let projection = project_album_snapshot(
+        let Some(projection) = project_album_snapshot(
             &mut store,
             &note,
             &settings,
@@ -1651,11 +2327,12 @@ mod tests {
             section_names,
             &syntax,
             title,
-        )
-        .expect("project album edition")
-        .expect("edition route");
+        )?
+        else {
+            return Err("expected edition route".to_string());
+        };
         let output = serialize_projected_markdown(&projection.projection.view)
-            .expect("serialize edition");
+            .map_err(|error| error.to_string())?;
         let normalized = output.replace(
             &format!(
                 "vault={}",
@@ -1663,7 +2340,7 @@ mod tests {
             ),
             "vault=VAULT",
         );
-        (normalized, projection)
+        Ok((normalized, projection))
     }
 
     fn nested_album_file() -> String {
@@ -2463,6 +3140,215 @@ mod tests {
             error.contains("available groups: 🧱 What · 📜 Macros · 🧩 Inner · ✨ Extra · 📦 Box"),
             "outline pre-order available groups, got: {error}"
         );
+    }
+
+    #[test]
+    fn parent_track_prints_own_records_then_nested_source_sections() {
+        let mut files = nested_files();
+        files.push((
+            "eat/r7.md".to_string(),
+            record("What Last", "what", Some("seed"), "", ""),
+        ));
+        files.push((
+            "eat/tracks/section/what.md".to_string(),
+            track_page("section", "what", "Stale stored summary."),
+        ));
+
+        let (output, plan) =
+            project_fixture(files, "eat/tracks/section/what.md");
+        assert_eq!(plan.source_kind, "track");
+        assert_eq!(plan.album.kind, EditionKind::Track);
+        assert_eq!(plan.dated_stem, "eat_section_what_261203");
+        assert_eq!(
+            plan.identity_title,
+            "Nested Album · Section · 🧱 What · 2026-12-03"
+        );
+        assert!(output.contains("bob-kind: track"));
+        assert!(!output.contains("Stale stored summary"));
+        assert!(output.contains("TRACK · NESTED ALBUM · SECTION"));
+        assert!(output.contains("# 📜 Macros {#grp-macros"));
+        assert!(output.contains("## Macros Card {#rec-r3"));
+        assert!(output.contains("## 🧩 Inner {#grp-inner"));
+        assert!(output.contains("### Inner Card {#rec-r4"));
+        let contents_at = output
+            .find("::: {.bob-contents}")
+            .expect("Contents block");
+        assert!(contents_at < output.find("What Full").unwrap());
+        assert!(
+            output.find("What Full").unwrap()
+                < output.find("Macros Card").unwrap()
+        );
+        assert!(
+            output.find("What Row").unwrap()
+                < output.find("Macros Card").unwrap()
+        );
+        let edition = plan.projection.view.edition.as_ref().unwrap();
+        assert_eq!(edition.root_records.len(), 4);
+        assert_eq!(edition.groups[0].count, 2);
+        assert_eq!(edition.groups[0].children[0].count, 1);
+    }
+
+    #[test]
+    fn track_section_filter_and_leaf_refusal_follow_subtrack_tree() {
+        let mut files = nested_files();
+        files.push((
+            "eat/tracks/section/what.md".to_string(),
+            track_page("section", "what", "Stored summary."),
+        ));
+        files.push((
+            "eat/tracks/section/what/macros/inner.md".to_string(),
+            track_page("section", "inner", "Stored summary."),
+        ));
+        let (output, plan) = try_project_fixture_with_sections(
+            files.clone(),
+            "eat/tracks/section/what.md",
+            &["macros".to_string()],
+        )
+        .expect("parent subtrack selection");
+        assert_eq!(plan.album.shown_members, 2);
+        assert!(output.contains("Showing 2 of 5 zettels"));
+        assert!(output.contains("Macros Card"));
+        assert!(output.contains("Inner Card"));
+        assert!(!output.contains("What Full"));
+
+        let error = try_project_fixture_with_sections(
+            files,
+            "eat/tracks/section/what/macros/inner.md",
+            &["anything".to_string()],
+        )
+        .expect_err("leaf tracks have no sections");
+        assert!(error.contains("a leaf track has no sections"), "{error}");
+    }
+
+    #[test]
+    fn track_validation_teaches_for_untracked_and_unknown_values() {
+        let mut files = nested_files();
+        let album = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat.md")
+            .expect("album fixture");
+        album.1 = album.1.replace(
+            "type: [[album]]\n",
+            "type: [[album]]\ntracks: [status]\n",
+        );
+        files.push((
+            "eat/tracks/section/what.md".to_string(),
+            track_page("section", "what", "Stored summary."),
+        ));
+        let error = try_project_fixture_with_sections(
+            files,
+            "eat/tracks/section/what.md",
+            &[],
+        )
+        .expect_err("untracked fields refuse");
+        assert!(
+            error.contains(
+                "track edition unavailable: field section has no tracks"
+            ),
+            "{error}"
+        );
+
+        let mut files = nested_files();
+        files.push((
+            "eat/tracks/section/unknown.md".to_string(),
+            track_page("section", "unknown", "Stored summary."),
+        ));
+        let error = try_project_fixture_with_sections(
+            files,
+            "eat/tracks/section/unknown.md",
+            &[],
+        )
+        .expect_err("unknown choices refuse");
+        assert!(
+            error.contains("unknown is not a choice of section"),
+            "{error}"
+        );
+
+        let mut files = nested_files();
+        let album = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat.md")
+            .expect("album fixture");
+        album.1 = album
+            .1
+            .replace(
+                "type: [[album]]\n",
+                "type: [[album]]\ntracks: [section]\n",
+            )
+            .replace(
+                "what: {label: \"🧱 What\"}",
+                "what: {label: \"🧱 What\", parent: macros}",
+            );
+        files.push((
+            "eat/tracks/section/what.md".to_string(),
+            track_page("section", "what", "Stored summary."),
+        ));
+        let error = try_project_fixture_with_sections(
+            files,
+            "eat/tracks/section/what.md",
+            &[],
+        )
+        .expect_err("held outline refuses track projection");
+        assert!(error.contains("section's outline is held"), "{error}");
+
+        let mut files = nested_files();
+        files.push((
+            "eat/tracks/section/what/inner.md".to_string(),
+            track_page("section", "macros", "Stored summary."),
+        ));
+        let error = try_project_fixture_with_sections(
+            files,
+            "eat/tracks/section/what/inner.md",
+            &[],
+        )
+        .expect_err("noncanonical track path refuses projection");
+        assert!(
+            error.contains("is not the canonical page for macros"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn track_status_cards_keep_group_choice_chips_and_crumbs() {
+        let mut files = nested_files();
+        let album = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat.md")
+            .expect("album fixture");
+        album.1 = album
+            .1
+            .replace(
+                "seed: {label: \"🌱 Seed\"}",
+                "seed: {label: \"🌱 Seed\", description: \"A described track choice.\"}",
+            )
+            .replace(
+                "what: {label: \"🧱 What\"}",
+                "what: {label: \"🧱 What\", description: \"A described group.\"}",
+            );
+        files.push((
+            "eat/tracks/status/seed.md".to_string(),
+            track_page("status", "seed", "Stored summary."),
+        ));
+        let (output, plan) =
+            project_fixture(files, "eat/tracks/status/seed.md");
+        let edition = plan.projection.view.edition.as_ref().unwrap();
+        assert_eq!(edition.kind, EditionKind::Track);
+        assert!(output.contains("bob-kind: track"));
+        assert!(output.contains(".bob-crumb"));
+        assert!(output.contains("📜 Macros"));
+        assert!(plan.projection.view.masthead.dek.as_deref().is_some_and(
+            |dek| inline_text(dek).contains("A described track choice.")
+        ));
+        assert!(edition.key.iter().flat_map(|field| &field.rows).any(|row| {
+            row.value == "what" && row.description == "A described group."
+        }));
+        let inner = edition
+            .records
+            .iter()
+            .find(|record| record.route == "eat/r4")
+            .expect("inner record in status track");
+        assert!(!inline_text(&inner.meta).contains("Seed"));
+        assert!(inline_text(&inner.meta).contains("Inner"));
     }
 
     #[test]

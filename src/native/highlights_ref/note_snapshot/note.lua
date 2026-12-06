@@ -956,7 +956,7 @@ function Pandoc(doc)
     end
   end
   album_bob_kind = meta_to_string(doc.meta["bob-kind"])
-  if album_bob_kind ~= "album" and album_bob_kind ~= "record" then album_bob_kind = nil end
+  if album_bob_kind ~= "album" and album_bob_kind ~= "record" and album_bob_kind ~= "track" then album_bob_kind = nil end
   album_safe_by_id = {}
   if album_bob_kind then
     local n = 0

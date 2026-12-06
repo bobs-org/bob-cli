@@ -109,19 +109,20 @@ pub(crate) fn plan_snapshot<L: SourceLoader>(
         )
     })?;
     let source_digest = syntax.parsed.sha256.clone();
-    if matches!(note.kind, NoteKind::Album | NoteKind::Record)
-        && let Some(edition) = project_album_snapshot(
-            store,
-            &note,
-            settings,
-            snapshot_date,
-            title_override,
-            include_closed,
-            section_names,
-            &syntax,
-            selected_title,
-        )?
-    {
+    if matches!(
+        note.kind,
+        NoteKind::Album | NoteKind::Record | NoteKind::Track
+    ) && let Some(edition) = project_album_snapshot(
+        store,
+        &note,
+        settings,
+        snapshot_date,
+        title_override,
+        include_closed,
+        section_names,
+        &syntax,
+        selected_title,
+    )? {
         let projected_markdown =
             serialize_projected_markdown(&edition.projection.view)
                 .map_err(|error| format!("serialize note snapshot: {error}"))?;
@@ -139,7 +140,7 @@ pub(crate) fn plan_snapshot<L: SourceLoader>(
             title_source: edition.title_source,
             consumed_title_heading: edition.consumed_title_heading,
             snapshot_date,
-            dated_stem,
+            dated_stem: edition.dated_stem,
             parent: Some(parent),
             parent_default_reason,
             summary,
@@ -268,6 +269,7 @@ pub(crate) fn plan_snapshot<L: SourceLoader>(
         // A record without a resolvable parent album falls back to the
         // ordinary-note rendering path.
         NoteKind::Record => "note",
+        NoteKind::Track => "track",
     };
 
     Ok(SnapshotPlan {

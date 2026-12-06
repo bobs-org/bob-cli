@@ -316,6 +316,9 @@ repeating it with unchanged inputs is a no-op. To keep generated pages out of
 Obsidian's search and graph, add `/^[^/]+\/tracks\//` under **Settings → Files
 and links → Excluded files**.
 
+Print a generated track from its album and source records with `bob ref create`;
+see [Track editions](highlights-create.md#track-editions).
+
 ### Album subtracks
 
 A choice of a single-value Choices field may name another choice of the same

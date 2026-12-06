@@ -263,7 +263,6 @@ pub(crate) struct TrackPlan {
 pub(crate) fn plan_tracks(
     declaration: &AlbumDeclaration,
     records: &[GroupingRecord],
-    walk_order: &[String],
     member_texts: &HashMap<String, String>,
     vault_root: &Path,
     held: bool,
@@ -310,10 +309,7 @@ pub(crate) fn plan_tracks(
         .filter(|field| !held_fields.contains(&field.key))
         .copied()
         .collect();
-    let walk_paths = walk_order
-        .iter()
-        .map(|stem| format!("{}/{stem}.md", declaration.stem))
-        .collect::<Vec<_>>();
+    let walk_paths = super::walk::album_walk_order(declaration, records);
     let memberships = project_track_membership(
         declaration,
         live_fields.as_slice(),
@@ -808,8 +804,7 @@ mod tests {
         )
         .expect("write");
 
-        let plan =
-            plan_tracks(&decl, &[], &[], &HashMap::new(), vault_root, false);
+        let plan = plan_tracks(&decl, &[], &HashMap::new(), vault_root, false);
         // Held field reports tracks: 0, held: true, no items.
         let bad = plan
             .report
@@ -892,8 +887,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let vault_root = temp.path();
         let decl = nested_declaration();
-        let plan =
-            plan_tracks(&decl, &[], &[], &HashMap::new(), vault_root, false);
+        let plan = plan_tracks(&decl, &[], &HashMap::new(), vault_root, false);
         // Nested paths encode ancestry.
         let mut paths: Vec<String> = plan
             .report
@@ -952,8 +946,7 @@ mod tests {
             std::fs::write(&absolute, &edit.edit.after).expect("write");
         }
         assert!(plan.removals.is_empty());
-        let again =
-            plan_tracks(&decl, &[], &[], &HashMap::new(), vault_root, false);
+        let again = plan_tracks(&decl, &[], &HashMap::new(), vault_root, false);
         assert!(again.edits.is_empty(), "{:?}", again.edits);
         assert!(again.removals.is_empty());
         assert!(again
@@ -980,7 +973,7 @@ mod tests {
             "---\n",
         ));
         let flat_plan =
-            plan_tracks(&flat, &[], &[], &HashMap::new(), vault_root, false);
+            plan_tracks(&flat, &[], &HashMap::new(), vault_root, false);
         for edit in &flat_plan.edits {
             let absolute = vault_root.join(&edit.edit.path);
             std::fs::create_dir_all(absolute.parent().expect("parent"))
@@ -1003,7 +996,7 @@ mod tests {
             "---\n",
         ));
         let moved =
-            plan_tracks(&nested, &[], &[], &HashMap::new(), vault_root, false);
+            plan_tracks(&nested, &[], &HashMap::new(), vault_root, false);
         assert!(
             moved.edits.iter().any(|edit| slash(&edit.edit.path)
                 == "eat/tracks/section/what/macros.md"),
@@ -1049,7 +1042,7 @@ mod tests {
             "---\n",
         ));
         let flat_plan =
-            plan_tracks(&flat, &[], &[], &HashMap::new(), vault_root, false);
+            plan_tracks(&flat, &[], &HashMap::new(), vault_root, false);
         for edit in &flat_plan.edits {
             let absolute = vault_root.join(&edit.edit.path);
             std::fs::create_dir_all(absolute.parent().expect("parent"))
@@ -1077,7 +1070,7 @@ mod tests {
             "---\n",
         ));
         let moved =
-            plan_tracks(&nested, &[], &[], &HashMap::new(), vault_root, false);
+            plan_tracks(&nested, &[], &HashMap::new(), vault_root, false);
         // The new nested page is still created.
         assert!(moved.edits.iter().any(|edit| slash(&edit.edit.path)
             == "eat/tracks/section/what/macros.md"));

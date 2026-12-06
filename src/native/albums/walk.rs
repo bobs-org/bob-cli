@@ -314,6 +314,32 @@ pub(crate) fn project_walk_with_outline(
     WalkProjection { slots, groups }
 }
 
+/// Project the album's canonical member walk from the declaration and its
+/// source records. Track membership and album walk pages use this same order.
+pub(crate) fn album_walk_projection(
+    declaration: &AlbumDeclaration,
+    records: &[GroupingRecord],
+) -> WalkProjection {
+    let field = walk_field(declaration);
+    let outline = declaration
+        .walk_by
+        .as_deref()
+        .and_then(|key| declaration.effective_outline(key));
+    project_walk_with_outline(records, field, outline)
+}
+
+/// Source paths in the canonical album walk order.
+pub(crate) fn album_walk_order(
+    declaration: &AlbumDeclaration,
+    records: &[GroupingRecord],
+) -> Vec<String> {
+    album_walk_projection(declaration, records)
+        .slots
+        .into_iter()
+        .map(|slot| slot.member.path)
+        .collect()
+}
+
 fn title_ring(records: &[GroupingRecord]) -> Vec<WalkSlot> {
     let mut ordered = records.to_vec();
     ordered.sort_by(title_order);
@@ -502,8 +528,7 @@ where
         .walk_by
         .as_deref()
         .and_then(|key| declaration.effective_outline(key));
-    let projection =
-        project_walk_with_outline(&grouping_records, field, outline);
+    let projection = album_walk_projection(declaration, &grouping_records);
     let slots = projection.slots;
     let groups = projection.groups;
     let order: Vec<String> =

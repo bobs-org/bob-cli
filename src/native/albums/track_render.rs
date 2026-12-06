@@ -110,11 +110,6 @@ pub(crate) fn render_track_with_cache(
     } else {
         declaration.effective_outline(&membership.field)
     };
-    let ancestors = outline
-        .as_ref()
-        .and_then(|outline| outline.node(&membership.value))
-        .map(|node| node.ancestors.clone())
-        .unwrap_or_default();
     let parent_key = outline
         .as_ref()
         .and_then(|outline| outline.node(&membership.value))
@@ -163,24 +158,7 @@ pub(crate) fn render_track_with_cache(
         out.push_str(&format!("summary: {}\n", yaml_string_scalar(&summary)));
     }
     out.push_str("aliases:\n");
-    let alias = match &outline {
-        Some(outline) if parent_key.is_some() => {
-            let ancestor_labels = ancestors
-                .iter()
-                .filter_map(|key| outline.node(key))
-                .map(|node| node.label.as_str())
-                .collect::<Vec<_>>()
-                .join(" › ");
-            format!(
-                "{} · {} · {ancestor_labels} › {}",
-                declaration.title, field.label, membership.label
-            )
-        }
-        _ => format!(
-            "{} · {} · {}",
-            declaration.title, field.label, membership.label
-        ),
-    };
+    let alias = track_alias(declaration, record_type, membership);
     out.push_str(&format!("  - {}\n", yaml_string_scalar(&alias)));
     out.push_str("---\n\n");
 
@@ -398,7 +376,7 @@ fn empty_track_instruction(
 }
 
 /// Direct child pages of `value` in sibling order.
-fn chapter_children<'a>(
+pub(crate) fn chapter_children<'a>(
     outline: Option<&ChoiceOutline>,
     value: &str,
     all_tracks: &'a [TrackMembership],
@@ -417,7 +395,7 @@ fn chapter_children<'a>(
 
 /// Callout head: inclusive tally, plus the parent split when both sides
 /// of the subtree are occupied.
-fn track_tally_head(
+pub(crate) fn track_tally_head(
     declaration: &AlbumDeclaration,
     record_type: &RecordType,
     membership: &TrackMembership,
@@ -455,6 +433,44 @@ fn track_tally_head(
         (here, nested) => Some(format!("{here} here, {nested} in subtracks")),
     };
     insert_tally_split(&tally, split.as_deref())
+}
+
+/// Album-qualified alias shared by stored track pages and printed editions.
+pub(crate) fn track_alias(
+    declaration: &AlbumDeclaration,
+    record_type: &RecordType,
+    membership: &TrackMembership,
+) -> String {
+    let field = record_type
+        .field(&membership.field)
+        .expect("track membership names a declared field");
+    let outline = if field.list {
+        None
+    } else {
+        declaration.effective_outline(&membership.field)
+    };
+    let ancestors = outline
+        .as_ref()
+        .and_then(|outline| outline.node(&membership.value))
+        .map(|node| node.ancestors.as_slice())
+        .unwrap_or_default();
+    if let Some(outline) = outline.filter(|_| !ancestors.is_empty()) {
+        let ancestor_labels = ancestors
+            .iter()
+            .filter_map(|key| outline.node(key))
+            .map(|node| node.label.as_str())
+            .collect::<Vec<_>>()
+            .join(" › ");
+        format!(
+            "{} · {} · {ancestor_labels} › {}",
+            declaration.title, field.label, membership.label
+        )
+    } else {
+        format!(
+            "{} · {} · {}",
+            declaration.title, field.label, membership.label
+        )
+    }
 }
 
 fn insert_tally_split(tally: &str, split: Option<&str>) -> String {
@@ -757,7 +773,7 @@ fn track_choice_label(
 /// field is not a Choices field, the choice is undescribed, or its
 /// description is an invalid-YAML sentinel. Invalid descriptions never reach
 /// stored bytes, so undescribed pages render byte-identical to today.
-fn track_choice_description(
+pub(crate) fn track_choice_description(
     record_type: &RecordType,
     field_key: &str,
     value: &str,

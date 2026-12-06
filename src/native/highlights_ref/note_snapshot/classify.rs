@@ -52,6 +52,8 @@ pub(crate) enum NoteKind {
     TerminalProject,
     /// Frontmatter `type` is `[[album]]`.
     Album,
+    /// A generated album-track page with a resolvable album source.
+    Track,
     /// Frontmatter `type` is `[[record]]`. Planning promotes it to a record
     /// edition only when its parent album resolves successfully.
     Record,
@@ -65,6 +67,7 @@ impl NoteKind {
             Self::Project => "project",
             Self::TerminalProject => "terminal-project",
             Self::Album => "album",
+            Self::Track => "track",
             Self::Record => "record",
         }
     }
@@ -430,6 +433,9 @@ pub(crate) fn classify_note_kind(source_text: &str) -> NoteKind {
     if frontmatter_is_record(&frontmatter) {
         return NoteKind::Record;
     }
+    if frontmatter_has_type(&frontmatter, "[[track]]") {
+        return NoteKind::Track;
+    }
     if frontmatter_is_area(&frontmatter) {
         return NoteKind::Area;
     }
@@ -564,7 +570,12 @@ fn read_member_note<L: SourceLoader>(
         }
     })?;
     let text = String::from_utf8_lossy(&bytes);
-    let kind = classify_note_kind(&text);
+    let mut kind = classify_note_kind(&text);
+    if kind == NoteKind::Track
+        && !track_has_resolvable_album(store, canonical, &text)
+    {
+        kind = NoteKind::Ordinary;
+    }
     let identity = source_identity(store.vault_root(), canonical)
         .expect("classified member notes stay within the vault");
     Ok(ClassifiedNote {
@@ -573,6 +584,44 @@ fn read_member_note<L: SourceLoader>(
         identity,
         kind,
     })
+}
+
+/// A `type: [[track]]` page is a track edition target only when it lives in
+/// an album's generated tracks tree and its `album:` link resolves to an
+/// album note. Invalid field/value/path metadata stays a Track and is refused
+/// by the edition validator with a `-M` escape hatch.
+fn track_has_resolvable_album<L: SourceLoader>(
+    store: &mut SourceStore<L>,
+    canonical: &Path,
+    contents: &str,
+) -> bool {
+    let Some(relative) = vault_member_relative(store.vault_root(), canonical)
+    else {
+        return false;
+    };
+    if !crate::native::albums::tracks::is_album_tracks_path_in_vault(
+        store.vault_root(),
+        &relative,
+    ) {
+        return false;
+    }
+    let Some(album_link) = cached_track_album_link(contents) else {
+        return false;
+    };
+    let album_path = {
+        let vault = store.vault_notes();
+        vault
+            .resolve_note(&relative, &parse_link_target(&album_link))
+            .ok()
+            .map(|resolved| resolved.canonical_path)
+    };
+    let Some(album_path) = album_path else {
+        return false;
+    };
+    let Ok(bytes) = store.read_canonical(&album_path) else {
+        return false;
+    };
+    classify_note_kind(&String::from_utf8_lossy(&bytes)) == NoteKind::Album
 }
 
 /// The inferred parent and why it was selected, for dry-run reporting.
@@ -795,6 +844,7 @@ mod tests {
                         }
                     }
                     NoteKind::Album => ALBUM,
+                    NoteKind::Track => TRACK,
                     NoteKind::Record => RECORD,
                 },
             )]);
@@ -816,6 +866,43 @@ mod tests {
                     note.identity.route
                 );
             }
+        }
+    }
+
+    #[test]
+    fn track_classification_requires_album_tracks_path_and_album_link() {
+        let vault = SyntheticVault::new(&[
+            ("eat.md", ALBUM),
+            ("eat/tracks/category/coffee.md", TRACK),
+            (
+                "eat/tracks/category/coffee/tools.md",
+                "---\ntype: [[track]]\nalbum: [[eat]]\n---\n# Tools\n",
+            ),
+            ("eat/notes/orphan.md", TRACK),
+            (
+                "eat/tracks/category/unresolved.md",
+                "---\ntype: [[track]]\nalbum: [[missing]]\n---\n# Missing\n",
+            ),
+        ]);
+        let mut store = vault.filesystem_store();
+        for route in [
+            "eat/tracks/category/coffee",
+            "eat/tracks/category/coffee/tools",
+        ] {
+            let SnapshotTarget::VaultNote(note) =
+                classify_target(&mut store, route).expect("classify track")
+            else {
+                panic!("expected track target for {route}");
+            };
+            assert_eq!(note.kind, NoteKind::Track, "{route}");
+        }
+        for route in ["eat/notes/orphan", "eat/tracks/category/unresolved"] {
+            let SnapshotTarget::VaultNote(note) =
+                classify_target(&mut store, route).expect("classify ordinary")
+            else {
+                panic!("expected vault note for {route}");
+            };
+            assert_eq!(note.kind, NoteKind::Ordinary, "{route}");
         }
     }
 

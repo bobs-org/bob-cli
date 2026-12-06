@@ -504,6 +504,7 @@ pub(crate) struct SnapshotView {
 pub(crate) enum EditionKind {
     Album,
     Record,
+    Track,
 }
 
 impl EditionKind {
@@ -511,6 +512,7 @@ impl EditionKind {
         match self {
             Self::Album => "album",
             Self::Record => "record",
+            Self::Track => "track",
         }
     }
 }
@@ -534,6 +536,9 @@ pub(crate) struct EditionView {
     pub grouped: bool,
     pub groups: Vec<EditionGroup>,
     pub records: Vec<EditionRecord>,
+    /// Track editions print the selected track's own records before its
+    /// subtrack groups. Album editions leave this empty.
+    pub root_records: Vec<usize>,
     pub empty_groups: Option<String>,
     /// Group field rule printed above Contents, when the grouping field is
     /// described. Album editions with Contents only.

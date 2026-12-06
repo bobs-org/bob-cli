@@ -258,6 +258,38 @@ bob ref create sase_blog_zettel -M
 bob ref create sase_blog_zettel/memory
 ```
 
+### Track editions
+
+A generated album track can be printed directly from its source records:
+
+```bash
+bob ref create sase_blog_zettel/tracks/section/what -d
+bob ref create sase_blog_zettel/tracks/section/what
+```
+
+The track page must have a resolvable album, an enabled Choices field, a declared
+path-safe value, and its canonical path under that album's `tracks/` directory.
+The edition reads the album declaration and source records; stale generated page
+bytes never supply its contents. A parent track prints its own records first,
+then each non-empty subtrack as a nested section. A leaf track prints its records
+flat. The TRACK masthead uses the album-qualified track alias as its identity,
+the choice label as its display title, the choice description as its dek, and the
+same tally text as the stored track page. Cards hide the field that defines the
+track; other choice fields remain chips, including the album grouping field.
+The Key excludes the track field because its meaning already appears in the
+dek, and Contents appears at six or more records with the track field's rule
+above subtrack sections.
+
+Track references default to
+`<album>_<field>_<key>_<YYMMDD>` (for example,
+`sase_blog_zettel_section_what_261205`); `-N` overrides the name and `-T`
+overrides the PDF identity title. `-S/--section` selects a subtrack and its
+descendants on a parent track; a leaf track has no sections. An invalid track
+edition fails with a hint to run `bob albums check` or pass `-M` to print its
+stored page as written. Track editions retain the album's parent chain,
+`source_note` route, and composite album/member digest. A dry run prints the
+track tally, section and card-density counts, and `writes: none`.
+
 ## Other single targets
 
 Markdown outside the vault, local PDFs, and URLs continue to require

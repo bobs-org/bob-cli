@@ -403,6 +403,11 @@ fn render_edition(view: &SnapshotView, edition: &EditionView) -> String {
         parts.push(render_edition_key(view, &edition.key));
     }
     if edition.grouped {
+        for record_index in &edition.root_records {
+            if let Some(record) = edition.records.get(*record_index) {
+                parts.push(render_edition_record(view, record, 2));
+            }
+        }
         for group in &edition.groups {
             parts.push(render_edition_group(view, edition, group));
         }
@@ -430,6 +435,11 @@ fn render_edition_contents(
 ) -> String {
     let mut items = Vec::new();
     if edition.grouped {
+        items.extend(edition.root_records.iter().filter_map(|record_index| {
+            edition.records.get(*record_index).map(|record| {
+                edition_contents_item(&record.title, &record.anchor, Vec::new())
+            })
+        }));
         for group in &edition.groups {
             items.push(edition_contents_group(group, edition));
         }

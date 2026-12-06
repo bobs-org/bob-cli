@@ -514,7 +514,6 @@ pub(crate) fn project_album_from_folder(
     let track_plan = tracks_sync::plan_tracks(
         declaration,
         &members,
-        &walk_plan.order,
         &member_texts,
         vault_root,
         album_invalid || !complete,

@@ -26,8 +26,9 @@ use crate::native::{
 #[path = "track_render.rs"]
 mod render;
 pub(crate) use render::{
-    classify_orphan, classify_track, render_track_with_cache,
-    track_membership_grouping, TrackBodyCache, TrackState,
+    chapter_children, classify_orphan, classify_track, render_track_with_cache,
+    track_alias, track_choice_description, track_membership_grouping,
+    track_tally_head, TrackBodyCache, TrackState,
 };
 
 /// One declared track value plus its member records in canonical walk order.

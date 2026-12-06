@@ -44,6 +44,24 @@ fn album_vault(vault: &std::path::Path) {
     );
 }
 
+fn track_vault(vault: &std::path::Path) {
+    album_vault(vault);
+    let album_path = vault.join("eat.md");
+    let album = fs::read_to_string(&album_path).expect("read album fixture");
+    write(
+        &album_path,
+        &album.replace("record:\n", "tracks: [status]\nrecord:\n"),
+    );
+    write(
+        &vault.join("eat/tracks/status/liked.md"),
+        concat!(
+            "---\ntype: [[track]]\nalbum: [[eat]]\n",
+            "track_field: status\ntrack_value: liked\n",
+            "title: Liked\nsummary: Liked places.\n---\n",
+        ),
+    );
+}
+
 #[test]
 fn album_dry_run_prints_album_lines_and_writes_nothing() {
     let temp = TempDir::new("bob-cli-album-dry-run");
@@ -102,6 +120,104 @@ fn album_dry_run_section_narrows_the_edition() {
         report.contains("showing: 1 of 2 restaurants"),
         "unexpected narrowed album dry run:\n{report}"
     );
+}
+
+#[test]
+fn track_dry_run_prints_track_details_and_uses_track_default_name() {
+    let temp = TempDir::new("bob-cli-track-dry-run");
+    let vault = temp.path().join("vault");
+    track_vault(&vault);
+
+    let output = bob_command()
+        .arg("highlights")
+        .arg("create")
+        .arg("eat/tracks/status/liked")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-d")
+        .env("BOB_NOW", "2026-10-16 12:00:00")
+        .env("BOB_PANDOC_COMMAND", "/definitely/missing/pandoc")
+        .output()
+        .expect("dry-run track edition");
+    assert_success(&output);
+    let report = stdout(&output);
+    assert!(
+        report.contains("(track · sha256")
+            && report.contains("records)")
+            && report.contains("track: ")
+            && report.contains("1 restaurant")
+            && report.contains("1 full")
+            && report.contains("eat_status_liked_261016.pdf")
+            && report.contains("writes: none"),
+        "unexpected track dry run:\n{report}"
+    );
+    assert!(
+        !vault.join("xlib").exists(),
+        "dry run must not write intake files"
+    );
+}
+
+#[test]
+fn track_real_create_renders_a_scratch_pdf() {
+    let pandoc =
+        std::env::var_os("BOB_TEST_PANDOC").unwrap_or_else(|| "pandoc".into());
+    let pandoc_version = std::process::Command::new(&pandoc)
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+    let version = pandoc_version
+        .as_deref()
+        .and_then(|text| text.lines().next())
+        .and_then(|line| line.strip_prefix("pandoc "))
+        .map(|version| {
+            version
+                .split('.')
+                .take(3)
+                .filter_map(|part| part.parse::<u64>().ok())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if version.as_slice() < &[3, 1, 11] {
+        eprintln!(
+            "skipping track real-create test: pandoc 3.1.11 or newer is required"
+        );
+        return;
+    }
+    let xelatex_available = std::process::Command::new("xelatex")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !xelatex_available {
+        eprintln!("skipping track real-create test: xelatex is required");
+        return;
+    }
+
+    let temp = TempDir::new("bob-cli-track-real-create");
+    let vault = temp.path().join("vault");
+    track_vault(&vault);
+    if skip_if_missing_note_profile_packages(&vault, "track real-create test") {
+        return;
+    }
+    let output = bob_command()
+        .arg("highlights")
+        .arg("create")
+        .arg("eat/tracks/status/liked")
+        .arg("-b")
+        .arg(&vault)
+        .env("BOB_NOW", "2026-10-16 12:00:00")
+        .env("BOB_PANDOC_COMMAND", &pandoc)
+        .output()
+        .expect("real track create");
+    assert_success(&output);
+    let report = stdout(&output);
+    assert!(
+        report.contains("created note snapshot"),
+        "unexpected track create:\n{report}"
+    );
+    let pdf = vault.join("xlib/notes/eat_status_liked_261016.pdf");
+    assert!(pdf.is_file(), "missing track PDF: {}", pdf.display());
 }
 
 #[test]

@@ -32,6 +32,9 @@ use crate::native::{
         },
         registry::{AlbumRegistry, DiscoveryHealth, RouteResolution},
         report::{resolved_plural, resolved_singular},
+        tracks::{
+            effective_track_fields, project_track_membership, TrackMembership,
+        },
         walk::is_walk_or_nav_line,
     },
     highlights_ref::note_snapshot::classify::SourceLoader,
@@ -173,6 +176,10 @@ pub(crate) struct AlbumMember {
     pub(crate) subgroup: Option<String>,
     pub(crate) needs_group: bool,
     pub(crate) density: AlbumDensity,
+    /// Every typed field, including the album's structural grouping field.
+    /// Track editions use this to hide their own track field while retaining
+    /// other choice chips such as the album's grouping field.
+    pub(crate) all_fields: Vec<AlbumField>,
     pub(crate) fields: Vec<AlbumField>,
     pub(crate) body_text: String,
     pub(crate) invalid_frontmatter: bool,
@@ -196,6 +203,7 @@ pub(crate) struct AlbumEdition {
     pub(crate) key_fields: Vec<AlbumKeyField>,
     pub(crate) dated_notes: bool,
     pub(crate) members: Vec<AlbumMember>,
+    pub(crate) track_model: AlbumTrackModel,
     pub(crate) empty_groups: Vec<EmptyGroup>,
     pub(crate) groups: Vec<AlbumEditionGroup>,
     pub(crate) counters: AlbumCounters,
@@ -203,6 +211,15 @@ pub(crate) struct AlbumEdition {
     pub(crate) digest: String,
     pub(crate) intro_text: String,
     pub(crate) warnings: Vec<String>,
+}
+
+/// Source-derived track context retained with the album edition. The same
+/// membership planner and canonical walk order feed `bob albums sync`.
+#[derive(Debug, Clone)]
+pub(crate) struct AlbumTrackModel {
+    pub(crate) declaration: crate::native::albums::AlbumDeclaration,
+    pub(crate) record_type: RecordType,
+    pub(crate) memberships: Vec<TrackMembership>,
 }
 
 /// One-record edition: the full album edition plus the selected index.
@@ -733,14 +750,21 @@ fn build_edition(
         walk_total += chrome.walk_lines_removed;
         legacy_total += chrome.legacy_omitted;
         hidden_total += hidden_key_count(indexed_record, fields);
-        let typed = classify_member_fields(
+        let all_typed = classify_member_fields(
             indexed_record,
             fields,
             &featured_keys,
-            effective_group_field.as_deref(),
+            None,
             snapshot_date,
             stem,
         );
+        let typed = all_typed
+            .iter()
+            .filter(|field| {
+                Some(field.key.as_str()) != effective_group_field.as_deref()
+            })
+            .cloned()
+            .collect::<Vec<_>>();
         let has_featured = typed.iter().any(|field| {
             matches!(
                 field.display,
@@ -791,6 +815,7 @@ fn build_edition(
             subgroup,
             needs_group,
             density,
+            all_fields: all_typed,
             fields: typed,
             body_text: chrome.body_text,
             invalid_frontmatter: indexed_record
@@ -840,6 +865,21 @@ fn build_edition(
     }
     let digest = edition_digest(&sources);
 
+    let track_fields = effective_track_fields(declaration)
+        .into_iter()
+        .filter(|field| !declaration.is_outline_held(&field.key))
+        .collect::<Vec<_>>();
+    let track_walk_order = crate::native::albums::walk::album_walk_order(
+        declaration,
+        &grouping_records,
+    );
+    let track_memberships = project_track_membership(
+        declaration,
+        &track_fields,
+        &grouping_records,
+        &track_walk_order,
+    );
+
     Ok(AlbumEdition {
         album_route: stem.to_owned(),
         album_stem: stem.to_owned(),
@@ -853,6 +893,11 @@ fn build_edition(
         key_fields,
         dated_notes: record_type.dated_notes,
         members,
+        track_model: AlbumTrackModel {
+            declaration: declaration.clone(),
+            record_type: record_type.clone(),
+            memberships: track_memberships,
+        },
         empty_groups,
         groups: edition_groups,
         counters,
