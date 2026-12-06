@@ -3170,9 +3170,8 @@ mod tests {
         assert!(output.contains("## Macros Card {#rec-r3"));
         assert!(output.contains("## 🧩 Inner {#grp-inner"));
         assert!(output.contains("### Inner Card {#rec-r4"));
-        let contents_at = output
-            .find("::: {.bob-contents}")
-            .expect("Contents block");
+        let contents_at =
+            output.find("::: {.bob-contents}").expect("Contents block");
         assert!(contents_at < output.find("What Full").unwrap());
         assert!(
             output.find("What Full").unwrap()

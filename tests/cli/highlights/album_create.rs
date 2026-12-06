@@ -145,7 +145,7 @@ fn track_dry_run_prints_track_details_and_uses_track_default_name() {
         report.contains("(track · sha256")
             && report.contains("records)")
             && report.contains("track: ")
-            && report.contains("1 restaurant")
+            && report.contains("1 place")
             && report.contains("1 full")
             && report.contains("eat_status_liked_261016.pdf")
             && report.contains("writes: none"),
