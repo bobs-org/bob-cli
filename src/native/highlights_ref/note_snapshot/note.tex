@@ -217,6 +217,22 @@
 \newcommand{\BobContentsPage}[1]{\unskip\hfill{\color{BobMuted}\sffamily\fontsize{8.5pt}{11pt}\selectfont\pageref*{#1}}}
 \newcommand{\BobContentsEmptyBegin}{\par\noindent\bgroup\sffamily\fontsize{8pt}{11pt}\selectfont\color{BobMuted}\ignorespaces}
 \newcommand{\BobContentsEmptyEnd}{\egroup\par\vspace{2pt}}
+% Described print: the grouping rule above Contents, one-line abstracts in
+% Contents, styled group ledes, and the Key legend. User text stays AST
+% between these fixed wrappers (see note.lua).
+\newcommand{\BobLedeBegin}{\par\vspace{1pt}\noindent\bgroup\rmfamily\itshape\fontsize{11pt}{15pt}\selectfont\color{BobMuted}\ignorespaces}
+\newcommand{\BobLedeEnd}{\egroup\par\vspace{4pt}}
+\newcommand{\BobContentsRuleBegin}{\par\noindent\bgroup\rmfamily\itshape\fontsize{9pt}{12pt}\selectfont\color{BobMuted}\ignorespaces}
+\newcommand{\BobContentsRuleEnd}{\egroup\par\vspace{2pt}}
+\newcommand{\BobContentsAbstractBegin}{\bgroup\sffamily\itshape\fontsize{7.5pt}{10pt}\selectfont\color{BobMuted}\ignorespaces}
+\newcommand{\BobContentsAbstractEnd}{\egroup\par\vspace{1pt}}
+\newcommand{\BobKeyKicker}{\par\noindent\bgroup\BobLabelFont\fontsize{7.5pt}{10pt}\selectfont\color{BobNextWip}KEY\egroup\par\vspace{2pt}}
+\newcommand{\BobKeyFieldLabelBegin}{\par\noindent\bgroup\BobLabelFont\fontsize{6.8pt}{8pt}\selectfont\color{BobMuted}}
+\newcommand{\BobKeyFieldLabelEnd}{\egroup}
+\newcommand{\BobKeyFieldRuleBegin}{\bgroup\sffamily\itshape\fontsize{8pt}{11pt}\selectfont\color{BobMuted}\ignorespaces}
+\newcommand{\BobKeyFieldRuleEnd}{\egroup\par\vspace{2pt}}
+\newcommand{\BobKeyRowBegin}{\par\noindent\hangindent=2em\hangafter=1\bgroup\sffamily\fontsize{8.5pt}{11pt}\selectfont\color{BobInk}\ignorespaces}
+\newcommand{\BobKeyRowEnd}{\egroup\par}
 % Group opener: accent kicker, 16pt H1 with rule (via \BobAlbumMode).
 \newcommand{\BobGroupKickerBegin}{\par\noindent\bgroup\BobLabelFont\fontsize{7.5pt}{10pt}\selectfont\color{BobNextWip}\ignorespaces}
 \newcommand{\BobGroupKickerEnd}{\egroup\par\vspace{1pt}}

@@ -4,8 +4,9 @@ use serde::Serialize;
 
 use super::view::{
     Block, Chip, ChipKind, EditionField, EditionGroup, EditionRecord,
-    EditionView, HeadingClass, Inline, LinkTarget, ListKind, SnapshotHeading,
-    SnapshotSection, SnapshotTask, SnapshotTaskStatus, SnapshotView,
+    EditionView, HeadingClass, Inline, KeyField, LinkTarget, ListKind,
+    SnapshotHeading, SnapshotSection, SnapshotTask, SnapshotTaskStatus,
+    SnapshotView, SpanClass,
 };
 
 #[derive(Serialize)]
@@ -215,6 +216,13 @@ fn split_inline_flow(inlines: &[Inline]) -> Vec<InlineFlowPart> {
                     })
                 });
             }
+            Inline::Span { class, content } => {
+                let nested = split_inline_flow(content);
+                push_wrapped_flow(&mut parts, nested, |content| Inline::Span {
+                    class: *class,
+                    content,
+                });
+            }
             leaf => push_flow_inline(&mut parts, leaf.clone()),
         }
     }
@@ -368,6 +376,9 @@ fn render_edition(view: &SnapshotView, edition: &EditionView) -> String {
         parts.push(intro);
     }
     if edition.kind == super::view::EditionKind::Record {
+        if !edition.key.is_empty() {
+            parts.push(render_edition_key(view, &edition.key));
+        }
         if let Some(record) = edition
             .record_index
             .and_then(|index| edition.records.get(index))
@@ -387,6 +398,9 @@ fn render_edition(view: &SnapshotView, edition: &EditionView) -> String {
             &[],
             &[Block::Paragraph(vec![Inline::Text(empty.clone())])],
         ));
+    }
+    if !edition.key.is_empty() {
+        parts.push(render_edition_key(view, &edition.key));
     }
     if edition.grouped {
         for group in &edition.groups {
@@ -428,15 +442,61 @@ fn render_edition_contents(
             ));
         }
     }
-    render_div(
+    let list = render_blocks(
         view,
-        "bob-contents",
-        &[],
         &[Block::List {
             kind: ListKind::Unordered,
             items,
         }],
-    )
+        0,
+    );
+    let mut body = String::new();
+    if let Some(rule) = edition.contents_rule.as_deref()
+        && !rule.trim().is_empty()
+    {
+        body.push_str(&render_block(
+            view,
+            &Block::Paragraph(vec![Inline::Span {
+                class: SpanClass::ContentsRule,
+                content: vec![Inline::Text(rule.to_string())],
+            }]),
+            0,
+        ));
+        body.push_str("\n\n");
+    }
+    body.push_str(&list);
+    render_div_content("bob-contents", &[], &body)
+}
+
+fn render_edition_key(view: &SnapshotView, key: &[KeyField]) -> String {
+    let mut fields = Vec::new();
+    for field in key {
+        let rows = field
+            .rows
+            .iter()
+            .map(|row| {
+                Block::Paragraph(vec![
+                    Inline::Chip(Chip {
+                        content: vec![Inline::Text(row.label.clone())],
+                        kind: ChipKind::Normal,
+                        target: None,
+                        crumbs: row.crumbs.clone(),
+                    }),
+                    Inline::Text(format!(" {}", row.description)),
+                ])
+            })
+            .collect::<Vec<_>>();
+        let body = render_blocks(view, &rows, 0);
+        fields.push(render_div_content(
+            "bob-key-field",
+            &[
+                ("label", field.label.as_str()),
+                ("rule", field.rule.as_deref().unwrap_or_default()),
+            ],
+            &body,
+        ));
+    }
+    render_div_content("bob-key", &[], &fields.join("\n\n"))
 }
 
 fn edition_contents_item(
@@ -508,7 +568,14 @@ fn render_edition_group(
     if let Some(description) = group.description.as_deref()
         && !description.trim().is_empty()
     {
-        parts.push(format!("*{}*", escape_text(description)));
+        parts.push(render_block(
+            view,
+            &Block::Paragraph(vec![Inline::Span {
+                class: SpanClass::Lede,
+                content: vec![Inline::Text(description.to_string())],
+            }]),
+            0,
+        ));
     }
     let record_level = (2 + group.depth).clamp(2, 5);
     let mut prior_subgroup: Option<&str> = None;
@@ -535,6 +602,14 @@ fn edition_contents_group(
     edition: &EditionView,
 ) -> super::view::ListItem {
     let mut children = Vec::new();
+    if let Some(lede) = group.description.as_deref()
+        && !lede.trim().is_empty()
+    {
+        children.push(Block::Paragraph(vec![Inline::Span {
+            class: SpanClass::ContentsLede,
+            content: vec![Inline::Text(lede.to_string())],
+        }]));
+    }
     let record_items = group
         .records
         .iter()
@@ -920,6 +995,11 @@ fn render_inlines(view: &SnapshotView, inlines: &[Inline]) -> String {
                 output.push_str(&plain_block_label(block));
             }
             Inline::Chip(chip) => output.push_str(&render_chip(view, chip)),
+            Inline::Span { class, content } => {
+                output.push('[');
+                output.push_str(&render_inlines(view, content));
+                output.push_str(&format!("]{{.{}}}", class.as_str()));
+            }
             Inline::Muted(content) => {
                 output.push('[');
                 output.push_str(&render_inlines(view, content));
@@ -1305,6 +1385,7 @@ fn plain_inlines(inlines: &[Inline]) -> String {
             | Inline::Strong(content)
             | Inline::Strike(content)
             | Inline::Muted(content) => plain_inlines(content),
+            Inline::Span { content, .. } => plain_inlines(content),
             Inline::Chip(chip) => plain_inlines(&chip.content),
             Inline::Image { alt, .. } => alt.clone(),
             Inline::EmbeddedBlock(block) => plain_block_label(block),

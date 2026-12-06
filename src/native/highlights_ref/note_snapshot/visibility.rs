@@ -1151,6 +1151,9 @@ fn inline_has_visible_content(inline: &Inline) -> bool {
         | Inline::Strong(label)
         | Inline::Strike(label)
         | Inline::Muted(label) => label.iter().any(inline_has_visible_content),
+        Inline::Span { content, .. } => {
+            content.iter().any(inline_has_visible_content)
+        }
         Inline::Image { .. } => true,
         Inline::EmbeddedBlock(block) => block_has_visible_content(block),
         Inline::Chip(chip) => {
@@ -1487,6 +1490,9 @@ fn flatten_text(inlines: &[Inline]) -> String {
             | Inline::Strong(label)
             | Inline::Strike(label)
             | Inline::Muted(label) => out.push_str(&flatten_text(label)),
+            Inline::Span { content, .. } => {
+                out.push_str(&flatten_text(content))
+            }
             Inline::Chip(chip) => out.push_str(&flatten_text(&chip.content)),
             Inline::Anchor(_)
             | Inline::Image { .. }

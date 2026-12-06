@@ -698,6 +698,13 @@ impl<'a, L: SourceLoader> Expander<'a, L> {
                     request_index,
                     may_expand,
                 ),
+                Inline::Span { content, .. } => self.expand_inline_embeds(
+                    content,
+                    requests,
+                    current_source,
+                    request_index,
+                    may_expand,
+                ),
                 Inline::Chip(chip) => self.expand_inline_embeds(
                     &mut chip.content,
                     requests,
@@ -1778,6 +1785,9 @@ fn plain_inline_text(inlines: &[Inline]) -> String {
             | Inline::Muted(label) => {
                 output.push_str(&plain_inline_text(label))
             }
+            Inline::Span { content, .. } => {
+                output.push_str(&plain_inline_text(content))
+            }
             Inline::Chip(chip) => {
                 output.push_str(&plain_inline_text(&chip.content))
             }
@@ -2142,6 +2152,9 @@ fn collect_inline_anchors(
             | Inline::Strong(label)
             | Inline::Strike(label)
             | Inline::Muted(label) => collect_inline_anchors(label, anchors),
+            Inline::Span { content, .. } => {
+                collect_inline_anchors(content, anchors)
+            }
             Inline::Chip(chip) => {
                 collect_inline_anchors(&chip.content, anchors)
             }
@@ -2351,6 +2364,9 @@ fn remap_inline_anchors(
             | Inline::Strong(label)
             | Inline::Strike(label)
             | Inline::Muted(label) => remap_inline_anchors(label, mapping),
+            Inline::Span { content, .. } => {
+                remap_inline_anchors(content, mapping)
+            }
             Inline::Chip(chip) => {
                 remap_inline_anchors(&mut chip.content, mapping)
             }
@@ -2552,6 +2568,13 @@ fn rewrite_inlines(
             | Inline::Strong(content)
             | Inline::Strike(content)
             | Inline::Muted(content) => rewrite_inlines(
+                content,
+                source,
+                local_anchors,
+                full_index,
+                vault_name,
+            ),
+            Inline::Span { content, .. } => rewrite_inlines(
                 content,
                 source,
                 local_anchors,
@@ -3595,6 +3618,7 @@ parent: \"[[area]]\"\n\
                 | Inline::Strong(label)
                 | Inline::Strike(label)
                 | Inline::Muted(label) => view_inlines(label, output),
+                Inline::Span { content, .. } => view_inlines(content, output),
                 Inline::Chip(chip) => view_inlines(&chip.content, output),
                 _ => {}
             }
@@ -3614,6 +3638,9 @@ parent: \"[[area]]\"\n\
                 | Inline::Strong(label)
                 | Inline::Strike(label)
                 | Inline::Muted(label) => output.push_str(&flatten(label)),
+                Inline::Span { content, .. } => {
+                    output.push_str(&flatten(content))
+                }
                 Inline::Chip(chip) => output.push_str(&flatten(&chip.content)),
                 Inline::Image { alt, .. } => output.push_str(alt),
                 Inline::EmbeddedBlock(block) => match block.as_ref() {

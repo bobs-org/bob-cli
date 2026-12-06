@@ -219,7 +219,36 @@ pub(crate) enum Inline {
     EmbeddedBlock(Box<Block>),
     Chip(Chip),
     Muted(Vec<Inline>),
+    /// A fixed-class span carrying plain-text edition chrome: a group lede,
+    /// the Contents rule, or a Contents abstract. Renders `[text]{.class}`;
+    /// user text stays AST so the Lua filter keeps it out of TeX arguments.
+    Span {
+        class: SpanClass,
+        content: Vec<Inline>,
+    },
     Break,
+}
+
+/// The closed set of edition-chrome span classes from the projected-Markdown
+/// contract. Plain text in, fixed wrapper out: never a TeX argument.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SpanClass {
+    /// Group lede under an edition heading: `[text]{.bob-lede}`.
+    Lede,
+    /// Group field rule above Contents: `[text]{.bob-contents-rule}`.
+    ContentsRule,
+    /// Described group abstract inside Contents: `[text]{.bob-contents-lede}`.
+    ContentsLede,
+}
+
+impl SpanClass {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Lede => "bob-lede",
+            Self::ContentsRule => "bob-contents-rule",
+            Self::ContentsLede => "bob-contents-lede",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -506,8 +535,33 @@ pub(crate) struct EditionView {
     pub groups: Vec<EditionGroup>,
     pub records: Vec<EditionRecord>,
     pub empty_groups: Option<String>,
+    /// Group field rule printed above Contents, when the grouping field is
+    /// described. Album editions with Contents only.
+    pub contents_rule: Option<String>,
+    /// Key entries printed after Contents, in schema order. Empty when no
+    /// printed card carries a described chip and no field rule applies.
+    pub key: Vec<KeyField>,
     /// In a record edition, the one visible record index.
     pub record_index: Option<usize>,
+}
+
+/// One print Key entry: a Choices field whose meaning a reader needs.
+/// Only fields with a rule, or with a described value on a printed card,
+/// appear; rows name only described values the reader will meet.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct KeyField {
+    pub label: String,
+    pub rule: Option<String>,
+    pub rows: Vec<KeyRow>,
+}
+
+/// One Key row: the card chip (crumbs included) plus its description.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct KeyRow {
+    pub value: String,
+    pub label: String,
+    pub crumbs: Vec<String>,
+    pub description: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

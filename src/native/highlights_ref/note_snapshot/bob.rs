@@ -1561,6 +1561,7 @@ mod tests {
                 | Inline::Strong(label)
                 | Inline::Strike(label)
                 | Inline::Muted(label) => out.push_str(&flat(label)),
+                Inline::Span { content, .. } => out.push_str(&flat(content)),
                 Inline::Chip(chip) => out.push_str(&flat(&chip.content)),
                 Inline::Anchor(_) | Inline::Image { .. } | Inline::Break => {}
                 Inline::EmbeddedBlock(_) => {}

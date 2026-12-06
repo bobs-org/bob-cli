@@ -2728,6 +2728,113 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
     }
 
     #[test]
+    fn described_print_wrappers_render_rule_lede_abstracts_and_key() {
+        let Some(pandoc) = super::super::super::create::pandoc_command() else {
+            eprintln!("skipping described print AST test: pandoc is required");
+            return;
+        };
+        let temp = tempfile::tempdir().expect("tempdir");
+        let scratch = temp.path().join("scratch");
+        fs::create_dir_all(&scratch).expect("scratch");
+        fs::write(scratch.join("glyphs.lua"), "return {}\n").expect("glyphs");
+        fs::write(scratch.join("note.lua"), NOTE_FILTER).expect("filter");
+        fs::write(scratch.join("note-profile.tex"), NOTE_HEADER)
+            .expect("header");
+        let projected = concat!(
+            "---\n",
+            "title: Described · 2026-12-03\n",
+            "bob-snapshot: true\n",
+            "bob-kicker: ALBUM · AREA\n",
+            "bob-display-title: Described\n",
+            "bob-meta:\n- 2 zettels\n",
+            "bob-stats: []\n",
+            "bob-snapshot-line: Snapshot of Described · eat · Dec 3, 2026\n",
+            "bob-footer: Described · Dec 3, 2026\n",
+            "bob-glyph-table: glyphs.lua\n",
+            "bob-return-links: true\n",
+            "bob-kind: album\n",
+            "---\n\n",
+            "::: {.bob-contents}\n",
+            "[Pick the section]{.bob-contents-rule}\n",
+            "- [Memory](<#grp-memory>)\n",
+            "  [How agents remember]{.bob-contents-lede}\n",
+            "  - [Long Claim](<#rec-r1>)\n",
+            ":::\n\n",
+            "::: {.bob-key}\n",
+            "::: {.bob-key-field label=\"Status\" rule=\"Climb 100% when due\"}\n",
+            "[[Seed › ]{.bob-crumb}Draft]{.chip} Prose exists\n",
+            ":::\n",
+            ":::\n\n",
+            "# Memory {#grp-memory .bob-group depth=\"0\" kicker=\"Section 1 of 1 · 2 zettels\"}\n\n",
+            "[How agents remember]{.bob-lede}\n\n",
+            "## Long Claim {#rec-r1 .bob-record}\n\n",
+            "::: {.bob-record-meta}\n[DLead]{.chip}\n:::\n",
+        );
+        let input = scratch.join("described.projected.md");
+        fs::write(&input, projected).expect("write described fixture");
+        let out = scratch.join("described.tex");
+        let output = std::process::Command::new(&pandoc)
+            .arg(&input)
+            .arg("-f")
+            .arg(SNAPSHOT_PANDOC_READER)
+            .arg("-t")
+            .arg("latex")
+            .arg("-s")
+            .arg("-o")
+            .arg(&out)
+            .arg("--lua-filter")
+            .arg(scratch.join("note.lua"))
+            .arg("--include-in-header")
+            .arg(scratch.join("note-profile.tex"))
+            .arg("--metadata")
+            .arg("bob-glyph-table=glyphs.lua")
+            .current_dir(&scratch)
+            .output()
+            .expect("run pandoc");
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if stderr.contains("alerts is not supported") {
+                eprintln!(
+                    "skipping described print AST test: pandoc >= 3.1.11 is required"
+                );
+                return;
+            }
+            panic!("pandoc failed: {output:?}");
+        }
+        let tex = fs::read_to_string(&out).expect("read described TeX");
+        for marker in [
+            "\\BobContentsRuleBegin{}",
+            "\\BobContentsRuleEnd{}",
+            "\\BobContentsAbstractBegin{}",
+            "\\BobContentsAbstractEnd{}",
+            "\\BobLedeBegin{}",
+            "\\BobLedeEnd{}",
+            "\\BobKeyKicker{}",
+            "\\BobKeyFieldLabelBegin{}",
+            "\\BobKeyFieldLabelEnd{}",
+            "\\BobKeyFieldRuleBegin{}",
+            "\\BobKeyFieldRuleEnd{}",
+            "\\BobKeyRowBegin{}",
+            "\\BobKeyRowEnd{}",
+            "\\BobChipBegin{}",
+            "\\BobChipEnd{}",
+            "\\BobFaintBegin{}",
+            "\\hspace{0.6em}",
+        ] {
+            assert!(tex.contains(marker), "missing {marker}:\n{tex}");
+        }
+        assert!(
+            tex.contains("STATUS"),
+            "key field labels print in caps:\n{tex}"
+        );
+        assert!(
+            tex.contains("100\\%"),
+            "attribute user text stays AST and escapes for TeX:\n{tex}"
+        );
+        assert!(!tex.contains("100%"), "no raw percent reaches TeX:\n{tex}");
+    }
+
+    #[test]
     fn album_contract_renders_with_destinations_outline_and_clean_text() {
         if super::super::super::create::pandoc_command().is_none() {
             eprintln!("skipping album render: pandoc is required");

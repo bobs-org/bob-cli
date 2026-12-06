@@ -1553,6 +1553,9 @@ fn flatten_inlines(inlines: &[Inline]) -> String {
             | Inline::Muted(content) => {
                 plain.push_str(&flatten_inlines(content));
             }
+            Inline::Span { content, .. } => {
+                plain.push_str(&flatten_inlines(content));
+            }
             Inline::Chip(chip) => {
                 plain.push_str(&flatten_inlines(&chip.content))
             }

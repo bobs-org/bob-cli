@@ -207,9 +207,16 @@ group without child groups. Nested choices print as nested chapters: a group
 at depth `d` is heading level `1 + d` (clamped at 4) with a `depth="d"`
 attribute, and its records are level `2 + d` (clamped at 5). Form follows
 class, so a record looks the same at every depth (hairlines and row/full
-switching included). A described choice prints its definition as an italic
-paragraph under its group heading, flat or nested; undescribed groups render
-byte-identical to today.
+switching included). A described choice prints its definition as a quiet
+serif-italic lede under its group heading, flat or nested; undescribed
+groups render byte-identical to today. When the grouping field itself is
+described, its rule prints above Contents, and each described section
+prints its definition as a muted one-line abstract under its Contents
+title. A Key legend follows Contents: one entry per Choices field that has
+a field rule or a described value on a printed card (the album's group
+field excluded; a record edition includes it), each naming only the
+described values a reader will meet, with the card chip and its
+breadcrumbs. Undescribed editions print no Key.
 
 Group kickers name printed-sibling position plus the inclusive subtree
 count. A flat edition keeps `Section i of n · k <plural>`. An outlined

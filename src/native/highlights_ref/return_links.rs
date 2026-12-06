@@ -671,6 +671,33 @@ mod tests {
     }
 
     #[test]
+    fn filter_leaves_contents_abstracts_untagged() {
+        let Some(render) = render_latex(
+            "contents-abstracts",
+            "# Target\n\n# Memory {#grp-memory}\n\n# Claim {#rec-r1}\n\nSee [prose](#target) in prose.\n\n- [Memory](#grp-memory)\n  [How agents remember]{.bob-contents-lede}\n  - [Claim](#rec-r1)\n",
+        ) else {
+            return;
+        };
+        assert!(
+            render.latex.contains("\\BobTag{ᵃ}"),
+            "prose link still tags: {}",
+            render.latex
+        );
+        assert!(
+            has_forward_link_to(&render.latex, "grp-memory"),
+            "abstract item stays a working forward link: {}",
+            render.latex
+        );
+        assert_eq!(
+            count_occurrences(&render.latex, "\\BobReturnAnchor"),
+            1,
+            "only the prose link gains an anchor: {}",
+            render.latex
+        );
+        assert_eq!(render.report.paired, 1);
+    }
+
+    #[test]
     fn filter_resolves_decoded_and_github_aliases() {
         let Some(render) = render_latex(
             "resolution",

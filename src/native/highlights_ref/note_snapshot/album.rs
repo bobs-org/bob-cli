@@ -41,8 +41,8 @@ use crate::native::{
         catalog::{list_folder_candidates, staged_record, IndexedRecord},
         choice_outline::ChoiceOutline,
         schema::{
-            effective_description, FieldKind, RecordField, RecordType,
-            IDENTITY_FIELD_NAMES,
+            effective_description, FieldKind, RecordChoice, RecordField,
+            RecordType, IDENTITY_FIELD_NAMES,
         },
     },
 };
@@ -121,6 +121,27 @@ pub(crate) struct EmptyGroup {
     pub(crate) ancestors: Vec<String>,
 }
 
+/// One described choice value for the print Key, in outline pre-order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AlbumKeyValue {
+    pub(crate) value: String,
+    pub(crate) label: String,
+    pub(crate) description: String,
+    /// Ancestor labels, root first. Empty for flat fields.
+    pub(crate) ancestors: Vec<String>,
+}
+
+/// One Choices field for the print Key, in schema order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AlbumKeyField {
+    pub(crate) key: String,
+    pub(crate) label: String,
+    /// The field's how-to-choose rule, when described.
+    pub(crate) rule: Option<String>,
+    /// Described values only, in outline pre-order.
+    pub(crate) values: Vec<AlbumKeyValue>,
+}
+
 /// One nested choice heading in an album PDF edition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AlbumEditionGroup {
@@ -170,6 +191,9 @@ pub(crate) struct AlbumEdition {
     pub(crate) tally: String,
     pub(crate) group_field: Option<String>,
     pub(crate) group_field_label: Option<String>,
+    /// Every Choices field in schema order with its rule and described
+    /// values. Projection selects the entries and rows a reader will meet.
+    pub(crate) key_fields: Vec<AlbumKeyField>,
     pub(crate) dated_notes: bool,
     pub(crate) members: Vec<AlbumMember>,
     pub(crate) empty_groups: Vec<EmptyGroup>,
@@ -655,6 +679,7 @@ fn build_edition(
             _ => HashMap::new(),
         })
         .unwrap_or_default();
+    let key_fields = edition_key_fields(fields);
     let mut edition_groups: Vec<AlbumEditionGroup> = index_groups(&grouping)
         .into_iter()
         .map(|group| edition_group(group, &group_descriptions, 0, &[]))
@@ -825,6 +850,7 @@ fn build_edition(
         tally,
         group_field: effective_group_field,
         group_field_label,
+        key_fields,
         dated_notes: record_type.dated_notes,
         members,
         empty_groups,
@@ -975,6 +1001,67 @@ fn declared_choice_count(
         FieldKind::Choices(choices) => choices.len(),
         _ => 0,
     }
+}
+
+/// Every Choices field in schema order with its rule and described
+/// values in outline pre-order. List fields cannot nest, so a failed
+/// outline falls back to declaration order without crumbs.
+fn edition_key_fields(fields: &[RecordField]) -> Vec<AlbumKeyField> {
+    let mut key_fields = Vec::new();
+    for field in fields {
+        let FieldKind::Choices(choices) = &field.kind else {
+            continue;
+        };
+        let rule = effective_description(field.description.as_deref())
+            .map(str::to_owned);
+        let outline =
+            ChoiceOutline::build(&field.key, choices, field.list).ok();
+        let ordered: Vec<(String, String, Vec<String>)> = match &outline {
+            Some(outline) => outline
+                .preorder()
+                .iter()
+                .map(|node| {
+                    let ancestors = outline
+                        .ancestors(&node.key)
+                        .into_iter()
+                        .map(|ancestor| ancestor.label.clone())
+                        .collect();
+                    (node.key.clone(), node.label.clone(), ancestors)
+                })
+                .collect(),
+            None => choices
+                .iter()
+                .map(|choice| {
+                    (choice.value.clone(), choice.label.clone(), Vec::new())
+                })
+                .collect(),
+        };
+        let by_value: HashMap<&str, &RecordChoice> = choices
+            .iter()
+            .map(|choice| (choice.value.as_str(), choice))
+            .collect();
+        let values = ordered
+            .into_iter()
+            .filter_map(|(value, label, ancestors)| {
+                let choice = by_value.get(value.as_str())?;
+                let description =
+                    effective_description(choice.description.as_deref())?;
+                Some(AlbumKeyValue {
+                    value,
+                    label,
+                    description: description.to_owned(),
+                    ancestors,
+                })
+            })
+            .collect::<Vec<_>>();
+        key_fields.push(AlbumKeyField {
+            key: field.key.clone(),
+            label: field.label.clone(),
+            rule,
+            values,
+        });
+    }
+    key_fields
 }
 
 fn empty_declared_groups(

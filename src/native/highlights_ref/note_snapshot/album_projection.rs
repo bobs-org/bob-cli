@@ -22,9 +22,9 @@ use super::{
     view::{
         AnchorIdentity, AnchorKind, Block, Chip, ChipKind, EditionField,
         EditionGroup, EditionKind, EditionRecord, EditionSource, EditionView,
-        Inline, LinkTarget as ViewLinkTarget, SnapshotAnchor, SnapshotAsset,
-        SnapshotMasthead, SnapshotSummary, SnapshotView, SnapshotWarning,
-        SourceIdentity,
+        Inline, KeyField, KeyRow, LinkTarget as ViewLinkTarget, SnapshotAnchor,
+        SnapshotAsset, SnapshotMasthead, SnapshotSummary, SnapshotView,
+        SnapshotWarning, SourceIdentity,
     },
 };
 
@@ -429,6 +429,78 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
             sha256: source.sha256.clone(),
         })
         .collect();
+    // Choice values displayed as chips on printed cards, by field key. The
+    // group field never classifies onto cards, so record editions add the
+    // one visible record's group value for the Key's group entry.
+    let mut used_choices: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for index in &selected_indices {
+        let Some(member) = edition.members.get(*index) else {
+            continue;
+        };
+        for field in &member.fields {
+            if let FieldDisplay::Choice { value, .. } = &field.display {
+                used_choices
+                    .entry(field.key.as_str())
+                    .or_default()
+                    .insert(value.as_str());
+            }
+        }
+        if kind == EditionKind::Record
+            && let (Some(group_key), Some(group_value)) = (
+                edition.group_field.as_deref(),
+                member.group_value.as_deref(),
+            )
+        {
+            used_choices
+                .entry(group_key)
+                .or_default()
+                .insert(group_value);
+        }
+    }
+    let contents_rule = (kind == EditionKind::Album && contents)
+        .then(|| {
+            edition.group_field.as_deref().and_then(|key| {
+                edition
+                    .key_fields
+                    .iter()
+                    .find(|field| field.key == key)
+                    .and_then(|field| field.rule.clone())
+                    .filter(|rule| !rule.trim().is_empty())
+            })
+        })
+        .flatten();
+    // Key entries in schema order. Album editions exclude the group field:
+    // its meaning already prints as ledes. Record editions include it.
+    let mut key = Vec::new();
+    for field in &edition.key_fields {
+        let is_group =
+            edition.group_field.as_deref() == Some(field.key.as_str());
+        if is_group && kind == EditionKind::Album {
+            continue;
+        }
+        let rows = field
+            .values
+            .iter()
+            .filter(|value| {
+                used_choices
+                    .get(field.key.as_str())
+                    .is_some_and(|used| used.contains(value.value.as_str()))
+            })
+            .map(|value| KeyRow {
+                value: value.value.clone(),
+                label: value.label.clone(),
+                crumbs: value.ancestors.clone(),
+                description: value.description.clone(),
+            })
+            .collect::<Vec<_>>();
+        if field.rule.is_some() || !rows.is_empty() {
+            key.push(KeyField {
+                label: field.label.clone(),
+                rule: field.rule.clone(),
+                rows,
+            });
+        }
+    }
     let record_index = (kind == EditionKind::Record).then_some(0);
     let edition_view = EditionView {
         kind,
@@ -441,6 +513,8 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         groups,
         records: projected_records,
         empty_groups,
+        contents_rule,
+        key,
         record_index,
     };
     validate_edition_coverage(&edition_view, selected_indices.len())?;
@@ -1744,8 +1818,8 @@ mod tests {
             .expect("memory heading");
         let after = &output[heading..];
         assert!(
-            after.contains("*How agents remember\\.*"),
-            "described edition group carries its italic lede, got:\n{after}"
+            after.contains("[How agents remember\\.]{.bob-lede}"),
+            "described edition group carries its styled lede, got:\n{after}"
         );
         let tools_heading = output
             .find("# 🛠️ Tools {#grp-tools")
@@ -1753,8 +1827,289 @@ mod tests {
         let tools_after = &output[tools_heading..];
         let tools_next = tools_after.find("#rec-").unwrap_or(tools_after.len());
         assert!(
-            !tools_after[..tools_next].contains("*How agents remember"),
+            !tools_after[..tools_next].contains("bob-lede"),
             "undescribed edition group renders byte-identical"
+        );
+    }
+
+    fn described_files() -> Vec<(String, String)> {
+        let album = "---\ntype: [[album]]\nparent: [[Area]]\nsummary: A described collection.\nindex_group_by: section\nrecord:\n  noun: zettel\n  label: Zettel\n  plural: zettels\n  dated_notes: true\n  fields:\n    section:\n      required: true\n      description: \"Pick the section the zettel argues\"\n      values:\n        memory: {label: \"🧠 Memory\", description: \"How agents remember\"}\n        tools: {label: \"🛠️ Tools\"}\n        art: {label: \"🎨 Art\", description: \"An empty described group\"}\n    status:\n      description: \"Climb the ladder as it earns it\"\n      values:\n        seed: {label: \"🌱 Seed\", description: \"A title and a real claim\"}\n        draft: {label: \"📝 Draft\", parent: seed, description: \"Prose exists but is not placed\"}\n        later: {label: \"Later\"}\n    verdict:\n      description: \"The verdict on the zettel\"\n      values:\n        kept: \"Kept\"\n        cut: \"Cut\"\n    claim: {}\n---\n# 📇 Described Album\n\nThe described intro.\n"
+            .to_string();
+        let long_claim =
+            "A careful claim contains a literal \\< sign.".to_string();
+        vec![
+            (
+                "Area.md".to_string(),
+                "---\ntype: [[area]]\n---\n# Food\n".to_string(),
+            ),
+            ("eat.md".to_string(), album),
+            (
+                "eat/r1.md".to_string(),
+                described_record(
+                    "Long Claim",
+                    "memory",
+                    Some("seed"),
+                    Some("kept"),
+                    &format!("|\n  {long_claim}"),
+                    "A body with prose.\n",
+                ),
+            ),
+            (
+                "eat/r2.md".to_string(),
+                described_record(
+                    "Claim Stub",
+                    "memory",
+                    Some("draft"),
+                    Some("cut"),
+                    "...",
+                    "",
+                ),
+            ),
+            (
+                "eat/r3.md".to_string(),
+                described_record(
+                    "Body Card",
+                    "tools",
+                    Some("seed"),
+                    None,
+                    "",
+                    "A tools body with prose.\n",
+                ),
+            ),
+            (
+                "eat/r4.md".to_string(),
+                described_record(
+                    "Compact Row",
+                    "tools",
+                    Some("later"),
+                    None,
+                    "",
+                    "",
+                ),
+            ),
+            (
+                "eat/r5.md".to_string(),
+                described_record("Bare Row", "tools", None, None, "", ""),
+            ),
+            (
+                "eat/r6.md".to_string(),
+                "---\ntitle: [broken\n---\n# Invalid YAML Record\n".to_string(),
+            ),
+        ]
+    }
+
+    fn described_record(
+        title: &str,
+        section: &str,
+        status: Option<&str>,
+        verdict: Option<&str>,
+        claim: &str,
+        body: &str,
+    ) -> String {
+        let mut frontmatter = format!(
+            "---\ntype: [[record]]\ntitle: \"{title}\"\nparent: [[eat]]\nsection: {section}\n"
+        );
+        if let Some(status) = status {
+            frontmatter.push_str(&format!("status: {status}\n"));
+        }
+        if let Some(verdict) = verdict {
+            frontmatter.push_str(&format!("verdict: {verdict}\n"));
+        }
+        if !claim.is_empty() {
+            frontmatter.push_str(&format!("claim: {claim}\n"));
+        }
+        frontmatter.push_str("---\n");
+        format!("{frontmatter}{body}")
+    }
+
+    #[test]
+    fn described_album_prints_rule_abstracts_and_key() {
+        let (output, plan) = project_fixture(described_files(), "eat.md");
+        let edition = plan.projection.view.edition.as_ref().unwrap();
+        assert!(edition.contents);
+        // The group field's rule opens Contents, before the list.
+        let contents = output.find("::: {.bob-contents}").expect("contents");
+        let rule = "[Pick the section the zettel argues]{.bob-contents-rule}";
+        let rule_at = output.find(rule).expect("contents rule");
+        assert!(
+            rule_at > contents,
+            "rule prints inside Contents, got:\n{output}"
+        );
+        let list_at = output[rule_at..].find("- [").expect("contents list");
+        assert!(
+            list_at > rule.len(),
+            "rule prints above the Contents list, got:\n{output}"
+        );
+        // Each described group carries its abstract right after its link.
+        let memory_link = "- [🧠 Memory](<#grp-memory>)";
+        assert!(
+            output.contains(&format!(
+                "{memory_link}\n  [How agents remember]{{.bob-contents-lede}}"
+            )),
+            "memory abstract follows its Contents link, got:\n{output}"
+        );
+        assert!(
+            !output.contains("[🛠️ Tools](<#grp-tools>)\n  ["),
+            "undescribed groups print no abstract, got:\n{output}"
+        );
+        // The group heading lede uses the styled span.
+        assert!(
+            output.contains("[How agents remember]{.bob-lede}"),
+            "group lede uses the styled span, got:\n{output}"
+        );
+        // Empty described groups name no Key row: the value never meets a card.
+        assert!(
+            !output.contains("An empty described group"),
+            "empty groups stay out of the Key, got:\n{output}"
+        );
+        // The Key follows Contents, excludes the group field, and names only
+        // used described values in outline pre-order.
+        let key_at = output.find("::: {.bob-key}").expect("key");
+        assert!(key_at > contents, "key follows Contents, got:\n{output}");
+        assert!(
+            !output[key_at..].contains("label=\"Section\""),
+            "album keys exclude the group field, got:\n{}",
+            &output[key_at..]
+        );
+        let status_at = output[key_at..]
+            .find("label=\"Status\"")
+            .expect("status key entry");
+        let verdict_at = output[key_at..]
+            .find("label=\"Verdict\"")
+            .expect("verdict key entry with a rule but no described rows");
+        assert!(
+            status_at < verdict_at,
+            "key entries follow schema order, got:\n{}",
+            &output[key_at..]
+        );
+        let key_end = output[key_at..]
+            .find("\n::::")
+            .map(|index| key_at + index)
+            .unwrap_or(output.len());
+        let key_text = &output[key_at..key_end];
+        assert!(
+            key_text.contains("[🌱 Seed]{.chip} A title and a real claim"),
+            "used described values print as chip rows, got:\n{key_text}"
+        );
+        assert!(
+            key_text.contains(
+                "[[🌱 Seed › ]{.bob-crumb}📝 Draft]{.chip} Prose exists but is not placed"
+            ),
+            "nested described values carry crumbs, got:\n{key_text}"
+        );
+        assert!(
+            !key_text.contains("Later"),
+            "undescribed values print no row, got:\n{key_text}"
+        );
+    }
+
+    #[test]
+    fn described_nested_groups_print_abstracts_at_depth() {
+        let mut files = nested_files();
+        let album = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat.md")
+            .expect("album fixture");
+        album.1 = album.1
+            .replace(
+                "    section:\n      required: true\n",
+                "    section:\n      required: true\n      description: \"Pick the section\"\n",
+            )
+            .replace(
+                "what: {label: \"🧱 What\"}",
+                "what: {label: \"🧱 What\", description: \"What the outline holds\"}",
+            )
+            .replace(
+                "macros: {label: \"📜 Macros\", parent: what}",
+                "macros: {label: \"📜 Macros\", parent: what, description: \"How prompts read\"}",
+            );
+        let (output, _) = project_fixture(files, "eat.md");
+        assert!(
+            output.contains("[Pick the section]{.bob-contents-rule}"),
+            "nested editions print the group rule, got:\n{output}"
+        );
+        assert!(
+            output.contains(
+                "- [🧱 What](<#grp-what>)\n  [What the outline holds]{.bob-contents-lede}"
+            ),
+            "depth-0 abstract follows its link, got:\n{output}"
+        );
+        assert!(
+            output.contains(
+                "- [📜 Macros](<#grp-macros>)\n    [How prompts read]{.bob-contents-lede}"
+            ),
+            "depth-1 abstract follows its link at depth, got:\n{output}"
+        );
+        let what_heading =
+            output.find("# 🧱 What {#grp-what").expect("what heading");
+        assert!(
+            output[what_heading..]
+                .contains("[What the outline holds]{.bob-lede}"),
+            "depth-0 lede under its heading, got:\n{output}"
+        );
+        let macros_heading = output
+            .find("## 📜 Macros {#grp-macros")
+            .expect("macros heading");
+        assert!(
+            output[macros_heading..].contains("[How prompts read]{.bob-lede}"),
+            "depth-1 lede under its heading, got:\n{output}"
+        );
+        assert!(
+            !output.contains("bob-key"),
+            "no described chips and no rules means no Key, got:\n{output}"
+        );
+    }
+
+    #[test]
+    fn record_edition_key_includes_group_value() {
+        let (output, plan) = project_fixture(described_files(), "eat/r1.md");
+        assert_eq!(plan.source_kind, "record");
+        let edition = plan.projection.view.edition.as_ref().unwrap();
+        assert!(!edition.contents);
+        let key_at = output.find("::: {.bob-key}").expect("record key");
+        let anchor_at = output.find("[]{#rec-r1}").expect("record anchor");
+        assert!(
+            key_at < anchor_at,
+            "record key prints before the record content, got:\n{output}"
+        );
+        let key_text = &output[key_at..];
+        assert!(
+            key_text.contains("label=\"Section\""),
+            "record keys include the group field, got:\n{key_text}"
+        );
+        assert!(
+            key_text.contains("[🧠 Memory]{.chip} How agents remember"),
+            "record key defines the group value, got:\n{key_text}"
+        );
+        assert!(
+            key_text.contains("label=\"Status\"")
+                && key_text
+                    .contains("[🌱 Seed]{.chip} A title and a real claim"),
+            "record key defines printed chips, got:\n{key_text}"
+        );
+    }
+
+    #[test]
+    fn hostile_descriptions_stay_inert() {
+        let mut files = described_files();
+        let album = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat.md")
+            .expect("album fixture");
+        album.1 = album.1.replace(
+            "How agents remember",
+            "Weird *stars* [[here]] #tag | pipe <b> 100% $5 {x} \\\\ end",
+        );
+        let (output, _) = project_fixture(files, "eat.md");
+        assert!(
+            output.contains(
+                "[Weird \\*stars\\* \\[\\[here\\]\\] \\#tag \\| pipe \\<b\\> 100\\% \\$5 \\{x\\} \\\\ end]{.bob-lede}"
+            ),
+            "hostile text escapes inside the lede span, got:\n{output}"
+        );
+        assert!(
+            !output.contains("*stars*"),
+            "no raw emphasis survives, got:\n{output}"
         );
     }
 

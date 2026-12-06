@@ -36,12 +36,30 @@ local function gfm_slug(inlines)
   return doc.blocks[1].identifier or ""
 end
 
+local function is_contents_lede(el)
+  if not el or el.t ~= "Span" or not el.classes then return false end
+  for _, c in ipairs(el.classes) do
+    if c == "bob-contents-lede" then return true end
+  end
+  return false
+end
+
 local function is_nav_list(list)
   for _, item in ipairs(list.content) do
     local first = item[1]
-    if not first or (first.t ~= "Plain" and first.t ~= "Para") or #first.content ~= 1
-      or first.content[1].t ~= "Link" or first.content[1].target:sub(1, 1) ~= "#" then
+    if not first or (first.t ~= "Plain" and first.t ~= "Para")
+      or #first.content < 1 or first.content[1].t ~= "Link"
+      or first.content[1].target:sub(1, 1) ~= "#" then
       return false
+    end
+    -- An edition Contents abstract rides the link's own block as a lazy
+    -- continuation. Anything else after the link is content, not nav.
+    for k = 2, #first.content do
+      local el = first.content[k]
+      if not ((el.t == "Space" or el.t == "SoftBreak")
+        or is_contents_lede(el)) then
+        return false
+      end
     end
     for k = 2, #item do
       if not ((item[k].t == "BulletList" or item[k].t == "OrderedList") and is_nav_list(item[k])) then
