@@ -1,3 +1,5 @@
+pub(crate) mod section_number;
+
 use std::collections::BTreeSet;
 use std::ops::Range;
 

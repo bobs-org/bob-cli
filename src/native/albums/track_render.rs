@@ -22,8 +22,9 @@ use crate::native::{
         AlbumDeclaration,
     },
     markdown::{
-        atx_heading, closes_fence, fence_marker, setext_underline,
-        MarkdownFence,
+        atx_heading, closes_fence, fence_marker,
+        section_number::{escape_leading_section_number, format_number},
+        setext_underline, MarkdownFence,
     },
     notebooks::catalog::inert_text,
     records::{
@@ -157,6 +158,10 @@ pub(crate) fn render_track_with_cache(
     ) {
         out.push_str(&format!("summary: {}\n", yaml_string_scalar(&summary)));
     }
+    let numbered = field.is_numbered();
+    if numbered {
+        out.push_str("section_numbers: true\n");
+    }
     out.push_str("aliases:\n");
     let alias = track_alias(declaration, record_type, membership);
     out.push_str(&format!("  - {}\n", yaml_string_scalar(&alias)));
@@ -224,10 +229,13 @@ pub(crate) fn render_track_with_cache(
         all_tracks: all_tracks_of_field,
         featured_keys: &featured_keys,
         outline,
+        numbered,
     };
-    ctx.render_own_records(membership, 0, cache, &mut out);
+    let mut counter = SectionCounter::new();
+    let lede = numbered && is_parent;
+    ctx.render_own_records(membership, 0, cache, &mut out, &mut counter, lede);
     for child in children {
-        ctx.render_section(child, 1, cache, &mut out);
+        ctx.render_section(child, 1, cache, &mut out, &mut counter);
     }
 
     // The renderer owns LF and exactly one final newline, independent of the
@@ -496,6 +504,53 @@ fn heading_at(level: usize, title: &str) -> String {
     }
 }
 
+/// Page-local outline counter for one numbered track page.
+///
+/// Counters restart at `1.` on every stored page (N-T5). Depth is heading
+/// level minus one (H2 -> depth 1), matching the prose token grammar via the
+/// shared `format_number`. Past-H6 bold fallbacks never consume a number
+/// (N-T6); callers check `level <= 6` before calling `next`.
+struct SectionCounter {
+    counters: [usize; 8],
+}
+
+impl SectionCounter {
+    fn new() -> Self {
+        Self { counters: [0; 8] }
+    }
+
+    fn next(&mut self, depth: usize) -> String {
+        if depth < self.counters.len() {
+            self.counters[depth] += 1;
+            for counter in self.counters.iter_mut().skip(depth + 1) {
+                *counter = 0;
+            }
+        }
+        format_number(&self.counters, depth)
+    }
+}
+
+/// Outline heading on a numbered page: prose-style number plus the N-T8
+/// escape, with the number preceding any emoji.
+///
+/// `number` is `None` for lede records and past-H6 bold fallbacks, which
+/// still escape their titles. Unnumbered pages never call this helper, so
+/// they stay byte-identical.
+fn outline_heading(level: usize, title: &str, number: Option<&str>) -> String {
+    let escaped = escape_leading_section_number(title.trim());
+    let title = escaped.as_ref();
+    if level == 0 {
+        return title.to_owned();
+    }
+    if level > 6 {
+        return format!("**{title}**");
+    }
+    match number {
+        Some(number) => format!("{} {number} {title}", "#".repeat(level)),
+        None => format!("{} {title}", "#".repeat(level)),
+    }
+}
+
 struct TrackRenderCtx<'a> {
     declaration: &'a AlbumDeclaration,
     record_type: &'a RecordType,
@@ -505,6 +560,7 @@ struct TrackRenderCtx<'a> {
     all_tracks: &'a [TrackMembership],
     featured_keys: &'a [String],
     outline: Option<&'a ChoiceOutline>,
+    numbered: bool,
 }
 
 impl TrackRenderCtx<'_> {
@@ -514,9 +570,11 @@ impl TrackRenderCtx<'_> {
         depth: usize,
         cache: &mut TrackBodyCache,
         out: &mut String,
+        counter: &mut SectionCounter,
+        lede: bool,
     ) {
         for member in &membership.direct_members {
-            self.render_member(member, depth, cache, out);
+            self.render_member(member, depth, cache, out, counter, lede);
         }
     }
 
@@ -526,11 +584,20 @@ impl TrackRenderCtx<'_> {
         depth: usize,
         cache: &mut TrackBodyCache,
         out: &mut String,
+        counter: &mut SectionCounter,
     ) {
-        let heading = heading_at(
-            1 + depth,
-            &sanitize_walk_label(&child.label, &child.value),
-        );
+        let level = 1 + depth;
+        let raw_title = sanitize_walk_label(&child.label, &child.value);
+        let heading = if self.numbered {
+            if level <= 6 {
+                let number = counter.next(depth);
+                outline_heading(level, &raw_title, Some(number.as_str()))
+            } else {
+                outline_heading(level, &raw_title, None)
+            }
+        } else {
+            heading_at(level, &raw_title)
+        };
         let path =
             track_path_text(self.declaration, &child.field, &child.value);
         let field_label = inert_text(&self.field.label);
@@ -555,9 +622,9 @@ impl TrackRenderCtx<'_> {
         if child.members.is_empty() {
             return;
         }
-        self.render_own_records(child, depth, cache, out);
+        self.render_own_records(child, depth, cache, out, counter, false);
         for grandchild in grandchildren {
-            self.render_section(grandchild, depth + 1, cache, out);
+            self.render_section(grandchild, depth + 1, cache, out, counter);
         }
     }
 
@@ -567,6 +634,8 @@ impl TrackRenderCtx<'_> {
         depth: usize,
         cache: &mut TrackBodyCache,
         out: &mut String,
+        counter: &mut SectionCounter,
+        lede: bool,
     ) {
         let typed = classify_grouping_member_fields(
             member,
@@ -600,10 +669,18 @@ impl TrackRenderCtx<'_> {
             self.field,
             self.track_value,
         );
-        let heading = heading_at(
-            2 + depth,
-            &sanitize_walk_label(&member.title, &member.stem),
-        );
+        let level = 2 + depth;
+        let raw_title = sanitize_walk_label(&member.title, &member.stem);
+        let heading = if self.numbered {
+            if lede || level > 6 {
+                outline_heading(level, &raw_title, None)
+            } else {
+                let number = counter.next(level - 1);
+                outline_heading(level, &raw_title, Some(number.as_str()))
+            }
+        } else {
+            heading_at(level, &raw_title)
+        };
         out.push_str(&format!("\n{heading}\n\n{meta}\n"));
         if let Some(featured) = typed
             .iter()
@@ -2732,5 +2809,560 @@ mod tests {
             &[],
         );
         assert!(empty_what.contains("*Prompts as a language:"));
+    }
+
+    const NUMBERED_PILOT_ALBUM: &str = concat!(
+        "---\n",
+        "type: [[album]]\n",
+        "title: SASE Blog Zettel\n",
+        "walk_by: section\n",
+        "record:\n",
+        "  noun: zettel\n",
+        "  label: Zettel\n",
+        "  plural: zettels\n",
+        "  fields:\n",
+        "    status: {values: {seed: '🌱 Seed'}}\n",
+        "    section:\n",
+        "      label: Section\n",
+        "      numbered: true\n",
+        "      values:\n",
+        "        intro: 🪝 Intro\n",
+        "        what: 🧱 What is SASE?\n",
+        "        macros:\n",
+        "          label: 📜 Prompt language (macros)\n",
+        "          parent: what\n",
+        "        tools:\n",
+        "          label: 🛠️ Tools + Compute\n",
+        "          parent: what\n",
+        "        how: 🔍 How I use SASE\n",
+        "    claim: {label: Claim}\n",
+        "---\n",
+    );
+
+    fn numbered_declaration() -> AlbumDeclaration {
+        album(NUMBERED_PILOT_ALBUM, "sase_blog_zettel.md")
+    }
+
+    #[test]
+    fn numbered_chapter_and_leaf_match_numbered_goldens() {
+        let declaration = numbered_declaration();
+        let record_type = declaration.record_type.as_ref().unwrap();
+        assert!(record_type.field("section").unwrap().is_numbered());
+        let breadth = record(
+            "sase_blog_zettel/breadth_and_depth.md",
+            "Breadth and Depth",
+            vec![
+                ("status", scalar("seed")),
+                ("section", scalar("what")),
+                (
+                    "claim",
+                    scalar("I have taken a breadth-first approach with SASE, covering the whole surface before deepening any one abstraction so the system stays inspectable."),
+                ),
+            ],
+            Some("2026-11-14"),
+        );
+        let agent = record(
+            "sase_blog_zettel/agent_control_flow.md",
+            "Agent Control Flow",
+            vec![
+                ("status", scalar("seed")),
+                ("section", scalar("macros")),
+                (
+                    "claim",
+                    scalar("Agent control-flow should stay visible: each tool call is a choice the person can read, interrupt, or rerun."),
+                ),
+            ],
+            Some("2026-11-15"),
+        );
+        let records = [breadth.clone(), agent.clone()];
+        let tracks = outlined_tracks(&declaration, &records);
+        let texts = HashMap::from([
+            (
+                breadth.path.clone(),
+                concat!(
+                    "---\n",
+                    "title: Breadth and Depth\n",
+                    "---\n",
+                    "# Breadth and Depth\n",
+                    "\n",
+                    "## Notes\n",
+                    "\n",
+                    "Keep the surface wide.\n",
+                )
+                .to_owned(),
+            ),
+            (
+                agent.path.clone(),
+                concat!(
+                    "---\n",
+                    "title: Agent Control Flow\n",
+                    "---\n",
+                    "# Agent Control Flow\n",
+                    "\n",
+                    "## Notes\n",
+                    "\n",
+                    "Control-flow stays visible.\n",
+                )
+                .to_owned(),
+            ),
+        ]);
+        let what = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "what"),
+            &texts,
+            &tracks,
+            &records,
+        );
+        assert_render_contract(&what);
+        assert!(what.contains("section_numbers: true\n"), "{what}");
+        // Lede stays unnumbered; sections count in outline order.
+        assert!(what.contains("\n## Breadth and Depth\n"), "{what}");
+        assert!(!what.contains("## 1. Breadth"), "{what}");
+        assert!(
+            what.contains("\n## 1. 📜 Prompt language (macros)\n"),
+            "{what}"
+        );
+        assert!(what.contains("\n### 1.1 Agent Control Flow\n"), "{what}");
+        assert!(what.contains("\n#### Notes\n"), "{what}");
+        // Empty stub keeps its slot.
+        assert!(what.contains("\n## 2. 🛠️ Tools + Compute\n"), "{what}");
+        check_golden("chapter-what-numbered", &what);
+        let macros = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "macros"),
+            &texts,
+            &tracks,
+            &records,
+        );
+        assert_render_contract(&macros);
+        assert!(macros.contains("section_numbers: true\n"), "{macros}");
+        assert!(macros.contains("\n## 1. Agent Control Flow\n"), "{macros}");
+        assert!(macros.contains("\n### Notes\n"), "{macros}");
+        check_golden("chapter-macros-numbered", &macros);
+        // Unnumbered twin stays byte-identical: no gate, no numbers.
+        let plain = album(PILOT_ALBUM, "sase_blog_zettel.md");
+        let plain_type = plain.record_type.as_ref().unwrap();
+        assert!(!plain_type.field("section").unwrap().is_numbered());
+        let plain_tracks = outlined_tracks(&plain, &records);
+        let plain_what = render_track(
+            &plain,
+            plain_type,
+            by_value(&plain_tracks, "what"),
+            &texts,
+            &plain_tracks,
+            &records,
+        );
+        assert!(!plain_what.contains("section_numbers:"), "{plain_what}");
+        assert!(plain_what.contains("\n## Breadth and Depth\n"));
+        assert!(plain_what.contains("\n## 📜 Prompt language (macros)\n"));
+        assert!(!plain_what.contains("## 1."), "{plain_what}");
+    }
+
+    #[test]
+    fn numbered_leaf_numbers_each_record_and_keeps_body_bare() {
+        let declaration = numbered_declaration();
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let first = record(
+            "sase_blog_zettel/b.md",
+            "Beta",
+            vec![("status", scalar("seed")), ("section", scalar("how"))],
+            None,
+        );
+        let second = record(
+            "sase_blog_zettel/a.md",
+            "Alpha",
+            vec![("status", scalar("seed")), ("section", scalar("how"))],
+            None,
+        );
+        let tracks =
+            outlined_tracks(&declaration, &[first.clone(), second.clone()]);
+        let how = by_value(&tracks, "how").clone();
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            &how,
+            &HashMap::from([
+                (
+                    first.path.clone(),
+                    "---\ntitle: Beta\n---\n# Beta\n\n## Notes\n\nBody.\n"
+                        .to_owned(),
+                ),
+                (
+                    second.path.clone(),
+                    "---\ntitle: Alpha\n---\n# Alpha\n\n## Notes\n\nBody.\n"
+                        .to_owned(),
+                ),
+            ]),
+            &tracks,
+            &[first, second],
+        );
+        assert!(rendered.contains("section_numbers: true\n"), "{rendered}");
+        // Walk order decides document order; both records number as depth-1.
+        assert!(rendered.contains("\n## 1. "), "{rendered}");
+        assert!(rendered.contains("\n## 2. "), "{rendered}");
+        assert!(rendered.contains("\n### Notes\n"), "{rendered}");
+        assert!(!rendered.contains("**Notes**"), "{rendered}");
+    }
+
+    #[test]
+    fn numbered_parent_shares_counter_between_records_and_grandchildren() {
+        let yaml = concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "title: Nested\n",
+            "record:\n",
+            "  noun: note\n",
+            "  label: Note\n",
+            "  plural: notes\n",
+            "  fields:\n",
+            "    section:\n",
+            "      label: Section\n",
+            "      numbered: true\n",
+            "      values:\n",
+            "        a: A\n",
+            "        b: {label: B, parent: a}\n",
+            "        c: {label: C, parent: b}\n",
+            "---\n",
+        );
+        let declaration = album(yaml, "nested.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let b_record =
+            record("nested/b.md", "Bee", vec![("section", scalar("b"))], None);
+        let b_two = record(
+            "nested/b2.md",
+            "Bee Two",
+            vec![("section", scalar("b"))],
+            None,
+        );
+        let records = [b_record.clone(), b_two.clone()];
+        let paths: Vec<String> =
+            records.iter().map(|record| record.path.clone()).collect();
+        let tracks = super::super::project_track_membership(
+            &declaration,
+            &[record_type.field("section").unwrap()],
+            &records,
+            &paths,
+        );
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "a"),
+            &HashMap::new(),
+            &tracks,
+            &records,
+        );
+        // Own lede absent; B section is 1.; its two records share depth-2
+        // with no grandchildren yet.
+        assert!(rendered.contains("\n## 1. B\n"), "{rendered}");
+        assert!(rendered.contains("\n### 1.1 "), "{rendered}");
+        assert!(rendered.contains("\n### 1.2 "), "{rendered}");
+        assert!(!rendered.contains("## 1. Bee"), "{rendered}");
+    }
+
+    #[test]
+    fn numbered_empty_track_has_gate_but_no_numbers() {
+        let declaration = numbered_declaration();
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let tracks = outlined_tracks(&declaration, &[]);
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "what"),
+            &HashMap::new(),
+            &tracks,
+            &[],
+        );
+        assert_render_contract(&rendered);
+        assert!(rendered.contains("section_numbers: true\n"), "{rendered}");
+        assert!(
+            rendered.contains("## 1. 📜 Prompt language (macros)"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("## 2. 🛠️ Tools + Compute"), "{rendered}");
+        assert!(!rendered.contains("### 1."), "{rendered}");
+    }
+
+    #[test]
+    fn numbered_titles_escape_tokens_but_leave_bare_numbers() {
+        use crate::native::markdown::section_number::{
+            escape_leading_section_number, strip_section_number,
+        };
+        for bare in [
+            "9",
+            "30 Burger",
+            "787 Coffee",
+            "2024 taxes",
+            "1950s originals",
+        ] {
+            assert_eq!(escape_leading_section_number(bare), bare, "{bare}");
+            assert_eq!(strip_section_number(bare).token, None, "{bare}");
+        }
+        for source in ["1. Introduction", "1.5 million users", "3. Title"] {
+            let escaped = escape_leading_section_number(source).into_owned();
+            assert!(escaped.contains("\\."), "{source} -> {escaped}");
+            let stripped = strip_section_number(&escaped);
+            assert_eq!(stripped.token, None, "{source}");
+            let unescaped = escaped.replacen("\\.", ".", 1);
+            assert_eq!(unescaped, source, "{source}");
+            let roundtrip = strip_section_number(source);
+            assert!(roundtrip.token.is_some(), "{source}");
+            assert_eq!(
+                strip_section_number(&unescaped).token,
+                roundtrip.token,
+                "{source}"
+            );
+        }
+        // Renderer escapes token-shaped outline titles on numbered pages.
+        let yaml = concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "title: Escape\n",
+            "record:\n",
+            "  noun: note\n",
+            "  label: Note\n",
+            "  plural: notes\n",
+            "  fields:\n",
+            "    section:\n",
+            "      label: Section\n",
+            "      numbered: true\n",
+            "      values:\n",
+            "        only: Only\n",
+            "---\n",
+        );
+        let declaration = album(yaml, "escape.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let token = record(
+            "escape/one.md",
+            "1. Introduction",
+            vec![("section", scalar("only"))],
+            None,
+        );
+        let bare = record(
+            "escape/two.md",
+            "30 Burger",
+            vec![("section", scalar("only"))],
+            None,
+        );
+        let tracks =
+            outlined_tracks(&declaration, &[token.clone(), bare.clone()]);
+        let only = by_value(&tracks, "only").clone();
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            &only,
+            &HashMap::new(),
+            &tracks,
+            &[token, bare],
+        );
+        assert!(rendered.contains("1\\. Introduction"), "{rendered}");
+        assert!(rendered.contains("## 2. 30 Burger"), "{rendered}");
+        assert!(!rendered.contains("## 2. 30\\. Burger"), "{rendered}");
+    }
+
+    #[test]
+    fn numbered_duplicate_titles_each_take_a_slot() {
+        let yaml = concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "title: Dupes\n",
+            "record:\n",
+            "  noun: note\n",
+            "  label: Note\n",
+            "  plural: notes\n",
+            "  fields:\n",
+            "    section:\n",
+            "      label: Section\n",
+            "      numbered: true\n",
+            "      values:\n",
+            "        only: Only\n",
+            "---\n",
+        );
+        let declaration = album(yaml, "dupes.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let first = record(
+            "dupes/a.md",
+            "Same",
+            vec![("section", scalar("only"))],
+            None,
+        );
+        let second = record(
+            "dupes/b.md",
+            "Same",
+            vec![("section", scalar("only"))],
+            None,
+        );
+        let tracks =
+            outlined_tracks(&declaration, &[first.clone(), second.clone()]);
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "only"),
+            &HashMap::new(),
+            &tracks,
+            &[first, second],
+        );
+        assert!(rendered.contains("\n## 1. Same\n"), "{rendered}");
+        assert!(rendered.contains("\n## 2. Same\n"), "{rendered}");
+    }
+
+    #[test]
+    fn numbered_depth6_bold_fallback_consumes_nothing() {
+        let yaml = concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "title: Nested\n",
+            "record:\n",
+            "  noun: note\n",
+            "  label: Note\n",
+            "  plural: notes\n",
+            "  fields:\n",
+            "    section:\n",
+            "      label: Section\n",
+            "      numbered: true\n",
+            "      values:\n",
+            "        a: A\n",
+            "        b: {label: B, parent: a}\n",
+            "        c: {label: C, parent: b}\n",
+            "        d: {label: D, parent: c}\n",
+            "        e: {label: E, parent: d}\n",
+            "        f: {label: F, parent: e}\n",
+            "        g: {label: G, parent: f}\n",
+            "---\n",
+        );
+        let declaration = album(yaml, "nested.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let own = record(
+            "nested/own.md",
+            "Own",
+            vec![("section", scalar("a"))],
+            None,
+        );
+        let deep = record(
+            "nested/deep.md",
+            "Deep",
+            vec![("section", scalar("g"))],
+            None,
+        );
+        let records = [own.clone(), deep.clone()];
+        let paths: Vec<String> =
+            records.iter().map(|record| record.path.clone()).collect();
+        let tracks = super::super::project_track_membership(
+            &declaration,
+            &[record_type.field("section").unwrap()],
+            &records,
+            &paths,
+        );
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "a"),
+            &HashMap::new(),
+            &tracks,
+            &records,
+        );
+        assert!(rendered.contains("section_numbers: true\n"), "{rendered}");
+        assert!(rendered.contains("## 1. B\n"), "{rendered}");
+        assert!(rendered.contains("**G**"), "{rendered}");
+        assert!(!rendered.contains("#######"), "{rendered}");
+        // Bold fallback carries no number.
+        for line in rendered.lines() {
+            if line.starts_with("**") && line.ends_with("**") {
+                assert!(
+                    !line.starts_with("**1."),
+                    "bold fallback must stay unnumbered: {line}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn numbered_render_is_stable_and_classifies_unnumbered_stale() {
+        let plain = album(PILOT_ALBUM, "sase_blog_zettel.md");
+        let plain_type = plain.record_type.as_ref().unwrap();
+        let numbered = numbered_declaration();
+        let numbered_type = numbered.record_type.as_ref().unwrap();
+        let breadth = record(
+            "sase_blog_zettel/breadth_and_depth.md",
+            "Breadth and Depth",
+            vec![("status", scalar("seed")), ("section", scalar("what"))],
+            Some("2026-11-14"),
+        );
+        let records = [breadth.clone()];
+        let plain_tracks = outlined_tracks(&plain, &records);
+        let numbered_tracks = outlined_tracks(&numbered, &records);
+        let plain_rendered = render_track(
+            &plain,
+            plain_type,
+            by_value(&plain_tracks, "what"),
+            &HashMap::new(),
+            &plain_tracks,
+            &records,
+        );
+        let numbered_rendered = render_track(
+            &numbered,
+            numbered_type,
+            by_value(&numbered_tracks, "what"),
+            &HashMap::new(),
+            &numbered_tracks,
+            &records,
+        );
+        assert_ne!(plain_rendered, numbered_rendered);
+        assert_eq!(
+            classify_track(Some(&plain_rendered), &numbered_rendered),
+            TrackState::Stale
+        );
+        assert_eq!(
+            classify_track(Some(&numbered_rendered), &numbered_rendered),
+            TrackState::Current
+        );
+        let edited = numbered_rendered.replacen("title:", "title: edited", 1);
+        assert_eq!(
+            classify_track(Some(&edited), &numbered_rendered),
+            TrackState::Edited
+        );
+        assert!(classify_orphan(&numbered_rendered));
+    }
+
+    #[test]
+    fn numbered_bodies_stay_unnumbered_in_shared_cache() {
+        let declaration = numbered_declaration();
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let shared = record(
+            "sase_blog_zettel/agent_control_flow.md",
+            "Agent Control Flow",
+            vec![("status", scalar("seed")), ("section", scalar("macros"))],
+            Some("2026-11-15"),
+        );
+        let records = [shared.clone()];
+        let tracks = outlined_tracks(&declaration, &records);
+        let texts = HashMap::from([(
+            shared.path.clone(),
+            "---\ntitle: Agent Control Flow\n---\n# Agent Control Flow\n\n## Notes\n\nBody.\n"
+                .to_owned(),
+        )]);
+        let mut cache = TrackBodyCache::new();
+        let parent = render_track_with_cache(
+            &declaration,
+            record_type,
+            by_value(&tracks, "what"),
+            &texts,
+            &tracks,
+            &records,
+            &mut cache,
+        );
+        let leaf = render_track_with_cache(
+            &declaration,
+            record_type,
+            by_value(&tracks, "macros"),
+            &texts,
+            &tracks,
+            &records,
+            &mut cache,
+        );
+        assert!(parent.contains("### 1.1 Agent Control Flow"), "{parent}");
+        assert!(leaf.contains("## 1. Agent Control Flow"), "{leaf}");
+        assert_ne!(parent, leaf);
     }
 }

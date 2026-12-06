@@ -279,7 +279,8 @@ Structural `bob records tidy` changes do not make a track's rendered bytes chang
 `bob albums list` and `bob albums check` include a `tracks` object for each
 album. Its `state` is `current`, `stale`, `held`, `off`, or `empty`; `selection`
 is `default`, `listed`, `off`, or `invalid`. `fields[]` reports each selected
-field, its track count, its subtrack count, and whether its outline is held.
+field, its effective `numbered` flag, its track count, its subtrack count, and
+whether its outline is held.
 `items[]` follows field order, then pre-order within each field, and reports each
 page's inclusive member `count`, its direct count, `parent` key or `null`,
 `depth`, `ancestors` keys root first, `children` keys in sibling order, the
@@ -292,7 +293,8 @@ status; it is `null` when no status grouping field applies or the track itself
 is for that field. An empty track has a `null` `latest` and an empty
 `breakdown.groups` when a status breakdown applies. `counts` summarizes those
 states and orphan files. These additive fields are covered by the
-`album_subtracks_v1` capability beside `album_tracks_v1`.
+`album_subtracks_v1` capability beside `album_tracks_v1`, with numbered pages
+and `tracks.fields[].numbered` covered by `album_track_numbers_v1`.
 
 Missing and stale pages, plus obsolete pages whose trailer proves Bob wrote
 them, make the album's track state stale and warn `album_tracks_stale`.
@@ -368,11 +370,11 @@ same way. Undescribed sections render byte-identical to today.
 Heading depth `k` is the record's or section's depth below the page (0 = the
 page's own records). Past H6, the heading becomes a bold paragraph.
 
-| Element | Level |
-| --- | --- |
-| Section at depth k ≥ 1 | H(1 + k) |
-| Record heading | H(2 + k) |
-| Record body heading L | H(max(L, 2) + 1 + k) |
+| Element | Level | Number |
+| --- | --- | --- |
+| Section at depth k ≥ 1 | H(1 + k) | page-local `1.`, `2.`, … |
+| Record heading | H(2 + k) | page-local `1.1`, `1.2`, … |
+| Record body heading L | H(max(L, 2) + 1 + k) | never numbered |
 
 At k = 0 this is today's demotion, so leaves and flat albums do not churn. The
 track's own scalar field is omitted from every record's meta line on the page.
@@ -390,8 +392,62 @@ and `open-parent-note` climb one level (the parent track, or the album for
 roots). `[N` / `]N` still jump tracked fields. An invalid outline holds only
 that field's tracks. JSON `tracks.items[]` report inclusive `count` plus
 `parent`, `depth`, `ancestors`, `children`, and `direct`; `fields[]` report
-`subtracks` and `held`. Upgrade every host so it reports `album_subtracks_v1`
+`numbered`, `subtracks`, and `held`. Upgrade every host so it reports `album_subtracks_v1`
 before writing a `parent:` into a vault note.
+
+### Numbered track sections
+
+A Choices field opts its track pages into prose-style section numbers with
+`numbered: true` (default off). Flat catalogs stay byte-identical. Upgrade
+every host so it reports `album_track_numbers_v1` before writing `numbered:`
+into a vault album.
+
+On a numbered page, `bob albums sync` numbers exactly the generated outline:
+subtrack section headings and member-record headings. Record-body headings
+(`### Notes`, projected through demotion) are never numbered. Counters are
+page-local and restart at `1.` on every stored page. A parent chapter keeps
+its own root records as an unnumbered lede; its child sections number `1.`,
+`2.`, … in outline declaration order, including empty stubs. Under a section,
+its records and then its grandchild sections share one document-order counter
+(`1.1`, `1.2`, …). A leaf page numbers its own records as depth-1 sections
+(`1.`, `2.`, `3.`). Numbers use prose's token grammar (`1.`, `1.1`,
+`1.1.1`), written `{hashes} {number} {title}` with the number before any
+emoji (`## 1. 📜 Prompt language (macros)`). Past-H6 headings become bold
+paragraphs, unnumbered and consuming no number.
+
+Every numbered page emits `section_numbers: true` in frontmatter immediately
+before `aliases:`, after `title:` and the optional `summary:`. Pages of other
+fields omit it. Titles are never rewritten except for a one-backslash token
+escape: any generated outline heading title whose leading text matches the
+section-number grammar gets a backslash before the token's first `.`
+(`1. Introduction` → `1\. Introduction`, `1.5 million users` → `1\.5 million
+users`), so the plugin's strip-once still recovers the exact source title.
+Titles such as `9`, `30 Burger`, `787 Coffee`, and `2024 taxes` never match and
+are never touched. Unnumbered pages are never escaped.
+
+```markdown
+## Breadth and Depth
+
+## 1. 📜 Prompt language (macros)
+
+[[sase_blog_zettel/tracks/section/what/macros|↓ Section]] · 6 zettels · 🌱 6 seed
+
+### 1.1 Agent Control Flow
+```
+
+Do not link into generated headings: numbers are page-local and a re-sync can
+renumber them. Link to the source record or the album instead.
+
+Enable numbering manually after every host upgrades:
+
+1. Confirm the plugin phases are deployed (`bob plugins sync` ran).
+2. Confirm athena, apollo, and mac each report `album_track_numbers_v1` in
+   `bob albums list -f json` capabilities.
+3. Add `numbered: true` under `record.fields.section` in the `sase_blog_zettel`
+   album note.
+4. Preview with `bob albums sync -d`. Expect only the `section` field's pages to
+   change, all as `stale` rewrites and none `edited`. Then run the guarded
+   `bob albums sync`.
 
 ### Tidying album titles
 
@@ -510,11 +566,13 @@ and empty order/groups when held). Group entries contain the stored choice
 first record as `head: {stem, path, title}`. Flat walks have no groups. The
 top level also carries `capabilities: ["record_values_v1", "record_walk_v1",
   "record_walk_groups_v1", "album_tracks_v1", "album_subtracks_v1",
-  "album_choice_descriptions_v1", "album_field_descriptions_v1"]`. Clients use
+  "album_choice_descriptions_v1", "album_field_descriptions_v1",
+  "album_track_numbers_v1"]`. Clients use
   `record_walk_groups_v1` for grouped-walk controls,
-  `album_choice_descriptions_v1` to author choice descriptions, and
+  `album_choice_descriptions_v1` to author choice descriptions,
   `album_field_descriptions_v1` for field descriptions plus missing-field
-  warnings; readers decode a `description` when present. See
+  warnings, and `album_track_numbers_v1` for numbered track sections;
+  readers decode a `description` when present. See
 [JSON outputs](reference/json-outputs.md#album-reports).
 
 Each album's ordered `fields[]` includes its label, kind, flags, typed default

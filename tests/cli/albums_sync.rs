@@ -1565,3 +1565,138 @@ fn capture_cannot_target_the_generated_albums_section() {
         "{labels:?}"
     );
 }
+
+#[test]
+fn numbered_field_numbers_its_pages_and_reports_capability() {
+    let temp = TempDir::new("album-track-numbered");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+    fs::create_dir_all(vault.join("eat")).expect("eat folder");
+    write(&vault, "body.md", "---\ntype: [[area]]\n---\n\n# Body\n");
+    write(
+        &vault,
+        "eat.md",
+        concat!(
+            "---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Places.\n",
+            "record:\n  noun: restaurant\n  label: Restaurant\n  plural: restaurants\n",
+            "  fields:\n",
+            "    status:\n      label: Status\n      numbered: true\n",
+            "      values: {to_try: To try, liked: Liked}\n",
+            "    category:\n      label: Category\n",
+            "      values: {coffee: Coffee}\n",
+            "---\n\n# Restaurants\n",
+        ),
+    );
+    write(
+        &vault,
+        "eat/one.md",
+        "---\ntype: [[record]]\nparent: \"[[eat]]\"\ntitle: One\nstatus: to_try\ncategory: coffee\n---\n",
+    );
+    write(
+        &vault,
+        "eat/two.md",
+        "---\ntype: [[record]]\nparent: \"[[eat]]\"\ntitle: 1. Introduction\nstatus: to_try\ncategory: coffee\n---\n",
+    );
+    commit_all(&vault, "numbered fixture");
+
+    let listed = run(&vault, &temp, &["list", "-f", "json"]);
+    assert_eq!(listed.status.code(), Some(0), "{}", format_output(&listed));
+    let listed_json = json(&listed);
+    assert!(
+        listed_json["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|capability| capability == "album_track_numbers_v1"),
+        "capability: {listed_json:?}"
+    );
+    let fields = listed_json["albums"][0]["tracks"]["fields"]
+        .as_array()
+        .expect("track fields")
+        .clone();
+    let status = fields
+        .iter()
+        .find(|field| field["key"] == "status")
+        .expect("status field");
+    let category = fields
+        .iter()
+        .find(|field| field["key"] == "category")
+        .expect("category field");
+    assert_eq!(status["numbered"], true, "{fields:?}");
+    assert_eq!(category["numbered"], false, "{fields:?}");
+
+    let synced = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(synced.status.code(), Some(0), "{}", format_output(&synced));
+    let payload = json(&synced);
+    assert!(
+        payload["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|capability| capability == "album_track_numbers_v1"),
+        "sync capability: {payload:?}"
+    );
+    let status_page =
+        fs::read_to_string(vault.join("eat/tracks/status/to_try.md"))
+            .expect("numbered track page");
+    assert!(
+        status_page.contains("section_numbers: true\n"),
+        "{status_page}"
+    );
+    assert!(
+        status_page.contains("\n## 1. 1\\. Introduction\n"),
+        "{status_page}"
+    );
+    assert!(status_page.contains("\n## 2. One\n"), "{status_page}");
+    let category_page =
+        fs::read_to_string(vault.join("eat/tracks/category/coffee.md"))
+            .expect("unnumbered track page");
+    assert!(
+        !category_page.contains("section_numbers:"),
+        "{category_page}"
+    );
+    assert!(category_page.contains("\n## One\n"), "{category_page}");
+
+    // Second sync is a no-op: numbers are a pure function of inputs.
+    let again = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(again.status.code(), Some(0), "{}", format_output(&again));
+    assert_eq!(json(&again)["changed"], serde_json::json!([]));
+}
+
+#[test]
+fn numbered_on_text_field_holds_album_with_diagnostic() {
+    let temp = TempDir::new("album-track-numbered-invalid");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+    fs::create_dir_all(vault.join("eat")).expect("eat folder");
+    write(&vault, "body.md", "---\ntype: [[area]]\n---\n\n# Body\n");
+    write(
+        &vault,
+        "eat.md",
+        concat!(
+            "---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Places.\n",
+            "record:\n  noun: restaurant\n  fields:\n",
+            "    note:\n      numbered: true\n",
+            "    status:\n      values: {to_try: To try}\n",
+            "---\n\n# Restaurants\n",
+        ),
+    );
+    write(
+        &vault,
+        "eat/one.md",
+        "---\ntype: [[record]]\nparent: \"[[eat]]\"\ntitle: One\nstatus: to_try\n---\n",
+    );
+    commit_all(&vault, "invalid numbered fixture");
+
+    let listed = run(&vault, &temp, &["list", "-f", "json"]);
+    assert_eq!(listed.status.code(), Some(0), "{}", format_output(&listed));
+    let listed_json = json(&listed);
+    let issues = listed_json["albums"][0]["issues"]
+        .as_array()
+        .expect("issues");
+    assert!(
+        issues.iter().any(|issue| issue["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("numbered is only valid")),
+        "{issues:?}"
+    );
+}

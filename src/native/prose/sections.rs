@@ -1,37 +1,13 @@
 //! Sections, levels, numbering, the ownership token, and identity.
 
-use std::sync::LazyLock;
-
-use regex::Regex;
-
 use super::findings::Finding;
 use super::plan::{ChangeCounts, ReplacedToken};
 use super::scan::{setext_span, ClassifiedLine, Region};
-use crate::native::markdown::{atx_heading, setext_underline};
+use crate::native::markdown::{
+    atx_heading, section_number::format_number, setext_underline,
+};
 
-static SECTION_NUMBER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(\d{1,3}\.|\d{1,3}(?:\.\d{1,3})+\.?)(?:[ \t]+|$)")
-        .expect("section number token")
-});
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StrippedNumber<'a> {
-    pub(crate) token: Option<&'a str>,
-    pub(crate) rest: &'a str,
-}
-
-/// Remove exactly one leading house-style number token from a heading title.
-pub(crate) fn strip_section_number(title: &str) -> StrippedNumber<'_> {
-    let Some(caps) = SECTION_NUMBER.captures(title) else {
-        return StrippedNumber {
-            token: None,
-            rest: title,
-        };
-    };
-    let token = caps.get(1).map(|m| m.as_str());
-    let rest = title[caps.get(0).map(|m| m.end()).unwrap_or(0)..].trim_start();
-    StrippedNumber { token, rest }
-}
+pub(crate) use crate::native::markdown::section_number::strip_section_number;
 
 pub(crate) fn heading_identity(title: &str) -> String {
     normalize_identity(strip_section_number(title).rest)
@@ -310,17 +286,6 @@ fn collect_headings(lines: &[ClassifiedLine<'_>]) -> Vec<RawHeading> {
         }
     }
     headings
-}
-
-fn format_number(counters: &[usize], depth: usize) -> String {
-    let parts: Vec<String> = (1..=depth)
-        .map(|d| counters.get(d).copied().unwrap_or(0).to_string())
-        .collect();
-    if depth <= 1 {
-        format!("{}.", parts.first().map_or("1", String::as_str))
-    } else {
-        parts.join(".")
-    }
 }
 
 fn token_mismatch_depth(token: &str, depth: usize) -> bool {

@@ -297,7 +297,8 @@ fn albums_list_and_check_json_shape() {
             "album_tracks_v1",
             "album_subtracks_v1",
             "album_choice_descriptions_v1",
-            "album_field_descriptions_v1"
+            "album_field_descriptions_v1",
+            "album_track_numbers_v1"
         ])
     );
     assert_eq!(eat["walk"]["state"], "stale");
@@ -1512,7 +1513,8 @@ fn walk_by_groups_the_report_independently_of_the_index() {
             "album_tracks_v1",
             "album_subtracks_v1",
             "album_choice_descriptions_v1",
-            "album_field_descriptions_v1"
+            "album_field_descriptions_v1",
+            "album_track_numbers_v1"
         ])
     );
     let zettel = album_by_stem(&payload, "zettel");
