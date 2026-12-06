@@ -753,11 +753,19 @@ fn apply_field_add(
         }
     };
 
+    // Field identity is settled first so collisions, reserved names, and
+    // invalid derived keys keep their own codes. Omitted description then
+    // refuses before choice drafts, so a field and its members are checked
+    // field first.
+    let noun = record_noun_for_message(raw);
     let description = match description {
         Some(Some(text)) => {
             Some(validate_description_text(&text, index, "field")?)
         }
-        Some(None) | None => None,
+        Some(None) => None,
+        None => {
+            return Err(missing_field_description_refusal(&noun, label, index));
+        }
     };
 
     // Validate choice drafts for choices-kind additions. Undo restores
@@ -908,7 +916,6 @@ fn apply_field_add(
         }
         "choices" => {
             let mut values = Mapping::new();
-            let noun = record_noun_for_message(raw);
             if let Some(stored) = restore_values {
                 for (draft, value) in choices.iter().zip(stored.iter()) {
                     let description = choice_draft_description(
@@ -2574,7 +2581,7 @@ fn set_choice_entry(
     values.insert(key, next);
 }
 
-/// Album noun for the `choice_description_required` teaching message.
+/// Album noun for description-required teaching messages.
 /// Falls back to a generic noun when the record mapping carries none.
 fn record_noun_for_message(raw: &Mapping) -> String {
     raw.get(YamlValue::String("noun".to_owned()))
@@ -2583,6 +2590,23 @@ fn record_noun_for_message(raw: &Mapping) -> String {
         .filter(|noun| !noun.is_empty())
         .unwrap_or("record")
         .to_owned()
+}
+
+fn missing_field_description_refusal(
+    noun: &str,
+    label: &str,
+    index: usize,
+) -> OpError {
+    let mut error = OpError::refusal(
+        "field_description_required",
+        index,
+        format!(
+            "field.add needs \"description\": one sentence saying what belongs in a {noun}'s {label:?} and how to decide it (or null to add it undescribed)"
+        ),
+        "pass \"description\": \"...\" or \"description\": null on the new field",
+    );
+    error.field = Some(label.to_owned());
+    error
 }
 
 fn missing_description_refusal(
@@ -3737,7 +3761,7 @@ fields:
             kind: "text".to_owned(),
             list: false,
             suggest: false,
-            description: None,
+            description: Some(None),
             position: None,
             choices: Vec::new(),
             restore_key: None,
@@ -3846,7 +3870,7 @@ fields:
                 kind: "text".to_owned(),
                 list: false,
                 suggest: true,
-                description: None,
+                description: Some(None),
                 position: None,
                 choices: Vec::new(),
                 restore_key: None,
@@ -3892,7 +3916,7 @@ fields:
                 kind: "text".to_owned(),
                 list: false,
                 suggest: false,
-                description: None,
+                description: Some(None),
                 position: None,
                 choices: Vec::new(),
                 restore_key: None,
@@ -3949,7 +3973,7 @@ fields:
                 kind: "choices".to_owned(),
                 list: false,
                 suggest: false,
-                description: None,
+                description: Some(None),
                 position: None,
                 choices: vec![ChoiceDraft {
                     label: "Family".to_owned(),
@@ -3988,7 +4012,7 @@ fields:
     }
 
     #[test]
-    fn field_add_description_is_normalized_and_optional_until_flip() {
+    fn field_add_description_is_required_and_normalized() {
         let raw = base_fixture();
         let (before_type, before_plural) = parse_type(&raw, "eat");
         let (_vault, mut catalog) = empty_folder();
@@ -4022,21 +4046,10 @@ fields:
                     restore_key: None,
                     restore_values: None,
                 },
-                Op::FieldAdd {
-                    label: "Notes".to_owned(),
-                    kind: "text".to_owned(),
-                    list: false,
-                    suggest: false,
-                    description: None,
-                    position: None,
-                    choices: Vec::new(),
-                    restore_key: None,
-                    restore_values: None,
-                },
             ],
             &inputs,
         )
-        .expect("described and undescribed fields apply");
+        .expect("described and explicit-null fields apply");
         assert_eq!(
             outcome.after_type.field("visited").unwrap().description.as_deref(),
             Some("The most recent day we ate here; move it forward after each visit.")
@@ -4047,12 +4060,95 @@ fields:
             .unwrap()
             .description
             .is_none());
-        assert!(outcome
-            .after_type
-            .field("notes")
-            .unwrap()
-            .description
-            .is_none());
+
+        let error = apply_ops(
+            &[Op::FieldAdd {
+                label: "Notes".to_owned(),
+                kind: "text".to_owned(),
+                list: false,
+                suggest: false,
+                description: None,
+                position: None,
+                choices: Vec::new(),
+                restore_key: None,
+                restore_values: None,
+            }],
+            &inputs,
+        )
+        .expect_err("omitted field.add description refuses");
+        assert_eq!(error.code, "field_description_required");
+        assert!(
+            error.message.contains(
+                "field.add needs \"description\": one sentence saying what belongs in a restaurant's \"Notes\" and how to decide it (or null to add it undescribed)"
+            ),
+            "{}",
+            error.message
+        );
+        assert_eq!(
+            error.hint.as_deref(),
+            Some(
+                "pass \"description\": \"...\" or \"description\": null on the new field"
+            )
+        );
+        assert_eq!(error.field.as_deref(), Some("Notes"));
+        assert_eq!(error.choice, None);
+
+        let error = apply_ops(
+            &[Op::FieldAdd {
+                label: "Category".to_owned(),
+                kind: "choices".to_owned(),
+                list: false,
+                suggest: false,
+                description: None,
+                position: None,
+                choices: vec![ChoiceDraft {
+                    label: "Family".to_owned(),
+                    emoji: None,
+                    description: None,
+                    parent: None,
+                }],
+                restore_key: None,
+                restore_values: None,
+            }],
+            &inputs,
+        )
+        .expect_err("field description is checked before choice drafts");
+        assert_eq!(error.code, "field_description_required");
+        assert_eq!(error.field.as_deref(), Some("Category"));
+
+        let mut nameless = base_fixture();
+        nameless.remove(YamlValue::String("noun".to_owned()));
+        let nameless_inputs = ApplyInputs {
+            before_raw: &nameless,
+            before_type: &before_type,
+            before_plural: before_plural.as_deref(),
+            stem: "eat",
+            folder: &folder,
+            index_refs: &EMPTY_REFS,
+            other_fields: &[],
+            today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+        };
+        let error = apply_ops(
+            &[Op::FieldAdd {
+                label: "Visited".to_owned(),
+                kind: "date".to_owned(),
+                list: false,
+                suggest: false,
+                description: None,
+                position: None,
+                choices: Vec::new(),
+                restore_key: None,
+                restore_values: None,
+            }],
+            &nameless_inputs,
+        )
+        .expect_err("missing noun falls back to record");
+        assert_eq!(error.code, "field_description_required");
+        assert!(
+            error.message.contains("a record's \"Visited\""),
+            "{}",
+            error.message
+        );
 
         for (label, description, code) in [
             ("Blank", "   ", "choice_description_blank"),
@@ -4638,7 +4734,7 @@ fields:
             kind: "text".to_owned(),
             list: false,
             suggest: false,
-            description: None,
+            description: Some(None),
             position: Some(0),
             choices: Vec::new(),
             restore_key: None,
@@ -4653,7 +4749,7 @@ fields:
             kind: "text".to_owned(),
             list: false,
             suggest: false,
-            description: None,
+            description: Some(None),
             position: Some(len),
             choices: Vec::new(),
             restore_key: None,
@@ -4666,7 +4762,7 @@ fields:
             kind: "text".to_owned(),
             list: false,
             suggest: false,
-            description: None,
+            description: Some(None),
             position: Some(len + 1),
             choices: Vec::new(),
             restore_key: None,
@@ -4747,7 +4843,7 @@ fields:
             kind: "text".to_owned(),
             list: false,
             suggest: true,
-            description: None,
+            description: Some(None),
             position: Some(0),
             choices: Vec::new(),
             restore_key: None,
@@ -5088,6 +5184,26 @@ fields:
                 ..
             }
         ));
+        let (after_type, after_plural) = parse_type(&removed.after_raw, "eat");
+        let after_inputs = ApplyInputs {
+            before_raw: &removed.after_raw,
+            before_type: &after_type,
+            before_plural: after_plural.as_deref(),
+            stem: "eat",
+            folder: &folder,
+            index_refs: &EMPTY_REFS,
+            other_fields: &[],
+            today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+        };
+        let restored = apply_ops(&removed.inverse_ops, &after_inputs)
+            .expect("explicit-null inverse still applies");
+        assert!(restored.after_type.field("extra").is_some());
+        assert!(restored
+            .after_type
+            .field("extra")
+            .unwrap()
+            .description
+            .is_none());
     }
 
     fn outlined_fixture() -> Mapping {
@@ -5293,7 +5409,9 @@ fields:
                     kind: "choices".to_owned(),
                     list: false,
                     suggest: false,
-                    description: None,
+                    description: Some(Some(
+                        "The kind of food we go there for.".to_owned(),
+                    )),
                     position: None,
                     choices: vec![ChoiceDraft {
                         label: "Family".to_owned(),

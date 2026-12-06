@@ -573,7 +573,7 @@ fn grouping_prefers_status_and_reports_regrouping() {
     let expect = fingerprint(&vault, &temp);
     let body = envelope(
         &expect,
-        r#"{"op":"field.add","label":"Category","kind":"choices","position":1,"choices":[{"label":"Family","description":"Used for a family visit."}]}"#,
+        r#"{"op":"field.add","label":"Category","kind":"choices","position":1,"description":"The kind of food we go there for.","choices":[{"label":"Family","description":"Used for a family visit."}]}"#,
     );
     let added = run(
         &vault,
@@ -696,7 +696,7 @@ fn all_nine_ops_accept_hostile_unicode_labels() {
     run_step(
         1,
         &format!(
-            r#"{{"op":"field.add","label":"{unicode} Notes","position":1}}"#
+            r#"{{"op":"field.add","label":"{unicode} Notes","position":1,"description":"Scratch notes that do not belong in another field."}}"#
         ),
     );
     run_step(
@@ -1071,7 +1071,7 @@ fn field_add_accepts_descriptions_and_remove_inverses_carry_them() {
         concat!(
             r#"{"op":"field.add","label":"Visited","kind":"date","description":"The most recent day we ate here; move it forward after each visit."},"#,
             r#"{"op":"field.add","label":"Rating","kind":"number","description":null},"#,
-            r#"{"op":"field.add","label":"Source","kind":"text"}"#,
+            r#"{"op":"field.add","label":"Source","kind":"text","description":"Where the listing came from."}"#,
         ),
     );
     let add = run(
@@ -1102,7 +1102,14 @@ fn field_add_accepts_descriptions_and_remove_inverses_carry_them() {
         .contains("    rating:\n      label: Rating\n      values: number\n"));
     assert!(!after_text
         .contains("    rating:\n      label: Rating\n      description:"));
-    assert!(after_text.contains("    source:\n      label: Source\n"));
+    assert!(
+        after_text.contains(concat!(
+            "    source:\n",
+            "      label: Source\n",
+            "      description: Where the listing came from.\n",
+        )),
+        "{after_text}"
+    );
 
     let remove_described = envelope(
         added["after_fingerprint"].as_str().unwrap(),
@@ -1188,6 +1195,45 @@ fn field_add_accepts_descriptions_and_remove_inverses_carry_them() {
         Value::Null
     );
     assert_ne!(after_add, original, "the fixture gains the three fields");
+}
+
+#[test]
+fn field_add_without_description_refuses() {
+    let temp = TempDir::new("album-update-field-add-required-description");
+    let vault = fixture(&temp);
+    let expect = fingerprint(&vault, &temp);
+    let body = envelope(
+        &expect,
+        r#"{"op":"field.add","label":"Source","kind":"text"}"#,
+    );
+    let output = run(
+        &vault,
+        &temp,
+        &[
+            "update",
+            "eat",
+            "-f",
+            "json",
+            "-i",
+            write_envelope(&temp, "omitted-description.json", &body)
+                .to_str()
+                .unwrap(),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    let payload = json(&output);
+    assert_eq!(payload["error"]["code"], "field_description_required");
+    let message = payload["error"]["message"].as_str().unwrap();
+    assert!(message.contains("a restaurant's \"Source\""), "{payload}");
+    assert!(
+        message.contains("(or null to add it undescribed)"),
+        "{payload}"
+    );
+    assert_eq!(
+        payload["error"]["hint"],
+        "pass \"description\": \"...\" or \"description\": null on the new field"
+    );
+    assert_eq!(payload["error"]["field"], "Source");
 }
 
 #[test]
@@ -1581,7 +1627,7 @@ fn walk_by_set_noop_and_invalid_selections_refuse() {
     // Non-choices field: add a text field, then select it.
     let body = envelope(
         &expect,
-        r#"{"op":"field.add","label":"Note","kind":"text"}"#,
+        r#"{"op":"field.add","label":"Note","kind":"text","description":"A free-form note that does not belong in another field."}"#,
     );
     let added = run(
         &vault,
@@ -1700,7 +1746,7 @@ fn walk_by_guards_field_removal_and_allows_unset_then_remove() {
     // Add an unused choices field and select it for the walk.
     let body = envelope(
         &expect,
-        r#"{"op":"field.add","label":"Section","kind":"choices","choices":[{"label":"Intro","description":"Start here."}]}"#,
+        r#"{"op":"field.add","label":"Section","kind":"choices","description":"Which part of the piece this record belongs to.","choices":[{"label":"Intro","description":"Start here."}]}"#,
     );
     let added = run(
         &vault,

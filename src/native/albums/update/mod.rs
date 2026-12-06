@@ -12,6 +12,7 @@
 //! - `{"op":"album.set","set":{"label":"Eateries"},"unset":["plural"]}`
 //! - `{"op":"walk_by.set","field":"section"}` (`"field":null` unsets)
 //! - `{"op":"field.add","label":"Status","kind":"choices","position":0,
+//!    "description":"Where this restaurant stands with us.",
 //!    "choices":[{"label":"To try","description":"Not chosen yet."},
 //!                {"label":"Liked","emoji":"💚","description":null}]}`
 //! - `{"op":"field.set","field":"status",

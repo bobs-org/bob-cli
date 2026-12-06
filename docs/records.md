@@ -647,7 +647,7 @@ convention, preserving unchanged combined labels.
 | --------- | ------------------- |
 | `album.set` | `set` object with label, plural, dated_notes; optional `unset` array restoring the parser's absent/default state. Noun and legacy are not editable here. |
 | `walk_by.set` | Required `field`: a declared single-value choices field, or `null` to unset. Changes walk grouping and replans differing walk lines in the same transaction; the inverse restores the prior selection and authored top-level YAML span. |
-| `field.add` | label; optional kind (default text), list, suggest, position, and field `description` (one sentence or explicit `null`; optional until the requirement flip). Choices-kind additions supply a nonempty ordered `choices` array of label/emoji objects with a required `description` (string or explicit `null`); each may name `parent`. A missing choice description refuses with `choice_description_required`. A new field is optional; a later `field.set` may make it required. |
+| `field.add` | label; optional kind (default text), list, suggest, and position; required field `description` (one sentence or explicit `null`). A missing `description` key refuses with `field_description_required`: one sentence saying what belongs in a `{noun}`'s `{label}` and how to decide it, or `null` to add it undescribed. Choices-kind additions supply a nonempty ordered `choices` array of label/emoji objects with a required `description` (string or explicit `null`); each may name `parent`. A missing choice description refuses with `choice_description_required`. Field description is checked before the field's choices. A new field is optional; a later `field.set` may make it required. |
 | `field.set` | field key plus `set` for label, required, suggest, default, min, max, and description, with optional `unset` property-name array (including `description`). Description strings are trimmed, must be nonblank and one line, and may exceed 140 characters with a report warning. Key, kind, list, and choices are not mutable through this op. Turning an outlined field into a list refuses `choice_parent_list_field`. Other list-shape changes refuse `list_change_prohibited`. |
 | `field.move` | field key and position. |
 | `field.remove` | field key; allowed only when the complete scan proves filled = 0 and no retained explicit index reference names it. Its inverse `field.add` restores the field description directly, using `description: null` when the field was undescribed. |
@@ -908,8 +908,9 @@ descendant of a path-unsafe choice.
 A field's one-sentence `description` says what belongs there and how to decide
 it. It is metadata: it does not change matching, validation, walks, or stored
 track pages. Existing fields without a description warn but do not hold an
-album. The field description is optional on `field.add` until the CLI
-requirement flip lands.
+album. `field.add` requires a `description` key: a one-sentence string, or
+explicit `null` to add the field undescribed. Omitting the key refuses with
+`field_description_required`.
 
 A choice may also carry a one-sentence `description` beside `label` and
 `parent` (`key: {label, parent, description}` in block or flow style; a bare

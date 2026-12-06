@@ -1969,7 +1969,7 @@ mod tests {
                 kind: "text".to_owned(),
                 list: true,
                 suggest: false,
-                description: None,
+                description: Some(None),
                 position: None,
                 choices: Vec::new(),
                 restore_key: None,
