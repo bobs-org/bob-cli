@@ -718,8 +718,8 @@ pub(super) struct RelationSuccessorTask {
 
 /// The relation source a cancel label would cancel: vault-relative
 /// `path` with extension, the task `text`, and its status. `block_id`
-/// is omitted for ID-less owners; `project_open_tasks` counts the
-/// source note's open tasks when the source is a `^prj` project task.
+/// is omitted for ID-less owners; project counts are present for a `^prj`
+/// source, with direct child counts read from its `## Projects` catalog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct RelationCancelSource {
     pub(super) path: String,
@@ -730,6 +730,8 @@ pub(super) struct RelationCancelSource {
     pub(super) status_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) project_open_tasks: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) project_open_subprojects: Option<usize>,
 }
 
 /// One `task_link` (`:` picker) candidate: any linkable open task in a

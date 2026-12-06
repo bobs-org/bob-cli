@@ -50,6 +50,8 @@ struct Report {
     commit: Option<task_command_shell::CommitResult>,
     pre_sync: Option<Value>,
     post_sync: Option<Value>,
+    project_cascades: Vec<Value>,
+    project_settle_warning: Option<String>,
     mode: &'static str,
     error: Option<ReportError>,
 }
@@ -121,6 +123,8 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         commit: None,
         pre_sync: None,
         post_sync: None,
+        project_cascades: Vec::new(),
+        project_settle_warning: None,
         mode: if dry_run {
             "dry_run"
         } else if offline {
@@ -237,6 +241,25 @@ fn execute_live(report: &mut Report, pull_in: Option<&str>, retry: u64) -> i32 {
                     details: None,
                 });
             }
+        }
+    }
+    let cancels_project = report.prepared.as_ref().is_some_and(|prepared| {
+        prepared.relation_cancels.iter().any(|cancel| {
+            cancel.pointer("/source/block_id").and_then(Value::as_str)
+                == Some("prj")
+        })
+    });
+    if !applied_paths.is_empty() && cancels_project {
+        let settled = crate::native::projects::sync_engine::settle_lifecycles(
+            &report.vault,
+            &shell.child_env,
+        );
+        report.project_cascades =
+            crate::native::projects::sync_engine::project_cascades(&settled);
+        if !settled.ok() {
+            report.project_settle_warning = Some(
+                "project cancellation was saved but lifecycle settling did not finish; run bob projects sync".into(),
+            );
         }
     }
     if shell.worktree && !report.offline && (report.error.is_none() || partial)
@@ -521,6 +544,37 @@ fn print_report(report: &Report) {
             commit.subject
         );
     }
+    for event in &report.project_cascades {
+        let Some(kind) = event.get("kind").and_then(Value::as_str) else {
+            continue;
+        };
+        let project = event
+            .get("project")
+            .and_then(Value::as_str)
+            .unwrap_or("project");
+        match kind {
+            "cascade_canceled" => println!(
+                "  ⊘ project cascade canceled for “{project}”: {} tasks, {} subprojects",
+                event.get("tasks").and_then(Value::as_u64).unwrap_or(0),
+                event
+                    .get("subprojects")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            ),
+            "cascade_restored" => println!(
+                "  ↺ project cascade restored for “{project}”: {} tasks",
+                event.get("restored").and_then(Value::as_u64).unwrap_or(0)
+            ),
+            "cascade_cleared" => println!(
+                "  · project cascade cleared for “{project}”: {} tasks",
+                event.get("cleared").and_then(Value::as_u64).unwrap_or(0)
+            ),
+            _ => {}
+        }
+    }
+    if let Some(warning) = &report.project_settle_warning {
+        eprintln!("warning: {warning}");
+    }
     if !report.applied.is_empty() {
         println!(
             "  Applied {} file(s): {}",
@@ -601,7 +655,7 @@ fn json_document(report: &Report) -> Value {
         }
         value
     });
-    json!({
+    let mut document = json!({
         "schema_version": 1,
         "ok": report.error.is_none(),
         "mode": report.mode,
@@ -625,7 +679,14 @@ fn json_document(report: &Report) -> Value {
         "write_images": write_images(report),
         "recovery": report.recovery,
         "error": error,
-    })
+    });
+    if !report.project_cascades.is_empty() {
+        document["project_cascades"] = json!(report.project_cascades);
+    }
+    if let Some(warning) = &report.project_settle_warning {
+        document["project_cascade_warning"] = json!(warning);
+    }
+    document
 }
 
 #[cfg(test)]
@@ -723,6 +784,8 @@ mod tests {
                 commit: None,
                 pre_sync: None,
                 post_sync: None,
+                project_cascades: Vec::new(),
+                project_settle_warning: None,
                 mode: "offline",
                 error: None,
             }

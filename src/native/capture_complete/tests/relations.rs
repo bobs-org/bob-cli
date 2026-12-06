@@ -607,7 +607,8 @@ fn relation_shell_groups_are_directional_and_skip_guarded_rows() {
 }
 
 /// Cancel-label cue vault: an open owner and target, a recurring owner,
-/// closed owners, and a `^prj` project with two open residents.
+/// closed owners, and a `^prj` project with two open residents plus one
+/// cataloged open child project.
 fn cancel_fixture() -> TempDir {
     let temp = TempDir::new("bob-cli-capture-complete-cancel");
     write_settings(temp.path());
@@ -621,7 +622,15 @@ fn cancel_fixture() -> TempDir {
     );
     write_file(
         &temp.path().join("proj.md"),
-        "- [ ] #task Big project ^prj\n- [ ] #task Resident one ^r1\n- [ ] #task Resident two ^r2\n",
+        concat!(
+            "---\ntype: [[project]]\nstatus: wip\n---\n",
+            "- [ ] #task Big project ^prj\n",
+            "- [ ] #task Resident one ^r1\n",
+            "- [ ] #task Resident two ^r2\n\n",
+            "## Projects\n\n> [!projects]\n>\n",
+            "> - **[[proj/Child]]**\n",
+            "> - ✅ **[[proj/Done]]**\n",
+        ),
     );
     write_file(
         &temp.path().join("solo.md"),
@@ -1011,7 +1020,7 @@ fn cancel_from_direction_resolves_the_token_source() {
 }
 
 #[test]
-fn cancel_project_source_keeps_residents_open() {
+fn cancel_project_source_takes_residents_and_open_subprojects_with_it() {
     let cache_home = tempfile::tempdir().expect("cache home");
     let temp = cancel_fixture();
     let config = temp.path().join("config.yml");
@@ -1023,9 +1032,13 @@ fn cancel_project_source_keeps_residents_open() {
     assert_eq!(json["relation_cancel"]["source"]["text"], "Big project");
     assert_eq!(
         json["relation_cancel"]["message"],
-        "⊘ Cancels “Big project” · Todo → Cancelled · its 2 open tasks stay open"
+        "⊘ Cancels “Big project” · Todo → Cancelled · takes 3 open tasks with it"
     );
     assert_eq!(json["relation_cancel"]["source"]["project_open_tasks"], 2);
+    assert_eq!(
+        json["relation_cancel"]["source"]["project_open_subprojects"],
+        1
+    );
 
     let raw = "Use this @solo+prj ~invest:now|dup";
     let value = cancel_result(temp.path(), &config, cache_home.path(), raw);
@@ -1034,9 +1047,13 @@ fn cancel_project_source_keeps_residents_open() {
     assert_eq!(json["relation_cancel"]["source"]["text"], "Solo project");
     assert_eq!(
         json["relation_cancel"]["message"],
-        "⊘ Cancels “Solo project” · Todo → Cancelled · its 1 open task stays open"
+        "⊘ Cancels “Solo project” · Todo → Cancelled · takes 1 open task with it"
     );
     assert_eq!(json["relation_cancel"]["source"]["project_open_tasks"], 1);
+    assert_eq!(
+        json["relation_cancel"]["source"]["project_open_subprojects"],
+        0
+    );
 }
 
 #[test]

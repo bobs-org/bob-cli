@@ -86,13 +86,8 @@ pub(super) fn plan_relation_cancel(
                 status_display(&source, previous_status)
             );
             if project {
-                let open = source.project_open_tasks.unwrap_or(0);
-                if open == 1 {
-                    message.push_str(" · its 1 open task stays open");
-                } else {
-                    message.push_str(&format!(
-                        " · its {open} open tasks stay open"
-                    ));
+                if let Some(suffix) = project_cancel_scope_suffix(&source) {
+                    message.push_str(&suffix);
                 }
             }
             ("cancels", message)
@@ -157,6 +152,7 @@ pub(super) fn plan_relation_cancel(
                 status_symbol: source.status_symbol,
                 status_name: source.status_name,
                 project_open_tasks: source.project_open_tasks,
+                project_open_subprojects: source.project_open_subprojects,
             },
             verdict: verdict_str,
             message,
@@ -199,6 +195,7 @@ pub(super) struct ResolvedSource {
     pub(super) status_name: String,
     pub(super) status_type: TaskStatusType,
     pub(super) project_open_tasks: Option<usize>,
+    pub(super) project_open_subprojects: Option<usize>,
     pub(super) raw_line: String,
     pub(super) is_new: bool,
     /// Distinct dependents on the source's own accepted BLOCKS line,
@@ -276,6 +273,7 @@ pub(super) fn resolve_source(
                         status_name: status_name_for(bob_dir, ' '),
                         status_type: TaskStatusType::Todo,
                         project_open_tasks: None,
+                        project_open_subprojects: None,
                         raw_line: String::new(),
                         is_new: true,
                         blocks_dependents: Vec::new(),
@@ -364,6 +362,11 @@ pub(super) fn read_task_source(
     let project = is_project_source(&raw_line, block_id);
     let project_open_tasks =
         project.then(|| scan.open_tasks().count().saturating_sub(1));
+    let project_open_subprojects = project
+        .then(|| {
+            crate::native::projects::catalog_open_subproject_count(&contents)
+        })
+        .flatten();
     let path = display_relative(&relative);
     let blocks_dependents = dependents_estimate::blocks_dependents(
         &contents,
@@ -378,9 +381,20 @@ pub(super) fn read_task_source(
         status_name: task.status_name.clone(),
         status_type: task.status_type,
         project_open_tasks,
+        project_open_subprojects,
         raw_line,
         is_new,
         blocks_dependents,
+    })
+}
+
+fn project_cancel_scope_suffix(source: &ResolvedSource) -> Option<String> {
+    let tasks = source.project_open_tasks?;
+    let subprojects = source.project_open_subprojects?;
+    let open = tasks + subprojects;
+    (open > 0).then(|| {
+        let noun = if open == 1 { "task" } else { "tasks" };
+        format!(" · takes {open} open {noun} with it")
     })
 }
 

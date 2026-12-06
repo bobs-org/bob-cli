@@ -114,6 +114,7 @@ fn resolve_target(
                         status_name: cancel::status_name_for(bob_dir, ' '),
                         status_type: TaskStatusType::Todo,
                         project_open_tasks: None,
+                        project_open_subprojects: None,
                         raw_line: String::new(),
                         is_new: true,
                         blocks_dependents: Vec::new(),

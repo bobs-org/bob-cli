@@ -680,6 +680,7 @@ fn cancelled_dependency_recovers_with_existing_rules_without_offers() {
         &settings,
         &settings,
         &index,
+        &std::collections::BTreeSet::new(),
     );
     assert_eq!(recovery.successor.unblocked.len(), 1);
     assert!(recovery.successor.unblocked[0].offer.is_none());
@@ -721,7 +722,7 @@ fn other_open_prerequisite_and_future_schedule_keep_dependents_blocked() {
         daily_path,
         daily_state: DailyReadState::Absent,
         dependency_snapshots: vec![
-            (source_path, source.into()),
+            (source_path.clone(), source.into()),
             (PathBuf::from("other.md"), other.into()),
             (dependent_path.clone(), dependent.into()),
         ],
@@ -831,7 +832,7 @@ fn inherited_project_blocking_keeps_a_dependent_blocked() {
 }
 
 #[test]
-fn cancelling_a_project_does_not_reconcile_its_descendant_tree() {
+fn cancelling_a_project_leaves_all_residents_for_lifecycle_settle() {
     let settings = tasks_settings();
     let source_path = PathBuf::from("project.md");
     let child_path = PathBuf::from("child.md");
@@ -867,12 +868,20 @@ fn cancelling_a_project_does_not_reconcile_its_descendant_tree() {
         daily_path,
         daily_state: DailyReadState::Absent,
         dependency_snapshots: vec![
-            (source_path, source.into()),
+            (source_path.clone(), source.into()),
             (child_path.clone(), child.into()),
         ],
     })
     .expect("project task cancels");
     assert!(!plan.postimages.contains_key(&child_path));
+    let project_after = plan
+        .postimages
+        .get(&source_path)
+        .expect("project source was canceled");
+    assert!(project_after.contains(
+        "- [?] #task Resident [fresh:: 2026-10-01] #prj_is_blocked ^resident"
+    ));
+    assert!(!project_after.contains("[unblocked::"));
     assert!(!plan.recovered.iter().any(|task| {
         task.path == child_path
             || task.block_id.as_deref() == Some("child-resident")
@@ -880,7 +889,7 @@ fn cancelling_a_project_does_not_reconcile_its_descendant_tree() {
 }
 
 #[test]
-fn cancelled_project_without_id_recovers_only_eligible_residents() {
+fn cancelled_project_without_id_leaves_residents_for_lifecycle_settle() {
     let settings = tasks_settings();
     let source_path = PathBuf::from("project.md");
     let other_path = PathBuf::from("other.md");
@@ -918,21 +927,20 @@ fn cancelled_project_without_id_recovers_only_eligible_residents() {
         ],
     })
     .expect("project task cancels without an id");
-    assert_eq!(plan.recovered.len(), 1);
-    assert_eq!(plan.recovered[0].block_id.as_deref(), Some("eligible"));
+    assert!(plan.recovered.is_empty());
     let project_after = plan
         .postimages
         .get(&source_path)
-        .expect("project residents were recovered");
+        .expect("project source was canceled");
     assert!(project_after.contains("- [-] #task Cancel this project"));
-    assert!(project_after.contains("- [ ] #task Eligible"));
-    assert!(project_after.contains("[unblocked:: 2026-10-22]"));
-    assert!(!project_after
-        .contains("Eligible [fresh:: 2026-10-01] #prj_is_blocked"));
+    assert!(project_after.contains(
+        "- [?] #task Eligible [fresh:: 2026-10-01] #prj_is_blocked ^eligible"
+    ));
     assert!(project_after.contains("- [?] #task Own dependency"));
     assert!(project_after.contains("- [?] #task Future"));
-    assert!(!project_after.contains("Own dependency #prj_is_blocked"));
-    assert!(!project_after.contains("Future #prj_is_blocked"));
+    assert!(project_after.contains("Own dependency #prj_is_blocked"));
+    assert!(project_after.contains("Future #prj_is_blocked"));
+    assert!(!project_after.contains("[unblocked::"));
     assert!(!project_after
         .lines()
         .any(|line| line.contains("^prj") && line.contains("[id::")));

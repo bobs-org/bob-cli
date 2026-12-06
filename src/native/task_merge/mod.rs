@@ -19,7 +19,8 @@ pub(crate) use command::{build_cli, run};
 pub(crate) use payload::prepare_task_merge;
 // Source eligibility shared with capture's `<` picker and pending context.
 pub(crate) use payload::{
-    open_subtask_count, open_subtasks_refusal, source_identity_refusal,
+    open_subtask_count, open_subtasks_refusal, project_open_work_refusal,
+    source_identity_refusal,
 };
 // The parent merge-label phase will call the planner through this module.
 #[allow(unused_imports)]

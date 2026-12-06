@@ -3607,8 +3607,13 @@ after the dependency rows when capture absorbs a plain link.
 one — cancels the relation's source in the same staged batch: the
 LINKS edit, `[-]` plus `[cancelled:: today]` (with a Cancel Log
 prepend only when a log already exists), today's Pomodoro-link prune,
-and dependent recovery share one all-or-nothing batch, so a refusal
-writes nothing. `~~` retires the picked task; `~` on the task the
+and ordinary dependent recovery share one all-or-nothing batch, so a
+refusal writes nothing. For a `^prj`, residents wait for the lifecycle
+cascade, which runs under the maintenance lock after the cancel is
+written; external dependents still recover normally. The result includes
+top-level `project_cascades[]` when settling changes project work. If
+settling fails, the cancel remains saved and the warning says to run
+`bob projects sync`. `~~` retires the picked task; `~` on the task the
 item creates is refused (`relation_cancels_new_task`, with a `~~`
 hint), as are recurring sources
 (`relation_cancels_recurring_task`) and an item that also changes the
@@ -3944,7 +3949,10 @@ Done, `-X N=reason` cancels it. A resolved row reports
 `offer.verdict` (`done`/`cancelled`), `selected: false`, and
 `not_linked: "resolved_in_card"`; top-level `offer_closes[]` reports
 each verdict with its pre-write identity, Cancel Log outcome, recovered
-dependents, and the canonical receipt message. `pull_in.close`
+dependents, and the canonical receipt message. A canceled project offer
+includes `· takes N open tasks with it`, counting residents and direct
+open child projects in its catalog, and live capture reports lifecycle
+settles at top level in `project_cascades[]`. `pull_in.close`
 (`supported: true`, `done_count`, `cancelled_count`) is the feature gate
 older clients omit. For example, closing a project's last task and its
 finished `^prj` row together:

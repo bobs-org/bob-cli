@@ -31,6 +31,13 @@ fn setup(temp: &TempDir, name: &str) -> (PathBuf, PathBuf) {
     (vault, day)
 }
 
+fn init_local_git(vault: &Path) {
+    git_in(vault, ["init", "-q"]);
+    configure_test_git_identity(vault);
+    git_in(vault, ["add", "."]);
+    git_in(vault, ["commit", "-q", "-m", "task relate fixture"]);
+}
+
 fn relate_command(temp: &TempDir, vault: &Path, args: &[&str]) -> Command {
     let home = temp.path().join("home");
     fs::create_dir_all(&home).expect("create isolated home");
@@ -608,6 +615,55 @@ fn offline_commit_scopes_paths_and_keeps_unrelated_dirty_notes() {
         )
         .trim(),
         "?? unrelated.md"
+    );
+}
+
+#[test]
+fn cancel_label_on_project_settles_lifecycle_after_relation_commit() {
+    let temp = TempDir::new("bob-task-relate-project-cancel");
+    let (vault, _) = setup(&temp, "vault");
+    write_file(
+        &vault.join("source.md"),
+        concat!(
+            "---\ntype: [[project]]\nstatus: wip\n---\n\n",
+            "## Tasks\n\n",
+            "- [ ] #task Project ^prj\n",
+            "- [ ] #task Resident ^resident\n",
+        ),
+    );
+    write_file(
+        &vault.join("config.yml"),
+        "relations:\n  cancel_labels:\n    - duplicate of\n",
+    );
+    init_local_git(&vault);
+
+    let output = run_relate(
+        &temp,
+        &vault,
+        &[
+            "--offline",
+            "-f",
+            "json",
+            "-l",
+            "duplicate of",
+            "-t",
+            "target:tgt",
+            "source:prj",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", format_output(&output));
+    let json = parse_json(&output);
+    assert_eq!(json["relation_cancels"][0]["source"]["block_id"], "prj");
+    assert_eq!(json["project_cascades"][0]["kind"], "cascade_canceled");
+    assert_eq!(json["project_cascades"][0]["tasks"], 1);
+    let source = fs::read_to_string(vault.join("source.md"))
+        .expect("read project source");
+    assert!(source.contains("status: canceled"), "{source}");
+    assert!(
+        source.contains(
+            "- [-] #task Resident [cancelled:: 2026-11-02] ^resident"
+        ),
+        "the resident is canceled by lifecycle settle:\n{source}"
     );
 }
 

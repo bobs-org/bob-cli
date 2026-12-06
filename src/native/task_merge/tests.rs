@@ -1429,7 +1429,10 @@ fn source_identity_and_task_structure_refusals_are_specific() {
             "- [ ] #task Repeats [repeat:: daily] ^source\n",
             "merge_source_recurring",
         ),
-        ("- [ ] #task Project ^prj\n", "merge_source_project"),
+        (
+            "- [ ] #task Project ^prj\n- [ ] #task Resident ^resident\n",
+            "merge_project_open_work",
+        ),
     ] {
         let snapshot = snapshot(&[
             ("src.md", source),
@@ -1439,7 +1442,7 @@ fn source_identity_and_task_structure_refusals_are_specific() {
             prepare(
                 &snapshot,
                 &request(
-                    &[if code == "merge_source_project" {
+                    &[if code == "merge_project_open_work" {
                         "src:prj"
                     } else {
                         "src:source"
@@ -1452,6 +1455,45 @@ fn source_identity_and_task_structure_refusals_are_specific() {
             code
         );
     }
+
+    let parent_with_open_child = snapshot(&[
+        (
+            "src.md",
+            "---\ntype: [[project]]\n---\n- [ ] #task Parent ^prj\n",
+        ),
+        (
+            "child.md",
+            "---\ntype: [[project]]\nparent: \"[[src]]\"\n---\n- [ ] #task Child project ^prj\n",
+        ),
+        ("dest.md", "- [ ] #task Target ^target\n"),
+    ]);
+    let refusal = prepare(
+        &parent_with_open_child,
+        &request(&["src:prj"], MergeContainer::Task(locator("dest:target"))),
+    )
+    .expect_err("an open child project keeps the parent source open");
+    assert_eq!(refusal.code, "merge_project_open_work");
+    assert!(refusal.message.contains("1 open sub-project"));
+    assert!(refusal
+        .message
+        .contains("cancel the project first (it takes its work with it) or move its tasks out"));
+
+    let settled_project = snapshot(&[
+        (
+            "src.md",
+            concat!(
+                "---\ntype: [[project]]\nstatus: canceled\n---\n",
+                "- [-] #task Parent [cancelled:: 2026-12-06] ^prj\n",
+                "- [-] #task Resident [cancelled:: 2026-12-06] ^resident\n",
+            ),
+        ),
+        ("dest.md", "- [ ] #task Target ^target\n"),
+    ]);
+    prepare(
+        &settled_project,
+        &request(&["src:prj"], MergeContainer::Task(locator("dest:target"))),
+    )
+    .expect("a canceled project with settled work can be merged");
 
     let closed_target = snapshot(&[
         ("src.md", "- [ ] #task Source ^src\n"),

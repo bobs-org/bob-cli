@@ -7,12 +7,12 @@ use chrono::NaiveDate;
 
 use crate::native::{
     note_tasks::NoteTaskSettings,
-    project_dependencies::is_project_task_id,
+    project_cancel::plan_membership,
     task_complete::successors::{
         plan_recovery_only, CompletedTask, SuccessorInput, SuccessorPlan,
         SuccessorSelection,
     },
-    task_status_hooks::{parse_tasks, TasksSettings},
+    task_status_hooks::{parse_tasks, FileScan, TasksSettings},
     vault_links::NoteIndex,
 };
 
@@ -33,6 +33,37 @@ pub(crate) struct RecoveryPlan {
     pub(crate) successor: SuccessorPlan,
 }
 
+/// Project notes in the active cascade closure. Recovery leaves their
+/// residents for the post-commit project lifecycle settle.
+pub(crate) fn project_resident_paths(
+    root: &Path,
+    root_text: &str,
+    snapshot: &[(PathBuf, String)],
+    tasks_settings: &TasksSettings,
+    index: &NoteIndex,
+) -> BTreeSet<PathBuf> {
+    let mut notes = snapshot.iter().cloned().collect::<BTreeMap<_, _>>();
+    notes.insert(root.to_path_buf(), root_text.to_string());
+    let files = notes
+        .into_iter()
+        .map(|(path, contents)| FileScan {
+            path: path.clone(),
+            relative_path: path,
+            tasks: parse_tasks(&contents, tasks_settings),
+            contents,
+        })
+        .collect::<Vec<_>>();
+    plan_membership(&files, &[root.to_path_buf()], index)
+        .map(|closure| {
+            closure
+                .projects
+                .into_iter()
+                .map(|project| project.path)
+                .collect()
+        })
+        .unwrap_or_else(|_| BTreeSet::from([root.to_path_buf()]))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn recover_cancelled_source(
     source: &TaskIdentity,
@@ -45,6 +76,7 @@ pub(crate) fn recover_cancelled_source(
     tasks_settings: &TasksSettings,
     note_settings: &NoteTaskSettings,
     index: &NoteIndex,
+    project_resident_paths: &BTreeSet<PathBuf>,
 ) -> RecoveryPlan {
     let source_tasks = parse_tasks(source_text, tasks_settings);
     let Some(source_task) = source_tasks
@@ -63,10 +95,6 @@ pub(crate) fn recover_cancelled_source(
         text: source_task.description.clone(),
         is_root: true,
     };
-    let mut cancelled_projects = BTreeSet::new();
-    if is_project_task_id(Some(&source.block_id)) {
-        cancelled_projects.insert(source.path.clone());
-    }
     let successor = plan_recovery_only(
         SuccessorInput {
             bob_dir: None,
@@ -87,7 +115,7 @@ pub(crate) fn recover_cancelled_source(
             selection: SuccessorSelection::None,
             index,
         },
-        &cancelled_projects,
+        project_resident_paths,
     );
     let changed_files = successor.changed_files.clone();
     let recovered = recovered_tasks(snapshot, &changed_files, tasks_settings);

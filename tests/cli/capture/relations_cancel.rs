@@ -34,6 +34,16 @@ fn setup(
     (temp, vault, day, config)
 }
 
+fn init_local_git(vault: &Path) {
+    git_in(vault, ["init", "-q"]);
+    configure_test_git_identity(vault);
+    git_in(vault, ["add", "."]);
+    git_in(
+        vault,
+        ["commit", "-q", "-m", "capture cancellation fixture"],
+    );
+}
+
 fn read(vault: &Path, relative: &str) -> String {
     fs::read_to_string(vault.join(relative)).expect("read note")
 }
@@ -83,6 +93,10 @@ fn capture_json_with_day(
     assert_eq!(real["dry_run"], false);
     let mut masked = dry.clone();
     masked["dry_run"] = serde_json::Value::Bool(false);
+    if let Some(object) = masked.as_object_mut() {
+        object.remove("project_cascades");
+        object.remove("warnings");
+    }
     if let Some(serde_json::Value::Array(items)) = masked.get_mut("captures") {
         for item in items {
             item["dry_run"] = serde_json::Value::Bool(false);
@@ -95,8 +109,13 @@ fn capture_json_with_day(
         .replace("would unblock", "unblocked");
     let masked: serde_json::Value =
         serde_json::from_str(&masked_text).expect("normalized dry JSON");
+    let mut normalized_real = real.clone();
+    if let Some(object) = normalized_real.as_object_mut() {
+        object.remove("project_cascades");
+        object.remove("warnings");
+    }
     assert_eq!(
-        masked, real,
+        masked, normalized_real,
         "dry-run JSON must equal real-run JSON except for would-forms"
     );
     real
@@ -817,14 +836,14 @@ fn cancel_hidden_and_oneoff_labels_still_cancel() {
     );
 }
 
-// A `^prj` source cancels like Task Card `x`: residents stay open and
-// the copy names how many.
+// A `^prj` cancel settles its residents through the lifecycle cascade.
 #[test]
-fn cancel_prj_source_cancels_project_only() {
+fn cancel_prj_source_settles_its_residents() {
     let (_temp, vault, day, config) = setup("bob-cli-cancel-prj");
     write_file(
         &vault.join("s.md"),
         concat!(
+            "---\ntype: [[project]]\nstatus: wip\n---\n\n",
             "- [ ] #task Ship it [id:: s__prj] ^prj\n",
             "- [ ] #task Resident one ^res-one\n",
             "- [?] #task Resident blocked [fresh:: 2026-10-14] [dependsOn:: s__prj] ^res-blocked\n",
@@ -832,6 +851,7 @@ fn cancel_prj_source_cancels_project_only() {
         ),
     );
     write_file(&vault.join("b.md"), "- [ ] #task Beta ^beta\n");
+    init_local_git(&vault);
 
     let json =
         capture_json(&vault, &day, &config, "@s+prj ~b:beta|\"duplicate of\"");
@@ -839,9 +859,11 @@ fn cancel_prj_source_cancels_project_only() {
     assert_eq!(cancel["project_open_tasks"], 2);
     assert_eq!(
         cancel["message"],
-        "⊘ cancelled “Ship it” · Todo → Cancelled · unblocked “Resident blocked” · its 2 open tasks stay open",
+        "⊘ cancelled “Ship it” · Todo → Cancelled · takes 2 open tasks with it",
         "{cancel}"
     );
+    assert_eq!(json["project_cascades"][0]["kind"], "cascade_canceled");
+    assert_eq!(json["project_cascades"][0]["tasks"], 2);
 
     let note = read(&vault, "s.md");
     assert!(
@@ -851,12 +873,14 @@ fn cancel_prj_source_cancels_project_only() {
         "the project cancels:\n{note}"
     );
     assert!(
-        note.contains("- [ ] #task Resident one ^res-one\n"),
-        "residents stay open:\n{note}"
+        note.contains(
+            "- [-] #task Resident one [cancelled:: 2026-10-14] ^res-one\n"
+        ),
+        "project resident cascades to canceled:\n{note}"
     );
     assert!(
-        note.contains("- [ ] #task Resident blocked [fresh:: 2026-10-14] [unblocked:: 2026-10-14] [dependsOn:: s__prj] ^res-blocked\n"),
-        "residents blocked only by the project recover:\n{note}"
+        note.contains("- [-] #task Resident blocked [fresh:: 2026-10-14] [dependsOn:: s__prj] [cancelled:: 2026-10-14] ^res-blocked\n"),
+        "blocked project resident cascades without an unblocked stamp:\n{note}"
     );
 }
 
@@ -950,6 +974,7 @@ fn cancel_prj_source_singular_open_task() {
     write_file(
         &vault.join("s.md"),
         concat!(
+            "---\ntype: [[project]]\nstatus: wip\n---\n\n",
             "- [ ] #task Ship it [id:: s__prj] ^prj\n",
             "- [ ] #task Only resident ^res-one\n",
         ),
@@ -961,8 +986,20 @@ fn cancel_prj_source_singular_open_task() {
     assert_eq!(json["relation_cancels"][0]["project_open_tasks"], 1);
     assert_eq!(
         json["relation_cancels"][0]["message"],
-        "⊘ cancelled “Ship it” · Todo → Cancelled · its 1 open task stays open",
+        "⊘ cancelled “Ship it” · Todo → Cancelled · takes 1 open task with it",
         "{json}"
+    );
+    assert!(
+        json["warnings"].as_array().is_some_and(|warnings| {
+            warnings.iter().any(|warning| warning.as_str().is_some_and(
+                |message| message.contains("run bob projects sync")
+            ))
+        }),
+        "non-Git lifecycle commit failure warns while keeping the cancel: {json}"
+    );
+    assert!(
+        read(&vault, "s.md").contains("- [-] #task Ship it"),
+        "the gesture remains after lifecycle settle failure"
     );
 }
 

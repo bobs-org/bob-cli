@@ -1324,11 +1324,11 @@ itself since Cancelled counts as done).
 A [cancel-label commit](task-relations.md#17-cancel-labels) on a `^prj`
 cancels that lifecycle task the same way Task Card `x` does: `[-]` and
 `[cancelled:: today]`, then `bob projects sync` maps it to frontmatter
-`status: canceled` and cascades to its open work; see
+`status: canceled` and cascades to its open work in the locked lifecycle
+settle; see
 [Cancelling a project](#cancelling-a-project). This is a `!` break: open
 residents no longer stay open on cancel. Outside dependents still recover
-through `plan_recovery_only` with no successor offers and an empty
-`cancelled_projects` set.
+through the ordinary recovery path with no successor offers.
 
 A [complete-label commit](task-relations.md#18-complete-labels) on a
 `^prj` closes that lifecycle task the same way `!` or Ctrl+Enter does:
@@ -1423,8 +1423,9 @@ unambiguous target: the basename when unique, otherwise the vault-relative path
 without `.md`. One gesture or one sync run shares one stamp; the stamp's own
 date is the `[cancelled::]` date. The write also strips `#prj_is_blocked`,
 prunes today's open Pomodoro links (authored notes and recorded time kept;
-never rebuilt on restore), and recovers outside dependents with
-`plan_recovery_only` and an empty `cancelled_projects` set.
+never rebuilt on restore), and recovers outside dependents through the
+ordinary recovery planner. Project residents are handled by the cascade
+instead of individual dependent recovery.
 
 A cascade entry is pristine when it is the newest Cancel Log entry, matches
 the grammar with a strict minute stamp, resolves through the `NoteIndex` to

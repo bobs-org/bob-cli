@@ -407,9 +407,21 @@ pub(crate) mod catalog;
 mod catalog_rows;
 pub(crate) use catalog::{plan_catalogs, CatalogState};
 pub(crate) use catalog_rows::{
-    glyph_prefix_len, parse_row, CatalogRowState, BLOCKED_GLYPH,
-    CANCELED_GLYPH, DONE_GLYPH, SCHEDULED_GLYPH, WARNING_GLYPH,
+    glyph_prefix_len, parse_catalog, parse_row, CatalogRead, CatalogRowState,
+    BLOCKED_GLYPH, CANCELED_GLYPH, DONE_GLYPH, SCHEDULED_GLYPH, WARNING_GLYPH,
 };
+
+/// Count open direct child projects in the generated `## Projects` catalog.
+/// `None` means the owned catalog region is damaged and its count is unknown.
+pub(crate) fn catalog_open_subproject_count(contents: &str) -> Option<usize> {
+    match parse_catalog(contents) {
+        CatalogRead::Absent => Some(0),
+        CatalogRead::Damaged(_) => None,
+        CatalogRead::Rows(rows) => {
+            Some(rows.iter().filter(|row| row.state.is_open()).count())
+        }
+    }
+}
 pub(crate) mod edits;
 mod facts;
 mod model;

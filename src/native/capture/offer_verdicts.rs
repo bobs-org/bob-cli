@@ -4,6 +4,7 @@
 //! receipts (`docs/task-dependencies.md` §12.5, §12.14, §12.22).
 
 use super::*;
+use crate::native::project_dependencies::is_project_task_id;
 use crate::native::task_complete::{
     self as engine, offer_close, SuccessorSelection,
 };
@@ -489,6 +490,8 @@ pub(super) fn plan_offer_verdict_post_pass(
         description: String,
         reason: Option<String>,
         cancel_log: Option<&'static str>,
+        cancel_scope_note: Option<String>,
+        project_resident_paths: BTreeSet<PathBuf>,
         row_n: usize,
     }
     let mut applied: Vec<Applied> = Vec::new();
@@ -605,6 +608,21 @@ pub(super) fn plan_offer_verdict_post_pass(
                 had_log,
             )),
         };
+        let cancel_scope_note = plan.descriptor.cancel_scope_note.clone();
+        let project_resident_paths = if verdict.outcome
+            == OfferVerdictOutcome::Cancelled
+            && is_project_task_id(Some(&plan.block_id))
+        {
+            crate::native::task_cancel::recovery::project_resident_paths(
+                &relative,
+                &source_text,
+                &snapshot,
+                &tasks_settings,
+                &index,
+            )
+        } else {
+            BTreeSet::new()
+        };
         planner.stage(&absolute, plan.source_postimage)?;
         let parsed = crate::native::task_status_hooks::parse_tasks(
             &source_text,
@@ -624,6 +642,8 @@ pub(super) fn plan_offer_verdict_post_pass(
                 .unwrap_or_default(),
             reason: plan.reason.clone(),
             cancel_log,
+            cancel_scope_note,
+            project_resident_paths,
             row_n: row.offer.as_ref().map(|offer| offer.n).unwrap_or(0),
         });
     }
@@ -648,17 +668,10 @@ pub(super) fn plan_offer_verdict_post_pass(
             is_root: true,
         })
         .collect();
-    let mut cancelled_projects = BTreeSet::new();
-    for close in &applied {
-        let verdict = &verdicts[close.index];
-        if matches!(verdict.outcome, OfferVerdictOutcome::Cancelled)
-            && crate::native::project_dependencies::is_project_task_id(
-                (!close.block_id.is_empty()).then_some(close.block_id.as_str()),
-            )
-        {
-            cancelled_projects.insert(close.note_path.clone());
-        }
-    }
+    let project_resident_paths = applied
+        .iter()
+        .flat_map(|close| close.project_resident_paths.iter().cloned())
+        .collect::<BTreeSet<_>>();
     let recovery = engine::successors::plan_recovery_only(
         engine::successors::SuccessorInput {
             bob_dir: None,
@@ -679,7 +692,7 @@ pub(super) fn plan_offer_verdict_post_pass(
             index: &index,
             relation: None,
         },
-        &cancelled_projects,
+        &project_resident_paths,
     );
     for (relative, text) in &recovery.changed_files {
         planner.stage(&bob_dir.join(relative), text.clone())?;
@@ -768,6 +781,7 @@ pub(super) fn plan_offer_verdict_post_pass(
             &row.text,
             &previous_status_name,
             close.reason.as_deref(),
+            close.cancel_scope_note.as_deref(),
             &recovered,
             dry_run,
         );
@@ -903,6 +917,7 @@ fn verdict_message(
     text: &str,
     previous_status_name: &str,
     reason: Option<&str>,
+    cancel_scope_note: Option<&str>,
     recovered: &[super::output::OfferCloseRecoveredJson],
     dry_run: bool,
 ) -> String {
@@ -925,6 +940,11 @@ fn verdict_message(
         && !reason.is_empty()
     {
         message.push_str(&format!(" · “{reason}”"));
+    }
+    if matches!(outcome, OfferVerdictOutcome::Cancelled)
+        && let Some(scope_note) = cancel_scope_note
+    {
+        message.push_str(&format!(" {scope_note}"));
     }
     match recovered.len() {
         0 => {}
@@ -995,6 +1015,7 @@ mod verdict_copy_tests {
                 "Alpha",
                 "Ready",
                 None,
+                None,
                 &[],
                 false,
             ),
@@ -1005,6 +1026,7 @@ mod verdict_copy_tests {
                 OfferVerdictOutcome::Done,
                 "Alpha",
                 "Ready",
+                None,
                 None,
                 &[],
                 true,
@@ -1017,6 +1039,7 @@ mod verdict_copy_tests {
                 "Beta",
                 "Next",
                 Some("Rerouted"),
+                None,
                 &[],
                 false,
             ),
@@ -1028,6 +1051,7 @@ mod verdict_copy_tests {
                 "Beta",
                 "Next",
                 Some(""),
+                None,
                 &[],
                 true,
             ),
@@ -1044,6 +1068,7 @@ mod verdict_copy_tests {
                 "Alpha",
                 "Ready",
                 None,
+                None,
                 &one,
                 false,
             ),
@@ -1056,10 +1081,27 @@ mod verdict_copy_tests {
                 "Alpha",
                 "Ready",
                 None,
+                None,
                 &two,
                 true,
             ),
             "⊘ would cancel “Alpha” · Ready → Cancelled · would unblock 2 tasks",
+        );
+    }
+
+    #[test]
+    fn project_cancel_receipt_uses_take_work_copy() {
+        assert_eq!(
+            verdict_message(
+                OfferVerdictOutcome::Cancelled,
+                "Alpha",
+                "Ready",
+                None,
+                Some("· takes 2 open tasks with it"),
+                &[],
+                false,
+            ),
+            "⊘ cancelled “Alpha” · Ready → Cancelled · takes 2 open tasks with it",
         );
     }
 

@@ -492,6 +492,42 @@ fn fixture_rust_vectors_match_engine() {
         assert_eq!(plan.source_postimage, expected["source"], "{id} bytes");
     }
 
+    let case = fixture_case(&vectors, "SV27");
+    let path = PathBuf::from(case["path"].as_str().expect("path"));
+    let key = case["key"].as_str().expect("key");
+    let line = case["line"].as_u64().expect("line") as usize;
+    let source = case["source"].as_str().expect("source");
+    let group = case["group"].as_str().expect("group");
+    let snapshot = vec![(path.clone(), source.to_string())];
+    let note_index = index(&snapshot);
+    let expected_line = source
+        .split_inclusive('\n')
+        .nth(line)
+        .expect("line exists")
+        .trim_end_matches(['\n', '\r'])
+        .to_string();
+    let offer_input = fixture_input(
+        key,
+        &path,
+        line,
+        &expected_line,
+        source,
+        group,
+        &snapshot,
+        &settings,
+        &note_index,
+    );
+    let descriptor = describe_offer_close(&offer_input);
+    assert!(descriptor.complete, "SV27 project is eligible");
+    assert_eq!(
+        descriptor.scope_note.as_deref(),
+        case["expected"]["scope_note"].as_str()
+    );
+    assert_eq!(
+        descriptor.cancel_scope_note.as_deref(),
+        case["expected"]["cancel_scope_note"].as_str()
+    );
+
     for id in ["SV2", "SV3", "SV4", "SV17"] {
         let case = fixture_case(&vectors, id);
         assert_eq!(case["kind"], "cancel");

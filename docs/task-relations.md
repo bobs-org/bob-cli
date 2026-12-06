@@ -1417,15 +1417,21 @@ composing them.
    Never create the note: an absent note means 0 links, and an
    unreadable note is an error.
 
-4. **Recovery.** S's Blocked dependents recover through the existing
-   engines, stamping `[unblocked:: today]`
-   (`unblocked-tasks-resurface-as-ticklers`). For a `^prj`, this
-   includes residents blocked only by the project. There are **no
-   successor offers** and no dependency transfer, unless the label
-   moves dependents ([§23](#23-moving-dependents)). Moved dependents
-   never see this recovery: they wait on T before S closes.
-5. **Feedback.** One composed result names the cancel, the prune
-   count, and how many tasks were unblocked.
+4. **Recovery and project settle.** Ordinary Blocked dependents recover
+   through the existing engines, stamping `[unblocked:: today]`
+   (`unblocked-tasks-resurface-as-ticklers`). When S is a `^prj`, its
+   residents are left for the project lifecycle cascade, which runs under
+   the maintenance lock after the cancel write. The cascade cancels open
+   residents and direct open child projects; open dependents outside that
+   project still recover normally. There are **no successor offers** and
+   no dependency transfer, unless the label moves dependents
+   ([§23](#23-moving-dependents)). Moved dependents never see this
+   recovery: they wait on T before S closes.
+5. **Feedback.** One composed result names the cancel, the prune count,
+   and how many tasks were unblocked. `bob capture` and `bob task relate`
+   add settled lifecycle receipts as top-level `project_cascades`; a
+   settle failure leaves the cancel in place and tells the user to run
+   `bob projects sync`.
 
 For the `cash.md` case, the result is byte-identical to the
 hand-made cancel:
@@ -1444,7 +1450,7 @@ vectors pin both, so the cue can never disagree with the write.
 | Source state | Verdict | Effect |
 | --- | --- | --- |
 | Open: `[ ]` Ready, `[*]` Next, `[/]` In Progress, `[?]` Blocked (the Task Card Cancel open set) | `cancels` | link and cancel |
-| `^prj` task, open | `cancels` (project) | as Task Card `x`; copy adds "its N open tasks stay open" |
+| `^prj` task, open | `cancels` (project) | cancel; lifecycle settle takes open residents and direct open child projects with it |
 | Done, Cancelled, or any status outside the open set | `already_closed` | link or relabel only; keep the original date; never Done → Cancelled |
 | Recurring (`is_recurring_task_line`) | `recurring` | refused before writing; cancel-label rows disabled |
 | `~` source is the task this capture item creates | `new_task` | refused before writing, with a `~~` hint |
@@ -1493,7 +1499,7 @@ note stem, shown only when S is not in the active note (nav), or for
 | Live sentence (nav, Mac) | `⊘ {S} — {label} → {T}`, source dimmed; remote: `⊘ {S} ({note}) — …` |
 | Verdict `cancels` (bob `relation_cancel.message`) | `⊘ Cancels “{S}” · {Status} → Cancelled` |
 | Consequence strip (nav) | `⊘ Cancels “{S}” · removes its links from today's open Pomodoros · unblocks dependents` (no Pomodoro clause when S has no block id, as Task Card does) |
-| `^prj` suffix | `· its 1 open task stays open` / `· its {N} open tasks stay open` |
+| `^prj` suffix | `· takes 1 open task with it` / `· takes {N} open tasks with it`; N counts open residents plus open direct child projects in the `## Projects` catalog |
 | Verdict `already_closed` (muted) | `Already Cancelled · link only` / `Stays Done · link only`; capture prints this as a muted human line only |
 | Verdict `recurring` (disabled row) | `“{S}” repeats — cancel it with Obsidian Tasks first` |
 | Verdict `new_task` (disabled row, refusal) | `“{S}” is new — it would be born cancelled · to retire “{T}”, use ~~` |
@@ -1521,13 +1527,14 @@ byte-identical. Names below are final.
   - A cancel-label row gets the existing `disabled_reason` when the
     verdict is `recurring` or `new_task`.
   - The response gains
-    `relation_cancel: {source: {path, block_id?, text, status_symbol, status_name, project_open_tasks?}, verdict: "cancels"|"already_closed"|"recurring"|"new_task", message, hint?}`.
+    `relation_cancel: {source: {path, block_id?, text, status_symbol, status_name, project_open_tasks?, project_open_subprojects?}, verdict: "cancels"|"already_closed"|"recurring"|"new_task", message, hint?}`.
     It is present only when at least one cancel label is configured.
     It resolves only the token's source: the item owner for `~`, the
     `~~` token's task for `~~`. It never scans the vault.
 - **`capture-parse`:** relation-label spans gain `cancels_source: true`.
 - **`capture` (dry run and commit), per item:**
-  - `relation_cancels[]: {source: {path, line, block_id, text}, target: {path, block_id, text}, labels[], action: "added"|"relabeled", previous_status, previous_status_name, project_open_tasks?, cancel_log: "none"|"prepended", pomodoro_links_removed, recovered[]: {path, line, block_id, text}, message}`. One row per source the item cancels; already-closed sources appear only as `relation_updates[].cancel_effect`.
+  - `relation_cancels[]: {source: {path, line, block_id, text}, target: {path, block_id, text}, labels[], action: "added"|"relabeled", previous_status, previous_status_name, project_open_tasks?, project_open_subprojects?, cancel_log: "none"|"prepended", pomodoro_links_removed, recovered[]: {path, line, block_id, text}, message}`. One row per source the item cancels; already-closed sources appear only as `relation_updates[].cancel_effect`.
+  - A live project cancel may add top-level `project_cascades[]` with the lifecycle settle events. Settle failures add a warning that names `bob projects sync`; the cancel remains committed.
   - `relation_updates[]` rows gain `cancel_effect: "cancelled"|"already_closed"`.
   - `warnings[]` gains `{code: "relation_cancelled_source", label, message}`.
     The human renderer prints the ⊘ row once and does not repeat the
@@ -3271,8 +3278,10 @@ draft.
   `src/native/task_merge/command.rs`: maintenance lock, pre-sync,
   bounded re-planning, guarded staged writes, one commit
   (`bob task relate: “{S}” {label} “{T}”`, with `+N` for batches),
-  post-sync, and the `--offline` / `not_a_worktree` modes. A dry-run
-  bypasses the shell and writer.
+  post-sync, and the `--offline` / `not_a_worktree` modes. A live
+  project cancel runs the lifecycle settle under the same lock after
+  the relation commit, and can make a second scoped commit for the
+  cascade. A dry-run bypasses the shell and writer.
 - **JSON:** `schema_version: 1`, `dry_run`, `relation_updates[]`,
   `relation_cancels[]`, `relation_completes[]`, `merges[]`,
   `pull_in` (offers, numbered as capture numbers them),
@@ -3283,7 +3292,10 @@ draft.
   planned path, lowercase SHA-256 of the exact planned bytes, `null`
   for a missing file), and `error {stage, code, message}`. The images
   come from the `WritePlan` snapshots, never from a post-write disk
-  reread. A retried apply reports the final successful plan.
+  reread. A settled live project cancel adds top-level
+  `project_cascades[]`; a failed settle adds `project_cascade_warning`
+  and leaves the relation cancel committed. A retried apply reports the
+  final successful plan.
 - **Refusals:** id-less source or target (`relate_missing_block_id`,
   because nav prompts for ids first), and every capture refusal code
   unchanged.

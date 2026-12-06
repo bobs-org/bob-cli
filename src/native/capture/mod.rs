@@ -34,7 +34,7 @@ use super::{
     capture_templates, collect_done, config, env as bob_env, markdown,
     note_tasks,
     note_tasks::{BlockIdLookup, RefLookup},
-    plan_budget, pomodoro,
+    ob, plan_budget, pomodoro,
     projects::{
         frontmatter_is_area, frontmatter_is_project, frontmatter_value,
         parse_frontmatter, ProjectStatus,
@@ -508,8 +508,55 @@ fn capture(
         gap_note_moves,
         gap_note_follow_warnings,
     );
+    let cancels_project = batch.items.iter().any(|item| {
+        item.result.relation_cancels.iter().any(|cancel| {
+            cancel.effect == RelationCancelEffect::Cancelled
+                && cancel.source.block_id == "prj"
+        })
+    }) || batch
+        .offer_closes
+        .iter()
+        .any(|close| close.outcome == "cancelled" && close.block_id == "prj");
+    let mut project_cascades = Vec::new();
+    let mut project_settle_warning = None;
     if !request.dry_run {
+        let project_lock = if cancels_project {
+            match ob::acquire_lock_waiting(
+                std::time::Duration::from_secs(60),
+                || {
+                    eprintln!(
+                        "{COMMAND_NAME}: waiting for vault maintenance lock…"
+                    )
+                },
+            ) {
+                Ok(lock) => Some(lock),
+                Err(error) => {
+                    project_settle_warning = Some(format!(
+                        "project cancellation was saved but lifecycle settling could not acquire the vault lock ({error}); run bob projects sync"
+                    ));
+                    None
+                }
+            }
+        } else {
+            None
+        };
         commit_capture_batch(&mut batch, &request.bob_dir)?;
+        if cancels_project && let Some(_lock) = project_lock {
+            let settled =
+                crate::native::projects::sync_engine::settle_lifecycles(
+                    &request.bob_dir,
+                    &ob::child_env(),
+                );
+            project_cascades =
+                crate::native::projects::sync_engine::project_cascades(
+                    &settled,
+                );
+            if !settled.ok() {
+                project_settle_warning = Some(
+                    "project cancellation was saved but lifecycle settling did not finish; run bob projects sync".into(),
+                );
+            }
+        }
         let pending_gmail_urls: std::collections::HashSet<_> = batch
             .items
             .iter()
@@ -589,6 +636,10 @@ fn capture(
     result.warnings.extend(gap_note_warnings);
     result.warnings.extend(hide_failures);
     result.warnings.extend(origin_failures);
+    result.project_cascades = project_cascades;
+    if let Some(warning) = project_settle_warning {
+        result.warnings.push(CaptureWarning::Text(warning));
+    }
     result.theme_refs = theme_refs;
     let has_template = result.template.is_some();
     save_template_shelf(&request, has_template, &mut result);

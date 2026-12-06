@@ -566,6 +566,10 @@ pub(super) struct CaptureResult {
     /// Applied card verdicts, in flag order. Omitted when empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) offer_closes: Vec<OfferCloseJson>,
+    /// Project lifecycle cascades settled after a project cancellation.
+    /// Omitted when this capture did not cancel a project or had no cascades.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) project_cascades: Vec<serde_json::Value>,
     /// Applied requirement verdicts, in closing-owner order. Omitted
     /// when empty (`docs/task-dependencies.md` §12.5).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -675,6 +679,7 @@ impl CaptureResult {
             jump,
             pull_in,
             offer_closes,
+            project_cascades: Vec::new(),
             req_outcomes,
             inbox_route,
             move_choice,
@@ -2194,6 +2199,10 @@ pub(super) struct RelationCancelJson {
     /// Omitted for non-project sources.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) project_open_tasks: Option<usize>,
+    /// Open direct child projects from the source note's `## Projects`
+    /// catalog, omitted for non-project sources or a damaged catalog.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) project_open_subprojects: Option<usize>,
     pub(super) cancel_log: &'static str,
     pub(super) pomodoro_links_removed: usize,
     pub(super) recovered: Vec<RelationCancelRecoveredJson>,
@@ -2934,6 +2943,7 @@ pub(super) fn print_human_success(result: &CaptureResult) {
         if let Some(report) = result.mail_close.as_ref() {
             print_mail_close_block(report, false);
         }
+        print_project_cascades(&result.project_cascades);
         return;
     }
 
@@ -2981,6 +2991,54 @@ pub(super) fn print_human_success(result: &CaptureResult) {
     print_jump_receipt(result);
     if let Some(report) = result.mail_close.as_ref() {
         print_mail_close_block(report, false);
+    }
+    print_project_cascades(&result.project_cascades);
+}
+
+fn print_project_cascades(events: &[serde_json::Value]) {
+    for event in events {
+        let Some(kind) = event.get("kind").and_then(serde_json::Value::as_str)
+        else {
+            continue;
+        };
+        let project = event
+            .get("project")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("project");
+        match kind {
+            "cascade_canceled" => {
+                let tasks = event
+                    .get("tasks")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                let subprojects = event
+                    .get("subprojects")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                println!(
+                    "  ⊘ project cascade canceled for “{project}”: {tasks} tasks, {subprojects} subprojects"
+                );
+            }
+            "cascade_restored" => {
+                let restored = event
+                    .get("restored")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                println!(
+                    "  ↺ project cascade restored for “{project}”: {restored} tasks"
+                );
+            }
+            "cascade_cleared" => {
+                let cleared = event
+                    .get("cleared")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                println!(
+                    "  · project cascade cleared for “{project}”: {cleared} tasks"
+                );
+            }
+            _ => {}
+        }
     }
 }
 

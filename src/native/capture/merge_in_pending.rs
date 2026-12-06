@@ -45,9 +45,10 @@ pub(super) fn attach(error: &mut CaptureError, request: &CaptureRequest) {
         Err(_) => return,
     };
     let settings = note_tasks::read_settings(&request.bob_dir);
+    let note_index = NoteIndex::from_paths(snapshot.notes.keys().cloned());
     let source_rows = sources
         .iter()
-        .map(|source| source_json(source, &snapshot, &settings))
+        .map(|source| source_json(source, &snapshot, &settings, &note_index))
         .collect::<Vec<_>>();
 
     let mut extra = error.extra.take().unwrap_or_default();
@@ -66,6 +67,7 @@ fn source_json(
     source: &lexer::MergeInSource,
     snapshot: &crate::native::task_move::VaultSnapshot,
     settings: &note_tasks::NoteTaskSettings,
+    note_index: &NoteIndex,
 ) -> Value {
     let path = match transfer::resolve_transfer_note(snapshot, &source.route) {
         Ok(path) => path,
@@ -96,6 +98,7 @@ fn source_json(
                 task,
                 settings,
                 &source.block_id,
+                note_index,
             );
             let mut row = json!({
                 "marker": source.marker,
@@ -140,6 +143,7 @@ fn mergeability_json(
     task: &note_tasks::NoteTask,
     settings: &note_tasks::NoteTaskSettings,
     block_id: &str,
+    note_index: &NoteIndex,
 ) -> Value {
     let lines = line_spans(contents);
     let source_line = lines
@@ -150,6 +154,11 @@ fn mergeability_json(
     let refusal =
         task_merge::source_identity_refusal(source_line, task, block_id)
             .or_else(|| {
+                task_merge::project_open_work_refusal(
+                    snapshot, path, contents, task, settings, note_index,
+                )
+            })
+            .or_else(|| {
                 task_merge::open_subtasks_refusal(
                     task,
                     task_merge::open_subtask_count(scan.tasks(), &lines, task),
@@ -157,10 +166,8 @@ fn mergeability_json(
             })
             .or_else(|| {
                 (!task.status_type.is_open()).then(|| {
-                    let index =
-                        NoteIndex::from_paths(snapshot.notes.keys().cloned());
                     task_merge::closed_source_refusal(
-                        snapshot, path, block_id, settings, &index,
+                        snapshot, path, block_id, settings, note_index,
                     )
                 })
             });

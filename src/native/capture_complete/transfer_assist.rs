@@ -9,13 +9,13 @@
 //! gain a creation row plus the §3.4 near-duplicate refusal. Everything
 //! else reuses the ordinary rows unchanged.
 
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use super::model::{Candidates, CompleteError};
 use crate::native::{
     capture, capture_drawers, capture_language, note_tasks, task_children,
-    task_merge, task_move,
+    task_merge, task_move, task_move::VaultSnapshot, vault_links::NoteIndex,
 };
 
 /// Narrow `candidates` (and extend `warnings`) for `role` on a `>`
@@ -104,12 +104,18 @@ fn scope_note_merge_in_sources(
     };
     let relative = capture::route_label(route);
     let contents = super::candidates::read_target(bob_dir, route)?;
-    let details = mergeable_source_details(&contents, bob_dir);
     let route_paths = route_alias_paths(bob_dir);
     let candidate_path = route_paths
         .get(&route.to_ascii_lowercase())
         .cloned()
         .unwrap_or(relative);
+    let snapshot = load_merge_snapshot(bob_dir);
+    let details = mergeable_source_details(
+        &contents,
+        Path::new(&candidate_path),
+        bob_dir,
+        snapshot.as_ref(),
+    );
     items.retain_mut(|item| {
         let Some(moved_notes) = details.get(&item.line).copied() else {
             return false;
@@ -139,6 +145,7 @@ fn scope_vault_merge_in_sources(
         return;
     };
     let route_paths = route_alias_paths(bob_dir);
+    let snapshot = load_merge_snapshot(bob_dir);
     let mut note_details = HashMap::<String, HashMap<usize, usize>>::new();
     let mut seen = HashSet::<(String, usize)>::new();
     items.retain_mut(|item| {
@@ -149,7 +156,12 @@ fn scope_vault_merge_in_sources(
                 let path = bob_dir.join(&item.note_path);
                 std::fs::read_to_string(path)
                     .map(|contents| {
-                        mergeable_source_details(&contents, bob_dir)
+                        mergeable_source_details(
+                            &contents,
+                            Path::new(&item.note_path),
+                            bob_dir,
+                            snapshot.as_ref(),
+                        )
                     })
                     .unwrap_or_default()
             });
@@ -243,7 +255,13 @@ fn filter_source_tasks(
             .filter(|root| root.disabled_reason.is_none())
             .map(|root| root.line)
             .collect();
-    let mergeable = mergeable_source_details(&contents, bob_dir);
+    let snapshot = load_merge_snapshot(bob_dir);
+    let mergeable = mergeable_source_details(
+        &contents,
+        Path::new(&relative),
+        bob_dir,
+        snapshot.as_ref(),
+    );
     items.retain(|item| {
         movable.contains(&item.line) || mergeable.contains_key(&item.line)
     });
@@ -255,12 +273,16 @@ fn filter_source_tasks(
 /// source refusals; the payload count stages no writes.
 fn mergeable_source_details(
     contents: &str,
+    source_path: &Path,
     bob_dir: &Path,
+    snapshot: Option<&VaultSnapshot>,
 ) -> HashMap<usize, usize> {
     let settings = note_tasks::read_settings(bob_dir);
     let scan = note_tasks::scan(contents, &settings);
     let open: Vec<&note_tasks::NoteTask> = scan.open_tasks().collect();
     let spans = capture::line_spans(contents);
+    let note_index = snapshot
+        .map(|snapshot| NoteIndex::from_paths(snapshot.notes.keys().cloned()));
     let mut id_counts = HashMap::<&str, usize>::new();
     for task in &open {
         if let Some(id) = task.block_id.as_deref() {
@@ -279,8 +301,29 @@ fn mergeable_source_details(
             .map(|span| span.text)
             .unwrap_or_default();
         let block_id = task.block_id.as_deref().unwrap_or_default();
+        let project_refused = if block_id == "prj" {
+            match (snapshot, note_index.as_ref()) {
+                (Some(snapshot), Some(note_index)) => {
+                    task_merge::project_open_work_refusal(
+                        snapshot,
+                        source_path,
+                        contents,
+                        task,
+                        &settings,
+                        note_index,
+                    )
+                    .is_some()
+                }
+                // If the vault cannot be scanned, keep the source out of the
+                // picker instead of claiming it has no open child projects.
+                _ => true,
+            }
+        } else {
+            false
+        };
         if task_merge::source_identity_refusal(source_line, task, block_id)
             .is_some()
+            || project_refused
             || task_merge::open_subtask_count(scan.tasks(), &spans, task) > 0
         {
             continue;
@@ -289,6 +332,21 @@ fn mergeable_source_details(
         details.insert(task.line_index + 1, moved_notes);
     }
     details
+}
+
+/// Read one vault snapshot when transfer completion must determine whether a
+/// `^prj` source still owns open child projects.
+fn load_merge_snapshot(bob_dir: &Path) -> Option<VaultSnapshot> {
+    let paths =
+        crate::native::collect_done::link_repair_markdown_files(bob_dir)
+            .ok()?;
+    let mut notes = BTreeMap::<PathBuf, String>::new();
+    for path in paths {
+        let relative = path.strip_prefix(bob_dir).ok()?.to_path_buf();
+        let contents = std::fs::read_to_string(&path).ok()?;
+        notes.insert(relative, contents);
+    }
+    Some(VaultSnapshot::from_notes(notes))
 }
 
 /// Count the authored groups the merge payload planner would append after

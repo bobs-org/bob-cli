@@ -295,6 +295,13 @@ fn plan_source_cancel(
         } else {
             None
         };
+        let project_open_subprojects = is_project
+            .then(|| {
+                crate::native::projects::catalog_open_subproject_count(
+                    &final_staged,
+                )
+            })
+            .flatten();
         let recovered = plan
             .recovered
             .iter()
@@ -331,6 +338,7 @@ fn plan_source_cancel(
             previous_status,
             previous_status_name: previous_status_name.clone(),
             project_open_tasks,
+            project_open_subprojects,
             cancel_log,
             pomodoro_links_removed: plan.removed_pomodoro_links,
             recovered: recovered.clone(),
@@ -341,6 +349,7 @@ fn plan_source_cancel(
                 plan.removed_pomodoro_links,
                 &recovered,
                 project_open_tasks,
+                project_open_subprojects,
             ),
             dependents: None,
         };
@@ -364,6 +373,7 @@ fn plan_source_cancel(
         previous_status,
         previous_status_name: previous_status_name.clone(),
         project_open_tasks: None,
+        project_open_subprojects: None,
         cancel_log: "none",
         pomodoro_links_removed: 0,
         recovered: Vec::new(),
@@ -458,6 +468,7 @@ fn cancel_message(
     pomodoro_links_removed: usize,
     recovered: &[RelationCancelRecoveredJson],
     project_open_tasks: Option<usize>,
+    project_open_subprojects: Option<usize>,
 ) -> String {
     let mut message = if dry_run {
         format!(
@@ -502,14 +513,13 @@ fn cancel_message(
             }
         }
     }
-    if let Some(open_tasks) = project_open_tasks
-        && open_tasks > 0
+    if let (Some(tasks), Some(subprojects)) =
+        (project_open_tasks, project_open_subprojects)
     {
-        if open_tasks == 1 {
-            message.push_str(" · its 1 open task stays open");
-        } else {
-            message
-                .push_str(&format!(" · its {open_tasks} open tasks stay open"));
+        let open = tasks + subprojects;
+        if open > 0 {
+            let noun = if open == 1 { "task" } else { "tasks" };
+            message.push_str(&format!(" · takes {open} open {noun} with it"));
         }
     }
     message

@@ -11,6 +11,7 @@ use super::{
         },
         markdown, note_tasks,
         note_tasks::NoteTaskSettings,
+        project_dependencies, projects,
         task_block_layout::{self, ReqTarget},
         task_children, task_complete,
         task_dependencies::inline_code_spans,
@@ -42,13 +43,10 @@ struct RawPayload {
     contents: String,
 }
 
-/// Refuse a source row that no merge can retire: a recurring task or a
-/// project's `^prj` row. The engine checks this before structure; capture's
-/// read-only `<` picker and `merge_in_pending` share it so a row they call
-/// mergeable is one execution accepts.
+/// Refuse a source row that no merge can retire: a recurring task.
 pub(crate) fn source_identity_refusal(
     source_line: &str,
-    task: &note_tasks::NoteTask,
+    _task: &note_tasks::NoteTask,
     block_id: &str,
 ) -> Option<MergeError> {
     if task_complete::is_recurring_task_line(source_line) {
@@ -57,13 +55,80 @@ pub(crate) fn source_identity_refusal(
             format!("^{block_id} is recurring"),
         ));
     }
-    if task.block_id.as_deref() == Some("prj") {
-        return Some(MergeError::new(
-            "merge_source_project",
-            "the ^prj task cannot be merged",
+    None
+}
+
+/// An open project anchor cannot be merged while its project still owns open
+/// resident work or direct open sub-projects. A canceled or otherwise closed
+/// project can be merged after its lifecycle has settled.
+pub(crate) fn project_open_work_refusal(
+    snapshot: &VaultSnapshot,
+    source_path: &Path,
+    source_contents: &str,
+    source: &note_tasks::NoteTask,
+    settings: &NoteTaskSettings,
+    note_index: &crate::native::vault_links::NoteIndex,
+) -> Option<MergeError> {
+    if source.block_id.as_deref() != Some("prj")
+        || !source.status_type.is_open()
+    {
+        return None;
+    }
+
+    let residents = note_tasks::scan(source_contents, settings)
+        .tasks()
+        .iter()
+        .filter(|task| {
+            task.line_index != source.line_index && task.status_type.is_open()
+        })
+        .count();
+    let subprojects = snapshot
+        .notes
+        .iter()
+        .filter(|(path, contents)| {
+            let frontmatter = projects::parse_frontmatter(contents);
+            path.as_path() != source_path
+                && frontmatter
+                    .as_ref()
+                    .is_some_and(projects::frontmatter_is_project)
+                && project_dependencies::resolve_project_parent(
+                    path, contents, note_index,
+                )
+                .as_deref()
+                    == Some(source_path)
+                && note_tasks::scan(contents, settings).tasks().iter().any(
+                    |task| {
+                        task.block_id.as_deref() == Some("prj")
+                            && task.status_type.is_open()
+                    },
+                )
+        })
+        .count();
+    if residents == 0 && subprojects == 0 {
+        return None;
+    }
+
+    let mut open_work = Vec::new();
+    if residents > 0 {
+        open_work.push(format!(
+            "{residents} open resident {}",
+            if residents == 1 { "task" } else { "tasks" }
         ));
     }
-    None
+    if subprojects > 0 {
+        open_work.push(format!(
+            "{subprojects} open sub-project{}",
+            if subprojects == 1 { "" } else { "s" }
+        ));
+    }
+    Some(MergeError::new(
+        "merge_project_open_work",
+        format!(
+            "“{}” still has {}; cancel the project first (it takes its work with it) or move its tasks out",
+            source.description,
+            open_work.join(" and ")
+        ),
+    ))
 }
 
 /// Count the open tasks nested inside `source`'s block. `tasks` and `lines`
@@ -141,8 +206,8 @@ pub(crate) fn validate_merge_request(
                 ),
             ));
         }
-        let lines =
-            capture::line_spans(note_contents(snapshot, &located.path)?);
+        let source_contents = note_contents(snapshot, &located.path)?;
+        let lines = capture::line_spans(source_contents);
         let source_line = lines
             .get(located.task.line_index)
             .map(|line| line.text)
@@ -160,6 +225,16 @@ pub(crate) fn validate_merge_request(
             source_line,
             &located.task,
             &locator.block_id,
+        ) {
+            return Err(refusal);
+        }
+        if let Some(refusal) = project_open_work_refusal(
+            snapshot,
+            &located.path,
+            source_contents,
+            &located.task,
+            context.task_settings,
+            context.note_index,
         ) {
             return Err(refusal);
         }
@@ -231,8 +306,8 @@ pub(crate) fn prepare_task_merge(
                 ),
             ));
         }
-        let source_lines =
-            capture::line_spans(note_contents(snapshot, &located.path)?);
+        let source_contents = note_contents(snapshot, &located.path)?;
+        let source_lines = capture::line_spans(source_contents);
         let source_line = source_lines
             .get(located.task.line_index)
             .map(|line| line.text)
@@ -250,6 +325,16 @@ pub(crate) fn prepare_task_merge(
             source_line,
             &located.task,
             &locator.block_id,
+        ) {
+            return Err(refusal);
+        }
+        if let Some(refusal) = project_open_work_refusal(
+            snapshot,
+            &located.path,
+            source_contents,
+            &located.task,
+            context.task_settings,
+            context.note_index,
         ) {
             return Err(refusal);
         }

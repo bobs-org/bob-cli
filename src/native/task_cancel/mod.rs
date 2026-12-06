@@ -127,6 +127,21 @@ pub(crate) fn plan_task_cancel(
         CancelSourceVerdict::Cancels { .. } => {}
     }
 
+    let project_resident_paths = if matches!(
+        verdict,
+        CancelSourceVerdict::Cancels { project: true, .. }
+    ) {
+        recovery::project_resident_paths(
+            &input.source_path,
+            &input.source_text,
+            &input.dependency_snapshots,
+            input.tasks_settings,
+            input.note_index,
+        )
+    } else {
+        BTreeSet::new()
+    };
+
     let daily_text = match input.daily_state {
         DailyReadState::Absent => None,
         DailyReadState::Present(text) => Some(text),
@@ -192,6 +207,7 @@ pub(crate) fn plan_task_cancel(
                 input.tasks_settings,
                 input.note_settings,
                 input.note_index,
+                &project_resident_paths,
             )
         },
     );

@@ -1400,12 +1400,37 @@ pub(crate) fn sync_with_existing_lock(
 /// guarded transaction and returns the full report so callers can repeat the
 /// cascade summaries (`cascade_canceled`, `cascade_restored`,
 /// `cascade_cleared`) in their own JSON as `project_cascades`.
-#[allow(dead_code)]
 pub(crate) fn settle_lifecycles(
     vault: &Path,
     child_env: &ChildEnv,
 ) -> SyncReport {
     sync_with_existing_lock(vault, child_env)
+}
+
+/// Cascade lifecycle receipts for commands that settle after their own
+/// write. Keep the writer JSON limited to the lifecycle facts it caused.
+pub(crate) fn project_cascades(report: &SyncReport) -> Vec<Value> {
+    report
+        .to_json()
+        .get("events")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|event| {
+            event
+                .get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| {
+                    matches!(
+                        kind,
+                        "cascade_canceled"
+                            | "cascade_restored"
+                            | "cascade_cleared"
+                    )
+                })
+        })
+        .cloned()
+        .collect()
 }
 
 /// Standalone real run: identity, lock, pre-sync, plan, guarded write,

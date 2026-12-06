@@ -4,8 +4,10 @@
 //! owns the shared eligibility, consequence copy, root-only line edits, and
 //! recover-only cascade used by capture and the Obsidian cycler.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 use chrono::NaiveDate;
 use serde::Serialize;
@@ -42,6 +44,8 @@ pub(crate) struct OfferCloseDescriptor {
     pub(crate) cancel_consequence: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) scope_note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cancel_scope_note: Option<String>,
     pub(crate) unblocks: usize,
     /// Machine refusal classification. Skipped from JSON so the wire keeps
     /// only the human `why`; callers must match on this instead of parsing
@@ -62,6 +66,7 @@ impl OfferCloseDescriptor {
             complete_consequence: None,
             cancel_consequence: None,
             scope_note: None,
+            cancel_scope_note: None,
             unblocks: 0,
             refusal: Some(refusal),
         }
@@ -71,6 +76,7 @@ impl OfferCloseDescriptor {
         complete_consequence: String,
         cancel_consequence: String,
         scope_note: Option<String>,
+        cancel_scope_note: Option<String>,
         unblocks: usize,
     ) -> Self {
         Self {
@@ -80,6 +86,7 @@ impl OfferCloseDescriptor {
             complete_consequence: Some(complete_consequence),
             cancel_consequence: Some(cancel_consequence),
             scope_note,
+            cancel_scope_note,
             unblocks,
             refusal: None,
         }
@@ -339,14 +346,13 @@ pub(crate) fn describe_offer_close(
     };
     let cancel_base =
         format!("⊘ Cancels “{task_text}” · {status_name} → Cancelled");
-    let scope_note = open_scope_count(
+    let open_scope = open_scope_count(
         input.source_text,
         task.line_index,
         task.block_id.as_deref(),
         input.note_settings,
-    )
-    .filter(|count| *count > 0)
-    .map(|count| {
+    );
+    let scope_note = open_scope.filter(|count| *count > 0).map(|count| {
         if is_project {
             if count == 1 {
                 format!("· its {count} open task stays open")
@@ -359,6 +365,22 @@ pub(crate) fn describe_offer_close(
             format!("· its {count} open subtasks stay open")
         }
     });
+    let cancel_scope_note = if is_project_task_id(task.block_id.as_deref()) {
+        let subprojects =
+            crate::native::projects::catalog_open_subproject_count(
+                input.source_text,
+            );
+        open_scope
+            .zip(subprojects)
+            .map(|(tasks, subprojects)| tasks + subprojects)
+            .filter(|count| *count > 0)
+            .map(|count| {
+                let noun = if count == 1 { "task" } else { "tasks" };
+                format!("· takes {count} open {noun} with it")
+            })
+    } else {
+        scope_note.clone()
+    };
     let (unblocks, suffix) = if input.snapshot_complete {
         recover_for_single_close(input, &task, raw_line)
             .map(|plan| {
@@ -374,6 +396,7 @@ pub(crate) fn describe_offer_close(
         format!("{complete_base}{suffix}"),
         format!("{cancel_base}{suffix}"),
         scope_note,
+        cancel_scope_note,
         unblocks,
     )
 }
@@ -422,12 +445,22 @@ pub(crate) fn plan_offer_close(
     } else {
         snapshot.push((input.path.to_path_buf(), source_postimage.clone()));
     }
-    let mut cancelled_projects = BTreeSet::new();
-    if matches!(action, OfferCloseAction::Cancel { .. })
-        && is_project_task_id(task.block_id.as_deref())
-    {
-        cancelled_projects.insert(input.path.to_path_buf());
-    }
+    let project_resident_paths = match &action {
+        OfferCloseAction::Cancel { .. }
+            if is_project_task_id(task.block_id.as_deref()) =>
+        {
+            task_cancel::recovery::project_resident_paths(
+                input.path,
+                input.source_text,
+                input.snapshot,
+                input.tasks_settings,
+                input.index,
+            )
+        }
+        OfferCloseAction::Done | OfferCloseAction::Cancel { .. } => {
+            BTreeSet::new()
+        }
+    };
     let recovery = super::successors::plan_recovery_only(
         SuccessorInput {
             bob_dir: None,
@@ -448,7 +481,7 @@ pub(crate) fn plan_offer_close(
             index: input.index,
             relation: None,
         },
-        &cancelled_projects,
+        &project_resident_paths,
     );
     let reason = match &action {
         OfferCloseAction::Done => None,

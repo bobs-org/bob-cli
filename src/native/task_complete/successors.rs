@@ -33,9 +33,7 @@ use super::super::{
     pomodoro::pomodoros_section_range,
     pomodoro_homes::{DiskHomeSource, HomeResolver},
     pomodoro_themes::{self, routing, Catalog},
-    project_dependencies::{
-        blocking_open_dependency_ids, is_project_task_id, ProjectBlockReasons,
-    },
+    project_dependencies::{blocking_open_dependency_ids, is_project_task_id},
     projects::edits::normalize_prj_is_blocked_tag,
     task_dependencies::format::canonical_link,
     task_status_hooks::{
@@ -858,7 +856,7 @@ pub(crate) fn plan_successors(input: SuccessorInput) -> SuccessorPlan {
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn plan_recovery_only(
     mut input: SuccessorInput,
-    cancelled_project_paths: &BTreeSet<PathBuf>,
+    project_resident_paths: &BTreeSet<PathBuf>,
 ) -> SuccessorPlan {
     input.link_unblocked = false;
     input.selection = SuccessorSelection::None;
@@ -866,7 +864,7 @@ pub(crate) fn plan_recovery_only(
     plan_successors_inner(
         input,
         SuccessorMode::CancelRecovery {
-            cancelled_project_paths: cancelled_project_paths.clone(),
+            project_resident_paths: project_resident_paths.clone(),
         },
     )
 }
@@ -876,7 +874,7 @@ pub(crate) fn plan_recovery_only(
 enum SuccessorMode {
     Completion,
     CancelRecovery {
-        cancelled_project_paths: BTreeSet<PathBuf>,
+        project_resident_paths: BTreeSet<PathBuf>,
     },
 }
 
@@ -885,20 +883,14 @@ impl SuccessorMode {
         matches!(self, Self::CancelRecovery { .. })
     }
 
-    fn cancelled_project_paths(&self) -> &BTreeSet<PathBuf> {
+    fn skips_project_resident(&self, path: &Path) -> bool {
         match self {
-            Self::Completion => empty_paths(),
+            Self::Completion => false,
             Self::CancelRecovery {
-                cancelled_project_paths,
-            } => cancelled_project_paths,
+                project_resident_paths,
+            } => project_resident_paths.contains(path),
         }
     }
-}
-
-fn empty_paths() -> &'static BTreeSet<PathBuf> {
-    static EMPTY: std::sync::OnceLock<BTreeSet<PathBuf>> =
-        std::sync::OnceLock::new();
-    EMPTY.get_or_init(BTreeSet::new)
 }
 
 fn relation_identity_key(
@@ -1652,66 +1644,6 @@ fn integrate_relation_offers(
     (result.held, groups, check, target_reads)
 }
 
-/// Build a read-only project-context view for a just-cancelled `^prj`.
-/// Project membership normally requires its anchor task to be open, so
-/// reopen only that parsed row in the planning snapshot; its terminal
-/// postimage is still used for all returned writes.
-fn prepare_cancelled_project_contexts(
-    files: &mut [FileScan],
-    cancelled_project_paths: &BTreeSet<PathBuf>,
-) {
-    for file in files {
-        if !cancelled_project_paths.contains(&file.relative_path) {
-            continue;
-        }
-        let Some(task_index) = file.tasks.iter().position(|task| {
-            task.block_id
-                .as_deref()
-                .is_some_and(|id| is_project_task_id(Some(id)))
-        }) else {
-            continue;
-        };
-        let line_index = file.tasks[task_index].line_index;
-        let Some(raw) = file.contents.lines().nth(line_index) else {
-            continue;
-        };
-        let Some(reopened) = set_task_line_status(raw, ' ') else {
-            continue;
-        };
-        file.contents =
-            replace_logical_line(&file.contents, line_index, &reopened);
-        let task = &mut file.tasks[task_index];
-        task.status = ' ';
-        task.status_type =
-            super::super::task_status_hooks::TaskStatusType::Todo;
-        task.status_recognized = true;
-    }
-}
-
-fn replace_logical_line(
-    content: &str,
-    index: usize,
-    replacement: &str,
-) -> String {
-    let mut output = String::with_capacity(content.len() + replacement.len());
-    for (line_index, segment) in content.split_inclusive('\n').enumerate() {
-        if line_index != index {
-            output.push_str(segment);
-            continue;
-        }
-        let ending = if segment.ends_with("\r\n") {
-            "\r\n"
-        } else if segment.ends_with('\n') {
-            "\n"
-        } else {
-            ""
-        };
-        output.push_str(replacement);
-        output.push_str(ending);
-    }
-    output
-}
-
 fn plan_successors_inner(
     input: SuccessorInput,
     mode: SuccessorMode,
@@ -1813,39 +1745,14 @@ fn plan_successors_inner(
         });
     if !input.completed.iter().any(|task| !task.task_id.is_empty())
         && pull_ins.is_empty()
-        && mode.cancelled_project_paths().is_empty()
         && !keep_moving_eligible
         && !relation_wants_lookup
     {
         return SuccessorPlan::default();
     }
     let states = task_dependency_states(&files, &BTreeSet::new());
-    let mut project_context_files = files.clone();
-    if mode.is_cancel_recovery() {
-        prepare_cancelled_project_contexts(
-            &mut project_context_files,
-            mode.cancelled_project_paths(),
-        );
-    }
-    let mut project_states = project_states_for_files(
-        &project_context_files,
-        &states,
-        input.today,
-        input.index,
-    );
-    if mode.is_cancel_recovery() {
-        for (index, file) in files.iter().enumerate() {
-            if mode.cancelled_project_paths().contains(&file.relative_path)
-                && let Some(state) = project_states.get_mut(index)
-            {
-                // The project task itself is now terminal, so its former
-                // prerequisite/date reasons no longer block its residents.
-                // Keep the inherited parent marker: cancellation never
-                // crosses a subproject boundary.
-                state.reasons = ProjectBlockReasons::default();
-            }
-        }
-    }
+    let project_states =
+        project_states_for_files(&files, &states, input.today, input.index);
     let day = match input.pre_day.as_deref() {
         Some(text) => DayView::parse(text, &input.day_relative, input.index),
         None => DayView::empty(),
@@ -1878,6 +1785,9 @@ fn plan_successors_inner(
     let mut verdicts = Vec::new();
     if !legacy_suppressed {
         for (file_index, file) in files.iter().enumerate() {
+            if mode.skips_project_resident(&file.relative_path) {
+                continue;
+            }
             if crate::native::done_archive::is_archive_path(&file.relative_path)
             {
                 continue;
@@ -2034,37 +1944,6 @@ fn plan_successors_inner(
                     anchor,
                     kind,
                     open_count,
-                    pull_in: false,
-                    offer: None,
-                    muted_project: None,
-                    keep_moving: false,
-                    relation: None,
-                    relation_only: false,
-                });
-            }
-        }
-    }
-
-    // A cancelled ^prj has no direct predecessor transition from which the
-    // completion planner could infer a project recovery. Seed its existing
-    // resident classifier explicitly, even if the ^prj has no [id::] field.
-    if mode.is_cancel_recovery() {
-        for (file_index, file) in files.iter().enumerate() {
-            if !mode.cancelled_project_paths().contains(&file.relative_path) {
-                continue;
-            }
-            if let Some(task_index) = file.tasks.iter().position(|task| {
-                task.block_id
-                    .as_deref()
-                    .is_some_and(|id| is_project_task_id(Some(id)))
-            }) {
-                verdicts.push(DependentVerdict {
-                    file: file_index,
-                    task: task_index,
-                    preds: Vec::new(),
-                    anchor: None,
-                    kind: VerdictKind::Recover("cancelled_project"),
-                    open_count: 0,
                     pull_in: false,
                     offer: None,
                     muted_project: None,
