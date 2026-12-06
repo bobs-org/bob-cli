@@ -203,11 +203,30 @@ title order, and the trailing needs group. A parent chapter prints its own
 records before its child chapters; Contents and bookmarks follow that
 hierarchy. Empty subtrees are omitted. Group headings depend on the full album
 before `-S` filtering: they are omitted for no grouping field, or one occupied
-group without child groups. A described choice prints its definition as an
-italic paragraph under its group heading.
+group without child groups. Nested choices print as nested chapters: a group
+at depth `d` is heading level `1 + d` (clamped at 4) with a `depth="d"`
+attribute, and its records are level `2 + d` (clamped at 5). Form follows
+class, so a record looks the same at every depth (hairlines and row/full
+switching included). A described choice prints its definition as an italic
+paragraph under its group heading, flat or nested; undescribed groups render
+byte-identical to today.
 
-`-S/--section` keeps only the named album groups (match by label or value,
-case-insensitive, ignoring a leading emoji). `-C/--closed` also restores
+Group kickers name printed-sibling position plus the inclusive subtree
+count. A flat edition keeps `Section i of n · k <plural>`. An outlined
+nested group reads `<ancestor labels joined by " › "> › i of n · k <plural>`.
+Contents indent each depth by `1.2em`, and album mode sets PDF
+`bookmarksdepth=5` so every group and record is nested in the outline.
+Nested-choice chips carry ancestor breadcrumbs as
+`[ancestor › ancestor › ]{.bob-crumb}` before the leaf label. Empty groups
+on the Contents line use the same breadcrumb. A record edition kicker is
+`RECORD · <ALBUM> · <group path>` when the record has a group value.
+
+`-S/--section` keeps the named album group and its whole subtree (match by
+label or value at any depth, case-insensitive, ignoring a leading emoji).
+Ancestors of a kept group print as context openers without their own
+records unless they were themselves selected. Repeats union. An unknown
+name exits 2 and lists available groups in outline pre-order. The filtered
+masthead reads `Showing N of M <record plural>`. `-C/--closed` also restores
 legacy `## Source` sections. `-M/--plain` prints the album note as written.
 A dry run prints `source: <note> (album · sha256 <8> · N records)`,
 `album: N <plural> · <occupied> of <declared> <groups> · <full> full ·

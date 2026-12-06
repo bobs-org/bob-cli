@@ -335,6 +335,7 @@ impl<'a, L: SourceLoader> VisibilityPass<'a, L> {
                             content: vec![Inline::Text(format!("moved {n}×"))],
                             kind: ChipKind::Normal,
                             target: None,
+                            crumbs: Vec::new(),
                         }],
                         Vec::new(),
                     )
@@ -1468,6 +1469,7 @@ fn date_chip(prefix: &str, date: NaiveDate, snapshot_date: NaiveDate) -> Chip {
         ))],
         kind: ChipKind::Normal,
         target: None,
+        crumbs: Vec::new(),
     }
 }
 

@@ -233,6 +233,8 @@ pub(crate) struct Chip {
     pub content: Vec<Inline>,
     pub kind: ChipKind,
     pub target: Option<LinkTarget>,
+    /// Ancestor labels for a nested choice, rendered as `.bob-crumb`.
+    pub crumbs: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -515,6 +517,10 @@ pub(crate) struct EditionGroup {
     pub anchor: SnapshotAnchor,
     pub kicker: String,
     pub depth: usize,
+    /// Inclusive printed-record count of this group's subtree.
+    pub count: usize,
+    /// Ancestor group labels, root first.
+    pub ancestors: Vec<String>,
     pub records: Vec<usize>,
     pub children: Vec<EditionGroup>,
     /// Effective plain-text choice description for the group heading lede.

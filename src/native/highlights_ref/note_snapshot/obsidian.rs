@@ -2079,6 +2079,7 @@ impl<'a, L: SourceLoader> Projector<'a, L> {
                     content: vec![Inline::Text("Keep".to_string())],
                     kind: ChipKind::Normal,
                     target: Some(LinkTarget::Url(path)),
+                    crumbs: Vec::new(),
                 })],
                 consumed,
             ));
@@ -2476,6 +2477,7 @@ impl<'a, L: SourceLoader> Projector<'a, L> {
                     content: vec![Inline::Text("quote".to_string())],
                     kind: ChipKind::Normal,
                     target: Some(target),
+                    crumbs: Vec::new(),
                 })],
                 paired,
             );

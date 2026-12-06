@@ -1,7 +1,7 @@
 ---
 title: Long Claim · 2026-12-03
 bob-snapshot: true
-bob-kicker: RECORD · 📇 SYNTHETIC ALBUM
+bob-kicker: RECORD · 📇 SYNTHETIC ALBUM · 🧠 MEMORY
 bob-display-title: Long Claim
 bob-meta:
 - '[🌱 Seed]{.chip} · District [cranford](<obsidian://open?vault=VAULT&file=Area.md%23%5Ez-241117-0b>) and [r2](<obsidian://open?vault=VAULT&file=eat%2Fr2.md>)'

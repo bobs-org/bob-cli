@@ -77,11 +77,13 @@ pub(super) fn contract_view() -> SnapshotView {
                 content: vec![text("sched Oct 17")],
                 kind: ChipKind::Normal,
                 target: None,
+                crumbs: Vec::new(),
             },
             Chip {
                 content: vec![text("high")],
                 kind: ChipKind::Accent,
                 target: None,
+                crumbs: Vec::new(),
             },
             Chip {
                 content: vec![text("Keep")],
@@ -89,6 +91,7 @@ pub(super) fn contract_view() -> SnapshotView {
                 target: Some(LinkTarget::Url(
                     "https://example.test/keep?x=1&y=2".to_string(),
                 )),
+                crumbs: Vec::new(),
             },
         ],
         anchor: None,
@@ -112,6 +115,7 @@ pub(super) fn contract_view() -> SnapshotView {
             target: Some(LinkTarget::Url(
                 "https://example.com/keep/night-crew".to_string(),
             )),
+            crumbs: Vec::new(),
         }],
         anchor: Some(next.clone()),
         source: None,
@@ -246,6 +250,7 @@ pub(super) fn contract_view() -> SnapshotView {
                 content: vec![text("inline tag")],
                 kind: ChipKind::Normal,
                 target: None,
+                crumbs: Vec::new(),
             }),
             Inline::Break,
             text("after a hard break"),
@@ -561,6 +566,7 @@ fn callout_titles_keep_inline_markdown_in_a_child_div() {
                 content: vec![text("Keep")],
                 kind: ChipKind::Normal,
                 target: None,
+                crumbs: Vec::new(),
             }),
         ],
         blocks: Vec::new(),

@@ -324,6 +324,10 @@ local function process_inlines(inlines)
         out[#out + 1] = raw_latex("\\BobLabelBegin{}")
         for _, n in ipairs(content) do out[#out + 1] = n end
         out[#out + 1] = raw_latex("\\BobLabelEnd{}")
+      elseif classes["bob-crumb"] then
+        out[#out + 1] = raw_latex("\\BobFaintBegin{}")
+        for _, n in ipairs(content) do out[#out + 1] = n end
+        out[#out + 1] = raw_latex("\\BobFaintEnd{}")
       elseif classes["muted"] then
         out[#out + 1] = raw_latex("\\BobMutedBegin{}")
         for _, n in ipairs(content) do out[#out + 1] = n end
@@ -458,12 +462,12 @@ local function is_fit_wrapped_image(content)
 end
 -- Album edition block handlers. Every handler keeps user content as AST
 -- and only adds fixed TeX wrappers plus generated safe labels.
-local function album_contents_entry_para(link, is_group, safe)
+local function album_contents_entry_para(link, is_group, safe, depth)
   local processed = process_inlines({ link })
-  local hang = is_group and "\\BobContentsGroupHang{}" or "\\BobContentsRecordHang{}"
+  local indent = string.format("%.1fem", (depth or 0) * 1.2)
   local bgn = is_group and "\\BobContentsGroupBegin{}" or "\\BobContentsRecordBegin{}"
   local fin = is_group and "\\BobContentsGroupEnd{}" or "\\BobContentsRecordEnd{}"
-  local inlines = { raw_latex(hang), raw_latex(bgn) }
+  local inlines = { raw_latex("\\BobContentsIndent{" .. indent .. "}"), raw_latex(bgn) }
   for _, n in ipairs(processed) do inlines[#inlines + 1] = n end
   inlines[#inlines + 1] = raw_latex(fin)
   if safe and safe ~= "" then
@@ -471,16 +475,19 @@ local function album_contents_entry_para(link, is_group, safe)
   end
   return pandoc.Para(inlines)
 end
-local function album_walk_contents_list(list, out)
+local function album_walk_contents_list(list, out, depth)
+  depth = depth or 0
   for _, item in ipairs(list.content) do
     local first = item[1]
     local link = nil
     if first and (first.t == "Para" or first.t == "Plain") and #first.content == 1 and first.content[1].t == "Link" then
       link = first.content[1]
     end
-    local nested = nil
+    local nested_lists = {}
     for k = 2, #item do
-      if item[k].t == "BulletList" or item[k].t == "OrderedList" then nested = item[k] break end
+      if item[k].t == "BulletList" or item[k].t == "OrderedList" then
+        nested_lists[#nested_lists + 1] = item[k]
+      end
     end
     if link then
       local target = link.target or ""
@@ -489,10 +496,12 @@ local function album_walk_contents_list(list, out)
       local bar = id:find("#", 1, true)
       if bar then id = id:sub(1, bar - 1) end
       local safe = album_safe_by_id[id]
-      local is_group = nested ~= nil or id:sub(1, 4) == "grp-"
-      out[#out + 1] = album_contents_entry_para(link, is_group, safe)
+      local is_group = #nested_lists > 0 or id:sub(1, 4) == "grp-"
+      out[#out + 1] = album_contents_entry_para(link, is_group, safe, depth)
     end
-    if nested then album_walk_contents_list(nested, out) end
+    for _, nested in ipairs(nested_lists) do
+      album_walk_contents_list(nested, out, depth + 1)
+    end
   end
 end
 local function process_album_contents(div)
@@ -637,7 +646,10 @@ local function process_album_micro_para(blk)
 end
 local function process_album_group_header(blk)
   local out = {}
-  out[#out + 1] = raw_block("\\needspace{12\\baselineskip}")
+  local depth = tonumber(blk.attributes and blk.attributes["depth"]) or math.max((blk.level or 1) - 1, 0)
+  local need = 12
+  if depth == 1 then need = 10 elseif depth >= 2 then need = 9 end
+  out[#out + 1] = raw_block("\\needspace{" .. need .. "\\baselineskip}")
   local kicker = blk.attributes and blk.attributes["kicker"] or ""
   if kicker and kicker ~= "" then
     local kin = uppercase_inlines(process_inlines(parse_inlines(kicker)))
@@ -854,8 +866,9 @@ function Pandoc(doc)
   doc.blocks = process_blocks(doc.blocks)
   if album_bob_kind then
     -- Second pass: hairlines between consecutive records in a group and
-    -- record-style switches emitted only on change. Groups reset the
-    -- seen-record flag; styles persist across groups.
+    -- record-style switches emitted only on change, at every depth. Each
+    -- group opener resets the seen-record flag and clears the record style
+    -- so a later record restyles the heading command the group just used.
     local redone = {}
     local current_style = nil
     local seen_record = false
@@ -863,25 +876,29 @@ function Pandoc(doc)
     while i <= #doc.blocks do
       local blk = doc.blocks[i]
       local nxt = doc.blocks[i + 1]
-      if blk.t == "Header" and blk.level == 1 and has_class(blk, "bob-group") then
+      if blk.t == "Header" and has_class(blk, "bob-group") then
         seen_record = false
+        current_style = nil
+        local depth = tonumber(blk.attributes and blk.attributes["depth"]) or math.max((blk.level or 1) - 1, 0)
+        redone[#redone + 1] = raw_block("\\BobGroupStyle{" .. tostring(blk.level) .. "}{" .. tostring(depth) .. "}")
         redone[#redone + 1] = blk
         i = i + 1
-      elseif blk.t == "RawBlock" and blk.format == "latex" and blk.text:match("^\\needspace{%d\\baselineskip}$")
-        and nxt and nxt.t == "Header" and nxt.level == 2 and has_class(nxt, "bob-record") then
+      elseif blk.t == "RawBlock" and blk.format == "latex" and blk.text:match("^\\needspace{%d+\\baselineskip}$")
+        and nxt and nxt.t == "Header" and has_class(nxt, "bob-record") then
         local want = has_class(nxt, "bob-row") and "row" or "full"
+        local level = nxt.level or 2
+        local style_key = tostring(level) .. ":" .. want
         local need_insert = {}
         if seen_record then need_insert[#need_insert + 1] = raw_block("\\BobAlbumHairline{}") end
-        if want ~= current_style then
-          if want == "row" then need_insert[#need_insert + 1] = raw_block("\\BobRecordStyleRow{}")
-          else need_insert[#need_insert + 1] = raw_block("\\BobRecordStyleFull{}") end
-          current_style = want
+        if style_key ~= current_style then
+          need_insert[#need_insert + 1] = raw_block("\\BobRecordStyle{" .. tostring(level) .. "}{" .. want .. "}")
+          current_style = style_key
         end
         for _, b in ipairs(need_insert) do redone[#redone + 1] = b end
         redone[#redone + 1] = blk
         -- The header itself is emitted on the next loop iteration.
         i = i + 1
-      elseif blk.t == "Header" and blk.level == 2 and has_class(blk, "bob-record") then
+      elseif blk.t == "Header" and has_class(blk, "bob-record") then
         redone[#redone + 1] = blk
         seen_record = true
         i = i + 1

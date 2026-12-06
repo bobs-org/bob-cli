@@ -151,27 +151,65 @@
 % Album editions: masthead, two-column contents, group openers, full cards,
 % compact and bare rows, featured prose, micro-kickers, and bookmarks.
 % note.lua emits \BobAlbumMode once at the start of an album or record
-% document. It redefines section (group) and subsection (record) title
-% formats for album typography. Record headings switch between block and
-% run-in via \BobRecordStyleFull / \BobRecordStyleRow, emitted only on change.
+% document, then \BobGroupStyle{level}{depth} and \BobRecordStyle{level}{full|row}
+% before each heading so form follows class at every depth.
 \newcommand{\BobAlbumMode}{%
-  \titleformat{\section}{\sffamily\bfseries\fontsize{16pt}{19pt}\selectfont\color{BobInk}}{}{0pt}{}[\vspace{2pt}\textcolor{BobRule}{\rule{\linewidth}{1pt}}]%
-  \titlespacing*{\section}{0pt}{10pt}{4pt}%
-  \BobRecordStyleFull
+  \hypersetup{bookmarksdepth=5}%
+  \BobRecordStyle{2}{full}%
 }
-\newcommand{\BobRecordStyleFull}{%
-  \titleformat{\subsection}{\sffamily\bfseries\fontsize{12.5pt}{15pt}\selectfont\color{BobInk}}{}{0pt}{}%
-  \titlespacing*{\subsection}{0pt}{8pt}{3pt}%
+\makeatletter
+\newcommand{\BobGroupStyle}[2]{%
+  \ifnum#1=1 \Bob@GroupStyle{\section}{#2}%
+  \else\ifnum#1=2 \Bob@GroupStyle{\subsection}{#2}%
+  \else\ifnum#1=3 \Bob@GroupStyle{\subsubsection}{#2}%
+  \else\ifnum#1=4 \Bob@GroupStyle{\paragraph}{#2}%
+  \else \Bob@GroupStyle{\subparagraph}{#2}%
+  \fi\fi\fi\fi
 }
-\newcommand{\BobRecordStyleRow}{%
-  \titleformat{\subsection}[runin]{\sffamily\bfseries\fontsize{9.5pt}{11.5pt}\selectfont\color{BobInk}}{}{0pt}{}%
-  \titlespacing*{\subsection}{0pt}{4pt}{8pt}%
+\newcommand{\Bob@GroupStyle}[2]{%
+  \ifnum#2=0
+    \titleformat{#1}{\sffamily\bfseries\fontsize{16pt}{19pt}\selectfont\color{BobInk}}{}{0pt}{}[\vspace{2pt}\textcolor{BobRule}{\rule{\linewidth}{1pt}}]%
+    \titlespacing*{#1}{0pt}{10pt}{4pt}%
+  \else
+  \ifnum#2=1
+    \titleformat{#1}{\sffamily\bfseries\fontsize{14pt}{17pt}\selectfont\color{BobInk}}{}{0pt}{}[\vspace{2pt}\textcolor{BobHairline}{\rule{\linewidth}{0.5pt}}]%
+    \titlespacing*{#1}{0pt}{10pt}{4pt}%
+  \else
+    \titleformat{#1}{\sffamily\bfseries\fontsize{13pt}{16pt}\selectfont\color{BobInk}}{}{0pt}{}%
+    \titlespacing*{#1}{0pt}{8pt}{3pt}%
+  \fi\fi
 }
+\newcommand{\BobRecordStyle}[2]{%
+  \ifnum#1=1 \Bob@RecordStyle{\section}{#2}%
+  \else\ifnum#1=2 \Bob@RecordStyle{\subsection}{#2}%
+  \else\ifnum#1=3 \Bob@RecordStyle{\subsubsection}{#2}%
+  \else\ifnum#1=4 \Bob@RecordStyle{\paragraph}{#2}%
+  \else \Bob@RecordStyle{\subparagraph}{#2}%
+  \fi\fi\fi\fi
+}
+\def\Bob@rowword{row}
+\newcommand{\Bob@RecordStyle}[2]{%
+  \def\Bob@tmp{#2}%
+  \ifx\Bob@tmp\Bob@rowword
+    \titleformat{#1}[runin]{\sffamily\bfseries\fontsize{9.5pt}{11.5pt}\selectfont\color{BobInk}}{}{0pt}{}%
+    \titlespacing*{#1}{0pt}{4pt}{8pt}%
+  \else
+    \titleformat{#1}{\sffamily\bfseries\fontsize{12.5pt}{15pt}\selectfont\color{BobInk}}{}{0pt}{}%
+    \titlespacing*{#1}{0pt}{8pt}{3pt}%
+  \fi
+}
+\makeatother
+\newcommand{\BobRecordStyleFull}{\BobRecordStyle{2}{full}}
+\newcommand{\BobRecordStyleRow}{\BobRecordStyle{2}{row}}
+\definecolor{BobFaint}{HTML}{8C959F}
+\newcommand{\BobFaintBegin}{\bgroup\color{BobFaint}}
+\newcommand{\BobFaintEnd}{\egroup}
 % Contents: kicker, two balanced columns, hanging titles with page numbers right.
 \newenvironment{BobContents}{\par\vspace{4pt}\begin{multicols}{2}\raggedcolumns}{\end{multicols}\par\vspace{4pt}}
 \newcommand{\BobContentsKicker}{\par\noindent\bgroup\BobLabelFont\fontsize{7.5pt}{10pt}\selectfont\color{BobNextWip}CONTENTS\egroup\par\vspace{2pt}}
-\newcommand{\BobContentsGroupHang}{\hangindent=1.2em\hangafter=1}
-\newcommand{\BobContentsRecordHang}{\hspace*{1.2em}\hangindent=2.4em\hangafter=1}
+\newcommand{\BobContentsIndent}[1]{\hspace*{#1}\hangindent=\dimexpr#1+1.2em\relax\hangafter=1}
+\newcommand{\BobContentsGroupHang}{\BobContentsIndent{0em}}
+\newcommand{\BobContentsRecordHang}{\BobContentsIndent{1.2em}}
 \newcommand{\BobContentsGroupBegin}{\bgroup\sffamily\bfseries\fontsize{8.5pt}{11pt}\selectfont\color{BobInk}\ignorespaces}
 \newcommand{\BobContentsGroupEnd}{\egroup}
 \newcommand{\BobContentsRecordBegin}{\bgroup\sffamily\fontsize{8.5pt}{11pt}\selectfont\color{BobInk}\ignorespaces}

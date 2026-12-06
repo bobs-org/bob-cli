@@ -99,7 +99,7 @@ fn album_dry_run_section_narrows_the_edition() {
     assert_success(&output);
     let report = stdout(&output);
     assert!(
-        report.contains("showing: 1 of 2"),
+        report.contains("showing: 1 of 2 restaurants"),
         "unexpected narrowed album dry run:\n{report}"
     );
 }
@@ -125,7 +125,7 @@ fn album_dry_run_emoji_section_matches() {
         .expect("dry-run album -S emoji");
     assert_success(&output);
     assert!(
-        stdout(&output).contains("showing: 1 of 2"),
+        stdout(&output).contains("showing: 1 of 2 restaurants"),
         "emoji -S must match:\n{}",
         stdout(&output)
     );

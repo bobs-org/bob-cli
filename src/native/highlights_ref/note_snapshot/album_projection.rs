@@ -8,7 +8,8 @@ use chrono::NaiveDate;
 use super::{
     album::{
         load_album_edition, load_record_edition, AlbumCounters, AlbumDensity,
-        AlbumEdition, AlbumField, FieldDisplay,
+        AlbumEdition, AlbumEditionGroup, AlbumField, AlbumMember, EmptyGroup,
+        FieldDisplay,
     },
     classify::{
         source_identity, ClassifiedNote, NoteKind, SourceLoader, SourceStore,
@@ -114,38 +115,31 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         if requested.contains("") {
             return Err("section names cannot be empty".to_string());
         }
+        let mut selected_values = HashSet::new();
+        collect_selected_group_values(
+            &edition.groups,
+            &requested,
+            false,
+            &mut selected_values,
+        );
         let matched = edition
             .members
             .iter()
             .enumerate()
             .filter(|(_, member)| {
-                member.group_label.as_ref().is_some_and(|label| {
-                    requested.contains(&normalize_group_key(label))
-                }) || member.group_value.as_ref().is_some_and(|value| {
-                    requested.contains(&normalize_group_key(value))
-                }) || (member.needs_group
-                    && (requested.contains("needs")
-                        || member.group_label.as_ref().is_some_and(|label| {
-                            requested.contains(&normalize_group_key(label))
-                        })))
+                member_in_selected_groups(member, &selected_values)
             })
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
         if matched.is_empty() {
-            let available = edition
-                .members
-                .iter()
-                .filter_map(|member| member.group_label.clone())
-                .collect::<HashSet<_>>();
+            let available = outline_group_labels(&edition.groups);
             return Err(format!(
                 "none of the requested album groups exist: {}; available groups: {}",
                 section_names.join(", "),
                 if available.is_empty() {
                     "none".to_string()
                 } else {
-                    let mut labels = available.into_iter().collect::<Vec<_>>();
-                    labels.sort();
-                    labels.join(" · ")
+                    available.join(" · ")
                 }
             ));
         }
@@ -309,23 +303,20 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         && (occupied_group_count(&edition) > 1
             || edition.groups.iter().any(group_has_children));
     if kind == EditionKind::Album && grouped {
-        let section_count = count_groups(&edition.groups);
         let record_index_by_route = projected_records
             .iter()
             .enumerate()
             .map(|(index, record)| (record.route.to_lowercase(), index))
             .collect::<HashMap<_, _>>();
-        let mut group_index = 0;
         groups = project_groups(
             &edition.groups,
             &record_index_by_route,
             &note.identity,
             &mut view_anchors,
-            &mut group_index,
-            section_count,
-            edition.plural.as_str(),
             0,
         );
+        let outlined = edition_is_outlined(&groups);
+        assign_group_kickers(&mut groups, edition.plural.as_str(), outlined);
     }
 
     for record in &projected_records {
@@ -343,7 +334,7 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         let labels = edition
             .empty_groups
             .iter()
-            .map(|group| group.label.as_str())
+            .map(empty_group_display)
             .collect::<Vec<_>>();
         (!labels.is_empty()).then(|| {
             format!(
@@ -365,13 +356,9 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
                 .push(vec![Inline::Text(format!("Grouped by {label}"))]);
         }
         if shown_member_count != original_member_count {
-            let plural = if let Some(label) = group_field {
-                format!("{label}s")
-            } else {
-                edition.plural.clone()
-            };
             masthead_meta.push(vec![Inline::Text(format!(
-                "Showing {shown_member_count} of {original_member_count} {plural}"
+                "Showing {shown_member_count} of {original_member_count} {}",
+                edition.plural
             ))]);
         }
     } else if let Some(record) = projected_records.first()
@@ -412,9 +399,10 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         EditionKind::Album => {
             format!("ALBUM · {}", edition.parent_crumb.to_uppercase())
         }
-        EditionKind::Record => {
-            format!("RECORD · {}", edition.title.to_uppercase())
-        }
+        EditionKind::Record => record_edition_kicker(
+            &edition.title,
+            selected_member.and_then(|index| edition.members.get(index)),
+        ),
     };
     let masthead = SnapshotMasthead {
         title: identity_title.clone(),
@@ -544,29 +532,16 @@ fn group_has_children(group: &super::album::AlbumEditionGroup) -> bool {
     !group.children.is_empty()
 }
 
-fn count_groups(groups: &[super::album::AlbumEditionGroup]) -> usize {
-    groups
-        .iter()
-        .map(|group| 1 + count_groups(&group.children))
-        .sum()
-}
-
-#[allow(clippy::too_many_arguments)]
 fn project_groups(
-    source: &[super::album::AlbumEditionGroup],
+    source: &[AlbumEditionGroup],
     record_index_by_route: &HashMap<String, usize>,
     identity: &super::view::SourceIdentity,
     anchors: &mut Vec<SnapshotAnchor>,
-    index: &mut usize,
-    count: usize,
-    plural: &str,
     depth: usize,
 ) -> Vec<EditionGroup> {
     source
         .iter()
         .filter_map(|group| {
-            *index += 1;
-            let section_index = *index;
             let records = group
                 .members
                 .iter()
@@ -579,31 +554,162 @@ fn project_groups(
                 record_index_by_route,
                 identity,
                 anchors,
-                index,
-                count,
-                plural,
                 depth + 1,
             );
             if records.is_empty() && children.is_empty() {
                 return None;
             }
+            let count = records.len()
+                + children.iter().map(|child| child.count).sum::<usize>();
             let anchor = group_anchor(identity, &group.value, anchors);
-            let direct_count = records.len();
             Some(EditionGroup {
                 label: group.label.clone(),
                 value: group.value.clone(),
                 anchor,
-                kicker: format!(
-                    "Section {} of {} · {} {}",
-                    section_index, count, direct_count, plural
-                ),
+                kicker: String::new(),
                 depth,
+                count,
+                ancestors: group.ancestors.clone(),
                 records,
                 children,
                 description: group.description.clone(),
             })
         })
         .collect()
+}
+
+fn edition_is_outlined(groups: &[EditionGroup]) -> bool {
+    groups.iter().any(|group| {
+        !group.children.is_empty() || edition_is_outlined(&group.children)
+    })
+}
+
+fn assign_group_kickers(
+    groups: &mut [EditionGroup],
+    plural: &str,
+    outlined: bool,
+) {
+    let count = groups.len();
+    for (index, group) in groups.iter_mut().enumerate() {
+        group.kicker =
+            if outlined && group.depth > 0 && !group.ancestors.is_empty() {
+                format!(
+                    "{} › {} of {} · {} {}",
+                    group.ancestors.join(" › "),
+                    index + 1,
+                    count,
+                    group.count,
+                    plural
+                )
+            } else {
+                format!(
+                    "Section {} of {} · {} {}",
+                    index + 1,
+                    count,
+                    group.count,
+                    plural
+                )
+            };
+        assign_group_kickers(&mut group.children, plural, outlined);
+    }
+}
+
+fn group_matches_request(
+    group: &AlbumEditionGroup,
+    requested: &HashSet<String>,
+) -> bool {
+    requested.contains(&normalize_group_key(&group.label))
+        || requested.contains(&normalize_group_key(&group.value))
+        || (group.value == "__needs"
+            && (requested.contains("needs")
+                || requested.contains(&normalize_group_key(&group.label))))
+}
+
+fn collect_all_group_values(
+    group: &AlbumEditionGroup,
+    selected: &mut HashSet<String>,
+) {
+    selected.insert(group.value.clone());
+    for child in &group.children {
+        collect_all_group_values(child, selected);
+    }
+}
+
+fn collect_selected_group_values(
+    groups: &[AlbumEditionGroup],
+    requested: &HashSet<String>,
+    ancestor_selected: bool,
+    selected: &mut HashSet<String>,
+) {
+    for group in groups {
+        let matched =
+            ancestor_selected || group_matches_request(group, requested);
+        if matched {
+            collect_all_group_values(group, selected);
+        } else {
+            collect_selected_group_values(
+                &group.children,
+                requested,
+                false,
+                selected,
+            );
+        }
+    }
+}
+
+fn member_in_selected_groups(
+    member: &AlbumMember,
+    selected: &HashSet<String>,
+) -> bool {
+    if member.needs_group {
+        selected.contains("__needs")
+    } else {
+        member
+            .group_value
+            .as_ref()
+            .is_some_and(|value| selected.contains(value))
+    }
+}
+
+fn outline_group_labels(groups: &[AlbumEditionGroup]) -> Vec<String> {
+    let mut labels = Vec::new();
+    let mut seen = HashSet::new();
+    fn walk(
+        groups: &[AlbumEditionGroup],
+        labels: &mut Vec<String>,
+        seen: &mut HashSet<String>,
+    ) {
+        for group in groups {
+            if seen.insert(group.label.clone()) {
+                labels.push(group.label.clone());
+            }
+            walk(&group.children, labels, seen);
+        }
+    }
+    walk(groups, &mut labels, &mut seen);
+    labels
+}
+
+fn empty_group_display(group: &EmptyGroup) -> String {
+    if group.ancestors.is_empty() {
+        group.label.clone()
+    } else {
+        format!("{} › {}", group.ancestors.join(" › "), group.label)
+    }
+}
+
+fn record_edition_kicker(
+    album_title: &str,
+    member: Option<&AlbumMember>,
+) -> String {
+    match member.filter(|member| !member.group_path.is_empty()) {
+        Some(member) => format!(
+            "RECORD · {} · {}",
+            album_title.to_uppercase(),
+            member.group_path.join(" › ").to_uppercase()
+        ),
+        None => format!("RECORD · {}", album_title.to_uppercase()),
+    }
 }
 
 fn group_anchor(
@@ -705,12 +811,15 @@ fn render_fields<L: SourceLoader>(
     let mut featured = Vec::new();
     for field in fields {
         match &field.display {
-            FieldDisplay::Choice { label, .. } => {
+            FieldDisplay::Choice {
+                label, ancestors, ..
+            } => {
                 push_separator(&mut meta);
                 meta.push(Inline::Chip(Chip {
                     content: vec![Inline::Text(label.clone())],
                     kind: ChipKind::Normal,
                     target: None,
+                    crumbs: ancestors.clone(),
                 }));
             }
             FieldDisplay::Featured { text } => featured.push(EditionField {
@@ -805,6 +914,7 @@ fn render_fields<L: SourceLoader>(
                     content: vec![Inline::Text("⚠".to_string())],
                     kind: ChipKind::Accent,
                     target: None,
+                    crumbs: Vec::new(),
                 }));
                 meta.push(Inline::Text(format!(" {label} {raw}")));
             }
@@ -1417,6 +1527,14 @@ mod tests {
         files: Vec<(String, String)>,
         target: &str,
     ) -> (String, AlbumProjectionPlan) {
+        project_fixture_with_sections(files, target, &[])
+    }
+
+    fn project_fixture_with_sections(
+        files: Vec<(String, String)>,
+        target: &str,
+        section_names: &[String],
+    ) -> (String, AlbumProjectionPlan) {
         let temp = tempfile::tempdir().expect("vault fixture");
         for (relative, text) in files {
             let path = temp.path().join(relative);
@@ -1456,7 +1574,7 @@ mod tests {
             DATE,
             None,
             false,
-            &[],
+            section_names,
             &syntax,
             title,
         )
@@ -1472,6 +1590,51 @@ mod tests {
             "vault=VAULT",
         );
         (normalized, projection)
+    }
+
+    fn nested_album_file() -> String {
+        "---\ntype: [[album]]\nparent: [[Area]]\nsummary: A nested collection.\nindex_group_by: section\nrecord:\n  noun: zettel\n  label: Zettel\n  plural: zettels\n  fields:\n    section:\n      required: true\n      values:\n        macros: {label: \"📜 Macros\", parent: what}\n        what: {label: \"🧱 What\"}\n        inner: {label: \"🧩 Inner\", parent: macros}\n        extra: {label: \"✨ Extra\"}\n        extra_child: {label: \"📦 Box\", parent: extra}\n        art: {label: \"🎨 Art\"}\n    status:\n      values:\n        seed: {label: \"🌱 Seed\"}\n        draft: {label: \"📝 Draft\", parent: seed}\n    claim: {}\n---\n# Nested Album\n\nThe nested intro.\n"
+            .to_string()
+    }
+
+    fn nested_files() -> Vec<(String, String)> {
+        vec![
+            (
+                "Area.md".to_string(),
+                "---\ntype: [[area]]\n---\n# Food\n".to_string(),
+            ),
+            ("eat.md".to_string(), nested_album_file()),
+            (
+                "eat/r1.md".to_string(),
+                record(
+                    "What Full",
+                    "what",
+                    Some("seed"),
+                    "What full claim is long enough to count as featured prose for the nested print fixture.",
+                    "",
+                ),
+            ),
+            (
+                "eat/r2.md".to_string(),
+                record("What Row", "what", Some("draft"), "", ""),
+            ),
+            (
+                "eat/r3.md".to_string(),
+                record("Macros Card", "macros", Some("seed"), "", ""),
+            ),
+            (
+                "eat/r4.md".to_string(),
+                record("Inner Card", "inner", Some("seed"), "", ""),
+            ),
+            (
+                "eat/r5.md".to_string(),
+                record("Box Card", "extra_child", Some("seed"), "", ""),
+            ),
+            (
+                "eat/r6.md".to_string(),
+                record("What Extra", "what", Some("seed"), "", ""),
+            ),
+        ]
     }
 
     fn assert_golden(actual: &str, name: &str) {
@@ -1796,5 +1959,191 @@ mod tests {
             !output.contains("[[eat/r2]]"),
             "same-album wikilink projected: {output}"
         );
+    }
+
+    #[test]
+    fn nested_depth_three_projection_golden() {
+        let (output, plan) = project_fixture(nested_files(), "eat.md");
+        let edition = plan.projection.view.edition.as_ref().unwrap();
+        let what = edition
+            .groups
+            .iter()
+            .find(|group| group.value == "what")
+            .expect("what chapter");
+        assert_eq!(what.depth, 0);
+        assert_eq!(what.count, 5);
+        assert_eq!(what.children.len(), 1);
+        assert_eq!(what.children[0].value, "macros");
+        assert_eq!(what.children[0].depth, 1);
+        assert_eq!(what.children[0].count, 2);
+        assert_eq!(what.children[0].children[0].value, "inner");
+        assert_eq!(what.children[0].children[0].depth, 2);
+        assert_eq!(what.children[0].children[0].count, 1);
+        let extra = edition
+            .groups
+            .iter()
+            .find(|group| group.value == "extra")
+            .expect("all-in-subsections parent");
+        assert!(extra.records.is_empty(), "extra has no own records");
+        assert_eq!(extra.count, 1);
+        assert_eq!(extra.children[0].value, "extra_child");
+        assert!(output.contains("depth=\"0\""));
+        assert!(output.contains("depth=\"1\""));
+        assert!(output.contains("depth=\"2\""));
+        assert!(output.contains("kicker=\"Section 1 of 2 · 5 zettels\""));
+        assert!(output.contains("kicker=\"🧱 What › 1 of 1 · 2 zettels\""));
+        assert!(output
+            .contains("kicker=\"🧱 What › 📜 Macros › 1 of 1 · 1 zettels\""));
+        assert!(output.contains("[[🌱 Seed › ]{.bob-crumb}📝 Draft]{.chip}"));
+        assert!(
+            output.contains("🎨 Art"),
+            "empty Art group is listed, got:\n{output}"
+        );
+        let what_heading =
+            output.find("# 🧱 What {#grp-what").expect("what heading");
+        let macros_heading = output
+            .find("## 📜 Macros {#grp-macros")
+            .expect("macros heading");
+        let row_heading = output.find("## What Row {#rec-r2").expect("row");
+        assert!(
+            what_heading < row_heading && row_heading < macros_heading,
+            "row-density record sits directly before the nested opener"
+        );
+        assert_golden(&output, "album-nested");
+    }
+
+    #[test]
+    fn nested_section_filter_keeps_subtree_and_ancestor_context() {
+        let (parent, plan) = project_fixture_with_sections(
+            nested_files(),
+            "eat.md",
+            &["what".to_string()],
+        );
+        assert_eq!(plan.album.shown_members, 5);
+        assert!(parent.contains("Showing 5 of 6 zettels"));
+        assert!(parent.contains("# 🧱 What {#grp-what"));
+        assert!(parent.contains("## 📜 Macros {#grp-macros"));
+        assert!(parent.contains("### 🧩 Inner {#grp-inner"));
+        assert!(!parent.contains("# ✨ Extra"));
+
+        let (leaf, leaf_plan) = project_fixture_with_sections(
+            nested_files(),
+            "eat.md",
+            &["inner".to_string()],
+        );
+        assert_eq!(leaf_plan.album.shown_members, 1);
+        assert!(leaf.contains("# 🧱 What {#grp-what"));
+        assert!(leaf.contains("## 📜 Macros {#grp-macros"));
+        assert!(leaf.contains("### 🧩 Inner {#grp-inner"));
+        assert!(leaf.contains("#### Inner Card {#rec-r4"));
+        assert!(!leaf.contains("What Full"));
+        assert!(!leaf.contains("Macros Card"));
+        let what = leaf_plan
+            .projection
+            .view
+            .edition
+            .as_ref()
+            .unwrap()
+            .groups
+            .iter()
+            .find(|group| group.value == "what")
+            .expect("ancestor context");
+        assert!(
+            what.records.is_empty(),
+            "unselected ancestor keeps no own records"
+        );
+        assert_eq!(what.count, 1);
+
+        let (union, union_plan) = project_fixture_with_sections(
+            nested_files(),
+            "eat.md",
+            &["what".to_string(), "extra".to_string()],
+        );
+        assert_eq!(union_plan.album.shown_members, 6);
+        assert!(union.contains("# ✨ Extra"));
+        assert!(union.contains("📦 Box"));
+    }
+
+    #[test]
+    fn nested_unknown_section_lists_outline_order() {
+        let temp = tempfile::tempdir().expect("vault fixture");
+        for (relative, text) in nested_files() {
+            let path = temp.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent"))
+                .expect("make parent");
+            fs::write(path, text).expect("write fixture");
+        }
+        let root = temp.path().canonicalize().expect("canonical root");
+        let mut store = SourceStore::open(&root).expect("open source store");
+        let display_path = root.join("eat.md").to_string_lossy().into_owned();
+        let note = match classify_target(&mut store, &display_path)
+            .expect("classify target")
+        {
+            SnapshotTarget::VaultNote(note) => note,
+            other => panic!("expected vault note, got {other:?}"),
+        };
+        let mut attachments = AttachmentIndex::new(root.clone());
+        let settings = SnapshotSettings::read(&root);
+        let syntax = project_obsidian_syntax(
+            &mut store,
+            &mut attachments,
+            &note.identity,
+            &settings,
+        )
+        .expect("project root syntax");
+        let title = super::super::plan::select_title(&syntax, "eat", None);
+        let error = project_album_snapshot(
+            &mut store,
+            &note,
+            &settings,
+            DATE,
+            None,
+            false,
+            &["Nope".to_string()],
+            &syntax,
+            title,
+        )
+        .expect_err("unknown group");
+        assert!(
+            error.contains("available groups: 🧱 What · 📜 Macros · 🧩 Inner · ✨ Extra · 📦 Box"),
+            "outline pre-order available groups, got: {error}"
+        );
+    }
+
+    #[test]
+    fn record_edition_kicker_includes_group_path() {
+        let (output, _) = project_fixture(synthetic_files(), "eat/r1.md");
+        assert!(output
+            .contains("bob-kicker: RECORD · 📇 SYNTHETIC ALBUM · 🧠 MEMORY"));
+    }
+
+    #[test]
+    fn ungrouped_album_projection_golden() {
+        let files = vec![
+            (
+                "Area.md".to_string(),
+                "---\ntype: [[area]]\n---\n# Food\n".to_string(),
+            ),
+            (
+                "eat.md".to_string(),
+                "---\ntype: [[album]]\nparent: [[Area]]\nrecord:\n  noun: zettel\n  label: Zettel\n  plural: zettels\n  fields:\n    status:\n      values:\n        seed: \"🌱 Seed\"\n---\n# Ungrouped Album\n\nIntro.\n"
+                    .to_string(),
+            ),
+            (
+                "eat/r1.md".to_string(),
+                "---\ntype: [[record]]\ntitle: \"One\"\nparent: [[eat]]\nstatus: seed\n---\n"
+                    .to_string(),
+            ),
+            (
+                "eat/r2.md".to_string(),
+                "---\ntype: [[record]]\ntitle: \"Two\"\nparent: [[eat]]\nstatus: seed\n---\n"
+                    .to_string(),
+            ),
+        ];
+        let (output, plan) = project_fixture(files, "eat.md");
+        assert!(!plan.projection.view.edition.as_ref().unwrap().grouped);
+        assert!(!output.contains(".bob-group"));
+        assert!(output.contains("## One {#rec-r1 .bob-record"));
+        assert_golden(&output, "album-ungrouped");
     }
 }

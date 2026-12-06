@@ -211,6 +211,7 @@ fn split_inline_flow(inlines: &[Inline]) -> Vec<InlineFlowPart> {
                         content,
                         kind: chip.kind,
                         target: chip.target.clone(),
+                        crumbs: chip.crumbs.clone(),
                     })
                 });
             }
@@ -389,7 +390,7 @@ fn render_edition(view: &SnapshotView, edition: &EditionView) -> String {
     }
     if edition.grouped {
         for group in &edition.groups {
-            parts.push(render_edition_group(view, edition, group, 1));
+            parts.push(render_edition_group(view, edition, group));
         }
     } else {
         let mut prior_subgroup: Option<&str> = None;
@@ -456,16 +457,16 @@ fn edition_contents_item(
 fn render_edition_group_heading(
     view: &SnapshotView,
     group: &EditionGroup,
-    level: usize,
 ) -> String {
-    let heading = format!(
-        "{} {} {{#{} .bob-group kicker=\"{}\"}}",
-        "#".repeat(level.clamp(1, 6)),
+    let level = (1 + group.depth).clamp(1, 4);
+    format!(
+        "{} {} {{#{} .bob-group depth=\"{}\" kicker=\"{}\"}}",
+        "#".repeat(level),
         render_inlines(view, &[Inline::Text(group.label.clone())]),
         safe_anchor_id(&group.anchor.id),
+        group.depth,
         escape_attribute(&group.kicker)
-    );
-    heading
+    )
 }
 
 fn render_edition_record(
@@ -477,7 +478,7 @@ fn render_edition_record(
     let row_class = if record.row { " .bob-row" } else { "" };
     parts.push(format!(
         "{} {} {{#{} .bob-record{row_class}}}",
-        "#".repeat(level.clamp(1, 6)),
+        "#".repeat(level.clamp(1, 5)),
         render_inlines(view, &[Inline::Text(record.title.clone())]),
         safe_anchor_id(&record.anchor.id)
     ));
@@ -502,14 +503,14 @@ fn render_edition_group(
     view: &SnapshotView,
     edition: &EditionView,
     group: &EditionGroup,
-    level: usize,
 ) -> String {
-    let mut parts = vec![render_edition_group_heading(view, group, level)];
+    let mut parts = vec![render_edition_group_heading(view, group)];
     if let Some(description) = group.description.as_deref()
         && !description.trim().is_empty()
     {
         parts.push(format!("*{}*", escape_text(description)));
     }
+    let record_level = (2 + group.depth).clamp(2, 5);
     let mut prior_subgroup: Option<&str> = None;
     for record_index in &group.records {
         let Some(record) = edition.records.get(*record_index) else {
@@ -521,10 +522,10 @@ fn render_edition_group(
             parts.push(format!("[{}]{{.bob-subgroup}}", escape_text(subgroup)));
             prior_subgroup = Some(subgroup);
         }
-        parts.push(render_edition_record(view, record, level + 1));
+        parts.push(render_edition_record(view, record, record_level));
     }
     for child in &group.children {
-        parts.push(render_edition_group(view, edition, child, level + 1));
+        parts.push(render_edition_group(view, edition, child));
     }
     parts.join("\n\n")
 }
@@ -720,6 +721,17 @@ fn render_chip_label(view: &SnapshotView, label: &[Inline]) -> String {
 
 fn render_chip(view: &SnapshotView, chip: &Chip) -> String {
     let content = render_inlines(view, &chip.content);
+    let crumb = if chip.crumbs.is_empty() {
+        String::new()
+    } else {
+        let trail = chip
+            .crumbs
+            .iter()
+            .map(|label| escape_text(label))
+            .collect::<Vec<_>>()
+            .join(" › ");
+        format!("[{trail} › ]{{.bob-crumb}}")
+    };
     let classes = match chip.kind {
         ChipKind::Normal => ".chip",
         ChipKind::Accent => ".chip .chip-accent",
@@ -727,9 +739,9 @@ fn render_chip(view: &SnapshotView, chip: &Chip) -> String {
     if let Some(target) = &chip.target
         && let Some(destination) = render_target(view, target)
     {
-        return format!("[{content}]({destination}){{{classes}}}");
+        return format!("[{crumb}{content}]({destination}){{{classes}}}");
     }
-    format!("[{content}]{{{classes}}}")
+    format!("[{crumb}{content}]{{{classes}}}")
 }
 
 fn render_image(

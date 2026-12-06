@@ -2611,8 +2611,9 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             "\\BobFieldBegin{}",
             "\\BobMissingBegin{}",
             "\\BobMicroBegin{}",
-            "\\BobRecordStyleFull{}",
-            "\\BobRecordStyleRow{}",
+            "\\BobRecordStyle{2}{full}",
+            "\\BobRecordStyle{2}{row}",
+            "\\BobGroupStyle{1}{0}",
             "\\BobAlbumHairline{}",
             "~\\BobArrowBegin{}",
         ] {
@@ -2632,6 +2633,98 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
                 "safe label {safe}"
             );
         }
+    }
+
+    #[test]
+    fn nested_group_opener_never_runin_and_level_three_records_restyle() {
+        let Some(pandoc) = super::super::super::create::pandoc_command() else {
+            eprintln!("skipping nested album AST test: pandoc is required");
+            return;
+        };
+        let temp = tempfile::tempdir().expect("tempdir");
+        let scratch = temp.path().join("scratch");
+        fs::create_dir_all(&scratch).expect("scratch");
+        fs::write(scratch.join("glyphs.lua"), "return {}\n").expect("glyphs");
+        fs::write(scratch.join("note.lua"), NOTE_FILTER).expect("filter");
+        fs::write(scratch.join("note-profile.tex"), NOTE_HEADER)
+            .expect("header");
+        let projected = concat!(
+            "---\n",
+            "title: Nested · 2026-12-03\n",
+            "bob-snapshot: true\n",
+            "bob-kicker: ALBUM · AREA\n",
+            "bob-display-title: Nested\n",
+            "bob-meta:\n- 2 zettels\n",
+            "bob-stats: []\n",
+            "bob-snapshot-line: Snapshot of Nested · nested · Dec 3, 2026\n",
+            "bob-footer: Nested · Dec 3, 2026\n",
+            "bob-glyph-table: glyphs.lua\n",
+            "bob-return-links: true\n",
+            "bob-kind: album\n",
+            "---\n\n",
+            "# Parent {#grp-parent .bob-group depth=\"0\" kicker=\"Section 1 of 1 · 2 zettels\"}\n\n",
+            "## Row {#rec-row .bob-record .bob-row}\n\n",
+            "::: {.bob-record-meta}\nRow meta\n:::\n\n",
+            "## Child {#grp-child .bob-group depth=\"1\" kicker=\"Parent › 1 of 1 · 1 zettels\"}\n\n",
+            "### Nested Record {#rec-nested .bob-record}\n\n",
+            "::: {.bob-record-meta}\nNested meta\n:::\n",
+        );
+        let input = scratch.join("nested.projected.md");
+        fs::write(&input, projected).expect("write nested fixture");
+        let out = scratch.join("nested.tex");
+        let output = std::process::Command::new(&pandoc)
+            .arg(&input)
+            .arg("-f")
+            .arg(SNAPSHOT_PANDOC_READER)
+            .arg("-t")
+            .arg("latex")
+            .arg("-s")
+            .arg("-o")
+            .arg(&out)
+            .arg("--lua-filter")
+            .arg(scratch.join("note.lua"))
+            .arg("--include-in-header")
+            .arg(scratch.join("note-profile.tex"))
+            .arg("--metadata")
+            .arg("bob-glyph-table=glyphs.lua")
+            .current_dir(&scratch)
+            .output()
+            .expect("run pandoc");
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if stderr.contains("alerts is not supported") {
+                eprintln!(
+                    "skipping nested album AST test: pandoc >= 3.1.11 is required"
+                );
+                return;
+            }
+            panic!("pandoc failed: {output:?}");
+        }
+        let tex = fs::read_to_string(&out).expect("read nested TeX");
+        assert!(
+            tex.contains("\\BobGroupStyle{2}{1}"),
+            "nested group restyles its heading level:\n{tex}"
+        );
+        let child_at = tex
+            .find("\\BobGroupStyle{2}{1}")
+            .expect("nested group style");
+        let after_child = &tex[child_at..];
+        let runin_before_record = after_child
+            .find("\\BobRecordStyle{3}{full}")
+            .map(|end| after_child[..end].contains("[runin]"))
+            .unwrap_or(true);
+        assert!(
+            !runin_before_record,
+            "nested group opener must not inherit [runin] from the preceding row:\n{after_child}"
+        );
+        assert!(
+            tex.contains("\\BobRecordStyle{3}{full}"),
+            "level-3 records get \\BobRecordStyle:\n{tex}"
+        );
+        assert!(
+            tex.contains("\\hypersetup{bookmarksdepth=5}"),
+            "album mode raises bookmark depth:\n{tex}"
+        );
     }
 
     #[test]

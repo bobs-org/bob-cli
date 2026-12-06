@@ -52,7 +52,7 @@ The album intro\.
 No zettels yet \(1\)\: 🎨 Art
 :::
 
-# 🧠 Memory {#grp-memory .bob-group kicker="Section 1 of 3 · 2 zettels"}
+# 🧠 Memory {#grp-memory .bob-group depth="0" kicker="Section 1 of 3 · 2 zettels"}
 
 ## Claim Stub {#rec-r2 .bob-record}
 
@@ -81,7 +81,7 @@ A careful claim contains a literal \\\< sign and remains readable after the fiel
 A heading target for same\-album fragment links\.
 :::
 
-# 🛠️ Tools {#grp-tools .bob-group kicker="Section 2 of 3 · 3 zettels"}
+# 🛠️ Tools {#grp-tools .bob-group depth="0" kicker="Section 2 of 3 · 3 zettels"}
 
 ## Bare Row {#rec-r5 .bob-record .bob-row}
 
@@ -115,7 +115,7 @@ fn sample() {}
 [📝 Draft]{.chip} ·  [↗](<obsidian://open?vault=VAULT&file=eat%2Fr4.md>)
 :::
 
-# ⚠️ Needs section {#grp-needs .bob-group kicker="Section 3 of 3 · 1 zettels"}
+# ⚠️ Needs section {#grp-needs .bob-group depth="0" kicker="Section 3 of 3 · 1 zettels"}
 
 ## r6 {#rec-r6 .bob-record}
 

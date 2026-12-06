@@ -14,9 +14,11 @@ use crate::native::{
     markdown::{closes_fence, fence_marker, MarkdownFence},
     records::{
         catalog::IndexedRecord,
+        choice_outline::ChoiceOutline,
         plan::yaml_to_inputs,
         schema::{
-            validate_literal_values, FieldKind, RecordScalar, RecordValue,
+            validate_literal_values, FieldKind, RecordField, RecordScalar,
+            RecordValue,
         },
         IndexedFieldValue,
     },
@@ -36,6 +38,8 @@ pub(crate) enum FieldDisplay {
     Choice {
         value: String,
         label: String,
+        /// Ancestor labels for a nested choice, root first.
+        ancestors: Vec<String>,
     },
     Featured {
         text: String,
@@ -345,16 +349,8 @@ fn classify_member_values(
                 }
                 match value {
                     RecordValue::Scalar(RecordScalar::Choice(choice)) => {
-                        let label = match &field.kind {
-                            FieldKind::Choices(choices) => choices
-                                .iter()
-                                .find(|item| item.value == choice)
-                                .map_or_else(
-                                    || choice.clone(),
-                                    |item| item.label.clone(),
-                                ),
-                            _ => choice.clone(),
-                        };
+                        let (label, ancestors) =
+                            choice_label_and_ancestors(field, &choice);
                         let _ = split_icon(&label);
                         out.push(AlbumField {
                             key: field.key.clone(),
@@ -362,6 +358,7 @@ fn classify_member_values(
                             display: FieldDisplay::Choice {
                                 value: choice,
                                 label,
+                                ancestors,
                             },
                         });
                     }
@@ -370,22 +367,15 @@ fn classify_member_values(
                         // fields are non-list). Emit one chip per member.
                         for scalar in values {
                             if let RecordScalar::Choice(choice) = scalar {
-                                let label = match &field.kind {
-                                    FieldKind::Choices(choices) => choices
-                                        .iter()
-                                        .find(|item| item.value == choice)
-                                        .map_or_else(
-                                            || choice.clone(),
-                                            |item| item.label.clone(),
-                                        ),
-                                    _ => choice.clone(),
-                                };
+                                let (label, ancestors) =
+                                    choice_label_and_ancestors(field, &choice);
                                 out.push(AlbumField {
                                     key: field.key.clone(),
                                     label: field.label.clone(),
                                     display: FieldDisplay::Choice {
                                         value: choice,
                                         label,
+                                        ancestors,
                                     },
                                 });
                             }
@@ -514,6 +504,30 @@ pub(crate) fn link_parts(
     let same = target_route == album_stem
         || target_route.starts_with(&format!("{album_stem}/"));
     (phrase, target_route, same)
+}
+
+fn choice_label_and_ancestors(
+    field: &RecordField,
+    choice: &str,
+) -> (String, Vec<String>) {
+    let FieldKind::Choices(choices) = &field.kind else {
+        return (choice.to_owned(), Vec::new());
+    };
+    let label = choices
+        .iter()
+        .find(|item| item.value == choice)
+        .map_or_else(|| choice.to_owned(), |item| item.label.clone());
+    let ancestors = ChoiceOutline::build(&field.key, choices, field.list)
+        .ok()
+        .map(|outline| {
+            outline
+                .ancestors(choice)
+                .into_iter()
+                .map(|node| node.label.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    (label, ancestors)
 }
 
 /// Chrome-stripped record body plus removal counters.

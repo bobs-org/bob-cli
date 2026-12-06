@@ -39,6 +39,7 @@ use crate::native::{
     markdown::{closes_fence, fence_marker},
     records::{
         catalog::{list_folder_candidates, staged_record, IndexedRecord},
+        choice_outline::ChoiceOutline,
         schema::{
             effective_description, FieldKind, RecordField, RecordType,
             IDENTITY_FIELD_NAMES,
@@ -116,6 +117,8 @@ pub(crate) struct AlbumCounters {
 pub(crate) struct EmptyGroup {
     pub(crate) value: String,
     pub(crate) label: String,
+    /// Ancestor group labels, root first.
+    pub(crate) ancestors: Vec<String>,
 }
 
 /// One nested choice heading in an album PDF edition.
@@ -128,6 +131,11 @@ pub(crate) struct AlbumEditionGroup {
     pub(crate) description: Option<String>,
     pub(crate) members: Vec<String>,
     pub(crate) children: Vec<AlbumEditionGroup>,
+    pub(crate) depth: usize,
+    /// Inclusive source-record count of this group's subtree.
+    pub(crate) count: usize,
+    /// Ancestor group labels, root first.
+    pub(crate) ancestors: Vec<String>,
 }
 
 /// One record in edition order.
@@ -139,6 +147,8 @@ pub(crate) struct AlbumMember {
     pub(crate) relative_path: PathBuf,
     pub(crate) group_value: Option<String>,
     pub(crate) group_label: Option<String>,
+    /// Group labels from the outline root to this record's group, inclusive.
+    pub(crate) group_path: Vec<String>,
     pub(crate) subgroup: Option<String>,
     pub(crate) needs_group: bool,
     pub(crate) density: AlbumDensity,
@@ -647,25 +657,26 @@ fn build_edition(
         .unwrap_or_default();
     let mut edition_groups: Vec<AlbumEditionGroup> = index_groups(&grouping)
         .into_iter()
-        .map(|group| edition_group(group, &group_descriptions))
+        .map(|group| edition_group(group, &group_descriptions, 0, &[]))
         .collect();
     if let Some(needs) = index_needs(&grouping) {
-        let mut group = edition_group(needs, &group_descriptions);
+        let mut group = edition_group(needs, &group_descriptions, 0, &[]);
         group.value = "__needs".to_owned();
         group.description = None;
         edition_groups.push(group);
     }
 
     let mut members: Vec<AlbumMember> = Vec::new();
+    let mut occupied_values = Vec::new();
+    for group in index_groups(&grouping) {
+        collect_group_values(group, &mut occupied_values);
+    }
     let mut counters = AlbumCounters {
         records: ordered.len(),
-        occupied_groups: grouping.groups.len(),
+        occupied_groups: occupied_values.len(),
         declared_groups: declared_choice_count(fields, &effective_group_field),
         empty_groups: empty_groups.len(),
-        needs: grouping
-            .needs
-            .as_ref()
-            .map_or(0, |needs| needs.members.len()),
+        needs: index_needs(&grouping).map_or(0, |needs| needs.members.len()),
         invalid_frontmatter,
         ..Default::default()
     };
@@ -736,6 +747,14 @@ fn build_edition(
             .or_else(|| slash.strip_suffix(".MD"))
             .unwrap_or(&key)
             .to_owned();
+        let group_path = if needs_group {
+            group_label_path(&edition_groups, "__needs")
+        } else {
+            group_value
+                .as_deref()
+                .map(|value| group_label_path(&edition_groups, value))
+                .unwrap_or_default()
+        };
         members.push(AlbumMember {
             route,
             stem: indexed_record.stem.clone(),
@@ -743,6 +762,7 @@ fn build_edition(
             relative_path: relative,
             group_value,
             group_label,
+            group_path,
             subgroup,
             needs_group,
             density,
@@ -883,29 +903,62 @@ fn collect_group_values(group: &RecordGroup, output: &mut Vec<String>) {
 fn edition_group(
     group: &RecordGroup,
     descriptions: &HashMap<String, String>,
+    depth: usize,
+    ancestors: &[String],
 ) -> AlbumEditionGroup {
+    let members = group
+        .members
+        .iter()
+        .map(|member| {
+            member
+                .path
+                .strip_suffix(".md")
+                .or_else(|| member.path.strip_suffix(".MD"))
+                .unwrap_or(&member.path)
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    let mut child_ancestors = ancestors.to_vec();
+    child_ancestors.push(group.label.clone());
+    let children = group
+        .children
+        .iter()
+        .map(|child| {
+            edition_group(child, descriptions, depth + 1, &child_ancestors)
+        })
+        .collect::<Vec<_>>();
+    let count =
+        members.len() + children.iter().map(|child| child.count).sum::<usize>();
     AlbumEditionGroup {
         value: group.value.clone(),
         label: group.label.clone(),
         description: descriptions.get(&group.value).cloned(),
-        members: group
-            .members
-            .iter()
-            .map(|member| {
-                member
-                    .path
-                    .strip_suffix(".md")
-                    .or_else(|| member.path.strip_suffix(".MD"))
-                    .unwrap_or(&member.path)
-                    .to_owned()
-            })
-            .collect(),
-        children: group
-            .children
-            .iter()
-            .map(|child| edition_group(child, descriptions))
-            .collect(),
+        members,
+        children,
+        depth,
+        count,
+        ancestors: ancestors.to_vec(),
     }
+}
+
+fn group_label_path(groups: &[AlbumEditionGroup], value: &str) -> Vec<String> {
+    fn walk(
+        groups: &[AlbumEditionGroup],
+        value: &str,
+        path: &mut Vec<String>,
+    ) -> bool {
+        for group in groups {
+            path.push(group.label.clone());
+            if group.value == value || walk(&group.children, value, path) {
+                return true;
+            }
+            path.pop();
+        }
+        false
+    }
+    let mut path = Vec::new();
+    walk(groups, value, &mut path);
+    path
 }
 
 fn declared_choice_count(
@@ -938,6 +991,7 @@ fn empty_declared_groups(
     let FieldKind::Choices(choices) = &field.kind else {
         return Vec::new();
     };
+    let outline = ChoiceOutline::build(&field.key, choices, field.list).ok();
     // Occupied values come from the edition's heading groups.
     let mut occupied = Vec::new();
     for group in index_groups(grouping) {
@@ -952,6 +1006,16 @@ fn empty_declared_groups(
         .map(|choice| EmptyGroup {
             value: choice.value.clone(),
             label: choice.label.clone(),
+            ancestors: outline
+                .as_ref()
+                .map(|outline| {
+                    outline
+                        .ancestors(&choice.value)
+                        .into_iter()
+                        .map(|node| node.label.clone())
+                        .collect()
+                })
+                .unwrap_or_default(),
         })
         .collect()
 }

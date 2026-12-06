@@ -1312,6 +1312,7 @@ fn compose_bob_masthead<L: SourceLoader>(
                 )],
                 kind: ChipKind::Normal,
                 target: None,
+                crumbs: Vec::new(),
             })]);
         }
         masthead.meta.extend(outcome.relationships.iter().cloned());
@@ -1350,6 +1351,7 @@ fn compose_bob_masthead<L: SourceLoader>(
                 content: vec![Inline::Text(status.label().to_string())],
                 kind: ChipKind::Normal,
                 target: None,
+                crumbs: Vec::new(),
             })]);
         }
     }

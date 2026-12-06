@@ -433,6 +433,7 @@ fn catalog_state_chip(state: CatalogRowState) -> Option<Chip> {
         content: vec![Inline::Text(label.to_string())],
         kind: ChipKind::Normal,
         target: None,
+        crumbs: Vec::new(),
     })
 }
 
@@ -548,6 +549,7 @@ fn chips_for_task(
             content: vec![Inline::Text(format_scheduled(date, snapshot_date))],
             kind: ChipKind::Normal,
             target: None,
+            crumbs: Vec::new(),
         });
         consumed.push(format!("scheduled: {}", field.value));
     }
@@ -568,6 +570,7 @@ fn chips_for_task(
                 content: vec![Inline::Text(normalized)],
                 kind,
                 target: None,
+                crumbs: Vec::new(),
             });
         }
         consumed.push(format!("priority: {}", field.value));
@@ -582,6 +585,7 @@ fn chips_for_task(
             content: vec![Inline::Text(format!("repeats {}", field.value))],
             kind: ChipKind::Normal,
             target: None,
+            crumbs: Vec::new(),
         });
         consumed.push(format!("repeat: {}", field.value));
         break;
@@ -592,6 +596,7 @@ fn chips_for_task(
             content: vec![Inline::Text("ref".to_string())],
             kind: ChipKind::Normal,
             target: None,
+            crumbs: Vec::new(),
         });
     }
 
@@ -773,11 +778,13 @@ fn subproject_items(raw: &str, content: &[Inline]) -> Vec<Vec<Inline>> {
                     content: vec![Inline::Text("done".to_string())],
                     kind: ChipKind::Normal,
                     target: None,
+                    crumbs: Vec::new(),
                 })),
                 SubprojectState::Canceled => item.push(Inline::Chip(Chip {
                     content: vec![Inline::Text("canceled".to_string())],
                     kind: ChipKind::Normal,
                     target: None,
+                    crumbs: Vec::new(),
                 })),
             }
             item
