@@ -1601,11 +1601,11 @@ Numeric and word values show bob's `display` exactly. WORKED and GAPS
 figures take identity inks — green and red — only when bob reports a
 positive, finite minute value. Zero, missing (`–`), not-tracked, and
 skeleton figures stay uncoloured. Today's provisional figures are inked
-because they are bob's counted values; the live open gap (`┄ +… open`)
-stays neutral. The ink sits on the figure only: the uppercase head, the
-typical line, off-clock and open-gap hints, noted-gap caption, coverage
-text, and gap thread stay neutral. A stale cached frame drops the ink and
-steps back to muted. Colour is never the only carrier: the WORKED and GAPS
+because they are bob's counted values. The off-clock hint wears the
+soft green and today's open-gap hint wears the soft red, only for bob's
+positive minute values; a stale frame mutes both. The uppercase head,
+the typical line, noted-gap caption, coverage text, and gap thread stay
+neutral. Colour is never the only carrier: the WORKED and GAPS
 labels, aria-labels, and tooltips stay unchanged. Week, quarter, year, and
 all-time Stats Strips share these inks. The typical line
 paints bob's `typical` object and calculates nothing: an SVG ▲, ▼, or

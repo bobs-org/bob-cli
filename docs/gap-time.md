@@ -210,7 +210,8 @@ the gap just before a running row, still carries its clock-pin `fill`. See
 The day is a thread, sessions are beads, and gaps are bare thread. Worked
 wears green and counted Gap Time wears red as identity inks, never a score:
 the colour is constant, never escalates with size, and never reacts to the
-typical line. The thread stays bare and the open gap stays neutral. Worked
+typical line. Counted figures wear strong inks; the off-clock and open-gap
+hints wear soft inks of the same hue; the thread stays bare. Worked
 beads take the lane hue, off-clock beads are dashed, the open gap is a dashed
 thread to a hairline now tick, and only the three largest gaps of 30 minutes
 or more get quiet duration labels. The same ribbon appears in the Day Strip,
@@ -228,6 +229,8 @@ ribbon, and in the capture panel's idle view.
 | Noted gap      | hollow ring at the note's slice midpoint                        | 5 pt ring at slice centre (≥ 8 pt); yields to labels | `◦` |
 | Labelled gap   | `1h 25m`, 10 px tabular `--bob-stats-red`, centred with padding | in-channel; only when width + 8 pt fits | — |
 | Open gap       | 1 px dashed thread to now in `--interactive-accent` at ~55%     | accent fill 0.10 + dashed accent stroke 0.6 | `┄` |
+| Off-clock hint | `--bob-stats-green-soft` on the whole `◌ +… off-clock` caption | — | plain |
+| Open-gap hint  | `--bob-stats-red-soft` on the whole `┄ +… open` caption         | `.secondary`, fallback only; start-now covers it | plain |
 | Running bead   | filled to now with a 2 px accent leading edge                   | Now colour fill | `█` |
 | Now tick       | 1 px × 12 px hairline, accent                                   | 1.5 pt primary line, full height, clamped | `│` |
 | Ends           | start time left, end (or now) right; 10 px tabular muted        | edge + hour labels via shared layout; never outside | `07:35 … 17:45` |
