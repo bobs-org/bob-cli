@@ -19,7 +19,8 @@ One provenance slot reads Generated, or says truthfully that the
 page needs a refresh, is refreshing, could not refresh, or was edited by hand
 (with Restore). Records (nesting a section per subtrack on a chapter), Tracks,
 and read-only Properties cabinets stack above the field-walk rail at the
-card's floor. `=` opens the album Schema Card at this track's field; `＋ <noun>`
+card's floor. `=` opens the album Schema Card at this track's own choice (its
+field in view); `＋ <noun>`
 copies a capture draft seeded with this choice. For a nested choice, ancestor
 crumbs lead to parent tracks, and the walk rail's `↑` opens its parent while
 `[n` / `]n` stay among siblings.
