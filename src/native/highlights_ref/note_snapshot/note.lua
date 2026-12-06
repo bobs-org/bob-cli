@@ -195,6 +195,20 @@ local function parse_inlines(text)
   end
   return { pandoc.Str(text) }
 end
+-- Keep user text from div/header attributes inert: split on whitespace into
+-- Str/Space so the LaTeX writer escapes the tokens and never re-parses
+-- Markdown, HTML, or TeX from field labels, rules, or group kickers.
+local function literal_inlines(text)
+  if not text or text == "" then return {} end
+  local out = {}
+  local first = true
+  for token in text:gmatch("%S+") do
+    if not first then out[#out + 1] = pandoc.Space() end
+    first = false
+    out[#out + 1] = pandoc.Str(token)
+  end
+  return out
+end
 -- Album edition helpers (album_print phase). All user content stays AST;
 -- only fixed TeX wrappers and generated safe labels are interpolated.
 local ALBUM_SAFE_PREFIX = "bobalbum"
@@ -591,13 +605,13 @@ local function process_album_key_field(div)
   local out = {}
   local line = { raw_latex("\\BobKeyFieldLabelBegin{}") }
   local label_inlines =
-    uppercase_inlines(process_inlines(parse_inlines(label_text)))
+    uppercase_inlines(process_inlines(literal_inlines(label_text)))
   for _, n in ipairs(label_inlines) do line[#line + 1] = n end
   line[#line + 1] = raw_latex("\\BobKeyFieldLabelEnd{}")
   if rule_text ~= "" then
     line[#line + 1] = pandoc.Space()
     line[#line + 1] = raw_latex("\\BobKeyFieldRuleBegin{}")
-    for _, n in ipairs(process_inlines(parse_inlines(rule_text))) do
+    for _, n in ipairs(process_inlines(literal_inlines(rule_text))) do
       line[#line + 1] = n
     end
     line[#line + 1] = raw_latex("\\BobKeyFieldRuleEnd{}")
@@ -679,7 +693,7 @@ local function process_album_record_meta(div)
 end
 local function process_album_field(div)
   local label_text = div.attributes and div.attributes["label"] or ""
-  local label_inlines = uppercase_inlines(process_inlines(parse_inlines(label_text)))
+  local label_inlines = uppercase_inlines(process_inlines(literal_inlines(label_text)))
   local label_para = { raw_latex("\\BobLabelBegin{}") }
   for _, n in ipairs(label_inlines) do label_para[#label_para + 1] = n end
   label_para[#label_para + 1] = raw_latex("\\BobLabelEnd{}")
@@ -757,7 +771,7 @@ local function process_album_group_header(blk)
   out[#out + 1] = raw_block("\\needspace{" .. need .. "\\baselineskip}")
   local kicker = blk.attributes and blk.attributes["kicker"] or ""
   if kicker and kicker ~= "" then
-    local kin = uppercase_inlines(process_inlines(parse_inlines(kicker)))
+    local kin = uppercase_inlines(process_inlines(literal_inlines(kicker)))
     local para = { raw_latex("\\BobGroupKickerBegin{}") }
     for _, n in ipairs(kin) do para[#para + 1] = n end
     para[#para + 1] = raw_latex("\\BobGroupKickerEnd{}")

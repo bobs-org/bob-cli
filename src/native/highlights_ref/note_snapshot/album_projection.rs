@@ -67,6 +67,38 @@ pub(crate) struct AlbumProjectionPlan {
     pub dated_stem: String,
 }
 
+/// Distinguishes a track whose edition cannot be built from every other
+/// projection failure, so `-M` can fall through without matching message text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AlbumProjectionError {
+    TrackUnavailable(String),
+    Other(String),
+}
+
+impl AlbumProjectionError {
+    fn track_unavailable(reason: impl Into<String>) -> Self {
+        Self::TrackUnavailable(reason.into())
+    }
+}
+
+impl From<String> for AlbumProjectionError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl std::fmt::Display for AlbumProjectionError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TrackUnavailable(reason) => write!(
+                formatter,
+                "track edition unavailable: {reason}; run `bob albums check` (or pass -M to print the stored page as written)"
+            ),
+            Self::Other(message) => write!(formatter, "{message}"),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct TrackEditionTarget {
     album_route: String,
@@ -101,7 +133,7 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
     section_names: &[String],
     syntax: &super::obsidian::SyntaxProjection,
     selected_title: (String, SnapshotTitleSource, Option<String>),
-) -> Result<Option<AlbumProjectionPlan>, String> {
+) -> Result<Option<AlbumProjectionPlan>, AlbumProjectionError> {
     let bob_dir = store.vault_root().to_path_buf();
     let track_target = if note.kind == NoteKind::Track {
         Some(read_track_target(store, note, &syntax.parsed.raw_bytes)?)
@@ -118,7 +150,7 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
                 snapshot_date,
                 include_legacy_sources,
             )
-            .map_err(|error| error.to_string())?,
+            .map_err(|error| AlbumProjectionError::Other(error.to_string()))?,
             None,
         ),
         NoteKind::Record => {
@@ -149,7 +181,9 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
                     snapshot_date,
                     include_legacy_sources,
                 )
-                .map_err(|error| error.to_string())?,
+                .map_err(|error| {
+                    AlbumProjectionError::Other(error.to_string())
+                })?,
                 None,
             )
         }
@@ -174,7 +208,8 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
     if kind == EditionKind::Record && !section_names.is_empty() {
         return Err(
             "a record edition has no groups; -S selects album groups only"
-                .to_string(),
+                .to_string()
+                .into(),
         );
     }
     if kind == EditionKind::Track && !section_names.is_empty() {
@@ -182,7 +217,8 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         if scope.groups.is_empty() {
             return Err(
                 "a leaf track has no sections; -S selects a parent track's subtracks"
-                    .to_string(),
+                    .to_string()
+                    .into(),
             );
         }
         let requested = section_names
@@ -190,7 +226,7 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
             .map(|name| normalize_group_key(name))
             .collect::<HashSet<_>>();
         if requested.contains("") {
-            return Err("section names cannot be empty".to_string());
+            return Err("section names cannot be empty".to_string().into());
         }
         let mut selected_values = HashSet::new();
         collect_selected_group_values(
@@ -218,7 +254,8 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
                 "none of the requested track sections exist: {}; available groups: {}",
                 section_names.join(", "),
                 outline_group_labels(&scope.groups).join(" · ")
-            ));
+            )
+            .into());
         }
     }
     if kind == EditionKind::Album && !section_names.is_empty() {
@@ -227,7 +264,7 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
             .map(|name| normalize_group_key(name))
             .collect::<HashSet<_>>();
         if requested.contains("") {
-            return Err("section names cannot be empty".to_string());
+            return Err("section names cannot be empty".to_string().into());
         }
         let mut selected_values = HashSet::new();
         collect_selected_group_values(
@@ -255,7 +292,8 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
                 } else {
                     available.join(" · ")
                 }
-            ));
+            )
+            .into());
         }
         selected_indices = matched;
     }
@@ -717,6 +755,9 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
                 description: value.description.clone(),
             })
             .collect::<Vec<_>>();
+        if !used_choices.contains_key(&field.key) {
+            continue;
+        }
         if field.rule.is_some() || !rows.is_empty() {
             key.push(KeyField {
                 label: field.label.clone(),
@@ -726,6 +767,11 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         }
     }
     let record_index = (kind == EditionKind::Record).then_some(0);
+    let track_sections = if kind == EditionKind::Track {
+        count_printed_track_sections(&groups)
+    } else {
+        0
+    };
     let edition_view = EditionView {
         kind,
         digest: edition.digest.clone(),
@@ -764,9 +810,7 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         shown_members: selected_indices.len(),
         total_members: original_member_count,
         track_tally: track_scope.as_ref().map(|scope| scope.tally.clone()),
-        track_sections: track_scope
-            .as_ref()
-            .map_or(0, |scope| count_track_sections(&scope.groups)),
+        track_sections,
         track_full: selected_indices
             .iter()
             .filter(|index| {
@@ -896,12 +940,13 @@ fn read_track_target<L: SourceLoader>(
     store: &mut SourceStore<L>,
     note: &ClassifiedNote,
     source: &[u8],
-) -> Result<TrackEditionTarget, String> {
+) -> Result<TrackEditionTarget, AlbumProjectionError> {
     use crate::native::projects::{
         frontmatter_value, parse_frontmatter, trim_yaml_scalar,
     };
 
-    let unavailable = |reason: &str| track_unavailable(reason);
+    let unavailable =
+        |reason: &str| AlbumProjectionError::track_unavailable(reason);
     let text = String::from_utf8_lossy(source);
     let Some(frontmatter) = parse_frontmatter(&text) else {
         return Err(unavailable("track frontmatter is missing"));
@@ -951,10 +996,11 @@ fn resolve_track_scope(
     note: &ClassifiedNote,
     edition: &AlbumEdition,
     target: &TrackEditionTarget,
-) -> Result<TrackEditionScope, String> {
+) -> Result<TrackEditionScope, AlbumProjectionError> {
     let declaration = &edition.track_model.declaration;
     let record_type = &edition.track_model.record_type;
-    let unavailable = |reason: String| track_unavailable(&reason);
+    let unavailable =
+        |reason: String| AlbumProjectionError::track_unavailable(reason);
     if !effective_track_fields(declaration)
         .iter()
         .any(|field| field.key == target.field)
@@ -1242,18 +1288,11 @@ fn member_density_for_edition(
     }
 }
 
-fn count_track_sections(groups: &[AlbumEditionGroup]) -> usize {
+fn count_printed_track_sections(groups: &[EditionGroup]) -> usize {
     groups
         .iter()
-        .filter(|group| group.count > 0)
-        .map(|group| 1 + count_track_sections(&group.children))
+        .map(|group| 1 + count_printed_track_sections(&group.children))
         .sum()
-}
-
-fn track_unavailable(reason: &str) -> String {
-    format!(
-        "track edition unavailable: {reason}; run `bob albums check` (or pass -M to print the stored page as written)"
-    )
 }
 
 fn project_groups(
@@ -2173,10 +2212,23 @@ mod tests {
     use std::{fs, path::PathBuf};
 
     use super::*;
-    use crate::native::highlights_ref::note_snapshot::{
-        classify_target, project_obsidian_syntax, serialize_projected_markdown,
-        SnapshotTarget, SourceStore,
+    use crate::native::{
+        albums::{
+            grouping::GroupingRecord,
+            parse_album_declaration,
+            tracks::{
+                effective_track_fields, project_track_membership,
+                render_track_with_cache, TrackBodyCache,
+            },
+            walk::album_walk_order,
+        },
+        highlights_ref::note_snapshot::{
+            classify_target, project_obsidian_syntax,
+            serialize_projected_markdown, SnapshotTarget, SourceStore,
+        },
+        records::catalog::IndexedFieldValue,
     };
+    use std::{collections::HashMap, path::Path};
 
     const DATE: NaiveDate = match NaiveDate::from_ymd_opt(2026, 12, 3) {
         Some(date) => date,
@@ -2211,6 +2263,134 @@ mod tests {
     fn track_page(field: &str, value: &str, summary: &str) -> String {
         format!(
             "---\ntype: [[track]]\nparent: [[eat]]\nalbum: [[eat]]\ntrack_field: {field}\ntrack_value: {value}\ntitle: \"Stored {value}\"\nsummary: \"{summary}\"\n---\n# Stored {value}\n"
+        )
+    }
+
+    fn yaml_scalar(text: &str, key: &str) -> Option<String> {
+        let prefix = format!("{key}:");
+        for line in text.lines() {
+            let Some(rest) = line.trim().strip_prefix(&prefix) else {
+                continue;
+            };
+            let value = rest.trim().trim_matches('"');
+            if !value.is_empty() {
+                return Some(value.to_owned());
+            }
+        }
+        None
+    }
+
+    fn grouping_from_record_markdown(
+        path: &str,
+        text: &str,
+    ) -> Option<GroupingRecord> {
+        if !path.starts_with("eat/")
+            || path.contains("/tracks/")
+            || path == "eat.md"
+            || !path.ends_with(".md")
+        {
+            return None;
+        }
+        let title = yaml_scalar(text, "title")?;
+        let mut fields = Vec::new();
+        for key in ["section", "status", "claim", "verdict"] {
+            if let Some(value) = yaml_scalar(text, key) {
+                fields
+                    .push((key.to_string(), IndexedFieldValue::Scalar(value)));
+            }
+        }
+        Some(GroupingRecord {
+            path: path.to_owned(),
+            stem: Path::new(path).file_stem()?.to_string_lossy().into_owned(),
+            title,
+            created: None,
+            fields,
+        })
+    }
+
+    fn stored_page_record_stems(rendered: &str, album: &str) -> Vec<String> {
+        let prefix = format!("[[{album}/");
+        rendered
+            .lines()
+            .filter_map(|line| {
+                let start = line.find(&prefix)?;
+                let rest = &line[start + prefix.len()..];
+                let (stem, tail) = rest.split_once('|')?;
+                tail.starts_with("↗ ").then(|| stem.to_owned())
+            })
+            .collect()
+    }
+
+    fn edition_record_stems(plan: &AlbumProjectionPlan) -> Vec<String> {
+        plan.projection
+            .view
+            .edition
+            .as_ref()
+            .unwrap()
+            .records
+            .iter()
+            .map(|record| {
+                record
+                    .route
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&record.route)
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    fn rendered_track_page(
+        files: &[(String, String)],
+        field: &str,
+        value: &str,
+    ) -> String {
+        let album_text = files
+            .iter()
+            .find(|(path, _)| path == "eat.md")
+            .map(|(_, text)| text.as_str())
+            .expect("album fixture");
+        let declaration =
+            parse_album_declaration(Path::new("eat.md"), album_text)
+                .expect("album declaration");
+        let mut member_texts = HashMap::new();
+        let mut grouping = Vec::new();
+        for (path, text) in files {
+            if let Some(record) = grouping_from_record_markdown(path, text) {
+                member_texts.insert(path.clone(), text.clone());
+                grouping.push(record);
+            }
+        }
+        let fields = effective_track_fields(&declaration);
+        let walk_paths = album_walk_order(&declaration, &grouping);
+        let memberships = project_track_membership(
+            &declaration,
+            &fields,
+            &grouping,
+            &walk_paths,
+        );
+        let membership = memberships
+            .iter()
+            .find(|membership| {
+                membership.field == field && membership.value == value
+            })
+            .expect("track membership");
+        let record_type =
+            declaration.record_type.as_ref().expect("album record type");
+        let field_memberships = memberships
+            .iter()
+            .filter(|item| item.field == field)
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut cache = TrackBodyCache::new();
+        render_track_with_cache(
+            &declaration,
+            record_type,
+            membership,
+            &member_texts,
+            &field_memberships,
+            &grouping,
+            &mut cache,
         )
     }
 
@@ -2327,7 +2507,8 @@ mod tests {
             section_names,
             &syntax,
             title,
-        )?
+        )
+        .map_err(|error| error.to_string())?
         else {
             return Err("expected edition route".to_string());
         };
@@ -2677,6 +2858,45 @@ mod tests {
         assert!(
             !key_text.contains("Later"),
             "undescribed values print no row, got:\n{key_text}"
+        );
+    }
+
+    #[test]
+    fn key_omits_rule_fields_that_no_printed_card_shows() {
+        let mut files = described_files();
+        let album = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat.md")
+            .expect("album fixture");
+        album.1 = album.1.replace(
+            "    verdict:\n      description: \"The verdict on the zettel\"\n",
+            concat!(
+                "    mood:\n",
+                "      description: \"Never shown on a card\"\n",
+                "      values:\n",
+                "        calm: \"Calm\"\n",
+                "    verdict:\n",
+                "      description: \"The verdict on the zettel\"\n",
+            ),
+        );
+        let (output, plan) = project_fixture(files, "eat.md");
+        let edition = plan.projection.view.edition.as_ref().unwrap();
+        assert!(
+            !edition.key.iter().any(|field| field.label == "Mood"),
+            "a rule field with no printed chips stays out of the Key, got: {:?}",
+            edition
+                .key
+                .iter()
+                .map(|field| field.label.as_str())
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            edition.key.iter().any(|field| field.label == "Verdict"),
+            "a shown field with a rule and no described rows still gets an entry"
+        );
+        assert!(
+            !output.contains("label=\"Mood\""),
+            "Mood must not print in the Key, got:\n{output}"
         );
     }
 
@@ -3135,7 +3355,8 @@ mod tests {
             &syntax,
             title,
         )
-        .expect_err("unknown group");
+        .expect_err("unknown group")
+        .to_string();
         assert!(
             error.contains("available groups: 🧱 What · 📜 Macros · 🧩 Inner · ✨ Extra · 📦 Box"),
             "outline pre-order available groups, got: {error}"
@@ -3188,8 +3409,38 @@ mod tests {
     }
 
     #[test]
-    fn track_section_filter_and_leaf_refusal_follow_subtrack_tree() {
+    fn track_edition_record_order_matches_stored_page() {
         let mut files = nested_files();
+        let r1 = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat/r1.md")
+            .expect("r1");
+        r1.1 = concat!(
+            "---\n",
+            "status: seed\n",
+            "title: \"What Full\"\n",
+            "parent: [[eat]]\n",
+            "type: [[record]]\n",
+            "section: what\n",
+            "claim: What full claim is long enough to count as featured prose for the nested print fixture.\n",
+            "---\n",
+        )
+        .to_string();
+        let r6 = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat/r6.md")
+            .expect("r6");
+        r6.1 = concat!(
+            "---\n",
+            "claim:\n",
+            "status: seed\n",
+            "section: what\n",
+            "parent: [[eat]]\n",
+            "title: \"What Extra\"\n",
+            "type: [[record]]\n",
+            "---\n",
+        )
+        .to_string();
         files.push((
             "eat/tracks/section/what.md".to_string(),
             track_page("section", "what", "Stored summary."),
@@ -3198,6 +3449,79 @@ mod tests {
             "eat/tracks/section/what/macros/inner.md".to_string(),
             track_page("section", "inner", "Stored summary."),
         ));
+
+        let parent_stored = rendered_track_page(&files, "section", "what");
+        let leaf_stored = rendered_track_page(&files, "section", "inner");
+        let (_, parent_plan) =
+            project_fixture(files.clone(), "eat/tracks/section/what.md");
+        let (_, leaf_plan) =
+            project_fixture(files, "eat/tracks/section/what/macros/inner.md");
+        assert_eq!(
+            stored_page_record_stems(&parent_stored, "eat"),
+            edition_record_stems(&parent_plan),
+            "parent track stored page vs edition order\nstored:\n{parent_stored}"
+        );
+        assert_eq!(
+            stored_page_record_stems(&leaf_stored, "eat"),
+            edition_record_stems(&leaf_plan),
+            "leaf track stored page vs edition order\nstored:\n{leaf_stored}"
+        );
+        let parent_stems = edition_record_stems(&parent_plan);
+        assert!(
+            parent_stems.len() > 1,
+            "parent track has its own records and nested members: {parent_stems:?}"
+        );
+        let titles: Vec<_> = parent_plan
+            .projection
+            .view
+            .edition
+            .as_ref()
+            .unwrap()
+            .records
+            .iter()
+            .map(|record| record.title.as_str())
+            .collect();
+        let mut sorted = titles.clone();
+        sorted.sort();
+        assert_ne!(
+            titles, sorted,
+            "the compared sequence is not global title order: {titles:?}"
+        );
+    }
+
+    #[test]
+    fn track_section_filter_and_leaf_refusal_follow_subtrack_tree() {
+        let mut files = nested_files();
+        let album = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat.md")
+            .expect("album fixture");
+        album.1 = album.1.replace(
+            "macros: {label: \"📜 Macros\", parent: what}",
+            concat!(
+                "macros: {label: \"📜 Macros\", parent: what}\n",
+                "        prompt: {label: \"Prompt\", parent: what}",
+            ),
+        );
+        files.push((
+            "eat/r8.md".to_string(),
+            record("Prompt Card", "prompt", Some("seed"), "", ""),
+        ));
+        files.push((
+            "eat/tracks/section/what.md".to_string(),
+            track_page("section", "what", "Stored summary."),
+        ));
+        files.push((
+            "eat/tracks/section/what/macros/inner.md".to_string(),
+            track_page("section", "inner", "Stored summary."),
+        ));
+        let (_, unfiltered) = try_project_fixture_with_sections(
+            files.clone(),
+            "eat/tracks/section/what.md",
+            &[],
+        )
+        .expect("unfiltered parent track");
+        assert_eq!(unfiltered.album.track_sections, 3);
         let (output, plan) = try_project_fixture_with_sections(
             files.clone(),
             "eat/tracks/section/what.md",
@@ -3205,10 +3529,12 @@ mod tests {
         )
         .expect("parent subtrack selection");
         assert_eq!(plan.album.shown_members, 2);
-        assert!(output.contains("Showing 2 of 5 zettels"));
+        assert_eq!(plan.album.track_sections, 2);
+        assert!(output.contains("Showing 2 of 6 zettels"));
         assert!(output.contains("Macros Card"));
         assert!(output.contains("Inner Card"));
         assert!(!output.contains("What Full"));
+        assert!(!output.contains("Prompt Card"));
 
         let error = try_project_fixture_with_sections(
             files,

@@ -2835,6 +2835,114 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
     }
 
     #[test]
+    fn key_and_kicker_attribute_text_stays_literal() {
+        let Some(pandoc) = super::super::super::create::pandoc_command() else {
+            eprintln!("skipping inert attribute TeX test: pandoc is required");
+            return;
+        };
+        let temp = tempfile::tempdir().expect("tempdir");
+        let scratch = temp.path().join("scratch");
+        fs::create_dir_all(&scratch).expect("scratch");
+        fs::write(scratch.join("glyphs.lua"), "return {}\n").expect("glyphs");
+        fs::write(scratch.join("note.lua"), NOTE_FILTER).expect("filter");
+        fs::write(scratch.join("note-profile.tex"), NOTE_HEADER)
+            .expect("header");
+        let projected = concat!(
+            "---\n",
+            "title: Inert · 2026-12-03\n",
+            "bob-snapshot: true\n",
+            "bob-kicker: ALBUM · AREA\n",
+            "bob-display-title: Inert\n",
+            "bob-meta:\n- 1 zettels\n",
+            "bob-stats: []\n",
+            "bob-snapshot-line: Snapshot of Inert · eat · Dec 3, 2026\n",
+            "bob-footer: Inert · Dec 3, 2026\n",
+            "bob-glyph-table: glyphs.lua\n",
+            "bob-return-links: true\n",
+            "bob-kind: album\n",
+            "---\n\n",
+            "::: {.bob-key}\n",
+            "::: {.bob-key-field label=\"*stars* $x$ \\emph{y} <b>b</b> 100% #tag {z}\" rule=\"Use *stars* $x$ \\emph{y} <b>b</b> 100% #tag {z}\"}\n",
+            "[[Seed › ]{.bob-crumb}Draft]{.chip} Prose exists\n",
+            ":::\n",
+            ":::\n\n",
+            "# Nested {#grp-nested .bob-group depth=\"1\" kicker=\"*em* › 1 of 1 · 1 zettels\"}\n\n",
+            "## Long Claim {#rec-r1 .bob-record}\n\n",
+            "::: {.bob-record-meta}\n[DLead]{.chip}\n:::\n",
+        );
+        let input = scratch.join("inert.projected.md");
+        fs::write(&input, projected).expect("write inert fixture");
+        let out = scratch.join("inert.tex");
+        let output = std::process::Command::new(&pandoc)
+            .arg(&input)
+            .arg("-f")
+            .arg(SNAPSHOT_PANDOC_READER)
+            .arg("-t")
+            .arg("latex")
+            .arg("-s")
+            .arg("-o")
+            .arg(&out)
+            .arg("--lua-filter")
+            .arg(scratch.join("note.lua"))
+            .arg("--include-in-header")
+            .arg(scratch.join("note-profile.tex"))
+            .arg("--metadata")
+            .arg("bob-glyph-table=glyphs.lua")
+            .current_dir(&scratch)
+            .output()
+            .expect("run pandoc");
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if stderr.contains("alerts is not supported") {
+                eprintln!(
+                    "skipping inert attribute TeX test: pandoc >= 3.1.11 is required"
+                );
+                return;
+            }
+            panic!("pandoc failed: {output:?}");
+        }
+        let tex = fs::read_to_string(&out).expect("read inert TeX");
+        assert!(
+            tex.contains("\\$x\\$") || tex.contains("\\$x$"),
+            "dollar signs stay literal:\n{tex}"
+        );
+        assert!(
+            tex.contains("\\textbackslash") || tex.contains("\\backslash"),
+            "backslashes stay literal:\n{tex}"
+        );
+        assert!(
+            tex.contains("\\%") || tex.contains("100\\%"),
+            "percent stays literal:\n{tex}"
+        );
+        assert!(
+            tex.contains("\\#tag") || tex.contains("\\#"),
+            "hash stays literal:\n{tex}"
+        );
+        assert!(
+            tex.contains("\\{z\\}") || tex.contains("\\{z}"),
+            "braces stay literal:\n{tex}"
+        );
+        assert!(
+            tex.contains("\\textless")
+                || tex.contains("\\<")
+                || tex.contains("<b>"),
+            "HTML tags stay visible:\n{tex}"
+        );
+        assert!(
+            !tex.contains("\\emph{stars}"),
+            "stars must not become emphasis:\n{tex}"
+        );
+        assert!(
+            !tex.contains("\\emph{em}"),
+            "kicker stars must not become emphasis:\n{tex}"
+        );
+        assert!(
+            !tex.contains("\\("),
+            "dollar signs must not become math:\n{tex}"
+        );
+    }
+
+    #[test]
     fn album_contract_renders_with_destinations_outline_and_clean_text() {
         if super::super::super::create::pandoc_command().is_none() {
             eprintln!("skipping album render: pandoc is required");

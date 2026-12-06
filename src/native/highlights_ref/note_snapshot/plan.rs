@@ -4,7 +4,7 @@ use chrono::NaiveDate;
 use serde_yaml::Value as YamlValue;
 
 use super::{
-    album_projection::project_album_snapshot,
+    album_projection::{project_album_snapshot, AlbumProjectionError},
     classify::{ClassifiedNote, NoteKind, SourceLoader, SourceStore},
     obsidian::{project_obsidian_syntax, SnapshotSettings},
     resolve::AttachmentIndex,
@@ -13,7 +13,10 @@ use super::{
         project_snapshot_from_syntax, SnapshotProjection,
         SnapshotProjectionOptions,
     },
-    view::{Inline, SnapshotMasthead, SnapshotSummary, SnapshotWarning},
+    view::{
+        Inline, SnapshotMasthead, SnapshotSummary, SnapshotWarning,
+        SnapshotWarningKind,
+    },
 };
 use crate::native::parent_notes::ResolvedParent;
 
@@ -72,6 +75,7 @@ pub(crate) fn plan_snapshot<L: SourceLoader>(
     section_names: &[String],
     parent: ResolvedParent,
     parent_default_reason: Option<String>,
+    plain: bool,
 ) -> Result<SnapshotPlan, String> {
     let mut attachments =
         AttachmentIndex::new(store.vault_root().to_path_buf());
@@ -109,44 +113,67 @@ pub(crate) fn plan_snapshot<L: SourceLoader>(
         )
     })?;
     let source_digest = syntax.parsed.sha256.clone();
+    let mut fallback_warnings = Vec::new();
     if matches!(
         note.kind,
         NoteKind::Album | NoteKind::Record | NoteKind::Track
-    ) && let Some(edition) = project_album_snapshot(
-        store,
-        &note,
-        settings,
-        snapshot_date,
-        title_override,
-        include_closed,
-        section_names,
-        &syntax,
-        selected_title,
-    )? {
-        let projected_markdown =
-            serialize_projected_markdown(&edition.projection.view)
-                .map_err(|error| format!("serialize note snapshot: {error}"))?;
-        let summary = edition.projection.view.summary.clone();
-        let warnings = edition.projection.view.warnings.clone();
-        return Ok(SnapshotPlan {
-            note,
-            projection: edition.projection,
-            projected_markdown,
-            source_markdown,
-            source_digest: edition.source_digest,
-            source_kind: edition.source_kind,
-            display_title: edition.display_title,
-            identity_title: edition.identity_title,
-            title_source: edition.title_source,
-            consumed_title_heading: edition.consumed_title_heading,
+    ) {
+        match project_album_snapshot(
+            store,
+            &note,
+            settings,
             snapshot_date,
-            dated_stem: edition.dated_stem,
-            parent: Some(parent),
-            parent_default_reason,
-            summary,
-            warnings,
-            album: Some(edition.album),
-        });
+            title_override,
+            include_closed,
+            section_names,
+            &syntax,
+            selected_title,
+        ) {
+            Ok(Some(edition)) => {
+                let projected_markdown =
+                    serialize_projected_markdown(&edition.projection.view)
+                        .map_err(|error| {
+                            format!("serialize note snapshot: {error}")
+                        })?;
+                let summary = edition.projection.view.summary.clone();
+                let warnings = edition.projection.view.warnings.clone();
+                return Ok(SnapshotPlan {
+                    note,
+                    projection: edition.projection,
+                    projected_markdown,
+                    source_markdown,
+                    source_digest: edition.source_digest,
+                    source_kind: edition.source_kind,
+                    display_title: edition.display_title,
+                    identity_title: edition.identity_title,
+                    title_source: edition.title_source,
+                    consumed_title_heading: edition.consumed_title_heading,
+                    snapshot_date,
+                    dated_stem: edition.dated_stem,
+                    parent: Some(parent),
+                    parent_default_reason,
+                    summary,
+                    warnings,
+                    album: Some(edition.album),
+                });
+            }
+            Ok(None) => {}
+            Err(error)
+                if plain
+                    && note.kind == NoteKind::Track
+                    && matches!(
+                        error,
+                        AlbumProjectionError::TrackUnavailable(_)
+                    ) =>
+            {
+                fallback_warnings.push(SnapshotWarning {
+                    kind: SnapshotWarningKind::InvalidSource,
+                    origin: None,
+                    message: error.to_string(),
+                });
+            }
+            Err(error) => return Err(error.to_string()),
+        }
     }
     let masthead = note_masthead(
         &note,
@@ -260,7 +287,8 @@ pub(crate) fn plan_snapshot<L: SourceLoader>(
     let projected_markdown = serialize_projected_markdown(&projection.view)
         .map_err(|error| format!("serialize note snapshot: {error}"))?;
     let summary = projection.view.summary.clone();
-    let warnings = projection.view.warnings.clone();
+    let mut warnings = projection.view.warnings.clone();
+    warnings.extend(fallback_warnings);
     let source_kind = match note.kind {
         NoteKind::Ordinary => "note",
         NoteKind::Area => "area",
@@ -497,6 +525,7 @@ mod tests {
             &[],
             parent.resolved,
             Some(parent.reason),
+            false,
         )
         .expect("build snapshot plan");
         (plan, store.loader().reads())

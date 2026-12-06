@@ -212,11 +212,14 @@ serif-italic lede under its group heading, flat or nested; undescribed
 groups render byte-identical to today. When the grouping field itself is
 described, its rule prints above Contents, and each described section
 prints its definition as a muted one-line abstract under its Contents
-title. A Key legend follows Contents: one entry per Choices field that has
-a field rule or a described value on a printed card (the album's group
-field excluded; a record edition includes it), each naming only the
-described values a reader will meet, with the card chip and its
-breadcrumbs. Undescribed editions print no Key.
+title. A Key legend follows Contents: one entry per Choices field, in
+schema order. An entry requires that the field is shown as chips on at
+least one printed card, or is a record edition's group field, and that it
+has a field rule or a described value on a printed card. The album
+edition's group field and the track edition's track field are excluded.
+Rows are only the described values that appear on printed cards, in
+outline pre-order, each as its card chip with crumbs. Undescribed editions
+print no Key.
 
 Group kickers name printed-sibling position plus the inclusive subtree
 count. A flat edition keeps `Section i of n · k <plural>`. An outlined
@@ -267,7 +270,8 @@ bob ref create sase_blog_zettel/tracks/section/what -d
 bob ref create sase_blog_zettel/tracks/section/what
 ```
 
-The track page must have a resolvable album, an enabled Choices field, a declared
+A page whose `album:` link does not resolve prints as an ordinary note. The
+track page must have a resolvable album, an enabled Choices field, a declared
 path-safe value, and its canonical path under that album's `tracks/` directory.
 The edition reads the album declaration and source records; stale generated page
 bytes never supply its contents. A parent track prints its own records first,
@@ -286,7 +290,12 @@ Track references default to
 overrides the PDF identity title. `-S/--section` selects a subtrack and its
 descendants on a parent track; a leaf track has no sections. An invalid track
 edition fails with a hint to run `bob albums check` or pass `-M` to print its
-stored page as written. Track editions retain the album's parent chain,
+stored page as written. Refusals include: the field has no tracks, the field's
+outline is held, the value is not a choice of the field, the path is not the
+canonical page for the value, and missing track frontmatter (`track_field` /
+`track_value`). `-M/--plain` prints the stored page as written even when the
+track edition is unavailable, under the ordinary `<note-stem>_<YYMMDD>` name,
+with a warning. Track editions retain the album's parent chain,
 `source_note` route, and composite album/member digest. A dry run prints the
 track tally, section and card-density counts, and `writes: none`.
 

@@ -123,6 +123,93 @@ fn album_dry_run_section_narrows_the_edition() {
 }
 
 #[test]
+fn track_plain_unavailable_falls_back_to_ordinary_name() {
+    let temp = TempDir::new("bob-cli-track-plain-unavailable");
+    let vault = temp.path().join("vault");
+    write(&vault.join("area.md"), "---\ntype: [[area]]\n---\n# Area\n");
+    write(
+        &vault.join("eat.md"),
+        concat!(
+            "---\ntype: [[album]]\nparent: \"[[area]]\"\n",
+            "tracks: [section]\n",
+            "record:\n  noun: place\n  label: Place\n  plural: restaurants\n",
+            "  fields:\n",
+            "    section:\n      required: true\n",
+            "      values:\n",
+            "        macros: {label: Macros, parent: what}\n",
+            "        what: {label: What, parent: macros}\n",
+            "---\n# eat\n",
+        ),
+    );
+    write(
+        &vault.join("eat/a.md"),
+        concat!(
+            "---\ntitle: Alpha\nparent: \"[[eat]]\"\nsection: what\n",
+            "claim: Alpha claim is long enough to count as featured prose for the card layout test fixture.\n---\n",
+            "Body for alpha.\n",
+        ),
+    );
+    write(
+        &vault.join("eat/tracks/section/what.md"),
+        concat!(
+            "---\ntype: [[track]]\nalbum: [[eat]]\n",
+            "track_field: section\ntrack_value: what\n",
+            "title: What\n---\n",
+        ),
+    );
+
+    let output = bob_command()
+        .arg("highlights")
+        .arg("create")
+        .arg("eat/tracks/section/what")
+        .arg("-M")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-d")
+        .env("BOB_NOW", "2026-10-16 12:00:00")
+        .env("BOB_PANDOC_COMMAND", "/definitely/missing/pandoc")
+        .output()
+        .expect("dry-run -M on a held-outline track");
+    assert_success(&output);
+    let report = stdout(&output);
+    assert!(
+        report.contains("warning:")
+            && report.contains("outline is held")
+            && report.contains("what_261016.pdf")
+            && !report.contains("eat_section_what_261016.pdf")
+            && report.contains("writes: none"),
+        "unavailable track -M must warn and use the ordinary stem:\n{report}"
+    );
+}
+
+#[test]
+fn track_plain_valid_keeps_album_qualified_name() {
+    let temp = TempDir::new("bob-cli-track-plain-valid");
+    let vault = temp.path().join("vault");
+    track_vault(&vault);
+
+    let output = bob_command()
+        .arg("highlights")
+        .arg("create")
+        .arg("eat/tracks/status/liked")
+        .arg("-M")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-d")
+        .env("BOB_NOW", "2026-10-16 12:00:00")
+        .env("BOB_PANDOC_COMMAND", "/definitely/missing/pandoc")
+        .output()
+        .expect("dry-run -M on a valid track");
+    assert_success(&output);
+    let report = stdout(&output);
+    assert!(
+        report.contains("eat_status_liked_261016.pdf")
+            && report.contains("writes: none"),
+        "valid track -M keeps the album-qualified name:\n{report}"
+    );
+}
+
+#[test]
 fn track_dry_run_prints_track_details_and_uses_track_default_name() {
     let temp = TempDir::new("bob-cli-track-dry-run");
     let vault = temp.path().join("vault");
