@@ -207,16 +207,14 @@ fn vault_sync_tunes_git_config_once_per_setting() {
             .count(),
         1
     );
-    if cfg!(target_os = "macos") {
-        assert_eq!(
-            first_output
-                .matches("enabled local git config core.fsmonitor=true")
-                .count(),
-            1
-        );
-    } else {
-        assert!(!first_output.contains("core.fsmonitor"));
-    }
+    // bob never turns Git's fsmonitor on, on any platform: macOS FSEvents
+    // hides deletions of the hard-linked files bob installs.
+    assert!(!first_output.contains("core.fsmonitor"));
+    assert_eq!(
+        local_git_config(&vault, "core.fsmonitor"),
+        None,
+        "an unset core.fsmonitor stays unset"
+    );
 
     write_file(&vault.join("second.md"), "second edit\n");
     let second = vault_sync_command(&vault, &temp)
@@ -227,6 +225,84 @@ fn vault_sync_tunes_git_config_once_per_setting() {
         !format_output(&second).contains("enabled local git config"),
         "already enabled settings should not be logged again:\n{}",
         format_output(&second)
+    );
+}
+
+/// The vault's local value for `key`, or `None` when it is unset.
+fn local_git_config(vault: &Path, key: &str) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(vault)
+        .args(["config", "--local", "--get", key])
+        .output()
+        .expect("run git config --get");
+    output
+        .status
+        .success()
+        .then(|| stdout(&output).trim().to_owned())
+}
+
+#[test]
+fn vault_sync_turns_off_an_fsmonitor_earlier_bob_enabled() {
+    let temp = TempDir::new("bob-cli-vault-sync-fsmonitor-off");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+    // Earlier bob versions set this on macOS. Git's macOS fsmonitor never
+    // sees a hard-linked file deleted, so those deletions never synced.
+    git_in(&vault, ["config", "--local", "core.fsmonitor", "true"]);
+
+    let first = vault_sync_command(&vault, &temp)
+        .output()
+        .expect("run fsmonitor-reset cycle");
+    assert_success(&first);
+    assert_eq!(
+        format_output(&first)
+            .matches("disabled local git config core.fsmonitor=false")
+            .count(),
+        1,
+        "{}",
+        format_output(&first)
+    );
+    assert_eq!(
+        local_git_config(&vault, "core.fsmonitor").as_deref(),
+        Some("false")
+    );
+
+    write_file(&vault.join("next.md"), "next edit\n");
+    let second = vault_sync_command(&vault, &temp)
+        .output()
+        .expect("run second cycle");
+    assert_success(&second);
+    assert!(
+        !format_output(&second).contains("core.fsmonitor"),
+        "a reset setting is not logged again:\n{}",
+        format_output(&second)
+    );
+}
+
+#[test]
+fn vault_sync_keeps_a_user_fsmonitor_hook_path() {
+    let temp = TempDir::new("bob-cli-vault-sync-fsmonitor-hook");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+    let hook = vault.join(".git/hooks/query-watchman");
+    write_executable(&hook, "#!/bin/sh\nexit 1\n");
+    git_in(
+        &vault,
+        ["config", "--local", "core.fsmonitor", path_str(&hook)],
+    );
+    write_file(&vault.join("first.md"), "first edit\n");
+
+    let output = vault_sync_command(&vault, &temp)
+        .output()
+        .expect("run cycle with an fsmonitor hook");
+    assert_success(&output);
+    assert!(
+        !format_output(&output).contains("core.fsmonitor"),
+        "{}",
+        format_output(&output)
+    );
+    assert_eq!(
+        local_git_config(&vault, "core.fsmonitor").as_deref(),
+        Some(path_str(&hook))
     );
 }
 

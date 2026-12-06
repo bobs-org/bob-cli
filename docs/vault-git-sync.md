@@ -62,10 +62,14 @@ child can hold `.git/HEAD.lock` while a later vault operation updates refs; runn
 maintenance in the foreground keeps those operations serialized.
 
 Each locked vault-sync cycle also enables any missing local performance settings:
-`core.untrackedCache=true` and `fetch.writeCommitGraph=true`, plus
-`core.fsmonitor=true` on macOS. It logs each setting only when it changes it. A clean
-vault with one of these settings missing takes one locked cycle to install it; later
-idle runs use the lock-free check.
+`core.untrackedCache=true` and `fetch.writeCommitGraph=true`. It never enables Git's
+fsmonitor: bob creates notes through a hard link, and on macOS Git's fsmonitor never sees
+such a note deleted, so the deletion would never sync. A vault whose local
+`core.fsmonitor` is `true`, as earlier bob versions set it on macOS, is reset to `false`
+and its fsmonitor daemon is stopped. A non-boolean `core.fsmonitor`, such as a hook
+path, is left alone. The cycle logs each setting only when it changes it. A clean vault
+with a setting to change takes one locked cycle to apply it; later idle runs use the
+lock-free check.
 
 Set the same options in each vault repository for Git commands that bypass bob. Run on
 athena, apollo, and the MacBook:

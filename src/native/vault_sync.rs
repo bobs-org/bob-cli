@@ -416,36 +416,55 @@ fn write_no_work_status_at(
     Ok(true)
 }
 
-fn desired_git_tuning_keys(is_macos: bool) -> Vec<&'static str> {
-    let mut keys = vec!["core.untrackedCache", "fetch.writeCommitGraph"];
-    if is_macos {
-        keys.push("core.fsmonitor");
-    }
-    keys
+/// Local Git settings each locked cycle converges the vault to.
+///
+/// `core.fsmonitor` is only ever turned off. Bob installs new notes with
+/// `hard_link(temp, target)` (a no-clobber create), and macOS FSEvents never
+/// reports deleting a file that was once hard-linked, so Git's builtin
+/// fsmonitor would hide those deletions from `git status` and `git add -A`
+/// and they would never sync. Earlier bob versions enabled it on macOS;
+/// this resets those vaults.
+const GIT_TUNING: [(&str, bool); 3] = [
+    ("core.untrackedCache", true),
+    ("fetch.writeCommitGraph", true),
+    ("core.fsmonitor", false),
+];
+
+/// Whether `key` must be rewritten to reach `want`.
+///
+/// A setting bob only turns off is left alone when it is unset or holds a
+/// non-boolean value (a `core.fsmonitor` hook path is the user's choice).
+fn git_tuning_differs(
+    vault: &Path,
+    child_env: &ChildEnv,
+    key: &str,
+    want: bool,
+) -> Result<bool, CycleError> {
+    let output = git_output(
+        vault,
+        child_env,
+        ["config", "--local", "--type=bool", "--get", key],
+    )?;
+    let enabled = match output.status.code() {
+        Some(0) => String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .eq_ignore_ascii_case("true"),
+        Some(1) => false,
+        Some(128) if !want => return Ok(false),
+        _ => {
+            return Err(CycleError::from_output("git config --get", output));
+        }
+    };
+    Ok(enabled != want)
 }
 
 fn git_tuning_needed(
     vault: &Path,
     child_env: &ChildEnv,
 ) -> Result<bool, CycleError> {
-    for key in desired_git_tuning_keys(cfg!(target_os = "macos")) {
-        let output = git_output(
-            vault,
-            child_env,
-            ["config", "--local", "--type=bool", "--get", key],
-        )?;
-        match output.status.code() {
-            Some(0)
-                if String::from_utf8_lossy(&output.stdout)
-                    .trim()
-                    .eq_ignore_ascii_case("true") => {}
-            Some(0) | Some(1) => return Ok(true),
-            _ => {
-                return Err(CycleError::from_output(
-                    "git config --get",
-                    output,
-                ));
-            }
+    for (key, want) in GIT_TUNING {
+        if git_tuning_differs(vault, child_env, key, want)? {
+            return Ok(true);
         }
     }
     Ok(false)
@@ -456,37 +475,19 @@ fn tune_git(
     child_env: &ChildEnv,
     options: &RunOptions,
 ) -> Result<(), CycleError> {
-    for key in desired_git_tuning_keys(cfg!(target_os = "macos")) {
-        let output = git_output(
-            vault,
-            child_env,
-            ["config", "--local", "--type=bool", "--get", key],
-        )?;
-        match output.status.code() {
-            Some(0)
-                if String::from_utf8_lossy(&output.stdout)
-                    .trim()
-                    .eq_ignore_ascii_case("true") =>
-            {
-                continue;
-            }
-            Some(0) | Some(1) => {
-                git_success(
-                    vault,
-                    child_env,
-                    ["config", "--local", key, "true"],
-                )?;
-                print_log(
-                    options,
-                    &format!("enabled local git config {key}=true"),
-                );
-            }
-            _ => {
-                return Err(CycleError::from_output(
-                    "git config --get",
-                    output,
-                ));
-            }
+    for (key, want) in GIT_TUNING {
+        if !git_tuning_differs(vault, child_env, key, want)? {
+            continue;
+        }
+        let value = if want { "true" } else { "false" };
+        git_success(vault, child_env, ["config", "--local", key, value])?;
+        let verb = if want { "enabled" } else { "disabled" };
+        print_log(options, &format!("{verb} local git config {key}={value}"));
+        if key == "core.fsmonitor" {
+            // Best effort: nothing queries the daemon once the setting is
+            // off, so stop it rather than leave it watching the vault.
+            // Platforms without the builtin daemon just report an error.
+            let _ = git_output(vault, child_env, ["fsmonitor--daemon", "stop"]);
         }
     }
     Ok(())
