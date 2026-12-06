@@ -205,7 +205,8 @@
 \newcommand{\BobFaintBegin}{\bgroup\color{BobFaint}}
 \newcommand{\BobFaintEnd}{\egroup}
 % Contents: kicker, two balanced columns, hanging titles with page numbers right.
-\newenvironment{BobContents}{\par\vspace{4pt}\begin{multicols}{2}\raggedcolumns}{\end{multicols}\par\vspace{4pt}}
+% multicol accepts a balance up to \maxbalancingoverflow above the page; shrinkable gaps absorb it before the column spills past the text block.
+\newenvironment{BobContents}{\par\vspace{4pt}\begin{multicols}{2}\raggedcolumns\setlength{\parskip}{5pt minus 1.5pt}}{\end{multicols}\par\vspace{4pt}}
 \newcommand{\BobContentsKicker}{\par\noindent\bgroup\BobLabelFont\fontsize{7.5pt}{10pt}\selectfont\color{BobNextWip}CONTENTS\egroup\par\vspace{2pt}}
 \newcommand{\BobContentsIndent}[1]{\hspace*{#1}\hangindent=\dimexpr#1+1.2em\relax\hangafter=1}
 \newcommand{\BobContentsGroupHang}{\BobContentsIndent{0em}}

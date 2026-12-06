@@ -1263,6 +1263,73 @@ struct IntroResult {
     walk_lines_removed: usize,
 }
 
+fn list_marker_prefix(line: &str) -> Option<(&str, &str)> {
+    let indent = line.len() - line.trim_start().len();
+    let trimmed = &line[indent..];
+    let bytes = trimmed.as_bytes();
+    let marker_end = match bytes.first().copied()? {
+        b'-' | b'*' | b'+'
+            if bytes.get(1).is_some_and(u8::is_ascii_whitespace) =>
+        {
+            1
+        }
+        b'0'..=b'9' => {
+            let digits_end = bytes
+                .iter()
+                .position(|byte| !byte.is_ascii_digit())
+                .unwrap_or(bytes.len());
+            if !matches!(bytes.get(digits_end), Some(b'.' | b')'))
+                || !bytes
+                    .get(digits_end + 1)
+                    .is_some_and(u8::is_ascii_whitespace)
+            {
+                return None;
+            }
+            digits_end + 1
+        }
+        _ => return None,
+    };
+    let after_marker = &trimmed[marker_end..];
+    let whitespace = after_marker
+        .bytes()
+        .take_while(u8::is_ascii_whitespace)
+        .count();
+    let prefix_end = indent + marker_end + whitespace;
+    Some((&line[..prefix_end], &line[prefix_end..]))
+}
+
+fn block_line_prefix(line: &str) -> Option<(&str, &str)> {
+    if let Some(prefix) = list_marker_prefix(line) {
+        return Some(prefix);
+    }
+    let indent = line.len() - line.trim_start().len();
+    let trimmed = &line[indent..];
+    let marker_end = match trimmed.as_bytes().first().copied()? {
+        b'>' => {
+            let after_marker = &trimmed[1..];
+            1 + after_marker
+                .bytes()
+                .take_while(u8::is_ascii_whitespace)
+                .count()
+        }
+        b'|' => {
+            let after_marker = &trimmed[1..];
+            1 + after_marker
+                .bytes()
+                .take_while(u8::is_ascii_whitespace)
+                .count()
+        }
+        _ => return None,
+    };
+    let prefix_end = indent + marker_end;
+    Some((&line[..prefix_end], &line[prefix_end..]))
+}
+
+fn indented_continuation_prefix(line: &str) -> Option<(&str, &str)> {
+    let indent = line.len() - line.trim_start().len();
+    (indent >= 2).then(|| (&line[..indent], &line[indent..]))
+}
+
 fn album_intro(
     album_text: &str,
     album_stem: &str,
@@ -1323,6 +1390,11 @@ fn album_intro(
         if line.trim() == intro_line.trim() {
             continue;
         }
+        if list_marker_prefix(line)
+            .is_some_and(|(_, content)| content.trim() == intro_line.trim())
+        {
+            continue;
+        }
         if is_walk_or_nav_line(line, album_stem) {
             walk_lines_removed += 1;
             continue;
@@ -1339,22 +1411,55 @@ fn album_intro(
     // Removes only whole sentences; drops a paragraph left empty.
     let mut filtered: Vec<String> = Vec::new();
     let mut index = 0;
+    let mut previous_was_block = false;
+    let mut fence_open = None;
     while index < kept.len() {
         let line = &kept[index];
-        if line.trim().is_empty()
-            || is_heading_line(line)
-            || fence_marker(line).is_some()
-        {
+        if let Some(marker) = fence_open {
             filtered.push(line.clone());
+            if closes_fence(line, marker) {
+                fence_open = None;
+            }
             index += 1;
+            previous_was_block = false;
             continue;
         }
-        // Collect one paragraph: consecutive non-blank, non-heading lines.
+        if let Some(marker) = fence_marker(line) {
+            filtered.push(line.clone());
+            fence_open = Some(marker);
+            index += 1;
+            previous_was_block = false;
+            continue;
+        }
+        if line.trim().is_empty() || is_heading_line(line) {
+            filtered.push(line.clone());
+            index += 1;
+            previous_was_block = false;
+            continue;
+        }
+        if let Some((prefix, content)) = block_line_prefix(line).or_else(|| {
+            previous_was_block
+                .then(|| indented_continuation_prefix(line))
+                .flatten()
+        }) {
+            let (cleaned, removed) =
+                strip_teaching_sentences(content, album_stem);
+            walk_lines_removed += removed;
+            if !cleaned.trim().is_empty() {
+                filtered.push(format!("{prefix}{cleaned}"));
+            }
+            index += 1;
+            previous_was_block = true;
+            continue;
+        }
+        // Collect one plain-prose paragraph. Block lines end it so Markdown
+        // list, quote, callout, and table structure stays intact.
         let mut end = index;
         while end < kept.len()
             && !kept[end].trim().is_empty()
             && !is_heading_line(&kept[end])
             && fence_marker(&kept[end]).is_none()
+            && block_line_prefix(&kept[end]).is_none()
         {
             end += 1;
         }
@@ -1373,6 +1478,7 @@ fn album_intro(
             filtered.push(cleaned);
         }
         index = end;
+        previous_was_block = false;
     }
     kept = filtered;
     // An empty `## Records` heading whose `[!records]` region was already
@@ -2369,6 +2475,164 @@ mod tests {
         assert!(
             edition.intro_text.contains("Add one with `Name @other/`"),
             "near-miss for another stem stays: {:?}",
+            edition.intro_text
+        );
+    }
+
+    #[test]
+    fn intro_keeps_list_items_separate_and_drops_bulleted_chrome() {
+        let fields = status_fields();
+        let mut album = album_note("eat", "restaurants", fields);
+        let chrome = render_intro("restaurants", "eat");
+        album.push_str(&format!(
+            "\n- {}\n- An authored list item stays separate.\n  Its continuation stays indented.\n",
+            chrome.trim()
+        ));
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", &album),
+            ("eat/a.md", &member("A", Some("to_try"), "", "Body.\n")),
+        ]);
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        assert!(
+            edition
+                .intro_text
+                .lines()
+                .any(|line| line == "- An authored list item stays separate."),
+            "authored list item keeps its own marker and line: {:?}",
+            edition.intro_text
+        );
+        assert!(
+            edition
+                .intro_text
+                .lines()
+                .any(|line| line == "  Its continuation stays indented."),
+            "list continuation keeps its indentation: {:?}",
+            edition.intro_text
+        );
+        assert!(
+            !edition.intro_text.contains("Track restaurants"),
+            "bulleted generated chrome is dropped: {:?}",
+            edition.intro_text
+        );
+        assert!(
+            !edition.intro_text.contains("\\-"),
+            "list items are not flattened into escaped markers: {:?}",
+            edition.intro_text
+        );
+    }
+
+    #[test]
+    fn intro_keeps_callout_lines_with_their_blockquote_prefixes() {
+        let fields = status_fields();
+        let mut album = album_note("eat", "restaurants", fields);
+        album.push_str("\n> [!note] Intro callout\n> An authored body line.\n");
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", &album),
+            ("eat/a.md", &member("A", Some("to_try"), "", "Body.\n")),
+        ]);
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        assert!(
+            edition
+                .intro_text
+                .lines()
+                .any(|line| line == "> [!note] Intro callout"),
+            "callout title keeps its prefix: {:?}",
+            edition.intro_text
+        );
+        assert!(
+            edition
+                .intro_text
+                .lines()
+                .any(|line| line == "> An authored body line."),
+            "blockquote body keeps its prefix: {:?}",
+            edition.intro_text
+        );
+    }
+
+    #[test]
+    fn intro_keeps_table_rows_separate() {
+        let fields = status_fields();
+        let mut album = album_note("eat", "restaurants", fields);
+        album.push_str(
+            "\n| Column | Value |\n| --- | --- |\n| Record | Authored value |\n",
+        );
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", &album),
+            ("eat/a.md", &member("A", Some("to_try"), "", "Body.\n")),
+        ]);
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        for row in [
+            "| Column | Value |",
+            "| --- | --- |",
+            "| Record | Authored value |",
+        ] {
+            assert!(
+                edition.intro_text.lines().any(|line| line == row),
+                "table row remains a separate block line: {:?}",
+                edition.intro_text
+            );
+        }
+    }
+
+    #[test]
+    fn intro_strips_teaching_sentence_inside_a_list_item() {
+        let fields = status_fields();
+        let mut album = album_note("eat", "restaurants", fields);
+        album.push_str(
+            "\n- Browse every record in [[eat.base]]. Authored detail stays.\n",
+        );
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", &album),
+            ("eat/a.md", &member("A", Some("to_try"), "", "Body.\n")),
+        ]);
+        let mut store = fixture.counting_store();
+        let edition = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+        )
+        .expect("load edition");
+        assert!(
+            edition
+                .intro_text
+                .lines()
+                .any(|line| line == "- Authored detail stays."),
+            "authored text keeps the list marker: {:?}",
+            edition.intro_text
+        );
+        assert!(
+            !edition.intro_text.contains("Browse every record"),
+            "teaching sentence is removed: {:?}",
             edition.intro_text
         );
     }

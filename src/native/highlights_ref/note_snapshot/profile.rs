@@ -2636,6 +2636,16 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
     }
 
     #[test]
+    fn bob_contents_definition_keeps_shrinkable_paragraph_gaps() {
+        assert!(
+            NOTE_HEADER.contains(
+                r"\newenvironment{BobContents}{\par\vspace{4pt}\begin{multicols}{2}\raggedcolumns\setlength{\parskip}{5pt minus 1.5pt}}"
+            ),
+            "BobContents keeps natural spacing and enough shrink to absorb balancing overflow"
+        );
+    }
+
+    #[test]
     fn nested_group_opener_never_runin_and_level_three_records_restyle() {
         let Some(pandoc) = super::super::super::create::pandoc_command() else {
             eprintln!("skipping nested album AST test: pandoc is required");
@@ -3055,6 +3065,84 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             let text = String::from_utf8_lossy(&out.stdout);
             assert!(!text.contains("Type 3"), "pdffonts Type 3: {text}");
         }
+    }
+
+    #[test]
+    fn album_contents_balance_renders_without_clipped_page_warning() {
+        if super::super::super::create::pandoc_command().is_none() {
+            eprintln!("skipping album balance render: pandoc is required");
+            return;
+        }
+        if std::process::Command::new("xelatex")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping album balance render: xelatex is required");
+            return;
+        }
+        if std::process::Command::new("pdftotext")
+            .arg("-v")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping album balance render: pdftotext is required");
+            return;
+        }
+        if skip_if_missing_note_profile_packages("album balance render") {
+            return;
+        }
+
+        // This uses 14 groups, 70 records, and two-line abstracts, matching
+        // the reported failure's Contents density. A development sweep of
+        // nearby sizes did not reproduce the original clipping, so this is
+        // retained as a real-render smoke test for the shrinkable layout.
+        let mut projected = String::from(
+            "---\ntitle: 'Album balance regression'\nbob-snapshot: true\nbob-kicker: 'ALBUM · TEST'\nbob-display-title: 'Album Balance Regression'\nbob-dek: 'Synthetic contents layout regression'\nbob-meta: []\nbob-stats: []\nbob-omitted: ''\nbob-snapshot-line: 'Synthetic album snapshot'\nbob-footer: 'Album Balance Regression'\nbob-glyph-table: glyphs.lua\nbob-return-links: true\nbob-kind: album\nbob-edition:\n  digest: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'\n  members: 70\n  sources: []\n---\n\nA synthetic album with enough described contents to exercise two-column balancing.\n\n::: {.bob-contents}\n\n[Fourteen described groups in album order.]{.bob-contents-rule}\n\n",
+        );
+        let abstract_text = "Each described section introduces a distinct topic and keeps its records together in the printed album contents.";
+        for group in 1..=14 {
+            let group_id = format!("grp-balance-{group:02}");
+            projected.push_str(&format!(
+                "- [Section {group:02}](#{group_id}) [{abstract_text}]{{.bob-contents-lede}}\n"
+            ));
+            for record in 1..=5 {
+                let record_id = format!("rec-balance-{group:02}-{record:02}");
+                projected.push_str(&format!(
+                    "  - [Record {group:02}-{record:02}](#{record_id})\n"
+                ));
+            }
+        }
+        projected.push_str(":::\n\n");
+        for group in 1..=14 {
+            let group_id = format!("grp-balance-{group:02}");
+            projected.push_str(&format!(
+                "# Section {group:02} {{#{group_id} .bob-group kicker=\"Section {group} of 14\"}}\n\n"
+            ));
+            for record in 1..=5 {
+                let record_id = format!("rec-balance-{group:02}-{record:02}");
+                projected.push_str(&format!(
+                    "## Record {group:02}-{record:02} {{#{record_id} .bob-record}}\n\n"
+                ));
+            }
+        }
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let scratch = temp.path().join("scratch");
+        fs::create_dir_all(&scratch).expect("scratch");
+        stage_synthetic_image(&scratch);
+        let filters = write_filters_for_render(&scratch);
+        let outcome =
+            render_note_pdf(&projected, &scratch, &filters, &test_meta())
+                .expect("synthetic album Contents renders without clipping");
+        assert!(
+            !outcome.warnings.iter().any(|warning| matches!(
+                warning,
+                NoteWarning::ClippedPage { .. }
+            )),
+            "Contents does not clip a page: {:?}",
+            outcome.warnings
+        );
     }
 
     #[test]
