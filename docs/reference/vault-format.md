@@ -452,51 +452,51 @@ into a hand-written stub. See [Prose sections](../prose.md#prose-sections-extrac
 
 ### Album notes
 
-An album is a vault-root `type: "[[album]]"` note; its stem names the folder
+Albums are vault-root `type: "[[album]]"` notes; the stem names the folder
 and route. `record.noun` names the kind; `record.fields` is optional.
-Choices accept `label`, `parent`, and `description`; records store flat keys.
+Choices accept `label`, `parent`, and `description`; records store keys, not paths.
 `walk_by` selects walk grouping, `index_group_by` selects index headings,
 and `index_by` / `index_facets` control subgroups and facets.
 
 `bob albums sync` repairs `[!records]` indexes, owner `[!albums]` catalogs,
 and record walks in one guarded commit.
-`bob albums create PARENT STEM -n NOUN -s SUMMARY` creates the album,
-starter Base, and catalogs. `title` wins over H1, alias, or stem;
+`bob albums create PARENT STEM -n NOUN -s SUMMARY` creates an album,
+Base, and catalogs. `title` wins over H1, alias, or stem;
 `bob albums tidy` migrates H1 titles.
 
 Contract: [Albums and record notes](../records.md).
 
 ### Album tracks
 
-`bob albums sync` writes `type: "[[track]]"` projections at
-`<album>/tracks/<field>/<ancestor keys…>/<key>.md`. `tracks: true` (default)
-selects every Choices field, a list selects fields, and `false` disables them.
+Tracks collect records in `type: "[[track]]"` pages at
+`<album>/tracks/<field>/<ancestor keys…>/<key>.md`; root choices omit ancestors.
+The album's top-level `tracks` selects all Choices fields (`true`, default),
+listed fields, or none (`false`).
 `parent` links to the parent track or album; `album`, `track_field`, and
-`track_value` identify membership. A description supplies `summary`.
-Parent pages include descendants. Source records own the content; edited
-tracks are held. Record inventories and task scans exclude tracks.
+`track_value` identify membership. The choice description supplies `summary`.
+Parents include descendant records. Only `bob albums sync` generates tracks;
+hand-edited pages stay unchanged. Record inventories and task scans exclude tracks.
 
 Contract: [Album tracks](../records.md#album-tracks).
 
 ### Record notes
 
-Record notes live at `<album>/<stem>.md` with `type: "[[record]]"`,
+Records live at `<album>/<stem>.md` with `type: "[[record]]"`,
 `parent: "[[<album>]]"`, `title`, schema fields, `created`, and no `#`
-title heading. Bullets live under `## Notes`. With `dated_notes: true`,
-new first-level notes use `- *YYYY-MM-DD HH:MM* — body`; valid
-stamps remain verbatim. `YYYY-MM-DD: body` backdates to `00:00`;
+title heading. Ordinary bullets live under `## Notes`. The album's
+`record.dated_notes: true` stamps new first-level notes as
+`- *YYYY-MM-DD HH:MM* — body`; valid stamps remain verbatim.
+`YYYY-MM-DD: body` backdates to `00:00`;
 `YYYY-MM-DD HH:MM: body` preserves the minute. Nested notes stay
-unstamped. Tidy restamps valid date-colon notes but leaves undated notes alone.
+unstamped. `bob records tidy` converts valid date-colon notes but leaves undated notes alone.
 
-The first body line [walks](../records.md#record-walk) previous/album/next
-in `walk_by` order, otherwise title order; a single record links only to its
+The first body line [links](../records.md#record-walk) previous/album/next
+in `walk_by` group order, otherwise title order; a single record links only to its
 album. Sync repairs missing and stale lines, leaving damaged lines untouched.
 
-`Ramen Nagi @eat/` plus its required field bullets creates
-`eat/ramen_nagi.md`; `@eat/ramen_nagi` updates fields and appends notes.
-Writes refresh indexes; creates refresh safe walk lines.
-`bob records show TYPE STEM` reads one record; tidy also removes empty Notes
-sections and redundant H1s.
+Capture's `@album/` creates records; `@album/stem` updates them. Writes refresh
+indexes; creates refresh safe walk lines. Tidy removes empty Notes sections and
+redundant H1s.
 
 Contract: [Albums and record notes](../records.md).
 
@@ -705,9 +705,10 @@ Contract: [Snoozed tasks](../snooze.md).
 
 ### Gaps section
 
-The trailing, optional `## Gaps` holds `- **HHMM** TEXT` rows with indented
-detail, no duration, and no effect on totals. Capture and reconcile move
-covered pins forward when a remaining stretch is proven; spent notes stay.
+The optional trailing `## Gaps` holds `- **HHMM** TEXT` rows with indented detail.
+The time pins a note to a gap, without affecting totals. Capture and reconcile
+can move covered pins to the gap's remaining unrecorded part; notes with no
+remaining gap stay.
 
 Contract: [Gap Notes](../gap-notes.md).
 

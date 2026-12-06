@@ -57,9 +57,9 @@ size)` cache keeps unchanged-note parsing cheap; there is no CLI snapshot TTL, s
 a just-written entry appears on the next call. Keystroke-driven callers may reuse
 a scan up to 30 seconds.
 
-Catalog reads leave vault files unchanged. Cache publication skips writes and
-temporary-file cleanup while vault maintenance owns the lock; the scan still
-returns its result.
+Catalog reads leave vault files unchanged. Cache writes and temporary-file
+cleanup are skipped while the same process holds the vault maintenance lock;
+the scan still returns its result.
 
 ## `bob logs list`
 
