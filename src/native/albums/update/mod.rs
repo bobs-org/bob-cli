@@ -17,6 +17,8 @@
 //!                {"label":"Liked","emoji":"💚","description":null}]}`
 //! - `{"op":"field.set","field":"status",
 //!    "set":{"required":true},"unset":[]}`
+//! - `{"op":"field.set","field":"section",
+//!    "set":{"numbered":true}}` (`unset:["numbered"]` clears the key)
 //! - `{"op":"field.move","field":"status","position":0}`
 //! - `{"op":"field.remove","field":"status"}`
 //! - `{"op":"choice.add","field":"status","label":"Regular",
@@ -37,7 +39,8 @@
 //!   `restore_key` and `restore_values`, `choice.add` accepts
 //!   `restore_value`. Each only creates an absent key, never renames,
 //!   and inverse field removals restore required/default/bounds (and
-//!   absent label/explicit suggest-false) through a follow-up `field.set`.
+//!   absent label/explicit suggest-false/authored numbered) through a
+//!   follow-up `field.set`.
 //!   `restore_values` preserves stored choice keys in declaration order
 //!   when they differ from their labels.
 //!   Inverse ops may also carry `restore: {"spans":[{"key_path":

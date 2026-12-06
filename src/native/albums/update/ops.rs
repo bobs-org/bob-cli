@@ -1028,6 +1028,7 @@ fn apply_field_set(
         "min",
         "max",
         "description",
+        "numbered",
     ];
     const ALLOWED_UNSET: &[&str] = &[
         "label",
@@ -1037,11 +1038,12 @@ fn apply_field_set(
         "min",
         "max",
         "description",
+        "numbered",
     ];
     for key in set.keys() {
         match key.as_str() {
             "label" | "required" | "suggest" | "default" | "min" | "max"
-            | "description" => {}
+            | "description" | "numbered" => {}
             "key" => {
                 let mut error = OpError::refusal(
                     "field_rename_prohibited",
@@ -1086,7 +1088,7 @@ fn apply_field_set(
     for key in unset {
         match key.as_str() {
             "label" | "required" | "suggest" | "default" | "min" | "max"
-            | "description" => {}
+            | "description" | "numbered" => {}
             "key" => {
                 let mut error = OpError::refusal(
                     "field_rename_prohibited",
@@ -1143,6 +1145,7 @@ fn apply_field_set(
     let prior_description = mapping_string(&field_map, "description");
     let prior_required = mapping_bool(&field_map, "required");
     let prior_suggest = mapping_bool(&field_map, "suggest");
+    let prior_numbered = mapping_bool(&field_map, "numbered");
     let prior_default = field_map
         .get(YamlValue::String("default".to_owned()))
         .cloned();
@@ -1166,6 +1169,9 @@ fn apply_field_set(
     }
     if let Some(value) = set.get("suggest") {
         require_json_bool(value, "suggest", index, Some(field))?;
+    }
+    if let Some(value) = set.get("numbered") {
+        require_json_bool(value, "numbered", index, Some(field))?;
     }
     if let Some(value) = set.get("min") {
         require_json_number(value, "min", index, Some(field))?;
@@ -1258,6 +1264,13 @@ fn apply_field_set(
                         .insert("suggest".to_owned(), JsonValue::Bool(prior));
                 }
                 None => inverse_unset.push("suggest".to_owned()),
+            },
+            "numbered" => match prior_numbered {
+                Some(prior) => {
+                    inverse_set
+                        .insert("numbered".to_owned(), JsonValue::Bool(prior));
+                }
+                None => inverse_unset.push("numbered".to_owned()),
             },
             "default" => match prior_default.clone() {
                 Some(prior) => {
@@ -1513,8 +1526,9 @@ fn apply_field_remove(
     // carries the original stored key even when it differs from the current
     // label, plus kind/list/suggest/position and stored choice identities
     // via `restore_values` so keys survive even when they differ from their
-    // labels. Required, default, bounds, absent label, and explicit
-    // suggest-false return through ordinary follow-up sets/unsets.
+    // labels. Required, default, bounds, absent label, explicit
+    // suggest-false, and authored numbered return through ordinary
+    // follow-up sets/unsets.
     let position = field_order(raw)
         .iter()
         .position(|key| key == field)
@@ -1527,6 +1541,7 @@ fn apply_field_remove(
     let list = mapping_bool(&field_map, "list").unwrap_or(false);
     let suggest_opt = mapping_bool(&field_map, "suggest");
     let suggest = suggest_opt.unwrap_or(false);
+    let numbered = mapping_bool(&field_map, "numbered");
     let required = mapping_bool(&field_map, "required");
     let default = field_map
         .get(YamlValue::String("default".to_owned()))
@@ -1585,6 +1600,11 @@ fn apply_field_remove(
     // Explicit suggest:false must stay distinct from absent.
     if suggest_opt == Some(false) {
         restore_set.insert("suggest".to_owned(), JsonValue::Bool(false));
+    }
+    // field.add does not take numbered, so both authored true and false
+    // restore through the follow-up field.set.
+    if let Some(numbered) = numbered {
+        restore_set.insert("numbered".to_owned(), JsonValue::Bool(numbered));
     }
     if let Some(required) = required {
         restore_set.insert("required".to_owned(), JsonValue::Bool(required));
@@ -5504,6 +5524,185 @@ fields:
             .unwrap()
             .description
             .is_none());
+    }
+
+    #[test]
+    fn numbered_set_unset_inverse_and_remove_restore() {
+        let raw = record_raw(
+            r#"
+noun: restaurant
+fields:
+  status:
+    label: Status
+    values:
+      to_try: To try
+      liked: Liked
+  location:
+    label: Location
+"#,
+        );
+        let (before_type, before_plural) = parse_type(&raw, "eat");
+        let (_vault, mut catalog) = empty_folder();
+        let folder = catalog.folder("eat").clone();
+        let inputs =
+            inputs_for(&raw, &before_type, before_plural.as_deref(), &folder);
+
+        let set_true = vec![Op::FieldSet {
+            field: "status".to_owned(),
+            set: HashMap::from([(
+                "numbered".to_owned(),
+                JsonValue::Bool(true),
+            )]),
+            unset: Vec::new(),
+        }];
+        let on = apply_ops(&set_true, &inputs).expect("numbered true");
+        assert_eq!(
+            on.after_type.field("status").expect("status").numbered,
+            Some(true)
+        );
+        assert!(on.after_type.field("status").expect("status").is_numbered());
+        match &on.inverse_ops[0] {
+            Op::FieldSet { set, unset, .. } => {
+                assert!(set.is_empty());
+                assert_eq!(unset, &["numbered".to_owned()]);
+            }
+            other => panic!("expected field.set inverse, got {other:?}"),
+        }
+        let (on_type, on_plural) = parse_type(&on.after_raw, "eat");
+        let on_inputs =
+            inputs_for(&on.after_raw, &on_type, on_plural.as_deref(), &folder);
+        let restored =
+            apply_ops(&on.inverse_ops, &on_inputs).expect("unset inverse");
+        assert_eq!(
+            restored
+                .after_type
+                .field("status")
+                .expect("status")
+                .numbered,
+            None
+        );
+
+        let set_false = vec![Op::FieldSet {
+            field: "status".to_owned(),
+            set: HashMap::from([(
+                "numbered".to_owned(),
+                JsonValue::Bool(false),
+            )]),
+            unset: Vec::new(),
+        }];
+        let off = apply_ops(&set_false, &inputs).expect("numbered false");
+        assert_eq!(
+            off.after_type.field("status").expect("status").numbered,
+            Some(false)
+        );
+        assert!(!off
+            .after_type
+            .field("status")
+            .expect("status")
+            .is_numbered());
+
+        let unset = vec![Op::FieldSet {
+            field: "status".to_owned(),
+            set: HashMap::new(),
+            unset: vec!["numbered".to_owned()],
+        }];
+        let cleared = apply_ops(&unset, &on_inputs).expect("unset numbered");
+        assert_eq!(
+            cleared.after_type.field("status").expect("status").numbered,
+            None
+        );
+
+        let text_error = apply_ops(
+            &[Op::FieldSet {
+                field: "location".to_owned(),
+                set: HashMap::from([(
+                    "numbered".to_owned(),
+                    JsonValue::Bool(true),
+                )]),
+                unset: Vec::new(),
+            }],
+            &inputs,
+        )
+        .expect_err("text numbered refuses");
+        assert_eq!(text_error.code, "invalid_schema");
+        assert!(
+            text_error
+                .message
+                .contains("numbered is only valid for choices fields"),
+            "{text_error:?}"
+        );
+
+        let non_bool = apply_ops(
+            &[Op::FieldSet {
+                field: "status".to_owned(),
+                set: HashMap::from([(
+                    "numbered".to_owned(),
+                    JsonValue::String("yes".to_owned()),
+                )]),
+                unset: Vec::new(),
+            }],
+            &inputs,
+        )
+        .expect_err("non-bool numbered refuses");
+        assert_eq!(non_bool.code, "envelope_wrong_type");
+
+        let list_raw = record_raw(
+            r#"
+noun: restaurant
+fields:
+  tags:
+    list: true
+    values:
+      spicy: Spicy
+      cheap: Cheap
+"#,
+        );
+        let (list_type, list_plural) = parse_type(&list_raw, "eat");
+        let list_inputs =
+            inputs_for(&list_raw, &list_type, list_plural.as_deref(), &folder);
+        let list_on = apply_ops(
+            &[Op::FieldSet {
+                field: "tags".to_owned(),
+                set: HashMap::from([(
+                    "numbered".to_owned(),
+                    JsonValue::Bool(true),
+                )]),
+                unset: Vec::new(),
+            }],
+            &list_inputs,
+        )
+        .expect("list choices accept numbered");
+        assert_eq!(
+            list_on.after_type.field("tags").expect("tags").numbered,
+            Some(true)
+        );
+
+        let removed = apply_ops(
+            &[Op::FieldRemove {
+                field: "status".to_owned(),
+            }],
+            &on_inputs,
+        )
+        .expect("remove numbered field");
+        assert!(removed.inverse_ops.iter().any(|op| matches!(
+            op,
+            Op::FieldSet { set, .. }
+                if set.get("numbered") == Some(&JsonValue::Bool(true))
+        )));
+        let (removed_type, removed_plural) =
+            parse_type(&removed.after_raw, "eat");
+        let removed_inputs = inputs_for(
+            &removed.after_raw,
+            &removed_type,
+            removed_plural.as_deref(),
+            &folder,
+        );
+        let undone = apply_ops(&removed.inverse_ops, &removed_inputs)
+            .expect("undo restore numbered");
+        assert_eq!(
+            undone.after_type.field("status").expect("status").numbered,
+            Some(true)
+        );
     }
 
     fn outlined_fixture() -> Mapping {

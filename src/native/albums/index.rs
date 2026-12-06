@@ -476,6 +476,7 @@ mod tests {
             min: None,
             max: None,
             description: None,
+            numbered: None,
         }
     }
 
@@ -491,6 +492,7 @@ mod tests {
             min: None,
             max: None,
             description: None,
+            numbered: None,
         }
     }
 
@@ -506,6 +508,7 @@ mod tests {
             min: None,
             max: None,
             description: None,
+            numbered: None,
         }
     }
 
@@ -521,6 +524,7 @@ mod tests {
             min: None,
             max: None,
             description: None,
+            numbered: None,
         }
     }
 
@@ -1323,6 +1327,7 @@ mod tests {
             min: None,
             max: None,
             description: None,
+            numbered: None,
         };
         let FieldKind::Choices(choices) = &field.kind else {
             unreachable!();
@@ -1570,6 +1575,7 @@ mod tests {
             min: None,
             max: None,
             description: None,
+            numbered: None,
         };
         let FieldKind::Choices(choices) = &invalid.kind else {
             unreachable!();

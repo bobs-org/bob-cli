@@ -832,6 +832,20 @@ mod tests {
             baseline,
             fingerprint(&SCHEMA.replace("liked: Like", "liked: Love"))
         );
+        assert_ne!(
+            baseline,
+            fingerprint(&SCHEMA.replace(
+                "        liked: Like\n",
+                "        liked: Like\n      numbered: true\n",
+            ))
+        );
+        assert_ne!(
+            baseline,
+            fingerprint(&SCHEMA.replace(
+                "        liked: Like\n",
+                "        liked: Like\n      numbered: false\n",
+            ))
+        );
     }
 
     #[test]

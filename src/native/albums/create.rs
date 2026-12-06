@@ -824,6 +824,7 @@ mod tests {
             min: None,
             max: None,
             description: None,
+            numbered: None,
         }];
         let legacy = ["lid".to_owned(), "source_*".to_owned()];
         let rendered = render_album_record_schema(

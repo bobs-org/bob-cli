@@ -495,6 +495,7 @@ fn valid_restore_key_path(path: &str) -> bool {
                     "max",
                     "values",
                     "description",
+                    "numbered",
                 ]
                 .contains(property)
         }
@@ -1388,6 +1389,24 @@ mod tests {
         )
         .expect_err("arbitrary path refuses");
         assert_eq!(forged.code, "envelope_wrong_type");
+
+        let numbered = parse_envelope(
+            r#"{"schema_version":1,"expect":"sha256:x","ops":[{"op":"field.set","field":"section","set":{"numbered":true},"restore":{"spans":[{"key_path":"record.fields.section.numbered","expected":"      numbered: true\n","prior":null}]}}]}"#,
+        )
+        .expect("numbered restore path parses");
+        assert_eq!(
+            numbered.restorations[0].as_ref().unwrap().spans[0].key_path,
+            "record.fields.section.numbered"
+        );
+    }
+
+    #[test]
+    fn field_add_does_not_take_numbered() {
+        let error = parse_envelope(
+            r#"{"schema_version":1,"expect":"sha256:x","ops":[{"op":"field.add","label":"Section","kind":"choices","numbered":true,"description":null,"choices":[{"label":"A","description":null}]}]}"#,
+        )
+        .expect_err("field.add numbered refuses");
+        assert_eq!(error.code, "envelope_unknown_key");
     }
 
     #[test]

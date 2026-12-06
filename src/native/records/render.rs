@@ -1996,6 +1996,7 @@ mod tests {
                     min: None,
                     max: None,
                     description: None,
+                    numbered: None,
                 },
                 RecordField {
                     key: "category".to_owned(),
@@ -2008,6 +2009,7 @@ mod tests {
                     min: None,
                     max: None,
                     description: None,
+                    numbered: None,
                 },
                 RecordField {
                     key: "location".to_owned(),
@@ -2020,6 +2022,7 @@ mod tests {
                     min: None,
                     max: None,
                     description: None,
+                    numbered: None,
                 },
                 RecordField {
                     key: "companions".to_owned(),
@@ -2032,6 +2035,7 @@ mod tests {
                     min: None,
                     max: None,
                     description: None,
+                    numbered: None,
                 },
                 RecordField {
                     key: "visited".to_owned(),
@@ -2044,6 +2048,7 @@ mod tests {
                     min: None,
                     max: None,
                     description: None,
+                    numbered: None,
                 },
                 RecordField {
                     key: "url".to_owned(),
@@ -2056,6 +2061,7 @@ mod tests {
                     min: None,
                     max: None,
                     description: None,
+                    numbered: None,
                 },
             ],
             legacy: vec!["lid".to_owned(), "source_*".to_owned()],
@@ -2101,6 +2107,7 @@ mod tests {
                     min: None,
                     max: None,
                     description: None,
+                    numbered: None,
                 },
                 RecordField {
                     key: "category".to_owned(),
@@ -2113,6 +2120,7 @@ mod tests {
                     min: None,
                     max: None,
                     description: None,
+                    numbered: None,
                 },
                 RecordField {
                     key: "url".to_owned(),
@@ -2125,6 +2133,7 @@ mod tests {
                     min: None,
                     max: None,
                     description: None,
+                    numbered: None,
                 },
             ],
             legacy: vec!["zorg_id".to_owned(), "source_*".to_owned()],

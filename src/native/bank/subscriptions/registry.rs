@@ -1074,6 +1074,7 @@ mod tests {
             min: None,
             max: None,
             description: None,
+            numbered: None,
         }
     }
 
@@ -1094,6 +1095,7 @@ mod tests {
             min: None,
             max: None,
             description: None,
+            numbered: None,
         }
     }
 

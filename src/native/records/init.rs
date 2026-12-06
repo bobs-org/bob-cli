@@ -175,6 +175,7 @@ mod tests {
                 min: None,
                 max: None,
                 description: None,
+                numbered: None,
             }],
             legacy: Vec::new(),
         }

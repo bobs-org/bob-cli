@@ -1037,6 +1037,7 @@ fn value_probe(
                     min: None,
                     max: None,
                     description: None,
+                    numbered: None,
                 }
             });
         let value_start = input.value_range.0;

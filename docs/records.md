@@ -613,7 +613,8 @@ a valid no-op.
   "ops": [
     { "op": "choice.add", "field": "status", "label": "Regular", "emoji": "🔁", "description": "Used for an ordinary repeat.", "position": 2 },
     { "op": "choice.add", "field": "section", "label": "Macros", "parent": "what", "description": null },
-    { "op": "choice.set", "field": "section", "value": "macros", "set": { "parent": "how", "description": "A section for reusable code." } }
+    { "op": "choice.set", "field": "section", "value": "macros", "set": { "parent": "how", "description": "A section for reusable code." } },
+    { "op": "field.set", "field": "section", "set": { "numbered": true } }
   ]
 }
 ```
@@ -649,7 +650,7 @@ convention, preserving unchanged combined labels.
 | `album.set` | `set` object with label, plural, dated_notes; optional `unset` array restoring the parser's absent/default state. Noun and legacy are not editable here. |
 | `walk_by.set` | Required `field`: a declared single-value choices field, or `null` to unset. Changes walk grouping and replans differing walk lines in the same transaction; the inverse restores the prior selection and authored top-level YAML span. |
 | `field.add` | label; optional kind (default text), list, suggest, and position; required field `description` (one sentence or explicit `null`). A missing `description` key refuses with `field_description_required`: one sentence saying what belongs in a `{noun}`'s `{label}` and how to decide it, or `null` to add it undescribed. Choices-kind additions supply a nonempty ordered `choices` array of label/emoji objects with a required `description` (string or explicit `null`); each may name `parent`. A missing choice description refuses with `choice_description_required`. Field description is checked before the field's choices. A new field is optional; a later `field.set` may make it required. |
-| `field.set` | field key plus `set` for label, required, suggest, default, min, max, and description, with optional `unset` property-name array (including `description`). Description strings are trimmed, must be nonblank and one line, and may exceed 140 characters with a report warning. Key, kind, list, and choices are not mutable through this op. Turning an outlined field into a list refuses `choice_parent_list_field`. Other list-shape changes refuse `list_change_prohibited`. |
+| `field.set` | field key plus `set` for label, required, suggest, default, min, max, description, and numbered, with optional `unset` property-name array (including `description` and `numbered`). Description strings are trimmed, must be nonblank and one line, and may exceed 140 characters with a report warning. `numbered` is a bool and is valid only on Choices fields. Key, kind, list, and choices are not mutable through this op. `field.add` does not take `numbered`. Turning an outlined field into a list refuses `choice_parent_list_field`. Other list-shape changes refuse `list_change_prohibited`. |
 | `field.move` | field key and position. |
 | `field.remove` | field key; allowed only when the complete scan proves filled = 0 and no retained explicit index reference names it. Its inverse `field.add` restores the field description directly, using `description: null` when the field was undescribed. |
 | `choice.add` | field key, label, optional emoji, required description (string or explicit `null`), optional `parent` choice key, and position. The field must already be choices-kind. A missing `description` key refuses with `choice_description_required`: one sentence saying what makes the choice and how it differs from its neighbours, or `null` to add it undescribed. A described or parented add writes a block mapping with `label` and each supplied `parent` or `description`. |
@@ -742,9 +743,9 @@ identity: `field.add` accepts `restore_key` and `restore_values` (stored
 choice keys in declaration order when they differ from their labels),
 `choice.add` accepts `restore_value`. Each only creates an absent key, goes
 through collision and schema validation, and cannot rename an existing key.
-Required, default, bounds, absent label, and explicit suggest-false return
-through ordinary inverse `field.set` operations after the optional field has
-been re-added. Normal inverse ops restore semantics and order; narrowly
+Required, default, bounds, absent label, explicit suggest-false, and authored
+`numbered` return through ordinary inverse `field.set` operations after the
+optional field has been re-added. Normal inverse ops restore semantics and order; narrowly
 scoped `restore.spans` entries preserve original quoting, comments, or absent
 keys with exact current (`expected`) and prior bytes (or null for an absent
 key) under schema key paths below `record`. Restoration of an absent entry is
@@ -891,6 +892,7 @@ Fields accept these options:
 | `label` | Display label; defaults from the field name. |
 | `min`, `max` | Inclusive numeric bounds for `number` fields. |
 | `description` | One sentence saying what belongs in the field and how to decide it. `field.add` requires it (a sentence, or explicit `null`); missing descriptions on existing fields warn. Choices also carry their own member descriptions beside `label` and `parent`. |
+| `numbered` | Choices-only. When `true`, that field's generated track outline headings (subtrack sections and member records) carry page-local numbers (`1.`, `3.4`). An absent key means off; explicit `false` is distinct from absent. Allowed on list and single-value Choices fields. Authored on any other field the album schema is invalid. Upgrade every host before writing `numbered:` into a vault album — an older bob rejects the unknown key and holds the album. |
 
 Property names shared by record types must use the same storage shape: text,
 choices, links, and URLs use string properties; dates and numbers have their own

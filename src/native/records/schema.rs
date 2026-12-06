@@ -43,6 +43,7 @@ const FIELD_KEYS: &[&str] = &[
     "description",
     "min",
     "max",
+    "numbered",
 ];
 /// Soft aim and hard warning threshold for choice and field descriptions.
 pub(crate) const DESCRIPTION_AIM: usize = 100;
@@ -394,6 +395,10 @@ pub(crate) struct RecordField {
     /// invalid YAML (non-string or multiline) and is omitted from JSON and
     /// the fingerprint.
     pub(crate) description: Option<String>,
+    /// Choices-only opt-in for page-local track outline numbers. Absent
+    /// is distinct from explicit `false` so update-protocol round trips
+    /// stay exact. The effective flag is [`RecordField::is_numbered`].
+    pub(crate) numbered: Option<bool>,
 }
 
 impl RecordField {
@@ -472,7 +477,16 @@ impl RecordField {
         {
             field["description"] = JsonValue::String(description.to_owned());
         }
+        if let Some(numbered) = self.numbered {
+            field["numbered"] = JsonValue::Bool(numbered);
+        }
         field
+    }
+
+    /// Effective numbered flag: authored `true` only. Absent and explicit
+    /// `false` both mean off, so a later default flip is a one-line change.
+    pub(crate) fn is_numbered(&self) -> bool {
+        self.numbered == Some(true)
     }
 }
 
@@ -534,6 +548,9 @@ pub(crate) fn album_schema_fingerprint(
                 effective_description(field.description.as_deref())
             {
                 parts.push(json!(description));
+            }
+            if let Some(numbered) = field.numbered {
+                parts.push(json!(["numbered", numbered]));
             }
             JsonValue::Array(parts)
         })
@@ -1438,6 +1455,14 @@ fn parse_field(
     }
     let description =
         mapping_get(field_map, "description").and_then(parse_description_value);
+    let numbered =
+        source_optional_authored_bool(field_map, "numbered", source)?;
+    if numbered.is_some() && !matches!(kind, FieldKind::Choices(_)) {
+        return Err(source.at("numbered").diagnostic(
+            RecordDiagnosticCode::InvalidFieldOption,
+            "numbered is only valid for choices fields",
+        ));
+    }
     let mut field = RecordField {
         key: key.to_owned(),
         label,
@@ -1449,6 +1474,7 @@ fn parse_field(
         min,
         max,
         description,
+        numbered,
     };
     if let Some(default_value) = mapping_get(field_map, "default") {
         if key == "status" {
@@ -2178,10 +2204,21 @@ fn source_optional_bool(
     default: bool,
     source: &RecordSchemaSource<'_>,
 ) -> Result<bool, RecordDiagnostic> {
+    Ok(
+        source_optional_authored_bool(mapping, name, source)?
+            .unwrap_or(default),
+    )
+}
+
+fn source_optional_authored_bool(
+    mapping: &Mapping,
+    name: &str,
+    source: &RecordSchemaSource<'_>,
+) -> Result<Option<bool>, RecordDiagnostic> {
     let Some(value) = mapping_get(mapping, name) else {
-        return Ok(default);
+        return Ok(None);
     };
-    value.as_bool().ok_or_else(|| {
+    value.as_bool().map(Some).ok_or_else(|| {
         source.at(name).diagnostic(
             RecordDiagnosticCode::InvalidFieldOption,
             format!("{name} must be a boolean; got {}", yaml_kind(value)),
@@ -2395,6 +2432,7 @@ mod tests {
             min,
             max,
             description: None,
+            numbered: None,
         }
     }
 
@@ -2495,6 +2533,8 @@ mod tests {
             ("nonstring choice label", "records:\n  sample:\n    dir: sample\n    label: Sample\n    fields:\n      value: {values: {one: false}}\n", RecordDiagnosticCode::InvalidChoice),
             ("nonboolean required", "records:\n  sample:\n    dir: sample\n    label: Sample\n    fields:\n      value: {required: yes}\n", RecordDiagnosticCode::InvalidFieldOption),
             ("nonboolean list", "records:\n  sample:\n    dir: sample\n    label: Sample\n    fields:\n      value: {list: 1}\n", RecordDiagnosticCode::InvalidFieldOption),
+            ("nonboolean numbered", "records:\n  sample:\n    dir: sample\n    label: Sample\n    fields:\n      value: {values: {a: A}, numbered: yes}\n", RecordDiagnosticCode::InvalidFieldOption),
+            ("numbered on text", "records:\n  sample:\n    dir: sample\n    label: Sample\n    fields:\n      value: {numbered: true}\n", RecordDiagnosticCode::InvalidFieldOption),
             ("blank label override", "records:\n  sample:\n    dir: sample\n    label: Sample\n    fields:\n      value: {label: ''}\n", RecordDiagnosticCode::InvalidFieldOption),
             ("invalid default kind", "records:\n  sample:\n    dir: sample\n    label: Sample\n    fields:\n      value: {default: false}\n", RecordDiagnosticCode::InvalidDefault),
             ("null default", "records:\n  sample:\n    dir: sample\n    label: Sample\n    fields:\n      value: {default: null}\n", RecordDiagnosticCode::InvalidDefault),
@@ -3263,5 +3303,85 @@ records:
             "{description: How to pick., values: {a: A, b: B}}",
         ));
         assert_ne!(undescribed, described_field);
+    }
+
+    #[test]
+    fn numbered_parses_on_choices_and_refuses_elsewhere() {
+        let absent = parse(&one_field("{values: {a: A}}")).unwrap();
+        assert_eq!(first_field(&absent).numbered, None);
+        assert!(!first_field(&absent).is_numbered());
+
+        let on = parse(&one_field("{numbered: true, values: {a: A}}")).unwrap();
+        assert_eq!(first_field(&on).numbered, Some(true));
+        assert!(first_field(&on).is_numbered());
+
+        let off =
+            parse(&one_field("{numbered: false, values: {a: A}}")).unwrap();
+        assert_eq!(first_field(&off).numbered, Some(false));
+        assert!(!first_field(&off).is_numbered());
+
+        let list =
+            parse(&one_field("{list: true, numbered: true, values: {a: A}}"))
+                .unwrap();
+        assert_eq!(first_field(&list).numbered, Some(true));
+        assert!(first_field(&list).is_numbered());
+
+        let non_bool =
+            parse(&one_field("{numbered: maybe, values: {a: A}}")).unwrap_err();
+        assert_eq!(non_bool.code, RecordDiagnosticCode::InvalidFieldOption);
+        assert!(
+            non_bool.message.contains("numbered must be a boolean"),
+            "{non_bool}"
+        );
+
+        for (name, yaml) in [
+            ("text", "{numbered: true}"),
+            ("text false", "{numbered: false}"),
+            ("date", "{numbered: true, values: date}"),
+            ("link", "{numbered: true, values: link}"),
+            ("url", "{numbered: true, values: url}"),
+            ("number", "{numbered: true, values: number}"),
+        ] {
+            let error = parse(&one_field(yaml)).unwrap_err();
+            assert_eq!(
+                error.code,
+                RecordDiagnosticCode::InvalidFieldOption,
+                "case: {name}"
+            );
+            assert!(
+                error
+                    .message
+                    .contains("numbered is only valid for choices fields"),
+                "case: {name}; {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn numbered_schema_json_and_fingerprint_are_authored_only() {
+        let absent = parse(&one_field("{values: {a: A}}")).unwrap();
+        let json = first_field(&absent).schema_json(None, 0, &[0]);
+        assert!(json.get("numbered").is_none());
+        let absent_fp = fingerprint_of(&one_field("{values: {a: A}}"));
+        assert_eq!(
+            absent_fp,
+            fingerprint_of(&one_field("{values: {a: {label: A}}}"))
+        );
+
+        let on = parse(&one_field("{numbered: true, values: {a: A}}")).unwrap();
+        let json = first_field(&on).schema_json(None, 0, &[0]);
+        assert_eq!(json["numbered"], true);
+        let on_fp =
+            fingerprint_of(&one_field("{numbered: true, values: {a: A}}"));
+        assert_ne!(absent_fp, on_fp);
+
+        let off =
+            parse(&one_field("{numbered: false, values: {a: A}}")).unwrap();
+        let json = first_field(&off).schema_json(None, 0, &[0]);
+        assert_eq!(json["numbered"], false);
+        let off_fp =
+            fingerprint_of(&one_field("{numbered: false, values: {a: A}}"));
+        assert_ne!(absent_fp, off_fp);
+        assert_ne!(on_fp, off_fp);
     }
 }
