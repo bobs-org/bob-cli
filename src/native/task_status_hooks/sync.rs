@@ -16,10 +16,12 @@ use super::super::project_dependencies::{
 use super::super::projects::edits::normalize_prj_is_blocked_tag;
 use super::super::task_complete::is_recurring_task_line;
 use super::snapshot_inputs;
-use crate::native::day_span::compute::DaySpanPolicy;
+use crate::native::day_span::adapter::adapt_contents;
+use crate::native::day_span::compute::{compute, DaySpanPolicy};
 use crate::native::gap_notes::{
     follow::{self, FollowScope},
     offer::format_colon,
+    sync::{self, SyncSettings},
 };
 use crate::native::ledger_place;
 use crate::native::pomodoro_homes::HomeResolver;
@@ -1482,7 +1484,7 @@ pub(super) fn plan_pending(
     // Repair Gap Notes against the final composed ledger. Moves are
     // structural and share this plan's guarded snapshot, recovery,
     // dry-run, and quiet-period write path.
-    let (gap_notes_moved, gap_note_boundary) = apply_gap_note_follow(
+    let gap_notes = apply_gap_note_follow(
         &mut compose,
         &daily_path,
         canonical_daily_path.as_ref(),
@@ -1491,7 +1493,7 @@ pub(super) fn plan_pending(
         anchor,
         planning_now,
     );
-    if let Some(boundary) = gap_note_boundary {
+    if let Some(boundary) = gap_notes.next_boundary {
         next_boundary = Some(
             next_boundary.map_or(boundary, |current| current.min(boundary)),
         );
@@ -1578,7 +1580,9 @@ pub(super) fn plan_pending(
             settled: settled_events,
             sorted_pomodoros,
             coalesced_pomodoros,
-            gap_notes_moved,
+            gap_notes_moved: gap_notes.moved,
+            gap_bullets_added: gap_notes.bullets_added,
+            gap_bullets_pruned: gap_notes.bullets_pruned,
             type_agreement,
             type_agreement_unrepaired,
             lock: LockTimings::default(),
@@ -1592,11 +1596,19 @@ pub(super) fn plan_pending(
     })
 }
 
+struct GapNoteFollowResult {
+    moved: Vec<GapNoteMoved>,
+    next_boundary: Option<DateTime<Utc>>,
+    bullets_added: Vec<GapBulletAdded>,
+    bullets_pruned: Vec<GapBulletPruned>,
+}
+
 /// Follow Gap Notes against the selected daily ledger's composed
 /// postimage, or its normalized contents when no write has been staged.
 /// The original bytes and composed postimage let the follow engine apply
 /// exact write-basis moves first and ledger-basis repairs to other covered
-/// notes. Any move makes the daily output structural.
+/// notes. Any move makes the daily output structural. Today's ledger then
+/// runs the empty-bullet planner; a bullets-only change still writes.
 fn apply_gap_note_follow(
     compose: &mut ComposeResult,
     daily_path: &Path,
@@ -1605,8 +1617,8 @@ fn apply_gap_note_follow(
     normalized_daily: &str,
     daily_date: NaiveDate,
     planning_now: NaiveDateTime,
-) -> (Vec<GapNoteMoved>, Option<DateTime<Utc>>) {
-    let daily_output_index = compose.outputs.iter().position(|output| {
+) -> GapNoteFollowResult {
+    let mut daily_output_index = compose.outputs.iter().position(|output| {
         output.path == daily_path
             || canonical_daily_path.is_some_and(|daily| {
                 output.path.canonicalize().ok().as_ref() == Some(daily)
@@ -1633,18 +1645,14 @@ fn apply_gap_note_follow(
         &policy,
         FollowScope::Repair,
     );
-    if planned.updated != daily_text {
-        if let Some(index) = daily_output_index {
-            compose.outputs[index].contents = planned.updated;
-            compose.outputs[index].structural_regrouping = true;
-        } else if planned.updated != daily_contents {
-            compose.outputs.push(ComposedOutput {
-                path: daily_path.to_path_buf(),
-                contents: planned.updated,
-                structural_regrouping: true,
-            });
-        }
-    }
+    daily_output_index = stage_daily_structural(
+        compose,
+        daily_output_index,
+        daily_path,
+        daily_contents,
+        &daily_text,
+        planned.updated.clone(),
+    );
     let moved = planned
         .moves
         .into_iter()
@@ -1660,7 +1668,99 @@ fn apply_gap_note_follow(
             basis: item.basis.as_str().to_string(),
         })
         .collect();
-    (moved, next_boundary)
+    let (bullets_added, bullets_pruned) = if daily_date == planning_now.date() {
+        apply_today_empty_bullets(
+            compose,
+            daily_output_index,
+            daily_path,
+            daily_contents,
+            normalized_daily,
+            &policy,
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    GapNoteFollowResult {
+        moved,
+        next_boundary,
+        bullets_added,
+        bullets_pruned,
+    }
+}
+
+fn stage_daily_structural(
+    compose: &mut ComposeResult,
+    daily_output_index: Option<usize>,
+    daily_path: &Path,
+    daily_contents: &str,
+    current: &str,
+    updated: String,
+) -> Option<usize> {
+    if updated == current {
+        return daily_output_index;
+    }
+    if let Some(index) = daily_output_index {
+        compose.outputs[index].contents = updated;
+        compose.outputs[index].structural_regrouping = true;
+        return Some(index);
+    }
+    if updated != daily_contents {
+        compose.outputs.push(ComposedOutput {
+            path: daily_path.to_path_buf(),
+            contents: updated,
+            structural_regrouping: true,
+        });
+        return Some(compose.outputs.len() - 1);
+    }
+    daily_output_index
+}
+
+fn apply_today_empty_bullets(
+    compose: &mut ComposeResult,
+    daily_output_index: Option<usize>,
+    daily_path: &Path,
+    daily_contents: &str,
+    normalized_daily: &str,
+    policy: &DaySpanPolicy,
+) -> (Vec<GapBulletAdded>, Vec<GapBulletPruned>) {
+    let Some(settings) = SyncSettings::load() else {
+        return (Vec::new(), Vec::new());
+    };
+    let current = daily_output_index
+        .map(|index| compose.outputs[index].contents.clone())
+        .unwrap_or_else(|| normalized_daily.to_string());
+    let day = compute(&adapt_contents(&current), policy);
+    let planned = sync::plan(&current, &day, settings);
+    if planned.is_noop() {
+        return (Vec::new(), Vec::new());
+    }
+    stage_daily_structural(
+        compose,
+        daily_output_index,
+        daily_path,
+        daily_contents,
+        &current,
+        planned.updated,
+    );
+    let added = planned
+        .added
+        .into_iter()
+        .map(|item| GapBulletAdded {
+            at: format_colon(item.at),
+            start: format_colon(item.start),
+            end: format_colon(item.end),
+            minutes: item.minutes,
+        })
+        .collect();
+    let pruned = planned
+        .pruned
+        .into_iter()
+        .map(|item| GapBulletPruned {
+            at: format_colon(item.at),
+            reason: item.reason.to_string(),
+        })
+        .collect();
+    (added, pruned)
 }
 
 /// Earliest future start of a valid open timed row that today's follow

@@ -68,10 +68,29 @@ fn audit_tasks() -> String {
     .to_string()
 }
 
-/// Everything from the `## Snoozed` heading to end of file.
+/// The Snoozed section plus the sentinel, excluding a trailing `## Gaps`
+/// that capture and reconcile may append last (empty-bullet planner).
 fn snoozed_tail(daily: &str) -> &str {
     let start = daily.find("## Snoozed").expect("Snoozed section");
-    &daily[start..]
+    strip_trailing_gaps_section(&daily[start..])
+}
+
+fn strip_trailing_gaps_section(text: &str) -> &str {
+    for heading in ["\n## Gaps\n", "\r\n## Gaps\r\n"] {
+        if let Some(index) = text.find(heading) {
+            return &text[..index];
+        }
+    }
+    text
+}
+
+fn strip_trailing_gaps_bytes(text: &[u8]) -> &[u8] {
+    for heading in [b"\n## Gaps\n".as_slice(), b"\r\n## Gaps\r\n".as_slice()] {
+        if let Some(index) = find_bytes_optional(text, heading) {
+            return &text[..index];
+        }
+    }
+    text
 }
 
 fn read_daily(daily: &Path) -> String {
@@ -218,8 +237,10 @@ fn capture_link_preserves_trailing_snoozed_crlf() {
     assert_success(&output);
     let after = fs::read(&daily).expect("read raw daily");
     let marker = b"## Snoozed";
-    let before_tail = &before[find_bytes(&before, marker)..];
-    let after_tail = &after[find_bytes(&after, marker)..];
+    let before_tail =
+        strip_trailing_gaps_bytes(&before[find_bytes(&before, marker)..]);
+    let after_tail =
+        strip_trailing_gaps_bytes(&after[find_bytes(&after, marker)..]);
     assert_eq!(
         before_tail, after_tail,
         "CRLF Snoozed tail must be byte-identical"
@@ -227,10 +248,13 @@ fn capture_link_preserves_trailing_snoozed_crlf() {
 }
 
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> usize {
+    find_bytes_optional(haystack, needle).expect("Snoozed marker")
+}
+
+fn find_bytes_optional(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
-        .expect("Snoozed marker")
 }
 
 #[test]
@@ -287,8 +311,12 @@ fn reconcile_preserves_duplicate_nested_and_history_rows_for_lf_and_crlf() {
         let after_first = fs::read(&daily).unwrap();
         let marker = b"## Snoozed";
         let before_bytes = before.as_bytes();
-        let before_tail = &before_bytes[find_bytes(before_bytes, marker)..];
-        let after_tail = &after_first[find_bytes(&after_first, marker)..];
+        let before_tail = strip_trailing_gaps_bytes(
+            &before_bytes[find_bytes(before_bytes, marker)..],
+        );
+        let after_tail = strip_trailing_gaps_bytes(
+            &after_first[find_bytes(&after_first, marker)..],
+        );
         assert_eq!(after_tail, before_tail, "{name} Snoozed bytes");
         assert_eq!(
             after_first.iter().filter(|byte| **byte == b'\r').count(),

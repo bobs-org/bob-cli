@@ -30,6 +30,20 @@ impl SyncSettings {
         }
     }
 
+    /// Load from the process config. Missing files use the defaults;
+    /// a parse or read failure returns `None` so a hook can skip
+    /// rather than fail the parent command.
+    pub(crate) fn load() -> Option<Self> {
+        let gaps = crate::native::config::load_gaps_config(
+            &crate::native::config::config_path(),
+        )
+        .ok()?;
+        Some(Self {
+            track_empty: gaps.track_empty,
+            note_prompt: gaps.note_prompt,
+        })
+    }
+
     /// Hooks and `bob gaps sync` insert only when tracking is on.
     pub(crate) fn tracking(self) -> bool {
         self.track_empty && self.note_prompt.minutes().is_some()

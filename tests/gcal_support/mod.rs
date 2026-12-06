@@ -103,7 +103,9 @@ impl GcalEnv {
         let config = dir.path().join("config.yml");
         fs::write(
             &config,
-            format!("gcal:\n  account: {ACCOUNT}\n  writer: {HOST}\n"),
+            format!(
+                "gaps:\n  track_empty: false\ngcal:\n  account: {ACCOUNT}\n  writer: {HOST}\n"
+            ),
         )
         .expect("write gcal config");
         Self { dir, vault, config }
@@ -200,6 +202,14 @@ impl GcalEnv {
     }
 
     pub(crate) fn write_config(&self, text: &str) {
+        // Gcal fixtures are unrelated to empty-gap-bullet hooks; opting
+        // out avoids rewriting every daily-note golden. Tests that mean
+        // the hook set `gaps.track_empty: true` themselves.
+        let text = if text.contains("track_empty:") {
+            text.to_string()
+        } else {
+            format!("gaps:\n  track_empty: false\n{text}")
+        };
         fs::write(&self.config, text).expect("write gcal config");
     }
 

@@ -788,6 +788,8 @@ fn capture_pomodoro_note_reports_running_entry_block() {
             "- [x] (**0800-0830** [t:: 30m]) — DONE\n",
             "- [ ] (**0900-0930** [t:: 30m]) — RUN\n",
             "  - quick note\n",
+            "\n## Gaps\n\n",
+            "- **0830**\n",
         )
     );
     assert_pomodoro_blocks_cover_changes(day_before, &day_after, &json);

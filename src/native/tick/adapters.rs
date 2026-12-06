@@ -849,6 +849,8 @@ pub(super) fn tasks(output: &RawRunOutput, reason: &str) -> Adapted {
         "sorted_pomodoros",
         "coalesced_pomodoros",
         "gap_notes_moved",
+        "gap_bullets_added",
+        "gap_bullets_pruned",
     ] {
         total += value
             .get(key)
@@ -1574,6 +1576,32 @@ mod tests {
                     "minutes": 50,
                     "open": false,
                     "basis": "ledger"
+                }]
+            })
+            .to_string()
+            .into_bytes(),
+            stderr: Vec::new(),
+            timed_out: false,
+            interrupted: false,
+            stdout_truncated: false,
+            output_incomplete: false,
+        };
+        let adapted = tasks(&output, "due");
+        assert_eq!(adapted.outcome, Outcome::Ok);
+        assert_eq!(adapted.summary, "1 status change");
+    }
+
+    #[test]
+    fn tasks_summary_counts_gap_bullets() {
+        let output = RawRunOutput {
+            status: Some(0),
+            stdout: serde_json::json!({
+                "ok": true,
+                "gap_bullets_added": [{
+                    "at": "10:00",
+                    "start": "10:00",
+                    "end": "12:00",
+                    "minutes": 120
                 }]
             })
             .to_string()

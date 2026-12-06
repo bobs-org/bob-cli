@@ -498,15 +498,19 @@ fn capture(
             request.jump_offer.as_deref(),
         ),
     };
-    let (gap_note_moves, gap_note_follow_warnings) =
-        gap_note::apply_follow(&mut batch, &request);
+    let follow = gap_note::apply_follow(&mut batch, &request);
     let gap_note_written = gap_note::stage_gap_note(&mut batch, &request)?;
+    gap_note::stage_empty_bullets(
+        &mut batch,
+        &request,
+        follow.after_day.as_ref(),
+    );
     let (gap_note_json, gap_note_warnings) = gap_note::finish_gap_note(
         &batch,
         &request,
         gap_note_written,
-        gap_note_moves,
-        gap_note_follow_warnings,
+        follow.moves,
+        follow.warnings,
     );
     let cancels_project = batch.items.iter().any(|item| {
         item.result.relation_cancels.iter().any(|cancel| {

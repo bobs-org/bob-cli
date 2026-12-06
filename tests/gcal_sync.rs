@@ -6502,3 +6502,155 @@ fn force_dry_run_previews_departed_removal() {
     assert_eq!(today_note(&env), before_note);
     assert_eq!(journal_lines(&env).len(), before_journal.len());
 }
+
+fn enable_empty_gap_bullets(env: &GcalEnv) {
+    env.write_config(
+        "timezone: America/New_York\n\
+         gaps:\n  track_empty: true\n\
+         gcal:\n  account: you@example.com\n  writer: test-host\n  colors:\n    tomato: job\n",
+    );
+}
+
+fn ended_gap_event(id: &str, title: &str, start: &str, end: &str) -> Value {
+    json!({
+        "id": id,
+        "summary": title,
+        "status": "confirmed",
+        "eventType": "default",
+        "start": {"dateTime": start},
+        "end": {"dateTime": end},
+        "htmlLink": format!("https://calendar.google.com/event?eid={id}"),
+        "organizer": {"self": true},
+        "attendees": [{"self": true, "responseStatus": "accepted"}],
+    })
+}
+
+#[test]
+fn today_sync_that_rewrites_the_note_inserts_empty_gap_bullets() {
+    let env = GcalEnv::new("bob-cli-gcal-sync-gap-bullet-today");
+    prepare(&env);
+    enable_empty_gap_bullets(&env);
+    fs::write(
+        env.vault().join("2026/20261030.md"),
+        "# Friday 2026-10-30\n\n## Pomodoros\n\n- [x] (**0800-0830** [t:: 30m]) — BUILD\n",
+    )
+    .expect("today with a morning session");
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(&events_envelope(vec![ended_gap_event(
+        "swings",
+        "Swings",
+        "2026-10-30T10:00:00-04:00",
+        "2026-10-30T10:15:00-04:00",
+    )]));
+
+    let dry = sync_output(&env, &fake, &["-d"]);
+    assert_eq!(dry.status.code(), Some(0), "{}", stderr(&dry));
+    assert!(
+        stdout(&dry).contains("- **0830**"),
+        "dry-run diff shows the bullet:\n{}",
+        stdout(&dry)
+    );
+    assert!(
+        !today_note(&env).contains("- **0830**"),
+        "dry-run writes nothing"
+    );
+
+    let output = sync_output(&env, &fake, &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let note = today_note(&env);
+    assert!(
+        note.lines().any(|line| line.trim() == "- **0830**"),
+        "today gcal rewrite inserts the unnoted gap bullet:\n{note}"
+    );
+}
+
+#[test]
+fn yesterday_sync_that_rewrites_the_note_inserts_empty_gap_bullets() {
+    let env = GcalEnv::new("bob-cli-gcal-sync-gap-bullet-yesterday");
+    prepare(&env);
+    enable_empty_gap_bullets(&env);
+    write_daily_note(
+        &env,
+        "2026-10-29",
+        "# Thursday 2026-10-29\n\n## Pomodoros\n\n- [x] (**0800-0830** [t:: 30m]) — BUILD\n",
+    );
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(&events_envelope(vec![ended_gap_event(
+        "yesterday-swings",
+        "Swings",
+        "2026-10-29T10:00:00-04:00",
+        "2026-10-29T10:15:00-04:00",
+    )]));
+
+    let output = sync_output(&env, &fake, &["-D", "yesterday"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let note = fs::read_to_string(env.vault().join("2026/20261029.md"))
+        .expect("yesterday");
+    assert!(
+        note.lines().any(|line| line.trim() == "- **0830**"),
+        "yesterday gcal rewrite inserts the unnoted gap bullet:\n{note}"
+    );
+}
+
+#[test]
+fn older_than_yesterday_sync_does_not_insert_empty_gap_bullets() {
+    let env = GcalEnv::new("bob-cli-gcal-sync-gap-bullet-older");
+    prepare(&env);
+    enable_empty_gap_bullets(&env);
+    write_daily_note(
+        &env,
+        "2026-10-28",
+        "# Wednesday 2026-10-28\n\n## Pomodoros\n\n- [x] (**0800-0830** [t:: 30m]) — BUILD\n",
+    );
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(&events_envelope(vec![ended_gap_event(
+        "older-swings",
+        "Swings",
+        "2026-10-28T10:00:00-04:00",
+        "2026-10-28T10:15:00-04:00",
+    )]));
+
+    let output = sync_output(&env, &fake, &["-D", "2026-10-28"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let note = fs::read_to_string(env.vault().join("2026/20261028.md"))
+        .expect("older day");
+    assert!(note.contains("## Events"), "{note}");
+    assert!(
+        !note.contains("## Gaps")
+            && !note.lines().any(|line| line.trim() == "- **0830**"),
+        "days older than yesterday stay untouched by the bullet hook:\n{note}"
+    );
+}
+
+#[test]
+fn unchanged_today_does_not_write_because_of_bullets() {
+    let env = GcalEnv::new("bob-cli-gcal-sync-gap-bullet-unchanged");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(&events_envelope(vec![ended_gap_event(
+        "swings",
+        "Swings",
+        "2026-10-30T10:00:00-04:00",
+        "2026-10-30T10:15:00-04:00",
+    )]));
+    fs::write(
+        env.vault().join("2026/20261030.md"),
+        "# Friday 2026-10-30\n\n## Pomodoros\n\n- [x] (**0800-0830** [t:: 30m]) — BUILD\n",
+    )
+    .expect("today with a morning session");
+    assert_eq!(sync_output(&env, &fake, &[]).status.code(), Some(0));
+    let after_first = today_note(&env);
+    assert!(
+        !after_first.contains("## Gaps"),
+        "default gcal fixtures opt out of empty bullets:\n{after_first}"
+    );
+
+    enable_empty_gap_bullets(&env);
+    let second = sync_output(&env, &fake, &[]);
+    assert_eq!(second.status.code(), Some(0), "{}", stderr(&second));
+    assert_eq!(
+        today_note(&env),
+        after_first,
+        "an in-sync day never writes because of bullets"
+    );
+}

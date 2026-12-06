@@ -158,9 +158,9 @@ path for opting out.
 | Writer | When | Days |
 | --- | --- | --- |
 | `bob gaps sync` | explicit | today, `-D`, or `-r` existing notes |
-| capture | next phase | today |
-| `bob task reconcile` | next phase | today |
-| `bob gcal sync` | next phase | today and yesterday |
+| capture | after follow and `-g`, when today's day file is already staged and changed (including dry-run previews) | today |
+| `bob task reconcile` | after Gap Note follow, including a bullets-only write that heals a hand-deleted row | today |
+| `bob gcal sync` | after every `plan_with_clock` that already rewrites the note (initial and locked re-plan); dry-run diffs include the bullets; an unchanged day never writes because of them | today and yesterday |
 
 ## Configuration
 
@@ -436,7 +436,11 @@ so it commits atomically. It reuses the before/after joins that
 `gap_note_covered` already computes and reuses the post-write day for
 move receipts, so the lane gains no extra day-span work. Each
 `moved[].line` names the row in the final committed file, after any
-`-g` row sorted above it.
+`-g` row sorted above it. After follow and `-g`, capture runs the
+empty-bullet planner on that same post-write day span: a start that
+settles a gap leaves `- **HHMM**` on disk when the offer is skipped, and
+`-g` on that pin transforms the row so no bullet remains. The planner
+does not add capture JSON or human output.
 
 Human output prints one dim line per move after the success lines and
 before the offer hint: `◦ gap note 11:55 → 12:10 · More procrastinating

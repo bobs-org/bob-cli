@@ -676,6 +676,8 @@ fn capture_pomodoro_start_moves_to_current_slot_screenshot_repro() {
             "\t- [[#^gtd]]\n",
             "- [ ] () — SASE\n",
             "\t- [[sase#^recovery-panel]]\n",
+            "\n## Gaps\n\n",
+            "- **0805**\n",
         )
         .to_string()
     }
@@ -1070,6 +1072,8 @@ fn capture_pomodoro_start_batch_adjusts_moved_entry() {
             "\t- [[#^gtd]]\n",
             "- [ ] () — SASE\n",
             "\t- [[sase#^recovery-panel]]\n",
+            "\n## Gaps\n\n",
+            "- **0805**\n",
         )
     );
 }

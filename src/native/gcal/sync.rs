@@ -33,7 +33,11 @@ use super::{
 };
 use crate::native::{
     capture::{write_staged_files, CaptureFailureKind, StagedTextFile},
-    env as bob_env, ob,
+    day_span::adapter::adapt_contents,
+    day_span::compute::{compute, DaySpanPolicy},
+    env as bob_env,
+    gap_notes::sync::{self, SyncSettings},
+    ob,
     pomodoro::pomodoros_section_range,
     pomodoro_homes::{DiskHomeSource, HomeResolver, HomeSource},
     pref_journal,
@@ -543,7 +547,7 @@ fn sync_day(
     let lifecycle =
         resolve_absent(&snapshot, &occurrences, active_journal, &day, config)?;
 
-    let plan = plan::plan_with_clock(
+    let mut plan = plan::plan_with_clock(
         &plan::SyncPlanInput {
             contents: &contents,
             is_today,
@@ -562,6 +566,7 @@ fn sync_day(
         Some(daily_rel.as_path()),
         Some(&mut *resolver),
     );
+    apply_empty_gap_bullets(&mut plan, &contents, day, now.date(), now);
 
     if args.dry_run {
         let diff = unified_diff(&contents, &plan.contents, &display_path);
@@ -730,6 +735,13 @@ fn sync_day(
                     Some(daily_rel.as_path()),
                     Some(&mut *resolver),
                 );
+                apply_empty_gap_bullets(
+                    &mut plan,
+                    &current,
+                    day,
+                    now.date(),
+                    now,
+                );
                 let reset_record =
                     reset.as_ref().is_some_and(|reset| reset.had_state);
                 if !plan.changed && !reset_record {
@@ -858,6 +870,44 @@ pub(super) fn apply_note_day(
         report.warnings,
         waiting,
     ))
+}
+
+/// Piggyback empty gap bullets onto a note rewrite for today or
+/// yesterday. Journal-only `changed` runs leave the note alone, so an
+/// in-sync day never writes because of bullets.
+fn apply_empty_gap_bullets(
+    plan: &mut plan::SyncPlan,
+    original: &str,
+    day: NaiveDate,
+    today: NaiveDate,
+    now: chrono::NaiveDateTime,
+) {
+    if !plan.changed || plan.contents == original {
+        return;
+    }
+    let yesterday = today.pred_opt();
+    let is_today = day == today;
+    if !is_today && yesterday != Some(day) {
+        return;
+    }
+    let Some(settings) = SyncSettings::load() else {
+        return;
+    };
+    let policy = if is_today {
+        DaySpanPolicy::today(
+            day,
+            i64::from(now.hour()) * 60 + i64::from(now.minute()),
+            None,
+        )
+    } else {
+        DaySpanPolicy::past(day)
+    };
+    let span = compute(&adapt_contents(&plan.contents), &policy);
+    let planned = sync::plan(&plan.contents, &span, settings);
+    if planned.is_noop() {
+        return;
+    }
+    plan.contents = planned.updated;
 }
 
 fn waiting(

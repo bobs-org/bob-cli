@@ -48,7 +48,9 @@ pub(super) fn print_human_result(result: &SyncResult) {
         + result.settled.len()
         + result.sorted_pomodoros.len()
         + result.coalesced_pomodoros.len()
-        + result.gap_notes_moved.len();
+        + result.gap_notes_moved.len()
+        + result.gap_bullets_added.len()
+        + result.gap_bullets_pruned.len();
     let prefix = if result.dry_run {
         styler.success_prefix(true)
     } else {
@@ -158,6 +160,7 @@ pub(super) fn print_human_result(result: &SyncResult) {
     print_settled_section(result);
     print_sorted_pomodoros_section(result);
     print_gap_notes_moved_section(&styler, result);
+    print_gap_bullets_section(&styler, result);
     print_coalesced_section(result);
     print_type_agreement_section(result);
     print_dependency_projection_sections(&styler, result);
@@ -349,6 +352,34 @@ pub(super) fn print_gap_notes_moved_section(
             item.from, item.at, item.text
         );
     }
+}
+
+pub(super) fn print_gap_bullets_section(styler: &Styler, result: &SyncResult) {
+    let added = result.gap_bullets_added.len();
+    let pruned = result.gap_bullets_pruned.len();
+    if added == 0 && pruned == 0 {
+        return;
+    }
+    let mut parts = Vec::new();
+    if added > 0 {
+        let verb = if result.dry_run { "would add" } else { "added" };
+        let noun = if added == 1 {
+            "empty gap bullet"
+        } else {
+            "empty gap bullets"
+        };
+        parts.push(format!("{verb} {added} {noun}"));
+    }
+    if pruned > 0 {
+        let verb = if result.dry_run {
+            "would prune"
+        } else {
+            "pruned"
+        };
+        parts.push(format!("{verb} {pruned}"));
+    }
+    println!();
+    println!("    {}", styler.dim(&format!("◦ {}", parts.join(" · "))));
 }
 
 pub(super) fn print_coalesced_section(result: &SyncResult) {

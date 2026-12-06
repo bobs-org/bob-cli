@@ -326,6 +326,10 @@ pub(super) struct SyncResult {
     pub(super) sorted_pomodoros: Vec<SortedPomodoro>,
     pub(super) coalesced_pomodoros: Vec<CoalescedPomodoro>,
     pub(super) gap_notes_moved: Vec<GapNoteMoved>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) gap_bullets_added: Vec<GapBulletAdded>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) gap_bullets_pruned: Vec<GapBulletPruned>,
     pub(super) type_agreement: Vec<TypeAgreementRename>,
     pub(super) type_agreement_unrepaired: Vec<TypeAgreementUnrepaired>,
     /// Additive lock timings for this invocation. Dry-run and failures
@@ -412,6 +416,22 @@ pub(super) struct GapNoteMoved {
     pub(super) minutes: i64,
     pub(super) open: bool,
     pub(super) basis: String,
+}
+
+/// One empty gap bullet the today-only planner inserted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct GapBulletAdded {
+    pub(super) at: String,
+    pub(super) start: String,
+    pub(super) end: String,
+    pub(super) minutes: i64,
+}
+
+/// One childless empty gap bullet the today-only planner pruned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct GapBulletPruned {
+    pub(super) at: String,
+    pub(super) reason: String,
 }
 
 /// One settled off-clock Event Task: the completed event row plus the

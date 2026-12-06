@@ -337,6 +337,14 @@ copies, and dry-run behavior apply. Reconcile reports moves only; it does not
 repeat unprovable notes on each tick. A second run after a successful move is
 a no-op.
 
+On today's ledger only, the empty-bullet planner then runs on the composed
+daily text. A bullets-only change still writes (it re-inserts a hand-deleted
+childless bullet on an unnoted gap) and is structural. Human output prints one
+dim line such as `◦ added 1 empty gap bullet` or `◦ added 1 empty gap bullet ·
+pruned 2` (`would add` / `would prune` under `--dry-run`). JSON adds
+`gap_bullets_added[]` (`at`, `start`, `end`, `minutes`) and
+`gap_bullets_pruned[]` (`at`, `reason`), omitted when empty.
+
 Human output prints `◦ moved gap note 11:55 → 12:10 · Lunch` (or `would move`
 under `--dry-run`); ledger-basis moves append a dimmed `(ledger)`. JSON adds
 `gap_notes_moved[]`, with `from`, `at`, `text`, one-based `line`, `start`,

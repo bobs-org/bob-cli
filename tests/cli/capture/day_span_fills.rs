@@ -352,7 +352,12 @@ fn committed_vector_fills_move_ledger_geometry_by_the_recorded_minutes() {
                     "{context}: `{line}` and the placeholder stay\n{after}"
                 );
             }
-            assert_eq!(after.lines().count(), before.lines().count() + 1);
+            let pomodoro_after =
+                after.split("\n## Gaps\n").next().unwrap_or(after.as_str());
+            assert_eq!(
+                pomodoro_after.lines().count(),
+                before.lines().count() + 1
+            );
 
             let (start1, end1, tracked1, gaps1) = ledger_geometry(&after, now);
             assert_eq!(tracked1, tracked0 + recorded, "{context}: tracked");

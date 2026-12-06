@@ -658,6 +658,8 @@ mod tests {
             sorted_pomodoros: Vec::new(),
             coalesced_pomodoros: Vec::new(),
             gap_notes_moved: Vec::new(),
+            gap_bullets_added: Vec::new(),
+            gap_bullets_pruned: Vec::new(),
             type_agreement: Vec::new(),
             type_agreement_unrepaired: Vec::new(),
             lock: LockTimings::default(),

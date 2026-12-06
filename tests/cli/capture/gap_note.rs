@@ -147,7 +147,7 @@ fn dash_g_writes_the_offered_pin_and_clears_the_offer() {
     let (code, json, _) = capture_json(
         &vault,
         &day,
-        "2026-12-01 11:02:00",
+        "2026-12-01 12:00:00",
         &["-g", "lunch"],
         "=",
     );
@@ -161,6 +161,75 @@ fn dash_g_writes_the_offered_pin_and_clears_the_offer() {
     assert!(
         day_after.contains("## Gaps") && day_after.contains("- **0900** lunch"),
         "{day_after}"
+    );
+    assert!(
+        !day_after.lines().any(|line| line.trim() == "- **0900**"),
+        "-g must not leave an empty bullet:\n{day_after}"
+    );
+}
+
+#[test]
+fn start_that_settles_a_gap_writes_an_empty_bullet() {
+    let (_temp, vault, day) = vault(
+        "bob-cli-capture-gap-bullet-start",
+        "## Pomodoros\n- [x] (**0800-0900** [t:: 60m]) — MEET\n- [ ] () — BUILD\n",
+    );
+    // 12:00 is at the started row's start, so 09:00–12:00 is a
+    // settled gap. 11:02 snaps the start forward to 11:05 and leaves
+    // that stretch as the live tail, which the planner never stores.
+    let (code, json, _) =
+        capture_json(&vault, &day, "2026-12-01 12:00:00", &[], "=");
+    assert_eq!(code, 0, "{json}");
+    assert_eq!(json["gap_note"]["offer"]["pin"], "0900", "{json}");
+    let day_after = fs::read_to_string(&day).expect("read day");
+    assert!(
+        day_after.lines().any(|line| line.trim() == "- **0900**"),
+        "settled unnoted gap keeps a needs-note bullet:\n{day_after}"
+    );
+}
+
+#[test]
+fn dry_run_start_stages_the_empty_bullet_without_writing() {
+    let (_temp, vault, day) = vault(
+        "bob-cli-capture-gap-bullet-dry",
+        "## Pomodoros\n- [x] (**0800-0900** [t:: 60m]) — MEET\n- [ ] () — BUILD\n",
+    );
+    let before = fs::read_to_string(&day).expect("read day");
+    let (code, json, _) =
+        capture_json(&vault, &day, "2026-12-01 12:00:00", &["--dry-run"], "=");
+    assert_eq!(code, 0, "{json}");
+    assert!(json.get("gap_note").is_none(), "{json}");
+    assert_eq!(fs::read_to_string(&day).expect("read day"), before);
+}
+
+#[test]
+fn filling_an_empty_bullet_prunes_it_without_a_covered_warning() {
+    let (_temp, vault, day) = vault(
+        "bob-cli-capture-gap-bullet-fill",
+        concat!(
+            "## Pomodoros\n",
+            "- [x] (**1030-1130** [t:: 60m]) — WRITE\n",
+            "- [x] (**1255-1320** [t:: 25m]) — BUILD\n",
+            "## Gaps\n",
+            "- **1130**\n",
+        ),
+    );
+    let (code, json, _) =
+        capture_json(&vault, &day, "2026-12-01 13:30:00", &[], "x=~1130");
+    assert_eq!(code, 0, "{json}");
+    assert!(
+        json.get("warnings").is_none_or(|warnings| warnings
+            .as_array()
+            .is_some_and(|items| items.iter().all(|warning| {
+                warning.get("code").and_then(|code| code.as_str())
+                    != Some("gap_note_covered")
+            }))),
+        "empty bullets prune silently: {json}"
+    );
+    let day_after = fs::read_to_string(&day).expect("read day");
+    assert!(
+        !day_after.lines().any(|line| line.trim() == "- **1130**"),
+        "fill prunes the empty bullet:\n{day_after}"
     );
 }
 

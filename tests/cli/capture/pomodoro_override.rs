@@ -500,6 +500,8 @@ fn override_swap_kept_ledger_worked_example() {
             "\t- [[bob#^capture-stop]]\n",
             "\t- [[bob#^web-capture]]\n",
             "- [ ] () — SASE\n",
+            "\n## Gaps\n\n",
+            "- **0855**\n",
         )
     );
 }
@@ -701,12 +703,15 @@ fn override_swap_matches_reset_then_start() {
     run_json(&vault, &day_file, &["x0"]);
     run_json(&vault, &day_file, &["=bugs"]);
     let default_day = fs::read_to_string(&day_file).expect("read day");
+    let pomodoro_body = |text: &str| -> String {
+        text.split("\n## Gaps\n").next().unwrap_or(text).to_string()
+    };
     assert_eq!(
-        kept_day.replace(
+        pomodoro_body(&kept_day.replace(
             "- [ ] (**0920-0945** [t:: 25m]) — BUGS",
             "- [ ] (**0935-1000** [t:: 25m]) — BUGS"
-        ),
-        default_day
+        )),
+        pomodoro_body(&default_day)
     );
 }
 
@@ -783,6 +788,8 @@ fn override_swap_placeholder_above_stays_first_future() {
             "- [ ] () — CAPTURE\n",
             "\t- [[bob#^capture-stop]]\n",
             "- [ ] () — SASE\n",
+            "\n## Gaps\n\n",
+            "- **0855**\n",
         )
     );
 }

@@ -14,7 +14,7 @@ use super::{
 };
 use crate::native::config::{self, NotePrompt};
 use crate::native::day_span::adapter::adapt_contents;
-use crate::native::day_span::compute::{compute, DaySpanPolicy};
+use crate::native::day_span::compute::{compute, DaySpan, DaySpanPolicy};
 use crate::native::day_span::interval;
 use crate::native::env as bob_env;
 use crate::native::gap_notes::follow::{self, FollowMove, FollowScope};
@@ -25,6 +25,7 @@ use crate::native::gap_notes::offer::{
 use crate::native::gap_notes::parse::{
     parse_all_sections, GapNoteRow, GapRowKind,
 };
+use crate::native::gap_notes::sync::{self, SyncSettings};
 use crate::native::gap_notes::write;
 use crate::native::pomodoro;
 
@@ -100,6 +101,25 @@ pub(super) fn stage_gap_note(
     Ok(Some(written))
 }
 
+/// Follow outcome plus the post-write day span the empty-bullet
+/// planner reuses. Notes never change geometry, so later `-g` and
+/// bullet staging must not recompute it.
+pub(super) struct FollowOutcome {
+    pub(super) moves: Vec<FollowMove>,
+    pub(super) warnings: Vec<CaptureWarning>,
+    pub(super) after_day: Option<DaySpan>,
+}
+
+impl FollowOutcome {
+    fn empty() -> Self {
+        Self {
+            moves: Vec::new(),
+            warnings: Vec::new(),
+            after_day: None,
+        }
+    }
+}
+
 /// Follow Gap Notes covered by this capture's own write.
 ///
 /// Runs before `stage_gap_note` so `-g` and the offer engine see the
@@ -111,13 +131,13 @@ pub(super) fn stage_gap_note(
 pub(super) fn apply_follow(
     batch: &mut PlannedCaptureBatch,
     request: &CaptureRequest,
-) -> (Vec<FollowMove>, Vec<CaptureWarning>) {
+) -> FollowOutcome {
     let day_file = pomodoro::day_file_for(&request.bob_dir);
     let Some(file) = day_file_mut(&mut batch.text_files, &day_file) else {
-        return (Vec::new(), Vec::new());
+        return FollowOutcome::empty();
     };
     if file.original_target == file.updated_target {
-        return (Vec::new(), Vec::new());
+        return FollowOutcome::empty();
     }
     let now = bob_env::current_datetime();
     let date = now.date();
@@ -142,11 +162,55 @@ pub(super) fn apply_follow(
         FollowScope::Write,
     );
     let warnings = spent_warnings(&plan, &pre_join);
-    if plan.moves.is_empty() {
-        return (Vec::new(), warnings);
+    if !plan.moves.is_empty() {
+        file.updated_target = plan.updated.clone();
     }
-    file.updated_target = plan.updated.clone();
-    (plan.moves, warnings)
+    FollowOutcome {
+        moves: plan.moves,
+        warnings,
+        after_day: Some(after_day),
+    }
+}
+
+/// Keep childless empty gap bullets true to the post-write ledger.
+///
+/// Runs after follow and `-g` on today's staged day file when that
+/// file already changed. Dry runs stage too, so the preview matches.
+/// A skipped offer leaves the bullet; `-g` on the same pin transforms
+/// it into a note, so the planner inserts nothing for that gap.
+pub(super) fn stage_empty_bullets(
+    batch: &mut PlannedCaptureBatch,
+    request: &CaptureRequest,
+    after_day: Option<&DaySpan>,
+) {
+    let day_file = pomodoro::day_file_for(&request.bob_dir);
+    let Some(file) = day_file_mut(&mut batch.text_files, &day_file) else {
+        return;
+    };
+    if file.original_target == file.updated_target {
+        return;
+    }
+    let Some(settings) = SyncSettings::load() else {
+        return;
+    };
+    let owned;
+    let day = match after_day {
+        Some(day) => day,
+        None => {
+            let now = bob_env::current_datetime();
+            let now_min = i64::from(now.hour()) * 60 + i64::from(now.minute());
+            owned = compute(
+                &adapt_contents(&file.updated_target),
+                &DaySpanPolicy::today(now.date(), now_min, None),
+            );
+            &owned
+        }
+    };
+    let planned = sync::plan(&file.updated_target, day, settings);
+    if planned.is_noop() {
+        return;
+    }
+    file.updated_target = planned.updated;
 }
 
 /// Compute the post-write offer and optional JSON from the followed

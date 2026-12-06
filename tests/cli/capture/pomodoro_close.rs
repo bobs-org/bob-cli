@@ -10,6 +10,10 @@ pub(crate) fn close_worked_vault(name: &str) -> (TempDir, PathBuf, PathBuf) {
     let vault = temp.path().join("vault");
     let day_file = vault.join("2026").join("20260928.md");
     write_toggle_task_settings(&vault);
+    // Close-selection fixtures are unrelated to empty gap bullets; the
+    // 25-minute 08:55–09:20 gap would otherwise rewrite every exact
+    // day-file snapshot.
+    write_file(&vault.join("bob.yml"), "gaps:\n  track_empty: false\n");
     write_file(
         &day_file,
         concat!(
@@ -81,6 +85,7 @@ pub(crate) fn run_close_json_flags(
         .args(args)
         .env("BOB_DAY_FILE", day_file)
         .env("BOB_NOW", now)
+        .env("BOB_CONFIG_FILE", vault.join("bob.yml"))
         .output()
         .expect("run close capture");
     assert_success(&output);
@@ -103,6 +108,7 @@ pub(crate) fn run_close_expect_error(
         .args(args)
         .env("BOB_DAY_FILE", day_file)
         .env("BOB_NOW", now)
+        .env("BOB_CONFIG_FILE", vault.join("bob.yml"))
         .output()
         .expect("run close capture");
     assert!(

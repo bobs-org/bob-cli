@@ -702,6 +702,8 @@ fn capture_task_toggle_named_ensure_next_moves_creates_and_noops() {
             "- [ ] () — DEEP WORK\n",
             "  - [[cash#^goog-exit]]\n",
             "    - review notes\n",
+            "\n## Gaps\n\n",
+            "- **0830**\n",
         )
     );
 
