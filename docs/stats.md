@@ -1597,7 +1597,17 @@ report's metric label (small, uppercased, muted), the D point value
 its space on every fact, boolean and skeleton included. Facts share the
 line's width in columns split by hairlines and fold into three columns
 below about 34em. In numeric displays, the unit letters are set smaller.
-Numeric and word values show bob's `display` exactly. The typical line
+Numeric and word values show bob's `display` exactly. WORKED and GAPS
+figures take identity inks — green and red — only when bob reports a
+positive, finite minute value. Zero, missing (`–`), not-tracked, and
+skeleton figures stay uncoloured. Today's provisional figures are inked
+because they are bob's counted values; the live open gap (`┄ +… open`)
+stays neutral. The ink sits on the figure only: the uppercase head, the
+typical line, off-clock and open-gap hints, noted-gap caption, coverage
+text, and gap thread stay neutral. A stale cached frame drops the ink and
+steps back to muted. Colour is never the only carrier: the WORKED and GAPS
+labels, aria-labels, and tooltips stay unchanged. Week, quarter, year, and
+all-time Stats Strips share these inks. The typical line
 paints bob's `typical` object and calculates nothing: an SVG ▲, ▼, or
 `=` mark (when `relation` is `above`, `below`, or `equal` and D is not
 provisional), the fixed word `typical`, and bob's typical `display`.
@@ -1660,10 +1670,11 @@ another date). Its left legend reads `<start> → <end> · span <display>`;
 today's right side reads `<coverage> tracked · so far · HH:MM`, past days
 read `<coverage> tracked`. Sessions paint as beads in the lane hue (roots in
 Both/Roots, types in Types) with off-clock beads in the same identity at a
-light tint and dashed outline; gaps are neutral hairlines labelled only where
-bob marks them `labelled`; the open gap is a dashed accent thread to a now
-tick and the running bead ends at now. A 60-second clock advances only the
-live edge from bob's `as_of` while a live current-day ribbon is visible.
+light tint and dashed outline; gaps are neutral hairlines labelled in the Gaps
+red ink only where bob marks them `labelled`; the open gap is a dashed accent
+thread to a now tick and the running bead ends at now. A 60-second clock
+advances only the live edge from bob's `as_of` while a live current-day
+ribbon is visible.
 Hovering shows the exact Gap Time tooltip; clicking a gap (today only) copies
 its `x=~HHMM` fill verbatim, clicking a session opens its ledger line, and
 clicking blank track opens Stats with D pinned and `gaps` focused. The ribbon

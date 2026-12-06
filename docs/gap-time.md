@@ -207,22 +207,26 @@ the gap just before a running row, still carries its clock-pin `fill`. See
 
 ## Visual language and copy deck
 
-The day is a thread, sessions are beads, and gaps are bare thread. There is
-no red, no hatch, no shame, and no score. Worked beads take the lane hue,
-off-clock beads are dashed, the open gap is a dashed thread to a hairline
-now tick, and only the three largest gaps of 30 minutes or more get quiet
-duration labels. The same ribbon appears in the Day Strip, in week notes'
-When weave, in the Stats Dash day panel, as a terminal text ribbon, and in
-the capture panel's idle view.
+The day is a thread, sessions are beads, and gaps are bare thread. Worked
+wears green and counted Gap Time wears red as identity inks, never a score:
+the colour is constant, never escalates with size, and never reacts to the
+typical line. The thread stays bare and the open gap stays neutral. Worked
+beads take the lane hue, off-clock beads are dashed, the open gap is a dashed
+thread to a hairline now tick, and only the three largest gaps of 30 minutes
+or more get quiet duration labels. The same ribbon appears in the Day Strip,
+in week notes' When weave, in the Stats Dash day panel, as a terminal text
+ribbon, and in the capture panel's idle view.
 
 | Element        | Obsidian (CSS)                                                  | Mac (SwiftUI) | Terminal |
 | -------------- | --------------------------------------------------------------- | ------------- | -------- |
 | Track          | span-scaled, 8 px row; faint 1 px hour ticks under it           | channel: 12 pt rounded rect in a 16 pt Canvas | ~48 cells |
+| Worked figure  | `--bob-stats-green` on the numerals; units mix 70% ink with `--text-muted` | `CaptureDayMetricStyle` | plain |
+| Gaps figure    | `--bob-stats-red` on the numerals; units mix the same way       | `CaptureDayMetricStyle` | plain |
 | Worked bead    | 6 px, 2 px radius, lane hue; 1 px notch between touching beads  | session fill clipped to channel; 1 pt seams; hue else neutral | `█` in hue |
 | Off-clock bead | same hue at a light tint with a 1 px dashed outline             | same colour at 0.22 + 1 pt `[3, 2]` dashed inset stroke | `▒` |
 | Gap            | 1 px hairline thread in `--text-faint`                          | unfilled channel showing through | `·` |
 | Noted gap      | hollow ring at the note's slice midpoint                        | 5 pt ring at slice centre (≥ 8 pt); yields to labels | `◦` |
-| Labelled gap   | `1h 25m`, 10 px tabular `--text-muted`, centred with padding    | in-channel; only when width + 8 pt fits | — |
+| Labelled gap   | `1h 25m`, 10 px tabular `--bob-stats-red`, centred with padding | in-channel; only when width + 8 pt fits | — |
 | Open gap       | 1 px dashed thread to now in `--interactive-accent` at ~55%     | accent fill 0.10 + dashed accent stroke 0.6 | `┄` |
 | Running bead   | filled to now with a 2 px accent leading edge                   | Now colour fill | `█` |
 | Now tick       | 1 px × 12 px hairline, accent                                   | 1.5 pt primary line, full height, clamped | `│` |
@@ -361,10 +365,11 @@ The Day Strip carries GAPS as its sixth fact with a today-only
 `┄ +<open> open` hint (its own keyboard stop opening Stats with D pinned and
 `gaps` focused), and the shared day ribbon above the lanes: sessions as beads
 in the lane hue (off-clock beads dashed), gaps as neutral hairlines labelled
-only where bob marks them `labelled`, the open gap as a dashed accent thread
-to a now tick, and the running bead ending at now. Hovering shows the exact
-copy-deck tooltips; clicking a gap (today only) copies its `x=~HHMM` fill
-verbatim, clicking a session opens its ledger line, and clicking blank track
+in the Gaps red ink only where bob marks them `labelled`, the open gap as a
+dashed accent thread to a now tick, and the running bead ending at now.
+Hovering shows the exact copy-deck tooltips; clicking a gap (today only)
+copies its `x=~HHMM` fill verbatim, clicking a session opens its ledger
+line, and clicking blank track
 opens Stats with D pinned and `gaps` focused. The ribbon is one `role="img"`
 tab stop with bob's spoken summary; Left/Right walk segments and Enter acts.
 A 60-second clock advances only the live edge from bob's `as_of`; settled
