@@ -2,6 +2,314 @@
 
 All notable changes to Bob are documented here.
 
+## [0.7.0](https://github.com/bobs-org/bob-cli/compare/v0.6.0...v0.7.0) - 2026-12-06
+
+### Added
+
+- *(project-cancel)* hold reconcile, archive, gmail, and move while cascade is pending
+- *(project-cancel)* add cascade and restore planner
+- *(albums)* backfill field descriptions without page churn
+- *(albums)* add described field metadata
+- *(highlights)* described print editions for album and record notes
+- *(ref)* print nested album editions with depth-aware outlines
+- *(albums)* project choice descriptions onto stored track pages, chapters, and editions
+- *(capture)* describe record value completions
+- *(albums)* support descriptions in schema updates
+- *(albums)* parse and report choice and field descriptions
+- *(highlights)* nest album PDF edition chapters
+- *(albums)* render parent tracks as nested chapter pages
+- *(albums)* write subtracks at nested paths with sibling rings and inclusive JSON
+- *(capture-complete)* order record choices in outline pre-order with breadcrumb detail
+- *(albums)* keep mapping-form choices through albums update
+- *(albums)* order walk and index by choice outline
+- *(records)* add choice outline hierarchy with parent validation
+- *(capture)* type @ from an item-start dot and # from an item-start backslash
+- *(albums)* write each track's album as parent
+- *(capture)* type @ from an item-start backslash
+- *(pomodoros)* sort closed rows by start time
+- *(albums)* report track summaries and clarify stored header
+- *(log-recall)* admit cache writes and publish Gap Note tick boundary
+- *(stats)* restore parallel direct scan and retire stats-facts cache
+- *(albums)* sync stored track projections and reporting
+- *(albums)* finish album editions acceptance defects and land bob-cli-ts
+- *(albums)* isolate track projections from readers and writers
+- *(albums)* render and classify track projections
+- *(albums)* extract engine-neutral projection and add tracks selection model
+- *(host-catalog)* add guarded transactional removals
+- *(gaps)* finish Gap Note following and close bob-cli-tv
+- *(capture)* finish start-now ribbon with writer-exact projection
+- *(gaps)* add range diagnostics and note moves
+- *(highlights)* wire album create integration through create and overwrite
+- *(task-reconcile)* follow and repair Gap Notes
+- *(records)* tidy restamps date-colon notes
+- *(ref)* normalize callout headings, separate plain quotes, align catalogs
+- *(gap-notes)* Gap Notes follow their stretch (follow-core)
+- *(note-snapshot)* project album and record editions
+- *(ref)* route snapshot callouts through shared renderer
+- *(note-snapshot)* album edition typography in print profile
+- *(highlights)* render GitHub callouts in ref PDF and HTML output
+- *(albums)* add engine-neutral album edition model
+- *(capture)* emit day_span.start_now projection for bare = starts
+- *(gaps)* land Gap Notes registration and condense reference prose
+- *(capture)* attach Gap Note offers, -g, hint, and covered warnings
+- *(gaps)* add offer engine and bob gaps offer
+- *(native)* add shared vault cache module
+- *(gaps)* add gap CLI and phrase totals
+- *(gap-notes)* join pins onto day_span at read time
+- *(gap-notes)* add ## Gaps parser, writer, vectors, config and contract docs
+- *(capture)* add link-lanes scan with cached wikilink index
+- *(capture)* name every clip's destination and stamp clip provenance on block rows
+- *(capture)* cache dependency facts and add open-first results
+- *(capture)* adopt backslash Go To syntax
+- *(capture)* place line-owned %c on existing tasks, links, and fan-out
+- *(capture)* place line-owned clips on project-note task surfaces
+- *(capture)* land line-owned %c clips throughout notebooks
+- *(capture)* nest %c under Pomodoro-close Work Log entries
+- *(capture)* support clips in record notes
+- *(capture)* guard clipboard captures against stale previews
+- *(capture)* adapt remaining clip writers to shared site machinery
+- *(capture)* place line-owned clip sites in task and note blocks
+- *(tasks)* emit planned_paths and write_images on task relate JSON
+- *(capture)* collect line-owned clip source anchors behind a grammar-40 adapter
+- *(capture)* add guarded configured-type auto-apply
+- *(capture)* support plural clip plans with shared save and rollback
+- *(tasks)* add transactional task relate command
+- *(capture)* add exact preview rows to capture JSON
+- *(tasks)* add pure task-anatomy role model and TA vectors
+- *(capture)* one clip placement resolver behind every surface
+- *(capture)* expose crate-internal relate planner adapter
+- *(capture-complete)* estimate dependents moved by moving close labels
+- *(capture)* render moved dependents and final task blocks
+- *(capture)* compose label-policy dependent moves before close
+- *(capture)* reuse cached snapshot facts for targets
+- *(refs)* cache note-local reference and reading-task facts
+- *(reconcile)* add reconcile-facts vault-cache namespace
+- *(projects)* cache per-file project facts without freezing dash or parents
+- *(gmail)* cache gmail list inputs with live receipt journals
+- *(stats)* cache stats inputs for reports
+- *(notebooks)* lenient vault cache with snapshot facts and parity tests
+- *(cache)* add shared vault fact cache core
+- *(dependent-moves)* implement moving-label planning and frozen MOVED records
+- *(tick)* add dirty-input gates to tick commands
+- *(periods)* add Gap Time reports and briefs
+- *(capture)* report newline edits that move an inline Work Log entry onto its own bullet
+- *(stats)* report Gap Time, day spans, and open-past health
+- *(gap-time)* add day-span capture and idle gaps
+- *(day-span)* publish executable gap fill tokens
+- *(capture)* take a Work Log star entry on the close line
+- *(task)* add task status hooks with retry and sync coverage and docs
+- *(task-deps)* add frozen MOVED line parser, formatter, and slot
+- *(relations)* support dependent-moving close labels
+- *(capture)* complete whole-gap clock pins and x= link tails
+- *(reconcile)* plan outside the lock and poll contention
+- *(capture)* expand dot to Work Log star
+- *(reconcile)* consume complete captured read set for planning
+- *(vault-sync)* harden precheck and scan benchmarking
+- *(lock)* instrument maintenance lock and unify polling
+- *(plugins)* retire stamped leftover plugin folders on sync
+- *(vault-sync)* avoid the maintenance lock when current
+- *(projects)* insert a blank line before flush ^prj tasks
+- *(capture)* link tasks to past recordings
+- *(capture)* execute four-digit clock-pinned past recordings
+- *(capture)* add %o off-clock task directive
+- *(day-span)* add pure Gap Time engine, conformance vectors, and contract
+- *(settle)* settle events on buffered span via EventSpan::buffered
+- *(capture)* add directive completion menus
+- *(capture)* add %f/%f0 fresh task directives
+- *(tick)* add settled task tidy step
+- *(capture)* add dot past-segment alias for tilde in x= tokens
+- *(capture)* centralize capture directive registry
+- *(capture)* type # from an item-start backslash
+- *(prose)* add required summaries, findings, and outline fields
+- *(merge)* create task requirements when merging sources into tasks
+- *(capture)* task_type lead completion with eligibility gates and parser probe
+- *(types)* add configurable capture type leads
+- *(plugins)* run deploy inclusion proof in both stamp arms
+- *(prose)* inline prose notes and guarantee round trips
+- *(prose)* plan and write prose-section extraction
+- *(prose)* relocate links around extracted sections
+- *(vault-rewrite)* crash-safe rewrite with trash, journal, and recovery
+- *(prose)* add section selection and eligibility model
+- *(props)* add Reference contract and roles
+- *(prose)* make prose the canonical note type and CLI
+- *(capture)* file notes from existing-task links
+- *(snooze)* add wake notice ownership and eligibility fields
+- *(bank,props,capture)* enforce Area-only props and bank-holds-no-tasks
+- *(snooze)* integrate recovery rows into today planning
+- *(capture)* finish snooze drop preview parity and completion alias merge
+- *(agenda)* publish snoozed rows and wake provenance
+- *(capture)* add snooze completion token
+- *(plan)* add snoozed forecast enrichment and cap lint
+- *(capture)* apply snooze operations atomically
+- *(freshness)* exclude planned-today tasks from review and walks
+- *(ties)* PT12 CRLF vectors, missing LR31 skips, whole-JSON LR35
+- *(capture)* add snooze z:<when> grammar with drop claims
+- retire all-caps task drawer recognition
+- *(capture)* handle dependency and plain link ties
+- *(task-notes)* honor requirement-aware note placement
+- *(task-relations)* fold dependency overlaps during reconcile and merge
+- *(relations)* plain-link/dependency tie contract, PT vectors, and Rust tie helpers
+- *(snooze)* settle notes on add and retire unwired re-export allowances
+- *(snooze)* audit trailing-section writers and complete verification
+- *(capture)* scoped browse block_id.goto with archive rows, mint-collision hint, route^block-id search
+- *(snooze)* deliver wake receipts, notices, and first tick step
+- *(capture)* treat whole-draft @route^id as read-only Go To
+- *(snooze)* add public CLI and guarded write shell
+- *(capture)* wire drawer editor rewrite markers through JSON and previews
+- *(snooze)* add pure add, drop, and never-running wake planners
+- *(capture)* prefer catalog spellings and preserve authored drawer titles
+- *(snooze)* add later-today row-model contracts, vectors, and docs
+- *(capture)* admit whole-bold container drafts
+- *(settle)* command writers settle notes before staging
+- *(capture)* settle touched notes before reporting lines
+- *(task)* add pure note settle helper
+- *(task-drawers)* preserve rename spelling and inventory legacy drawers
+- *(task-drawers)* emit bold drawer headers from every writer
+- *(ref)* add public bob ref meet leaf for filing meeting notes
+- *(meet)* overwrite filed notes while preserving recap and identity
+- *(meet)* ingest meeting dossier with event re-root in one commit
+- *(ref-meet)* prepare meeting filings and reports
+- *(props)* return settings contract from successful property updates
+- *(meetings)* add a dossier print profile beside note snapshots
+- *(meetings)* marker-carried meeting identity births LINKS relation and recap
+- *(gmail)* add shared mail close card model
+- *(meetings)* add read-only meeting resolver and agenda wiring
+- *(props)* expose the area and project settings contract
+- *(meetings)* add notes normalization and rendering
+- *(props)* validate area and project setting writes
+- *(capture)* add task drawer contracts and docs
+- *(tick)* retry offline network blips on next tick
+- *(drawers)* add dual-read task drawer readers
+- *(task-reqs)* annotate preview and agenda lines with req depth and state
+- *(task-reqs)* draw requirements with the criterion diamond glyph
+- *(props)* repair ownership, reversible writes, and CLI contract
+- *(highlights-ref)* converge refresh with live dependencies and lock-window settle
+- *(highlights-ref)* lock-window scan coherence with typed ScanChange classification
+- *(props)* add bob props show and update commands
+- *(highlights)* refresh affected plans during preparation
+- *(highlights)* classify scan changes from per-PDF dependency evidence
+- *(props)* add strict span operations and byte-exact undo
+- *(props)* add frontmatter inventory and roles
+
+### Breaking
+
+- *(albums)* [**breaking**] require a description on every new album field
+- *(refs)* [**breaking**] add source-based track editions
+- *(albums)* [**breaking**] require a description on every new album choice
+- *(records)* [**breaking**] shared note stamp writer with backdate support
+- *(capture)* [**breaking**] return Go To to slash and type # from an item-start dot
+- *(areas)* [**breaking**] root the area graph at the vault root root.md
+- *(periods,capture)* [**breaking**] learn the vault root (root.md identity, @root refusal)
+- *(logs)* [**breaking**] add Gap log kind with canonical daily-note scanning
+- *(capture)* [**breaking**] move Go To and hash aliases
+- *(capture)* [**breaking**] move Go To to backslash sigils
+- *(capture)* [**breaking**] activate line-owned clipboard capture in grammar 41
+- *(capture)* [**breaking**] close Pomodoro-name minting to configured types
+- *(capture)* [**breaking**] fit default-length Pomodoros before events
+- [**breaking**] dedupe vault scans for plan lanes and projects list
+- *(capture)* [**breaking**] apply %s/%p/%z task directives at either edge
+- *(prose)* [**breaking**] require summaries on extract and adopt writes
+- *(capture)* [**breaking**] stamp Schedule and Reopen log entries with the run minute
+- *(cancel)* [**breaking**] stamp Cancel Log entries at the write minute
+- *(logs)* [**breaking**] accept stamped task-log readers
+- *(snooze)* [**breaking**] skip automatic wake sweeps when timezone is unset
+- *(props)* [**breaking**] report "=" as the card editor gesture
+- *(capture)* [**breaking**] report post-settle lines and settle bob ref today
+- *(capture-complete)* [**breaking**] report dependency tie on every candidate
+- *(capture)* [**breaking**] land true-case drawers with one reserved-name rule
+- *(capture)* [**breaking**] refuse unconfirmed Gmail Task closes
+- *(tick)* [**breaking**] report vault contention as waiting with escalation
+- *(capture)* [**breaking**] publish requirement close on the successor card
+
+### Fixed
+
+- *(vault-sync)* never enable Git fsmonitor
+- *(project-cancel)* satisfy strict clippy lints
+- *(albums)* scrub invalid description sentinels from completion and name choice.set edits
+- *(note-snapshot)* preserve album intro blocks and balance contents
+- *(ref)* land printed-outline gaps for -M, Key, and track order
+- *(ref)* emit record edition destination anchors
+- *(highlights)* move test-only group_records import into album edition tests
+- *(albums)* pass declaration to track projection test
+- *(refs)* infer parents for album track snapshots
+- *(gaps)* land Gap Note following with exact -g move lines and catalog wiring
+- *(check)* clear clippy blockers and align nightly assertions
+- *(note-snapshot)* harden print rendering
+- *(capture)* scope request caches and repair t1 sweep regressions
+- *(native)* disambiguate vault cache modules
+- *(capture)* land line-owned %c with shared destinations and clip rows
+- *(capture)* resolve Work Log backslash as directive-menu alias
+- *(capture)* alias Work Log backslash and guard item-start slash underflow
+- *(tasks)* stale pending reconcile at next_boundary
+- *(task-relations)* rebuild moved dependents' dependsOn as reconcile R1/R4
+- *(capture)* register clip digest flag and keep record %c
+- *(capture)* stop notebook child-line %c duplicating onto the parent
+- *(capture)* repair name-closure test isolation and refusal copy
+- *(capture)* write pull-forward entries only under a Schedule Log
+- *(tasks)* repair task relate input, reporting, and landing tests
+- *(gcal)* remove departed rows on forced sync -F
+- *(capture)* keep default-fit reports consistent
+- *(refs)* explain off-PATH xelatex
+- *(capture)* nest same-line req clips and repair notebook clip wrappers
+- *(tasks)* classify reopen logs and Gmail wires
+- *(capture)* repair moving-close cross-note ordering and final report lines
+- *(capture)* reuse named clock-pin placeholders
+- *(completion)* avoid cache writes during completion
+- *(completion)* suppress vault-cache writes during completion providers
+- *(dependent-moves)* repair stayed reports, inverse mirrors, and canonical indent
+- *(reconcile)* freeze snapshot membership and restore retry wait diagnostics
+- *(capture)* complete clock-pinned past fill contract
+- *(clippy)* collapse nested conditionals flagged by check
+- *(vault-sync)* satisfy precheck clippy lint
+- *(day-span)* collapse let-chains for fmt and collapsible-if gates
+- *(capture)* offer Task % directives on new-task drafts
+- *(tick)* cover --settle completion and refresh tick snapshots
+- *(gmail)* wait archive transport failures as offline
+- *(reqs)* Ctrl+] lifts drawer notes into requirements
+- *(logs)* strict Schedule and Reopen stamps; vault-format back under budget
+- *(snooze)* per-verb deferred envelopes, rounding wording, grammar drift docs
+- *(bank)* strip spaced Amazon processor order codes
+- *(capture)* pin Pomodoro Next refs after recording a timed entry
+- *(prose)* keep link form and shortest fragments across extract and inline
+- *(capture)* preserve ID-less task blocks across successor closes
+- *(tests)* eliminate ETXTBSY races via child-cp executable stubs
+- *(prose)* keep link form and shortest fragments across extract and inline
+- *(prose)* keep link form and shortest fragments across extract and inline
+- *(prose)* green the canonical gate for extract and inline
+- *(docs)* replace stale gitignored mount copies instead of treating them as authored
+- *(meetings)* whitespace-insensitive WISPr dossier kicker assertion
+- *(snooze)* correct test paths and anonymize vault example
+- *(relations)* clear tie lint gates, dedupe the plain-link glossary rule, and correct tie docs
+- *(capture)* borrow parsed drawer kind in record fixture
+- *(capture)* update drawer parser test fixtures
+- *(drawers)* restore rename flow and complete bold-only cutover verification
+- *(snooze)* refuse unplaceable wake destinations without writing
+- *(task-split)* route plain-split back-link through managed-link zone
+- *(meetings)* land meeting-notes repairs
+- *(ref)* land remaining bob ref meet CLI repairs
+- *(gmail)* observe filed threads open in the same sync
+- *(props)* satisfy settings contract lint gates
+- *(meetings)* satisfy strict lint checks
+- *(props)* support macOS vault aliases and lock probes
+- *(meetings)* repair master build broken by meetings notes layer
+- *(props)* keep trailing newline on multiline set_yaml replace
+- *(props)* resolve canonical record ownership through its album folder
+- *(capture)* file ^prj notes under ## Notes and report implicit NOTES
+- *(capture)* keep mentions as history on Pomodoro close
+- *(gmail)* collapse HTML whitespace like a browser
+- *(capture)* land requirement-close overlap, x! pull-in, and dead-code cleanup
+
+### Performance
+
+- *(capture)* cache archive pairs and drop related wall-clock gates
+- *(capture)* share one request context for capture --dry-run
+- *(capture)* scale mention scan and dependency graph linearly
+- *(capture)* retain touched cache facts across writes
+- *(cache)* skip unchanged envelope rewrites and finish stats coverage
+- *(cache)* parse read-only cache misses like bypass
+- *(scans)* deduplicate reads across list commands
+- *(scans)* benchmark read-only commands and cache clock setup
+
 ## [0.6.0](https://github.com/bobs-org/bob-cli/compare/v0.5.0...v0.6.0) - 2026-11-22
 
 ### Added
