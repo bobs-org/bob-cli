@@ -63,7 +63,7 @@ pub(crate) fn plan_restore(input: RestoreInput<'_>) -> RestorePlan {
             };
             if project_is_open(input.files, required_project)
                 || selected_project_task(
-                    &input.files,
+                    input.files,
                     &candidates,
                     &selected,
                     required_project,
@@ -277,12 +277,12 @@ pub(crate) fn plan_restore(input: RestoreInput<'_>) -> RestorePlan {
             replace_line(&provisional[path], post_line, &updated)
                 .unwrap_or_else(|| provisional[path].clone());
         provisional.insert(path.clone(), updated_text);
-        if status == '?' {
-            if let Some(row) = rows.iter_mut().find(|row| {
+        if status == '?'
+            && let Some(row) = rows.iter_mut().find(|row| {
                 row.path == *path && row.line == candidate.task_line_index + 1
-            }) {
-                row.status = '?';
-            }
+            })
+        {
+            row.status = '?';
         }
     }
 

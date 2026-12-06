@@ -335,27 +335,26 @@ fn collect_members(
                 });
             }
         }
-        if let Some(parent) = &project.parent {
-            if let Some(project_task) = file
+        if let Some(parent) = &project.parent
+            && let Some(project_task) = file
                 .tasks
                 .iter()
                 .find(|task| task.line_index == project.project_line_index)
-            {
-                members.push(PlannedMember {
-                    path: file.relative_path.clone(),
-                    line_index: project.project_line_index,
-                    project_path: parent.clone(),
-                    kind: CascadeKind::Parent,
-                    lane: lane_from_status(project_task.status),
-                    previous_status: project_task.status,
-                    block_id: project_task.block_id.clone(),
-                    task_id: project_task.task_id.clone(),
-                    description: project_task.description.clone(),
-                    project: true,
-                    gmail: false,
-                    reference: false,
-                });
-            }
+        {
+            members.push(PlannedMember {
+                path: file.relative_path.clone(),
+                line_index: project.project_line_index,
+                project_path: parent.clone(),
+                kind: CascadeKind::Parent,
+                lane: lane_from_status(project_task.status),
+                previous_status: project_task.status,
+                block_id: project_task.block_id.clone(),
+                task_id: project_task.task_id.clone(),
+                description: project_task.description.clone(),
+                project: true,
+                gmail: false,
+                reference: false,
+            });
         }
     }
     members.sort_by(|left, right| {
