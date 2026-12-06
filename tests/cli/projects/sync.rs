@@ -622,3 +622,323 @@ fn projects_sync_writes_blank_line_above_flush_prj_in_one_commit() {
         "rerun must not commit again"
     );
 }
+
+#[test]
+fn projects_sync_cascade_hand_edited_prj_cancels_open_work() {
+    let temp = TempDir::new("bob-cli-projects-cascade");
+    let vault = online_vault(&temp);
+    write_file(
+        &vault.join("Parent.md"),
+        "---\ntype: [[project]]\nstatus: wip\n---\n\n- [-] #task Parent project ^prj\n- [ ] #task Draft copy ^draft\n- [*] #task Next work ^next\n",
+    );
+    write_file(
+        &vault.join("Child.md"),
+        &project_note(
+            "wip",
+            Some("Parent"),
+            "- [ ] #task Child project ^prj\n- [ ] #task Child work ^child\n",
+        ),
+    );
+    commit_all(&vault, "cascade fixture");
+
+    let dry = run_sync(&vault, &temp, &["-f", "json", "-d"], NOW);
+    assert_success(&dry);
+    let payload = json_output(&dry);
+    let events = payload["events"].as_array().unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|event| event["kind"] == "cascade_canceled"
+                && event["project"] == "Parent"),
+        "dry run must emit cascade_canceled:\n{payload}"
+    );
+
+    let applied = run_sync(&vault, &temp, &[], NOW);
+    assert_success(&applied);
+    let parent = fs::read_to_string(vault.join("Parent.md")).unwrap();
+    assert!(parent.contains("status: canceled"), "{parent}");
+    assert!(
+        parent
+            .contains("- [-] #task Draft copy [cancelled:: 2026-07-10] ^draft"),
+        "{parent}"
+    );
+    assert!(
+        parent.contains("📁 project canceled · [[Parent#^prj|Parent]]"),
+        "{parent}"
+    );
+    assert!(parent.contains("· was Next"), "{parent}");
+    let child = fs::read_to_string(vault.join("Child.md")).unwrap();
+    assert!(child.contains("status: canceled"), "{child}");
+    assert!(
+        child.contains("📁 parent project canceled · [[Parent#^prj|Parent]]"),
+        "{child}"
+    );
+    assert!(
+        child.contains("📁 project canceled · [[Child#^prj|Child]]"),
+        "{child}"
+    );
+    let out = stdout(&applied);
+    assert!(
+        out.contains("⊘") && out.contains("took 4 open tasks with it"),
+        "human must report the cascade:\n{}",
+        format_output(&applied)
+    );
+}
+
+#[test]
+fn projects_sync_second_run_after_cascade_is_noop() {
+    let temp = TempDir::new("bob-cli-projects-cascade-noop");
+    let vault = online_vault(&temp);
+    write_file(
+        &vault.join("Parent.md"),
+        "---\ntype: [[project]]\nstatus: wip\n---\n\n- [-] #task Parent ^prj\n- [ ] #task Work ^work\n",
+    );
+    commit_all(&vault, "cascade fixture");
+    let first = run_sync(&vault, &temp, &[], NOW);
+    assert_success(&first);
+    let base = head(&vault);
+
+    let second = run_sync(&vault, &temp, &[], NOW);
+    assert_success(&second);
+    assert_eq!(
+        commits_since(&vault, &base),
+        0,
+        "second run must not commit"
+    );
+    let payload = json_output(&run_sync(&vault, &temp, &["-f", "json"], NOW));
+    assert!(
+        payload["changes"].as_array().unwrap().is_empty(),
+        "second run must plan nothing:\n{payload}"
+    );
+}
+
+#[test]
+fn projects_sync_rescued_child_is_not_recanceled() {
+    let temp = TempDir::new("bob-cli-projects-cascade-rescue");
+    let vault = online_vault(&temp);
+    write_file(
+        &vault.join("Parent.md"),
+        "---\ntype: [[project]]\nstatus: wip\n---\n\n- [-] #task Parent ^prj\n- [ ] #task Draft ^draft\n",
+    );
+    commit_all(&vault, "cascade fixture");
+    let first = run_sync(&vault, &temp, &[], NOW);
+    assert_success(&first);
+
+    // Rescue the child by hand while the project stays canceled.
+    let parent = fs::read_to_string(vault.join("Parent.md")).unwrap();
+    let rescued = parent.replacen("- [-] #task Draft", "- [ ] #task Draft", 1);
+    write_file(&vault.join("Parent.md"), &rescued);
+    git_in(&vault, ["add", "-A"]);
+    git_in(&vault, ["commit", "-q", "-m", "rescue child"]);
+    git_in(&vault, ["push", "-q"]);
+
+    let second = run_sync(&vault, &temp, &["-f", "json"], NOW);
+    assert_success(&second);
+    let payload = json_output(&second);
+    let events = payload["events"].as_array().unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|event| event["kind"] == "cascade_cleared"),
+        "rescue must clear residue, not recascade:\n{payload}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event["kind"] == "cascade_canceled"),
+        "fires once: no second cascade:\n{payload}"
+    );
+    let parent = fs::read_to_string(vault.join("Parent.md")).unwrap();
+    assert!(parent.contains("- [ ] #task Draft ^draft"), "{parent}");
+    assert!(
+        !parent.contains("📁 project canceled · [[Parent"),
+        "{parent}"
+    );
+}
+
+#[test]
+fn projects_sync_hand_reopened_prj_restores() {
+    let temp = TempDir::new("bob-cli-projects-cascade-restore");
+    let vault = online_vault(&temp);
+    write_file(
+        &vault.join("Parent.md"),
+        "---\ntype: [[project]]\nstatus: wip\n---\n\n- [-] #task Parent ^prj\n- [*] #task Next work ^next\n",
+    );
+    commit_all(&vault, "cascade fixture");
+    let first = run_sync(&vault, &temp, &[], NOW);
+    assert_success(&first);
+
+    // Reopen the ^prj by hand; the next sync restores.
+    let parent = fs::read_to_string(vault.join("Parent.md")).unwrap();
+    let reopened = parent.replacen(
+        "- [-] #task Parent ^prj",
+        "- [ ] #task Parent ^prj",
+        1,
+    );
+    write_file(&vault.join("Parent.md"), &reopened);
+    git_in(&vault, ["add", "-A"]);
+    git_in(&vault, ["commit", "-q", "-m", "reopen"]);
+    git_in(&vault, ["push", "-q"]);
+
+    let dry = run_sync(&vault, &temp, &["-f", "json", "-d"], NOW);
+    assert_success(&dry);
+    let payload = json_output(&dry);
+    let events = payload["events"].as_array().unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|event| event["kind"] == "cascade_restored"),
+        "reopen must restore:\n{payload}"
+    );
+
+    let second = run_sync(&vault, &temp, &[], NOW);
+    assert_success(&second);
+    let parent = fs::read_to_string(vault.join("Parent.md")).unwrap();
+    assert!(parent.contains("status: wip"), "{parent}");
+    assert!(parent.contains("- [*] #task Next work ^next"), "{parent}");
+    assert!(!parent.contains("CANCEL LOG"), "{parent}");
+    let out = stdout(&second);
+    assert!(
+        out.contains("↺") && out.contains("restored"),
+        "human must report the restore:\n{}",
+        format_output(&second)
+    );
+}
+
+#[test]
+fn projects_sync_refused_tree_keeps_pending_and_exits_1() {
+    let temp = TempDir::new("bob-cli-projects-cascade-refused");
+    let vault = online_vault(&temp);
+    write_file(
+        &vault.join("Parent.md"),
+        "---\ntype: [[project]]\nstatus: wip\n---\n\n- [-] #task Parent ^prj\n- [ ] #task Work ^work\n",
+    );
+    write_file(
+        &vault.join("Child.md"),
+        "---\ntype: [[project]]\nstatus: wip\nparent: \"[[Parent]]\"\n---\n- [ ] #task No prj here\n",
+    );
+    commit_all(&vault, "refused fixture");
+
+    let output = run_sync(&vault, &temp, &["-f", "json"], NOW);
+    assert_eq!(output.status.code(), Some(1), "{}", format_output(&output));
+    let payload = json_output(&output);
+    assert_eq!(payload["ok"], false);
+    let events = payload["events"].as_array().unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|event| event["kind"] == "project_cancel_refused"),
+        "refusal must emit project_cancel_refused:\n{payload}"
+    );
+    let parent = fs::read_to_string(vault.join("Parent.md")).unwrap();
+    assert!(
+        parent.contains("status: wip"),
+        "pending status kept:\n{parent}"
+    );
+    assert!(
+        !parent.contains("📁 project canceled"),
+        "refused tree gets no cascade edits:\n{parent}"
+    );
+}
+
+#[test]
+fn projects_sync_descendants_compose_in_one_run() {
+    let temp = TempDir::new("bob-cli-projects-cascade-tree");
+    let vault = online_vault(&temp);
+    write_file(
+        &vault.join("Parent.md"),
+        "---\ntype: [[project]]\nstatus: wip\n---\n\n- [-] #task Parent ^prj\n- [ ] #task P work ^pwork\n",
+    );
+    write_file(
+        &vault.join("Child.md"),
+        &project_note(
+            "wip",
+            Some("Parent"),
+            "- [ ] #task Child ^prj\n- [ ] #task C work ^cwork\n",
+        ),
+    );
+    write_file(
+        &vault.join("Grandchild.md"),
+        &project_note(
+            "wip",
+            Some("Child"),
+            "- [ ] #task Grandchild ^prj\n- [ ] #task G work ^gwork\n",
+        ),
+    );
+    commit_all(&vault, "tree fixture");
+
+    let applied = run_sync(&vault, &temp, &["-f", "json"], NOW);
+    assert_success(&applied);
+    let payload = json_output(&applied);
+    let events = payload["events"].as_array().unwrap();
+    let canceled = events
+        .iter()
+        .find(|event| event["kind"] == "cascade_canceled")
+        .expect("one cascade event");
+    assert_eq!(canceled["tasks"], 5, "{payload}");
+    for name in ["Parent.md", "Child.md", "Grandchild.md"] {
+        let contents = fs::read_to_string(vault.join(name)).unwrap();
+        assert!(contents.contains("status: canceled"), "{name}:\n{contents}");
+        assert!(contents.contains("📁"), "{name}:\n{contents}");
+    }
+}
+
+#[test]
+fn projects_sync_prunes_daily_link_keeping_note() {
+    let temp = TempDir::new("bob-cli-projects-cascade-daily");
+    let vault = online_vault(&temp);
+    write_file(
+        &vault.join("Parent.md"),
+        "---\ntype: [[project]]\nstatus: wip\n---\n\n- [-] #task Parent ^prj\n- [ ] #task Draft ^draft\n",
+    );
+    write_file(
+        &vault.join("2026").join("20260710.md"),
+        "## Pomodoros\n\n- [ ] Focus (0900-0930)\n  - [[Parent#^draft]]\n  - Keep this authored note\n",
+    );
+    commit_all(&vault, "daily fixture");
+
+    let applied = run_sync(&vault, &temp, &[], NOW);
+    assert_success(&applied);
+    let daily =
+        fs::read_to_string(vault.join("2026").join("20260710.md")).unwrap();
+    assert!(!daily.contains("[[Parent#^draft]]"), "{daily}");
+    assert!(daily.contains("Keep this authored note"), "{daily}");
+}
+
+#[test]
+fn projects_sync_offline_skips_sync_and_commits() {
+    let temp = TempDir::new("bob-cli-projects-offline");
+    let vault = online_vault(&temp);
+    git_in(
+        &vault,
+        [
+            "remote",
+            "set-url",
+            "origin",
+            "https://nonexistent.invalid/test.git",
+        ],
+    );
+    write_file(
+        &vault.join("Parent.md"),
+        "---\ntype: [[project]]\nstatus: wip\n---\n\n- [ ] #task Parent ^prj\n- [ ] #task Work ^work\n",
+    );
+    write_file(
+        &vault.join("Kid.md"),
+        &project_note("wip", Some("Parent"), "- [ ] #task Kid ^prj\n"),
+    );
+    git_in(&vault, ["add", "-A"]);
+    git_in(&vault, ["commit", "-q", "-m", "offline fixture"]);
+
+    // Online fails closed on the unreachable remote.
+    let online = run_sync(&vault, &temp, &["-f", "json"], NOW);
+    assert_eq!(online.status.code(), Some(1), "{}", format_output(&online));
+
+    // Offline skips both sync cycles and commits locally.
+    let offline = run_sync(&vault, &temp, &["-o", "-f", "json"], NOW);
+    assert_success(&offline);
+    let payload = json_output(&offline);
+    assert_eq!(
+        payload["sync"],
+        serde_json::json!({"pre": "skipped", "post": "skipped"})
+    );
+}

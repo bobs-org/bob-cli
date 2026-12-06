@@ -112,10 +112,16 @@ fn sync_command() -> ClapCommand {
             "Sync Bob project notes from the completion-criteria task anchored \
 with ^prj and repair the generated ## Projects catalog in every area or \
 project with direct child projects.\n\n\
-A checked ^prj task sets frontmatter status to done. A canceled ^prj task sets \
-status to canceled. Active projects with no non-hidden open tasks and no \
-open sub-projects have the #hide tag removed from their open ^prj task so \
-it surfaces in dash.md's Tasks section; projects with non-hidden open tasks \
+A checked ^prj task sets frontmatter status to done. Canceling a project's \
+^prj cancels every open task in its note and its open sub-projects in the \
+same gesture, each logging a pristine `📁 project canceled` Cancel Log entry; \
+reopening the ^prj restores those tasks exactly as they were, with no Bob log \
+left behind, unless you have since given a task your own reason. A hand-rescued \
+child stays open (its residue entry is cleared), and a refused tree keeps its \
+pending status with a `project_cancel_refused` warning and exits 1 so the \
+cascade retries after the fix. Active projects with no non-hidden open tasks \
+and no open sub-projects have the #hide tag removed from their open ^prj task \
+so it surfaces in dash.md's Tasks section; projects with non-hidden open tasks \
 or open sub-projects get #hide added back. When the first line after the \
 closing frontmatter fence is the ^prj task, sync inserts one blank line \
 between them (already-spaced notes and notes with other content there stay \
@@ -139,14 +145,17 @@ that host with projects_catalog_damaged and is never rewritten. A real run \
 takes the shared vault lock, pre-syncs, installs one combined postimage per \
 changed note, and makes one scoped commit `projects: sync lifecycles and \
 catalogs (N notes)`; `--dry-run` prints lifecycle and catalog events plus one \
-colored unified diff per changed path and changes nothing.",
+colored unified diff per changed path and changes nothing. `-o/--offline` \
+skips the vault-git pre- and post-sync for plugin settles; it still takes the \
+lock, requires a Git worktree, and commits locally.",
         )
         .after_help(
-            "Examples:\n  bob projects sync --dry-run\n  bob projects sync -d -b ~/bob\n  bob projects sync -f json\n\nSee docs/projects.md for the catalog contract.",
+            "Examples:\n  bob projects sync --dry-run\n  bob projects sync -d -b ~/bob\n  bob projects sync -f json\n  bob projects sync -o -f json\n\nSee docs/projects.md for the catalog contract.",
         )
         .arg(bob_dir_arg())
         .arg(dry_run_arg())
         .arg(format_arg())
+        .arg(offline_arg())
 }
 
 fn bob_dir_arg() -> Arg {
@@ -174,6 +183,14 @@ fn format_arg() -> Arg {
         .value_parser(["human", "json"])
         .default_value("human")
         .help("Output format: human or json")
+}
+
+fn offline_arg() -> Arg {
+    Arg::new("offline")
+        .long("offline")
+        .short('o')
+        .action(ArgAction::SetTrue)
+        .help("Skip the vault-git pre- and post-sync; commit locally only")
 }
 
 fn run_list(matches: &ArgMatches) -> i32 {
@@ -341,6 +358,7 @@ fn run_sync(matches: &ArgMatches) -> i32 {
     let dry_run = matches.get_flag("dry-run");
     let json_mode =
         matches.get_one::<String>("format").map(String::as_str) == Some("json");
+    let offline = matches.get_flag("offline");
 
     if dry_run {
         let report = sync_engine::dry_run(&bob_dir);
@@ -358,7 +376,11 @@ fn run_sync(matches: &ArgMatches) -> i32 {
         return report.exit_code();
     }
 
-    let report = sync_engine::run_standalone(&bob_dir, json_mode);
+    let report = if offline {
+        sync_engine::run_offline(&bob_dir, json_mode)
+    } else {
+        sync_engine::run_standalone(&bob_dir, json_mode)
+    };
     if json_mode {
         println!("{}", report.to_json());
         for issue in &report.issues {

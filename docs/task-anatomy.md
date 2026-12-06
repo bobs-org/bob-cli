@@ -50,6 +50,11 @@ row carries its `owner` (the nearest task line) and that owner's state
 (`open`, `done`, `cancelled`). Depth is 1 for a direct child of the owner,
 plus 1 per list-item ancestor.
 
+Bob's project-cancel cascade entry (`📁 project canceled` /
+`📁 parent project canceled`) is an ordinary Cancel Log row: no new row kind
+and no registry change. See
+[`docs/projects.md`](projects.md#cancelling-a-project).
+
 Classification rules:
 
 - A note bullet sits under a drawer, under a req (a req's notes stay with

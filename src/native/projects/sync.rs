@@ -35,6 +35,39 @@ pub(crate) enum SyncEvent {
         message: String,
         detail: String,
     },
+    CascadeCanceled {
+        project_name: String,
+        path: String,
+        tasks: usize,
+        in_progress: usize,
+        next: usize,
+        subprojects: usize,
+        subproject_names: Vec<String>,
+        notes: usize,
+        pomodoro_removed: usize,
+        dependents_unblocked: usize,
+        rows: Vec<crate::native::project_cancel::CascadeRow>,
+    },
+    CascadeRestored {
+        project_name: String,
+        path: String,
+        restored: usize,
+        still_blocked: usize,
+        rows: Vec<crate::native::project_cancel::RestoreRow>,
+    },
+    CascadeCleared {
+        project_name: String,
+        path: String,
+        cleared: usize,
+        rows: Vec<crate::native::project_cancel::RestoreRow>,
+    },
+    ProjectCancelRefused {
+        project_name: String,
+        path: String,
+        code: String,
+        message: String,
+        hint: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

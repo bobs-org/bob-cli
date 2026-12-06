@@ -42,6 +42,7 @@ For scheduled project syncs after intake steps, see the
 - [Scheduling Work Log prompt](#scheduling-work-log-prompt)
 - [Deferring a task prunes it from today's open Pomodoros](#deferring-a-task-prunes-it-from-todays-open-pomodoros)
 - [Cancelling a task](#cancelling-a-task)
+- [Cancelling a project](#cancelling-a-project)
 - [Inbox routing](#inbox-routing)
 - [Warnings](#warnings)
 - [Examples](#examples)
@@ -50,7 +51,7 @@ For scheduled project syncs after intake steps, see the
 
 ```bash
 bob projects list [-b|--bob-dir DIR] [-f|--format human|json]
-bob projects sync [-b|--bob-dir DIR] [-d|--dry-run] [-f|--format human|json]
+bob projects sync [-b|--bob-dir DIR] [-d|--dry-run] [-f|--format human|json] [-o|--offline]
 ```
 
 `list` is read-only. It scans project notes, validates project scheduling,
@@ -59,13 +60,18 @@ and the current `^prj` state. Human output adds one repair footer when a
 generated Projects catalog is missing or stale. Damaged catalogs make the
 command exit 1. See [JSON report](#json-report).
 
-`sync` composes lifecycle edits with the generated `## Projects` catalog and
-installs one combined postimage per changed note through the shared
-host-catalog transaction. It prints lifecycle and catalog events, one colored
-unified diff per changed path on dry runs, then a summary. `-f json` prints one
-JSON document (`schema_version: 1`, `ok`, `command: "sync"`, `dry_run`,
-`next_boundary`, `changed`, `changes` with dry-run diffs, `events`, `catalogs`,
-`findings`, `commit`, `sync`, `warnings`, plus `error` on failure).
+`sync` composes project-cancel cascades and restores with lifecycle edits and
+the generated `## Projects` catalog and installs one combined postimage per
+changed note through the shared host-catalog transaction. It prints lifecycle
+and catalog events, one colored unified diff per changed path on dry runs,
+then a summary. `-f json` prints one JSON document (`schema_version: 1`, `ok`,
+`command: "sync"`, `dry_run`, `next_boundary`, `changed`, `changes` with
+dry-run diffs, `events`, `catalogs`, `findings`, `commit`, `sync`, `warnings`,
+plus `error` on failure). `events` adds `cascade_canceled`,
+`cascade_restored`, and `cascade_cleared` alongside the lifecycle and catalog
+events; a refused tree adds a `project_cancel_refused` warning and exits 1.
+`-o/--offline` skips the vault-git pre- and post-sync for plugin settles; it
+still takes the lock, requires a Git worktree, and commits locally.
 `next_boundary` is the earliest future Bob-local midnight when a project or
 task schedule can change the sync result, serialized as an RFC 3339 timestamp;
 it is `null` when no future schedule can change the result. The `error` object
@@ -240,7 +246,11 @@ project's completion criteria.
 `bob projects sync` applies these rules:
 
 - `[x]` or `[X]` on the `^prj` task sets frontmatter `status: done`.
-- `[-]` on the `^prj` task sets frontmatter `status: canceled`.
+  Done never cascades; open residents stay open.
+- `[-]` on the `^prj` task sets frontmatter `status: canceled` and cascades
+  to its open work in the same run; see
+  [Cancelling a project](#cancelling-a-project). This is a `!` break from the
+  old "open residents stay open" cancel contract.
 - An open `^prj` task on a terminal project, `status: done` or
   `status: canceled`, reopens it to `status: wip`. Open `^prj` tasks on `wip` or
   other non-terminal projects leave the status unchanged. `status: waiting` is
@@ -1314,9 +1324,11 @@ itself since Cancelled counts as done).
 A [cancel-label commit](task-relations.md#17-cancel-labels) on a `^prj`
 cancels that lifecycle task the same way Task Card `x` does: `[-]` and
 `[cancelled:: today]`, then `bob projects sync` maps it to frontmatter
-`status: canceled`. Open residents stay open; recovery unblocks
-residents that were blocked only by the project, with no successor
-offers.
+`status: canceled` and cascades to its open work; see
+[Cancelling a project](#cancelling-a-project). This is a `!` break: open
+residents no longer stay open on cancel. Outside dependents still recover
+through `plan_recovery_only` with no successor offers and an empty
+`cancelled_projects` set.
 
 A [complete-label commit](task-relations.md#18-complete-labels) on a
 `^prj` closes that lifecycle task the same way `!` or Ctrl+Enter does:
@@ -1373,6 +1385,88 @@ Refusals write nothing: recurring tasks (a `[repeat:: …]`, `(repeat:: …)`, o
 handled), stale preimages (the note changed under the picker), and a failed
 Pomodoro prune (reported as a `Pomodoro links not removed` warning chip,
 never rolled back). A single cancel is one editor undo step.
+
+### Cancelling a project
+
+Canceling a project's `^prj` cancels every open task in its note and its open
+sub-projects in the same gesture, and each task says why. Reopening the
+project brings that work back exactly as it was, with no Bob log left behind,
+unless you have since given a task your own reason. This is a `!` break from
+the old "open residents stay open" cancel contract; Done never cascades.
+
+Members: when project **P**'s `^prj` becomes canceled, its members are every
+open `#task` (`[ ]`, `[*]`, `[/]`, `[?]`) resident in P's note at any nesting
+depth, other than the `^prj` line itself, plus the open `^prj` of each direct
+child project whose scalar `parent:` resolves to P under the existing tree
+rule. A child's own residents cancel through that child's own edge in the same
+pass, top-down to a fixed point bounded at depth 16. Hidden rows, rows with
+their own `dependsOn` or a future `scheduled`, and recurring rows are still
+members; recurring rows cancel in place with no next occurrence. Never members:
+closed rows, requirement checkboxes, note bullets and drawers, transcluded
+targets (only the wrapper), Event Tasks, `[root::]` attribution, tasks in other
+notes, and child projects already Done or Canceled with their subtrees.
+
+Cascade entries are ordinary Cancel Log rows:
+
+```markdown
+- [-] #task Draft the launch post [cancelled:: 2026-12-06] ^launch
+  - ❌ **CANCEL LOG**
+    - _2026-12-06 07:30_ — 📁 project canceled ·
+      [[sase_blog_drafts#^prj|sase_blog_drafts]] · was Next
+```
+
+The grammar is `- *YYYY-MM-DD HH:MM* — 📁 project canceled ·
+[[NOTE#^prj|NOTE]]` for residents and `📁 parent project canceled ·
+[[PARENT#^prj|PARENT]]` for a child's `^prj`, with a lane tail ` · was Next`
+or ` · was In Progress` only for `[*]` and `[/]`. The link uses the shortest
+unambiguous target: the basename when unique, otherwise the vault-relative path
+without `.md`. One gesture or one sync run shares one stamp; the stamp's own
+date is the `[cancelled::]` date. The write also strips `#prj_is_blocked`,
+prunes today's open Pomodoro links (authored notes and recorded time kept;
+never rebuilt on restore), and recovers outside dependents with
+`plan_recovery_only` and an empty `cancelled_projects` set.
+
+A cascade entry is pristine when it is the newest Cancel Log entry, matches
+the grammar with a strict minute stamp, resolves through the `NoteIndex` to
+the expected note, sits on the right row kind, and carries a matching
+`[cancelled::]` date on `[-]` rows. Edited, reworded, hand-moved, or buried
+entries are not pristine: your words win.
+
+The restore invariant runs on every sync over every live note, never `done/`:
+
+| Row | Named project's `^prj` | Action |
+| --- | --- | --- |
+| `[-]` | open | restore |
+| `[-]` | `[-]` or `[x]` | leave it |
+| open (rescued, Gmail, Alt+]) | any | clear the residue |
+| `[x]` | any | leave it |
+
+Restore removes the entry (and an emptied header), removes `[cancelled::]`,
+returns the lane from the tail (`*`, `/`, else `[ ]`), and re-derives Blocked
+with reconcile's own predicates; it never writes `[unblocked::]`. Clearing
+removes the pristine entry and a stale `[cancelled::]` that matches the stamp
+date. Trees restore top-down in one pass; restore is exact per task block and
+idempotent.
+
+Edge and fire-once: frontmatter `status` is Bob's memory of the last lifecycle
+state, so a `[-]` `^prj` with non-`canceled` status is the pending edge and the
+cascade fires once on that edge. A hand-rescued child stays open; a
+hand-reopened `^prj` restores on the next run. Archive keeps a canceled
+project's whole note in place, so restore never reaches into `done/`.
+
+Refusals never truncate: a malformed or duplicate `^prj` in any member note, an
+active descendant without `^prj`, a parent cycle, depth over 16, an ambiguous
+basename parent joining the closure, or a recurring `^prj` on P refuses the
+tree with `project_cancel_refused`, writes nothing, keeps the pending status
+so the cascade retries after the fix, and exits 1.
+
+Who writes what: `bob projects sync` cascades on the pending edge and restores
+every run; `bob projects cancel|reopen` edits the `^prj` line then runs the
+same pipeline as one transaction; Task Card `x` and cycler `Alt+[` delegate to
+`bob projects cancel` on desktop (mobile and missing-binary fall back to
+"its open tasks follow on the next projects sync"); other `^prj` writers settle
+with `bob projects sync -o`; hand edits and Tasks checkboxes finish on the
+next sync.
 
 ### Inbox routing
 

@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use serde_json::{json, Value};
 
 use super::{
@@ -21,12 +21,18 @@ use super::{
     sync::{plan_project_sync_at, ProjectChange, SyncEvent},
 };
 use crate::native::{
+    done_archive::is_archive_path,
     env as bob_env,
     host_catalog::{color_diff, staged_rewrites, unified_diff, FileEdit},
+    note_tasks,
     notebooks::snapshot::VaultSnapshot,
     notebooks::txn::apply_and_commit,
     ob::{self, ChildEnv},
+    project_cancel::{self, CascadeInput, RestoreInput},
     style::Styler,
+    task_log_stamp,
+    task_status_hooks::{parse_tasks, FileScan},
+    vault_links::NoteIndex,
     vault_rewrite::TxnFailure,
 };
 
@@ -354,6 +360,93 @@ fn lifecycle_event_json(event: &SyncEvent) -> Value {
             "message": message,
             "detail": detail,
         }),
+        SyncEvent::CascadeCanceled {
+            project_name,
+            path,
+            tasks,
+            in_progress,
+            next,
+            subprojects,
+            subproject_names,
+            notes,
+            pomodoro_removed,
+            dependents_unblocked,
+            rows,
+        } => json!({
+            "kind": "cascade_canceled",
+            "project": project_name,
+            "path": path,
+            "tasks": tasks,
+            "in_progress": in_progress,
+            "next": next,
+            "subprojects": subprojects,
+            "subproject_names": subproject_names,
+            "notes": notes,
+            "pomodoro_links_removed": pomodoro_removed,
+            "dependents_unblocked": dependents_unblocked,
+            "rows": rows.iter().map(|row| json!({
+                "path": slash(&row.path),
+                "line": row.line,
+                "block_id": row.block_id,
+                "text": row.text,
+                "lane": row.lane,
+                "project": row.project,
+                "gmail": row.gmail,
+                "ref": row.reference,
+            })).collect::<Vec<_>>(),
+        }),
+        SyncEvent::CascadeRestored {
+            project_name,
+            path,
+            restored,
+            still_blocked,
+            rows,
+        } => json!({
+            "kind": "cascade_restored",
+            "project": project_name,
+            "path": path,
+            "restored": restored,
+            "still_blocked": still_blocked,
+            "rows": rows.iter().map(|row| json!({
+                "path": slash(&row.path),
+                "line": row.line,
+                "block_id": row.block_id,
+                "text": row.text,
+                "status": row.status.to_string(),
+            })).collect::<Vec<_>>(),
+        }),
+        SyncEvent::CascadeCleared {
+            project_name,
+            path,
+            cleared,
+            rows,
+        } => json!({
+            "kind": "cascade_cleared",
+            "project": project_name,
+            "path": path,
+            "cleared": cleared,
+            "rows": rows.iter().map(|row| json!({
+                "path": slash(&row.path),
+                "line": row.line,
+                "block_id": row.block_id,
+                "text": row.text,
+                "status": row.status.to_string(),
+            })).collect::<Vec<_>>(),
+        }),
+        SyncEvent::ProjectCancelRefused {
+            project_name,
+            path,
+            code,
+            message,
+            hint,
+        } => json!({
+            "kind": "project_cancel_refused",
+            "project": project_name,
+            "path": path,
+            "code": code,
+            "message": message,
+            "hint": hint,
+        }),
     }
 }
 
@@ -468,16 +561,356 @@ fn retained_notes(snapshot: &VaultSnapshot) -> BTreeMap<PathBuf, String> {
     notes
 }
 
-fn pure_plan(snapshot: &VaultSnapshot, today: NaiveDate) -> PurePlan {
-    use super::catalog::plan_catalogs;
-    let notes = retained_notes(snapshot);
-    let index = snapshot.index();
+/// Every Markdown preimage for Stage 0 and the guarded diff: retained bodies
+/// plus any other discovered note read from disk (daily, outside dependents).
+/// `load_complete` already refused partial views, so a missing body here is
+/// read directly; an unreadable file would have failed the load.
+fn all_disk_notes(
+    snapshot: &VaultSnapshot,
+    vault: &Path,
+) -> BTreeMap<PathBuf, String> {
+    let mut notes = retained_notes(snapshot);
+    for path in &snapshot.discovered {
+        if notes.contains_key(path) {
+            continue;
+        }
+        // Only Markdown notes participate; discovered is already Markdown,
+        // but skip directories defensively.
+        if let Some(contents) = snapshot.contents(path) {
+            notes.insert(path.clone(), contents.to_string());
+            continue;
+        }
+        let absolute = vault.join(path);
+        if let Ok(contents) = std::fs::read_to_string(&absolute) {
+            notes.insert(path.clone(), contents);
+        }
+    }
+    notes
+}
 
-    // Parse every retained project for lifecycle work. Malformed or
-    // duplicate `^prj` prevents that project's lifecycle edits but still
-    // contributes a warning row to its parent and its own catalog.
+fn daily_relative_path(vault: &Path) -> PathBuf {
+    let absolute = crate::native::pomodoro::day_file_for(vault);
+    absolute
+        .strip_prefix(vault)
+        .map(Path::to_path_buf)
+        .unwrap_or(absolute)
+}
+
+fn scans_for_overlay(
+    overlay: &BTreeMap<PathBuf, String>,
+    vault: &Path,
+    settings: &crate::native::task_status_hooks::TasksSettings,
+) -> Vec<FileScan> {
+    let mut files: Vec<FileScan> = overlay
+        .iter()
+        .map(|(relative, contents)| FileScan {
+            path: vault.join(relative),
+            relative_path: relative.clone(),
+            contents: contents.clone(),
+            tasks: parse_tasks(contents, settings),
+        })
+        .collect();
+    files.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    files
+}
+
+fn project_depth(
+    path: &Path,
+    by_path: &BTreeMap<PathBuf, (Option<String>, String)>,
+    index: &NoteIndex,
+) -> usize {
+    let mut depth = 0;
+    let mut current = path.to_path_buf();
+    let mut seen = BTreeSet::new();
+    seen.insert(current.clone());
+    for _ in 0..32 {
+        let Some((parent_target, _)) = by_path.get(&current) else {
+            break;
+        };
+        let Some(target) = parent_target.as_deref() else {
+            break;
+        };
+        let Some(parent) = index.resolve(Some(&current), target) else {
+            break;
+        };
+        if !seen.insert(parent.clone()) {
+            break;
+        }
+        // Only count steps that stay inside the pending set when the
+        // caller passes a pending-only map; otherwise count the full walk.
+        depth += 1;
+        current = parent;
+    }
+    depth
+}
+
+fn refusal_hint(code: &str) -> &'static str {
+    match code {
+        "malformed_project_task" => {
+            "fix the ^prj line to a single open or canceled task"
+        }
+        "missing_project_task" => "add a ^prj task to the project note",
+        "project_parent_cycle" => {
+            "break the parent cycle so the tree resolves top-down"
+        }
+        "project_depth_exceeded" => "reduce nesting to 16 levels or fewer",
+        "ambiguous_project_parent" => "use an exact vault-relative parent path",
+        "recurring_project_task" => {
+            "remove the repeat field from the root ^prj"
+        }
+        "invalid_project_root" => {
+            "ensure the cascade root is an active project note"
+        }
+        "invalid_cascade_stamp" => {
+            "internal error: invalid cascade stamp; retry the sync"
+        }
+        "daily_read_failed" => "fix the unreadable daily note, then retry",
+        _ => "fix the project tree, then retry",
+    }
+}
+
+fn project_display_name(
+    path: &Path,
+    by_name: &BTreeMap<PathBuf, String>,
+) -> String {
+    if let Some(name) = by_name.get(path) {
+        return name.clone();
+    }
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("project")
+        .to_string()
+}
+
+#[allow(clippy::too_many_lines)]
+fn pure_plan(
+    snapshot: &VaultSnapshot,
+    vault: &Path,
+    today: NaiveDate,
+    now: NaiveDateTime,
+) -> PurePlan {
+    use super::catalog::plan_catalogs;
+    use super::model::PrjTaskState;
+    use crate::native::task_cancel::DailyReadState;
+    let notes_original = all_disk_notes(snapshot, vault);
+    let index = snapshot.index();
+    let tasks_settings =
+        crate::native::task_status_hooks::read_tasks_settings(vault);
+    let note_settings = note_tasks::read_settings(vault);
+    let stamp = task_log_stamp::task_log_stamp(now);
+    let daily_path = daily_relative_path(vault);
+
+    // Stage 0: cascades for every pending edge (ancestors first), then the
+    // always-on restore pass, all over one overlay with one stamp.
+    let mut overlay_stage: BTreeMap<PathBuf, String> = notes_original.clone();
+    let mut stage_events: Vec<SyncEvent> = Vec::new();
+    let mut stage_issues: Vec<ScanIssue> = Vec::new();
+    let mut refused_roots: BTreeSet<PathBuf> = BTreeSet::new();
+
+    // Pending edges from the disk preimages: a canceled `^prj` whose
+    // frontmatter status is not yet canceled.
+    let mut pending: Vec<(PathBuf, String, Option<String>)> = Vec::new();
+    let mut name_by_path: BTreeMap<PathBuf, String> = BTreeMap::new();
+    let mut parent_by_path: BTreeMap<PathBuf, (Option<String>, String)> =
+        BTreeMap::new();
+    for (path, contents) in &notes_original {
+        if is_archive_path(path) {
+            continue;
+        }
+        let mut file_issues = Vec::new();
+        let Some(project) = super::scan::parse_project_at(
+            path,
+            contents,
+            today,
+            &mut file_issues,
+        ) else {
+            continue;
+        };
+        name_by_path.insert(path.clone(), project.name.clone());
+        parent_by_path.insert(
+            path.clone(),
+            (project.parent_target.clone(), project.name.clone()),
+        );
+        if file_issues.is_empty()
+            && project.prj_task.state == PrjTaskState::Canceled
+            && !project.status.is_canceled()
+        {
+            pending.push((
+                path.clone(),
+                project.name.clone(),
+                project.parent_target.clone(),
+            ));
+        }
+    }
+    // Ancestors first so a parent cascade composes with its children in
+    // one pass; ties break by path for determinism.
+    pending.sort_by(|left, right| {
+        let left_depth = project_depth(&left.0, &parent_by_path, &index);
+        let right_depth = project_depth(&right.0, &parent_by_path, &index);
+        left_depth.cmp(&right_depth).then(left.0.cmp(&right.0))
+    });
+
+    for (root, project_name, _) in &pending {
+        let scans = scans_for_overlay(&overlay_stage, vault, &tasks_settings);
+        let daily_state = match overlay_stage.get(&daily_path) {
+            Some(text) => DailyReadState::Present(text.clone()),
+            None => DailyReadState::Absent,
+        };
+        let input = CascadeInput {
+            files: &scans,
+            note_index: &index,
+            roots: vec![root.clone()],
+            today,
+            stamp: stamp.clone(),
+            tasks_settings: &tasks_settings,
+            note_settings: &note_settings,
+            daily_path: daily_path.clone(),
+            daily_state,
+            pre_edit: None,
+        };
+        match project_cancel::plan_cascade(input) {
+            Ok(plan) => {
+                if plan.postimages.is_empty() {
+                    continue;
+                }
+                let sub_names: Vec<String> =
+                    plan.subprojects.iter().map(|path| slash(path)).collect();
+                stage_events.push(SyncEvent::CascadeCanceled {
+                    project_name: project_name.clone(),
+                    path: slash(root),
+                    tasks: plan.task_count,
+                    in_progress: plan.in_progress_count,
+                    next: plan.next_count,
+                    subprojects: plan.subprojects.len(),
+                    subproject_names: sub_names,
+                    notes: plan.note_count,
+                    pomodoro_removed: plan.pomodoro_links_removed,
+                    dependents_unblocked: plan.dependents_unblocked,
+                    rows: plan.rows.clone(),
+                });
+                for (path, text) in plan.postimages {
+                    overlay_stage.insert(path, text);
+                }
+            }
+            Err(refusal) => {
+                refused_roots.insert(root.clone());
+                let code = refusal.code.as_str().to_string();
+                let hint = refusal_hint(&code).to_string();
+                stage_events.push(SyncEvent::ProjectCancelRefused {
+                    project_name: project_name.clone(),
+                    path: slash(&refusal.path),
+                    code: code.clone(),
+                    message: refusal.message.clone(),
+                    hint: hint.clone(),
+                });
+                stage_issues.push(ScanIssue::path(
+                    refusal.path.clone(),
+                    format!(
+                        "project cascade refused ({code}): {} — {hint}",
+                        refusal.message
+                    ),
+                ));
+            }
+        }
+    }
+
+    // Restore invariant over the post-cascade overlay: reopen every
+    // pristine entry whose named project is open, clear residue on open
+    // rows, never write `[unblocked::]`.
+    {
+        let scans = scans_for_overlay(&overlay_stage, vault, &tasks_settings);
+        let input = RestoreInput {
+            files: &scans,
+            note_index: &index,
+            today,
+            tasks_settings: &tasks_settings,
+            note_settings: &note_settings,
+        };
+        let plan = project_cancel::plan_restore(input);
+        if !plan.postimages.is_empty() {
+            // Refresh display names from the post-cascade overlay so
+            // reopened projects report their current names.
+            let mut restore_names: BTreeMap<PathBuf, String> = BTreeMap::new();
+            for (path, contents) in &overlay_stage {
+                if is_archive_path(path) {
+                    continue;
+                }
+                let mut file_issues = Vec::new();
+                if let Some(project) = super::scan::parse_project_at(
+                    path,
+                    contents,
+                    today,
+                    &mut file_issues,
+                ) {
+                    restore_names.insert(path.clone(), project.name.clone());
+                }
+            }
+            for (path, text) in &plan.postimages {
+                overlay_stage.insert(path.clone(), text.clone());
+            }
+            // Group restored and cleared rows per file so each project
+            // reports its own human line and JSON event.
+            let mut restored_by_file: BTreeMap<PathBuf, Vec<_>> =
+                BTreeMap::new();
+            for row in &plan.rows {
+                restored_by_file
+                    .entry(row.path.clone())
+                    .or_default()
+                    .push(row.clone());
+            }
+            let mut cleared_by_file: BTreeMap<PathBuf, Vec<_>> =
+                BTreeMap::new();
+            for row in &plan.cleared {
+                cleared_by_file
+                    .entry(row.path.clone())
+                    .or_default()
+                    .push(row.clone());
+            }
+            let mut restore_paths: BTreeSet<PathBuf> = BTreeSet::new();
+            for path in restored_by_file.keys() {
+                restore_paths.insert(path.clone());
+            }
+            for path in cleared_by_file.keys() {
+                restore_paths.insert(path.clone());
+            }
+            let mut restore_paths: Vec<PathBuf> =
+                restore_paths.into_iter().collect();
+            restore_paths.sort();
+            for path in restore_paths {
+                let project_name = project_display_name(&path, &restore_names);
+                let path_slash = slash(&path);
+                if let Some(rows) = restored_by_file.remove(&path) {
+                    let still_blocked =
+                        rows.iter().filter(|row| row.status == '?').count();
+                    stage_events.push(SyncEvent::CascadeRestored {
+                        project_name: project_name.clone(),
+                        path: path_slash.clone(),
+                        restored: rows.len(),
+                        still_blocked,
+                        rows,
+                    });
+                }
+                if let Some(rows) = cleared_by_file.remove(&path) {
+                    stage_events.push(SyncEvent::CascadeCleared {
+                        project_name,
+                        path: path_slash,
+                        cleared: rows.len(),
+                        rows,
+                    });
+                }
+            }
+        }
+    }
+
+    // Parse every project again from the post-cascade overlay so status
+    // flips, `#hide`, schedules, and catalogs see the cascade state.
+    // Malformed or duplicate `^prj` prevents that project's lifecycle
+    // edits but still contributes a warning row to its parent and its own
+    // catalog. Refused trees keep their pending status: no lifecycle
+    // edits for the refused root.
+    let notes = overlay_stage.clone();
     let mut files: Vec<(PathBuf, String, Project, bool)> = Vec::new();
-    let mut issues: Vec<ScanIssue> = Vec::new();
+    let mut issues: Vec<ScanIssue> = stage_issues;
     let mut project_count = 0;
     for (path, contents) in &notes {
         let mut file_issues = Vec::new();
@@ -492,10 +925,17 @@ fn pure_plan(snapshot: &VaultSnapshot, today: NaiveDate) -> PurePlan {
         // Only project notes have lifecycle work; areas are catalog-only.
         // `parse_project` returns `None` for non-projects.
         project_count += 1;
-        let can_plan = file_issues.is_empty();
+        let mut can_plan = file_issues.is_empty();
+        if refused_roots.contains(path) {
+            can_plan = false;
+        }
         issues.extend(file_issues);
         files.push((path.clone(), contents.clone(), project, can_plan));
     }
+    // Display names for cascade events that fired before the second parse
+    // stay as captured; refresh the refused-name fallback map for later.
+    let _ = name_by_path;
+    let _ = parent_by_path;
     let next_boundary = files
         .iter()
         .flat_map(|(_, _, project, _)| {
@@ -515,7 +955,8 @@ fn pure_plan(snapshot: &VaultSnapshot, today: NaiveDate) -> PurePlan {
         .and_then(|date| date.and_hms_opt(0, 0, 0))
         .and_then(bob_env::local_datetime_to_utc);
 
-    // First catalog pass over disk preimages: membership and open counts.
+    // First catalog pass over the post-cascade overlay: membership and
+    // open counts.
     let initial = plan_catalogs(&notes, &index, today);
     let mut open_by_host: BTreeMap<PathBuf, bool> = BTreeMap::new();
     for host in &initial.hosts {
@@ -547,11 +988,13 @@ fn pure_plan(snapshot: &VaultSnapshot, today: NaiveDate) -> PurePlan {
     }
 
     // Overlay lifecycle edits before the final catalog pass so rows and
-    // reporting see the same effective child states.
+    // reporting see the same effective child states. Stage 0 events lead
+    // so cascades read before status flips.
     let mut overlay = notes.clone();
     let mut lifecycle_by_path: BTreeMap<PathBuf, Vec<ProjectChange>> =
         BTreeMap::new();
-    let mut lifecycle_events: Vec<SyncEvent> = warnings;
+    let mut lifecycle_events: Vec<SyncEvent> = stage_events;
+    lifecycle_events.extend(warnings);
     let mut failed_names: BTreeSet<String> = BTreeSet::new();
     for (path, name, changes) in pending_changes {
         let Some(current) = overlay.get(&path).cloned() else {
@@ -658,17 +1101,32 @@ fn pure_plan(snapshot: &VaultSnapshot, today: NaiveDate) -> PurePlan {
 
     // Merge lifecycle and catalog postimages into one sorted FileEdit per
     // path. Catalog migration and legacy removal are never separate writes.
+    // The diff base is the disk preimage so cascade and restore writes are
+    // included alongside lifecycle and catalog edits.
     let mut all_paths: BTreeSet<PathBuf> = BTreeSet::new();
     for path in overlay.keys() {
         all_paths.insert(path.clone());
     }
-    for path in notes.keys() {
+    for path in notes_original.keys() {
         all_paths.insert(path.clone());
+    }
+    // Stage 0 may write the daily note and outside dependents in addition
+    // to project notes; every written path is guarded and verified.
+    let extra_paths: Vec<PathBuf> = overlay
+        .keys()
+        .filter(|path| !notes_original.contains_key(*path))
+        .cloned()
+        .collect();
+    for path in extra_paths {
+        // A Stage 0 postimage for a path absent from disk would be a new
+        // file. The guarded transaction only rewrites retained notes, so
+        // drop such postimages rather than silently creating notes.
+        overlay.remove(&path);
     }
     let mut edits = Vec::new();
     let mut changes = Vec::new();
     for path in all_paths {
-        let Some(original) = notes.get(&path) else {
+        let Some(original) = notes_original.get(&path) else {
             continue;
         };
         let post_lifecycle = overlay
@@ -741,12 +1199,20 @@ fn planned_txn(
     let files = staged_rewrites(vault, &plan.edits);
     let hosts: Vec<PathBuf> =
         plan.edits.iter().map(|edit| edit.path.clone()).collect();
+    let mut deps = ReadDependencies::from_snapshot(snapshot);
+    // Stage 0 writes outside retained notes (daily prune, outside
+    // dependents). Guard every written preimage so a concurrent edit to the
+    // daily note or a dependent refuses with `stale_note` instead of
+    // silently overwriting.
+    for edit in &plan.edits {
+        deps.insert(edit.path.clone(), Some(edit.before.clone()));
+    }
     PlannedTxn {
         subject: subject(files.len()),
         files,
         appends: Vec::new(),
         removals: Vec::new(),
-        deps: ReadDependencies::from_snapshot(snapshot),
+        deps,
         verify: verify_projects_current(vault.to_path_buf(), hosts, today),
         context: SyncContext {
             project_count: plan.project_count,
@@ -764,14 +1230,18 @@ fn planned_txn(
 fn verify_projects_current(
     vault: PathBuf,
     hosts: Vec<PathBuf>,
-    today: NaiveDate,
+    _today: NaiveDate,
 ) -> Box<dyn FnOnce() -> Result<(), String>> {
     Box::new(move || {
         let snapshot = VaultSnapshot::load(&vault);
         if let Some(error) = snapshot.io_errors.first() {
             return Err(error.clone());
         }
-        let plan = pure_plan(&snapshot, today);
+        let now = bob_env::current_datetime_for_tick_boundary(
+            bob_env::TickBoundaryKind::ProjectsSyncDate,
+        );
+        let today = now.date();
+        let plan = pure_plan(&snapshot, &vault, today, now);
         // Healthy changed catalogs must be current (or absent after
         // deletion). Preexisting parse issues and intentionally skipped
         // damaged catalogs never trigger a rollback of valid work.
@@ -781,8 +1251,8 @@ fn verify_projects_current(
             .filter(|record| record.state == "damaged")
             .map(|record| record.path.clone())
             .collect();
-        for host in hosts {
-            let key = slash(&host);
+        for host in &hosts {
+            let key = slash(host);
             let still_stale = plan
                 .catalogs
                 .iter()
@@ -793,9 +1263,24 @@ fn verify_projects_current(
                 ));
             }
         }
-        // Applied lifecycle changes must be settled: replanning must not
-        // produce new lifecycle edits for the same inputs. Parse issues
-        // that blocked planning are excluded by construction.
+        // Every written path must be settled: replanning must not produce
+        // new edits for the same inputs. This covers Stage 0 cascade and
+        // restore writes outside project notes (daily, dependents) in
+        // addition to catalogs. Parse issues that blocked planning are
+        // excluded by construction.
+        let replanned: BTreeSet<String> = plan
+            .changes
+            .iter()
+            .map(|change| change.path.clone())
+            .collect();
+        for host in &hosts {
+            let key = slash(host);
+            if replanned.contains(&key) {
+                return Err(format!(
+                    "{key} is still not current after the write"
+                ));
+            }
+        }
         Ok(())
     })
 }
@@ -830,10 +1315,10 @@ fn report_of(result: TxnResult<SyncContext>, dry_run: bool) -> SyncReport {
 
 /// Read-only plan: what a sync would change.
 pub(crate) fn dry_run(vault: &Path) -> SyncReport {
-    let today = bob_env::current_datetime_for_tick_boundary(
+    let now = bob_env::current_datetime_for_tick_boundary(
         bob_env::TickBoundaryKind::ProjectsSyncDate,
-    )
-    .date();
+    );
+    let today = now.date();
     let snapshot = match load_complete(vault) {
         Ok(snapshot) => snapshot,
         Err(failure) => {
@@ -846,7 +1331,7 @@ pub(crate) fn dry_run(vault: &Path) -> SyncReport {
             );
         }
     };
-    let plan = pure_plan(&snapshot, today);
+    let plan = pure_plan(&snapshot, vault, today, now);
     SyncReport {
         dry_run: true,
         project_count: plan.project_count,
@@ -870,10 +1355,10 @@ pub(crate) fn sync_with_existing_lock(
     vault: &Path,
     child_env: &ChildEnv,
 ) -> SyncReport {
-    let today = bob_env::current_datetime_for_tick_boundary(
+    let now = bob_env::current_datetime_for_tick_boundary(
         bob_env::TickBoundaryKind::ProjectsSyncDate,
-    )
-    .date();
+    );
+    let today = now.date();
     let snapshot = match load_complete(vault) {
         Ok(snapshot) => snapshot,
         Err(failure) => {
@@ -886,7 +1371,7 @@ pub(crate) fn sync_with_existing_lock(
             );
         }
     };
-    let plan = pure_plan(&snapshot, today);
+    let plan = pure_plan(&snapshot, vault, today, now);
     let project_count = plan.project_count;
     let issues = plan.issues.clone();
     let catalogs = plan.catalogs.clone();
@@ -908,30 +1393,159 @@ pub(crate) fn sync_with_existing_lock(
     }
 }
 
+/// Lock-holding settle core for Rust writers and `projects cancel|reopen`.
+///
+/// Callers already hold the maintenance lock and own any sync cycles. It runs
+/// Stage 0 cascades and restores plus the lifecycle and catalog stages in one
+/// guarded transaction and returns the full report so callers can repeat the
+/// cascade summaries (`cascade_canceled`, `cascade_restored`,
+/// `cascade_cleared`) in their own JSON as `project_cascades`.
+#[allow(dead_code)]
+pub(crate) fn settle_lifecycles(
+    vault: &Path,
+    child_env: &ChildEnv,
+) -> SyncReport {
+    sync_with_existing_lock(vault, child_env)
+}
+
 /// Standalone real run: identity, lock, pre-sync, plan, guarded write,
 /// one scoped commit, post-sync.
 pub(crate) fn run_standalone(vault: &Path, json_mode: bool) -> SyncReport {
+    run_standalone_inner(vault, json_mode, false)
+}
+
+/// Offline standalone run: same guarded transaction without the vault-git
+/// pre- and post-sync, for plugin settles.
+pub(crate) fn run_offline(vault: &Path, json_mode: bool) -> SyncReport {
+    run_standalone_inner(vault, json_mode, true)
+}
+
+fn run_standalone_inner(
+    vault: &Path,
+    json_mode: bool,
+    offline: bool,
+) -> SyncReport {
     let child_env = ob::child_env();
-    let today = bob_env::current_datetime_for_tick_boundary(
+    let now = bob_env::current_datetime_for_tick_boundary(
         bob_env::TickBoundaryKind::ProjectsSyncDate,
-    )
-    .date();
-    let result = crate::native::host_catalog::run_locked(
-        vault,
-        &child_env,
-        json_mode,
-        "project sync",
-        || {
-            let snapshot = load_complete(vault)?;
-            let plan = pure_plan(&snapshot, today);
-            Ok(planned_txn(vault, &snapshot, today, plan))
-        },
     );
-    match result {
-        Ok(result) => report_of(result, false),
-        Err(failure) => {
-            SyncReport::failed(false, 0, Vec::new(), Vec::new(), failure)
+    let today = now.date();
+    if !offline {
+        let result = crate::native::host_catalog::run_locked(
+            vault,
+            &child_env,
+            json_mode,
+            "project sync",
+            || {
+                let snapshot = load_complete(vault)?;
+                let plan = pure_plan(&snapshot, vault, today, now);
+                Ok(planned_txn(vault, &snapshot, today, plan))
+            },
+        );
+        return match result {
+            Ok(result) => report_of(result, false),
+            Err(failure) => {
+                SyncReport::failed(false, 0, Vec::new(), Vec::new(), failure)
+            }
+        };
+    }
+    // Offline: lock, worktree check, plan, guarded write, one scoped
+    // commit. No vault-identity check and no pre/post sync cycles.
+    let _lock = match ob::acquire_lock_waiting(
+        std::time::Duration::from_secs(3),
+        || {
+            if json_mode {
+                eprintln!("waiting for another vault maintenance run…");
+            } else {
+                eprintln!(
+                    "  {}",
+                    Styler::detect()
+                        .dim("waiting for another vault maintenance run…")
+                );
+            }
+        },
+    ) {
+        Ok(lock) => lock,
+        Err(error) => {
+            let message = match error {
+                ob::LockWaitError::Timeout { path } => format!(
+                    "another Bob vault maintenance run is already active (waited on {})",
+                    path.display()
+                ),
+                other => format!(
+                    "could not acquire the vault maintenance lock: {other}"
+                ),
+            };
+            return SyncReport::failed(
+                false,
+                0,
+                Vec::new(),
+                Vec::new(),
+                TxnFailure::new(
+                    "lock_busy",
+                    message,
+                    Some(
+                        "wait for the other maintenance run to finish, then retry",
+                    ),
+                ),
+            );
         }
+    };
+    if let Err(message) = worktree_check(vault, &child_env) {
+        return SyncReport::failed(
+            false,
+            0,
+            Vec::new(),
+            Vec::new(),
+            TxnFailure::new(
+                "not_a_worktree",
+                message,
+                Some("initialize or open the Bob vault as a Git worktree"),
+            ),
+        );
+    }
+    let snapshot = match load_complete(vault) {
+        Ok(snapshot) => snapshot,
+        Err(failure) => {
+            return SyncReport::failed(
+                false,
+                0,
+                Vec::new(),
+                Vec::new(),
+                failure,
+            );
+        }
+    };
+    let plan = pure_plan(&snapshot, vault, today, now);
+    let project_count = plan.project_count;
+    let issues = plan.issues.clone();
+    let catalogs = plan.catalogs.clone();
+    let planned = planned_txn(vault, &snapshot, today, plan);
+    // Offline reuses the same guarded installer but reports skipped sync.
+    match apply_and_commit(vault, &child_env, planned) {
+        Ok((commit, context)) => report_of(
+            TxnResult {
+                commit,
+                sync_pre: "skipped",
+                sync_post: "skipped",
+                post_sync_warning: None,
+                context,
+            },
+            false,
+        ),
+        Err(failure) => {
+            SyncReport::failed(false, project_count, catalogs, issues, failure)
+        }
+    }
+}
+
+fn worktree_check(vault: &Path, child_env: &ChildEnv) -> Result<(), String> {
+    match ob::detect_git_worktree(vault, child_env) {
+        Ok(true) => Ok(()),
+        Ok(false) | Err(_) => Err(format!(
+            "project sync writes require a Git worktree: {}",
+            vault.display()
+        )),
     }
 }
 
@@ -985,7 +1599,13 @@ pub(crate) fn print_human(report: &SyncReport) {
                 | SyncEvent::TaskSchedules { project_name, .. }
                 | SyncEvent::HoistedSchedule { project_name, .. }
                 | SyncEvent::PrjSpacing { project_name, .. }
-                | SyncEvent::Warning { project_name, .. } => project_name.len(),
+                | SyncEvent::Warning { project_name, .. }
+                | SyncEvent::CascadeCanceled { project_name, .. }
+                | SyncEvent::CascadeRestored { project_name, .. }
+                | SyncEvent::CascadeCleared { project_name, .. }
+                | SyncEvent::ProjectCancelRefused { project_name, .. } => {
+                    project_name.len()
+                }
             })
             .max()
             .unwrap_or(0)
@@ -1039,7 +1659,13 @@ pub(crate) fn print_human(report: &SyncReport) {
             | SyncEvent::TaskSchedules { project_name, .. }
             | SyncEvent::HoistedSchedule { project_name, .. }
             | SyncEvent::PrjSpacing { project_name, .. }
-            | SyncEvent::Warning { project_name, .. } => project_name.len(),
+            | SyncEvent::Warning { project_name, .. }
+            | SyncEvent::CascadeCanceled { project_name, .. }
+            | SyncEvent::CascadeRestored { project_name, .. }
+            | SyncEvent::CascadeCleared { project_name, .. }
+            | SyncEvent::ProjectCancelRefused { project_name, .. } => {
+                project_name.len()
+            }
         })
         .max()
         .unwrap_or(0)
@@ -1138,7 +1764,11 @@ fn render_lifecycle(
         | SyncEvent::TaskSchedules { project_name, .. }
         | SyncEvent::HoistedSchedule { project_name, .. }
         | SyncEvent::PrjSpacing { project_name, .. }
-        | SyncEvent::Warning { project_name, .. } => project_name,
+        | SyncEvent::Warning { project_name, .. }
+        | SyncEvent::CascadeCanceled { project_name, .. }
+        | SyncEvent::CascadeRestored { project_name, .. }
+        | SyncEvent::CascadeCleared { project_name, .. }
+        | SyncEvent::ProjectCancelRefused { project_name, .. } => project_name,
     };
     let padded = pad_right(project_name, width);
     let project_cell = styler.cyan(&padded);
@@ -1248,6 +1878,76 @@ fn render_lifecycle(
             let prefix = styler.warning_prefix();
             format!("  {prefix} {project_cell}  {message}  {detail}")
         }
+        SyncEvent::CascadeCanceled {
+            tasks,
+            in_progress,
+            next,
+            ..
+        } => {
+            let prefix = styler.success_prefix(dry_run);
+            let task_noun = if *tasks == 1 { "task" } else { "tasks" };
+            let mut tail = String::new();
+            match (*in_progress, *next) {
+                (0, 0) => {}
+                (in_progress, 0) => {
+                    tail = format!(" ({in_progress} In Progress)");
+                }
+                (0, next) => {
+                    tail = format!(" ({next} Next)");
+                }
+                (in_progress, next) => {
+                    tail =
+                        format!(" ({in_progress} In Progress · {next} Next)");
+                }
+            }
+            if dry_run {
+                format!(
+                    "  {prefix} {project_cell}  ⊘ would cancel · would take {tasks} open {task_noun} with it{tail}"
+                )
+            } else {
+                format!(
+                    "  {prefix} {project_cell}  ⊘ canceled · took {tasks} open {task_noun} with it{tail}"
+                )
+            }
+        }
+        SyncEvent::CascadeRestored {
+            restored,
+            still_blocked,
+            ..
+        } => {
+            let prefix = styler.success_prefix(dry_run);
+            let task_noun = if *restored == 1 { "task" } else { "tasks" };
+            if dry_run {
+                format!(
+                    "  {prefix} {project_cell}  ↺ would reopen · would restore {restored} {task_noun} · {still_blocked} still Blocked"
+                )
+            } else {
+                format!(
+                    "  {prefix} {project_cell}  ↺ reopened · restored {restored} {task_noun} · {still_blocked} still Blocked"
+                )
+            }
+        }
+        SyncEvent::CascadeCleared { cleared, .. } => {
+            let prefix = styler.success_prefix(dry_run);
+            if dry_run {
+                format!(
+                    "  {prefix} {project_cell}  · would clear {cleared} rescued tasks' project-cancel entries"
+                )
+            } else {
+                format!(
+                    "  {prefix} {project_cell}  · cleared {cleared} rescued tasks' project-cancel entries"
+                )
+            }
+        }
+        SyncEvent::ProjectCancelRefused {
+            code,
+            message,
+            hint,
+            ..
+        } => {
+            let prefix = styler.warning_prefix();
+            format!("  {prefix} {project_cell}  {code} {message}  {hint}")
+        }
     }
 }
 
@@ -1294,7 +1994,8 @@ mod tests {
         let snapshot = VaultSnapshot::load(vault);
         assert!(snapshot.io_errors.is_empty());
         let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
-        let plan = pure_plan(&snapshot, today);
+        let now = today.and_hms_opt(12, 0, 0).expect("noon");
+        let plan = pure_plan(&snapshot, vault, today, now);
         assert!(!plan.edits.is_empty(), "catalog write must be planned");
 
         // Mutate one planned file plus a read-only child dependency before
