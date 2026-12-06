@@ -29,10 +29,7 @@ use crate::native::{
     },
     host_catalog::{FileEdit, ReadDependencies},
     notebooks::snapshot::VaultSnapshot,
-    records::{
-        catalog::{FolderIndex, RecordCatalog},
-        schema::RecordType,
-    },
+    records::catalog::{FolderIndex, RecordCatalog},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,6 +235,7 @@ pub(crate) fn plan_update(
         index_refs: &index_refs,
         other_fields: &other_fields,
         today,
+        tracks: &entry.declaration.tracks,
     };
     let op_outcome =
         ops::apply_ops(&envelope.ops, &inputs).map_err(op_error)?;
@@ -351,14 +349,12 @@ pub(crate) fn plan_update(
         .as_ref()
         .map(|edit| edit.after.clone())
         .unwrap_or_else(|| schema_edit.contents.clone());
-    // Changing walk_by or the selected field's choice order replans the
-    // album's walk with full scope inside the same transaction. Unrelated
-    // schema edits must not become an indiscriminate walk repair.
+    // Changing walk_by or the selected field's outline pre-order replans
+    // the album's walk with full scope inside the same transaction.
+    // Unrelated schema edits must not become an indiscriminate walk repair.
     let needs_replan = walk_needs_replan(
         &entry.declaration,
         &proposed.declaration,
-        before_type,
-        after_type,
         &op_outcome,
     );
     let walk_edits = if needs_replan {
@@ -403,14 +399,13 @@ pub(crate) fn plan_update(
 }
 
 /// Whether the album walk must be replanned with full scope: the effective
-/// `walk_by` changed, the selected field's choice order changed, or the
-/// rendered album title changed. Display-label edits and unrelated schema
-/// operations return false so they never become an indiscriminate repair.
+/// `walk_by` changed, the selected field's outline pre-order changed, or the
+/// rendered album title changed. Display-label edits, outline-neutral
+/// declared moves, and unrelated schema operations return false so they
+/// never become an indiscriminate repair.
 fn walk_needs_replan(
     before_decl: &crate::native::albums::AlbumDeclaration,
     proposed_decl: &crate::native::albums::AlbumDeclaration,
-    before_type: &RecordType,
-    after_type: &RecordType,
     outcome: &OpOutcome,
 ) -> bool {
     if outcome.walk_before != outcome.walk_after {
@@ -422,35 +417,42 @@ fn walk_needs_replan(
     let Some(selected) = outcome.walk_after.as_deref() else {
         return false;
     };
-    let before_choices =
-        before_type
-            .field(selected)
-            .and_then(|field| match &field.kind {
-                crate::native::records::schema::FieldKind::Choices(choices) => {
-                    Some(
-                        choices
-                            .iter()
-                            .map(|choice| &choice.value)
-                            .collect::<Vec<_>>(),
-                    )
-                }
-                _ => None,
-            });
-    let after_choices =
-        after_type
-            .field(selected)
-            .and_then(|field| match &field.kind {
-                crate::native::records::schema::FieldKind::Choices(choices) => {
-                    Some(
-                        choices
-                            .iter()
-                            .map(|choice| &choice.value)
-                            .collect::<Vec<_>>(),
-                    )
-                }
-                _ => None,
-            });
-    before_choices != after_choices
+    walk_field_preorder(before_decl, selected)
+        != walk_field_preorder(proposed_decl, selected)
+}
+
+/// The choice order the grouped walk follows for the selected field:
+/// outline pre-order when the field carries a valid nested outline, else
+/// declared choice order. This is the same order the walk planner
+/// projects, so an outline-neutral declared move (a tidy) never replans
+/// while any pre-order change does.
+fn walk_field_preorder(
+    declaration: &crate::native::albums::AlbumDeclaration,
+    selected: &str,
+) -> Vec<String> {
+    if let Some(outline) = declaration.effective_outline(selected) {
+        return outline
+            .preorder()
+            .iter()
+            .map(|node| node.key.clone())
+            .collect();
+    }
+    declaration
+        .record_type
+        .as_ref()
+        .and_then(|record_type| record_type.field(selected))
+        .and_then(|field| match &field.kind {
+            crate::native::records::schema::FieldKind::Choices(choices) => {
+                Some(
+                    choices
+                        .iter()
+                        .map(|choice| choice.value.clone())
+                        .collect::<Vec<_>>(),
+                )
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 #[allow(clippy::result_large_err)] // Propagate the planner's structured refusal.
@@ -605,6 +607,109 @@ mod tests {
         assert!(snapshot.io_errors.is_empty(), "{:?}", snapshot.io_errors);
         let registry = AlbumRegistry::from_snapshot(&vault, &snapshot);
         (temp, vault, snapshot, registry)
+    }
+
+    const NESTED_WALK_SCHEMA: &str = concat!(
+        "---\n",
+        "type: [[album]]\n",
+        "parent: \"[[body]]\"\n",
+        "walk_by: section\n",
+        "record:\n",
+        "  noun: zettel\n",
+        "  label: Zettel\n",
+        "  fields:\n",
+        "    section:\n",
+        "      values:\n",
+        "        what: What\n",
+        "        macros:\n",
+        "          label: Macros\n",
+        "          parent: what\n",
+        "        tools:\n",
+        "          label: Tools\n",
+        "          parent: what\n",
+        "        how: How\n",
+        "---\n\n",
+        "# Eat\n",
+    );
+
+    fn setup_nested_walk(
+    ) -> (tempfile::TempDir, PathBuf, VaultSnapshot, AlbumRegistry) {
+        let temp = tempfile::tempdir().expect("temporary vault");
+        let vault = temp.path().to_path_buf();
+        fs::create_dir_all(vault.join("eat")).expect("record folder");
+        fs::write(
+            vault.join("body.md"),
+            "---\ntype: [[area]]\n---\n\n# Body\n",
+        )
+        .expect("area");
+        fs::write(vault.join("eat.md"), NESTED_WALK_SCHEMA).expect("album");
+        let snapshot = VaultSnapshot::load(&vault);
+        assert!(snapshot.io_errors.is_empty(), "{:?}", snapshot.io_errors);
+        let registry = AlbumRegistry::from_snapshot(&vault, &snapshot);
+        (temp, vault, snapshot, registry)
+    }
+
+    fn walk_plan(
+        vault: &Path,
+        snapshot: &VaultSnapshot,
+        registry: &AlbumRegistry,
+        ops_json: &str,
+    ) -> super::UpdatePlan {
+        let record_type =
+            registry.albums[0].declaration.record_type.as_ref().unwrap();
+        let expect = schema_fingerprint(
+            record_type,
+            registry.albums[0].declaration.plural.as_deref(),
+            registry.albums[0].declaration.walk_by.as_deref(),
+            &registry.albums[0].declaration.tracks,
+        );
+        let request = format!(
+            r#"{{"schema_version":1,"expect":"{expect}","ops":[{ops_json}]}}"#
+        );
+        let envelope =
+            super::super::protocol::parse_envelope(&request).unwrap();
+        super::plan_update(
+            vault,
+            snapshot,
+            registry,
+            "eat",
+            &envelope,
+            NaiveDate::from_ymd_opt(2026, 11, 12).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn walk_replans_when_reparent_changes_preorder() {
+        let (_temp, vault, snapshot, registry) = setup_nested_walk();
+        let plan = walk_plan(
+            &vault,
+            &snapshot,
+            &registry,
+            r#"{"op":"choice.set","field":"section","value":"macros","set":{"parent":"how"}}"#,
+        );
+        assert!(plan.changed);
+        assert!(plan.walk_replanned, "reparent changes pre-order");
+        assert!(!plan.op_outcome.tracks.is_empty());
+    }
+
+    #[test]
+    fn walk_skips_replan_for_outline_neutral_declared_move() {
+        let (_temp, vault, snapshot, registry) = setup_nested_walk();
+        // Moving the `how` root between `what` and its children keeps every
+        // sibling ring in declared-relative order: a tidy, not a regroup.
+        let plan = walk_plan(
+            &vault,
+            &snapshot,
+            &registry,
+            r#"{"op":"choice.move","field":"section","value":"how","position":1}"#,
+        );
+        assert!(plan.changed);
+        assert!(
+            !plan.walk_replanned,
+            "outline-neutral declared move keeps pre-order"
+        );
+        assert!(plan.op_outcome.tracks.is_empty());
     }
 
     #[test]

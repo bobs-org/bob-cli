@@ -52,7 +52,7 @@
 //! - `protocol::parse_envelope(&str) -> Result<Envelope, ProtocolError>`
 //! - `ops::apply_ops(&[Op], &ApplyInputs) -> Result<OpOutcome, OpError>`
 //! - `ops::ApplyInputs { before_raw, before_type, before_plural, stem,
-//!   folder, index_refs, other_fields, today }`
+//!   folder, index_refs, other_fields, today, tracks }`
 //! - `ops::OpOutcome { after_raw, after_type, after_plural, per_op,
 //!   derived_keys, consequence, inverse_ops, group_before/after,
 //!   walk_before/after, tracks }`

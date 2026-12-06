@@ -621,8 +621,9 @@ a valid no-op.
 To group record walks by a single-value choices field, use
 `{ "op": "walk_by.set", "field": "section" }`. Unset the selection with
 `{ "op": "walk_by.set", "field": null }`. The field must already be declared
-and eligible. Changing the selection or the selected field's choice order
-replans only walk lines that differ; the preview lists these file changes and
+and eligible. Changing the selection or the selected field's outline
+pre-order replans only walk lines that differ; an outline-neutral declared
+move (a tidy) replans nothing. The preview lists these file changes and
 the returned inverse restores the previous choice and top-level YAML span.
 
 Positions are zero-based. For moves, the selected entry is removed before
@@ -652,8 +653,8 @@ convention, preserving unchanged combined labels.
 | `field.move` | field key and position. |
 | `field.remove` | field key; allowed only when the complete scan proves filled = 0 and no retained explicit index reference names it. Its inverse `field.add` restores the field description directly, using `description: null` when the field was undescribed. |
 | `choice.add` | field key, label, optional emoji, required description (string or explicit `null`), optional `parent` choice key, and position. The field must already be choices-kind. A missing `description` key refuses with `choice_description_required`: one sentence saying what makes the choice and how it differs from its neighbours, or `null` to add it undescribed. A described or parented add writes a block mapping with `label` and each supplied `parent` or `description`. |
-| `choice.set` | field key, stored choice value, and `set` containing label, emoji, description, and/or parent. Omitted components retain their prior value; empty emoji removes the icon; `description: null` removes the description line; `parent: null` clears the parent while keeping every other mapping key. An entry compacts to a string only when `label` is its sole remaining key. |
-| `choice.move` | field key, stored choice value, and position. Mapping-form entries move as whole YAML values. |
+| `choice.set` | field key, stored choice value, and `set` containing label, emoji, description, and/or parent. Omitted components retain their prior value; empty emoji removes the icon; `description: null` removes the description line; `parent: null` clears the parent while keeping every other mapping key. An entry compacts to a string only when `label` is its sole remaining key. Setting `parent` keeps the entry's declared slot, so pair it with `choice.move` calls that keep declared order in outline pre-order (children directly under their parents). |
+| `choice.move` | field key, stored choice value, and position. Positions index the field's declared YAML list, not the painted outline. Mapping-form entries move as whole YAML values. |
 | `choice.remove` | field key and stored choice value; allowed only with count = 0, no children, and a valid remaining schema. A choice with children refuses `choice_has_children` even at zero records; the message names the children. The inverse of a parented leaf restores `parent` at the prior slot. |
 
 Required, bounds, and default changes report newly invalid records without
@@ -713,15 +714,19 @@ JSON uses schema version 1 for dry run, apply, no-op, and refusals alike:
 before/after fingerprints, ordered per-op results, derived keys, the complete
 scan consequence, `group_before`/`group_after`, changed-file diffs,
 `inverse_ops`, `commit`, `sync`, `warnings`, a nullable typed `error`, and
-`tracks`. `tracks` is `null` when the envelope does not change any field's
-choice outline; otherwise it is an array of per-field objects. Each object
-names `field`, `choices[]` (`key`, `before`, `after` breadcrumb label arrays),
-`moves[]` (`key`, `from`, `to` vault-relative paths for the choice and every
-descendant), and `rewrites` (the other track pages whose bytes change:
-ancestors and ring neighbours). Paths use the nested
-`<stem>/tracks/<field>/<ancestors…>/<key>.md` shape. This preview is the
-Schema Card's confirmation text. Track pages themselves stay Bob-owned
-projections written only by `bob albums sync`.
+`tracks`. `tracks` is `null` when the envelope does not change any tracked
+field's choice outline; otherwise it is an array of per-field objects. Each
+object names `field`, `choices[]` (`key`, `before`, `after` breadcrumb label
+arrays; a created choice keeps an empty `before`), `moves[]` (`key`, `from`,
+`to` vault-relative paths for the choice and every descendant), and `rewrites`
+(the other track pages whose bytes change: the leaf's own ancestors, the
+walk-line neighbours whose arms move, and the subtree pages that embed the
+change). A page is listed exactly when its planned bytes differ; sibling and
+branch pages whose bytes are identical stay out. Fields the album's `tracks:`
+selection omits mint no entry, and keys sync would skip as path-unsafe mint
+no page. Paths use the nested `<stem>/tracks/<field>/<ancestors…>/<key>.md`
+shape. This preview is the Schema Card's confirmation text. Track pages
+themselves stay Bob-owned projections written only by `bob albums sync`.
 Per-op entries carry `index`, `op`, `summary`, `derived_key`, `filled`/`count`,
 and `newly_invalid`. Error codes stay stable and carry `op_index`, `field` /
 `choice`, `path` / `line` / `key_path`, `affected`, and a source-mode hint

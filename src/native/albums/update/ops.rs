@@ -18,13 +18,16 @@ use super::protocol::{ChoiceDraft, Op};
 #[cfg(test)]
 use crate::native::records::schema::album_schema_fingerprint;
 use crate::native::{
-    albums::{output::split_icon, write::folder_complete},
+    albums::{
+        output::split_icon, tracks::track_key_is_effectively_safe,
+        write::folder_complete, TrackSelection,
+    },
     records::{
         catalog::FolderIndex,
         choice_outline::{ChoiceOutline, MAX_OUTLINE_DEPTH},
         schema::{
-            parse_album_record_schema, valid_identifier, FieldKind,
-            PropertyStorageKind, RecordChoice, RecordType,
+            effective_description, parse_album_record_schema, valid_identifier,
+            FieldKind, PropertyStorageKind, RecordChoice, RecordType,
         },
         stem::normalize_stem,
     },
@@ -135,6 +138,10 @@ pub(crate) struct ApplyInputs<'a> {
     pub(crate) index_refs: &'a IndexRefs,
     pub(crate) other_fields: &'a [OtherAlbumField],
     pub(crate) today: NaiveDate,
+    /// Album `tracks:` selection. Schema ops cannot change it, so the
+    /// before and after declarations share it; the tracks consequence
+    /// mints pages only for the fields it selects.
+    pub(crate) tracks: &'a TrackSelection,
 }
 
 /// Per-operation result for dry-run and execution.
@@ -240,7 +247,7 @@ pub(crate) fn apply_ops(
     let group_after = group_field_key(&after_type);
     let consequence = build_consequence(&per_op, inputs.folder);
     let tracks =
-        build_tracks_consequence(inputs.stem, inputs.before_type, &after_type);
+        build_tracks_consequence(inputs, &after_type, after_plural.as_deref());
 
     let mut inverse_ops = Vec::new();
     for result in per_op.iter().rev() {
@@ -2953,10 +2960,11 @@ fn parent_invalid(
 }
 
 fn build_tracks_consequence(
-    stem: &str,
-    before: &RecordType,
+    inputs: &ApplyInputs<'_>,
     after: &RecordType,
+    after_plural: Option<&str>,
 ) -> Vec<TracksConsequence> {
+    let before = inputs.before_type;
     let mut out = Vec::new();
     let mut fields: Vec<String> = before
         .fields
@@ -2968,12 +2976,64 @@ fn build_tracks_consequence(
     fields.sort();
     fields.dedup();
     for field in fields {
-        if let Some(consequence) = tracks_for_field(stem, &field, before, after)
-        {
+        if let Some(consequence) = tracks_for_field(
+            inputs.stem,
+            &field,
+            before,
+            after,
+            inputs.before_plural,
+            after_plural,
+            inputs.tracks,
+        ) {
             out.push(consequence);
         }
     }
     out
+}
+
+/// Whether `field` mints track pages under the album's `tracks:`
+/// selection: a Choices field the selection names. Mirrors the selection
+/// rule of [`crate::native::albums::tracks::effective_track_fields`];
+/// schema order is irrelevant to the consequence.
+fn field_is_tracked(
+    tracks: &TrackSelection,
+    record_type: &RecordType,
+    field: &str,
+) -> bool {
+    let Some(declared) = record_type.field(field) else {
+        return false;
+    };
+    if !matches!(declared.kind, FieldKind::Choices(_)) {
+        return false;
+    }
+    match tracks {
+        TrackSelection::Default => true,
+        TrackSelection::Listed(keys) => keys.iter().any(|key| key == field),
+        TrackSelection::Off | TrackSelection::Invalid => false,
+    }
+}
+
+/// The stored track page for `key` when the field mints one: the field is
+/// selected by `tracks:` on this side and sync would not skip the key as
+/// path-unsafe.
+#[allow(clippy::too_many_arguments)]
+fn gated_page_path(
+    stem: &str,
+    field_key: &str,
+    record_type: &RecordType,
+    outline: Option<&ChoiceOutline>,
+    choices: &[RecordChoice],
+    key: &str,
+    tracked: bool,
+) -> Option<String> {
+    if !tracked {
+        return None;
+    }
+    let field = record_type.field(field_key)?;
+    if !track_key_is_effectively_safe(field, key) {
+        return None;
+    }
+    page_path(stem, field_key, outline, choices, key)
 }
 
 fn tracks_for_field(
@@ -2981,12 +3041,21 @@ fn tracks_for_field(
     field: &str,
     before: &RecordType,
     after: &RecordType,
+    before_plural: Option<&str>,
+    after_plural: Option<&str>,
+    tracks: &TrackSelection,
 ) -> Option<TracksConsequence> {
     let before_choices = field_choices(before, field);
     let after_choices = field_choices(after, field);
     let before_list = field_is_list(before, field);
     let after_list = field_is_list(after, field);
     if before_choices == after_choices && before_list == after_list {
+        return None;
+    }
+    // Untracked fields mint no consequence on either side.
+    let before_tracked = field_is_tracked(tracks, before, field);
+    let after_tracked = field_is_tracked(tracks, after, field);
+    if !before_tracked && !after_tracked {
         return None;
     }
     let before_outline = outline_of(field, before_choices, before_list);
@@ -3017,22 +3086,31 @@ fn tracks_for_field(
             breadcrumb(before_outline.as_ref(), before_choices, key);
         let after_crumb =
             breadcrumb(after_outline.as_ref(), after_choices, key);
-        let before_path = page_path(
-            stem,
-            field,
-            before_outline.as_ref(),
-            before_choices,
-            key,
-        );
-        let after_path =
-            page_path(stem, field, after_outline.as_ref(), after_choices, key);
         if before_crumb != after_crumb {
             choices.push(TrackChoiceChange {
                 key: key.clone(),
-                before: before_crumb.clone(),
-                after: after_crumb.clone(),
+                before: before_crumb,
+                after: after_crumb,
             });
         }
+        let before_path = gated_page_path(
+            stem,
+            field,
+            before,
+            before_outline.as_ref(),
+            before_choices,
+            key,
+            before_tracked,
+        );
+        let after_path = gated_page_path(
+            stem,
+            field,
+            after,
+            after_outline.as_ref(),
+            after_choices,
+            key,
+            after_tracked,
+        );
         match (&before_path, &after_path) {
             (Some(from), Some(to)) if from != to => {
                 moves.push(TrackMove {
@@ -3041,20 +3119,40 @@ fn tracks_for_field(
                     to: to.clone(),
                 });
             }
-            _ => {}
-        }
-        for neighbour in
-            ring_and_ancestors(before_outline.as_ref(), before_choices, key)
-        {
-            rewrite_keys.insert(neighbour);
-        }
-        for neighbour in
-            ring_and_ancestors(after_outline.as_ref(), after_choices, key)
-        {
-            rewrite_keys.insert(neighbour);
-        }
-        if before_crumb != after_crumb || before_path != after_path {
-            rewrite_keys.insert(key.clone());
+            (Some(_), Some(_)) => {
+                // The page stays put: it rewrites exactly when the
+                // schema-derived inputs it renders changed.
+                let before_signature = track_page_signature(
+                    stem,
+                    field,
+                    before,
+                    before_plural,
+                    before_outline.as_ref(),
+                    before_choices,
+                    key,
+                );
+                let after_signature = track_page_signature(
+                    stem,
+                    field,
+                    after,
+                    after_plural,
+                    after_outline.as_ref(),
+                    after_choices,
+                    key,
+                );
+                if before_signature != after_signature {
+                    rewrite_keys.insert(key.clone());
+                }
+            }
+            (Some(_), None) => {
+                // The page is gone (removed choice or field): sync deletes
+                // it, so its last bytes count as a rewrite.
+                rewrite_keys.insert(key.clone());
+            }
+            (None, Some(_)) | (None, None) => {
+                // Created pages surface through `choices` with an empty
+                // before crumb; absent pages need nothing.
+            }
         }
     }
     let moved_paths: HashSet<String> = moves
@@ -3064,19 +3162,23 @@ fn tracks_for_field(
     let mut rewrites: Vec<String> = rewrite_keys
         .into_iter()
         .filter_map(|key| {
-            let before_path = page_path(
+            let before_path = gated_page_path(
                 stem,
                 field,
+                before,
                 before_outline.as_ref(),
                 before_choices,
                 &key,
+                before_tracked,
             );
-            let after_path = page_path(
+            let after_path = gated_page_path(
                 stem,
                 field,
+                after,
                 after_outline.as_ref(),
                 after_choices,
                 &key,
+                after_tracked,
             );
             after_path.or(before_path)
         })
@@ -3093,6 +3195,181 @@ fn tracks_for_field(
         moves,
         rewrites,
     })
+}
+
+/// Schema-derived inputs one stored track page renders, excluding record
+/// membership (unchanged by schema ops). Equal signatures render
+/// byte-identical pages from the same member bodies: path and ancestors,
+/// parent key, title, label, description, alias inputs, the sibling ring's
+/// previous and next neighbours, the field's label and list-ness, the
+/// album title and nouns, the ordered descendant subtree, and whether the
+/// page is a parent.
+#[allow(clippy::too_many_arguments)]
+fn track_page_signature(
+    stem: &str,
+    field_key: &str,
+    record_type: &RecordType,
+    plural: Option<&str>,
+    outline: Option<&ChoiceOutline>,
+    choices: &[RecordChoice],
+    key: &str,
+) -> Vec<String> {
+    let mut signature = Vec::new();
+    signature.push(format!(
+        "path={}",
+        page_path(stem, field_key, outline, choices, key)
+            .as_deref()
+            .unwrap_or("-")
+    ));
+    let ancestors: Vec<String> = outline
+        .and_then(|outline| outline.node(key))
+        .map(|node| node.ancestors.clone())
+        .unwrap_or_default();
+    for ancestor in &ancestors {
+        signature.push(format!(
+            "ancestor={}={}",
+            ancestor,
+            choice_label(choices, ancestor)
+        ));
+    }
+    let parent: Option<String> = outline
+        .and_then(|outline| outline.node(key))
+        .and_then(|node| node.parent.clone());
+    signature.push(format!("parent={}", parent.as_deref().unwrap_or("-")));
+    signature.push(format!("label={}", choice_label(choices, key)));
+    signature.push(format!(
+        "description={}",
+        choice_description(choices, key).as_deref().unwrap_or("-")
+    ));
+    let (previous, next) =
+        page_neighbours(stem, record_type, field_key, outline, choices, key);
+    for (side, neighbour) in [("previous", previous), ("next", next)] {
+        match neighbour {
+            Some((neighbour_key, label, path)) => {
+                signature.push(format!(
+                    "ring_{side}={neighbour_key}={label}={path}"
+                ));
+            }
+            None => signature.push(format!("ring_{side}=-")),
+        }
+    }
+    if let Some(outline) = outline {
+        let preorder = outline.preorder();
+        for node in preorder {
+            if node.key != key && node.ancestors.contains(&key.to_owned()) {
+                let safe = record_type.field(field_key).is_some_and(|field| {
+                    track_key_is_effectively_safe(field, &node.key)
+                });
+                if !safe {
+                    continue;
+                }
+                signature.push(format!(
+                    "subtree={}={}={}={}",
+                    node.key,
+                    choice_label(choices, &node.key),
+                    choice_description(choices, &node.key)
+                        .as_deref()
+                        .unwrap_or("-"),
+                    page_path(
+                        stem,
+                        field_key,
+                        outline.into(),
+                        choices,
+                        &node.key
+                    )
+                    .as_deref()
+                    .unwrap_or("-"),
+                ));
+            }
+        }
+        let is_parent = outline.children(key).iter().any(|child| {
+            record_type.field(field_key).is_some_and(|field| {
+                track_key_is_effectively_safe(field, &child.key)
+            })
+        });
+        signature.push(format!("is_parent={is_parent}"));
+    } else {
+        signature.push("is_parent=false".to_owned());
+    }
+    let field_label = record_type
+        .field(field_key)
+        .map(|field| field.label.clone())
+        .unwrap_or_default();
+    let list = record_type.field(field_key).is_some_and(|field| field.list);
+    signature.push(format!("field_label={field_label}"));
+    signature.push(format!("list={list}"));
+    signature.push(format!("record_label={}", record_type.label));
+    signature.push(format!("noun={}", record_type.id));
+    signature.push(format!("plural={}", plural.unwrap_or("-")));
+    signature
+}
+
+/// Display label for a declared choice key, or the key itself when the
+/// declaration no longer names it.
+fn choice_label(choices: &[RecordChoice], key: &str) -> String {
+    choices
+        .iter()
+        .find(|choice| choice.value == key)
+        .map(|choice| choice.label.clone())
+        .unwrap_or_else(|| key.to_owned())
+}
+
+/// Effective one-sentence description for a declared choice key.
+fn choice_description(choices: &[RecordChoice], key: &str) -> Option<String> {
+    let choice = choices.iter().find(|choice| choice.value == key)?;
+    effective_description(choice.description.as_deref()).map(str::to_owned)
+}
+
+/// The walk line's sibling ring for one page: the previous and next
+/// neighbours in sibling order, each with the label and path the walk
+/// line links. Rings wrap; a lone choice has no arms. Only effectively
+/// safe siblings mint pages, so unsafe keys never join the ring.
+#[allow(clippy::too_many_arguments)]
+fn page_neighbours(
+    stem: &str,
+    record_type: &RecordType,
+    field_key: &str,
+    outline: Option<&ChoiceOutline>,
+    choices: &[RecordChoice],
+    key: &str,
+) -> (
+    Option<(String, String, String)>,
+    Option<(String, String, String)>,
+) {
+    let ring: Vec<String> = match outline {
+        Some(outline) => outline
+            .siblings(key)
+            .into_iter()
+            .map(|node| node.key.clone())
+            .collect(),
+        None => choices.iter().map(|choice| choice.value.clone()).collect(),
+    };
+    let ring: Vec<String> = ring
+        .into_iter()
+        .filter(|sibling| {
+            record_type.field(field_key).is_some_and(|field| {
+                track_key_is_effectively_safe(field, sibling)
+            })
+        })
+        .collect();
+    let Some(index) = ring.iter().position(|sibling| sibling == key) else {
+        return (None, None);
+    };
+    if ring.len() < 2 {
+        return (None, None);
+    }
+    let neighbour = |neighbour_key: &str| {
+        (
+            neighbour_key.to_owned(),
+            choice_label(choices, neighbour_key),
+            page_path(stem, field_key, outline, choices, neighbour_key)
+                .unwrap_or_default(),
+        )
+    };
+    (
+        Some(neighbour(&ring[(index + ring.len() - 1) % ring.len()])),
+        Some(neighbour(&ring[(index + 1) % ring.len()])),
+    )
 }
 
 fn field_choices<'a>(
@@ -3182,37 +3459,6 @@ fn page_path(
         return None;
     }
     Some(format!("{}.md", parts.join("/")))
-}
-
-fn ring_and_ancestors(
-    outline: Option<&ChoiceOutline>,
-    choices: &[RecordChoice],
-    key: &str,
-) -> Vec<String> {
-    let mut out = Vec::new();
-    if let Some(outline) = outline {
-        if let Some(node) = outline.node(key) {
-            out.extend(node.ancestors.iter().cloned());
-            if let Some(parent) = &node.parent {
-                out.push(parent.clone());
-            }
-            out.extend(
-                outline
-                    .siblings(key)
-                    .into_iter()
-                    .filter(|peer| peer.key != key)
-                    .map(|peer| peer.key.clone()),
-            );
-        }
-        return out;
-    }
-    out.extend(
-        choices
-            .iter()
-            .filter(|choice| choice.value != key)
-            .map(|choice| choice.value.clone()),
-    );
-    out
 }
 
 fn combine_choice_label(emoji: Option<&str>, label: &str) -> String {
@@ -3724,11 +3970,23 @@ fields:
         )
     }
 
+    static DEFAULT_TRACKS: TrackSelection = TrackSelection::Default;
+
     fn inputs_for<'a>(
         raw: &'a Mapping,
         record_type: &'a RecordType,
         plural: Option<&'a str>,
         folder: &'a FolderIndex,
+    ) -> ApplyInputs<'a> {
+        inputs_for_tracked(raw, record_type, plural, folder, &DEFAULT_TRACKS)
+    }
+
+    fn inputs_for_tracked<'a>(
+        raw: &'a Mapping,
+        record_type: &'a RecordType,
+        plural: Option<&'a str>,
+        folder: &'a FolderIndex,
+        tracks: &'a TrackSelection,
     ) -> ApplyInputs<'a> {
         ApplyInputs {
             before_raw: raw,
@@ -3739,6 +3997,7 @@ fields:
             index_refs: &EMPTY_REFS,
             other_fields: &[],
             today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+            tracks,
         }
     }
 
@@ -3771,6 +4030,7 @@ fields:
             index_refs: &EMPTY_REFS,
             other_fields: &[],
             today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+            tracks: &DEFAULT_TRACKS,
         };
 
         // album.set
@@ -3893,6 +4153,7 @@ fields:
             index_refs: &EMPTY_REFS,
             other_fields: &[],
             today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+            tracks: &DEFAULT_TRACKS,
         };
         let ops = vec![
             Op::FieldAdd {
@@ -4157,6 +4418,7 @@ fields:
             index_refs: &EMPTY_REFS,
             other_fields: &[],
             today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+            tracks: &DEFAULT_TRACKS,
         };
         let error = apply_ops(
             &[Op::FieldAdd {
@@ -4455,6 +4717,7 @@ fields:
             index_refs: &EMPTY_REFS,
             other_fields: &[],
             today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+            tracks: &DEFAULT_TRACKS,
         };
         let refs = IndexRefs {
             index_by: Some("status".to_owned()),
@@ -4472,6 +4735,7 @@ fields:
             index_refs: &refs,
             other_fields: &[],
             today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+            tracks: &DEFAULT_TRACKS,
         };
 
         // Used field removal refuses with the filled count.
@@ -4527,6 +4791,7 @@ fields:
             index_refs: &indexed,
             other_fields: &[],
             today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+            tracks: &DEFAULT_TRACKS,
         };
         let ops = vec![Op::FieldRemove {
             field: "extra".to_owned(),
@@ -4580,6 +4845,7 @@ fields:
             index_refs: &EMPTY_REFS,
             other_fields: &others,
             today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+            tracks: &DEFAULT_TRACKS,
         };
         // Adding a text `past` field is fine; the clash is on the
         // existing `location` (string scalar vs number scalar).
@@ -4891,6 +5157,7 @@ fields:
             index_refs: &EMPTY_REFS,
             other_fields: &[],
             today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+            tracks: &DEFAULT_TRACKS,
         };
         let back = apply_ops(&outcome.inverse_ops, &after_inputs)
             .expect("inverse applies");
@@ -4937,6 +5204,7 @@ fields:
             index_refs: &EMPTY_REFS,
             other_fields: &[],
             today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+            tracks: &DEFAULT_TRACKS,
         };
         let restored =
             apply_ops(&outcome.inverse_ops, &removed_inputs).expect("undo");
@@ -5176,6 +5444,7 @@ fields:
             index_refs: &EMPTY_REFS,
             other_fields: &[],
             today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+            tracks: &DEFAULT_TRACKS,
         };
         let restored = apply_ops(&outcome.inverse_ops, &after_inputs)
             .expect("inverse validates");
@@ -5224,6 +5493,7 @@ fields:
             index_refs: &EMPTY_REFS,
             other_fields: &[],
             today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+            tracks: &DEFAULT_TRACKS,
         };
         let restored = apply_ops(&removed.inverse_ops, &after_inputs)
             .expect("explicit-null inverse still applies");
@@ -5903,6 +6173,7 @@ fields:
                 index_refs: &EMPTY_REFS,
                 other_fields: &[],
                 today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+                tracks: &DEFAULT_TRACKS,
             },
         )
         .expect("remove inverse restores parent");
@@ -5940,6 +6211,7 @@ fields:
                 index_refs: &EMPTY_REFS,
                 other_fields: &[],
                 today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+                tracks: &DEFAULT_TRACKS,
             },
         )
         .expect("reparent inverse restores prior parent");
@@ -6007,5 +6279,623 @@ fields:
             .iter()
             .any(|path| path.ends_with("eat/tracks/section/what/tools.md")));
         assert!(!tracks.rewrites.iter().any(|path| path.contains("/macros")));
+    }
+
+    /// Album and member fixture for the tracks cross-check: a nested
+    /// `section` field (tracked) plus a flat `status` field the `tracks:`
+    /// selection omits.
+    const CROSS_CHECK_ALBUM: &str = concat!(
+        "---\n",
+        "type: [[album]]\n",
+        "parent: \"[[body]]\"\n",
+        "tracks: [section]\n",
+        "record:\n",
+        "  noun: zettel\n",
+        "  label: Zettel\n",
+        "  plural: zettels\n",
+        "  fields:\n",
+        "    section:\n",
+        "      label: Section\n",
+        "      values:\n",
+        "        intro: Intro\n",
+        "        what: What\n",
+        "        macros:\n",
+        "          label: Macros\n",
+        "          parent: what\n",
+        "          description: Reusable code sections.\n",
+        "        nested:\n",
+        "          label: Nested\n",
+        "          parent: macros\n",
+        "        tools:\n",
+        "          label: Tools\n",
+        "          parent: what\n",
+        "        how: How\n",
+        "    status:\n",
+        "      label: Status\n",
+        "      values:\n",
+        "        seed: Seed\n",
+        "        ready: Ready\n",
+        "---\n",
+        "\n",
+        "# Eat\n",
+    );
+
+    fn cross_check_members() -> Vec<(&'static str, &'static str)> {
+        vec![
+            (
+                "eat/alpha.md",
+                "---\nsection: macros\nstatus: seed\n---\n\n# Alpha\n\nFirst note.\n",
+            ),
+            (
+                "eat/beta.md",
+                "---\nsection: what\nstatus: ready\n---\n\n# Beta\n\nSecond note.\n",
+            ),
+            (
+                "eat/gamma.md",
+                "---\nsection: intro\nstatus: seed\n---\n\n# Gamma\n\nThird note.\n",
+            ),
+        ]
+    }
+
+    /// The `record:` mapping of a full album note.
+    fn record_mapping_of(album_text: &str) -> Mapping {
+        let frontmatter = album_text
+            .strip_prefix("---\n")
+            .and_then(|rest| rest.split_once("\n---\n"))
+            .map(|(front, _)| front)
+            .expect("album has frontmatter");
+        let value: YamlValue =
+            serde_yaml::from_str(frontmatter).expect("frontmatter parses");
+        value
+            .as_mapping()
+            .expect("frontmatter is mapping")
+            .get("record")
+            .expect("album has record")
+            .as_mapping()
+            .expect("record is mapping")
+            .clone()
+    }
+
+    /// Planned track bytes per vault-relative path for one album text.
+    fn planned_track_bytes(
+        vault: &std::path::Path,
+        album_text: &str,
+        members: &[(&str, &str)],
+    ) -> std::collections::HashMap<String, Vec<u8>> {
+        use crate::native::albums::{
+            grouping::GroupingRecord, parse_album_declaration,
+            tracks_sync::plan_tracks,
+        };
+        let declaration =
+            parse_album_declaration(Path::new("eat.md"), album_text)
+                .expect("album declaration parses");
+        let mut catalog = RecordCatalog::new(vault.to_path_buf());
+        let folder = catalog.folder("eat").clone();
+        let records: Vec<GroupingRecord> = folder
+            .notes()
+            .iter()
+            .map(GroupingRecord::from_indexed)
+            .collect();
+        assert_eq!(records.len(), members.len(), "{records:?}");
+        let member_texts: std::collections::HashMap<String, String> = members
+            .iter()
+            .map(|(path, contents)| (path.to_string(), contents.to_string()))
+            .collect();
+        let plan =
+            plan_tracks(&declaration, &records, &member_texts, vault, false);
+        assert!(plan.io_errors.is_empty(), "{:?}", plan.io_errors);
+        let slash =
+            |path: &std::path::Path| path.to_string_lossy().replace('\\', "/");
+        let mut bytes = std::collections::HashMap::new();
+        for edit in &plan.edits {
+            bytes.insert(
+                slash(&edit.edit.path),
+                edit.edit.after.clone().into_bytes(),
+            );
+        }
+        for removal in &plan.removals {
+            bytes.remove(&slash(&removal.target));
+        }
+        bytes
+    }
+
+    /// Apply one op envelope, rebuild the after declaration from the real
+    /// span edit, and assert the consequence's moved, rewritten, and
+    /// created pages equal exactly the track paths whose planned bytes
+    /// differ.
+    #[allow(clippy::too_many_arguments)]
+    fn check_tracks_against_planner(
+        name: &str,
+        op: Op,
+        expected_rewrites: &[&str],
+        expected_moves: &[(&str, &str)],
+        expected_created: &[&str],
+    ) {
+        use crate::native::albums::update::spans::apply_schema_ops;
+        let vault = TempVault::new();
+        vault.write("body.md", "---\ntype: [[area]]\n---\n\n# Body\n");
+        vault.write("eat.md", CROSS_CHECK_ALBUM);
+        let members = cross_check_members();
+        for (path, contents) in &members {
+            vault.write(path, contents);
+        }
+        let before_bytes =
+            planned_track_bytes(&vault.path, CROSS_CHECK_ALBUM, &members);
+
+        let record_raw = record_mapping_of(CROSS_CHECK_ALBUM);
+        let (before_type, before_plural) = parse_type(&record_raw, "eat");
+        let mut catalog = RecordCatalog::new(vault.path.clone());
+        let folder = catalog.folder("eat").clone();
+        let declaration = crate::native::albums::parse_album_declaration(
+            Path::new("eat.md"),
+            CROSS_CHECK_ALBUM,
+        )
+        .expect("album declaration parses");
+        let inputs = inputs_for_tracked(
+            &record_raw,
+            &before_type,
+            before_plural.as_deref(),
+            &folder,
+            &declaration.tracks,
+        );
+        let outcome =
+            apply_ops(std::slice::from_ref(&op), &inputs).expect("op applies");
+        let edit = apply_schema_ops(
+            CROSS_CHECK_ALBUM,
+            std::slice::from_ref(&op),
+            &[None],
+            &outcome,
+            &inputs,
+        )
+        .expect("span edit applies");
+        let after_bytes =
+            planned_track_bytes(&vault.path, &edit.contents, &members);
+
+        let mut changed: Vec<String> = before_bytes
+            .keys()
+            .chain(after_bytes.keys())
+            .map(|path| path.to_string())
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .filter(|path| before_bytes.get(path) != after_bytes.get(path))
+            .collect();
+        changed.sort();
+
+        assert_eq!(outcome.tracks.len(), 1, "{name}: one field");
+        let tracks = &outcome.tracks[0];
+        assert_eq!(tracks.field, "section", "{name}");
+        // A move changes both ends: the `to` page is created and the
+        // `from` page is deleted, so both belong to the changed set.
+        let mut predicted: Vec<String> = tracks
+            .moves
+            .iter()
+            .flat_map(|item| [item.from.clone(), item.to.clone()])
+            .chain(tracks.rewrites.iter().cloned())
+            .collect();
+        // Created pages surface through `choices` with an empty before
+        // crumb; resolve their after paths from the after declaration.
+        let after_raw = record_mapping_of(&edit.contents);
+        let (after_type, _) = parse_type(&after_raw, "eat");
+        let after_choices = field_choices(&after_type, "section");
+        let after_outline = outline_of(
+            "section",
+            after_choices,
+            field_is_list(&after_type, "section"),
+        );
+        for choice in &tracks.choices {
+            if choice.before.is_empty() {
+                predicted.push(
+                    page_path(
+                        "eat",
+                        "section",
+                        after_outline.as_ref(),
+                        after_choices,
+                        &choice.key,
+                    )
+                    .expect("created choice has a page"),
+                );
+            }
+        }
+        predicted.sort();
+        predicted.dedup();
+        assert_eq!(predicted, changed, "{name}: consequence matches planner");
+
+        let mut rewrites = tracks.rewrites.clone();
+        rewrites.sort();
+        let mut expected: Vec<String> = expected_rewrites
+            .iter()
+            .map(|path| path.to_string())
+            .collect();
+        expected.sort();
+        assert_eq!(rewrites, expected, "{name}: rewrites");
+        let mut moves: Vec<(String, String)> = tracks
+            .moves
+            .iter()
+            .map(|item| (item.from.clone(), item.to.clone()))
+            .collect();
+        moves.sort();
+        let mut expected_moves: Vec<(String, String)> = expected_moves
+            .iter()
+            .map(|(from, to)| (from.to_string(), to.to_string()))
+            .collect();
+        expected_moves.sort();
+        assert_eq!(moves, expected_moves, "{name}: moves");
+        let created: Vec<String> = tracks
+            .choices
+            .iter()
+            .filter(|choice| choice.before.is_empty())
+            .map(|choice| {
+                page_path(
+                    "eat",
+                    "section",
+                    after_outline.as_ref(),
+                    after_choices,
+                    &choice.key,
+                )
+                .expect("created choice has a page")
+            })
+            .collect();
+        let mut created_sorted = created.clone();
+        created_sorted.sort();
+        let mut expected_created: Vec<String> = expected_created
+            .iter()
+            .map(|path| path.to_string())
+            .collect();
+        expected_created.sort();
+        assert_eq!(created_sorted, expected_created, "{name}: created");
+    }
+
+    #[test]
+    fn tracks_cross_check_description_edit_lists_leaf_and_ancestors() {
+        check_tracks_against_planner(
+            "description edit on a nested leaf",
+            Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([(
+                    "description".to_owned(),
+                    JsonValue::String("Prompts as a language.".to_owned()),
+                )]),
+            },
+            &[
+                "eat/tracks/section/what.md",
+                "eat/tracks/section/what/macros.md",
+            ],
+            &[],
+            &[],
+        );
+    }
+
+    #[test]
+    fn tracks_cross_check_label_edit_reaches_neighbours_and_subtree() {
+        check_tracks_against_planner(
+            "label edit on a middle node",
+            Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "what".to_owned(),
+                set: HashMap::from([(
+                    "label".to_owned(),
+                    JsonValue::String("Changed".to_owned()),
+                )]),
+            },
+            &[
+                "eat/tracks/section/how.md",
+                "eat/tracks/section/intro.md",
+                "eat/tracks/section/what.md",
+                "eat/tracks/section/what/macros.md",
+                "eat/tracks/section/what/macros/nested.md",
+                "eat/tracks/section/what/tools.md",
+            ],
+            &[],
+            &[],
+        );
+    }
+
+    #[test]
+    fn tracks_cross_check_sibling_reorder_lists_parent_only() {
+        check_tracks_against_planner(
+            "sibling reorder",
+            Op::ChoiceMove {
+                field: "section".to_owned(),
+                value: "tools".to_owned(),
+                position: 2,
+            },
+            &["eat/tracks/section/what.md"],
+            &[],
+            &[],
+        );
+    }
+
+    #[test]
+    fn tracks_cross_check_outline_neutral_move_reports_nothing() {
+        use crate::native::albums::update::spans::apply_schema_ops;
+        let vault = TempVault::new();
+        vault.write("body.md", "---\ntype: [[area]]\n---\n\n# Body\n");
+        vault.write("eat.md", CROSS_CHECK_ALBUM);
+        let members = cross_check_members();
+        for (path, contents) in &members {
+            vault.write(path, contents);
+        }
+        let before_bytes =
+            planned_track_bytes(&vault.path, CROSS_CHECK_ALBUM, &members);
+        let record_raw = record_mapping_of(CROSS_CHECK_ALBUM);
+        let (before_type, before_plural) = parse_type(&record_raw, "eat");
+        let mut catalog = RecordCatalog::new(vault.path.clone());
+        let folder = catalog.folder("eat").clone();
+        let declaration = crate::native::albums::parse_album_declaration(
+            Path::new("eat.md"),
+            CROSS_CHECK_ALBUM,
+        )
+        .expect("album declaration parses");
+        let inputs = inputs_for_tracked(
+            &record_raw,
+            &before_type,
+            before_plural.as_deref(),
+            &folder,
+            &declaration.tracks,
+        );
+        // Declared 4 -> 0 keeps every sibling ring in declared-relative
+        // order, so pre-order is unchanged: a tidy, not a move.
+        let op = Op::ChoiceMove {
+            field: "section".to_owned(),
+            value: "nested".to_owned(),
+            position: 0,
+        };
+        let outcome =
+            apply_ops(std::slice::from_ref(&op), &inputs).expect("op applies");
+        assert!(outcome.tracks.is_empty(), "{:?}", outcome.tracks);
+        let edit = apply_schema_ops(
+            CROSS_CHECK_ALBUM,
+            std::slice::from_ref(&op),
+            &[None],
+            &outcome,
+            &inputs,
+        )
+        .expect("span edit applies");
+        let after_bytes =
+            planned_track_bytes(&vault.path, &edit.contents, &members);
+        assert_eq!(before_bytes, after_bytes);
+    }
+
+    #[test]
+    fn tracks_cross_check_reparent_lists_moves_and_rewrites() {
+        check_tracks_against_planner(
+            "subtree reparent",
+            Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([(
+                    "parent".to_owned(),
+                    JsonValue::String("how".to_owned()),
+                )]),
+            },
+            &[
+                "eat/tracks/section/how.md",
+                "eat/tracks/section/what.md",
+                "eat/tracks/section/what/tools.md",
+            ],
+            &[
+                (
+                    "eat/tracks/section/what/macros.md",
+                    "eat/tracks/section/how/macros.md",
+                ),
+                (
+                    "eat/tracks/section/what/macros/nested.md",
+                    "eat/tracks/section/how/macros/nested.md",
+                ),
+            ],
+            &[],
+        );
+    }
+
+    #[test]
+    fn tracks_cross_check_child_add_lists_neighbours_and_creates() {
+        check_tracks_against_planner(
+            "child add",
+            Op::ChoiceAdd {
+                field: "section".to_owned(),
+                label: "Fresh".to_owned(),
+                emoji: None,
+                description: Some(Some("A new subtrack.".to_owned())),
+                parent: Some("what".to_owned()),
+                position: None,
+                restore_value: None,
+            },
+            &[
+                "eat/tracks/section/what.md",
+                "eat/tracks/section/what/macros.md",
+                "eat/tracks/section/what/tools.md",
+            ],
+            &[],
+            &["eat/tracks/section/what/fresh.md"],
+        );
+    }
+
+    #[test]
+    fn tracks_cross_check_root_add_lists_wrapped_neighbour() {
+        check_tracks_against_planner(
+            "root add",
+            Op::ChoiceAdd {
+                field: "section".to_owned(),
+                label: "Future".to_owned(),
+                emoji: None,
+                description: Some(Some("Later sections.".to_owned())),
+                parent: None,
+                position: None,
+                restore_value: None,
+            },
+            &["eat/tracks/section/how.md", "eat/tracks/section/intro.md"],
+            &[],
+            &["eat/tracks/section/future.md"],
+        );
+    }
+
+    #[test]
+    fn tracks_cross_check_leaf_remove_lists_parent_and_neighbours() {
+        check_tracks_against_planner(
+            "leaf remove",
+            Op::ChoiceRemove {
+                field: "section".to_owned(),
+                value: "tools".to_owned(),
+            },
+            &[
+                "eat/tracks/section/what.md",
+                "eat/tracks/section/what/macros.md",
+                "eat/tracks/section/what/tools.md",
+            ],
+            &[],
+            &[],
+        );
+    }
+
+    #[test]
+    fn tracks_cross_check_untracked_field_edit_reports_nothing() {
+        use crate::native::albums::update::spans::apply_schema_ops;
+        let vault = TempVault::new();
+        vault.write("body.md", "---\ntype: [[area]]\n---\n\n# Body\n");
+        vault.write("eat.md", CROSS_CHECK_ALBUM);
+        let members = cross_check_members();
+        for (path, contents) in &members {
+            vault.write(path, contents);
+        }
+        let before_bytes =
+            planned_track_bytes(&vault.path, CROSS_CHECK_ALBUM, &members);
+        let record_raw = record_mapping_of(CROSS_CHECK_ALBUM);
+        let (before_type, before_plural) = parse_type(&record_raw, "eat");
+        let mut catalog = RecordCatalog::new(vault.path.clone());
+        let folder = catalog.folder("eat").clone();
+        let declaration = crate::native::albums::parse_album_declaration(
+            Path::new("eat.md"),
+            CROSS_CHECK_ALBUM,
+        )
+        .expect("album declaration parses");
+        let inputs = inputs_for_tracked(
+            &record_raw,
+            &before_type,
+            before_plural.as_deref(),
+            &folder,
+            &declaration.tracks,
+        );
+        let op = Op::ChoiceSet {
+            field: "status".to_owned(),
+            value: "seed".to_owned(),
+            set: HashMap::from([(
+                "description".to_owned(),
+                JsonValue::String("Untracked field edit.".to_owned()),
+            )]),
+        };
+        let outcome =
+            apply_ops(std::slice::from_ref(&op), &inputs).expect("op applies");
+        assert!(outcome.tracks.is_empty(), "{:?}", outcome.tracks);
+        let edit = apply_schema_ops(
+            CROSS_CHECK_ALBUM,
+            std::slice::from_ref(&op),
+            &[None],
+            &outcome,
+            &inputs,
+        )
+        .expect("span edit applies");
+        let after_bytes =
+            planned_track_bytes(&vault.path, &edit.contents, &members);
+        assert_eq!(before_bytes, after_bytes);
+    }
+
+    #[test]
+    fn tracks_consequence_respects_listed_selection_and_unsafe_keys() {
+        let raw = record_raw(
+            r#"
+noun: zettel
+fields:
+  section:
+    label: Section
+    values:
+      what: What
+      macros:
+        label: Macros
+        parent: what
+"#,
+        );
+        let (before_type, before_plural) = parse_type(&raw, "eat");
+        let (_vault, mut catalog) = empty_folder();
+        let folder = catalog.folder("eat").clone();
+        let off = TrackSelection::Off;
+        let untracked = inputs_for_tracked(
+            &raw,
+            &before_type,
+            before_plural.as_deref(),
+            &folder,
+            &off,
+        );
+        let outcome = apply_ops(
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([(
+                    "description".to_owned(),
+                    JsonValue::String("A sentence.".to_owned()),
+                )]),
+            }],
+            &untracked,
+        )
+        .expect("description set applies");
+        assert!(outcome.tracks.is_empty());
+
+        let listed = TrackSelection::Listed(vec!["other".to_owned()]);
+        let omitted = inputs_for_tracked(
+            &raw,
+            &before_type,
+            before_plural.as_deref(),
+            &folder,
+            &listed,
+        );
+        let outcome = apply_ops(
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([(
+                    "description".to_owned(),
+                    JsonValue::String("A sentence.".to_owned()),
+                )]),
+            }],
+            &omitted,
+        )
+        .expect("description set applies");
+        assert!(outcome.tracks.is_empty());
+
+        let unsafe_raw = record_raw(
+            r#"
+noun: zettel
+fields:
+  section:
+    label: Section
+    values:
+      ok: Ok
+      "bad.md":
+        label: Bad
+        description: Unsafe key.
+"#,
+        );
+        let (unsafe_type, unsafe_plural) = parse_type(&unsafe_raw, "eat");
+        let unsafe_inputs = inputs_for(
+            &unsafe_raw,
+            &unsafe_type,
+            unsafe_plural.as_deref(),
+            &folder,
+        );
+        let outcome = apply_ops(
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "bad.md".to_owned(),
+                set: HashMap::from([(
+                    "description".to_owned(),
+                    JsonValue::String("Another sentence.".to_owned()),
+                )]),
+            }],
+            &unsafe_inputs,
+        )
+        .expect("unsafe description set applies");
+        // The unsafe key mints no page, and the flat field mints no
+        // consequence either.
+        assert!(outcome.tracks.is_empty(), "{:?}", outcome.tracks);
     }
 }

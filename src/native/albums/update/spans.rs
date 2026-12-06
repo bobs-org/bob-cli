@@ -1632,9 +1632,12 @@ fn error(
 mod tests {
     use super::*;
     use crate::native::{
-        albums::update::{
-            ops::{ApplyInputs, IndexRefs, OtherAlbumField},
-            protocol::{Op, Restoration, RestoreSpan},
+        albums::{
+            update::{
+                ops::{ApplyInputs, IndexRefs, OtherAlbumField},
+                protocol::{Op, Restoration, RestoreSpan},
+            },
+            TrackSelection,
         },
         records::{catalog::RecordCatalog, schema::parse_album_record_schema},
     };
@@ -1675,6 +1678,7 @@ mod tests {
             index_refs: &index_refs,
             other_fields: &other_fields,
             today: NaiveDate::from_ymd_opt(2026, 11, 12).unwrap(),
+            tracks: &TrackSelection::Default,
         };
         let outcome =
             ops::apply_ops(operations, &inputs).expect("ops validate");
@@ -1731,6 +1735,7 @@ mod tests {
             index_refs: &refs,
             other_fields: &others,
             today: NaiveDate::from_ymd_opt(2026, 11, 12).unwrap(),
+            tracks: &TrackSelection::Default,
         };
         let inverse_outcome =
             ops::apply_ops(&inverse, &inputs).expect("inverse validates");
@@ -1804,6 +1809,7 @@ mod tests {
             index_refs: &index_refs,
             other_fields: &other_fields,
             today: NaiveDate::from_ymd_opt(2026, 11, 12).unwrap(),
+            tracks: &TrackSelection::Default,
         };
         let outcome =
             ops::apply_ops(operations, &inputs).expect("ops validate");
@@ -2112,6 +2118,7 @@ mod tests {
             index_refs: &IndexRefs::default(),
             other_fields: &[],
             today: NaiveDate::from_ymd_opt(2026, 11, 12).unwrap(),
+            tracks: &TrackSelection::Default,
         };
         let outcome =
             ops::apply_ops(&inverse, &inputs).expect("inverse validates");
