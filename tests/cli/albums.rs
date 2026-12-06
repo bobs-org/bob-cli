@@ -287,7 +287,7 @@ fn albums_list_and_check_json_shape() {
     assert_eq!(payload["counts"]["records"], 4);
     assert_eq!(payload["counts"]["roots"], 2);
     assert_eq!(payload["counts"]["errors"], 0);
-    assert_eq!(payload["counts"]["warnings"], 9);
+    assert_eq!(payload["counts"]["warnings"], 13);
     assert_eq!(
         payload["capabilities"],
         serde_json::json!([
@@ -330,7 +330,7 @@ fn albums_list_and_check_json_shape() {
     assert_eq!(payload["ok"], true);
     assert_eq!(payload["schema_version"], 1);
     assert_eq!(payload["counts"]["errors"], 0);
-    assert_eq!(payload["counts"]["warnings"], 9);
+    assert_eq!(payload["counts"]["warnings"], 13);
     assert!(
         eat["issues"]
             .as_array()
@@ -496,7 +496,10 @@ fn albums_human_list_groups_by_root_and_shows_freshness() {
     assert!(text.contains("💚 1"), "text:\n{text}");
     assert!(text.contains("⚠️ 1"), "text:\n{text}");
     assert!(text.contains("2d"), "freshness uses BOB_NOW:\n{text}");
-    assert!(text.contains("~1"), "missing index warns:\n{text}");
+    assert!(
+        text.contains("~2"),
+        "missing index and field-description warnings are counted:\n{text}"
+    );
     assert!(
         text.contains("catalog body.md — missing (3 albums)"),
         "text:\n{text}"
@@ -527,7 +530,7 @@ fn albums_root_filter_accepts_md_suffix() {
     assert_eq!(payload["counts"]["roots"], 1);
     assert_eq!(payload["catalogs"].as_array().unwrap().len(), 1);
     assert_eq!(payload["catalogs"][0]["path"], "body.md");
-    assert_eq!(payload["counts"]["warnings"], 7);
+    assert_eq!(payload["counts"]["warnings"], 10);
 }
 
 #[test]
@@ -1119,6 +1122,7 @@ fn albums_schema_suggestion_and_healthy_neighbour_are_isolated() {
         eat["issues"].as_array().unwrap().iter().all(|issue| {
             issue["code"] == "album_index_stale"
                 || issue["code"] == "album_choice_description_missing"
+                || issue["code"] == "album_field_description_missing"
         }),
         "healthy neighbour keeps only index and missing-description warnings:\n{eat}"
     );
