@@ -452,44 +452,51 @@ into a hand-written stub. See [Prose sections](../prose.md#prose-sections-extrac
 
 ### Album notes
 
-An album is a vault-root note with `type: "[[album]]"`. Its stem is the
-record folder and route. Canonical records use `type: "[[record]]"`;
-`record.noun` names the kind and legacy type spelling. `record.fields` is
-optional. `index_by` and `index_facets` shape grouping peeks, subgroup
-headings, and row facets; an optional `index_group_by` names the choices
-field that heads the index. Each album owns a `[!records]` index; each owner
-area or project owns a stable `[!albums]` catalog. `list` and `check` report
-`index.state` and `catalogs[].state` (`current`, `missing`, `stale`,
-`damaged`) without writing. `bob albums sync` repairs both in one guarded
-commit. A broken album fails only its route. `bob albums create PARENT
-STEM -n NOUN -s SUMMARY` creates the album, starter Base, and affected owner
-catalogs together; the first record creates the folder. Frontmatter `title`
-names the album (else its H1, alias, or stem); create writes no H1, and
+An album is a vault-root `type: "[[album]]"` note; its stem names the folder
+and route. `record.noun` names the kind; `record.fields` is optional.
+Choices accept `label`, `parent`, and `description`; records store flat keys.
+`walk_by` selects walk grouping, `index_group_by` selects index headings,
+and `index_by` / `index_facets` control subgroups and facets.
+
+`bob albums sync` repairs `[!records]` indexes, owner `[!albums]` catalogs,
+and record walks in one guarded commit.
+`bob albums create PARENT STEM -n NOUN -s SUMMARY` creates the album,
+starter Base, and catalogs. `title` wins over H1, alias, or stem;
 `bob albums tidy` migrates H1 titles.
 
 Contract: [Albums and record notes](../records.md).
+
+### Album tracks
+
+`bob albums sync` writes `type: "[[track]]"` projections at
+`<album>/tracks/<field>/<ancestor keys…>/<key>.md`. `tracks: true` (default)
+selects every Choices field, a list selects fields, and `false` disables them.
+`parent` links to the parent track or album; `album`, `track_field`, and
+`track_value` identify membership. A description supplies `summary`.
+Parent pages include descendants. Source records own the content; edited
+tracks are held. Record inventories and task scans exclude tracks.
+
+Contract: [Album tracks](../records.md#album-tracks).
 
 ### Record notes
 
 Record notes live at `<album>/<stem>.md` with `type: "[[record]]"`,
 `parent: "[[<album>]]"`, `title`, schema fields, `created`, and no `#`
-title heading. Ordinary bullets live under `## Notes`, created only when
-needed. With `dated_notes: true`, each first-level ordinary bullet leads
-with the italic write minute — `- *YYYY-MM-DD HH:MM* — body` — shared
-with [task log entries](#task-log-entries). `00:00` means the time is
-unknown; undated bullets stay undated. `YYYY-MM-DD: body` (or
-`YYYY-MM-DD HH:MM: body`) backdates.
+title heading. Bullets live under `## Notes`. With `dated_notes: true`,
+new first-level notes use `- *YYYY-MM-DD HH:MM* — body`; valid
+stamps remain verbatim. `YYYY-MM-DD: body` backdates to `00:00`;
+`YYYY-MM-DD HH:MM: body` preserves the minute. Nested notes stay
+unstamped. Tidy restamps valid date-colon notes but leaves undated notes alone.
 
-A [walk line](../records.md#record-walk) starts each new body:
-previous, album, and next links in title order (one link for a
-one-record album). `bob albums sync` repairs missing and stale lines;
-damaged lines need manual repair.
+The first body line [walks](../records.md#record-walk) previous/album/next
+in `walk_by` order, otherwise title order; a single record links only to its
+album. Sync repairs missing and stale lines, leaving damaged lines untouched.
 
 `Ramen Nagi @eat/` plus its required field bullets creates
 `eat/ramen_nagi.md`; `@eat/ramen_nagi` updates fields and appends notes.
-Writes refresh the album index; creates also refresh walk lines when
-safe. `bob records show TYPE STEM` reads one record; `bob records tidy`
-removes empty Notes sections and redundant H1s.
+Writes refresh indexes; creates refresh safe walk lines.
+`bob records show TYPE STEM` reads one record; tidy also removes empty Notes
+sections and redundant H1s.
 
 Contract: [Albums and record notes](../records.md).
 
@@ -698,9 +705,9 @@ Contract: [Snoozed tasks](../snooze.md).
 
 ### Gaps section
 
-The optional, trailing `## Gaps` holds `- **HHMM** TEXT` rows, with indented
-detail. The minute pins text to a gap at read time; rows store no duration
-and change no time totals. Covered pins remain in place.
+The trailing, optional `## Gaps` holds `- **HHMM** TEXT` rows with indented
+detail, no duration, and no effect on totals. Capture and reconcile move
+covered pins forward when a remaining stretch is proven; spent notes stay.
 
 Contract: [Gap Notes](../gap-notes.md).
 

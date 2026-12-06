@@ -44,7 +44,16 @@ record:
   fields:
     status:
       required: true
-      values: {to_try: 🔖 To try, liked: 💚 Liked, not_liked: 🚫 Not liked}
+      values:
+        to_try:
+          label: 🔖 To try
+          description: Saved for a first visit; no verdict yet.
+        liked:
+          label: 💚 Liked
+          description: Tried and worth visiting again.
+        not_liked:
+          label: 🚫 Not liked
+          description: Tried and not worth another visit.
     category: {required: true, suggest: true}
     location: {required: true, suggest: true}
 ---
@@ -192,7 +201,7 @@ JSON uses schema version 1. `albums[]` repeats the list/check entry shape;
 `catalogs[]` repeats the owner-catalog report. `counts.damaged` counts unsafe
 or invalid indexes, and `counts.walk_lines` counts rewritten walk lines.
 `findings[]` flattens album and catalog issues, while `changes[]` includes
-path, `kind` (`index`, `catalog`, `walk`), and dry-run diff. `commit`,
+path, `kind` (`index`, `catalog`, `walk`, `track`), and dry-run diff. `commit`,
 `sync`, `warnings[]`, and `io_errors[]` report transaction state; `ok` is
 false on damage or runtime failure.
 
@@ -846,7 +855,7 @@ documents `[n` / `]n` and the missing-record guard.
 capability, with warnings
 `album_walk_stale` (missing or stale lines, hint `bob albums sync`) and
 `album_walk_damaged` (damaged lines, count and first path). `bob albums sync`
-tags `changes[]` with `kind: "index" | "catalog" | "walk"` and counts
+tags walk changes with `kind: "walk"` and counts
 `walk_lines`. Human sync output summarizes walk repairs as one line per
 album (`eat — 104 walk lines`).
 

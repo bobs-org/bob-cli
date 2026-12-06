@@ -25,9 +25,14 @@ A root-level Bob vault Markdown note with frontmatter `type: "[[album]]"` that o
 one record-note schema and its record folder. The note stem is the folder name and the
 capture route. Its `parent` names an area or project, and its `summary` describes the
 collection. The nested `record:` mapping defines the record noun, label, date policy,
-and ordered fields. `bob albums sync` maintains the generated index and the owner's
-machine-owned `## Albums` catalog. Albums are not notebooks, task types, task homes, or
-root parents: parent and type walks pass through them to the area or project above.
+and ordered fields. A choice may include a short plain-text description beside its
+label and parent; an optional field description says how to choose. Missing
+descriptions on existing choices warn without damaging the album, while new choices
+require an explicit description or null. See
+[Album Choices Carry Descriptions](../develop/decisions.md#album-choices-carry-descriptions). `bob albums sync` maintains the
+generated index and the owner's machine-owned `## Albums` catalog. Albums are not
+notebooks, task types, task homes, or root parents: parent and type walks pass through
+them to the area or project above.
 Record notes are created and updated with `bob records new|update` or capture. See
 `docs/records.md`.
 
@@ -1878,9 +1883,12 @@ Properties and the page's stored header (walk line and `[!track]` callout),
 which stay byte-for-byte in the file for Source mode, mobile, GitHub, and PDF
 readers. A divider tile wearing the choice emoji in the album hue, else the
 Lucide `tag` icon, and a `TRACK · <Album> · <Field>` kicker lead the
-choice-label title and a tally dek; for a nested choice the kicker wears
-ancestor crumbs back to the parent track, and an empty track teaches how to
-fill it. One provenance slot reads Generated, or says truthfully that the
+choice-label title and a tally dek. A described choice paints its quiet definition as
+the subtitle; the page's projected summary is a fallback. An undescribed choice shows
+the Add description ghost only when the Schema Card can edit it. See
+[Album Choices Carry Descriptions](../develop/decisions.md#album-choices-carry-descriptions). For a nested choice the kicker wears
+ancestor crumbs back to the parent track, and an empty track teaches how to fill it.
+One provenance slot reads Generated, or says truthfully that the
 page needs a refresh, is refreshing, could not refresh, or was edited by hand
 (with Restore). Records (nesting a section per subtrack on a chapter), Tracks,
 and read-only Properties cabinets stack above the field-walk rail at the

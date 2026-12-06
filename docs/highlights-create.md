@@ -180,8 +180,9 @@ bob ref create harbor_cranes -L
 
 A vault note with `type: "[[album]]"` frontmatter creates a dated album
 edition: one `ref_type: notes` reference whose PDF prints every folder member
-once as a card or row, in the album's own `[!records]` index order, with a
-Contents list and PDF bookmarks. A note with `type: "[[record]]"` whose parent
+once as a card or row, in the album's own `[!records]` index order, with PDF
+bookmarks and a Contents list when at least six records are selected.
+A note with `type: "[[record]]"` whose parent
 album resolves creates a record edition: the same card for that one record,
 without Contents or groups.
 
@@ -196,12 +197,13 @@ intros also omit an empty `## Records` heading, the recognized `Schema:` line
 for the album's record noun, and recognized capture or `.base` teaching
 sentences for that album. Other prose remains.
 
-Ordering equals the index: grouping field, declared choice order,
-`index_by` subgroups, `title_order`, and the trailing needs group. Group
-headings are omitted when the album has no grouping field or exactly one
-occupied group. A described choice prints its one-sentence definition as an
-italic paragraph under its group heading, flat or nested; undescribed groups
-render byte-identical to today.
+Ordering equals the index: its effective grouping field, choice outline
+pre-order (declaration order for flat fields), `index_by` subgroups,
+title order, and the trailing needs group. A parent chapter prints its own
+records before its child chapters; Contents and bookmarks follow that
+hierarchy. Empty subtrees are omitted. Group headings are omitted when there
+is no grouping field, or one occupied group without child groups. A described
+choice prints its definition as an italic paragraph under its group heading.
 
 `-S/--section` keeps only the named album groups (match by label or value,
 case-insensitive, ignoring a leading emoji). `-C/--closed` also restores
