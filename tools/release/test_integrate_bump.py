@@ -3,10 +3,14 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import integrate_bump
 from integrate_bump import IntegrateError, integrate
@@ -151,10 +155,10 @@ class IntegrateBumpTests(unittest.TestCase):
             git(self.repo, "rev-list", "--count", f"{self.planned}..{parents[1]}"),
             "1",
         )
-        # Merge subject never matches release_commits.
+        # Merge subject never matches release_commits and does not repeat
+        # the bump's own `chore(release): ` prefix.
         subject = git(self.repo, "log", "-1", "--format=%s", merge_sha)
-        self.assertTrue(subject.startswith("chore(release): merge "))
-        self.assertIn("into master", subject)
+        self.assertEqual(subject, "chore(release): merge v9.9.9 into master")
         # Checkout left detached at B for release-plz to tag.
         self.assertEqual(self.head_sha(), bump)
 
@@ -308,6 +312,70 @@ class IntegrateBumpTests(unittest.TestCase):
         self.assertEqual(report["mode"], "ff")
         self.assertEqual(self.remote_tip(), self.planned)
         self.assertEqual(self.head_sha(), bump)
+
+    def run_main(self, *extra: str) -> tuple[int, str, str]:
+        """Run `main()` with step files; return (code, stdout, GITHUB_OUTPUT)."""
+        output_file = self.workdir / "github_output"
+        summary_file = self.workdir / "step_summary"
+        stdout = io.StringIO()
+        env = {
+            "GITHUB_OUTPUT": str(output_file),
+            "GITHUB_STEP_SUMMARY": str(summary_file),
+        }
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(stdout):
+            code = integrate_bump.main(
+                ["--repo", str(self.repo), "--planned-sha", self.planned, *extra]
+            )
+        return code, stdout.getvalue(), output_file.read_text(encoding="utf-8")
+
+    def test_dry_run_stdout_never_claims_a_push(self) -> None:
+        bump = self.make_bump()
+        self.race_commit("racer1")
+        tip_before = self.remote_tip()
+        code, stdout, outputs = self.run_main("--bump-commit", bump, "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn("merge-back: dry run, would push ", stdout)
+        self.assertIn("over 1 raced commits", stdout)
+        self.assertNotIn("pushed", stdout)
+        self.assertIn("mode=merge\n", outputs)
+        self.assertEqual(self.remote_tip(), tip_before)
+
+    def test_dry_run_fast_forward_stdout_never_claims_a_push(self) -> None:
+        bump = self.make_bump()
+        code, stdout, _ = self.run_main("--bump-commit", bump, "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn(f"fast-forward: dry run, would push {bump}", stdout)
+        self.assertNotIn("pushed", stdout)
+        self.assertEqual(self.remote_tip(), self.planned)
+
+    def test_real_push_stdout_reports_the_push(self) -> None:
+        bump = self.make_bump()
+        self.race_commit("racer1")
+        code, stdout, outputs = self.run_main("--bump-commit", bump)
+        self.assertEqual(code, 0)
+        merge_sha = self.remote_tip()
+        self.assertIn(f"merge-back: pushed {merge_sha} over 1 raced commits", stdout)
+        self.assertIn(f"merge_sha={merge_sha}\n", outputs)
+
+
+class MergeSubjectTests(unittest.TestCase):
+    def test_strips_the_bump_prefix(self) -> None:
+        self.assertEqual(
+            integrate_bump.merge_subject("chore(release): v0.7.0", "master"),
+            "chore(release): merge v0.7.0 into master",
+        )
+        self.assertEqual(
+            integrate_bump.merge_subject(
+                "chore(release): v0.4.1, bob-obsidian-assets-v0.1.1", "master"
+            ),
+            "chore(release): merge v0.4.1, bob-obsidian-assets-v0.1.1 into master",
+        )
+
+    def test_keeps_an_unprefixed_subject(self) -> None:
+        self.assertEqual(
+            integrate_bump.merge_subject("bump", "main"),
+            "chore(release): merge bump into main",
+        )
 
 
 class ReleaseWorkflowWiringTests(unittest.TestCase):

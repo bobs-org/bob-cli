@@ -89,6 +89,35 @@ def bump_subject(repo: Path | str, bump: str) -> str:
     return (proc.stdout or "").strip()
 
 
+RELEASE_SUBJECT_PREFIX = "chore(release): "
+
+
+def merge_subject(subject: str, branch: str) -> str:
+    """Return the merge-back subject for a bump commit `subject`.
+
+    The bump subject already carries the `chore(release): ` prefix, so it is
+    stripped before reuse: `chore(release): v0.7.0` merges as
+    `chore(release): merge v0.7.0 into master`. The `chore(release)` type
+    never matches `release_commits`, so the merge is not release-worthy.
+    """
+    label = subject.removeprefix(RELEASE_SUBJECT_PREFIX).strip()
+    return f"chore(release): merge {label or 'release bump'} into {branch}"
+
+
+def result_line(report: dict[str, str | int], dry_run: bool) -> str:
+    """Return the one-line stdout verdict; never claims a push on --dry-run."""
+    mode = str(report["mode"])
+    raced = int(report["raced_commits"])
+    if mode == "noop":
+        return f"noop: no bump (HEAD is planned SHA {report['planned_sha']})"
+    verb = "dry run, would push" if dry_run else "pushed"
+    if mode == "ff":
+        return f"fast-forward: {verb} {report['bump_commit']} (0 raced commits)"
+    return (
+        f"merge-back: {verb} {report['merge_sha']} over {raced} raced commits"
+    )
+
+
 def fetch_tip(repo: Path | str, remote: str, branch: str) -> str:
     """Fetch `branch` from `remote` and return the remote tip SHA."""
     run_git(["fetch", remote, branch], cwd=repo)
@@ -229,8 +258,7 @@ def integrate(
             "merge_sha": "",
         }
 
-    subject = bump_subject(repo, bump)
-    merge_message = f"chore(release): merge {subject} into {branch}"
+    merge_message = merge_subject(bump_subject(repo, bump), branch)
     last_error = ""
     merge_sha = ""
     raced = 0
@@ -370,14 +398,7 @@ def main(argv: list[str] | None = None) -> int:
             dry_run=args.dry_run,
         )
     )
-    if mode == "noop":
-        sys.stdout.write(f"noop: no bump (HEAD is planned SHA {planned})\n")
-    elif mode == "ff":
-        sys.stdout.write(f"fast-forward: pushed {bump} (0 raced commits)\n")
-    else:
-        sys.stdout.write(
-            f"merge-back: pushed {merge_sha} over {raced} raced commits\n"
-        )
+    sys.stdout.write(result_line(report, args.dry_run) + "\n")
     return 0
 
 
