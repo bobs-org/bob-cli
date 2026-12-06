@@ -11312,7 +11312,9 @@ such as `%n` beside a route, `%t` on a later item, and `%c` in a template.
 
 Record field-name completion (`record_field`) covers a fresh first-level
 `- ` bullet and a partial `- sta` key on a claimed record item: required
-keys first, schema order within each group. Parse advertises it via
+keys first, schema order within each group. Each field row carries the
+field's optional one-sentence `description` (omitted when undescribed), and
+the zsh field-key menu reads `Label · kind — description`. Parse advertises it via
 `needs: ["record_field"]` on record items with a keyless first-level bullet. Record value completion
 (`record_value`) covers the caret inside a `key:: value` (and the list
 member under the caret) and `-n/--next-missing-field`, which asks for the
@@ -11340,8 +11342,8 @@ pre-order and a nested choice carries additive `detail` such as
 `in 🧱 What is SASE?` (ancestors joined with ` › `); flat fields, held
 outlines, and root choices omit it. Described choices also carry optional
 `description`; nested choices below the root carry their outline `depth`, while
-roots and flat fields omit it. The optional field rule is returned as
-`record.field_description`. `detail` remains the breadcrumb, separate from the
+roots and flat fields omit it. The field's description, for every field
+kind, is returned as `record.field_description`. `detail` remains the breadcrumb, separate from the
 description. Matching stays on the choice's own key and label. The zsh
 record-value menu shows `label — description` when a choice has a description.
 See [Guided fields](#guided-fields).

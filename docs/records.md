@@ -885,7 +885,7 @@ Fields accept these options:
 | `suggest` | Allow existing values in the same folder to be offered as suggestions. |
 | `label` | Display label; defaults from the field name. |
 | `min`, `max` | Inclusive numeric bounds for `number` fields. |
-| `description` | One sentence saying what belongs in the field and how to decide it. New fields will require it; missing descriptions on existing fields warn. Choices also carry their own member descriptions beside `label` and `parent`. |
+| `description` | One sentence saying what belongs in the field and how to decide it. `field.add` requires it (a sentence, or explicit `null`); missing descriptions on existing fields warn. Choices also carry their own member descriptions beside `label` and `parent`. |
 
 Property names shared by record types must use the same storage shape: text,
 choices, links, and URLs use string properties; dates and numbers have their own
@@ -1246,7 +1246,10 @@ Undo replays the returned `inverse_ops` with the returned
 ### Reading one record
 
 `bob records show TYPE` prints that kind's schema, choice labels, defaults,
-and the top five suggested values. With an optional `STEM` it resolves one
+and the top five suggested values. A described field prints its sentence,
+dimmed, under its header; a field with any described choice lists its choices
+one per line as `key · label — description`, indented by outline depth. With
+an optional `STEM` it resolves one
 existing note the same way `bob records update` does and prints a read-only
 card of that record.
 
