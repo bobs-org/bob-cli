@@ -21,6 +21,10 @@ The workflow runs at 08:17 UTC and 10:47 UTC every day.
 The guard compares calendar dates in America/New_York. The second slot retries a day
 that had no successful release; after a release, it skips.
 
+GitHub often creates scheduled runs hours late (observed 2–19 hours), so a slot is a
+release request, not a release time. A late run still plans from current master and
+runs the full gate for that SHA.
+
 ## Triggers and dispatch inputs
 
 | Trigger | Behavior |
@@ -48,7 +52,7 @@ paused. Neither state proceeds to release.
 | --- | --- | --- | --- |
 | plan | — | Resolve SHA and run the guard | contents: read |
 | ci | plan | Reusable ci.yml with the planned SHA and full=true | contents: read |
-| release | plan, ci | Run release-plz update, fast-forward push, and release-plz release | contents: write; id-token: write; environment release |
+| release | plan, ci | Run release-plz update, merge-back integration, and release-plz release | contents: write; id-token: write; environment release |
 | preview | plan, ci | Update in the checked-out SHA and print the dry-run diff | contents: read |
 | binaries | release | Call release-binaries.yml for the tag release-plz reported | contents: write |
 | binaries-retry | — | Call release-binaries.yml for workflow_dispatch binaries_tag | contents: write |
@@ -126,8 +130,13 @@ phase verified these 0.x results:
 When release-plz update changes files, the workflow commits them as
 chore(release): vX.Y.Z, bob-obsidian-assets-vA.B.C with only the packages whose
 versions changed, using the GitHub Actions bot identity and
-41898282+github-actions[bot]@users.noreply.github.com. The push is fast-forward only.
-If master moved, the push fails and nothing ships in that run.
+41898282+github-actions[bot]@users.noreply.github.com. That bump commit B (parent: the
+CI-tested SHA S) is integrated by tools/release/integrate_bump.py: fast-forward when
+master did not move, otherwise merged back into the moved tip (first parent the tip,
+second parent B, `chore(release)` subject; up to 5 fetch/merge/push attempts, never
+force). A merge conflict, rewritten history, or exhausted attempts fails the run
+closed and nothing ships. The release step runs detached at B, so release-plz tags B,
+never the merge.
 
 bob-obsidian tags and GitHub Releases use vX.Y.Z. bob-obsidian-assets tags use
 bob-obsidian-assets-vA.B.C and do not create a GitHub Release, so an assets-only

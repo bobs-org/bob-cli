@@ -8,6 +8,10 @@ aliases:
   - daily release train
 origin: requested
 scope: project
+metadata:
+  status: superseded-in-part
+  superseded_by:
+    - decisions/release-bumps-merge-back
 ---
 
 # bob-cli Releases Ride a Daily Train
@@ -33,7 +37,9 @@ an internal seam rather than the product contract. cargo-dist is a binary distri
 tool, not the version and changelog authority.
 
 **Cost.** A push can race the full CI gate; the fast-forward-only version bump then
-fails and waits for a retry slot. A release may lag master by up to one day, while
+fails and waits for a retry slot. The fast-forward-only Cost in this paragraph is
+retired by [[decisions/release-bumps-merge-back]], which merges the bump back into a
+moved master. A release may lag master by up to one day, while
 Bryan's hosts and companion repositories track master. Once live, crates.io versions
 are permanent, including mistakes.
 

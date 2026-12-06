@@ -112,10 +112,10 @@ place.
     - An uncounted fresh start fits before the next event when its default 25 minutes
       would run into it.
 18. **Bob Cli Releases Ride A Daily Train** (`bob-cli-releases-ride-a-daily-train`)
-    - bob-cli ships only through the scheduled release train, at most one version per
-      New York day after full CI on the exact SHA, with no release PR; agents never edit
-      the Cargo.toml version or CHANGELOG.md and mark CLI or JSON contract breaks with
-      !.
+    - _[partly superseded by `release-bumps-merge-back`]_ bob-cli ships only through the
+      scheduled release train, at most one version per New York day after full CI on the
+      exact SHA, with no release PR; agents never edit the Cargo.toml version or
+      CHANGELOG.md and mark CLI or JSON contract breaks with !.
 19. **Bob Gcal Is Read Only And Proposes Once**
     (`bob-gcal-is-read-only-and-proposes-once`) - _[partly superseded by
     `decisions:gcal-root-follows-google-until-edited`,
@@ -387,113 +387,117 @@ place.
     (`relation-label-rename-rewrites-history`) - bob relations rename rewrites matching
     label spans everywhere, including done/ and the previous daily note, in one
     previewed transaction and one revertable commit.
-86. **Review Attention Follows The ]s Walk** (`review-attention-follows-the-walk`)
+86. **Release Bumps Merge Back** (`release-bumps-merge-back`)
+    - The train tags the bump commit on the exact CI-tested SHA and merges it into a
+      moved master; fast-forward when master did not move; conflicts fail closed.
+87. **Review Attention Follows The ]s Walk** (`review-attention-follows-the-walk`)
     - The `s` mark is on exactly when `]s` has a row to land on, wearing the hue of the
       group `]s` enters first; PRE and POST share cyan as bookends and the Mac `s` count
       reads the walk total.
-87. **Review Walk Is Tiered With Daily Lane Review** (`review-walk-is-tiered`)
+88. **Review Walk Is Tiered With Daily Lane Review** (`review-walk-is-tiered`)
     - _[partly superseded by `recurring-occurrences-walk-when-due`]_ The ]s walk visits
       one shared queue in explicit tiers PRE → NEW → PROJECTS → PENDING → NEXT → TICKLER
       → REFERENCES → ROTTEN → POST; #gtd #pre/#post checklist rows resolve only by
       completion; Pending and Next come due daily under pending_interval / next_interval
       (default 1, false walks that lane off); tiers never feed buckets or chips; upkeep
       outside the lanes counts the budget; stamps stay and the seed never re-runs.
-88. **Rotten Keeps Are Logged** (`rotten-keeps-are-logged`)
+89. **Rotten Keeps Are Logged** (`rotten-keeps-are-logged`)
     - _[partly superseded by `next-keeps-ask-an-optional-rotten-reason`,
       `task-decay-is-one-ladder`, `task-log-entries-are-stamped-at-write`]_ Every
       counted keep — Alt+F/Ctrl+Alt+F on an exact due Ready ROTTEN or scheduled TICKLER
       row, or the decay card's Keep — asks an optional reason and writes one dated 🥀
       ROTTEN LOG entry with the stamp; the entry count is display-only history, never a
       field or a decay input.
-89. **Rotten Keeps Decay Through The Priority Ladder**
+90. **Rotten Keeps Decay Through The Priority Ladder**
     (`rotten-keeps-use-priority-decay`) - _[partly superseded by
     `decay-decisions-are-available-immediately`, `unblocked-tasks-resurface-as-ticklers`
     , `rotten-keeps-are-logged`, `task-decay-is-one-ladder`]_ Repeated due-Ready keeps
     earn an explicit approved decision that enters the existing priority ladder; nothing
     decays silently and freshness itself still never changes priority or schedule.
-90. **Settled Events Fill Their Buffers** (`settled-events-fill-their-buffers`)
+91. **Settled Events Fill Their Buffers** (`settled-events-fill-their-buffers`)
     - Reconcile settles ended off-clock Event Tasks over their buffered spans.
-91. **Similar Tasks Are A Settled Heads-Up** (`similar-tasks-are-a-settled-heads-up`)
+92. **Similar Tasks Are A Settled Heads-Up** (`similar-tasks-are-a-settled-heads-up`)
     - Capture shows a "Similar tasks" band only after typing settles and only when a
       match clears bob's calibrated bars; every row action is an explicit draft edit and
       Return never changes.
-92. **Start Now Shows The Gap It Brackets** (`start-now-shows-the-gap-it-brackets`)
+93. **Start Now Shows The Gap It Brackets** (`start-now-shows-the-gap-it-brackets`)
     - While a gap is open, the day ribbon shows exactly how much Gap Time a bare =
       started right now would add, computed by bob with the start writer's own
       resolution.
-93. **Subprojects Inherit Project Blocking** (`subprojects-inherit-project-blocking`)
+94. **Subprojects Inherit Project Blocking** (`subprojects-inherit-project-blocking`)
     - _[partly superseded by `decisions:unblocked-tasks-are-offered`]_ A blocked project
       passes its dependency or schedule reason through its project descendants, with
       reconcile as the authority and the ^prj tag as the proxy for other engines.
-94. **sync-sorts-event-task-links** (`sync-sorts-event-task-links`)
+95. **sync-sorts-event-task-links** (`sync-sorts-event-task-links`)
     - Every bob gcal sync run reorders each Pomodoro entry's same-note Event Task links
       by meeting span; other children keep their slots.
-95. **Synced Meetings Are Linked By Phase At Birth** (`synced-meetings-link-by-phase`)
+96. **Synced Meetings Are Linked By Phase At Birth** (`synced-meetings-link-by-phase`)
     - _[partly superseded by `decisions:untracked-sessions-omit-t-field`,
       `decisions:event-buffers-widen-the-span`, `decisions:sync-sorts-event-task-links`,
       `decisions:ended-synced-meetings-are-born-done`,
       `decisions:meet-filing-follows-google-until-edited`]_ A new Event Task is filed
       under a past, running, or planned MEET at birth: closed clusters for ended
       meetings, one open MEET for current and future.
-96. **Task Decay Is One Ladder** (`task-decay-is-one-ladder`)
+97. **Task Decay Is One Ladder** (`task-decay-is-one-ladder`)
     - Repeated freshness keeps on WIP, Next, Ready, and P-level tasks follow one
       consent-based decay ladder (WIP → Next → Ready → P1 → … → P4): each rung allows a
       configured number of due keeps, then the next due keep opens one rung-aware card
       whose Enter steps exactly one rung down and whose Alt+F stays and restarts the
       count.
-97. **Task Dependencies Are Links On One Depends-On Line**
+98. **Task Dependencies Are Links On One Depends-On Line**
     (`task-deps-are-depends-on-links`) - _[partly superseded by
     `decisions:capture-link-drops-blocking-deps`]_ A task's prerequisites live as plain
     task dependency links on one managed Depends-On first-child line; that line is the
     source of truth and the [dependsOn::] / [id::] fields are derived from it.
-98. **Task Log Entries Are Stamped At Write** (`task-log-entries-are-stamped-at-write`)
+99. **Task Log Entries Are Stamped At Write** (`task-log-entries-are-stamped-at-write`)
     - Every new Work, Schedule, Rotten, Cancel, and Reopen Log entry leads with a
       YYYY-MM-DD HH:MM stamp of the minute it was written; one gesture shares one stamp
       across all of its logs, and legacy date-only entries stay valid.
-99. **Task Requirements Are Met With Their Task** (`task-reqs-are-met-with-their-task`)
-    - A req is a non-#task checkbox child of a task or of another req; it is met or moot
-      with its owner and never written as completed; only drop and carry write to it.
-100. **The Mac `w` Mark Counts Lane Excess** (`w-count-reads-lane-excess`)
+100. **Task Requirements Are Met With Their Task** (`task-reqs-are-met-with-their-task`)
+     - A req is a non-#task checkbox child of a task or of another req; it is met or
+       moot with its owner and never written as completed; only drop and carry write to
+       it.
+101. **The Mac `w` Mark Counts Lane Excess** (`w-count-reads-lane-excess`)
      - The Mac `w` mark shows Bob's summed WIP/NEXT/READY lane excess.
-101. **Theme Hue Is Config Then Pin Then Exempt Then Unconfigured Then Area Then Hash**
+102. **Theme Hue Is Config Then Pin Then Exempt Then Unconfigured Then Area Then Hash**
      (`theme-hue-is-config-pin-exempt-area-hash`) - _[partly superseded by
      `decisions:areas-hang-from-the-vault-root`]_ A theme's hue is configured themes
      color, then journal pin, then plan.exempt mute, then the unconfigured mute, then
      top-level area stem, then name hash; clients render the hue Bob reports.
-102. **Theme Hue Is Pin Then Exempt Then Area Then Hash**
+103. **Theme Hue Is Pin Then Exempt Then Area Then Hash**
      (`theme-hue-is-pin-exempt-area-hash`) - _[superseded by
      `decisions:theme-hue-is-config-pin-exempt-area-hash`]_ A theme's hue is journal
      pin, then plan.exempt mute, then top-level area stem, then name hash; clients
      render the hue Bob reports.
-103. **Theme Preferences Live In A Per-Host Journal**
+104. **Theme Preferences Live In A Per-Host Journal**
      (`theme-prefs-live-in-per-host-journal`) - Hide, unhide, color, and rename events
      live in vault-synced `.bob/themes/<host>.jsonl`; fold is last-writer-wins and bob
      is the only writer.
-104. **Today Is Read From The Ledger, Never Written To Tasks**
+105. **Today Is Read From The Ledger, Never Written To Tasks**
      (`today-is-read-from-the-ledger`) - _[partly superseded by
      `ready-is-freshness-gated`]_ Today is the open tasks with a dedicated Task Link
      under today's open Pomodoros, computed at read time by bob plan and
      bob-ledger-tools; never a tag, task-line field, or file-path filter; #now is
      retired.
-105. **Tree Notes Walk Sibling Rings And Tour Their Parents**
+106. **Tree Notes Walk Sibling Rings And Tour Their Parents**
      (`tree-notes-walk-sibling-rings`) - Area, project, notebook, and prose notes walk
      derived same-type sibling rings that wrap, with project lanes and occupied parents
      toured in outline order; nothing is written, authored nav lines win, and the rail
      is the card's floor.
-106. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
+107. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
      - Every would-be successor link from a managed Done gesture is offered for explicit
        selection; recovery remains automatic.
-107. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
+108. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
      - _[partly superseded by `decisions:unblocked-tasks-are-offered`,
        `decisions:gmail-reply-wait-is-a-tagged-hold`]_ Every automatic Blocked-to-Ready
        recovery records [unblocked:: today] unless a WRITE skip applies, so the task is
        TICKLER in the next morning review; a keep on that row leaves the streak
        unchanged.
-108. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
+109. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
      - _[superseded by `decisions:off-clock-pomodoros-count-apart`]_ A timed ledger row
        without [t::] is an untracked session; writers decide trackedness when they write
        a span and readers only look at the row.
-109. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
+110. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
      - The untyped, parentless, taskless root.md hub is identified by its exact path,
        with one Root Card owner, and @root refuses tasks.
 

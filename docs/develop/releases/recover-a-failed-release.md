@@ -20,11 +20,30 @@ Nothing is released while full CI is red. Fix the failure on master, then let th
 schedule slot run or dispatch a dry run to inspect the new SHA. The train will run CI
 again for that exact revision.
 
-## The version-bump push was rejected
+## The bump integration conflicted or exhausted its attempts
 
-The train pushes only as a fast-forward. A rejected push means master moved after CI
-selected its SHA, so nothing was released. The next schedule slot plans from current
-master and runs the full gate again. Do not force the bump onto master.
+The train merges the bump commit back into a moved master instead of pushing
+fast-forward-only. An integration conflict means a raced commit touched the same
+version or changelog lines as the bump (usually Cargo.toml, Cargo.lock, or
+CHANGELOG.md): find that raced commit on master, resolve the underlying collision on
+master (for example, land the version or changelog change the train needs first), and
+dispatch again. "Attempts exhausted" means master kept moving under every retry: wait
+for a quieter window and dispatch again. Neither failure tags anything. Never force
+the bump onto master, and never hand-edit the bump, the tag, or the changelog.
+
+## Only rerun failed jobs for infrastructure failures
+
+Rerunning a failed CI job on the same SHA (`gh run rerun <run> --failed`) is allowed
+only for infrastructure failures: a runner never acquired, an apt or network download
+failure, or a GitHub 5xx. It keeps the planned SHA. Never rerun to retry a failing
+test; fix the failure on master and let the train plan a new SHA.
+
+## A macOS runner was never acquired
+
+When the macOS job never gets a runner ("not acquired by a hosted runner"), the
+planned SHA was never fully gated. Rerun the failed jobs with
+`gh run rerun <run> --failed`, which keeps the planned SHA; do not change any code
+for a capacity miss.
 
 ## The bump was pushed, but release-plz failed
 

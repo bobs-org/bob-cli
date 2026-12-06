@@ -1,9 +1,9 @@
 # Release train for bob-cli (packages `bob-obsidian` and `bob-obsidian-assets`).
 #
 # One serialized workflow makes every release decision in order:
-# guard, CI on the exact SHA, `release-plz update`, fast-forward push,
-# `release-plz release`, optional binaries. It needs no PAT and no
-# `CARGO_REGISTRY_TOKEN`.
+# guard, CI on the exact SHA, `release-plz update`, merge-back integration
+# (tools/release/integrate_bump.py), `release-plz release`, optional
+# binaries. It needs no PAT and no `CARGO_REGISTRY_TOKEN`.
 #
 # Triggers:
 # - schedule at 17 8 * * * and 47 10 * * * UTC (04:17 and 06:47 New York in
@@ -141,6 +141,8 @@ jobs:
 
       - name: Bump version and changelog
         id: bump
+        env:
+          PLANNED_SHA: ${{ needs.plan.outputs.sha }}
         run: |
           python3 tools/release/workspace_versions.py --write-json /tmp/versions-before.json
           release-plz update
@@ -150,10 +152,19 @@ jobs:
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add -A
             git commit -m "${SUBJECT}"
-            # Fast-forward only, never force: when master moved the push is
-            # rejected, the job fails and nothing ships; the retry slot
-            # tests the new HEAD.
-            git push origin HEAD:refs/heads/master
+            # Merge-back: tag the exact CI-tested content plus release-plz
+            # edits (B), and integrate B into whatever master has become.
+            # Fast-forward when master did not move; otherwise merge B into
+            # the tip (never force). Fails closed on conflict, rewritten
+            # history, or exhausted attempts, and then nothing is tagged.
+            # Leaves HEAD detached at B so release-plz release tags B, never
+            # the merge (which contains untested raced commits).
+            python3 tools/release/integrate_bump.py \
+              --planned-sha "$PLANNED_SHA" \
+              --bump-commit HEAD \
+              --remote origin \
+              --branch master \
+              --attempts 5
           else
             echo "No changes from release-plz update."
           fi
@@ -165,7 +176,9 @@ jobs:
           MODE: ${{ needs.plan.outputs.mode }}
         run: |
           # Runs whenever the bump step succeeded, even with no bump, so a
-          # bump left over from a failed run still ships. Never set
+          # bump left over from a failed run still ships. HEAD is detached at
+          # the bump commit B (the integration step leaves it there), so
+          # release-plz tags B and never the merge. Never set
           # CARGO_REGISTRY_TOKEN and never add rust-lang/crates-io-auth-action:
           # in live mode release-plz performs the Trusted Publishing OIDC
           # exchange itself.
@@ -199,6 +212,8 @@ jobs:
           tool: release-plz@0.3.173
 
       - name: Preview the next release
+        env:
+          PLANNED_SHA: ${{ needs.plan.outputs.sha }}
         run: |
           # Dry runs only: never pushes, tags or publishes.
           python3 tools/release/workspace_versions.py --write-json /tmp/versions-before.json
@@ -239,6 +254,25 @@ jobs:
               echo ""
             done
           } >> "$GITHUB_STEP_SUMMARY"
+          # Commit the previewed bump locally, then report whether the
+          # release would fast-forward, merge (and over how many raced
+          # commits), or conflict. --dry-run merges locally without pushing.
+          # This runs after the diff above so the preview keeps reporting
+          # the unstaged update diff.
+          if [ -n "$(git status --porcelain)" ]; then
+            SUBJECT="$(python3 tools/release/workspace_versions.py --commit-subject --before /tmp/versions-before.json)"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "${SUBJECT}"
+            python3 tools/release/integrate_bump.py \
+              --planned-sha "$PLANNED_SHA" \
+              --bump-commit HEAD \
+              --remote origin \
+              --branch master \
+              --attempts 5 \
+              --dry-run
+          fi
           # `release-plz release --dry-run` is not used: it needs write
           # credentials in git_only mode. `update` plus the diff above is
           # the supported preview.

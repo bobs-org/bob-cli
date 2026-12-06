@@ -2,8 +2,9 @@
 """Decide whether the scheduled release train should ship today.
 
 One serialized workflow makes every release decision in order: guard, CI on
-the exact SHA, `release-plz update`, fast-forward push, `release-plz release`,
-optional binaries. This guard is step one. It is stdlib-only (Python >= 3.11
+the exact SHA, `release-plz update`, merge-back integration,
+`release-plz release`, optional binaries. This guard is step one. It is
+stdlib-only (Python >= 3.11
 for `tomllib` and `zoneinfo`) and every behavior that needs testing takes
 injectable inputs, so the unit tests are offline and deterministic.
 

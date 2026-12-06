@@ -20,8 +20,8 @@ flowchart LR
   schedule[Scheduled slot] --> guard[Daily guard]
   guard -->|GO| ci[Full CI on exact SHA]
   ci --> update[release-plz update]
-  update --> push[Fast-forward version and changelog commit]
-  push --> release[release-plz release]
+  update --> integrate[Fast-forward or merge back]
+  integrate --> release[release-plz release]
   release --> binaries[Linux and macOS archives]
   guard -->|SKIP| done[Wait for next slot]
 ~~~
@@ -59,19 +59,28 @@ mode uses `bob-obsidian`'s crates.io sparse-index publication time, including ya
 versions. The registry timestamp matters because a successful publish is permanent even
 if creating its tag or GitHub Release later fails.
 
-## The bump commit and the push race
+## The bump commit and the merge-back
 
 After full CI passes, release-plz updates the manifest and changelog for each package
 whose version changes. The packages are versioned independently, so a run can update
 `bob-obsidian`, `bob-obsidian-assets`, or both. The workflow commits those generated
-changes with the GitHub Actions bot identity and pushes with fast-forward-only semantics.
-The commit contains version and changelog metadata; the source revision that was checked
-remains the code being released. Only a `bob-obsidian` release selects the binary build;
-an assets-only release does not.
+changes with the GitHub Actions bot identity as the bump commit B (whose parent is the
+CI-tested SHA S), then integrates B into whatever master has become
+(`tools/release/integrate_bump.py`):
 
-An agent can push to master after CI starts. If that makes the release bump no longer a
-fast-forward, Git rejects the push and the run ships nothing. The later schedule slot
-then plans from the newer master revision and runs CI for that SHA.
+- When master did not move, B lands as a fast-forward.
+- Otherwise the train merges B into the moved tip. The merge's first parent is the
+  tip and its second parent is B, with a `chore(release)` subject that never matches
+  `release_commits`, so the merge itself is never release-worthy. If master moves
+  again mid-push, the train refetches, re-merges, and retries up to 5 times.
+- A merge conflict, rewritten history, or exhausted attempts fails the run closed:
+  nothing is tagged and nothing ships.
+
+The release step runs with HEAD detached at B, so release-plz tags the exact CI-tested
+content plus release-plz's edits, never the merge (which contains untested raced
+commits). Raced commits that arrive on the other side of the merge appear in the next
+changelog exactly once, because release-plz walks every merge lineage from the tag.
+See the [release-bumps-merge-back decision](../decisions.md).
 
 ## Rehearsal, live publishing, and Trusted Publishing
 
@@ -95,9 +104,9 @@ bob-obsidian is public and permanent, and the 10 MiB upload limit is a hard clif
 Yanking a version does not undo its publication timestamp or reopen that day's guard.
 
 Publishing is separate from deployment: Bryan's hosts and companion repositories track
-bob-cli master, so a release may lag their source by up to a day. The train also has a
-push race and waits for the full Linux and macOS gate, which takes about 20 minutes
-including workflow overhead.
+bob-cli master, so a release may lag their source by up to a day. The train merges a
+raced bump back instead of dropping the release, and it waits for the full Linux and
+macOS gate, which takes about 20 minutes including workflow overhead.
 
 The Cargo workspace packages `bob-obsidian` and `bob-obsidian-assets` separately, and
 checks each archive against its own 8 MiB warning and 9 MiB failure thresholds. The
