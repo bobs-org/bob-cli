@@ -1412,12 +1412,33 @@ mod tests {
     fn diagnostics_notify_on_contention_and_once_at_the_terminal_outcome() {
         with_test_lock_file("events", |_| {
             let held = acquire_test_lock();
+            // The contention is real; only the clock is fake. Real sleeps
+            // overshoot on loaded hosts (macOS runners routinely wake
+            // 50-150 ms late), so a wall clock fits a varying number of
+            // probes into the budget. Advancing a fake clock by exactly
+            // each requested sleep pins the schedule the poller promises.
+            let base = Instant::now();
+            let elapsed = std::cell::Cell::new(Duration::ZERO);
+            let mut sleeps = Vec::new();
             let mut events = Vec::new();
-            let result = acquire_lock_waiting_with_diagnostics(
+            let result = acquire_lock_waiting_with_clock(
                 Duration::from_millis(325),
+                || base + elapsed.get(),
+                |duration| {
+                    sleeps.push(duration);
+                    elapsed.set(elapsed.get() + duration);
+                },
                 |event| events.push(event),
             );
             assert!(matches!(result, Err(LockWaitError::Timeout { .. })));
+            assert_eq!(
+                sleeps,
+                [
+                    Duration::from_millis(150),
+                    Duration::from_millis(150),
+                    Duration::from_millis(25)
+                ]
+            );
             assert_eq!(events.len(), 2, "polls must not emit repeated notices");
             assert!(matches!(
                 events.first(),
@@ -1429,7 +1450,7 @@ mod tests {
             assert!(matches!(
                 events.get(1),
                 Some(LockWaitEvent::TimedOut { waited, probes: 4 })
-                    if *waited >= Duration::from_millis(325)
+                    if *waited == Duration::from_millis(325)
             ));
             drop(held);
         });
