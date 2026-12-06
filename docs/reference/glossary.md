@@ -61,6 +61,9 @@ parent, wrapping; `[N` / `]N` still jump between tracked fields. An invalid
 outline holds that field's tracks: nothing is created, moved, or deleted
 until the outline parses.
 
+On a numbered chapter page, its sections read `1.`, `2.`, … after an
+unnumbered lede of its own records.
+
 An Album Subtrack is not a record, a sub-album, a nested record folder, an
 index group, a list-field value, or a music subtrack. See [Album Track](#album-track),
 [Album Note](#album-note), [Record Note](#record-note), [Track Card](#track-card), and [Link Walk](#link-walk).
@@ -82,10 +85,11 @@ ancestor keys supply the intervening path segments.
 Each page gathers records whose choice is that key or one of its descendants,
 in outline pre-order. Every page reads as a chapter: its own records come first,
 then each child track's records under a `↓ <Field>` section, recursively. Record
-headings nest below their section heading and generated chrome is removed. A
-meta line links to each source record and an optional featured text field may
-appear. `type: "[[track]]"` and `album:` identify the page; a root track's
-`parent` links to its album.
+headings nest below their section heading and generated chrome is removed. When
+a field has `numbered: true`, its section and record headings carry page-local
+section numbers. A meta line links to each source record and an optional
+featured text field may appear. `type: "[[track]]"` and `album:` identify the
+page; a root track's `parent` links to its album.
 Bob's CLI resolves track links by their full vault-relative path.
 
 `bob albums sync` generates and refreshes tracks. Nightly work, plugin frontmatter
