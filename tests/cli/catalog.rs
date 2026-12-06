@@ -46,7 +46,7 @@ fn protocol_1_parses_with_schema_version_one() {
         ])
     );
     let entries = json["entries"].as_array().expect("entries");
-    assert_eq!(entries.len(), 117);
+    assert_eq!(entries.len(), 119);
     assert!(entries.iter().any(|entry| {
         entry["id"] == "bank-config-show"
             && entry["path"] == serde_json::json!(["bank", "config", "show"])
@@ -159,6 +159,20 @@ fn protocol_1_parses_with_schema_version_one() {
             && entry["effect"] == "writes"
             && entry["network"] == true
             && entry["policy"] == "preview-first"
+    }));
+    assert!(entries.iter().any(|entry| {
+        entry["id"] == "projects-cancel"
+            && entry["path"] == serde_json::json!(["projects", "cancel"])
+            && entry["effect"] == "syncs"
+            && entry["policy"] == "preview-first"
+            && entry["invalidates"] == serde_json::json!(["tasks"])
+    }));
+    assert!(entries.iter().any(|entry| {
+        entry["id"] == "projects-reopen"
+            && entry["path"] == serde_json::json!(["projects", "reopen"])
+            && entry["effect"] == "syncs"
+            && entry["policy"] == "preview-first"
+            && entry["invalidates"] == serde_json::json!(["tasks"])
     }));
     assert!(entries.iter().any(|entry| {
         entry["id"] == "periods-show"

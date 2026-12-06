@@ -39,7 +39,9 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
     };
 
     match matches.subcommand() {
+        Some(("cancel", sub_matches)) => gesture::run_cancel(sub_matches),
         Some(("list", sub_matches)) => run_list(sub_matches),
+        Some(("reopen", sub_matches)) => gesture::run_reopen(sub_matches),
         Some(("sync", sub_matches)) => run_sync(sub_matches),
         Some((name, _)) => {
             eprintln!("{COMMAND_NAME}: unknown subcommand: {name}");
@@ -76,15 +78,91 @@ scheduled: YYYY-MM-DD frontmatter and inline [scheduled:: YYYY-MM-DD] on \
 current ^prj state. The sync subcommand updates project lifecycles, inserts a \
 blank line between the property card and a flush ^prj task, hoists leftover \
 frontmatter scheduled onto ^prj, propagates that date onto ordinary tasks, \
-and repairs the generated ## Projects catalog in one guarded transaction.",
+and repairs the generated ## Projects catalog in one guarded transaction. \
+The cancel subcommand cancels a project's ^prj and takes its open work with \
+it; reopen brings that work back. Both run the sync pipeline as one guarded \
+transaction with a `--dry-run` preview.",
         )
         .after_help(
-            "Examples:\n  bob projects list\n  bob projects sync --dry-run\n  bob projects sync -b ~/bob",
+            "Examples:\n  bob projects list\n  bob projects sync --dry-run\n  bob projects sync -b ~/bob\n  bob projects cancel sase_blog_drafts --dry-run\n  bob projects reopen sase_blog_drafts",
         )
         .subcommand_required(true)
         .arg_required_else_help(true)
+        .subcommand(cancel_command())
         .subcommand(list_command())
+        .subcommand(reopen_command())
         .subcommand(sync_command())
+}
+
+fn cancel_command() -> ClapCommand {
+    ClapCommand::new("cancel")
+        .about("Cancel a project and its open work with it")
+        .long_about(
+            "Cancel a project's ^prj task and every open task in its note \
+and its open sub-projects in the same gesture, each logging a pristine \
+`📁 project canceled` Cancel Log entry. The command edits the ^prj line \
+(`[-]` with `[cancelled::]` from the run stamp, plus the `-r` reason in \
+the ^prj's own Cancel Log when given), then runs the projects sync \
+pipeline — cascade, restore invariant, lifecycle flips, generated \
+catalogs — as one guarded transaction with one scoped commit \
+`projects: cancel P with N tasks`. A refusal (a malformed or duplicate \
+^prj, a missing ^prj, cycles, depth over 16, an ambiguous parent, or a \
+recurring root) writes nothing and exits 1; an already-canceled ^prj is \
+a no-op with exit 0. `--dry-run` plans the identical pipeline and prints \
+the authoritative preview with no writes. `-o/--offline` skips the \
+vault-git pre- and post-sync for plugin settles; it still takes the \
+lock, requires a Git worktree, and commits locally.",
+        )
+        .after_help(
+            "Examples:\n  bob projects cancel sase_blog_drafts --dry-run\n  bob projects cancel sase_blog_drafts -r \"Superseded\"\n  bob projects cancel sub/kid -o -f json",
+        )
+        .arg(project_arg())
+        .arg(bob_dir_arg())
+        .arg(dry_run_arg())
+        .arg(format_arg())
+        .arg(offline_arg())
+        .arg(reason_arg())
+}
+
+fn reopen_command() -> ClapCommand {
+    ClapCommand::new("reopen")
+        .about("Reopen a project and restore its cascaded work")
+        .long_about(
+            "Reopen a project's ^prj task and restore the tasks its cancel \
+took with it, with no Bob log left behind unless a task has since been \
+given its own reason. The command opens the ^prj line (stripping \
+`[cancelled::]` / `[completion::]` and deriving its Blocked state), then \
+runs the projects sync pipeline — restore invariant, lifecycle flips, \
+generated catalogs — as one guarded transaction with one scoped commit \
+`projects: reopen P, restoring N tasks`. An already-open ^prj is a no-op \
+with exit 0; reopening from Done is allowed. `--dry-run` plans the \
+identical pipeline and prints the authoritative preview with no writes. \
+`-o/--offline` skips the vault-git pre- and post-sync for plugin settles; \
+it still takes the lock, requires a Git worktree, and commits locally.",
+        )
+        .after_help(
+            "Examples:\n  bob projects reopen sase_blog_drafts --dry-run\n  bob projects reopen sase_blog_drafts -o -f json",
+        )
+        .arg(project_arg())
+        .arg(bob_dir_arg())
+        .arg(dry_run_arg())
+        .arg(format_arg())
+        .arg(offline_arg())
+}
+
+fn project_arg() -> Arg {
+    Arg::new("project")
+        .value_name("PROJECT")
+        .value_parser(OsStringValueParser::new())
+        .help("Project note: a vault-relative path or a unique note stem")
+}
+
+fn reason_arg() -> Arg {
+    Arg::new("reason")
+        .long("reason")
+        .short('r')
+        .value_name("REASON")
+        .help("Cancel reason recorded in the ^prj task's own Cancel Log")
 }
 
 fn list_command() -> ClapCommand {
@@ -405,6 +483,7 @@ fn bob_dir_from_matches(matches: &ArgMatches) -> PathBuf {
 
 pub(crate) mod catalog;
 mod catalog_rows;
+mod gesture;
 pub(crate) use catalog::{plan_catalogs, CatalogState};
 pub(crate) use catalog_rows::{
     glyph_prefix_len, parse_catalog, parse_row, CatalogRead, CatalogRowState,

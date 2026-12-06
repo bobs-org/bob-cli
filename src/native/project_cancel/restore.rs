@@ -25,8 +25,9 @@ use crate::native::{
     task_dependencies::blocks::direct_child_lines,
     task_status_hooks::{
         fenced_lines, logical_lines, parse_tasks, task_dependency_states,
-        FileScan,
+        FileScan, TaskDependencyState, TasksSettings,
     },
+    vault_links::NoteIndex,
 };
 
 #[derive(Debug, Clone)]
@@ -165,49 +166,13 @@ pub(crate) fn plan_restore(input: RestoreInput<'_>) -> RestorePlan {
         provisional.insert(path, updated);
     }
 
-    let provisional_files = provisional
-        .iter()
-        .map(|(relative_path, contents)| FileScan {
-            path: input
-                .files
-                .iter()
-                .find(|file| file.relative_path == *relative_path)
-                .map(|file| file.path.clone())
-                .unwrap_or_else(|| relative_path.clone()),
-            relative_path: relative_path.clone(),
-            tasks: parse_tasks(contents, input.tasks_settings),
-            contents: contents.clone(),
-        })
-        .collect::<Vec<_>>();
-    let states = task_dependency_states(&provisional_files, &BTreeSet::new());
-    let contexts = provisional_files
-        .iter()
-        .map(ProjectContext::for_note)
-        .collect::<Vec<_>>();
-    let mut project_reasons = Vec::with_capacity(provisional_files.len());
-    for (file_index, file) in provisional_files.iter().enumerate() {
-        let context = &contexts[file_index];
-        let reasons = context
-            .project_task_index()
-            .and_then(|task_index| {
-                let task = file.tasks.get(task_index)?;
-                let open_ids = states
-                    .get(&(file_index, task_index))
-                    .map(|state| state.open_dependency_ids.as_slice())
-                    .unwrap_or(&[]);
-                let open_ids =
-                    blocking_open_dependency_ids(file, task, open_ids);
-                Some(project_block_reasons(context, &open_ids, input.today))
-            })
-            .unwrap_or_default();
-        project_reasons.push(reasons);
-    }
-    let tree = ProjectTree::build(
-        &provisional_files,
-        &contexts,
-        &project_reasons,
-        input.note_index,
-    );
+    let provisional_files =
+        provisional_scans(&provisional, input.files, input.tasks_settings);
+    let Blocks {
+        states,
+        contexts,
+        tree,
+    } = derive_blocks(&provisional_files, input.note_index, input.today);
 
     let candidate_post_lines = candidates
         .iter()
@@ -456,4 +421,123 @@ fn replace_line(
 
 fn line_at(contents: &str, line_index: usize) -> Option<&str> {
     logical_lines(contents).get(line_index).copied()
+}
+
+struct Blocks {
+    states: BTreeMap<(usize, usize), TaskDependencyState>,
+    contexts: Vec<ProjectContext>,
+    tree: ProjectTree,
+}
+
+fn provisional_scans(
+    provisional: &BTreeMap<PathBuf, String>,
+    files: &[FileScan],
+    tasks_settings: &TasksSettings,
+) -> Vec<FileScan> {
+    provisional
+        .iter()
+        .map(|(relative_path, contents)| FileScan {
+            path: files
+                .iter()
+                .find(|file| file.relative_path == *relative_path)
+                .map(|file| file.path.clone())
+                .unwrap_or_else(|| relative_path.clone()),
+            relative_path: relative_path.clone(),
+            tasks: parse_tasks(contents, tasks_settings),
+            contents: contents.clone(),
+        })
+        .collect::<Vec<_>>()
+}
+
+fn derive_blocks(
+    files: &[FileScan],
+    note_index: &NoteIndex,
+    today: NaiveDate,
+) -> Blocks {
+    let states = task_dependency_states(files, &BTreeSet::new());
+    let contexts = files
+        .iter()
+        .map(ProjectContext::for_note)
+        .collect::<Vec<_>>();
+    let mut project_reasons = Vec::with_capacity(files.len());
+    for (file_index, file) in files.iter().enumerate() {
+        let context = &contexts[file_index];
+        let reasons = context
+            .project_task_index()
+            .and_then(|task_index| {
+                let task = file.tasks.get(task_index)?;
+                let open_ids = states
+                    .get(&(file_index, task_index))
+                    .map(|state| state.open_dependency_ids.as_slice())
+                    .unwrap_or(&[]);
+                let open_ids =
+                    blocking_open_dependency_ids(file, task, open_ids);
+                Some(project_block_reasons(context, &open_ids, today))
+            })
+            .unwrap_or_default();
+        project_reasons.push(reasons);
+    }
+    let tree =
+        ProjectTree::build(files, &contexts, &project_reasons, note_index);
+    Blocks {
+        states,
+        contexts,
+        tree,
+    }
+}
+
+/// Settle a reopened root `^prj` line over the post-restore overlay.
+///
+/// The reopen gesture opens the line itself; this derives its Blocked state
+/// with reconcile's own predicates, exactly like a restored row: `?` plus
+/// `#prj_is_blocked` when a project reason applies, otherwise the open
+/// baseline with a stale tag removed. Returns the replacement line when it
+/// differs, so the gesture pipeline can fold it into the same transaction.
+pub(crate) fn derive_reopened_prj_line(
+    files: &[FileScan],
+    note_index: &NoteIndex,
+    today: NaiveDate,
+    root: &Path,
+) -> Option<(usize, String)> {
+    let Blocks {
+        states,
+        contexts,
+        tree,
+    } = derive_blocks(files, note_index, today);
+    let (file_index, file) = files
+        .iter()
+        .enumerate()
+        .find(|(_, file)| file.relative_path == root)?;
+    let context = &contexts[file_index];
+    let task_index = context.project_task_index()?;
+    let task = file.tasks.get(task_index)?;
+    if task.block_id.as_deref() != Some("prj") {
+        return None;
+    }
+    let local_ids = states
+        .get(&(file_index, task_index))
+        .map(|state| state.open_dependency_ids.as_slice())
+        .unwrap_or(&[]);
+    let local_ids = blocking_open_dependency_ids(file, task, local_ids);
+    let effective = effective_block_reasons(
+        task,
+        &local_ids,
+        context,
+        tree.own_reasons(file_index),
+        tree.inherited(file_index),
+        today,
+    );
+    let project_blocked = effective.iter().any(|reason| {
+        matches!(
+            reason,
+            BlockReason::ProjectDependency { .. }
+                | BlockReason::ProjectSchedule { .. }
+        )
+    });
+    let status = if effective.is_empty() { ' ' } else { '?' };
+    let current = line_at(&file.contents, task.line_index)?;
+    let updated = set_task_line_status(current, status)
+        .unwrap_or_else(|| current.to_string());
+    let updated = normalize_prj_is_blocked_tag(&updated, project_blocked);
+    (updated != current).then_some((task.line_index, updated))
 }

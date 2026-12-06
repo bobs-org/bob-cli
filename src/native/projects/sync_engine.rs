@@ -112,7 +112,7 @@ pub(crate) struct SyncReport {
     pub(crate) failure: Option<TxnFailure>,
 }
 
-type CommitInfo = crate::native::host_catalog::CommitInfo;
+pub(crate) type CommitInfo = crate::native::host_catalog::CommitInfo;
 type PlannedTxn<T> = crate::native::host_catalog::PlannedTxn<T>;
 type ReadDependencies = crate::native::host_catalog::ReadDependencies;
 type TxnResult<T> = crate::native::host_catalog::TxnResult<T>;
@@ -175,7 +175,7 @@ impl CatalogSyncEvent {
 }
 
 impl SyncReport {
-    fn failed(
+    pub(crate) fn failed(
         dry_run: bool,
         project_count: usize,
         catalogs: Vec<ProjectCatalogRecord>,
@@ -540,7 +540,7 @@ pub(crate) fn load_complete(vault: &Path) -> Result<VaultSnapshot, TxnFailure> {
     Ok(snapshot)
 }
 
-struct PurePlan {
+pub(crate) struct PurePlan {
     project_count: usize,
     next_boundary: Option<DateTime<Utc>>,
     lifecycle_events: Vec<SyncEvent>,
@@ -588,6 +588,15 @@ fn all_disk_notes(
     notes
 }
 
+/// Every Markdown preimage for gesture planning: the same retained plus
+/// discovered bodies the sync pipeline plans over.
+pub(crate) fn snapshot_notes(
+    snapshot: &VaultSnapshot,
+    vault: &Path,
+) -> BTreeMap<PathBuf, String> {
+    all_disk_notes(snapshot, vault)
+}
+
 fn daily_relative_path(vault: &Path) -> PathBuf {
     let absolute = crate::native::pomodoro::day_file_for(vault);
     absolute
@@ -596,7 +605,7 @@ fn daily_relative_path(vault: &Path) -> PathBuf {
         .unwrap_or(absolute)
 }
 
-fn scans_for_overlay(
+pub(crate) fn scans_for_overlay(
     overlay: &BTreeMap<PathBuf, String>,
     vault: &Path,
     settings: &crate::native::task_status_hooks::TasksSettings,
@@ -644,7 +653,7 @@ fn project_depth(
     depth
 }
 
-fn refusal_hint(code: &str) -> &'static str {
+pub(crate) fn refusal_hint(code: &str) -> &'static str {
     match code {
         "malformed_project_task" => {
             "fix the ^prj line to a single open or canceled task"
@@ -689,10 +698,54 @@ fn pure_plan(
     today: NaiveDate,
     now: NaiveDateTime,
 ) -> PurePlan {
+    let disk = all_disk_notes(snapshot, vault);
+    pure_plan_over(&disk, &disk, snapshot, vault, today, now, None)
+}
+
+/// Gesture plan: the same pipeline over `pre_edit` applied to `disk`.
+///
+/// `pre_edit` is the command's staged `^prj` line rewrite for `root`; the
+/// diff base stays `disk` so the `^prj` edit itself is part of the write.
+/// When `reopen_root` is set, the root `^prj` line's Blocked state is
+/// derived over the post-lifecycle overlay, so the final catalog pass and
+/// the commit see the settled line.
+pub(crate) fn pure_plan_gesture(
+    snapshot: &VaultSnapshot,
+    vault: &Path,
+    today: NaiveDate,
+    now: NaiveDateTime,
+    disk: &BTreeMap<PathBuf, String>,
+    pre_edit: Option<(&Path, &str)>,
+    reopen_root: Option<&Path>,
+) -> PurePlan {
+    let mut base = disk.clone();
+    if let Some((root, contents)) = pre_edit {
+        base.insert(root.to_path_buf(), contents.to_string());
+    }
+    pure_plan_over(
+        &base,
+        disk,
+        snapshot,
+        vault,
+        today,
+        now,
+        reopen_root.map(Path::to_path_buf),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pure_plan_over(
+    base: &BTreeMap<PathBuf, String>,
+    disk: &BTreeMap<PathBuf, String>,
+    snapshot: &VaultSnapshot,
+    vault: &Path,
+    today: NaiveDate,
+    now: NaiveDateTime,
+    reopen_root: Option<PathBuf>,
+) -> PurePlan {
     use super::catalog::plan_catalogs;
     use super::model::PrjTaskState;
     use crate::native::task_cancel::DailyReadState;
-    let notes_original = all_disk_notes(snapshot, vault);
     let index = snapshot.index();
     let tasks_settings =
         crate::native::task_status_hooks::read_tasks_settings(vault);
@@ -702,18 +755,20 @@ fn pure_plan(
 
     // Stage 0: cascades for every pending edge (ancestors first), then the
     // always-on restore pass, all over one overlay with one stamp.
-    let mut overlay_stage: BTreeMap<PathBuf, String> = notes_original.clone();
+    // `base` is the planning preimage (a gesture pre-edit applied for
+    // commands); `disk` stays the diff base so that edit is written too.
+    let mut overlay_stage: BTreeMap<PathBuf, String> = base.clone();
     let mut stage_events: Vec<SyncEvent> = Vec::new();
     let mut stage_issues: Vec<ScanIssue> = Vec::new();
     let mut refused_roots: BTreeSet<PathBuf> = BTreeSet::new();
 
-    // Pending edges from the disk preimages: a canceled `^prj` whose
+    // Pending edges from the planning preimages: a canceled `^prj` whose
     // frontmatter status is not yet canceled.
     let mut pending: Vec<(PathBuf, String, Option<String>)> = Vec::new();
     let mut name_by_path: BTreeMap<PathBuf, String> = BTreeMap::new();
     let mut parent_by_path: BTreeMap<PathBuf, (Option<String>, String)> =
         BTreeMap::new();
-    for (path, contents) in &notes_original {
+    for (path, contents) in base {
         if is_archive_path(path) {
             continue;
         }
@@ -1016,6 +1071,24 @@ fn pure_plan(
     }
     let _ = failed_names;
 
+    // A reopened root `^prj` settles to its Blocked state over the
+    // post-lifecycle overlay, so the status flip has already made the note
+    // recognisable to the project predicates and the final catalog pass
+    // sees the settled line.
+    if let Some(root) = reopen_root.as_deref() {
+        let scans = scans_for_overlay(&overlay, vault, &tasks_settings);
+        if let Some((line_index, line)) =
+            project_cancel::derive_reopened_prj_line(
+                &scans, &index, today, root,
+            )
+            && let Some(current) = overlay.get(root).cloned()
+            && let Some(next) =
+                replace_overlay_line(&current, line_index, &line)
+        {
+            overlay.insert(root.to_path_buf(), next);
+        }
+    }
+
     // Final catalog pass over the overlay.
     let final_plan = plan_catalogs(&overlay, &index, today);
 
@@ -1102,19 +1175,21 @@ fn pure_plan(
     // Merge lifecycle and catalog postimages into one sorted FileEdit per
     // path. Catalog migration and legacy removal are never separate writes.
     // The diff base is the disk preimage so cascade and restore writes are
-    // included alongside lifecycle and catalog edits.
+    // included alongside lifecycle and catalog edits. For gesture plans the
+    // staged `^prj` edit lives in the overlay but not on disk, so it is
+    // part of the write too.
     let mut all_paths: BTreeSet<PathBuf> = BTreeSet::new();
     for path in overlay.keys() {
         all_paths.insert(path.clone());
     }
-    for path in notes_original.keys() {
+    for path in disk.keys() {
         all_paths.insert(path.clone());
     }
     // Stage 0 may write the daily note and outside dependents in addition
     // to project notes; every written path is guarded and verified.
     let extra_paths: Vec<PathBuf> = overlay
         .keys()
-        .filter(|path| !notes_original.contains_key(*path))
+        .filter(|path| !disk.contains_key(*path))
         .cloned()
         .collect();
     for path in extra_paths {
@@ -1126,7 +1201,7 @@ fn pure_plan(
     let mut edits = Vec::new();
     let mut changes = Vec::new();
     for path in all_paths {
-        let Some(original) = notes_original.get(&path) else {
+        let Some(original) = disk.get(&path) else {
             continue;
         };
         let post_lifecycle = overlay
@@ -1179,8 +1254,30 @@ fn subject(changed: usize) -> String {
     format!("projects: sync lifecycles and catalogs ({changed} notes)")
 }
 
+/// Replace one logical line while keeping its line ending.
+fn replace_overlay_line(
+    contents: &str,
+    line_index: usize,
+    new_line: &str,
+) -> Option<String> {
+    let mut segments = contents
+        .split_inclusive('\n')
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    let segment = segments.get_mut(line_index)?;
+    let ending = if segment.ends_with("\r\n") {
+        "\r\n"
+    } else if segment.ends_with('\n') {
+        "\n"
+    } else {
+        ""
+    };
+    *segment = format!("{new_line}{ending}");
+    Some(segments.concat())
+}
+
 #[derive(Debug)]
-struct SyncContext {
+pub(crate) struct SyncContext {
     project_count: usize,
     next_boundary: Option<DateTime<Utc>>,
     lifecycle_events: Vec<SyncEvent>,
@@ -1196,19 +1293,81 @@ fn planned_txn(
     today: NaiveDate,
     plan: PurePlan,
 ) -> PlannedTxn<SyncContext> {
-    let files = staged_rewrites(vault, &plan.edits);
-    let hosts: Vec<PathBuf> =
-        plan.edits.iter().map(|edit| edit.path.clone()).collect();
+    planned_txn_with_subject(vault, snapshot, today, plan, None, "project sync")
+}
+
+/// Gesture transaction: the same guarded install with a caller-chosen
+/// commit subject and kind. When `drop_edits` is set the plan's events,
+/// catalogs, and issues are kept for reporting but nothing is installed,
+/// so a refused cascade writes nothing while still exiting 1.
+pub(crate) fn planned_txn_with_subject(
+    vault: &Path,
+    snapshot: &VaultSnapshot,
+    today: NaiveDate,
+    plan: PurePlan,
+    subject_override: Option<String>,
+    kind: &'static str,
+) -> PlannedTxn<SyncContext> {
+    planned_txn_inner(
+        vault,
+        snapshot,
+        today,
+        plan,
+        subject_override,
+        kind,
+        false,
+    )
+}
+
+pub(crate) fn planned_txn_refused(
+    vault: &Path,
+    snapshot: &VaultSnapshot,
+    today: NaiveDate,
+    plan: PurePlan,
+    subject_override: Option<String>,
+    kind: &'static str,
+) -> PlannedTxn<SyncContext> {
+    planned_txn_inner(
+        vault,
+        snapshot,
+        today,
+        plan,
+        subject_override,
+        kind,
+        true,
+    )
+}
+
+fn planned_txn_inner(
+    vault: &Path,
+    snapshot: &VaultSnapshot,
+    today: NaiveDate,
+    plan: PurePlan,
+    subject_override: Option<String>,
+    kind: &'static str,
+    drop_edits: bool,
+) -> PlannedTxn<SyncContext> {
+    let (files, hosts): (Vec<_>, Vec<PathBuf>) = if drop_edits {
+        (Vec::new(), Vec::new())
+    } else {
+        let files = staged_rewrites(vault, &plan.edits);
+        let hosts: Vec<PathBuf> =
+            plan.edits.iter().map(|edit| edit.path.clone()).collect();
+        (files, hosts)
+    };
     let mut deps = ReadDependencies::from_snapshot(snapshot);
     // Stage 0 writes outside retained notes (daily prune, outside
     // dependents). Guard every written preimage so a concurrent edit to the
     // daily note or a dependent refuses with `stale_note` instead of
     // silently overwriting.
-    for edit in &plan.edits {
-        deps.insert(edit.path.clone(), Some(edit.before.clone()));
+    if !drop_edits {
+        for edit in &plan.edits {
+            deps.insert(edit.path.clone(), Some(edit.before.clone()));
+        }
     }
+    let subject = subject_override.unwrap_or_else(|| subject(files.len()));
     PlannedTxn {
-        subject: subject(files.len()),
+        subject,
         files,
         appends: Vec::new(),
         removals: Vec::new(),
@@ -1223,7 +1382,7 @@ fn planned_txn(
             changes: plan.changes,
             issues: plan.issues,
         },
-        kind: "project sync",
+        kind,
     }
 }
 
@@ -1285,7 +1444,10 @@ fn verify_projects_current(
     })
 }
 
-fn report_of(result: TxnResult<SyncContext>, dry_run: bool) -> SyncReport {
+pub(crate) fn report_of(
+    result: TxnResult<SyncContext>,
+    dry_run: bool,
+) -> SyncReport {
     let mut catalogs = result.context.catalogs;
     if result.commit.is_some() {
         for record in &mut catalogs {
@@ -1346,6 +1508,304 @@ pub(crate) fn dry_run(vault: &Path) -> SyncReport {
         sync_post: None,
         warnings: Vec::new(),
         failure: None,
+    }
+}
+
+/// A staged `^prj` gesture over the locked vault.
+///
+/// `pre_edit_base` is the root note's disk bytes as seen before the lock;
+/// when the locked snapshot disagrees the vault moved under the gesture
+/// and the run refuses with `stale_note` instead of clobbering it.
+/// `reopen` selects the reopen Blocked derivation and the refusal gate:
+/// a cancel gesture writes nothing when any `project_cancel_refused`
+/// event fires, while a reopen only gates on a refusal aimed at its root
+/// (restore itself never refuses).
+pub(crate) struct GestureSpec {
+    pub root: PathBuf,
+    pub project_name: String,
+    pub pre_edit: String,
+    pub pre_edit_base: String,
+    pub reopen: bool,
+    pub kind: &'static str,
+}
+
+/// Read-only gesture plan: the authoritative `--dry-run` preview.
+///
+/// `now` is the caller's tick-boundary instant, so the reported stamp is
+/// the stamp the plan used.
+pub(crate) fn gesture_dry_run(
+    vault: &Path,
+    spec: &GestureSpec,
+    now: NaiveDateTime,
+) -> SyncReport {
+    let today = now.date();
+    let snapshot = match load_complete(vault) {
+        Ok(snapshot) => snapshot,
+        Err(failure) => {
+            return SyncReport::failed(
+                true,
+                0,
+                Vec::new(),
+                Vec::new(),
+                failure,
+            );
+        }
+    };
+    let disk = all_disk_notes(&snapshot, vault);
+    let reopen_root = spec.reopen.then_some(spec.root.as_path());
+    let plan = pure_plan_gesture(
+        &snapshot,
+        vault,
+        today,
+        now,
+        &disk,
+        Some((spec.root.as_path(), spec.pre_edit.as_str())),
+        reopen_root,
+    );
+    SyncReport {
+        dry_run: true,
+        project_count: plan.project_count,
+        next_boundary: plan.next_boundary,
+        lifecycle_events: plan.lifecycle_events,
+        catalog_events: plan.catalog_events,
+        catalogs: plan.catalogs,
+        changes: plan.changes,
+        issues: plan.issues,
+        commit: None,
+        sync_pre: None,
+        sync_post: None,
+        warnings: Vec::new(),
+        failure: None,
+    }
+}
+
+fn gesture_planned_txn(
+    vault: &Path,
+    snapshot: &VaultSnapshot,
+    today: NaiveDate,
+    now: NaiveDateTime,
+    spec: &GestureSpec,
+) -> Result<PlannedTxn<SyncContext>, TxnFailure> {
+    let disk = all_disk_notes(snapshot, vault);
+    match disk.get(&spec.root) {
+        Some(current) if *current == spec.pre_edit_base => {}
+        _ => {
+            return Err(TxnFailure::new(
+                "stale_note",
+                format!(
+                    "{} changed since the gesture was planned",
+                    slash(&spec.root)
+                ),
+                Some("re-run the command to replan from the latest files"),
+            ));
+        }
+    }
+    let reopen_root = spec.reopen.then_some(spec.root.as_path());
+    let plan = pure_plan_gesture(
+        snapshot,
+        vault,
+        today,
+        now,
+        &disk,
+        Some((spec.root.as_path(), spec.pre_edit.as_str())),
+        reopen_root,
+    );
+    let root_slash = slash(&spec.root);
+    let refused = plan.lifecycle_events.iter().any(|event| {
+        matches!(event, SyncEvent::ProjectCancelRefused { path, .. }
+            if !spec.reopen || *path == root_slash)
+    });
+    let subject = gesture_subject(spec, &plan);
+    if refused {
+        Ok(planned_txn_refused(
+            vault,
+            snapshot,
+            today,
+            plan,
+            Some(subject),
+            spec.kind,
+        ))
+    } else {
+        Ok(planned_txn_with_subject(
+            vault,
+            snapshot,
+            today,
+            plan,
+            Some(subject),
+            spec.kind,
+        ))
+    }
+}
+
+/// Scoped commit subject from the locked plan: the root cascade or restore
+/// counts, so the subject never drifts from what was written.
+fn gesture_subject(spec: &GestureSpec, plan: &PurePlan) -> String {
+    let root_slash = slash(&spec.root);
+    if spec.reopen {
+        let restored = plan
+            .lifecycle_events
+            .iter()
+            .filter_map(|event| match event {
+                SyncEvent::CascadeRestored { restored, .. } => Some(restored),
+                _ => None,
+            })
+            .sum::<usize>();
+        return format!(
+            "projects: reopen {}, restoring {}",
+            spec.project_name,
+            plural(restored, "task", "tasks"),
+        );
+    }
+    let tasks = plan
+        .lifecycle_events
+        .iter()
+        .find_map(|event| match event {
+            SyncEvent::CascadeCanceled { path, tasks, .. }
+                if *path == root_slash =>
+            {
+                Some(*tasks)
+            }
+            _ => None,
+        })
+        .unwrap_or(0);
+    format!(
+        "projects: cancel {} with {}",
+        spec.project_name,
+        plural(tasks, "task", "tasks"),
+    )
+}
+
+/// Locked gesture run: one guarded transaction with one scoped commit.
+///
+/// `now` is the caller's tick-boundary instant, shared with the reported
+/// stamp.
+pub(crate) fn gesture_run(
+    vault: &Path,
+    json_mode: bool,
+    offline: bool,
+    spec: &GestureSpec,
+    now: NaiveDateTime,
+) -> SyncReport {
+    let child_env = ob::child_env();
+    let today = now.date();
+    if !offline {
+        let result = crate::native::host_catalog::run_locked(
+            vault,
+            &child_env,
+            json_mode,
+            spec.kind,
+            || {
+                gesture_planned_txn(
+                    vault,
+                    &load_complete(vault)?,
+                    today,
+                    now,
+                    spec,
+                )
+            },
+        );
+        return match result {
+            Ok(result) => report_of(result, false),
+            Err(failure) => {
+                SyncReport::failed(false, 0, Vec::new(), Vec::new(), failure)
+            }
+        };
+    }
+    let _lock = match ob::acquire_lock_waiting(
+        std::time::Duration::from_secs(3),
+        || {
+            if json_mode {
+                eprintln!("waiting for another vault maintenance run…");
+            } else {
+                eprintln!(
+                    "  {}",
+                    Styler::detect()
+                        .dim("waiting for another vault maintenance run…")
+                );
+            }
+        },
+    ) {
+        Ok(lock) => lock,
+        Err(error) => {
+            let message = match error {
+                ob::LockWaitError::Timeout { path } => format!(
+                    "another Bob vault maintenance run is already active (waited on {})",
+                    path.display()
+                ),
+                other => format!(
+                    "could not acquire the vault maintenance lock: {other}"
+                ),
+            };
+            return SyncReport::failed(
+                false,
+                0,
+                Vec::new(),
+                Vec::new(),
+                TxnFailure::new(
+                    "lock_busy",
+                    message,
+                    Some(
+                        "wait for the other maintenance run to finish, then retry",
+                    ),
+                ),
+            );
+        }
+    };
+    if let Err(message) = worktree_check(vault, &child_env) {
+        return SyncReport::failed(
+            false,
+            0,
+            Vec::new(),
+            Vec::new(),
+            TxnFailure::new(
+                "not_a_worktree",
+                message,
+                Some("initialize or open the Bob vault as a Git worktree"),
+            ),
+        );
+    }
+    let snapshot = match load_complete(vault) {
+        Ok(snapshot) => snapshot,
+        Err(failure) => {
+            return SyncReport::failed(
+                false,
+                0,
+                Vec::new(),
+                Vec::new(),
+                failure,
+            );
+        }
+    };
+    let planned = match gesture_planned_txn(vault, &snapshot, today, now, spec)
+    {
+        Ok(planned) => planned,
+        Err(failure) => {
+            return SyncReport::failed(
+                false,
+                0,
+                Vec::new(),
+                Vec::new(),
+                failure,
+            );
+        }
+    };
+    let project_count = planned.context.project_count;
+    let issues = planned.context.issues.clone();
+    let catalogs = planned.context.catalogs.clone();
+    match apply_and_commit(vault, &child_env, planned) {
+        Ok((commit, context)) => report_of(
+            TxnResult {
+                commit,
+                sync_pre: "skipped",
+                sync_post: "skipped",
+                post_sync_warning: None,
+                context,
+            },
+            false,
+        ),
+        Err(failure) => {
+            SyncReport::failed(false, project_count, catalogs, issues, failure)
+        }
     }
 }
 

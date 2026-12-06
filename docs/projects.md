@@ -52,6 +52,8 @@ For scheduled project syncs after intake steps, see the
 ```bash
 bob projects list [-b|--bob-dir DIR] [-f|--format human|json]
 bob projects sync [-b|--bob-dir DIR] [-d|--dry-run] [-f|--format human|json] [-o|--offline]
+bob projects cancel PROJECT [-b|--bob-dir DIR] [-d|--dry-run] [-f|--format human|json] [-o|--offline] [-r|--reason REASON]
+bob projects reopen PROJECT [-b|--bob-dir DIR] [-d|--dry-run] [-f|--format human|json] [-o|--offline]
 ```
 
 `list` is read-only. It scans project notes, validates project scheduling,
@@ -79,6 +81,26 @@ carries additive `kind: "network"` when the vault remote was unreachable (the
 hint then reads `the vault remote is unreachable; the next run retries`).
 Per-file errors are reported without stopping healthy hosts, and the command
 exits 1 on scan errors, damaged catalogs, or transaction failures.
+
+`cancel` edits the project's `^prj` line (`[-]` with `[cancelled::]` from the
+run stamp, plus the `-r` reason in the `^prj`'s own Cancel Log when given),
+then runs the same pipeline — cascade, restore invariant, lifecycle flips,
+generated catalogs — as one guarded transaction with one scoped commit
+`projects: cancel P with N tasks` (`-f json` reports `command: "cancel"`,
+`project {name, path, from, to}`, `stamp`, `cascade {tasks, in_progress,
+next, subprojects[], notes, rows[]}`, `pomodoro_links_removed`,
+`dependents_unblocked`, `refusal`, `write_images` in `bob task relate`'s
+`{path, before_sha256, after_sha256}` shape, `commit`, and `warnings`).
+`reopen` opens the `^prj` line (stripping `[cancelled::]` / `[completion::]`
+and deriving its Blocked state) and commits
+`projects: reopen P, restoring N tasks` with a `restore {tasks,
+still_blocked, rows[]}` report. `PROJECT` is a vault-relative path or a
+unique note stem; anything else (unknown, ambiguous, non-project, missing or
+unusable `^prj`, cancel from Done, or a refused cascade) refuses with an
+actionable message, writes nothing, and exits 1. An already-canceled `^prj`
+(respectively an already-open one) is a no-op with exit 0. `--dry-run` plans
+the identical pipeline and returns the full JSON as the authoritative preview.
+See [Cancelling a project](#cancelling-a-project) for the cascade contract.
 
 ## JSON report
 

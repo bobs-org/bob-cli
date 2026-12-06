@@ -565,6 +565,34 @@ pub(crate) const ENTRIES: &[Row] = &[
             180,
         )
     },
+    Row {
+        fixed: JSON,
+        preview: Some(DRY_RUN),
+        invalidates: &["tasks"],
+        ..syncs(
+            "projects-cancel",
+            &["projects", "cancel"],
+            "Cancel project",
+            &["projects", "cancel", "prj", "cascade", "tasks"],
+            Policy::PreviewFirst,
+            Some(DRY_RUN),
+            180,
+        )
+    },
+    Row {
+        fixed: JSON,
+        preview: Some(DRY_RUN),
+        invalidates: &["tasks"],
+        ..syncs(
+            "projects-reopen",
+            &["projects", "reopen"],
+            "Reopen project",
+            &["projects", "reopen", "prj", "restore", "tasks"],
+            Policy::PreviewFirst,
+            Some(DRY_RUN),
+            180,
+        )
+    },
     reads(
         "relations-list",
         &["relations", "list"],

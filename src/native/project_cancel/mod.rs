@@ -33,6 +33,7 @@ pub(crate) use entry::{
 };
 pub(crate) use hold::{is_pending_cascade, pending_cascade_hold_indexes};
 pub(crate) use membership::{plan_membership, Closure, Refusal, RefusalCode};
+pub(crate) use restore::derive_reopened_prj_line;
 pub(crate) use restore::plan_restore;
 
 /// One optional staged edit to the root project's `^prj` line. Commands

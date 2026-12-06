@@ -444,6 +444,23 @@ const TABLE: &[Entry] = &[
         arg: "match",
         kind: Kind::FreeText,
     },
+    // `bob projects cancel|reopen` selects a project note by
+    // vault-relative path or unique stem; the reason is free text.
+    Entry {
+        path: &["projects", "cancel"],
+        arg: "project",
+        kind: Kind::VaultNote,
+    },
+    Entry {
+        path: &["projects", "cancel"],
+        arg: "reason",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["projects", "reopen"],
+        arg: "project",
+        kind: Kind::VaultNote,
+    },
     // Period ids are typed as text, but note paths are useful completions too.
     Entry {
         path: &["periods", "show"],

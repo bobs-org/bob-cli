@@ -11,14 +11,16 @@ List and sync project notes via their ^prj tasks
 ```text title="bob projects --help"
 Manage Bob project notes through the completion-criteria task anchored with ^prj.
 
-The list subcommand is read-only: it scans project notes, validates leftover scheduled: YYYY-MM-DD frontmatter and inline [scheduled:: YYYY-MM-DD] on ^prj, counts open #task items, counts open non-hidden tasks, and shows the current ^prj state. The sync subcommand updates project lifecycles, inserts a blank line between the property card and a flush ^prj task, hoists leftover frontmatter scheduled onto ^prj, propagates that date onto ordinary tasks, and repairs the generated ## Projects catalog in one guarded transaction.
+The list subcommand is read-only: it scans project notes, validates leftover scheduled: YYYY-MM-DD frontmatter and inline [scheduled:: YYYY-MM-DD] on ^prj, counts open #task items, counts open non-hidden tasks, and shows the current ^prj state. The sync subcommand updates project lifecycles, inserts a blank line between the property card and a flush ^prj task, hoists leftover frontmatter scheduled onto ^prj, propagates that date onto ordinary tasks, and repairs the generated ## Projects catalog in one guarded transaction. The cancel subcommand cancels a project's ^prj and takes its open work with it; reopen brings that work back. Both run the sync pipeline as one guarded transaction with a `--dry-run` preview.
 
 Usage: bob projects <COMMAND>
 
 Commands:
-  list  List project notes and ^prj task state
-  sync  Sync project lifecycles and sub-project catalogs
-  help  Print this message or the help of the given subcommand(s)
+  cancel  Cancel a project and its open work with it
+  list    List project notes and ^prj task state
+  reopen  Reopen a project and restore its cascaded work
+  sync    Sync project lifecycles and sub-project catalogs
+  help    Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -28,4 +30,6 @@ Examples:
   bob projects list
   bob projects sync --dry-run
   bob projects sync -b ~/bob
+  bob projects cancel sase_blog_drafts --dry-run
+  bob projects reopen sase_blog_drafts
 ```
