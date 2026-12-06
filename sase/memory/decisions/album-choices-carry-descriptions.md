@@ -1,5 +1,8 @@
 ---
 summary: Album choices carry definitions; missing legacy descriptions remain warnings.
+metadata:
+  status: superseded-in-part
+  superseded_by: decisions:album-fields-carry-descriptions
 ---
 
 # Album Choices Carry Descriptions
@@ -43,3 +46,6 @@ surfaces.
 `research:202612/described_album_choices/described_album_choices__final.md`;
 bob-cli `3f839e72` (reader warnings), `0e2ad1c6` (description updates),
 `57511400` (stored projections), and `d6c9cb37` (new-choice requirement).
+
+The optional field-description rule is retired; see
+[[decisions:album-fields-carry-descriptions]].

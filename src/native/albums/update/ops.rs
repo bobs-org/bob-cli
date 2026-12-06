@@ -2959,6 +2959,9 @@ fn tracks_for_field(
     let after_choices = field_choices(after, field);
     let before_list = field_is_list(before, field);
     let after_list = field_is_list(after, field);
+    if before_choices == after_choices && before_list == after_list {
+        return None;
+    }
     let before_outline = outline_of(field, before_choices, before_list);
     let after_outline = outline_of(field, after_choices, after_list);
     let before_nested = before_outline
@@ -5464,6 +5467,9 @@ fields:
             &inputs,
         )
         .expect("choice description updates");
+        assert_eq!(updated.tracks.len(), 1);
+        assert_eq!(updated.tracks[0].field, "section");
+        assert!(!updated.tracks[0].rewrites.is_empty());
         let FieldKind::Choices(choices) =
             &updated.after_type.field("section").unwrap().kind
         else {
@@ -5509,6 +5515,7 @@ fields:
             &inputs,
         )
         .expect("field description updates");
+        assert!(field_updated.tracks.is_empty());
         assert_eq!(
             field_updated
                 .after_type
@@ -5527,6 +5534,7 @@ fields:
             &inputs,
         )
         .expect("field description clears");
+        assert!(field_cleared.tracks.is_empty());
         assert_eq!(
             field_cleared
                 .after_type
