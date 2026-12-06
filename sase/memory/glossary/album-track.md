@@ -19,10 +19,11 @@ ancestor keys supply the intervening path segments.
 Each page gathers records whose choice is that key or one of its descendants,
 in outline pre-order. Every page reads as a chapter: its own records come first,
 then each child track's records under a `↓ <Field>` section, recursively. Record
-headings nest below their section heading and generated chrome is removed. A
-meta line links to each source record and an optional featured text field may
-appear. `type: "[[track]]"` and `album:` identify the page; a root track's
-`parent` links to its album.
+headings nest below their section heading and generated chrome is removed. When
+a field has `numbered: true`, its section and record headings carry page-local
+section numbers. A meta line links to each source record and an optional
+featured text field may appear. `type: "[[track]]"` and `album:` identify the
+page; a root track's `parent` links to its album.
 Bob's CLI resolves track links by their full vault-relative path.
 
 `bob albums sync` generates and refreshes tracks. Nightly work, plugin frontmatter

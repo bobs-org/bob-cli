@@ -23,6 +23,9 @@ parent, wrapping; `[N` / `]N` still jump between tracked fields. An invalid
 outline holds that field's tracks: nothing is created, moved, or deleted
 until the outline parses.
 
+On a numbered chapter page, its sections read `1.`, `2.`, … after an
+unnumbered lede of its own records.
+
 An Album Subtrack is not a record, a sub-album, a nested record folder, an
 index group, a list-field value, or a music subtrack. See [[album-track]],
 [[album-note]], [[record-note]], [[track-card]], and [[link-walk]].
