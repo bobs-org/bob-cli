@@ -1,11 +1,19 @@
 //! Cascade Cancel Log entry grammar and note-link spelling.
 
-use std::path::Path;
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 use chrono::NaiveDate;
 
 use crate::native::{
-    task_log_stamp::parse_task_log_stamp, vault_links::NoteIndex,
+    project_dependencies::project_parent_target,
+    task_dependencies::blocks::{
+        direct_child_lines, is_cancel_log, subtree_end,
+    },
+    task_log_stamp::parse_task_log_stamp,
+    vault_links::NoteIndex,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,4 +140,87 @@ pub(crate) fn parse_cascade_entry(line: &str) -> Option<CascadeEntry> {
         alias: alias.to_string(),
         lane,
     })
+}
+
+/// A newest Cancel Log child that is still Bob's untouched cascade row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PristineCascade {
+    pub(crate) header_line_index: usize,
+    pub(crate) entry_line_index: usize,
+    pub(crate) entry: CascadeEntry,
+    pub(crate) expected_project: PathBuf,
+}
+
+/// Recognize the newest Cancel Log entry of one task when it is still a
+/// pristine cascade row. Archive, Gmail reopen, and restore all share this.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn newest_pristine_cascade(
+    lines: &[&str],
+    fenced: &BTreeSet<usize>,
+    task_line_index: usize,
+    status: char,
+    block_id: Option<&str>,
+    note_path: &Path,
+    note_contents: &str,
+    note_index: &NoteIndex,
+) -> Option<PristineCascade> {
+    if fenced.contains(&task_line_index) {
+        return None;
+    }
+    let headers = direct_child_lines(lines, fenced, task_line_index)
+        .into_iter()
+        .filter(|line| is_cancel_log(lines[*line]))
+        .collect::<Vec<_>>();
+    let [header_line_index] = headers.as_slice() else {
+        return None;
+    };
+    let entries = direct_child_lines(lines, fenced, *header_line_index);
+    let entry_line_index = entries.first().copied()?;
+    if subtree_end(lines, entry_line_index) > entry_line_index + 1 {
+        return None;
+    }
+    let entry = parse_cascade_entry(lines[entry_line_index])?;
+    let linked_path = note_index.resolve(Some(note_path), &entry.target)?;
+    let alias = linked_path.file_stem().and_then(|stem| stem.to_str())?;
+    if alias != entry.alias {
+        return None;
+    }
+    let expected_project = match entry.kind {
+        CascadeKind::Resident => note_path.to_path_buf(),
+        CascadeKind::Parent => {
+            if block_id != Some("prj") {
+                return None;
+            }
+            let target = project_parent_target(note_contents)?;
+            note_index.resolve(Some(note_path), &target)?
+        }
+    };
+    if entry.kind == CascadeKind::Resident && block_id == Some("prj") {
+        return None;
+    }
+    if linked_path != expected_project {
+        return None;
+    }
+    if status == '-'
+        && (lines[task_line_index].matches("[cancelled::").count() != 1
+            || cancelled_date(lines[task_line_index]) != Some(entry.date))
+    {
+        return None;
+    }
+    Some(PristineCascade {
+        header_line_index: *header_line_index,
+        entry_line_index,
+        entry,
+        expected_project,
+    })
+}
+
+pub(crate) fn cancelled_date(line: &str) -> Option<NaiveDate> {
+    let start = line.find("[cancelled::")?;
+    let end = start + line[start..].find(']')?;
+    NaiveDate::parse_from_str(
+        line[start..end].split_once("::")?.1.trim(),
+        "%Y-%m-%d",
+    )
+    .ok()
 }

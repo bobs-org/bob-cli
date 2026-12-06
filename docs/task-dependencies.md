@@ -5016,7 +5016,8 @@ Each vector names the rule under test. `^prj` uses plain R1–R10.
 | PDB1 | `^prj` has one open Depends-On target; note holds a `#ref` task, a nested `#task`, and a fenced `#task` example | `#ref` and nested residents `[?]` with `#prj_is_blocked`; fenced line unchanged |
 | PDB2 | same project | `^prj` is `[?]` with `local_dependency` only (never `project_dependency`) |
 | PDB3 | last open target closes; a resident still has its own future `scheduled` | that resident stays `[?]` (own reason); others recover to derived rank; `#prj_is_blocked` stripped from all |
-| PDB4 | `status: done` (or `canceled`) project with a still-open `^prj` prerequisite | not `project(T)`; residents are not inherited-Blocked; tag stripped |
+| PDB4 | `status: done` project with a still-open `^prj` prerequisite | not `project(T)`; residents are not inherited-Blocked; tag stripped |
+| PDB4 | `status: canceled` project with a still-open `^prj` prerequisite | same as Done; a pending cascade (`^prj` already `[-]`, `status:` not yet `canceled`) holds those residents instead — see PDT4 Canceled |
 | PDB5 | child project `parent: "[[blocked-parent]]"`; child has no own project reasons | child `^prj` and residents inherit: Blocked and tagged; see PDS1 |
 | PDB6 | two open `^prj` lines in one note | not `project(T)` |
 | PDB7 | `^prj` `[scheduled::]` strictly later than today; no open Depends-On target | `^prj` `[?]` with `local_schedule`; residents `[?]` with `project_schedule` and `#prj_is_blocked` |
@@ -5135,7 +5136,8 @@ project carries the tag.
 | PDT1 | project becomes blocked (open projected prereq or future `^prj` scheduled); note holds open residents | each open resident gains exactly one `#prj_is_blocked`; `^prj` does not |
 | PDT2 | project recovers (last reason gone) | tag stripped from every open resident |
 | PDT3 | resident moved out of a blocked project | tag stripped from the moved task |
-| PDT4 | project becomes terminal (`status: done` / `canceled`) | tag stripped from every open resident |
+| PDT4 | project becomes `status: done` | tag stripped from every open resident |
+| PDT4 | `^prj` is canceled while `status:` is not yet `canceled` (pending cascade) | open residents of that project and of projects that inherit through it stay frozen: no status transition, no tag strip, no `[unblocked::]` until sync cascades |
 | PDT5 | hand-copied `#prj_is_blocked` on an open task that is not a resident of a blocked project | stripped |
 | PDT6 | `#prj_is_blocked` on an open `^prj` that inherits no reason | never added; if present, stripped |
 | PDT7 | closed (`[x]` / `[-]`) line carrying `#prj_is_blocked` | untouched (history) |

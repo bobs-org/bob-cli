@@ -5,6 +5,7 @@ use super::super::task_status_hooks::{parse_tasks, task_group_classification};
 use super::super::task_status_hooks_write::{
     planned_remove, planned_write, InputSnapshot, PlannedWrite, WritePlan,
 };
+use super::super::vault_links::NoteIndex;
 use super::health::{collect_diagnostics, Diagnostics};
 use super::snapshot::{capture_error, capture_inputs, CapturedInputs};
 use chrono::{Duration, NaiveDate};
@@ -507,6 +508,7 @@ fn plan_from_pairs(
     let mut holds = Vec::new();
     let mut skip_counts = BTreeMap::new();
     let mut grandfathered = Vec::new();
+    let note_index = NoteIndex::from_paths(captured.contents.keys().cloned());
 
     for path in &captured.source_paths {
         let snapshot = snapshot_for_path(&captured.snapshots, path)?;
@@ -557,8 +559,16 @@ fn plan_from_pairs(
                 }
             }
         }
-        let candidates =
-            transform_markdown_with_settings(&contents, &captured.settings);
+        let note = ArchiveNoteContext {
+            relative_path: &relative_source_path,
+            note_index: &note_index,
+        };
+        let candidates = transform_markdown_with_selected_roots(
+            &contents,
+            &captured.settings,
+            None,
+            Some(&note),
+        );
         merge_skips(&mut skip_counts, &candidates.skip_counts);
         holds.extend(candidates.holds.iter().map(|hold| {
             HeldRoot {
@@ -602,6 +612,7 @@ fn plan_from_pairs(
                 &contents,
                 &captured.settings,
                 Some(&selected_lines),
+                Some(&note),
             ))
         } else {
             None

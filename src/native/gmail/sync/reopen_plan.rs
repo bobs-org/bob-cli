@@ -28,6 +28,7 @@ use crate::native::{
         nearest_shallower_list_item_parent,
     },
     capture_schedule_log, collect_done, markdown,
+    project_cancel::newest_pristine_cascade,
     projects::has_trailing_prj_anchor,
     task_complete::is_recurring_task_line,
     task_fields,
@@ -35,6 +36,11 @@ use crate::native::{
         plan_task_move, reopen_task_root_line, IdCollisionPolicy,
         MovePlacement, MoveRequest, MoveSelector, PlanError, VaultSnapshot,
     },
+    task_status_hooks::{
+        fenced_lines, logical_lines, parse_tasks, read_tasks_settings,
+        TasksSettings,
+    },
+    vault_links::NoteIndex,
 };
 
 /// Direct-child marker for the Gmail reply reopen history.
@@ -231,6 +237,9 @@ fn plan_one(
             None,
             Vec::new(),
         );
+    }
+    if let Some(outcome) = cascade_canceled_refusal(snapshot, &located) {
+        return finish(candidate, outcome, None, Vec::new());
     }
     if POSITIVE_CLOSED.contains(&located.status)
         && message_before_close(candidate, &located.text, ctx.timezone)
@@ -636,6 +645,75 @@ fn restore_error(
 }
 
 type OutcomeParts = (ReopenDisposition, &'static str, Option<String>, bool);
+
+fn cascade_canceled_refusal(
+    snapshot: &VaultSnapshot,
+    located: &Located,
+) -> Option<OutcomeParts> {
+    if located.status != '-' {
+        return None;
+    }
+    let contents = snapshot.notes.get(&located.path)?;
+    let settings = read_tasks_settings(Path::new(""));
+    let lines = logical_lines(contents);
+    let fenced = fenced_lines(&lines, 0..lines.len());
+    let note_index = NoteIndex::from_paths(snapshot.notes.keys().cloned());
+    let pristine = newest_pristine_cascade(
+        &lines,
+        &fenced,
+        located.line_index,
+        located.status,
+        located.block_id.as_deref(),
+        &located.path,
+        contents,
+        &note_index,
+    )?;
+    if project_prj_is_open(snapshot, &pristine.expected_project, &settings) {
+        return None;
+    }
+    let title = task_title(&located.text, &settings);
+    let project = pristine.entry.alias;
+    Some((
+        ReopenDisposition::PermanentRefusal,
+        "project_canceled",
+        Some(format!(
+            "\"{title}\" was canceled with {project} · reopen the project or move the task out first"
+        )),
+        false,
+    ))
+}
+
+fn project_prj_is_open(
+    snapshot: &VaultSnapshot,
+    path: &Path,
+    settings: &TasksSettings,
+) -> bool {
+    let Some(contents) = snapshot.notes.get(path) else {
+        return false;
+    };
+    let tasks = parse_tasks(contents, settings);
+    let lines = logical_lines(contents);
+    let fenced = fenced_lines(&lines, 0..lines.len());
+    tasks
+        .iter()
+        .filter(|task| {
+            task.block_id.as_deref() == Some("prj")
+                && task.status_recognized
+                && task.status_type.is_open()
+                && !fenced.contains(&task.line_index)
+        })
+        .count()
+        == 1
+}
+
+fn task_title(line: &str, settings: &TasksSettings) -> String {
+    parse_tasks(line, settings)
+        .into_iter()
+        .next()
+        .map(|task| task.description)
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| "task".to_string())
+}
 
 fn finish(
     candidate: &ReopenPlanInput,
@@ -1918,6 +1996,85 @@ mod tests {
         );
         assert_eq!(plan.outcomes[0].reason, "project_task");
         assert_eq!(post(&plan, "job.md"), job);
+    }
+
+    fn cascade_parent_note(prj_open: bool, cascade_edited: bool) -> String {
+        let prj = if prj_open {
+            "- [ ] #task Parent ^prj"
+        } else {
+            "- [-] #task Parent [cancelled:: 2026-11-14] ^prj"
+        };
+        let tail = if cascade_edited { " (note)" } else { "" };
+        format!(
+            "---\ntype: [[project]]\nstatus: canceled\n---\n## Tasks\n\n\
+- [-] #task Email client [[mail/{THREAD}]] [cancelled:: 2026-11-14] ^email\n\
+\t- ❌ **CANCEL LOG**\n\
+\t\t- *2026-11-14 09:00* — 📁 project canceled · [[parent#^prj|parent]]{tail}\n\
+{prj}\n"
+        )
+    }
+
+    #[test]
+    fn cascade_canceled_rows_are_permanent_refusals_until_project_reopens() {
+        let parent = cascade_parent_note(false, false);
+        let linker = closed_task("parent.md", &parent, "Email client", false);
+        let plan = plan_reopens(
+            snap(&[("parent.md", parent.as_str())]),
+            &[candidate(
+                THREAD,
+                MESSAGE,
+                message_at(),
+                "Ada",
+                false,
+                vec![linker],
+            )],
+            &ctx(),
+        );
+        assert_eq!(
+            plan.outcomes[0].disposition,
+            ReopenDisposition::PermanentRefusal
+        );
+        assert_eq!(plan.outcomes[0].reason, "project_canceled");
+        assert_eq!(
+            plan.outcomes[0].hint.as_deref(),
+            Some(
+                "\"Email client [[mail/aabbccdd]] [cancelled:: 2026-11-14]\" was canceled with parent · reopen the project or move the task out first"
+            )
+        );
+        assert_eq!(post(&plan, "parent.md"), parent);
+
+        let open = cascade_parent_note(true, false);
+        let linker = closed_task("parent.md", &open, "Email client", false);
+        let plan = plan_reopens(
+            snap(&[("parent.md", open.as_str())]),
+            &[candidate(
+                THREAD,
+                MESSAGE,
+                message_at(),
+                "Ada",
+                false,
+                vec![linker],
+            )],
+            &ctx(),
+        );
+        assert_eq!(plan.outcomes[0].disposition, ReopenDisposition::Applied);
+        assert!(post(&plan, "parent.md").contains("- [ ] #task Email client"));
+
+        let edited = cascade_parent_note(false, true);
+        let linker = closed_task("parent.md", &edited, "Email client", false);
+        let plan = plan_reopens(
+            snap(&[("parent.md", edited.as_str())]),
+            &[candidate(
+                THREAD,
+                MESSAGE,
+                message_at(),
+                "Ada",
+                false,
+                vec![linker],
+            )],
+            &ctx(),
+        );
+        assert_eq!(plan.outcomes[0].disposition, ReopenDisposition::Applied);
     }
 
     #[test]

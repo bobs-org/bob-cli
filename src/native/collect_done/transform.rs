@@ -7,6 +7,13 @@ pub(super) const SKIP_NOT_AREA_OR_PROJECT: &str = "not_area_or_project";
 pub(super) const SKIP_FINISHED_PROJECT: &str = "finished_project";
 pub(super) const SKIP_OPEN_PARENT: &str = "open_parent";
 pub(super) const SKIP_PRJ: &str = "prj";
+pub(super) const SKIP_PRISTINE_CASCADE: &str = "pristine_cascade";
+
+/// Vault identity for the archive planner's pristine-cascade skip.
+pub(super) struct ArchiveNoteContext<'a> {
+    pub(super) relative_path: &'a Path,
+    pub(super) note_index: &'a crate::native::vault_links::NoteIndex,
+}
 pub(super) const HOLD_OPEN_SUBTASK: &str = "open_subtask";
 pub(super) const HOLD_DUPLICATE_BLOCK_ID: &str = "duplicate_block_id";
 
@@ -197,11 +204,12 @@ pub(super) fn default_archive_settings(
     super::super::task_status_hooks::read_tasks_settings(Path::new(""))
 }
 
+#[cfg(test)]
 pub(super) fn transform_markdown_with_settings(
     contents: &str,
     settings: &super::super::task_status_hooks::TasksSettings,
 ) -> Transform {
-    transform_markdown_with_selected_roots(contents, settings, None)
+    transform_markdown_with_selected_roots(contents, settings, None, None)
 }
 
 /// Transform a document while moving only the selected closed roots.
@@ -213,11 +221,17 @@ pub(super) fn transform_markdown_with_selected_roots(
     contents: &str,
     settings: &super::super::task_status_hooks::TasksSettings,
     selected_lines: Option<&BTreeSet<usize>>,
+    note: Option<&ArchiveNoteContext<'_>>,
 ) -> Transform {
     let lines: Vec<&str> = contents.split_inclusive('\n').collect();
     let masked = super::super::markdown::non_content_line_indexes(&lines);
     let parsed =
         super::super::task_status_hooks::parse_tasks(contents, settings);
+    let logical = super::super::task_status_hooks::logical_lines(contents);
+    let fenced = super::super::task_status_hooks::fenced_lines(
+        &logical,
+        0..logical.len(),
+    );
     let mut open_lines = BTreeSet::new();
     let mut closed_lines = BTreeSet::new();
     for task in &parsed {
@@ -282,6 +296,28 @@ pub(super) fn transform_markdown_with_selected_roots(
 
         if super::super::projects::has_trailing_prj_anchor(content) {
             bump_skip(&mut skip_counts, SKIP_PRJ);
+            actions.push(ScanAction::SourceLine(lines[index].to_string()));
+            index += 1;
+            continue;
+        }
+
+        if let Some(note) = note
+            && parsed.iter().any(|task| {
+                task.line_index == index
+                    && super::super::project_cancel::newest_pristine_cascade(
+                        &logical,
+                        &fenced,
+                        task.line_index,
+                        task.status,
+                        task.block_id.as_deref(),
+                        note.relative_path,
+                        contents,
+                        note.note_index,
+                    )
+                    .is_some()
+            })
+        {
+            bump_skip(&mut skip_counts, SKIP_PRISTINE_CASCADE);
             actions.push(ScanAction::SourceLine(lines[index].to_string()));
             index += 1;
             continue;

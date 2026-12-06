@@ -1217,6 +1217,38 @@ status: done
 }
 
 #[test]
+fn skips_pristine_cascade_row_on_an_open_project() {
+    let vault = TempDir::new("bob-cli-collect-done-pristine-cascade");
+    write_file(
+        &vault.path().join("work.md"),
+        "\
+---
+type: [[project]]
+status: wip
+---
+
+- [ ] #task Ship ^prj
+- [-] #task Draft [cancelled:: 2000-01-01] ^draft
+\t- ❌ **CANCEL LOG**
+\t\t- *2000-01-01 09:00* — 📁 project canceled · [[work#^prj|work]]
+- [x] leftover #task [completion:: 2000-01-01]
+",
+    );
+
+    let plan = build_collection_plan(vault.path(), 1).expect("build plan");
+    assert_eq!(
+        plan.skip_counts.get(SKIP_PRISTINE_CASCADE).copied(),
+        Some(1)
+    );
+    assert_eq!(plan.total_task_count(), 1);
+    let file = &plan.files[0];
+    assert!(file.source_contents.contains("^draft"));
+    assert!(file.archive_contents.as_ref().is_some_and(|archive| {
+        archive.contains("leftover") && !archive.contains("^draft")
+    }));
+}
+
+#[test]
 fn reports_open_subtask_hold_without_moving() {
     let vault = TempDir::new("bob-cli-collect-done-open-subtask-hold");
     write_file(

@@ -149,6 +149,10 @@ fn destination_list_matches_move_rules_and_excludes_inboxes() {
             &project("wip", "## Tasks\n- [ ] #task work ^work\n"),
         ),
         (
+            "projects/closed.md",
+            &project("wip", "- [-] #task Criteria ^prj\n\n## Tasks\n"),
+        ),
+        (
             "projects/waiting.md",
             &project("waiting", "## Tasks\n- [ ] #task wait ^wait\n"),
         ),
@@ -951,6 +955,53 @@ fn dest_must_be_area_or_wip_waiting_project() {
         ),
         PlanError::DestKind { .. }
     ));
+}
+
+#[test]
+fn dest_refuses_closed_prj_even_when_frontmatter_is_wip() {
+    let source = area("\n## Tasks\n\n- [ ] #task A ^a\n");
+    let closed_prj = project(
+        "wip",
+        "
+- [-] #task Criteria ^prj
+
+## Tasks
+",
+    );
+    let error = plan_err(
+        &[("src.md", source.as_str()), ("prj.md", closed_prj.as_str())],
+        "src",
+        "prj",
+        vec![block("a")],
+    );
+    let PlanError::DestKind { detail, .. } = error else {
+        panic!("expected a destination refusal, got {error}");
+    };
+    assert_eq!(detail, "project ^prj is closed; reopen the project first");
+
+    let done = plan_err(
+        &[
+            ("src.md", source.as_str()),
+            (
+                "prj.md",
+                &project(
+                    "done",
+                    "
+- [x] #task Criteria ^prj
+
+## Tasks
+",
+                ),
+            ),
+        ],
+        "src",
+        "prj",
+        vec![block("a")],
+    );
+    let PlanError::DestKind { detail, .. } = done else {
+        panic!("expected a destination refusal, got {done}");
+    };
+    assert!(detail.contains("reopen the project first"), "{detail}");
 }
 
 #[test]

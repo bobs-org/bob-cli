@@ -1342,6 +1342,42 @@ fn prj_anchor_line_stays_while_sibling_moves() {
 }
 
 #[test]
+fn pristine_cascade_row_stays_while_edited_log_and_sibling_move() {
+    let contents = "\
+- [-] #task Draft [cancelled:: 2000-01-01] ^draft
+\t- ❌ **CANCEL LOG**
+\t\t- *2000-01-01 09:00* — 📁 project canceled · [[work#^prj|work]]
+- [-] #task Edited [cancelled:: 2000-01-01] ^edited
+\t- ❌ **CANCEL LOG**
+\t\t- *2000-01-01 09:00* — 📁 project canceled · [[work#^prj|work]] (note)
+- [x] leftover #task
+";
+    let index =
+        crate::native::vault_links::NoteIndex::from_paths([PathBuf::from(
+            "work.md",
+        )]);
+    let note = ArchiveNoteContext {
+        relative_path: Path::new("work.md"),
+        note_index: &index,
+    };
+    let transform = transform_markdown_with_selected_roots(
+        contents,
+        &default_archive_settings(),
+        None,
+        Some(&note),
+    );
+    assert_eq!(
+        transform.skip_counts.get(SKIP_PRISTINE_CASCADE).copied(),
+        Some(1)
+    );
+    assert!(transform.source_contents.contains("^draft"));
+    assert!(transform.source_contents.contains("CANCEL LOG"));
+    assert!(transform.archive_append.contains("^edited"));
+    assert!(transform.archive_append.contains("leftover"));
+    assert!(!transform.archive_append.contains("^draft"));
+}
+
+#[test]
 fn archives_closed_owner_with_open_reqs() {
     let contents = "\
 - [x] parent #task

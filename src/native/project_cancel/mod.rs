@@ -19,6 +19,7 @@ use crate::native::{
 
 mod cascade;
 mod entry;
+mod hold;
 mod membership;
 mod restore;
 
@@ -27,8 +28,10 @@ mod tests;
 
 pub(crate) use cascade::plan_cascade;
 pub(crate) use entry::{
-    format_cascade_entry, CascadeEntry, CascadeKind, CascadeLane,
+    format_cascade_entry, newest_pristine_cascade, CascadeEntry, CascadeKind,
+    CascadeLane, PristineCascade,
 };
+pub(crate) use hold::{is_pending_cascade, pending_cascade_hold_indexes};
 pub(crate) use membership::{plan_membership, Closure, Refusal, RefusalCode};
 pub(crate) use restore::plan_restore;
 

@@ -8,8 +8,10 @@ use serde::Deserialize;
 
 use super::{
     entry::{
-        format_cascade_entry, parse_cascade_entry, CascadeKind, CascadeLane,
+        format_cascade_entry, newest_pristine_cascade, parse_cascade_entry,
+        CascadeKind, CascadeLane,
     },
+    hold::{is_pending_cascade, pending_cascade_hold_indexes},
     membership::{plan_membership, RefusalCode},
     plan_cascade, plan_restore, CascadeInput, ProjectPreEdit, RestoreInput,
 };
@@ -17,7 +19,10 @@ use crate::native::{
     capture_task_toggle::set_task_line_status,
     note_tasks::NoteTaskSettings,
     task_cancel::DailyReadState,
-    task_status_hooks::{parse_tasks, FileScan, TaskStatusType, TasksSettings},
+    task_status_hooks::{
+        fenced_lines, logical_lines, parse_tasks, FileScan, TaskStatusType,
+        TasksSettings,
+    },
     vault_links::NoteIndex,
 };
 
@@ -539,6 +544,97 @@ fn project(body: &str, parent: Option<&str>) -> String {
         .map(|parent| format!("parent: [[{parent}]]\n"))
         .unwrap_or_default();
     format!("---\ntype: [[project]]\nstatus: wip\n{parent}---\n{body}")
+}
+
+#[test]
+fn pending_cascade_holds_parent_and_non_terminal_descendants() {
+    let value = fixture();
+    let files = fixture_files(&value);
+    let index = index_for(&files);
+    let parent = files
+        .iter()
+        .find(|file| file.relative_path == Path::new("projects/parent.md"))
+        .expect("parent");
+    assert!(is_pending_cascade(parent));
+    let held = pending_cascade_hold_indexes(&files, &index);
+    let held_paths = held
+        .iter()
+        .map(|&index| files[index].relative_path.as_path())
+        .collect::<BTreeSet<_>>();
+    assert!(held_paths.contains(Path::new("projects/parent.md")));
+    assert!(held_paths.contains(Path::new("projects/child.md")));
+    assert!(held_paths.contains(Path::new("projects/grandchild.md")));
+    assert!(!held_paths.contains(Path::new("projects/done-child.md")));
+    assert!(!held_paths.contains(Path::new("projects/done-grandchild.md")));
+    assert!(!held_paths.contains(Path::new("outside.md")));
+}
+
+#[test]
+fn newest_pristine_cascade_accepts_untouched_rows_and_rejects_edits() {
+    let value = fixture();
+    let source_files = fixture_files(&value);
+    let index = index_for(&source_files);
+    let daily = value
+        .files
+        .iter()
+        .find(|file| file.path == value.daily_path)
+        .unwrap()
+        .contents
+        .clone();
+    let cascade = plan_cascade(cascade_input(
+        &value,
+        &source_files,
+        &index,
+        DailyReadState::Present(daily),
+        value.stamp.clone(),
+        None,
+    ))
+    .expect("cascade");
+    let parent = &cascade.postimages[Path::new("projects/parent.md")];
+    let settings = settings();
+    let tasks = parse_tasks(parent, &settings);
+    let lines = logical_lines(parent);
+    let fenced = fenced_lines(&lines, 0..lines.len());
+    let draft = tasks
+        .iter()
+        .find(|task| task.block_id.as_deref() == Some("draft"))
+        .expect("draft");
+    let pristine = newest_pristine_cascade(
+        &lines,
+        &fenced,
+        draft.line_index,
+        draft.status,
+        draft.block_id.as_deref(),
+        Path::new("projects/parent.md"),
+        parent,
+        &index,
+    )
+    .expect("pristine cascade");
+    assert_eq!(pristine.entry.kind, CascadeKind::Resident);
+    assert_eq!(pristine.entry.alias, "parent");
+
+    let edited = parent.replace(
+        "📁 project canceled · [[parent#^prj|parent]] · was Next",
+        "📁 project canceled · [[parent#^prj|parent]] · was Next (note)",
+    );
+    let edited_tasks = parse_tasks(&edited, &settings);
+    let edited_lines = logical_lines(&edited);
+    let edited_fenced = fenced_lines(&edited_lines, 0..edited_lines.len());
+    let edited_draft = edited_tasks
+        .iter()
+        .find(|task| task.block_id.as_deref() == Some("draft"))
+        .expect("edited draft");
+    assert!(newest_pristine_cascade(
+        &edited_lines,
+        &edited_fenced,
+        edited_draft.line_index,
+        edited_draft.status,
+        edited_draft.block_id.as_deref(),
+        Path::new("projects/parent.md"),
+        &edited,
+        &index,
+    )
+    .is_none());
 }
 
 fn task_block<'a>(contents: &'a str, title: &str) -> &'a str {

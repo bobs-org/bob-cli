@@ -11,18 +11,18 @@ use crate::native::{
     capture_task_toggle::set_task_line_status,
     done_archive::is_archive_path,
     project_cancel::{
-        entry::{parse_cascade_entry, CascadeEntry, CascadeKind, CascadeLane},
+        entry::{
+            cancelled_date, newest_pristine_cascade, CascadeEntry, CascadeKind,
+            CascadeLane,
+        },
         RestoreInput, RestorePlan, RestoreRow,
     },
     project_dependencies::{
         blocking_open_dependency_ids, effective_block_reasons,
-        project_block_reasons, project_parent_target, BlockReason,
-        ProjectContext, ProjectTree,
+        project_block_reasons, BlockReason, ProjectContext, ProjectTree,
     },
     projects::edits::normalize_prj_is_blocked_tag,
-    task_dependencies::blocks::{
-        direct_child_lines, is_cancel_log, subtree_end,
-    },
+    task_dependencies::blocks::direct_child_lines,
     task_status_hooks::{
         fenced_lines, logical_lines, parse_tasks, task_dependency_states,
         FileScan,
@@ -314,83 +314,25 @@ fn collect_candidates(input: &RestoreInput<'_>) -> Vec<Candidate> {
         let refs = lines.to_vec();
         let fenced = fenced_lines(&refs, 0..refs.len());
         for task in &file.tasks {
-            if fenced.contains(&task.line_index) {
-                continue;
-            }
-            let headers = direct_child_lines(&refs, &fenced, task.line_index)
-                .into_iter()
-                .filter(|line| is_cancel_log(lines[*line]))
-                .collect::<Vec<_>>();
-            let [header_line_index] = headers.as_slice() else {
-                continue;
-            };
-            let entries =
-                direct_child_lines(&refs, &fenced, *header_line_index);
-            let Some(entry_line_index) = entries.first().copied() else {
+            let Some(pristine) = newest_pristine_cascade(
+                &refs,
+                &fenced,
+                task.line_index,
+                task.status,
+                task.block_id.as_deref(),
+                &file.relative_path,
+                &file.contents,
+                input.note_index,
+            ) else {
                 continue;
             };
-            if subtree_end(&refs, entry_line_index) > entry_line_index + 1 {
-                continue;
-            }
-            let Some(entry) = parse_cascade_entry(lines[entry_line_index])
-            else {
-                continue;
-            };
-            let Some(linked_path) = input
-                .note_index
-                .resolve(Some(&file.relative_path), &entry.target)
-            else {
-                continue;
-            };
-            let Some(alias) =
-                linked_path.file_stem().and_then(|stem| stem.to_str())
-            else {
-                continue;
-            };
-            if alias != entry.alias {
-                continue;
-            }
-            let expected_project = match entry.kind {
-                CascadeKind::Resident => file.relative_path.clone(),
-                CascadeKind::Parent => {
-                    if task.block_id.as_deref() != Some("prj") {
-                        continue;
-                    }
-                    let Some(target) = project_parent_target(&file.contents)
-                    else {
-                        continue;
-                    };
-                    let Some(parent) = input
-                        .note_index
-                        .resolve(Some(&file.relative_path), &target)
-                    else {
-                        continue;
-                    };
-                    parent
-                }
-            };
-            if entry.kind == CascadeKind::Resident
-                && task.block_id.as_deref() == Some("prj")
-            {
-                continue;
-            }
-            if linked_path != expected_project {
-                continue;
-            }
-            if task.status == '-'
-                && (lines[task.line_index].matches("[cancelled::").count() != 1
-                    || cancelled_date(lines[task.line_index])
-                        != Some(entry.date))
-            {
-                continue;
-            }
             candidates.push(Candidate {
                 file_index,
                 task_line_index: task.line_index,
-                header_line_index: *header_line_index,
-                entry_line_index,
-                entry,
-                expected_project,
+                header_line_index: pristine.header_line_index,
+                entry_line_index: pristine.entry_line_index,
+                entry: pristine.entry,
+                expected_project: pristine.expected_project,
                 block_id: task.block_id.clone(),
                 description: task.description.clone(),
                 status: task.status,
@@ -442,16 +384,6 @@ fn lane_status(lane: CascadeLane) -> char {
         CascadeLane::Next => '*',
         CascadeLane::InProgress => '/',
     }
-}
-
-fn cancelled_date(line: &str) -> Option<NaiveDate> {
-    let start = line.find("[cancelled::")?;
-    let end = start + line[start..].find(']')?;
-    NaiveDate::parse_from_str(
-        line[start..end].split_once("::")?.1.trim(),
-        "%Y-%m-%d",
-    )
-    .ok()
 }
 
 fn remove_cancelled_date_if_equal(line: &str, expected: NaiveDate) -> String {

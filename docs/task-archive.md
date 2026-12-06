@@ -103,7 +103,9 @@ A closed `#task` line moves with its indented block only when:
 
 - no ancestor list item is an open `#task`;
 - no descendant line is an open `#task`;
-- the line does not carry the trailing `^prj` anchor.
+- the line does not carry the trailing `^prj` anchor;
+- the newest Cancel Log entry is not still Bob's untouched project-cancel
+  cascade row.
 
 Untagged checklist items and prose under that root travel with it.
 
@@ -115,7 +117,10 @@ never moved silently with unrepaired links: every block carrying that id is
 run exits 1 with reason `duplicate_block_id` so nightly flags it. A closed
 `#task` under an open parent is not a root: it stays with that parent and is
 counted under skips as `open_parent`. A closed `^prj` line is skipped as `prj`
-and is never moved; siblings still evaluate on their own.
+and is never moved; siblings still evaluate on their own. A closed `#task`
+whose newest Cancel Log entry is still a pristine cascade row is skipped as
+`pristine_cascade`, covering the window between a hand reopen of the project
+and the next restore.
 
 The human scan report always prints `holds`, `skips`, `grandfathered`, and
 `diagnostics` after the file counts.

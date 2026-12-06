@@ -1095,7 +1095,11 @@ A live row reopens in place to `[ ]`, stripping only completion fields. A
 eligibility, collisions, identity repair, and refusals; the report carries
 the restored location. Recurring rows and `^prj` rows are permanent
 refusals: one warning with a manual restore/reopen hint, exit 1, and no
-second warning for the same message.
+second warning for the same message. A `[-]` row whose newest Cancel Log
+entry is a pristine cascade, and whose named project's `^prj` is not open,
+is the same kind of permanent refusal: one warning
+`"<title>" was canceled with P · reopen the project or move the task out first`,
+exit 1, and no second warning for the same message.
 
 Each reopen removes the exact `#awaiting_reply` token and only its held
 `[scheduled::]` date, then checks remaining `dependsOn`,

@@ -89,7 +89,11 @@ whose managed Depends-On child targets the destination's `^prj`. Code fences,
 frontmatter, and inline code are not live identities.
 
 The destination must be an area, or a project with frontmatter status `wip` or
-`waiting`. A project needs an existing `## Tasks` section. An area without one
+`waiting` whose `^prj` is still open. A closed `^prj` (Done or Canceled) is
+refused with a hint to reopen the project first, matching the
+[capture-targets](reference/cli/capture-targets.md) terminal exclusion.
+A project whose frontmatter status is already Done or Canceled gets the same
+hint. A project needs an existing `## Tasks` section. An area without one
 gets `## Tasks` appended. Moved tasks are inserted at the end of the unfenced
 `## Tasks` intake, after existing tasks, trailing prose, and the badge strip,
 and before the first real `###` status-group heading or the next `##` section.

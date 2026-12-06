@@ -297,8 +297,19 @@ fn undated_closed_rows(
     contents: &str,
     captured: &CapturedInputs,
 ) -> Vec<Finding> {
-    let transform =
-        transform_markdown_with_settings(contents, &captured.settings);
+    let note_index = super::super::vault_links::NoteIndex::from_paths(
+        captured.contents.keys().cloned(),
+    );
+    let note = ArchiveNoteContext {
+        relative_path: relative,
+        note_index: &note_index,
+    };
+    let transform = transform_markdown_with_selected_roots(
+        contents,
+        &captured.settings,
+        None,
+        Some(&note),
+    );
     let lines: Vec<&str> = contents.split_inclusive('\n').collect();
     let mut rows = Vec::new();
     for span in &transform.moved_roots {

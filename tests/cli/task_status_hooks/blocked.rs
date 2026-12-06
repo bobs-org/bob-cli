@@ -935,6 +935,119 @@ fn reconcile_terminal_project_prerequisite_does_not_block_residents() {
     );
 }
 
+// PDT4 Canceled: a pending cascade freezes open residents (and
+// descendant-project residents) until sync flips `status: canceled`.
+#[test]
+fn reconcile_holds_pending_cascade_residents_and_descendants() {
+    let temp = TempDir::new("bob-cli-task-status-hooks-pending-cascade");
+    let vault = temp.path().join("vault");
+    let daily = vault.join("2026/20260716.md");
+    let proj = vault.join("proj.md");
+    let child = vault.join("child.md");
+    let other = vault.join("other.md");
+    write_file(&daily, "## Pomodoros\n\n- [ ] Current (0900-0930)\n");
+    write_file(
+        &proj,
+        concat!(
+            "---\n",
+            "type: \"[[project]]\"\n",
+            "status: wip\n",
+            "---\n",
+            "- [-] #task Ship [cancelled:: 2026-07-16] ^prj\n",
+            "- [?] #task Resident work #prj_is_blocked ^r1\n",
+            "- [*] #task Next work #prj_is_blocked ^n1\n",
+        ),
+    );
+    write_file(
+        &child,
+        concat!(
+            "---\n",
+            "type: \"[[project]]\"\n",
+            "status: wip\n",
+            "parent: \"[[proj]]\"\n",
+            "---\n",
+            "- [ ] #task Child project ^prj\n",
+            "- [?] #task Child work #prj_is_blocked ^cw\n",
+        ),
+    );
+    write_file(&other, "- [?] #task Stale tag #prj_is_blocked ^stale\n");
+    write_blocked_tasks_settings(&vault);
+
+    let applied = bob_command()
+        .args(["task", "reconcile"])
+        .arg("--bob-dir")
+        .arg(&vault)
+        .env("BOB_DAY_FILE", &daily)
+        .output()
+        .expect("reconcile pending cascade");
+    assert_success(&applied);
+    let parent_contents = fs::read_to_string(&proj).expect("read parent");
+    assert!(
+        parent_contents
+            .contains("- [?] #task Resident work #prj_is_blocked ^r1"),
+        "pending cascade must freeze the blocked resident:\n{parent_contents}"
+    );
+    assert!(
+        parent_contents.contains("- [*] #task Next work #prj_is_blocked ^n1"),
+        "pending cascade must freeze the Next resident:\n{parent_contents}"
+    );
+    assert!(
+        !parent_contents.contains("[unblocked::"),
+        "pending cascade must not stamp [unblocked::]:\n{parent_contents}"
+    );
+    let child_contents = fs::read_to_string(&child).expect("read child");
+    assert!(
+        child_contents.contains("- [?] #task Child work #prj_is_blocked ^cw"),
+        "descendant residents stay frozen:\n{child_contents}"
+    );
+    let other_contents = fs::read_to_string(&other).expect("read other");
+    assert!(
+        !other_contents.contains("#prj_is_blocked"),
+        "unrelated notes still reconcile:\n{other_contents}"
+    );
+}
+
+// After `status: canceled` lands, the hold ends and PDT4 Done applies.
+#[test]
+fn reconcile_resumes_after_pending_cascade_status_flips() {
+    let temp = TempDir::new("bob-cli-task-status-hooks-cascade-flipped");
+    let vault = temp.path().join("vault");
+    let daily = vault.join("2026/20260716.md");
+    let proj = vault.join("proj.md");
+    write_file(&daily, "## Pomodoros\n\n- [ ] Current (0900-0930)\n");
+    write_file(
+        &proj,
+        concat!(
+            "---\n",
+            "type: \"[[project]]\"\n",
+            "status: canceled\n",
+            "---\n",
+            "- [-] #task Ship [cancelled:: 2026-07-16] ^prj\n",
+            "- [?] #task Resident work #prj_is_blocked ^r1\n",
+        ),
+    );
+    write_blocked_tasks_settings(&vault);
+
+    let applied = bob_command()
+        .args(["task", "reconcile"])
+        .arg("--bob-dir")
+        .arg(&vault)
+        .env("BOB_DAY_FILE", &daily)
+        .output()
+        .expect("reconcile after status flip");
+    assert_success(&applied);
+    let contents = fs::read_to_string(&proj).expect("read flipped project");
+    assert!(
+        !contents.contains("#prj_is_blocked"),
+        "hold ends once status is canceled:\n{contents}"
+    );
+    assert!(
+        contents.contains("- [ ] #task Resident work ^r1")
+            || contents.contains("- [*] #task Resident work ^r1"),
+        "the resident recovers after the hold ends:\n{contents}"
+    );
+}
+
 // PDF1: both `#ref` residents go `[*]` → `[?]` plus the tag and
 // regroup under `### Blocked`; their live links are consumed.
 #[test]

@@ -1535,12 +1535,19 @@ fn classify_dest(path: &Path, contents: &str) -> Result<DestKind, PlanError> {
     if frontmatter_is_project(&frontmatter) {
         match ProjectStatus::parse(frontmatter_value(&frontmatter, "status")) {
             ProjectStatus::Wip | ProjectStatus::Waiting => {
+                if dest_prj_is_closed(contents) {
+                    return Err(PlanError::DestKind {
+                        path: path.to_path_buf(),
+                        detail: "project ^prj is closed; reopen the project first"
+                            .to_string(),
+                    });
+                }
                 Ok(DestKind::Project)
             }
             status => Err(PlanError::DestKind {
                 path: path.to_path_buf(),
                 detail: format!(
-                    "project status is {}; destination must be wip or waiting",
+                    "project status is {}; destination must be wip or waiting; reopen the project first",
                     status.label()
                 ),
             }),
@@ -1897,6 +1904,15 @@ fn dest_prj_is_blocked(contents: &str) -> bool {
             && task.is_prj()
             && !task.in_fence_or_frontmatter
             && (task.symbol == '?' || has_prj_is_blocked_tag(&task.line))
+    })
+}
+
+fn dest_prj_is_closed(contents: &str) -> bool {
+    scan_task_lines(contents).iter().any(|task| {
+        task.is_column0()
+            && task.is_prj()
+            && !task.in_fence_or_frontmatter
+            && task.is_closed()
     })
 }
 

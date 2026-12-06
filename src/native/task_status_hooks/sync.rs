@@ -7,6 +7,7 @@ use super::super::capture_dependency_tasks::{
 use super::super::freshness::placement::{
     clear_keeps, mark_unblocked, prune_unblocked, UnblockScope,
 };
+use super::super::project_cancel::pending_cascade_hold_indexes;
 use super::super::project_dependencies::{
     blocking_open_dependency_ids, effective_block_reasons,
     filter_internal_project_ids, project_block_reasons, BlockReason,
@@ -1098,6 +1099,7 @@ pub(super) fn plan_pending(
     );
     let task_dependency_states =
         task_dependency_states(&files, &reconcile.archive_closed_ids);
+    let pending_holds = pending_cascade_hold_indexes(&files, &note_index);
     // Project blocking (`docs/task-dependencies.md` §13.3): derive own
     // reasons from the reconciled fields, then remove same-note and
     // descendant-internal targets before publishing them through the tree.
@@ -1219,10 +1221,13 @@ pub(super) fn plan_pending(
                 anchor,
             );
             let has_derived_block = !block_reasons.is_empty();
+            let held = pending_holds.contains(&file_index);
             // Final Blocked set for consumption (§13.5): newly blocked
             // plus unchanged `[?]` with a remaining reason. Keyed by
-            // identity, never by the `'?'` cache.
-            if has_derived_block
+            // identity, never by the `'?'` cache. A pending cascade
+            // freezes already-Blocked residents so consume still sees them.
+            if (has_derived_block
+                || (held && task.status == '?' && task.status_type.is_open()))
                 && task.status_recognized
                 && task.status_type.is_open()
                 && let Some(block_id) = &task.block_id
@@ -1231,14 +1236,20 @@ pub(super) fn plan_pending(
                 blocked_identities.insert(identity.clone());
                 blocked_reason_map.insert(identity, block_reasons.clone());
             }
-            let transition = task_transition(
-                task,
-                desired_status,
-                recovery_status,
-                directly_recent,
-                has_derived_block,
-                is_daily_note,
-            );
+            // Pending cascade: do not revive residents (or descendant
+            // `^prj` lines) before sync writes the cascade. PDT4 canceled.
+            let transition = if held {
+                Transition::Unchanged
+            } else {
+                task_transition(
+                    task,
+                    desired_status,
+                    recovery_status,
+                    directly_recent,
+                    has_derived_block,
+                    is_daily_note,
+                )
+            };
             let replacement = match transition {
                 Transition::MarkNext => Some('*'),
                 Transition::MarkInProgress => Some('/'),
@@ -1301,7 +1312,7 @@ pub(super) fn plan_pending(
             // Closed lines are never edited.
             let task_open =
                 task.status_recognized && task.status_type.is_open();
-            let new_line = if task_open {
+            let new_line = if task_open && !held {
                 plan_task_line_rewrite(
                     file,
                     task,
