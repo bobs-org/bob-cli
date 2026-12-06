@@ -19,6 +19,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob gaps list`](gaps.md#bob-gaps-list) | List Gap Time and notes for one day (default) |
 | [`bob gaps note`](gaps.md#bob-gaps-note) | Write, replace, or clear one Gap Note |
 | [`bob gaps offer`](gaps.md#bob-gaps-offer) | Client protocol: offer a Gap Note for a ledger line |
+| [`bob gaps sync`](gaps.md#bob-gaps-sync) | Insert, prune, and re-pin empty gap bullets |
 | [`bob plan`](plan.md) | Show today's plan budget, Today's tasks, and NEXT/PENDING lanes |
 | [`bob pomodoro`](pomodoro.md) | Show Pomodoro status, print the tmux line, or notify on completion |
 | [`bob pomodoro notify`](pomodoro.md#bob-pomodoro-notify) | Notify when the current Pomodoro is complete |

@@ -1,9 +1,10 @@
 {
   "schema_version": 1,
-  "docs": "docs/gap-notes.md § Conformance vectors. Rust-only follow fixture: the move writer cases and the follow planner cases. Unknown group, runner, or mode is a hard error in the typed loader.",
+  "docs": "docs/gap-notes.md § Conformance vectors. Rust-only follow fixture: the move writer cases, the follow planner cases, and the empty-bullet sync planner. Unknown group, runner, or mode is a hard error in the typed loader.",
   "schemas": {
     "move": "input: {note: string (LF or CRLF daily note), encoding: 'lf'|'crlf', op: 'move', from: 'HH:MM', to: 'HH:MM'}; mode: 'apply'; expected: {note: string|null (postimage; null when the op refuses), refusal: null|'missing'|'taken'}",
-    "follow": "input: {before: string|null (daily note with ## Pomodoros and ## Gaps), after: string, date: YYYY-MM-DD, now: HH:MM, is_today: bool, scope: 'write'|'repair'}; mode: 'plan'; expected: {updated: string, moves: [{from: 'HH:MM', to: 'HH:MM', text: string, line: number, start: 'HH:MM', end: 'HH:MM', minutes: number, open: bool, basis: 'write'|'ledger'}], spent: [{at: 'HH:MM', text: string, line: number}]}"
+    "follow": "input: {before: string|null (daily note with ## Pomodoros and ## Gaps), after: string, date: YYYY-MM-DD, now: HH:MM, is_today: bool, scope: 'write'|'repair'}; mode: 'plan'; expected: {updated: string, moves: [{from: 'HH:MM', to: 'HH:MM', text: string, line: number, start: 'HH:MM', end: 'HH:MM', minutes: number, open: bool, basis: 'write'|'ledger'}], spent: [{at: 'HH:MM', text: string, line: number}]}",
+    "sync": "input: {note: string (LF or CRLF daily note), date: YYYY-MM-DD, now: HH:MM, is_today: bool, track_empty: bool (default true), note_prompt: number|'off' (default 15)}; mode: 'plan'; expected: {updated: string, added: [{at: 'HH:MM', start: 'HH:MM', end: 'HH:MM', minutes: number}], pruned: [{at: 'HH:MM', reason: string}]}"
   },
   "groups": {
     "move": [
@@ -725,6 +726,223 @@
             }
           ],
           "spent": []
+        }
+      }
+    ],
+    "sync": [
+      {
+        "id": "sync-creates-section",
+        "runners": ["rust"],
+        "mode": "plan",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**1000-1030** [t:: 30m]) — B\n",
+          "date": "2026-12-01",
+          "now": "12:00",
+          "is_today": false
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**1000-1030** [t:: 30m]) — B\n\n## Gaps\n\n- **0830**\n",
+          "added": [
+            {"at": "08:30", "start": "08:30", "end": "10:00", "minutes": 90}
+          ],
+          "pruned": []
+        }
+      },
+      {
+        "id": "sync-14m-vs-15m",
+        "runners": ["rust"],
+        "mode": "plan",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**0844-0900** [t:: 16m]) — B\n- [x] (**0915-0930** [t:: 15m]) — C\n",
+          "date": "2026-12-01",
+          "now": "12:00",
+          "is_today": false
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**0844-0900** [t:: 16m]) — B\n- [x] (**0915-0930** [t:: 15m]) — C\n\n## Gaps\n\n- **0900**\n",
+          "added": [
+            {"at": "09:00", "start": "09:00", "end": "09:15", "minutes": 15}
+          ],
+          "pruned": []
+        }
+      },
+      {
+        "id": "sync-mid-gap-note-skips-head",
+        "runners": ["rust"],
+        "mode": "plan",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**1000-1030** [t:: 30m]) — B\n## Gaps\n\n- **0900** coffee\n",
+          "date": "2026-12-01",
+          "now": "12:00",
+          "is_today": false
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**1000-1030** [t:: 30m]) — B\n## Gaps\n\n- **0900** coffee\n",
+          "added": [],
+          "pruned": []
+        }
+      },
+      {
+        "id": "sync-head-fill-repins",
+        "runners": ["rust"],
+        "mode": "plan",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**0830-0900** [t:: 30m]) — FILL\n- [x] (**1000-1030** [t:: 30m]) — B\n## Gaps\n\n- **0830**\n",
+          "date": "2026-12-01",
+          "now": "12:00",
+          "is_today": false
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**0830-0900** [t:: 30m]) — FILL\n- [x] (**1000-1030** [t:: 30m]) — B\n## Gaps\n\n- **0900**\n",
+          "added": [
+            {"at": "09:00", "start": "09:00", "end": "10:00", "minutes": 60}
+          ],
+          "pruned": [
+            {"at": "08:30", "reason": "covered"}
+          ]
+        }
+      },
+      {
+        "id": "sync-whole-fill-drops-heading",
+        "runners": ["rust"],
+        "mode": "plan",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**0830-1000** [t:: 90m]) — FILL\n- [x] (**1000-1030** [t:: 30m]) — B\n## Gaps\n\n- **0830**\n",
+          "date": "2026-12-01",
+          "now": "12:00",
+          "is_today": false
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**0830-1000** [t:: 90m]) — FILL\n- [x] (**1000-1030** [t:: 30m]) — B\n",
+          "added": [],
+          "pruned": [
+            {"at": "08:30", "reason": "covered"}
+          ]
+        }
+      },
+      {
+        "id": "sync-children-survive",
+        "runners": ["rust"],
+        "mode": "plan",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0900** [t:: 60m]) — A\n- [x] (**1000-1030** [t:: 30m]) — B\n## Gaps\n\n- **0830**\n  - why\n",
+          "date": "2026-12-01",
+          "now": "12:00",
+          "is_today": false
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**0800-0900** [t:: 60m]) — A\n- [x] (**1000-1030** [t:: 30m]) — B\n## Gaps\n\n- **0830**\n  - why\n- **0900**\n",
+          "added": [
+            {"at": "09:00", "start": "09:00", "end": "10:00", "minutes": 60}
+          ],
+          "pruned": []
+        }
+      },
+      {
+        "id": "sync-duplicate-empty",
+        "runners": ["rust"],
+        "mode": "plan",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**1000-1030** [t:: 30m]) — B\n## Gaps\n\n- **0830**\n- **0830**\n",
+          "date": "2026-12-01",
+          "now": "12:00",
+          "is_today": false
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**1000-1030** [t:: 30m]) — B\n## Gaps\n\n- **0830**\n",
+          "added": [],
+          "pruned": [
+            {"at": "08:30", "reason": "duplicate"}
+          ]
+        }
+      },
+      {
+        "id": "sync-live-tail-never-stored",
+        "runners": ["rust"],
+        "mode": "plan",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0900** [t:: 60m]) — A\n",
+          "date": "2026-12-01",
+          "now": "12:00",
+          "is_today": true
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**0800-0900** [t:: 60m]) — A\n",
+          "added": [],
+          "pruned": []
+        }
+      },
+      {
+        "id": "sync-tracking-off-prunes-only",
+        "runners": ["rust"],
+        "mode": "plan",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**1000-1030** [t:: 30m]) — B\n## Gaps\n\n- **0830**\n",
+          "date": "2026-12-01",
+          "now": "12:00",
+          "is_today": false,
+          "track_empty": false
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**1000-1030** [t:: 30m]) — B\n",
+          "added": [],
+          "pruned": [
+            {"at": "08:30", "reason": "untracked"}
+          ]
+        }
+      },
+      {
+        "id": "sync-idempotent",
+        "runners": ["rust"],
+        "mode": "plan",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**1000-1030** [t:: 30m]) — B\n## Gaps\n\n- **0830**\n",
+          "date": "2026-12-01",
+          "now": "12:00",
+          "is_today": false
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**1000-1030** [t:: 30m]) — B\n## Gaps\n\n- **0830**\n",
+          "added": [],
+          "pruned": []
+        }
+      },
+      {
+        "id": "sync-crlf",
+        "runners": ["rust"],
+        "mode": "plan",
+        "input": {
+          "note": "## Pomodoros\r\n- [x] (**0800-0830** [t:: 30m]) — A\r\n- [x] (**1000-1030** [t:: 30m]) — B\r\n",
+          "date": "2026-12-01",
+          "now": "12:00",
+          "is_today": false
+        },
+        "expected": {
+          "updated": "## Pomodoros\r\n- [x] (**0800-0830** [t:: 30m]) — A\r\n- [x] (**1000-1030** [t:: 30m]) — B\r\n\r\n## Gaps\r\n\r\n- **0830**\r\n",
+          "added": [
+            {"at": "08:30", "start": "08:30", "end": "10:00", "minutes": 90}
+          ],
+          "pruned": []
+        }
+      },
+      {
+        "id": "sync-off-start-repins",
+        "runners": ["rust"],
+        "mode": "plan",
+        "input": {
+          "note": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**1000-1030** [t:: 30m]) — B\n## Gaps\n\n- **0900**\n",
+          "date": "2026-12-01",
+          "now": "12:00",
+          "is_today": false
+        },
+        "expected": {
+          "updated": "## Pomodoros\n- [x] (**0800-0830** [t:: 30m]) — A\n- [x] (**1000-1030** [t:: 30m]) — B\n## Gaps\n\n- **0830**\n",
+          "added": [
+            {"at": "08:30", "start": "08:30", "end": "10:00", "minutes": 90}
+          ],
+          "pruned": [
+            {"at": "09:00", "reason": "off_start"}
+          ]
         }
       }
     ]

@@ -328,6 +328,17 @@ pub(crate) const ENTRIES: &[Row] = &[
         )
     },
     Row {
+        ..writes(
+            "gaps-sync",
+            &["gaps", "sync"],
+            "Sync empty gap bullets",
+            &["gaps", "sync", "empty", "bullets", "needs"],
+            Policy::Run,
+            Some(DRY_RUN),
+            60,
+        )
+    },
+    Row {
         slots: &[("NOTE", "area-note"), ("note", "area-note")],
         ..reads(
             "ready",

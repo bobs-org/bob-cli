@@ -32,9 +32,21 @@ impl NotePrompt {
 }
 
 /// `gaps:` configuration.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GapsConfig {
     pub(crate) note_prompt: NotePrompt,
+    /// When false, writers insert no new empty bullets; an explicit
+    /// `bob gaps sync` still prunes childless ones. Default true.
+    pub(crate) track_empty: bool,
+}
+
+impl Default for GapsConfig {
+    fn default() -> Self {
+        Self {
+            note_prompt: NotePrompt::default(),
+            track_empty: true,
+        }
+    }
 }
 
 impl Default for NotePrompt {
@@ -115,7 +127,22 @@ pub(crate) fn parse_gaps_config(
             )));
         }
     };
-    Ok(GapsConfig { note_prompt })
+    let track_empty = match mapping
+        .get(serde_yaml::Value::String("track_empty".into()))
+    {
+        None | Some(serde_yaml::Value::Null) => true,
+        Some(serde_yaml::Value::Bool(value)) => *value,
+        Some(other) => {
+            return Err(ConfigError::Invalid(format!(
+                "gaps.track_empty in {path_display} must be true or false (got {})",
+                serde_yaml::to_string(other).unwrap_or_default().trim()
+            )));
+        }
+    };
+    Ok(GapsConfig {
+        note_prompt,
+        track_empty,
+    })
 }
 
 #[cfg(test)]
@@ -131,6 +158,28 @@ mod tests {
         let config = parse("timezone: UTC\n").expect("missing gaps");
         assert_eq!(config, GapsConfig::default());
         assert_eq!(config.note_prompt.minutes(), Some(15));
+        assert!(config.track_empty);
+    }
+
+    #[test]
+    fn accepts_track_empty_bool() {
+        assert!(
+            parse("gaps:\n  track_empty: true\n")
+                .expect("true")
+                .track_empty
+        );
+        assert!(
+            !parse("gaps:\n  track_empty: false\n")
+                .expect("false")
+                .track_empty
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_track_empty() {
+        let error = parse("gaps:\n  track_empty: banner\n")
+            .expect_err("invalid track_empty");
+        assert!(error.to_string().contains("gaps.track_empty"), "{error}");
     }
 
     #[test]

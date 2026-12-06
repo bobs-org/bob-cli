@@ -466,8 +466,8 @@ fn document_shape() {
             .collect::<Vec<_>>(),
         vec!["daily", "tasks", "vault", "integrations", "setup"]
     );
-    assert_eq!(catalog.entries.len(), 119);
-    assert_eq!(ENTRIES.len(), 119);
+    assert_eq!(catalog.entries.len(), 120);
+    assert_eq!(ENTRIES.len(), 120);
     assert!(catalog.entries.iter().any(|entry| {
         entry.id == "bank-config-show"
             && entry.path == ["bank", "config", "show"]
@@ -494,6 +494,9 @@ fn document_shape() {
     }));
     assert!(catalog.entries.iter().any(|entry| {
         entry.id == "gaps-check" && entry.path == ["gaps", "check"]
+    }));
+    assert!(catalog.entries.iter().any(|entry| {
+        entry.id == "gaps-sync" && entry.path == ["gaps", "sync"]
     }));
     assert!(catalog.entries.iter().any(|entry| {
         entry.id == "albums-sync" && entry.path == ["albums", "sync"]

@@ -137,6 +137,9 @@ impl NativeCommand {
             NativeCommand::GapsOffer => {
                 crate::native::gap_notes::cli::offer_command()
             }
+            NativeCommand::GapsSync => {
+                crate::native::gap_notes::cli::sync_command()
+            }
             NativeCommand::Gcal => crate::native::gcal::cli::build_cli(),
             NativeCommand::Gkeep => crate::native::gkeep::cli::build_cli(),
             NativeCommand::Gmail => crate::native::gmail::cli::build_cli(),

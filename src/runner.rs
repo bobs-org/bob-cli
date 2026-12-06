@@ -826,6 +826,14 @@ const GAPS_MEMBERS: &[Member] = &[
             script_command: None,
         },
     },
+    Member {
+        name: "sync",
+        about: "Insert, prune, and re-pin empty gap bullets",
+        leaf: Leaf {
+            native_command: NativeCommand::GapsSync,
+            script_command: None,
+        },
+    },
 ];
 
 const GAPS_AFTER_HELP: &str = "\
@@ -842,6 +850,9 @@ Examples:
   bob gaps note -- lunch and pickup
   bob gaps note -a 1415 -- Slack rabbit hole
   bob gaps offer -l 12 -f json
+  bob gaps sync                    Insert and prune today's empty bullets
+  bob gaps sync -D yesterday -d    Preview another day
+  bob gaps sync -r 7d              Sync every existing daily note in a range
 
 See docs/gap-notes.md for the pin, writer, and JSON contracts.
 Run 'bob gaps <command> --help' for more information on a command.";
@@ -2971,6 +2982,7 @@ mod tests {
             NativeCommand::GapsList,
             NativeCommand::GapsNote,
             NativeCommand::GapsOffer,
+            NativeCommand::GapsSync,
             NativeCommand::Gcal,
             NativeCommand::Gkeep,
             NativeCommand::Gmail,

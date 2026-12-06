@@ -1,16 +1,16 @@
 //! Typed loader for the Rust-only follow conformance fixture.
 //!
 //! Contract: `docs/gap-notes.md` § Conformance vectors. The fixture owns
-//! two groups — `move` (writer reinsertion) and `follow` (planner cases)
-//! — with documented language-neutral schemas. The loader never silently
-//! skips unknown cases: unknown groups, runners, or modes are hard
-//! errors. The shared `vectors.json` stays untouched so the JavaScript
-//! twin can copy it byte for byte.
+//! three groups — `move` (writer reinsertion), `follow` (planner cases),
+//! and `sync` (empty-bullet planner) — with documented language-neutral
+//! schemas. The loader never silently skips unknown cases: unknown
+//! groups, runners, or modes are hard errors. The shared `vectors.json`
+//! stays untouched so the JavaScript twin can copy it byte for byte.
 
 use std::{collections::BTreeMap, path::PathBuf};
 
 /// Vector groups in document order.
-pub(crate) const FOLLOW_GROUP_ORDER: [&str; 2] = ["move", "follow"];
+pub(crate) const FOLLOW_GROUP_ORDER: [&str; 3] = ["move", "follow", "sync"];
 
 /// A single decoded fixture file: schema plus every group.
 #[derive(Debug, Clone, PartialEq)]
@@ -166,15 +166,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fixture_loads_with_two_groups() {
+    fn fixture_loads_with_three_groups() {
         let fixture = load_follow_fixture().expect("load follow fixture");
         assert_eq!(fixture.schema, 1);
+        assert_eq!(FOLLOW_GROUP_ORDER.len(), 3);
         for group in FOLLOW_GROUP_ORDER {
             assert!(
                 fixture.groups.contains_key(group),
                 "missing group {group}"
             );
         }
+        assert!(
+            !fixture.groups["sync"].is_empty(),
+            "sync group must carry cases"
+        );
     }
 
     #[test]

@@ -268,7 +268,7 @@ pub(crate) fn clear(note: &str, pin: u16) -> String {
 /// content holds no nonblank lines, mirroring the Snoozed writer: the
 /// heading and its blank content go together, and a section at EOF leaves
 /// no trailing blank lines behind.
-fn drop_empty_section(buf: &mut NoteBuf, header_at: usize) {
+pub(crate) fn drop_empty_section(buf: &mut NoteBuf, header_at: usize) {
     if !section_is_blank(&buf.lines, header_at) {
         return;
     }
@@ -332,7 +332,7 @@ fn is_other_h2(line: &str) -> bool {
 /// Sorted insert position for a new pin: before the first row on a later
 /// pin, else after the last row's subtree, else just under the heading
 /// (skipping one blank line so the row never hugs the heading).
-fn insert_index(
+pub(crate) fn insert_index(
     section: &parse::GapsSection,
     lines: &[String],
     pin: u16,
@@ -372,14 +372,19 @@ fn format_row(pin: u16, text: &str) -> String {
     format!("- **{:02}{:02}** {text}", pin / 60, pin % 60)
 }
 
-struct NoteBuf {
-    lines: Vec<String>,
+/// Canonical childless empty bullet: pin only, no trailing space.
+pub(crate) fn format_empty_row(pin: u16) -> String {
+    format!("- **{:02}{:02}**", pin / 60, pin % 60)
+}
+
+pub(crate) struct NoteBuf {
+    pub(crate) lines: Vec<String>,
     ending: String,
-    trailing: bool,
+    pub(crate) trailing: bool,
 }
 
 impl NoteBuf {
-    fn from(contents: &str) -> Self {
+    pub(crate) fn from(contents: &str) -> Self {
         let ending = if contents.contains("\r\n") {
             "\r\n".to_string()
         } else {
@@ -392,7 +397,24 @@ impl NoteBuf {
         }
     }
 
-    fn render(&self) -> String {
+    /// Create `## Gaps` at end of file and append empty bullets in pin
+    /// order, separated from the content above by one blank line.
+    pub(crate) fn append_empty_rows(&mut self, pins: &[u16]) {
+        while self.lines.last().is_some_and(|line| line.trim().is_empty()) {
+            self.lines.pop();
+        }
+        if !self.lines.is_empty() {
+            self.lines.push(String::new());
+        }
+        self.lines.push("## Gaps".to_string());
+        self.lines.push(String::new());
+        for pin in pins {
+            self.lines.push(format_empty_row(*pin));
+        }
+        self.trailing = true;
+    }
+
+    pub(crate) fn render(&self) -> String {
         if self.lines.is_empty() {
             return if self.trailing {
                 self.ending.clone()

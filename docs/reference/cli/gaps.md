@@ -20,6 +20,7 @@ Commands:
   list   List Gap Time and notes for one day (default)
   note   Write, replace, or clear one Gap Note
   offer  Client protocol: offer a Gap Note for a ledger line
+  sync   Insert, prune, and re-pin empty gap bullets
 
 Options:
   -h, --help  Print help
@@ -37,6 +38,9 @@ Examples:
   bob gaps note -- lunch and pickup
   bob gaps note -a 1415 -- Slack rabbit hole
   bob gaps offer -l 12 -f json
+  bob gaps sync                    Insert and prune today's empty bullets
+  bob gaps sync -D yesterday -d    Preview another day
+  bob gaps sync -r 7d              Sync every existing daily note in a range
 
 See docs/gap-notes.md for the pin, writer, and JSON contracts.
 Run 'bob gaps <command> --help' for more information on a command.
@@ -215,6 +219,50 @@ Examples:
   bob gaps offer -l 12 -f json
 
 Client protocol for Obsidian. It never writes. See docs/gap-notes.md.
+```
+
+## bob gaps sync
+
+Insert, prune, and re-pin empty gap bullets
+
+```text title="bob gaps sync --help"
+Keep childless empty gap bullets true to the ledger: insert a pin-only row at the start of each settled unnoted noteworthy gap, prune childless bullets that are stale, duplicate, or off-start, and drop an emptied ## Gaps heading. Today uses the today policy; past days use the past policy. A missing daily note is skipped in a range and refused for today or -D. Dry-run previews without writing.
+
+Usage: bob gaps sync [OPTIONS]
+
+Options:
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -D, --date <DAY>
+          Daily note: today, yesterday, YYYY-MM-DD, YYYYMMDD, or path
+
+  -d, --dry-run
+          Preview the write without changing the daily note
+
+  -f, --format <FORMAT>
+          Output format: human or json
+
+          [default: human]
+          [possible values: human, json]
+
+  -h, --help
+          Show help
+
+  -r, --range <RANGE>
+          Every existing daily note in a Stats range
+
+Examples:
+  \
+  bob gaps sync
+  \
+  bob gaps sync -D yesterday -d
+  \
+  bob gaps sync -r 2026-12-03..today
+  \
+  bob gaps sync -f json
+
+Inserts, prunes, and re-pins childless empty gap bullets. See docs/gap-notes.md.
 ```
 
 ## Related

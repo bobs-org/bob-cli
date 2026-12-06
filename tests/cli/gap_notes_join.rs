@@ -334,7 +334,7 @@ fn empty_bullets_are_additive_and_transformable() {
     assert_eq!(finding["code"], "stale_empty");
     assert_eq!(finding["severity"], "warning");
     assert_eq!(finding["at"], "08:30");
-    assert_eq!(finding["fix"], "bob gaps note -D 2026-12-01 -a 0830 -c");
+    assert_eq!(finding["fix"], "bob gaps sync -D 2026-12-01");
 
     // A note on the bullet's pin transforms it in place, keeping children.
     let noted = json(

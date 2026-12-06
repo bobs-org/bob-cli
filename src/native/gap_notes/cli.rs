@@ -1,4 +1,5 @@
-//! `bob gaps check`, `bob gaps list`, `bob gaps note`, and `bob gaps offer`.
+//! `bob gaps check`, `bob gaps list`, `bob gaps note`, `bob gaps offer`,
+//! and `bob gaps sync`.
 
 use std::{
     ffi::OsString,
@@ -19,6 +20,7 @@ use super::{
     join::{AttachedNote, Join},
     offer::{self, GapNoteOffer},
     parse::parse_all_sections,
+    sync::{self, SyncPlan, SyncSettings},
     GapNotesInputs,
 };
 use crate::native::{
@@ -34,6 +36,7 @@ const LIST_NAME: &str = "bob gaps list";
 const CHECK_NAME: &str = "bob gaps check";
 const NOTE_NAME: &str = "bob gaps note";
 const OFFER_NAME: &str = "bob gaps offer";
+const SYNC_NAME: &str = "bob gaps sync";
 const SCHEMA_VERSION: u32 = 1;
 
 const LIST_AFTER_HELP: &str = "\
@@ -66,6 +69,14 @@ Examples:\n  \\
   bob gaps offer -l 12\n  \\
   bob gaps offer -l 12 -f json\n\n\
 Client protocol for Obsidian. It never writes. See docs/gap-notes.md.";
+
+const SYNC_AFTER_HELP: &str = "\
+Examples:\n  \\
+  bob gaps sync\n  \\
+  bob gaps sync -D yesterday -d\n  \\
+  bob gaps sync -r 2026-12-03..today\n  \\
+  bob gaps sync -f json\n\n\
+Inserts, prunes, and re-pins childless empty gap bullets. See docs/gap-notes.md.";
 
 #[derive(Debug, Clone)]
 struct GapTarget {
@@ -274,6 +285,37 @@ struct OfferReport {
     offer: Option<GapNoteOffer>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct SyncAddedEntry {
+    at: String,
+    start: String,
+    end: String,
+    minutes: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct SyncPrunedEntry {
+    at: String,
+    reason: String,
+}
+
+#[derive(Debug, Serialize)]
+struct SyncDay {
+    date: String,
+    path: String,
+    changed: bool,
+    added: Vec<SyncAddedEntry>,
+    pruned: Vec<SyncPrunedEntry>,
+}
+
+#[derive(Debug, Serialize)]
+struct SyncReport {
+    schema_version: u32,
+    ok: bool,
+    dry_run: bool,
+    days: Vec<SyncDay>,
+}
+
 #[derive(Debug)]
 struct GapError {
     code: String,
@@ -464,6 +506,38 @@ pub(crate) fn run_offer(args: Vec<OsString>) -> i32 {
     }
 }
 
+pub(crate) fn run_sync(args: Vec<OsString>) -> i32 {
+    let mut command = sync_command();
+    let matches = match command.try_get_matches_from_mut(
+        iter::once(OsString::from(SYNC_NAME)).chain(args.iter().cloned()),
+    ) {
+        Ok(matches) => matches,
+        Err(error) => {
+            let json_mode = asks_for_json(&args);
+            let exit_code = error.exit_code();
+            print_clap_error(error, SYNC_NAME, json_mode);
+            return exit_code;
+        }
+    };
+    let json_mode = matches
+        .get_one::<String>("format")
+        .is_some_and(|format| format == "json");
+    match execute_sync(&matches) {
+        Ok(report) => {
+            if json_mode {
+                print_json(&report);
+            } else {
+                print_sync_human(&report);
+            }
+            0
+        }
+        Err(error) => {
+            print_error(&error, SYNC_NAME, json_mode);
+            error.exit_code
+        }
+    }
+}
+
 pub(crate) fn list_command() -> ClapCommand {
     ClapCommand::new(LIST_NAME)
         .about("List today's Gap Time and pinned notes (default)")
@@ -528,6 +602,26 @@ pub(crate) fn offer_command() -> ClapCommand {
         .after_help(OFFER_AFTER_HELP)
 }
 
+pub(crate) fn sync_command() -> ClapCommand {
+    ClapCommand::new(SYNC_NAME)
+        .about("Insert, prune, and re-pin empty gap bullets")
+        .long_about(
+            "Keep childless empty gap bullets true to the ledger: insert a pin-only row at the start of each settled unnoted noteworthy gap, prune childless bullets that are stale, duplicate, or off-start, and drop an emptied ## Gaps heading. Today uses the today policy; past days use the past policy. A missing daily note is skipped in a range and refused for today or -D. Dry-run previews without writing.",
+        )
+        .disable_help_flag(true)
+        .arg(bob_dir_arg())
+        .arg(date_arg().conflicts_with("range"))
+        .arg(dry_run_arg())
+        .arg(format_arg())
+        .arg(help_arg())
+        .arg(
+            range_arg()
+                .help("Every existing daily note in a Stats range")
+                .conflicts_with("date"),
+        )
+        .after_help(SYNC_AFTER_HELP)
+}
+
 fn execute_offer(matches: &ArgMatches) -> Result<OfferReport, GapError> {
     let now = bob_env::current_datetime();
     let today = now.date();
@@ -564,6 +658,124 @@ fn execute_offer(matches: &ArgMatches) -> Result<OfferReport, GapError> {
         threshold_minutes: threshold,
         offer,
     })
+}
+
+fn execute_sync(matches: &ArgMatches) -> Result<SyncReport, GapError> {
+    let now = bob_env::current_datetime();
+    let today = now.date();
+    let vault = bob_dir(matches);
+    let dry_run = matches.get_flag("dry-run");
+    let require_existing = matches.get_one::<String>("range").is_none();
+    let dates = if let Some(range) = matches.get_one::<String>("range") {
+        range_dates(&vault, range, today, now)?
+    } else {
+        vec![resolve_day(matches, today)?]
+    };
+    let gaps = config::load_gaps_config(&config::config_path())
+        .map_err(|error| GapError::new("config", error.to_string()))?;
+    let settings = SyncSettings {
+        track_empty: gaps.track_empty,
+        note_prompt: gaps.note_prompt,
+    };
+    let threshold = settings.threshold();
+    let mut days = Vec::new();
+    for date in dates {
+        let relative = NoteSubject::day_path(date);
+        let path = vault.join(&relative);
+        let contents = match fs::read_to_string(&path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if require_existing {
+                    return Err(GapError::new(
+                        "no_daily_note",
+                        format!(
+                            "daily note does not exist: {}",
+                            path.display()
+                        ),
+                    ));
+                }
+                continue;
+            }
+            Err(error) => {
+                return Err(GapError::io(format!(
+                    "read {}: {error}",
+                    path.display()
+                )));
+            }
+        };
+        let (day, _, _) = read_day(&contents, date, today, now, threshold);
+        let planned = sync::plan(&contents, &day, settings);
+        commit_note(&path, &contents, &planned.updated, dry_run)?;
+        days.push(sync_day_entry(date, &relative, &planned));
+    }
+    Ok(SyncReport {
+        schema_version: SCHEMA_VERSION,
+        ok: true,
+        dry_run,
+        days,
+    })
+}
+
+fn range_dates(
+    vault: &Path,
+    range: &str,
+    today: NaiveDate,
+    now: chrono::NaiveDateTime,
+) -> Result<Vec<NaiveDate>, GapError> {
+    let mut request =
+        stats::StatsRequest::new(vault.to_path_buf(), config::config_path())
+            .with_now(now);
+    request.range = Some(range.to_string());
+    request.selection = MetricSelection::Overview;
+    let report = stats::compute(&request).map_err(|error| {
+        GapError::new("range_invalid", error.to_string())
+            .with_hint("use a Stats range such as 7d, 4w, all, or START..END")
+    })?;
+    let mut dates = Vec::new();
+    if report.range.days > 0 {
+        let mut date = report.range.start;
+        while date <= report.range.end {
+            dates.push(date);
+            let Some(next) = date.succ_opt() else {
+                break;
+            };
+            date = next;
+        }
+    }
+    if report.range.includes_today && !dates.contains(&today) {
+        dates.push(today);
+    }
+    Ok(dates)
+}
+
+fn sync_day_entry(
+    date: NaiveDate,
+    relative: &Path,
+    planned: &SyncPlan,
+) -> SyncDay {
+    SyncDay {
+        date: date.format("%Y-%m-%d").to_string(),
+        path: relative.to_string_lossy().replace('\\', "/"),
+        changed: !planned.is_noop(),
+        added: planned
+            .added
+            .iter()
+            .map(|added| SyncAddedEntry {
+                at: format_hhmm(added.at),
+                start: format_hhmm(added.start),
+                end: format_hhmm(added.end),
+                minutes: added.minutes,
+            })
+            .collect(),
+        pruned: planned
+            .pruned
+            .iter()
+            .map(|pruned| SyncPrunedEntry {
+                at: format_hhmm(pruned.at),
+                reason: pruned.reason.to_string(),
+            })
+            .collect(),
+    }
 }
 
 fn execute_list(matches: &ArgMatches) -> Result<ListReport, GapError> {
@@ -686,31 +898,7 @@ fn execute_check(matches: &ArgMatches) -> Result<CheckReport, GapError> {
     let today = now.date();
     let vault = bob_dir(matches);
     let dates = if let Some(range) = matches.get_one::<String>("range") {
-        let mut request =
-            stats::StatsRequest::new(vault.clone(), config::config_path())
-                .with_now(now);
-        request.range = Some(range.clone());
-        request.selection = MetricSelection::Overview;
-        let report = stats::compute(&request).map_err(|error| {
-            GapError::new("range_invalid", error.to_string()).with_hint(
-                "use a Stats range such as 7d, 4w, all, or START..END",
-            )
-        })?;
-        let mut dates = Vec::new();
-        if report.range.days > 0 {
-            let mut date = report.range.start;
-            while date <= report.range.end {
-                dates.push(date);
-                let Some(next) = date.succ_opt() else {
-                    break;
-                };
-                date = next;
-            }
-        }
-        if report.range.includes_today && !dates.contains(&today) {
-            dates.push(today);
-        }
-        dates
+        range_dates(&vault, range, today, now)?
     } else {
         vec![resolve_day(matches, today)?]
     };
@@ -902,7 +1090,7 @@ fn check_findings(
         for bullet in &join.stale_empty {
             let reason = bullet.reason.as_str();
             let fix = stale_empty_fix(sections, bullet)
-                .map(|()| fix_clear_command(date, today, bullet.at, vault));
+                .map(|()| fix_sync_command(date, today, vault));
             let message = match fix {
                 Some(_) => format!("stale empty bullet ({reason})"),
                 None if bullet.has_children => format!(
@@ -1028,10 +1216,10 @@ fn unwritable_reason(
     "row is not in the first ## Gaps section"
 }
 
-/// Whether `bob gaps note -a PIN -c` safely clears a stale empty bullet:
-/// it holds no children, lives in the first section, and no authored
-/// Note owns the pin (clearing must never delete prose). Childless
-/// duplicates converge one `check` run at a time, so they still qualify.
+/// Whether `bob gaps sync` can address this stale empty bullet: it holds
+/// no children, lives in the first section, and no authored Note owns
+/// the pin. The check offers the day-level sync command, never a
+/// per-pin clear.
 fn stale_empty_fix(
     sections: &[super::parse::GapsSection],
     bullet: &super::join::StaleEmpty,
@@ -1145,6 +1333,19 @@ fn fix_clear_command(
         command.push_str(&format!(" -D {}", date.format("%Y-%m-%d")));
     }
     command.push_str(&format!(" -a {} -c", compact_hhmm(&format_hhmm(at))));
+    command
+}
+
+fn fix_sync_command(
+    date: NaiveDate,
+    today: NaiveDate,
+    vault: Option<&Path>,
+) -> String {
+    let mut command = String::from("bob gaps sync");
+    command.push_str(&vault_flag(vault));
+    if date != today {
+        command.push_str(&format!(" -D {}", date.format("%Y-%m-%d")));
+    }
     command
 }
 
@@ -1824,6 +2025,53 @@ fn print_offer_human(report: &OfferReport) {
     }
 }
 
+fn print_sync_human(report: &SyncReport) {
+    let styler = Styler::detect();
+    println!("{}", styler.success_prefix(report.dry_run));
+    let show_dates = report.days.len() > 1;
+    let mut added = 0_usize;
+    let mut pruned = 0_usize;
+    let mut changed = 0_usize;
+    for day in &report.days {
+        added += day.added.len();
+        pruned += day.pruned.len();
+        if day.changed {
+            changed += 1;
+        }
+        if !day.changed {
+            continue;
+        }
+        if show_dates {
+            println!("{}", styler.bold(&day.date));
+        }
+        for bullet in &day.added {
+            let line = format!(
+                "+ {} needs note · {}–{} · {}",
+                bullet.at,
+                bullet.start,
+                bullet.end,
+                format_minutes(bullet.minutes)
+            );
+            println!("{}", styler.green(&line));
+        }
+        for bullet in &day.pruned {
+            let line = format!("− {} pruned ({})", bullet.at, bullet.reason);
+            println!("{}", styler.dim(&line));
+        }
+    }
+    if changed == 0 {
+        println!("{}", styler.dim("no empty-bullet changes"));
+        return;
+    }
+    println!(
+        "{}",
+        styler.dim(&format!(
+            "{added} added · {pruned} pruned · {changed} day{}",
+            if changed == 1 { "" } else { "s" }
+        ))
+    );
+}
+
 fn print_check_human(report: &CheckReport, is_range: bool) {
     let styler = Styler::detect();
     if is_range {
@@ -2410,14 +2658,17 @@ mod tests {
         let check = check_command();
         let note = note_command();
         let offer = offer_command();
+        let sync = sync_command();
         list.clone().debug_assert();
         check.clone().debug_assert();
         note.clone().debug_assert();
         offer.clone().debug_assert();
+        sync.clone().debug_assert();
         assert_eq!(list.get_name(), LIST_NAME);
         assert_eq!(check.get_name(), CHECK_NAME);
         assert_eq!(note.get_name(), NOTE_NAME);
         assert_eq!(offer.get_name(), OFFER_NAME);
+        assert_eq!(sync.get_name(), SYNC_NAME);
         assert!(list
             .get_arguments()
             .any(|arg| arg.get_long() == Some("range")));
@@ -2432,6 +2683,13 @@ mod tests {
         assert!(offer
             .get_arguments()
             .any(|arg| arg.get_short() == Some('l')));
+        assert!(sync
+            .get_arguments()
+            .any(|arg| arg.get_long() == Some("dry-run")
+                && arg.get_short() == Some('d')));
+        assert!(sync
+            .get_arguments()
+            .any(|arg| arg.get_long() == Some("range")));
     }
 
     #[test]

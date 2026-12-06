@@ -365,7 +365,11 @@ exit 2 before mutation. See [Snoozed tasks](../snooze.md).
 
 ### `gaps`
 
-`gaps.note_prompt` is `1`–`240` or `off` (default `15`). See [Gap Notes](../gap-notes.md).
+`gaps.note_prompt` is `1`–`240` or `off` (default `15`).
+`gaps.track_empty` is `true` or `false` (default `true`). When false, or
+when `note_prompt` is `off`, writers insert no new empty gap bullets; an
+explicit `bob gaps sync` still prunes childless ones. See [Gap
+Notes](../gap-notes.md).
 
 ### `tick`
 

@@ -20,19 +20,21 @@ notes below). When nothing of its stretch is left, the note is spent:
 kept, shown muted, never deleted.
 
 This page is the contract. The Rust side is `src/native/gap_notes/`
-(`parse.rs`, `write.rs`, `join.rs`, `follow.rs`, `insight.rs`, `offer.rs`,
-`cli.rs`, `vectors.rs`, and `follow_vectors.rs`). The grammar owns the
-section grammar and row writer; the read-time join attaches pins to the
-day's `DaySpan` and publishes notes on every `day_span` producer. The
-follow engine moves covered notes forward to the rest of their stretch.
-The offer engine decides when a start, unplaced `x=` tail record, or late
-close earns a Gap Note card. `bob gaps` lists and writes notes, and Log
-Recall indexes their phrases in the `gap` kind. Remaining painted surfaces
-land in later phases. The machine-readable parity vectors live in
-`tests/fixtures/gap_notes/vectors.json`: Rust runs `rows`, `write`,
-`join`, and `offer`; the JavaScript twin in bob-ledger-tools runs `rows`
-and `write` verbatim. The Rust-only follow vectors live in
-`tests/fixtures/gap_notes/follow_vectors.json` (`move` and `follow`).
+(`parse.rs`, `write.rs`, `join.rs`, `follow.rs`, `sync.rs`, `insight.rs`,
+`offer.rs`, `cli.rs`, `vectors.rs`, and `follow_vectors.rs`). The grammar
+owns the section grammar and row writer; the read-time join attaches pins
+to the day's `DaySpan` and publishes notes on every `day_span` producer.
+The follow engine moves covered notes forward to the rest of their
+stretch. The empty-bullet planner inserts, prunes, and re-pins childless
+Empty rows. The offer engine decides when a start, unplaced `x=` tail
+record, or late close earns a Gap Note card. `bob gaps` lists and writes
+notes, and Log Recall indexes their phrases in the `gap` kind. Remaining
+painted surfaces land in later phases. The machine-readable parity
+vectors live in `tests/fixtures/gap_notes/vectors.json`: Rust runs
+`rows`, `write`, `join`, and `offer`; the JavaScript twin in
+bob-ledger-tools runs `rows` and `write` verbatim. The Rust-only follow
+vectors live in `tests/fixtures/gap_notes/follow_vectors.json` (`move`,
+`follow`, and `sync`).
 
 ## Row grammar
 
@@ -118,13 +120,58 @@ bullets never enter `attached`, `live`, `covered`, `outside`, `noted`,
 without bullets. Wording is "needs a note" / "unnoted": never "missing",
 never red.
 
+Childless Empty bullets are Bob-owned scaffolding. The pure planner in
+`sync.rs` keeps them true to the ledger:
+
+- **Desired pins** are the start of each settled gap that is at least the
+  threshold, has no attached authored note, and holds no Empty bullet
+  with children. The set is empty when `gaps.track_empty` is false or
+  `gaps.note_prompt` is `off`.
+- **Prune** childless Empty rows in the first `## Gaps` section whose pin
+  is not desired, including stale, duplicate, and off-start rows. A
+  re-pin is a prune plus an insert. Empty rows with children, Note rows,
+  malformed rows, and rows in later duplicate sections are never moved
+  or deleted.
+- **Insert** missing desired pins as `- **HHMM**` in pin order, using the
+  same `insert_index` and lazy section creation as `upsert`. Skip a pin
+  any remaining row already holds. Writers emit four digits.
+- Drop the heading when the first section is left with no nonblank
+  lines. Preserve CRLF/LF and the original final-newline state. The
+  planner is idempotent and never creates a daily note.
+
+`bob gaps sync [-b DIR] [-D DAY | -r RANGE] [-d] [-f human|json]` runs
+that planner. Today is the default; `-D` is one existing daily note; `-r`
+walks every existing daily note in a Stats range. Today uses the today
+policy at now; past days use `DaySpanPolicy::past`. Each changed day is
+written with the same preimage-checked atomic write `bob gaps note` uses
+(`stale_note` on a racing edit). `-d` previews.
+
+Human output prints `+ HH:MM needs note · HH:MM–HH:MM · duration` for
+each insert and `− HH:MM pruned (reason)` for each prune, then a
+summary. JSON `schema_version: 1` is
+`{ok, dry_run, days: [{date, path, changed, added, pruned}]}`.
+
+Read-side classification ignores `track_empty`. With tracking off, an
+explicit `bob gaps sync` only prunes childless bullets — the cleanup
+path for opting out.
+
+| Writer | When | Days |
+| --- | --- | --- |
+| `bob gaps sync` | explicit | today, `-D`, or `-r` existing notes |
+| capture | next phase | today |
+| `bob task reconcile` | next phase | today |
+| `bob gcal sync` | next phase | today and yesterday |
+
 ## Configuration
 
 A new `gaps:` namespace takes `note_prompt: 15` (whole minutes 1–240, or
-`off`). The value is the floor for note offers, ghost rows, `-u`, and
-`noteworthy`. With `off`, offers stop and the read-time rules fall back
-to the five-minute numbering rule. Invalid values exit 2 before mutation,
-naming `gaps.note_prompt` like other config errors. See [Bob
+`off`) and `track_empty: true` (boolean). `note_prompt` is the floor for
+note offers, ghost rows, `-u`, `noteworthy`, and new empty bullets. With
+`off`, offers stop, the read-time rules fall back to the five-minute
+numbering rule, and writers insert no new empty bullets. `track_empty:
+false` is the same insert opt-out without disabling offers. Invalid
+values exit 2 before mutation, naming `gaps.note_prompt` or
+`gaps.track_empty` like other config errors. See [Bob
 configuration](reference/configuration.md#gaps).
 
 ## CLI
@@ -150,9 +197,9 @@ Row errors name the line and require a hand edit. `future`, `too_long`,
 duplicate-pin, malformed, and indented-row findings are errors. Reconcile
 moves today's proven notes on its next run. Needs-note bullets are counted
 in `counts.empty` and are not findings. Each stale bullet is a
-`stale_empty` warning naming its reason, with the exact clear command for
-childless first-section rows and a hand-edit hint for rows with children
-or prose on the pin.
+`stale_empty` warning naming its reason, with `bob gaps sync [-b DIR]
+[-D DAY]` for childless first-section rows and a hand-edit hint for rows
+with children or prose on the pin.
 
 `bob gaps` and `bob gaps list` show the selected daily note's colored
 timeline ribbon and one row per settled gap, plus today's live open tail.
@@ -195,6 +242,9 @@ previews without writing. `-D/--date DAY` enables past-day notes.
 subtree to a free pin inside a gap. It cannot be combined with clear or
 TEXT. `-d/--dry-run` previews the move. A successful JSON receipt adds
 `moved_from`; other note operations omit it.
+
+`bob gaps sync [-b DIR] [-D DAY | -r RANGE] [-d] [-f human|json]` keeps
+childless empty bullets true to the ledger. See Empty gap bullets above.
 
 The writer reports `gap_note_pin_covered`, `gap_note_outside_span`,
 `gap_note_future`, `gap_note_empty`, `gap_note_multiline`,
@@ -433,12 +483,16 @@ language-neutral schemas (`schemas` in the fixture file):
   already-noted gap, a late close that offers the open tail, an on-time
   close, an unplaced `x=` stack, latest-end wins, and `off`.
 
-`tests/fixtures/gap_notes/follow_vectors.json` owns two Rust-only groups:
+`tests/fixtures/gap_notes/follow_vectors.json` owns three Rust-only groups:
 
 - `move`: `move_pin` reinsertion — sorted moves up and down, children
   kept, CRLF, `missing`, `taken`, and the no-op.
 - `follow`: the planner — every worked-example row, plus duplicate pins,
   a row in a duplicate section, a past-day repair, and idempotence.
+- `sync`: the empty-bullet planner — no-section create, 14m vs 15m, a
+  mid-gap note, a head-fill re-pin, a whole-fill heading drop, children
+  surviving, duplicate Empty rows, the live tail never stored, tracking
+  off pruning only, idempotence, CRLF, and an off-start re-pin.
 
 Both typed loaders (`vectors.rs`, `follow_vectors.rs`) reject unknown
 groups, runners, and modes instead of skipping them. Do not add groups to
@@ -447,5 +501,5 @@ byte and its loader may reject unknown groups.
 
 Plugins copy the fixture byte-for-byte into their
 `scripts/fixtures/gap_notes/` and run the `rows` and `write` groups
-verbatim. The `join`, `offer`, `move`, and `follow` groups are Rust-only
+verbatim. The `join`, `offer`, `move`, `follow`, and `sync` groups are Rust-only
 until later plugins phases.
