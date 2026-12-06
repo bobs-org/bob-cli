@@ -845,6 +845,7 @@ fn op_to_json(op: &Op) -> Value {
             kind,
             list,
             suggest,
+            description,
             position,
             choices,
             restore_key,
@@ -859,6 +860,12 @@ fn op_to_json(op: &Op) -> Value {
             }
             if *suggest {
                 payload["suggest"] = Value::Bool(true);
+            }
+            if let Some(description) = description {
+                payload["description"] =
+                    description.as_ref().map_or(Value::Null, |description| {
+                        Value::String(description.clone())
+                    });
             }
             if let Some(position) = position {
                 payload["position"] = Value::from(*position as u64);

@@ -2619,6 +2619,71 @@ fn show_type_only_json_stays_schema_shaped() {
 }
 
 #[test]
+fn show_type_only_undescribed_fields_keep_the_existing_layout() {
+    let fixture = show_fixture();
+    let output = show_record(&fixture, &["show", "restaurant"]);
+    assert_success(&output);
+    let text = stdout(&output);
+    let fields = text
+        .split_once("\n\nFields\n")
+        .map(|(_, fields)| fields)
+        .expect("Fields section");
+    assert_eq!(
+        fields,
+        concat!(
+            "  ▾ Status (choices, required)\n",
+            "    to_try · To try  liked · Liked\n",
+            "  Aa Category (text, required)\n",
+            "  Aa Location (text, optional)\n",
+            "  Aa Tags (text, optional, list)\n",
+            "  # Rating (number, optional)\n",
+            "\nCommon values\n",
+        )
+    );
+}
+
+#[test]
+fn show_type_only_prints_field_and_nested_choice_descriptions() {
+    let fixture = show_fixture();
+    let described = SHOW_ALBUM.replace(
+        concat!(
+            "    status:\n",
+            "      required: true\n",
+            "      values:\n",
+            "        to_try: \"To try\"\n",
+            "        liked: \"Liked\"\n",
+        ),
+        concat!(
+            "    status:\n",
+            "      required: true\n",
+            "      description: Whether we've eaten here and whether we'd go back.\n",
+            "      values:\n",
+            "        to_try:\n",
+            "          label: To try\n",
+            "          description: Somewhere we want to eat but have not yet.\n",
+            "        liked:\n",
+            "          label: Liked\n",
+            "          parent: to_try\n",
+            "          description: We ate here and would happily return.\n",
+        ),
+    );
+    write_file(&fixture.vault.join("eat.md"), &described);
+
+    let output = show_record(&fixture, &["show", "restaurant"]);
+    assert_success(&output);
+    let text = stdout(&output);
+    assert!(
+        text.contains(concat!(
+            "  ▾ Status (choices, required)\n",
+            "      Whether we've eaten here and whether we'd go back.\n",
+            "        to_try · To try — Somewhere we want to eat but have not yet.\n",
+            "          liked · Liked — We ate here and would happily return.\n",
+        )),
+        "{text}"
+    );
+}
+
+#[test]
 fn show_one_record_reports_typed_properties_identity_and_fingerprint() {
     let fixture = show_fixture();
     write_show_record(

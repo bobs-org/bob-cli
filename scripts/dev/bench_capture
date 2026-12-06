@@ -115,6 +115,7 @@ LANES = (
     CaptureLane("complete-colon", "complete", sigil=":"),
     CaptureLane("complete-slash", "complete", "goto"),
     CaptureLane("complete-at", "complete", sigil="@"),
+    CaptureLane("complete-field-key", "complete-field-key", "field_key"),
     CaptureLane("complete-caret", "complete", sigil="^"),
     CaptureLane("complete-amp", "complete", sigil="&"),
     CaptureLane("complete-tilde", "complete", sigil="~"),
@@ -171,6 +172,7 @@ class DiscoveredDrafts:
     star: str
     goto: str
     route: str
+    field_key: str
     block_id: str
     type_name: str
     pomodoro_name: str
@@ -536,6 +538,8 @@ def lane_argv(lane: CaptureLane, drafts: DiscoveredDrafts) -> Tuple[str, ...]:
     draft = getattr(drafts, lane.draft_attr) if lane.draft_attr else None
     if lane.kind == "complete":
         return complete_argv(lane.sigil or draft or "")
+    if lane.kind == "complete-field-key":
+        return complete_argv(drafts.field_key)
     if lane.kind == "rewrite":
         return rewrite_argv(draft or REWRITE_DRAFT)
     if lane.kind == "parse":
@@ -550,6 +554,8 @@ def lane_argv(lane: CaptureLane, drafts: DiscoveredDrafts) -> Tuple[str, ...]:
 
 
 def lane_needs(lane: CaptureLane) -> Tuple[str, ...]:
+    if lane.name == "complete-field-key":
+        return ("field_key",)
     if lane.draft_attr == "typed":
         return ("type_name",)
     if lane.draft_attr == "routed":
@@ -578,6 +584,7 @@ def discover_drafts(
     pomodoro_name = ""
     link = ""
     goto = ""
+    field_key = ""
 
     def load_payload(draft: str) -> dict:
         result, _ = complete(
@@ -603,6 +610,19 @@ def discover_drafts(
             route, block_id, link = found
     if "route" in needed and not route:
         route = pick_route(load("@")) or ""
+    if "field_key" in needed:
+        record_route = next(
+            (
+                str(row.get("route", "")).strip().lstrip("@")
+                for row in load("@")
+                if row.get("kind") == "record"
+                and isinstance(row.get("route"), str)
+                and row.get("route", "").strip()
+            ),
+            "",
+        )
+        if record_route:
+            field_key = f"@{record_route}\n- "
     if "type_name" in needed:
         type_name = first_string(load("#"), "replacement", "key", "name") or ""
         if type_name.startswith("#"):
@@ -640,6 +660,8 @@ def discover_drafts(
         missing.append("task id from capture-complete : or +")
     if "goto" in needed and not goto:
         missing.append("task_goto sigil from capture-complete / or \\")
+    if "field_key" in needed and not field_key:
+        missing.append("record route from capture-complete @")
     if missing:
         raise BenchError(
             "could not discover vault-specific capture ids ("
@@ -663,6 +685,7 @@ def discover_drafts(
         star=STAR_DRAFT,
         goto=goto or "/",
         route=route,
+        field_key=field_key,
         block_id=block_id,
         type_name=type_name,
         pomodoro_name=pomodoro_name,
@@ -710,7 +733,7 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "Lanes: parse-plain, parse-typed, parse-link, complete-hash, "
             "complete-eq, complete-plus, complete-colon, complete-slash, "
-            "complete-at, complete-caret, complete-amp, complete-tilde, "
+            "complete-at, complete-field-key, complete-caret, complete-amp, complete-tilde, "
             "complete-bang, complete-star, complete-wikilink-task, "
             "complete-wikilink-note, rewrite-alias, dry-run-plain, "
             "dry-run-routed, dry-run-typed, dry-run-start, dry-run-link, "

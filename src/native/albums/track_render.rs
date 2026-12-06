@@ -2476,6 +2476,37 @@ mod tests {
     }
 
     #[test]
+    fn field_description_does_not_change_stored_track_bytes() {
+        let plain = album(ZETTEL_ALBUM, "sase_blog_zettel.md");
+        let described_text = ZETTEL_ALBUM.replace(
+            "    claim: {label: Claim}\n",
+            "    claim: {label: Claim, description: State one claim in your own words.}\n",
+        );
+        let described = album(&described_text, "sase_blog_zettel.md");
+        let plain_type = plain.record_type.as_ref().unwrap();
+        let described_type = described.record_type.as_ref().unwrap();
+        let track = membership("section", "memory", "🧠 Memory", &[]);
+        let tracks = [track.clone()];
+        let plain_bytes = render_track(
+            &plain,
+            plain_type,
+            &track,
+            &HashMap::new(),
+            &tracks,
+            &[],
+        );
+        let described_bytes = render_track(
+            &described,
+            described_type,
+            &track,
+            &HashMap::new(),
+            &tracks,
+            &[],
+        );
+        assert_eq!(described_bytes, plain_bytes);
+    }
+
+    #[test]
     fn invalid_description_renders_byte_identical_to_undescribed() {
         let invalid = concat!(
             "---\n",

@@ -237,9 +237,15 @@ fn record_sets(context: &Context) -> Vec<String> {
     let folder = catalog.folder(&record_type.dir).clone();
     let mut lines = Vec::new();
     for field in &record_type.fields {
+        let mut field_detail =
+            format!("{} · {}", field.label, field.kind.kind_name());
+        if let Some(description) = field.description.as_deref() {
+            field_detail.push_str(" — ");
+            field_detail.push_str(description);
+        }
         let key_line = protocol::candidate_line(
             OsStr::new(&format!("{}=", field.key)),
-            &format!("{} · {}", field.label, field.kind.kind_name()),
+            &field_detail,
             "record fields",
             true,
         );
@@ -795,11 +801,13 @@ record:
   fields:
     category:
       label: Category
+      description: Choose what we go there for; cuisine beats format.
       values:
         coffee:
           label: Coffee
           description: Drinks and sweets.
         dinner: Dinner
+    location: {}
 ---
 # Eat
 "#,
@@ -814,6 +822,20 @@ record:
             record_type: Some("meal".to_owned()),
         };
         let lines = record_sets(&context);
+        assert!(
+            lines.iter().any(|line| {
+                line.starts_with(
+                    "category=\tCategory · choices — Choose what we go there for; cuisine beats format.\t",
+                )
+            }),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("location=\tLocation · text\t")),
+            "{lines:?}"
+        );
         assert!(
             lines.iter().any(|line| {
                 line.starts_with(

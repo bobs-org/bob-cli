@@ -2301,22 +2301,46 @@ fn print_show(
             if field.list { ", list" } else { "" },
             default
         );
+        if let Some(description) = value["description"].as_str() {
+            println!("      {}", styler.dim(description));
+        }
         if let Some(choices) = value["choices"]
             .as_array()
             .filter(|choices| !choices.is_empty())
         {
-            let display = choices
+            if choices
                 .iter()
-                .map(|choice| {
-                    format!(
-                        "{} · {}",
-                        choice["value"].as_str().unwrap_or(""),
-                        choice["label"].as_str().unwrap_or("")
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("  ");
-            println!("    {display}");
+                .any(|choice| choice["description"].as_str().is_some())
+            {
+                let schema_choices = match &field.kind {
+                    FieldKind::Choices(choices) => choices.as_slice(),
+                    _ => &[],
+                };
+                for choice in choices {
+                    let key = choice["value"].as_str().unwrap_or("");
+                    let label = choice["label"].as_str().unwrap_or("");
+                    let depth = record_choice_depth(schema_choices, key);
+                    let mut display = format!("{key} · {label}");
+                    if let Some(description) = choice["description"].as_str() {
+                        display.push_str(" — ");
+                        display.push_str(&styler.dim(description));
+                    }
+                    println!("{}{display}", " ".repeat(8 + depth * 2));
+                }
+            } else {
+                let display = choices
+                    .iter()
+                    .map(|choice| {
+                        format!(
+                            "{} · {}",
+                            choice["value"].as_str().unwrap_or(""),
+                            choice["label"].as_str().unwrap_or("")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("  ");
+                println!("    {display}");
+            }
         }
     }
     let suggestions: Vec<_> = record_type
@@ -2346,6 +2370,26 @@ fn print_show(
             }
         }
     }
+}
+
+fn record_choice_depth(
+    choices: &[super::schema::RecordChoice],
+    value: &str,
+) -> usize {
+    let mut depth = 0;
+    let mut current = choices.iter().find(|choice| choice.value == value);
+    while depth < choices.len() {
+        let Some(parent) = current.and_then(|choice| choice.parent.as_deref())
+        else {
+            break;
+        };
+        depth += 1;
+        current = choices.iter().find(|choice| choice.value == parent);
+        if current.is_none() {
+            break;
+        }
+    }
+    depth
 }
 
 fn print_check(payload: &Value, format: OutputFormat) {

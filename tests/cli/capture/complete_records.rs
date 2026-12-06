@@ -55,6 +55,7 @@ fn write_records_config(temp: &TempDir) -> std::path::PathBuf {
             "  label: Restaurant\n",
             "  fields:\n",
             "    status:\n",
+            "      description: Whether we've eaten here yet and whether we'd go back.\n",
             "      required: true\n",
             "      values:\n",
             "        to_try: To try\n",
@@ -198,6 +199,37 @@ fn capture_complete_record_route_offers_new_restaurant() {
         .as_str()
         .unwrap()
         .starts_with("🍽️ New restaurant · "));
+}
+
+#[test]
+fn capture_complete_field_menu_includes_only_present_descriptions() {
+    let (_temp, vault, config) = fixture();
+    let draft = "Ramen Nagi @eat/\n- ";
+    let output = complete(&vault, &config, draft.len(), draft, &[]);
+    assert_success(&output);
+    let payload = json_output(&output);
+    assert_eq!(payload["context"], "record_field");
+    let candidates = payload["candidates"].as_array().expect("candidates");
+    let status = candidates
+        .iter()
+        .find(|candidate| candidate["key"] == "status")
+        .expect("status field");
+    assert_eq!(
+        status["description"],
+        "Whether we've eaten here yet and whether we'd go back."
+    );
+    assert_eq!(status["replacement"], "status:: ");
+    let category = candidates
+        .iter()
+        .find(|candidate| candidate["key"] == "category")
+        .expect("category field");
+    assert!(category.get("description").is_none(), "{category}");
+    assert_eq!(category["replacement"], "category:: ");
+    assert!(
+        candidates.iter().position(|row| row["key"] == "status")
+            < candidates.iter().position(|row| row["key"] == "category"),
+        "descriptions do not change schema order: {candidates:?}"
+    );
 }
 
 #[test]

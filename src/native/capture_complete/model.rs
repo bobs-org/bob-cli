@@ -270,6 +270,8 @@ pub(super) struct RecordFieldCandidate {
     pub(super) key: String,
     pub(super) label: String,
     pub(super) kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) description: Option<String>,
     pub(super) required: bool,
     pub(super) list: bool,
     #[serde(skip_serializing_if = "is_false")]
@@ -346,7 +348,7 @@ pub(super) struct RecordCompletionMeta {
     pub(super) emoji: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) field: Option<String>,
-    /// Optional how-to-choose rule for the selected field.
+    /// Optional description for the selected field.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) field_description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

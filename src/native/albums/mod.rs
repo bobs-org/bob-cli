@@ -769,9 +769,10 @@ fn outline_invalid_findings(
     out
 }
 
-/// Choice and field description warnings. Missing descriptions are one
-/// finding per Choices field; long and invalid descriptions are one finding
-/// per offending choice or field. None of these findings are errors.
+/// Choice and field description warnings. Missing choice descriptions are one
+/// finding per Choices field; missing field descriptions are one finding per
+/// album. Long and invalid descriptions are one finding per offending choice
+/// or field. None of these findings are errors.
 fn description_findings(
     declaration: &AlbumDeclaration,
     line_by_path: &HashMap<String, usize>,
@@ -781,7 +782,11 @@ fn description_findings(
     };
     let path = &declaration.path;
     let mut out = Vec::new();
+    let mut missing_fields = Vec::new();
     for field in &record_type.fields {
+        if field.description.is_none() {
+            missing_fields.push(field.key.as_str());
+        }
         if let Some(raw) = field.description.as_deref() {
             if description_is_invalid_sentinel(raw) {
                 out.push(finding(
@@ -868,6 +873,23 @@ fn description_findings(
             format!(
                 "field {:?} has {count} {noun} without a description ({listed}); add one sentence{each}: what qualifies, and how it differs from its neighbours",
                 field.key
+            ),
+        ));
+    }
+    if !missing_fields.is_empty() {
+        let first = missing_fields[0];
+        let count = missing_fields.len();
+        let noun = if count == 1 { "field" } else { "fields" };
+        let verb = if count == 1 { "has" } else { "have" };
+        out.push(finding(
+            "album_field_description_missing",
+            AlbumIssueSeverity::Warning,
+            path,
+            description_line(line_by_path, first, None),
+            Some("record.fields".to_owned()),
+            format!(
+                "{count} {noun} {verb} no description ({}); add one sentence each: what belongs in the field and how to decide it",
+                missing_fields.join(", ")
             ),
         ));
     }
@@ -2455,6 +2477,19 @@ mod tests {
         );
         assert!(tracks_findings(&missing, "album_field_description_invalid")
             .is_empty());
+        let missing_fields =
+            tracks_findings(&missing, "album_field_description_missing");
+        assert_eq!(missing_fields.len(), 1);
+        assert_eq!(missing_fields[0].severity, AlbumIssueSeverity::Warning);
+        assert_eq!(missing_fields[0].line_number, Some(6));
+        assert_eq!(
+            missing_fields[0].key_path.as_deref(),
+            Some("record.fields")
+        );
+        assert_eq!(
+            missing_fields[0].message,
+            "2 fields have no description (status, note); add one sentence each: what belongs in the field and how to decide it"
+        );
 
         let mixed = outline_album(
             "    status:\n      values:\n        seed:\n          label: Seed\n          description: 42\n        ok: Ok\n",
@@ -2519,6 +2554,11 @@ mod tests {
             "album_choice_description_missing"
         )
         .is_empty());
+        assert!(tracks_findings(
+            &field_cases,
+            "album_field_description_missing"
+        )
+        .is_empty());
 
         let described = outline_album(
             "    status:\n      description: Climb Seed to Ready as it earns it.\n      values:\n        seed:\n          label: Seed\n          description: A title and a real one-sentence claim.\n        ready:\n          label: Ready\n          description: Revised and usable, not promised.\n",
@@ -2536,6 +2576,10 @@ mod tests {
         .is_empty());
         assert!(
             tracks_findings(&described, "album_field_description_invalid")
+                .is_empty()
+        );
+        assert!(
+            tracks_findings(&described, "album_field_description_missing")
                 .is_empty()
         );
     }

@@ -558,6 +558,7 @@ impl<'a> Session<'a> {
                 key: field.key.clone(),
                 label: field.label.clone(),
                 kind: field.kind.kind_name(),
+                description: field.description.clone(),
                 required: field.required,
                 list: field.list,
                 defaulted: defaulted

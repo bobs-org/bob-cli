@@ -489,6 +489,9 @@ pub(crate) fn print_human(report: &CreateReport) {
         println!("    noun: {}", plan.noun);
         println!("    fields:");
         println!("      status:");
+        println!(
+            "        description: \"Whether we've eaten here yet and, once we have, whether we'd go back.\""
+        );
         println!("        values:");
         println!("          to_try:");
         println!("            label: To try");

@@ -138,8 +138,9 @@ bob capture-complete -n -c 16 -f json -- 'Ramen Nagi @eat/'
 
 Nested choices follow parent-before-children order; child candidates add `depth`
 and ancestor `detail`. Flat/list fields and invalid outlines keep declaration order.
-`description` describes the choice; `record.field_description` explains the field.
-Matching uses keys and labels.
+`record_field` adds optional `RecordFieldCandidate.description`. In
+`record_value`, `description` describes the choice; `record.field_description`,
+the field.
 
 Accepting inserts `- status:: liked`. `-n` walks remaining required fields.
 `-F visited` is the unfiltered named-field request (`record.edit`):
@@ -184,7 +185,7 @@ sets `one_off: true`.
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
-| `bob albums list` | `-f json` | Albums, groups, walks, issues, catalogs, track reports, `album_tracks_v1`/`album_subtracks_v1`/`album_choice_descriptions_v1` | `schema_version: 1` | [Albums and record notes](../records.md#albums) |
+| `bob albums list` | `-f json` | Albums, groups, walks, issues, catalogs, track reports, `album_tracks_v1`/`album_subtracks_v1`/`album_choice_descriptions_v1`/`album_field_descriptions_v1` | `schema_version: 1` | [Albums and record notes](../records.md#albums) |
 | `bob albums check` | `-f json` | Same as list | `schema_version: 1` | [Albums and record notes](../records.md#albums) |
 | `bob albums sync` | `-f json` | Index, walk, catalog, and track changes, transaction results | `schema_version: 1` | [Albums and record notes](../records.md#syncing-records-indexes) |
 | `bob albums tidy` | `-f json` | Tidied albums, counts, kept H1s, transaction results | `schema_version: 1` | [Tidying album titles](../records.md#tidying-album-titles) |

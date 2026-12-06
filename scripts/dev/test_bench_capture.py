@@ -205,12 +205,14 @@ class BenchCaptureTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("--date-env", result.stdout)
-        self.assertIn("--cold", result.stdout)
-        self.assertIn("your own cache is never touched", result.stdout)
-        self.assertIn("nearest-rank percentiles", result.stdout.replace("\n", " "))
-        self.assertIn("parse-after-commit", result.stdout)
-        self.assertIn("DATE and BOB_NOW are unset", result.stdout)
+        help_text = " ".join(result.stdout.split())
+        self.assertIn("--date-env", help_text)
+        self.assertIn("--cold", help_text)
+        self.assertIn("your own cache is never touched", help_text)
+        self.assertIn("nearest-rank percentiles", help_text)
+        self.assertIn("parse-after-commit", help_text)
+        self.assertRegex(result.stdout, r"complete-field-\s*key")
+        self.assertIn("DATE and BOB_NOW are unset", help_text)
 
     def test_status_change_reports_the_command_that_caused_it(self):
         with tempfile.TemporaryDirectory() as temp:

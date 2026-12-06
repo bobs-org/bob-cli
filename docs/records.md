@@ -509,10 +509,12 @@ and empty order/groups when held). Group entries contain the stored choice
 `value` (null for the trailing needs group), display `label`, `count`, and the
 first record as `head: {stem, path, title}`. Flat walks have no groups. The
 top level also carries `capabilities: ["record_values_v1", "record_walk_v1",
-"record_walk_groups_v1", "album_tracks_v1", "album_subtracks_v1",
-"album_choice_descriptions_v1"]`. Clients use `record_walk_groups_v1` for
-grouped-walk controls and `album_choice_descriptions_v1` to author choice
-descriptions; readers always decode a `description` when present. See
+  "record_walk_groups_v1", "album_tracks_v1", "album_subtracks_v1",
+  "album_choice_descriptions_v1", "album_field_descriptions_v1"]`. Clients use
+  `record_walk_groups_v1` for grouped-walk controls,
+  `album_choice_descriptions_v1` to author choice descriptions, and
+  `album_field_descriptions_v1` for field descriptions plus missing-field
+  warnings; readers decode a `description` when present. See
 [JSON outputs](reference/json-outputs.md#album-reports).
 
 Each album's ordered `fields[]` includes its label, kind, flags, typed default
@@ -635,19 +637,20 @@ choice-key rules. Every derived key returns indexed by op position.
 `set`/`unset` cannot name the same attribute; absent means unchanged and
 `unset` removes its YAML key. False, zero, empty strings, and empty lists stay
 distinct from absent and are accepted only when the validator accepts them.
-Null is not an implicit unset for ordinary field properties; `parent: null`
-clears a choice parent and `choice.set` `description: null` removes its
-description. Display label and emoji split/combine with the albums output
+Null is not an implicit unset for ordinary `field.set` properties; `parent:
+null` clears a choice parent, `choice.set` `description: null` removes a
+choice description, and `field.add` `description: null` adds an undescribed
+field. Display label and emoji split/combine with the albums output
 convention, preserving unchanged combined labels.
 
 | Operation | Inputs and behavior |
 | --------- | ------------------- |
 | `album.set` | `set` object with label, plural, dated_notes; optional `unset` array restoring the parser's absent/default state. Noun and legacy are not editable here. |
 | `walk_by.set` | Required `field`: a declared single-value choices field, or `null` to unset. Changes walk grouping and replans differing walk lines in the same transaction; the inverse restores the prior selection and authored top-level YAML span. |
-| `field.add` | label; optional kind (default text), list, suggest, position. Choices-kind additions supply a nonempty ordered `choices` array of label/emoji objects with a required `description` (string or explicit `null`); each may name `parent`. A missing choice description refuses with `choice_description_required`. A new field is optional; a later `field.set` may make it required. |
+| `field.add` | label; optional kind (default text), list, suggest, position, and field `description` (one sentence or explicit `null`; optional until the requirement flip). Choices-kind additions supply a nonempty ordered `choices` array of label/emoji objects with a required `description` (string or explicit `null`); each may name `parent`. A missing choice description refuses with `choice_description_required`. A new field is optional; a later `field.set` may make it required. |
 | `field.set` | field key plus `set` for label, required, suggest, default, min, max, and description, with optional `unset` property-name array (including `description`). Description strings are trimmed, must be nonblank and one line, and may exceed 140 characters with a report warning. Key, kind, list, and choices are not mutable through this op. Turning an outlined field into a list refuses `choice_parent_list_field`. Other list-shape changes refuse `list_change_prohibited`. |
 | `field.move` | field key and position. |
-| `field.remove` | field key; allowed only when the complete scan proves filled = 0 and no retained explicit index reference names it. |
+| `field.remove` | field key; allowed only when the complete scan proves filled = 0 and no retained explicit index reference names it. Its inverse `field.add` restores the field description directly, using `description: null` when the field was undescribed. |
 | `choice.add` | field key, label, optional emoji, required description (string or explicit `null`), optional `parent` choice key, and position. The field must already be choices-kind. A missing `description` key refuses with `choice_description_required`: one sentence saying what makes the choice and how it differs from its neighbours, or `null` to add it undescribed. A described or parented add writes a block mapping with `label` and each supplied `parent` or `description`. |
 | `choice.set` | field key, stored choice value, and `set` containing label, emoji, description, and/or parent. Omitted components retain their prior value; empty emoji removes the icon; `description: null` removes the description line; `parent: null` clears the parent while keeping every other mapping key. An entry compacts to a string only when `label` is its sole remaining key. |
 | `choice.move` | field key, stored choice value, and position. Mapping-form entries move as whole YAML values. |
@@ -882,7 +885,7 @@ Fields accept these options:
 | `suggest` | Allow existing values in the same folder to be offered as suggestions. |
 | `label` | Display label; defaults from the field name. |
 | `min`, `max` | Inclusive numeric bounds for `number` fields. |
-| `description` | Optional how-to-choose sentence for any field. Choices may also carry a sibling `description` beside `label` and `parent`. |
+| `description` | One sentence saying what belongs in the field and how to decide it. New fields will require it; missing descriptions on existing fields warn. Choices also carry their own member descriptions beside `label` and `parent`. |
 
 Property names shared by record types must use the same storage shape: text,
 choices, links, and URLs use string properties; dates and numbers have their own
@@ -900,20 +903,29 @@ holds only that field's tracks — no creates, updates, or deletes — and emits
 under its parent. Track keys ending in `.md` are path-unsafe, as is any
 descendant of a path-unsafe choice.
 
-### Choice descriptions
+### Field and choice descriptions
 
-A choice may carry a one-sentence `description` beside `label` and `parent`
-(`key: {label, parent, description}` in block or flow style; a bare
+A field's one-sentence `description` says what belongs there and how to decide
+it. It is metadata: it does not change matching, validation, walks, or stored
+track pages. Existing fields without a description warn but do not hold an
+album. The field description is optional on `field.add` until the CLI
+requirement flip lands.
+
+A choice may also carry a one-sentence `description` beside `label` and
+`parent` (`key: {label, parent, description}` in block or flow style; a bare
 `key: label` stays undescribed). Children never inherit a parent's
-description. Any field may add an optional how-to-choose `description`; it is
-never required.
+description. The field sentence describes the whole field; choice sentences
+describe individual members and their boundaries.
 
-Write one sentence from the chooser's point of view: what qualifies, plus the
-boundary with the nearest neighbour. Use the present tense, aim for 100
-characters or fewer, and never exceed 140. Never restate the label or emoji.
-Lifecycle values state their entry condition; verdicts state the bar.
-Describe the category, not its outline position, so the copy survives
-reparenting. Plain text only.
+Write one plain-text sentence in the present tense. Aim for 100 characters or
+fewer, and never exceed 140. For Choices, say which member wins when two seem
+to fit; each choice's own description states its membership test and boundary.
+For text, say what to write and the spelling that keeps suggestions grouped.
+For date, say which day to use and what happens on a repeat. For number, say
+what it counts and its unit. For URL, say which page to use and what falls
+back. For link, say which note it points to. Never restate a choice label or
+emoji; describe the category rather than its outline position so the copy
+survives reparenting.
 
 `bob albums check` warns; these findings never hold the index, catalogs,
 walks, or tracks.
@@ -921,12 +933,16 @@ walks, or tracks.
 | Code | When |
 | --- | --- |
 | `album_choice_description_missing` | One per Choices field that still has an undescribed choice. |
+| `album_field_description_missing` | One per album with undescribed fields; lists field keys in schema order. |
 | `album_choice_description_long` | One per choice over 140 characters. |
 | `album_choice_description_invalid` | A non-string value, or a literal block with interior newlines. |
-| `album_field_description_long` / `album_field_description_invalid` | The same rules on the field's how-to-choose sentence. |
+| `album_field_description_long` / `album_field_description_invalid` | The same length and plain-text rules on a field description. |
 
-Upgrade every host before writing a description into a vault album. An older
-bob rejects `description:` as an unknown choice key and holds the album.
+Upgrade every host before writing choice descriptions into a vault album. An
+older bob rejects those nested `description:` keys as unknown choice keys and
+holds the album. Field descriptions already use the field-level key; older
+bob may read it but does not advertise the field-description capability or
+warn about missing field descriptions.
 
 ## Field kinds
 

@@ -1932,6 +1932,34 @@ mod tests {
     }
 
     #[test]
+    fn field_add_writes_description_after_label_and_round_trips() {
+        let original =
+            "---\nrecord:\n  noun: place\n  label: Place\n  fields: {}\n---\n";
+        let operations = [Op::FieldAdd {
+            label: "Visited".to_owned(),
+            kind: "date".to_owned(),
+            list: false,
+            suggest: false,
+            description: Some(Some(
+                "The most recent day we ate here; move it forward after each visit."
+                    .to_owned(),
+            )),
+            position: None,
+            choices: Vec::new(),
+            restore_key: None,
+            restore_values: None,
+        }];
+        let (edit, raw, ty) = apply(original, &operations);
+        assert!(edit.contents.contains(concat!(
+            "    visited:\n",
+            "      label: Visited\n",
+            "      description: The most recent day we ate here; move it forward after each visit.\n",
+            "      values: date\n",
+        )));
+        inverse_roundtrip(original, &edit, &raw, &ty);
+    }
+
+    #[test]
     fn inserted_defaults_use_indented_obsidian_sequence_items() {
         let original =
             "---\nrecord:\n  noun: place\n  label: Place\n  fields: {}\n---\n";
@@ -1941,6 +1969,7 @@ mod tests {
                 kind: "text".to_owned(),
                 list: true,
                 suggest: false,
+                description: None,
                 position: None,
                 choices: Vec::new(),
                 restore_key: None,

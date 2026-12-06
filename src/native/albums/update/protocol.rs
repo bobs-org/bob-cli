@@ -133,6 +133,9 @@ pub(crate) enum Op {
         kind: String,
         list: bool,
         suggest: bool,
+        /// `None` means the wire key was omitted; `Some(None)` is an
+        /// explicit undescribed field, which undo must preserve.
+        description: Option<Option<String>>,
         position: Option<usize>,
         choices: Vec<ChoiceDraft>,
         restore_key: Option<String>,
@@ -787,6 +790,7 @@ fn parse_field_add(
             "kind",
             "list",
             "suggest",
+            "description",
             "position",
             "choices",
             "restore_key",
@@ -808,6 +812,7 @@ fn parse_field_add(
     }
     let list = optional_bool(mapping, "list", index, false)?;
     let suggest = optional_bool(mapping, "suggest", index, false)?;
+    let description = optional_description(mapping.get("description"), index)?;
     let position = optional_position(mapping, "position", index)?;
     let restore_key = optional_string(mapping, "restore_key", index)?;
     let restore_values = match mapping.get("restore_values") {
@@ -949,6 +954,7 @@ fn parse_field_add(
         kind,
         list,
         suggest,
+        description,
         position,
         choices,
         restore_key,
@@ -1429,6 +1435,54 @@ mod tests {
             }
             other => panic!("expected field.add, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn field_add_distinguishes_omitted_from_explicit_null_description() {
+        let parsed = parse_envelope(
+            r#"{"schema_version":1,"expect":"sha256:x","ops":[{"op":"field.add","label":"Visit date","description":"The most recent day we ate here."},{"op":"field.add","label":"Rating","description":null},{"op":"field.add","label":"Notes"}]}"#,
+        )
+        .expect("field descriptions parse");
+        assert_eq!(
+            parsed.ops,
+            vec![
+                Op::FieldAdd {
+                    label: "Visit date".to_owned(),
+                    kind: "text".to_owned(),
+                    list: false,
+                    suggest: false,
+                    description: Some(Some(
+                        "The most recent day we ate here.".to_owned()
+                    )),
+                    position: None,
+                    choices: Vec::new(),
+                    restore_key: None,
+                    restore_values: None,
+                },
+                Op::FieldAdd {
+                    label: "Rating".to_owned(),
+                    kind: "text".to_owned(),
+                    list: false,
+                    suggest: false,
+                    description: Some(None),
+                    position: None,
+                    choices: Vec::new(),
+                    restore_key: None,
+                    restore_values: None,
+                },
+                Op::FieldAdd {
+                    label: "Notes".to_owned(),
+                    kind: "text".to_owned(),
+                    list: false,
+                    suggest: false,
+                    description: None,
+                    position: None,
+                    choices: Vec::new(),
+                    restore_key: None,
+                    restore_values: None,
+                },
+            ]
+        );
     }
 
     #[test]

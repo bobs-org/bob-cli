@@ -305,6 +305,7 @@ pub(crate) fn apply_one(
             kind,
             list,
             suggest,
+            description,
             position,
             choices,
             restore_key,
@@ -314,6 +315,7 @@ pub(crate) fn apply_one(
             kind,
             *list,
             *suggest,
+            description.clone(),
             *position,
             choices,
             restore_key.as_deref(),
@@ -657,6 +659,7 @@ fn apply_field_add(
     kind: &str,
     list: bool,
     suggest: bool,
+    description: Option<Option<String>>,
     position: Option<usize>,
     choices: &[ChoiceDraft],
     restore_key: Option<&str>,
@@ -748,6 +751,13 @@ fn apply_field_add(
             }
             derived
         }
+    };
+
+    let description = match description {
+        Some(Some(text)) => {
+            Some(validate_description_text(&text, index, "field")?)
+        }
+        Some(None) | None => None,
     };
 
     // Validate choice drafts for choices-kind additions. Undo restores
@@ -870,6 +880,12 @@ fn apply_field_add(
         YamlValue::String("label".to_owned()),
         YamlValue::String(label.to_owned()),
     );
+    if let Some(description) = description {
+        field_map.insert(
+            YamlValue::String("description".to_owned()),
+            YamlValue::String(description),
+        );
+    }
     if list {
         field_map.insert(
             YamlValue::String("list".to_owned()),
@@ -1541,6 +1557,7 @@ fn apply_field_remove(
         kind: kind.to_owned(),
         list,
         suggest,
+        description: Some(prior_description),
         position: Some(position),
         choices: choice_drafts,
         restore_key: Some(field.to_owned()),
@@ -1566,10 +1583,6 @@ fn apply_field_remove(
     }
     if let Some(max) = max {
         restore_set.insert("max".to_owned(), JsonValue::from(max));
-    }
-    if let Some(description) = prior_description {
-        restore_set
-            .insert("description".to_owned(), JsonValue::String(description));
     }
     if !restore_set.is_empty() || !restore_unset.is_empty() {
         restore_unset.sort();
@@ -3724,6 +3737,7 @@ fields:
             kind: "text".to_owned(),
             list: false,
             suggest: false,
+            description: None,
             position: None,
             choices: Vec::new(),
             restore_key: None,
@@ -3832,6 +3846,7 @@ fields:
                 kind: "text".to_owned(),
                 list: false,
                 suggest: true,
+                description: None,
                 position: None,
                 choices: Vec::new(),
                 restore_key: None,
@@ -3877,6 +3892,7 @@ fields:
                 kind: "text".to_owned(),
                 list: false,
                 suggest: false,
+                description: None,
                 position: None,
                 choices: Vec::new(),
                 restore_key: None,
@@ -3933,6 +3949,7 @@ fields:
                 kind: "choices".to_owned(),
                 list: false,
                 suggest: false,
+                description: None,
                 position: None,
                 choices: vec![ChoiceDraft {
                     label: "Family".to_owned(),
@@ -3971,6 +3988,100 @@ fields:
     }
 
     #[test]
+    fn field_add_description_is_normalized_and_optional_until_flip() {
+        let raw = base_fixture();
+        let (before_type, before_plural) = parse_type(&raw, "eat");
+        let (_vault, mut catalog) = empty_folder();
+        let folder = catalog.folder("eat").clone();
+        let inputs =
+            inputs_for(&raw, &before_type, before_plural.as_deref(), &folder);
+
+        let outcome = apply_ops(
+            &[
+                Op::FieldAdd {
+                    label: "Visited".to_owned(),
+                    kind: "date".to_owned(),
+                    list: false,
+                    suggest: false,
+                    description: Some(Some(
+                        "  The most recent day we ate here; move it forward after each visit.  ".to_owned(),
+                    )),
+                    position: None,
+                    choices: Vec::new(),
+                    restore_key: None,
+                    restore_values: None,
+                },
+                Op::FieldAdd {
+                    label: "Rating".to_owned(),
+                    kind: "number".to_owned(),
+                    list: false,
+                    suggest: false,
+                    description: Some(None),
+                    position: None,
+                    choices: Vec::new(),
+                    restore_key: None,
+                    restore_values: None,
+                },
+                Op::FieldAdd {
+                    label: "Notes".to_owned(),
+                    kind: "text".to_owned(),
+                    list: false,
+                    suggest: false,
+                    description: None,
+                    position: None,
+                    choices: Vec::new(),
+                    restore_key: None,
+                    restore_values: None,
+                },
+            ],
+            &inputs,
+        )
+        .expect("described and undescribed fields apply");
+        assert_eq!(
+            outcome.after_type.field("visited").unwrap().description.as_deref(),
+            Some("The most recent day we ate here; move it forward after each visit.")
+        );
+        assert!(outcome
+            .after_type
+            .field("rating")
+            .unwrap()
+            .description
+            .is_none());
+        assert!(outcome
+            .after_type
+            .field("notes")
+            .unwrap()
+            .description
+            .is_none());
+
+        for (label, description, code) in [
+            ("Blank", "   ", "choice_description_blank"),
+            (
+                "Multiline",
+                "first line\nsecond line",
+                "choice_description_multiline",
+            ),
+        ] {
+            let error = apply_ops(
+                &[Op::FieldAdd {
+                    label: label.to_owned(),
+                    kind: "text".to_owned(),
+                    list: false,
+                    suggest: false,
+                    description: Some(Some(description.to_owned())),
+                    position: None,
+                    choices: Vec::new(),
+                    restore_key: None,
+                    restore_values: None,
+                }],
+                &inputs,
+            )
+            .expect_err("invalid field descriptions refuse");
+            assert_eq!(error.code, code);
+        }
+    }
+
+    #[test]
     fn derived_key_collisions_reserved_and_invalid_refuse() {
         let raw = base_fixture();
         let (before_type, before_plural) = parse_type(&raw, "eat");
@@ -3985,6 +4096,7 @@ fields:
             kind: "text".to_owned(),
             list: false,
             suggest: false,
+            description: None,
             position: None,
             choices: Vec::new(),
             restore_key: None,
@@ -3999,6 +4111,7 @@ fields:
             kind: "text".to_owned(),
             list: false,
             suggest: false,
+            description: None,
             position: None,
             choices: Vec::new(),
             restore_key: None,
@@ -4013,6 +4126,7 @@ fields:
             kind: "text".to_owned(),
             list: false,
             suggest: false,
+            description: None,
             position: None,
             choices: Vec::new(),
             restore_key: None,
@@ -4524,6 +4638,7 @@ fields:
             kind: "text".to_owned(),
             list: false,
             suggest: false,
+            description: None,
             position: Some(0),
             choices: Vec::new(),
             restore_key: None,
@@ -4538,6 +4653,7 @@ fields:
             kind: "text".to_owned(),
             list: false,
             suggest: false,
+            description: None,
             position: Some(len),
             choices: Vec::new(),
             restore_key: None,
@@ -4550,6 +4666,7 @@ fields:
             kind: "text".to_owned(),
             list: false,
             suggest: false,
+            description: None,
             position: Some(len + 1),
             choices: Vec::new(),
             restore_key: None,
@@ -4630,6 +4747,7 @@ fields:
             kind: "text".to_owned(),
             list: false,
             suggest: true,
+            description: None,
             position: Some(0),
             choices: Vec::new(),
             restore_key: None,
@@ -4881,6 +4999,7 @@ noun: restaurant
 fields:
   category:
     label: Category
+    description: The kind of food we go there for, not every item on the menu.
     values:
       old_key: Display label
       other_key: Another label
@@ -4903,12 +5022,19 @@ fields:
             restore_key,
             restore_values,
             choices,
+            description,
             ..
         } = &outcome.inverse_ops[0]
         else {
             panic!("inverse is field.add with restore");
         };
         assert_eq!(restore_key.as_deref(), Some("category"));
+        assert_eq!(
+            description.as_ref().and_then(Option::as_deref),
+            Some(
+                "The kind of food we go there for, not every item on the menu."
+            )
+        );
         assert_eq!(
             restore_values.as_deref(),
             Some(&["old_key".to_owned(), "other_key".to_owned()][..])
@@ -4932,6 +5058,36 @@ fields:
             restored.after_type.field("category").unwrap().kind,
             before_type.field("category").unwrap().kind
         );
+    }
+
+    #[test]
+    fn field_remove_inverse_explicitly_restores_an_undescribed_field() {
+        let raw = record_raw(
+            r#"
+noun: restaurant
+fields:
+  extra: {}
+"#,
+        );
+        let (before_type, before_plural) = parse_type(&raw, "eat");
+        let (_vault, mut catalog) = empty_folder();
+        let folder = catalog.folder("eat").clone();
+        let inputs =
+            inputs_for(&raw, &before_type, before_plural.as_deref(), &folder);
+        let removed = apply_ops(
+            &[Op::FieldRemove {
+                field: "extra".to_owned(),
+            }],
+            &inputs,
+        )
+        .expect("undescribed field removes");
+        assert!(matches!(
+            &removed.inverse_ops[0],
+            Op::FieldAdd {
+                description: Some(None),
+                ..
+            }
+        ));
     }
 
     fn outlined_fixture() -> Mapping {
@@ -5137,6 +5293,7 @@ fields:
                     kind: "choices".to_owned(),
                     list: false,
                     suggest: false,
+                    description: None,
                     position: None,
                     choices: vec![ChoiceDraft {
                         label: "Family".to_owned(),

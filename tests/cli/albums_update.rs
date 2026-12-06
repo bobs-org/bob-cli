@@ -1061,6 +1061,136 @@ fn description_updates_and_undescribed_choice_restores_round_trip() {
 }
 
 #[test]
+fn field_add_accepts_descriptions_and_remove_inverses_carry_them() {
+    let temp = TempDir::new("album-update-field-add-description");
+    let vault = fixture(&temp);
+    let original = fs::read(vault.join("eat.md")).unwrap();
+    let expect = fingerprint(&vault, &temp);
+    let body = envelope(
+        &expect,
+        concat!(
+            r#"{"op":"field.add","label":"Visited","kind":"date","description":"The most recent day we ate here; move it forward after each visit."},"#,
+            r#"{"op":"field.add","label":"Rating","kind":"number","description":null},"#,
+            r#"{"op":"field.add","label":"Source","kind":"text"}"#,
+        ),
+    );
+    let add = run(
+        &vault,
+        &temp,
+        &[
+            "update",
+            "eat",
+            "-f",
+            "json",
+            "-i",
+            write_envelope(&temp, "add-fields.json", &body)
+                .to_str()
+                .unwrap(),
+        ],
+    );
+    assert_eq!(add.status.code(), Some(0), "{}", format_output(&add));
+    let added = json(&add);
+    let after_add = fs::read(vault.join("eat.md")).unwrap();
+    let after_text = String::from_utf8(after_add.clone()).unwrap();
+    assert!(after_text.contains(concat!(
+        "    visited:\n",
+        "      label: Visited\n",
+        "      description: The most recent day we ate here; move it forward after each visit.\n",
+        "      values: date\n",
+    )), "{after_text}");
+    assert!(after_text
+        .contains("    rating:\n      label: Rating\n      values: number\n"));
+    assert!(!after_text
+        .contains("    rating:\n      label: Rating\n      description:"));
+    assert!(after_text.contains("    source:\n      label: Source\n"));
+
+    let remove_described = envelope(
+        added["after_fingerprint"].as_str().unwrap(),
+        r#"{"op":"field.remove","field":"visited"}"#,
+    );
+    let removed_described = run(
+        &vault,
+        &temp,
+        &[
+            "update",
+            "eat",
+            "-f",
+            "json",
+            "-i",
+            write_envelope(&temp, "remove-visited.json", &remove_described)
+                .to_str()
+                .unwrap(),
+        ],
+    );
+    assert_eq!(
+        removed_described.status.code(),
+        Some(0),
+        "{}",
+        format_output(&removed_described)
+    );
+    let removed = json(&removed_described);
+    assert_eq!(removed["inverse_ops"].as_array().unwrap().len(), 1);
+    assert_eq!(removed["inverse_ops"][0]["op"], "field.add");
+    assert_eq!(
+        removed["inverse_ops"][0]["description"],
+        "The most recent day we ate here; move it forward after each visit."
+    );
+
+    let undo_body = serde_json::json!({
+        "schema_version": 1,
+        "expect": removed["after_fingerprint"],
+        "ops": removed["inverse_ops"],
+    })
+    .to_string();
+    let undo = run(
+        &vault,
+        &temp,
+        &[
+            "update",
+            "eat",
+            "-f",
+            "json",
+            "-i",
+            write_envelope(&temp, "restore-visited.json", &undo_body)
+                .to_str()
+                .unwrap(),
+        ],
+    );
+    assert_eq!(undo.status.code(), Some(0), "{}", format_output(&undo));
+    assert_eq!(fs::read(vault.join("eat.md")).unwrap(), after_add);
+
+    let remove_undescribed = envelope(
+        json(&undo)["after_fingerprint"].as_str().unwrap(),
+        r#"{"op":"field.remove","field":"rating"}"#,
+    );
+    let removed_undescribed = run(
+        &vault,
+        &temp,
+        &[
+            "update",
+            "eat",
+            "-f",
+            "json",
+            "-i",
+            write_envelope(&temp, "remove-rating.json", &remove_undescribed)
+                .to_str()
+                .unwrap(),
+        ],
+    );
+    assert_eq!(
+        removed_undescribed.status.code(),
+        Some(0),
+        "{}",
+        format_output(&removed_undescribed)
+    );
+    assert_eq!(
+        json(&removed_undescribed)["inverse_ops"][0]["description"],
+        Value::Null
+    );
+    assert_ne!(after_add, original, "the fixture gains the three fields");
+}
+
+#[test]
 fn usage_added_after_forward_add_makes_inverse_remove_refuse() {
     let temp = TempDir::new("album-update-usage");
     let vault = fixture(&temp);
