@@ -150,7 +150,7 @@ pub(crate) struct GapNoteRow {
     /// One-based line number of the row bullet.
     pub(crate) line: usize,
     pub(crate) kind: GapRowKind,
-    /// Pin minutes since midnight for note rows.
+    /// Pin minutes since midnight for note and empty rows.
     pub(crate) minutes: Option<u16>,
     /// Four-digit writer form of the pin (`0845`).
     pub(crate) hhmm: Option<String>,
@@ -173,6 +173,9 @@ pub(crate) struct GapNoteRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GapRowKind {
     Note,
+    /// A pin-only `- **HHMM**` row: Bob-owned scaffolding for an unnoted
+    /// gap. It carries no text and never joins as an authored note.
+    Empty,
     Malformed,
 }
 
@@ -226,11 +229,19 @@ pub(crate) fn parse_all_sections(lines: &[&str]) -> Vec<GapsSection> {
             .iter_mut()
             .flat_map(|section| section.rows.iter_mut()),
     );
+    let mut all: Vec<&mut GapNoteRow> = sections
+        .iter_mut()
+        .flat_map(|section| section.rows.iter_mut())
+        .collect();
+    // Reborrow as a slice so Empty-vs-Empty file order is the document
+    // order across sections.
+    mark_empty_duplicate_pins(all.as_mut_slice());
     sections
 }
 
-/// Flag every note row whose pin already appeared on an earlier row in
-/// file order.
+/// Flag rows whose pin is already owned. A Note always owns its pin
+/// over an Empty row, whatever the file order. Empty-vs-Empty goes by file
+/// order, and Note-vs-Note is unchanged (the first in file order owns).
 fn mark_duplicate_pins<'a>(rows: impl Iterator<Item = &'a mut GapNoteRow>) {
     let mut seen = std::collections::BTreeSet::new();
     for row in rows {
@@ -240,6 +251,28 @@ fn mark_duplicate_pins<'a>(rows: impl Iterator<Item = &'a mut GapNoteRow>) {
         if let Some(minutes) = row.minutes {
             row.duplicate_pin = !seen.insert(minutes);
         }
+    }
+}
+
+/// Flag Empty rows whose pin is owned by a Note (any file order) or by an
+/// earlier Empty row. Runs after [`mark_duplicate_pins`] so Note ownership
+/// is already settled.
+fn mark_empty_duplicate_pins(rows: &mut [&mut GapNoteRow]) {
+    let owned: std::collections::BTreeSet<u16> = rows
+        .iter()
+        .filter(|row| row.kind == GapRowKind::Note)
+        .filter_map(|row| row.minutes)
+        .collect();
+    let mut seen_empty = std::collections::BTreeSet::new();
+    for row in rows.iter_mut() {
+        if row.kind != GapRowKind::Empty {
+            continue;
+        }
+        let Some(minutes) = row.minutes else {
+            continue;
+        };
+        row.duplicate_pin =
+            owned.contains(&minutes) || !seen_empty.insert(minutes);
     }
 }
 
@@ -384,7 +417,15 @@ fn parse_column_zero_row(
     };
     let text = rest[bold.consumed..].trim();
     if text.is_empty() {
-        return base;
+        // A bare pin is Bob-owned scaffolding, never a malformed row.
+        return GapNoteRow {
+            kind: GapRowKind::Empty,
+            minutes: Some(minutes),
+            hhmm: Some(format!("{:02}{:02}", minutes / 60, minutes % 60)),
+            text: None,
+            malformed_reason: None,
+            ..base
+        };
     }
     GapNoteRow {
         kind: GapRowKind::Note,
@@ -510,10 +551,13 @@ mod tests {
         let owned = lines(text);
         let section = parse_section(&owned).expect("section");
         assert_eq!(section.rows.len(), 3);
-        assert!(section
-            .rows
-            .iter()
-            .all(|row| row.kind == GapRowKind::Malformed));
+        assert_eq!(section.rows[0].kind, GapRowKind::Malformed);
+        assert_eq!(section.rows[1].kind, GapRowKind::Malformed);
+        // A bare pin is Bob-owned scaffolding, never malformed.
+        assert_eq!(section.rows[2].kind, GapRowKind::Empty);
+        assert_eq!(section.rows[2].minutes, Some(9 * 60));
+        assert_eq!(section.rows[2].hhmm.as_deref(), Some("0900"));
+        assert_eq!(section.rows[2].text, None);
         assert_eq!(section.rows[0].malformed_reason, Some("indented"));
     }
 }

@@ -75,6 +75,9 @@ pub(crate) struct JoinWarning {
 
 /// Pure join result for one day. Counts are settled gaps plus today's
 /// open tail when it qualifies; `noted_minutes` is settled only.
+/// Empty bullets never enter the authored fields above: they land in
+/// `empty` (needs a note) or `stale_empty`, and leave every other field
+/// byte-identical to the bullet-free join.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Join {
     pub(crate) attached: Vec<(i64, i64, Vec<AttachedNote>)>,
@@ -86,6 +89,54 @@ pub(crate) struct Join {
     pub(crate) noteworthy: u32,
     pub(crate) noted_minutes: i64,
     pub(crate) threshold_minutes: i64,
+    pub(crate) empty: Vec<EmptyBullet>,
+    pub(crate) stale_empty: Vec<StaleEmpty>,
+}
+
+/// One empty bullet that needs a note: its pin lies in a settled gap
+/// segment at or above the threshold with no attached authored note.
+/// It carries that gap's geometry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EmptyBullet {
+    pub(crate) at: i64,
+    pub(crate) line: usize,
+    pub(crate) start: i64,
+    pub(crate) end: i64,
+    pub(crate) minutes: i64,
+    pub(crate) has_children: bool,
+}
+
+/// Why an empty bullet is stale (never needs a note).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StaleEmptyReason {
+    Duplicate,
+    Noted,
+    Covered,
+    Open,
+    Short,
+    Outside,
+}
+
+impl StaleEmptyReason {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Duplicate => "duplicate",
+            Self::Noted => "noted",
+            Self::Covered => "covered",
+            Self::Open => "open",
+            Self::Short => "short",
+            Self::Outside => "outside",
+        }
+    }
+}
+
+/// An empty bullet that needs no note, with its stale reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StaleEmpty {
+    pub(crate) at: i64,
+    pub(crate) line: usize,
+    pub(crate) reason: StaleEmptyReason,
+    pub(crate) has_children: bool,
 }
 
 impl Join {
@@ -182,6 +233,9 @@ fn join_with_warnings(
 
     for row in rows {
         match row.kind {
+            // Empty bullets never join as authored notes; the classifier
+            // below sorts them into `empty` and `stale_empty`.
+            GapRowKind::Empty => {}
             GapRowKind::Malformed => {
                 let code = row.malformed_reason.unwrap_or("malformed");
                 warnings.push(JoinWarning {
@@ -309,6 +363,7 @@ fn join_with_warnings(
         }
     }
 
+    let (empty, stale_empty) = classify_empty(day, rows, threshold);
     Join {
         attached: attached_out,
         live,
@@ -319,7 +374,112 @@ fn join_with_warnings(
         noteworthy,
         noted_minutes,
         threshold_minutes: threshold,
+        empty,
+        stale_empty,
     }
+}
+
+/// Classify every [`GapRowKind::Empty`] row against `day`. A bullet is
+/// needs-note when its pin is not a duplicate, lies inside a settled gap
+/// segment (never today's live open tail), that gap is at least
+/// `threshold` long, and the gap holds no attached authored note.
+/// Everything else is stale with one reason. Authored rows are never
+/// consulted for counts: this pass only reads them for `noted`.
+///
+/// The sync planner reuses this exact function, so the writer side and
+/// the read side can never disagree about which bullets are valid.
+pub(crate) fn classify_empty(
+    day: &DaySpan,
+    rows: &[GapNoteRow],
+    threshold: i64,
+) -> (Vec<EmptyBullet>, Vec<StaleEmpty>) {
+    let sessions: Vec<(i64, i64)> = day
+        .segments
+        .iter()
+        .filter_map(|segment| match segment {
+            Segment::Session(session) => Some((session.start, session.end)),
+            Segment::Gap(_) => None,
+        })
+        .collect();
+    let gaps: Vec<(i64, i64, i64)> = day
+        .segments
+        .iter()
+        .filter_map(|segment| match segment {
+            Segment::Gap(gap) => Some((gap.start, gap.end, gap.minutes)),
+            Segment::Session(_) => None,
+        })
+        .collect();
+    let live_range = match &day.live {
+        Some(LiveView::OpenGap { since, minutes, .. }) if *minutes >= 0 => {
+            Some((*since, *since + *minutes))
+        }
+        _ => None,
+    };
+    let mut empty = Vec::new();
+    let mut stale = Vec::new();
+    for row in rows {
+        if row.kind != GapRowKind::Empty {
+            continue;
+        }
+        let Some(pin) = row.minutes.map(i64::from) else {
+            continue;
+        };
+        let has_children = row.children_end > row.line_index + 1;
+        let stale_row = |reason| StaleEmpty {
+            at: pin,
+            line: row.line,
+            reason,
+            has_children,
+        };
+        if row.duplicate_pin {
+            stale.push(stale_row(StaleEmptyReason::Duplicate));
+            continue;
+        }
+        if sessions
+            .iter()
+            .any(|(start, end)| *start <= pin && pin < *end)
+        {
+            stale.push(stale_row(StaleEmptyReason::Covered));
+            continue;
+        }
+        if let Some((start, end)) = live_range
+            && start <= pin
+            && pin < end
+        {
+            stale.push(stale_row(StaleEmptyReason::Open));
+            continue;
+        }
+        match gaps
+            .iter()
+            .find(|(start, end, _)| *start <= pin && pin < *end)
+        {
+            None => stale.push(stale_row(StaleEmptyReason::Outside)),
+            Some((start, end, minutes)) => {
+                let gap_noted = rows.iter().any(|other| {
+                    other.kind == GapRowKind::Note
+                        && other.minutes.is_some_and(|other_pin| {
+                            i64::from(other_pin) >= *start
+                                && i64::from(other_pin) < *end
+                        })
+                });
+                if gap_noted {
+                    stale.push(stale_row(StaleEmptyReason::Noted));
+                } else if *minutes < threshold {
+                    stale.push(stale_row(StaleEmptyReason::Short));
+                } else {
+                    empty.push(EmptyBullet {
+                        at: pin,
+                        line: row.line,
+                        start: *start,
+                        end: *end,
+                        minutes: *minutes,
+                        has_children,
+                    });
+                }
+            }
+        }
+    }
+    (empty, stale)
 }
 
 #[derive(Debug, Clone)]
@@ -636,5 +796,65 @@ mod tests {
         let note = "## Pomodoros\n- [x] (**0800-0830**) — A\n";
         let lines: Vec<&str> = note.lines().collect();
         assert!(parse_section(&lines).is_none());
+    }
+
+    #[test]
+    fn empty_bullets_leave_every_authored_field_unchanged() {
+        let bare = concat!(
+            "## Pomodoros\n",
+            "- [x] (**0800-0830**) — A\n",
+            "- [x] (**0900-0930**) — B\n",
+            "- [x] (**1000-1030**) — C\n",
+            "## Gaps\n",
+            "- **0845** coffee\n",
+        );
+        let bulleted = concat!(
+            "## Pomodoros\n",
+            "- [x] (**0800-0830**) — A\n",
+            "- [x] (**0900-0930**) — B\n",
+            "- [x] (**1000-1030**) — C\n",
+            "## Gaps\n",
+            "- **0845** coffee\n",
+            "- **0850**\n",
+            "- **0945**\n",
+        );
+        let plain = joined(bare, false, 0);
+        let with_bullets = joined(bulleted, false, 0);
+        assert_eq!(with_bullets.attached, plain.attached);
+        assert_eq!(with_bullets.live, plain.live);
+        assert_eq!(with_bullets.covered, plain.covered);
+        assert_eq!(with_bullets.outside, plain.outside);
+        assert_eq!(with_bullets.warnings, plain.warnings);
+        assert_eq!(with_bullets.noted, plain.noted);
+        assert_eq!(with_bullets.noteworthy, plain.noteworthy);
+        assert_eq!(with_bullets.noted_minutes, plain.noted_minutes);
+        // The 08:50 bullet is stale (noted) and 09:45 needs a note.
+        assert_eq!(with_bullets.empty.len(), 1);
+        assert_eq!(with_bullets.empty[0].at, 9 * 60 + 45);
+        assert_eq!(with_bullets.empty[0].start, 9 * 60 + 30);
+        assert_eq!(with_bullets.empty[0].end, 10 * 60);
+        assert_eq!(with_bullets.stale_empty.len(), 1);
+        assert_eq!(with_bullets.stale_empty[0].reason, StaleEmptyReason::Noted);
+    }
+
+    #[test]
+    fn empty_at_fourteen_minutes_is_short_at_fifteen_needs_note() {
+        let note = concat!(
+            "## Pomodoros\n",
+            "- [x] (**0800-0830**) — A\n",
+            "- [x] (**0844-0915**) — B\n",
+            "- [x] (**0930-1000**) — C\n",
+            "## Gaps\n",
+            "- **0832**\n",
+            "- **0920**\n",
+        );
+        let join = joined(note, false, 0);
+        assert_eq!(join.empty.len(), 1);
+        assert_eq!(join.empty[0].at, 9 * 60 + 20);
+        assert_eq!(join.stale_empty.len(), 1);
+        assert_eq!(join.stale_empty[0].at, 8 * 60 + 32);
+        assert_eq!(join.stale_empty[0].reason, StaleEmptyReason::Short);
+        assert_eq!(join.noted, 0);
+        assert_eq!(join.noteworthy, 1);
     }
 }

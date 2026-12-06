@@ -266,3 +266,112 @@ fn notes_join_every_day_span_producer() {
 
     let _ = day_file;
 }
+
+#[test]
+fn empty_bullets_are_additive_and_transformable() {
+    let (vault, config) = fixture(false);
+    write_day(
+        vault.path(),
+        "2026-12-01",
+        "## Pomodoros\n\n- [x] (**08:00 - 09:00** [t:: 60m]) — BUILD\n\t- [[work#^build]]\n\
+         - [x] (**10:00 - 11:00** [t:: 60m]) — BUILD\n\t- [[work#^build]]\n\
+         \n## Gaps\n\n- **0915**\n  - why this gap matters\n- **0830**\n",
+    );
+
+    // The day_span numerics ignore bullets: no authored notes, so the
+    // gap stays unnoted and its slices stay empty.
+    let gaps = json(
+        vault.path(),
+        &config,
+        &["gaps", "list", "-D", "2026-12-01", "-f", "json"],
+    );
+    assert_eq!(gaps["ok"], true);
+    let day_span = &gaps["day_span"];
+    assert_eq!(day_span["gap_notes"]["noted"], 0);
+    assert_eq!(day_span["gap_notes"]["noteworthy"], 1);
+    assert_eq!(day_span["gap_notes"]["noted_minutes"], 0);
+    assert_eq!(day_span["gap_notes"]["empty_count"], 1);
+    assert_eq!(day_span["gap_notes"]["empty"][0]["at"], "09:15");
+    assert_eq!(day_span["gap_notes"]["empty"][0]["line"], 12);
+    assert_eq!(day_span["gap_notes"]["empty"][0]["start"], "09:00");
+    assert_eq!(day_span["gap_notes"]["empty"][0]["end"], "10:00");
+    assert_eq!(day_span["gap_notes"]["empty"][0]["minutes"], 60);
+    assert_eq!(day_span["gap_notes"]["stale_empty"][0]["at"], "08:30");
+    assert_eq!(day_span["gap_notes"]["stale_empty"][0]["line"], 14);
+    assert_eq!(day_span["gap_notes"]["stale_empty"][0]["reason"], "covered");
+    assert!(day_span["gap_notes"]["display"]["summary"]
+        .as_str()
+        .unwrap()
+        .contains("1 needs note"));
+    let gap = day_span["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|segment| segment["kind"] == "gap")
+        .unwrap();
+    assert!(gap.get("notes").is_none());
+    assert_eq!(gaps["gaps"][0]["empty"]["at"], "09:15");
+    assert_eq!(gaps["gaps"][0]["empty"]["line"], 12);
+    assert_eq!(gaps["stale_empty"][0]["reason"], "covered");
+
+    // The human row flags the bullet quietly without touching the count.
+    let human =
+        run(vault.path(), &config, &["gaps", "list", "-D", "2026-12-01"]);
+    assert_success(&human);
+    assert!(stdout(&human).contains("needs note"), "{}", stdout(&human));
+
+    // Check counts the needs-note bullet and warns on the stale one.
+    let check = json(
+        vault.path(),
+        &config,
+        &["gaps", "check", "-D", "2026-12-01", "-f", "json"],
+    );
+    assert_eq!(check["ok"], true);
+    assert_eq!(check["counts"]["empty"], 1);
+    assert_eq!(check["counts"]["errors"], 0);
+    assert_eq!(check["counts"]["warnings"], 1);
+    let finding = &check["days"][0]["findings"][0];
+    assert_eq!(finding["code"], "stale_empty");
+    assert_eq!(finding["severity"], "warning");
+    assert_eq!(finding["at"], "08:30");
+    assert_eq!(finding["fix"], "bob gaps note -D 2026-12-01 -a 0830 -c");
+
+    // A note on the bullet's pin transforms it in place, keeping children.
+    let noted = json(
+        vault.path(),
+        &config,
+        &[
+            "gaps",
+            "note",
+            "-D",
+            "2026-12-01",
+            "-a",
+            "0915",
+            "-f",
+            "json",
+            "--",
+            "school pickup",
+        ],
+    );
+    assert_eq!(noted["note"]["at"], "09:15");
+    assert_eq!(noted["note"]["text"], "school pickup");
+    let body = std::fs::read_to_string(vault.path().join("2026/20261201.md"))
+        .expect("read day file");
+    assert!(body.contains("- **0915** school pickup\n  - why this gap matters"));
+
+    // Once noted, the bullet is gone from both reports.
+    let relist = json(
+        vault.path(),
+        &config,
+        &["gaps", "list", "-D", "2026-12-01", "-f", "json"],
+    );
+    assert!(relist["day_span"]["gap_notes"].get("empty").is_none());
+    assert!(relist["gaps"][0].get("empty").is_none());
+    assert_eq!(relist["day_span"]["gap_notes"]["noted"], 1);
+    let recheck = json(
+        vault.path(),
+        &config,
+        &["gaps", "check", "-D", "2026-12-01", "-f", "json"],
+    );
+    assert_eq!(recheck["counts"]["empty"], 0);
+}

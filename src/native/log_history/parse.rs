@@ -99,6 +99,11 @@ fn scan_gap_rows(scan: &mut NoteScan, contents: &str, date: NaiveDate) {
     let lines: Vec<&str> = contents.lines().collect();
     for section in gap_parse::parse_all_sections(&lines) {
         for row in &section.rows {
+            if row.kind == gap_parse::GapRowKind::Empty {
+                // Bob-owned scaffolding carries no authored phrase, so it
+                // never feeds the catalog and never counts as unparsed.
+                continue;
+            }
             if row.kind != gap_parse::GapRowKind::Note {
                 excluded_mut(&mut scan.excluded, LogKind::Gap).unparsed += 1;
                 continue;

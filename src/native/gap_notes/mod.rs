@@ -51,6 +51,10 @@ pub(crate) struct GapNoteFact {
     pub(crate) malformed_reason: Option<String>,
     pub(crate) duplicate_pin: bool,
     pub(crate) too_long: bool,
+    /// Child-row count below the bullet, so the join can recover
+    /// `has_children` without the source lines.
+    #[serde(default)]
+    pub(crate) children: usize,
 }
 
 impl GapNotesInputs {
@@ -108,28 +112,33 @@ impl GapNoteFact {
             text: row.text.clone(),
             kind: match row.kind {
                 GapRowKind::Note => "note".to_string(),
+                GapRowKind::Empty => "empty".to_string(),
                 GapRowKind::Malformed => "malformed".to_string(),
             },
             malformed_reason: row.malformed_reason.map(str::to_string),
             duplicate_pin: row.duplicate_pin,
             too_long: row.too_long,
+            children: row.children_end.saturating_sub(row.line_index + 1),
         }
     }
 
     fn to_row(&self) -> GapNoteRow {
         let kind = if self.kind == "note" {
             GapRowKind::Note
+        } else if self.kind == "empty" {
+            GapRowKind::Empty
         } else {
             GapRowKind::Malformed
         };
+        let line_index = self.line.saturating_sub(1);
         GapNoteRow {
-            line_index: self.line.saturating_sub(1),
+            line_index,
             line: self.line,
             kind,
             minutes: self.minutes,
             hhmm: self.hhmm.clone(),
             text: self.text.clone(),
-            children_end: self.line,
+            children_end: line_index + 1 + self.children,
             malformed_reason: intern_reason(self.malformed_reason.as_deref()),
             duplicate_pin: self.duplicate_pin,
             too_long: self.too_long,

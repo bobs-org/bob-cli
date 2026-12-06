@@ -291,6 +291,7 @@ mod tests {
                         let kind = str_field(id, expected_row, "kind");
                         let expected_kind = match kind {
                             "note" => GapRowKind::Note,
+                            "empty" => GapRowKind::Empty,
                             "malformed" => GapRowKind::Malformed,
                             other => panic!("{id}: unknown kind {other:?}"),
                         };
@@ -548,6 +549,70 @@ mod tests {
                     other => panic!("{id}: unknown reason {other:?}"),
                 };
                 assert_eq!(actual.reason, expected_reason, "{id}: reason");
+            }
+            let expected_empty =
+                expected.get("empty").and_then(serde_json::Value::as_array);
+            let empty_len = expected_empty.map_or(0, Vec::len);
+            assert_eq!(result.empty.len(), empty_len, "{id}: empty count");
+            if let Some(expected_empty) = expected_empty {
+                for (actual, expected_bullet) in
+                    result.empty.iter().zip(expected_empty.iter())
+                {
+                    assert_eq!(
+                        format_colon(actual.at),
+                        str_field(id, expected_bullet, "at"),
+                        "{id}: empty at"
+                    );
+                    assert_eq!(
+                        actual.line as u64,
+                        expected_bullet["line"]
+                            .as_u64()
+                            .expect("{id}: empty line"),
+                        "{id}: empty line"
+                    );
+                    assert_eq!(
+                        format_colon(actual.start),
+                        str_field(id, expected_bullet, "start"),
+                        "{id}: empty start"
+                    );
+                    assert_eq!(
+                        format_colon(actual.end),
+                        str_field(id, expected_bullet, "end"),
+                        "{id}: empty end"
+                    );
+                    assert_eq!(
+                        actual.minutes,
+                        expected_bullet["minutes"]
+                            .as_i64()
+                            .expect("{id}: empty minutes"),
+                        "{id}: empty minutes"
+                    );
+                }
+            }
+            let expected_stale = expected
+                .get("stale_empty")
+                .and_then(serde_json::Value::as_array);
+            let stale_len = expected_stale.map_or(0, Vec::len);
+            assert_eq!(
+                result.stale_empty.len(),
+                stale_len,
+                "{id}: stale_empty count"
+            );
+            if let Some(expected_stale) = expected_stale {
+                for (actual, expected_bullet) in
+                    result.stale_empty.iter().zip(expected_stale.iter())
+                {
+                    assert_eq!(
+                        format_colon(actual.at),
+                        str_field(id, expected_bullet, "at"),
+                        "{id}: stale_empty at"
+                    );
+                    assert_eq!(
+                        actual.reason.as_str(),
+                        str_field(id, expected_bullet, "reason"),
+                        "{id}: stale_empty reason"
+                    );
+                }
             }
         }
     }

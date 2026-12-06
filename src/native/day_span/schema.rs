@@ -10,7 +10,8 @@ use serde_json::{Map, Value};
 
 use super::compute::{DaySpan, LiveView, Segment, State};
 use crate::native::gap_notes::join::{
-    AttachedNote, CoveredNote, Join, JoinWarning, OutsideNote,
+    AttachedNote, CoveredNote, EmptyBullet, Join, JoinWarning, OutsideNote,
+    StaleEmpty,
 };
 use crate::native::stats::series::format_minutes;
 
@@ -575,6 +576,24 @@ fn gap_notes_value(day: &DaySpan, notes: &Join) -> Value {
         "threshold_minutes".to_string(),
         Value::from(notes.threshold_minutes),
     );
+    if !notes.empty.is_empty() {
+        value.insert(
+            "empty_count".to_string(),
+            Value::from(i64::try_from(notes.empty.len()).unwrap_or(0)),
+        );
+        value.insert(
+            "empty".to_string(),
+            Value::Array(notes.empty.iter().map(empty_bullet_value).collect()),
+        );
+    }
+    if !notes.stale_empty.is_empty() {
+        value.insert(
+            "stale_empty".to_string(),
+            Value::Array(
+                notes.stale_empty.iter().map(stale_empty_value).collect(),
+            ),
+        );
+    }
     if !notes.covered.is_empty() {
         value.insert(
             "covered".to_string(),
@@ -602,14 +621,48 @@ fn gap_notes_value(day: &DaySpan, notes: &Join) -> Value {
         .span
         .map_or_else(|| "–".to_string(), |_| format_minutes(day.gaps_minutes));
     let mut display = Map::new();
-    display.insert(
-        "summary".to_string(),
-        Value::from(format!(
-            "◦ {} of {} noted · {noted_display} of {gaps_display}",
-            notes.noted, notes.noteworthy
-        )),
+    let mut summary = format!(
+        "◦ {} of {} noted · {noted_display} of {gaps_display}",
+        notes.noted, notes.noteworthy
     );
+    if !notes.empty.is_empty() {
+        summary.push_str(&format!(" · {} needs note", notes.empty.len()));
+    }
+    display.insert("summary".to_string(), Value::from(summary));
     value.insert("display".to_string(), Value::Object(display));
+    Value::Object(value)
+}
+
+fn empty_bullet_value(bullet: &EmptyBullet) -> Value {
+    let mut value = Map::new();
+    value.insert("at".to_string(), Value::from(format_hhmm_colon(bullet.at)));
+    value.insert(
+        "line".to_string(),
+        Value::from(i64::try_from(bullet.line).unwrap_or(0)),
+    );
+    value.insert(
+        "start".to_string(),
+        Value::from(format_hhmm_colon(bullet.start)),
+    );
+    value.insert(
+        "end".to_string(),
+        Value::from(format_hhmm_colon(bullet.end)),
+    );
+    value.insert("minutes".to_string(), Value::from(bullet.minutes));
+    Value::Object(value)
+}
+
+fn stale_empty_value(bullet: &StaleEmpty) -> Value {
+    let mut value = Map::new();
+    value.insert("at".to_string(), Value::from(format_hhmm_colon(bullet.at)));
+    value.insert(
+        "line".to_string(),
+        Value::from(i64::try_from(bullet.line).unwrap_or(0)),
+    );
+    value.insert(
+        "reason".to_string(),
+        Value::from(bullet.reason.as_str().to_string()),
+    );
     Value::Object(value)
 }
 

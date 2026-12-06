@@ -155,10 +155,13 @@ paint its segments and display fields without recalculating geometry.
 - `gap_notes` appears only when the daily note has a real `## Gaps`
   section. It carries `{noted, noteworthy, noted_minutes,
   threshold_minutes, display.summary}` plus optional `covered`, `outside`,
-  and `warnings` arrays (omitted when empty). `noteworthy` counts settled
-  gaps of at least `gaps.note_prompt` minutes (the five-minute numbering
-  rule when the setting is `off`), plus any smaller gap that has a note,
-  and today's open tail when it qualifies. A day without the section is
+  `warnings`, `empty`, `stale_empty` arrays and `empty_count` (omitted when
+  empty). `noteworthy` counts settled gaps of at least `gaps.note_prompt`
+  minutes (the five-minute numbering rule when the setting is `off`), plus
+  any smaller gap that has a note, and today's open tail when it qualifies.
+  Needs-note bullets never change these counts; the summary appends
+  `· N needs note` when bullets need one. `segments[].notes` and
+  `live.notes` stay authored-only. A day without the section is
   byte-identical to schema 1 without notes.
 - `span.end` renders end-of-day as `24:00`, never `00:00`. Capture retains
   its existing `0000` label.

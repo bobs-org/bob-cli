@@ -51,18 +51,25 @@ A note row is `- **HHMM** TEXT`, at column 0:
   normalize to `**HHMM**`.
 - TEXT is one nonblank line of inline Markdown. Writers refuse blank
   text, newlines, and text over 200 characters (the Log Recall cap).
+- A pin-only row `- **HHMM**` with nothing but whitespace after the
+  closing bold is an **Empty** row: Bob-owned scaffolding for an unnoted
+  gap. It carries no text and never joins as an authored note. Colon
+  pins and trailing whitespace read as Empty too; writers emit four
+  digits. It may hold indented children, which then count as human
+  prose that Bob never deletes or moves.
 - Child bullets are the note's authored detail and travel as a subtree.
   They are indented by construction, so they never parse as independent
   rows.
 - Writers keep rows sorted by pin, with ties in file order.
 - A row on an already-seen pin is flagged `duplicate_pin`: the first in
-  file order owns the slice and later ones get 0 minutes. Writers
-  replacing a pin replace the first.
+  file order owns the slice and later ones get 0 minutes. A Note always
+  owns its pin over an Empty row, whatever the file order; Empty-vs-Empty
+  still goes by file order. Writers replacing a pin replace the first.
 - Over-long rows parse as notes with `too_long` set, so they stay
   visible instead of dropping out of the join.
-- Malformed rows, extra row text, missing text, bad pins, struck rows,
-  rows inside fences, and indented row-like text are reported
-  (`malformed`, `indented`) and never executed.
+- Malformed rows, extra row text, bad pins, struck rows, rows inside
+  fences, and indented row-like text are reported (`malformed`,
+  `indented`) and never executed.
 
 A note row never creates a task mention: it is note prose.
 
@@ -70,14 +77,19 @@ A note row never creates a task mention: it is note prose.
 
 The writer API covers four operations. `upsert(pin, text)` replaces the
 text when the pin already exists, keeping the children, and otherwise
-inserts sorted. `clear(pin)` removes the row and its children, and removes
-the heading when the section empties. `move_pin(from, to)` replaces only
-the row's bold clock token with canonical `**HHMM**`, preserving the
-suffix after the closing bold marker, children, CRLF/LF, and the original
-final-newline state byte for byte, and moves the subtree to its sorted
-slot with the same `insert_index` rule `upsert` uses. `create` happens
-implicitly on the first upsert: the section is appended at end of file,
-separated from the content above by one blank line.
+inserts sorted. When the pin holds an Empty bullet instead, the upsert
+transforms it in place — keeping its children — and a Note at the same
+pin wins when both exist. `clear(pin)` removes the row and its children,
+and removes the heading when the section empties; it also removes an
+exact-pin Empty row, preferring the Note when both exist. `move_pin(from,
+to)` replaces only the row's bold clock token with canonical `**HHMM**`,
+preserving the suffix after the closing bold marker, children, CRLF/LF,
+and the original final-newline state byte for byte, and moves the subtree
+to its sorted slot with the same `insert_index` rule `upsert` uses. Empty
+rows move like notes, and a childless Empty row at the destination never
+blocks a Note move: the move removes it. `create` happens implicitly on
+the first upsert: the section is appended at end of file, separated from
+the content above by one blank line.
 
 Placement keeps the section trailing on purpose: writers insert right
 after `## Pomodoros` only for Snoozed, so Gaps stays last either way.
@@ -91,6 +103,20 @@ Every refusal writes nothing: `empty`, `multiline`, or `too_long` for
 upserts; `missing` (no exact row at `from`) and `taken` (`to` already
 holds a row) for moves. A clear for a pin with no row is a no-op
 returning the preimage unchanged. `from == to` is a move no-op.
+
+## Empty gap bullets
+
+An Empty bullet is **needs-note** when its pin is not a duplicate, lies
+inside a settled gap segment (never today's live open tail), that gap is
+at least `gaps.note_prompt` minutes long, and the gap holds no attached
+authored note. It then carries its gap's geometry (`start`, `end`,
+`minutes`). Every other Empty bullet is **stale**, with one reason:
+`duplicate`, `noted`, `covered`, `open`, `short`, or `outside`. Empty
+bullets never enter `attached`, `live`, `covered`, `outside`, `noted`,
+`noteworthy`, `noted_minutes`, slice assignment, offer suppression,
+`by_note`, or Log Recall. Offers and dismissals behave exactly as they do
+without bullets. Wording is "needs a note" / "unnoted": never "missing",
+never red.
 
 ## Configuration
 
@@ -119,10 +145,14 @@ qualification. The vault flag appears only when `-b/--bob-dir` was
 supplied, shell-quoted when it contains spaces. Rows that `bob gaps note`
 cannot address safely — duplicates or rows in a later `## Gaps` section —
 offer no destructive fix and name their line for a hand edit instead.
-Row errors name the line and require a hand edit. `future`, `too_long`, and
-`duplicate_section` are warnings; covered, outside, duplicate-pin, malformed,
-and indented-row findings are errors. Reconcile moves today's proven notes
-on its next run.
+Row errors name the line and require a hand edit. `future`, `too_long`,
+`duplicate_section`, and `stale_empty` are warnings; covered, outside,
+duplicate-pin, malformed, and indented-row findings are errors. Reconcile
+moves today's proven notes on its next run. Needs-note bullets are counted
+in `counts.empty` and are not findings. Each stale bullet is a
+`stale_empty` warning naming its reason, with the exact clear command for
+childless first-section rows and a hand-edit hint for rows with children
+or prose on the pin.
 
 `bob gaps` and `bob gaps list` show the selected daily note's colored
 timeline ribbon and one row per settled gap, plus today's live open tail.
@@ -131,7 +161,9 @@ or a canonical daily-note path. `-u/--unnoted` keeps only unnoted gaps at
 or above `gaps.note_prompt` (or five minutes when offers are off). Noted
 rows carry their text; covered and outside pins remain under **Not on a gap**
 with their reason. Only the first unnoted row shows the `bob gaps note`
-teaching hint. A covered row appends `→ HH:MM` when a move is proven, and
+teaching hint. A gap holding a needs-note bullet shows a quiet `needs
+note` marker instead. Stale bullets appear under **Not on a gap** with
+their reason. A covered row appends `→ HH:MM` when a move is proven, and
 the **Not on a gap** block ends with a hint to run `bob gaps check`.
 
 `-r/--range RANGE` adds **Where the gaps went** phrase totals. It uses Stats
@@ -145,14 +177,18 @@ by `unnoted`.
 block, `gaps[]` entries and their note slices, `covered`, `outside`, and
 `warnings`. Each gap includes `noteworthy`; the separate live tail is
 marked `open`. A covered row gains `move_to` when the ledger proves a safe
-destination.
+destination. A gap holding a needs-note bullet gains `empty: {at, line}`,
+and the report gains `stale_empty: [{at, line, reason}]`; both are
+additive and omitted when absent.
 
 `bob gaps note [OPTIONS] -- TEXT` writes one phrase to the selected day.
 Without `-a/--at HHMM`, Bob chooses the day's latest unnoted gap, including
 the open tail. An explicit pin must be inside a gap. Repeating an exact pin
-replaces its text and keeps its children. `-c/--clear -a/--at HHMM` removes
-the note slice holding that pin; an exact-pin row can also be cleared after
-a later session covers it or moves it outside the span. `-d/--dry-run`
+replaces its text and keeps its children; writing on an Empty bullet's pin
+transforms it into a note in place, keeping its children. `-c/--clear
+-a/--at HHMM` removes the note slice holding that pin — including an
+exact-pin Empty bullet; an exact-pin row can also be cleared after a later
+session covers it or moves it outside the span. `-d/--dry-run`
 previews without writing. `-D/--date DAY` enables past-day notes.
 
 `-m/--move-to HHMM` with `-a/--at FROM` moves one exact row and its child
@@ -374,16 +410,22 @@ language-neutral schemas (`schemas` in the fixture file):
 
 - `rows`: parse and diagnostics — section boundaries, CRLF, fences and
   frontmatter, duplicate sections, duplicate pins, too-long rows,
-  malformed and indented rows, children subtrees, colon pins.
+  malformed and indented rows, children subtrees, colon pins, bare-pin
+  Empty rows, Note-over-Empty precedence in both orders, and Empty-vs-Empty
+  duplicates.
 - `write`: upsert and clear plans — section creation on an empty and a
   nonempty note, sorted insert, replacement that keeps children, first-pin
-  replacement on duplicates, clear that keeps or drops the section, the
-  three refusals, the missing-pin no-op, and CRLF preservation.
+  replacement on duplicates, in-place transform of an Empty bullet (LF and
+  CRLF), Note-wins replacement when both hold a pin, clear of an Empty
+  row, clear that keeps or drops the section, the three refusals, the
+  missing-pin no-op, and CRLF preservation.
 - `join` (Rust only): a daily note plus `now` and the noteworthy
   threshold, giving attachments and slices, covered notes, outside
-  reasons, and the noted / noteworthy counts. Cases include a fill that
-  splits a gap, a deleted session that merges two noted gaps, a later
-  edit that covers a pin, and an unbracketed open tail.
+  reasons, needs-note `empty` bullets with their gap geometry,
+  `stale_empty` bullets with one reason each, and the noted / noteworthy
+  counts. Cases include a fill that splits a gap, a deleted session that
+  merges two noted gaps, a later edit that covers a pin, an unbracketed
+  open tail, each stale reason, and the 14/15-minute threshold edge.
 - `offer` (Rust only): a daily note plus `now`, the offer threshold, and
   the rows a gesture touched (`started`, `tail_recorded`, `closed`),
   giving the offer JSON or `null`. Cases include a start that settles a

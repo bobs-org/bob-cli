@@ -425,8 +425,8 @@ defines actions, eligibility, and errors.
 | `bob ready` | `-f json` | Per-note Ready lane against `max_ready_per_note` | `schema_version: 1` | [Plan](../plan.md) |
 | `bob freshness` and `bob freshness list` | `-f json` | Review queue (`config` stages/limits; per-row `keeps`/`decide`/`stage`/`stage_rank`/`stage_total`) | `schema_version: 16` | [Freshness](../freshness.md) |
 | `bob freshness seed` | `-f json` | Seed dry-run: stamped counts, buckets, skipped | `schema_version: 16` | [Freshness](../freshness.md) |
-| `bob gaps list` | `-f json` | `day_span`, `gaps[]` with note slices, `covered`, `outside`, `warnings`; `-r` adds `range` and `by_note` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
-| `bob gaps check` | `-f json` | `days[]` findings and summary counts | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
+| `bob gaps list` | `-f json` | `day_span`, `gaps[]` (slices, `empty`), `covered`, `outside`, `stale_empty`, `warnings`; `-r` adds `range`, `by_note` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
+| `bob gaps check` | `-f json` | `days[]` findings, counts (incl. `empty`) | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
 | `bob gaps note` | `-f json` | `date`, `note`, operation flags; moves add `moved_from` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
 | `bob gaps offer` | `-f json` | `threshold_minutes`, `offer` (object or null); read-only | `schema_version: 1` | [Gap Notes](../gap-notes.md#offer-rule) |
 | `bob walks` | `-f json` | `s`/`w`/`b` attention (`available`, `attention`, `tier`, `label`; family extras) | `schema_version: 1` | [Walk attention](../walks.md) |

@@ -93,10 +93,20 @@ pub(crate) fn upsert(
         return Ok(append_section(&mut buf, pin, trimmed));
     };
     let replacement = format_row(pin, trimmed);
+    // A Note at the same pin wins when both exist; otherwise an Empty
+    // bullet is transformed in place, keeping its children.
     if let Some(hit) = section
         .rows
         .iter()
         .find(|row| row.kind == GapRowKind::Note && row.minutes == Some(pin))
+    {
+        buf.lines[hit.line_index] = replacement;
+        return Ok(buf.render());
+    }
+    if let Some(hit) = section
+        .rows
+        .iter()
+        .find(|row| row.kind == GapRowKind::Empty && row.minutes == Some(pin))
     {
         buf.lines[hit.line_index] = replacement;
         return Ok(buf.render());
@@ -113,8 +123,11 @@ pub(crate) fn upsert(
 /// replaced with canonical `**HHMM**`; the suffix after the closing
 /// bold marker, children, CRLF/LF, and original final-newline state
 /// travel byte for byte to the sorted slot `upsert` would use.
-/// Refusals are `missing` (no exact row at `from`) and `taken` (`to`
-/// already holds a row). `from == to` is a no-op.
+/// Empty rows move like notes. A childless Empty row at the destination
+/// never blocks a Note move: the move removes it, so a following note is
+/// never spent because a stale bullet sits in its way. Refusals are
+/// `missing` (no exact row at `from`) and `taken` (`to` already holds a
+/// row). `from == to` is a no-op.
 pub(crate) fn move_pin(
     note: &str,
     from: u16,
@@ -130,15 +143,21 @@ pub(crate) fn move_pin(
     let Some(section) = parse::parse_section(&parsed) else {
         return Err(MoveRefusal::Missing);
     };
-    let Some(hit) = section
+    let is_note_move = section
         .rows
         .iter()
-        .find(|row| row.kind == GapRowKind::Note && row.minutes == Some(from))
-    else {
+        .any(|row| row.kind == GapRowKind::Note && row.minutes == Some(from));
+    let is_empty_move = !is_note_move
+        && section.rows.iter().any(|row| {
+            row.kind == GapRowKind::Empty && row.minutes == Some(from)
+        });
+    if !is_note_move && !is_empty_move {
         return Err(MoveRefusal::Missing);
-    };
+    }
     // A destination pin anywhere in the note is taken: the follow engine
     // never plans one, and the CLI refuses instead of duplicating prose.
+    // The one exception is a Note move onto childless Empty rows, which
+    // the move removes instead.
     let all: Vec<&str> = buf.lines.iter().map(String::as_str).collect();
     let taken = parse::parse_all_sections(&all).iter().any(|other| {
         other
@@ -149,6 +168,36 @@ pub(crate) fn move_pin(
     if taken {
         return Err(MoveRefusal::Taken);
     }
+    let dest_empty: Vec<(usize, usize)> = parse::parse_all_sections(&all)
+        .iter()
+        .flat_map(|other| other.rows.iter())
+        .filter(|row| row.kind == GapRowKind::Empty && row.minutes == Some(to))
+        .map(|row| (row.line_index, row.children_end))
+        .collect();
+    if !dest_empty.is_empty() {
+        let dest_has_children =
+            dest_empty.iter().any(|(start, end)| *end > *start + 1);
+        if dest_has_children || !is_note_move {
+            return Err(MoveRefusal::Taken);
+        }
+        // Remove the childless Empty rows at the destination first; the
+        // reparse below then sees a free pin.
+        let mut at = dest_empty;
+        at.sort_unstable_by_key(|pair| std::cmp::Reverse(pair.0));
+        for (start, end) in at {
+            buf.lines.drain(start..end.min(buf.lines.len()));
+        }
+    }
+    let reparsed: Vec<&str> = buf.lines.iter().map(String::as_str).collect();
+    let Some(section) = parse::parse_section(&reparsed) else {
+        return Err(MoveRefusal::Missing);
+    };
+    let Some(hit) = section.rows.iter().find(|row| {
+        (row.kind == GapRowKind::Note || row.kind == GapRowKind::Empty)
+            && row.minutes == Some(from)
+    }) else {
+        return Err(MoveRefusal::Missing);
+    };
     let fallback_text = hit.text.clone().unwrap_or_default();
     let (start, end) = (hit.line_index, hit.children_end);
     let end = end.min(buf.lines.len());
@@ -186,9 +235,11 @@ fn replace_bold_pin(line: &str, to: u16) -> Option<String> {
 }
 
 /// Remove the row pinned at `pin` (minutes since midnight) from the first
-/// real `## Gaps` section, with its children. A managed clear that leaves
-/// the section with no nonblank lines removes the heading too. A pin with
-/// no row is a no-op returning the preimage unchanged.
+/// real `## Gaps` section, with its children. A Note at the pin wins when
+/// both exist; otherwise an exact-pin Empty row is removed. A managed
+/// clear that leaves the section with no nonblank lines removes the
+/// heading too. A pin with no row is a no-op returning the preimage
+/// unchanged.
 pub(crate) fn clear(note: &str, pin: u16) -> String {
     let mut buf = NoteBuf::from(note);
     let parsed: Vec<&str> = buf.lines.iter().map(String::as_str).collect();
@@ -199,6 +250,11 @@ pub(crate) fn clear(note: &str, pin: u16) -> String {
         .rows
         .iter()
         .find(|row| row.kind == GapRowKind::Note && row.minutes == Some(pin))
+        .or_else(|| {
+            section.rows.iter().find(|row| {
+                row.kind == GapRowKind::Empty && row.minutes == Some(pin)
+            })
+        })
     else {
         return note.to_string();
     };
@@ -413,5 +469,55 @@ mod tests {
     fn clear_missing_pin_is_a_noop() {
         let note = "## Gaps\n\n- **0845** coffee\n";
         assert_eq!(clear(note, 675), note);
+    }
+
+    #[test]
+    fn upsert_transforms_empty_in_place_keeping_children() {
+        let note = "## Gaps\n\n- **0845**\n  - oat milk\n- **1115** lunch\n";
+        let postimage = upsert(note, 525, "coffee").expect("transform");
+        assert_eq!(
+            postimage,
+            "## Gaps\n\n- **0845** coffee\n  - oat milk\n- **1115** lunch\n"
+        );
+    }
+
+    #[test]
+    fn upsert_prefers_note_when_both_hold_the_pin() {
+        let note = "## Gaps\n\n- **0845** coffee\n- **0845**\n";
+        let postimage = upsert(note, 525, "tea").expect("replace");
+        assert_eq!(postimage, "## Gaps\n\n- **0845** tea\n- **0845**\n");
+    }
+
+    #[test]
+    fn clear_removes_empty_and_prefers_note() {
+        let note = "## Gaps\n\n- **0845**\n- **1115** lunch\n";
+        assert_eq!(clear(note, 525), "## Gaps\n\n- **1115** lunch\n");
+        let both = "## Gaps\n\n- **0845** coffee\n- **0845**\n";
+        assert_eq!(clear(both, 525), "## Gaps\n\n- **0845**\n");
+    }
+
+    #[test]
+    fn move_pin_moves_empty_rows() {
+        let note = "## Gaps\n\n- **0845**\n  - why\n- **1115** lunch\n";
+        let postimage = move_pin(note, 525, 555).expect("move");
+        assert_eq!(
+            postimage,
+            "## Gaps\n\n- **0915**\n  - why\n- **1115** lunch\n"
+        );
+    }
+
+    #[test]
+    fn move_pin_note_move_removes_childless_empty_at_destination() {
+        let note = "## Gaps\n\n- **0845** coffee\n- **0915**\n";
+        let postimage = move_pin(note, 525, 555).expect("move");
+        assert_eq!(postimage, "## Gaps\n\n- **0915** coffee\n");
+    }
+
+    #[test]
+    fn move_pin_refuses_empty_with_children_or_note_at_destination() {
+        let prose = "## Gaps\n\n- **0845** coffee\n- **0915**\n  - why\n";
+        assert_eq!(move_pin(prose, 525, 555), Err(MoveRefusal::Taken));
+        let taken = "## Gaps\n\n- **0845**\n- **0915** lunch\n";
+        assert_eq!(move_pin(taken, 525, 555), Err(MoveRefusal::Taken));
     }
 }

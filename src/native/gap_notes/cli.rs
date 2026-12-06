@@ -93,6 +93,23 @@ struct GapListEntry {
     open: bool,
     noteworthy: bool,
     notes: Vec<GapListNote>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    empty: Option<GapListEmpty>,
+}
+
+/// The needs-note bullet on a gap row, when one exists.
+#[derive(Debug, Clone, Serialize)]
+struct GapListEmpty {
+    at: String,
+    line: usize,
+}
+
+/// One stale empty bullet for the list report.
+#[derive(Debug, Clone, Serialize)]
+struct StaleEmptyEntry {
+    at: String,
+    line: usize,
+    reason: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -164,6 +181,8 @@ struct CheckDay {
     findings: Vec<CheckFinding>,
     #[serde(skip)]
     note_count: usize,
+    #[serde(skip)]
+    empty: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -173,6 +192,7 @@ struct CheckCounts {
     errors: usize,
     warnings: usize,
     movable: usize,
+    empty: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -207,6 +227,8 @@ struct ListReport {
     gaps: Vec<GapListEntry>,
     covered: Vec<CoveredEntry>,
     outside: Vec<OutsideEntry>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stale_empty: Vec<StaleEmptyEntry>,
     warnings: Vec<GapWarning>,
     #[serde(skip_serializing_if = "Option::is_none")]
     range: Option<String>,
@@ -599,6 +621,19 @@ fn execute_list(matches: &ArgMatches) -> Result<ListReport, GapError> {
                 .collect()
         })
         .unwrap_or_default();
+    let stale_empty = join
+        .as_ref()
+        .map(|join| {
+            join.stale_empty
+                .iter()
+                .map(|bullet| StaleEmptyEntry {
+                    at: format_hhmm(bullet.at),
+                    line: bullet.line,
+                    reason: bullet.reason.as_str().to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let mut warnings = day
         .warnings
         .iter()
@@ -636,6 +671,7 @@ fn execute_list(matches: &ArgMatches) -> Result<ListReport, GapError> {
         gaps,
         covered,
         outside,
+        stale_empty,
         warnings,
         range,
         by_note,
@@ -719,11 +755,13 @@ fn execute_check(matches: &ArgMatches) -> Result<CheckReport, GapError> {
             today,
             vault_flag.as_deref(),
         );
+        let empty = join.as_ref().map(|join| join.empty.len()).unwrap_or(0);
         days.push(CheckDay {
             date: date.format("%Y-%m-%d").to_string(),
             path: relative.to_string_lossy().replace('\\', "/"),
             findings,
             note_count,
+            empty,
         });
     }
 
@@ -744,6 +782,7 @@ fn execute_check(matches: &ArgMatches) -> Result<CheckReport, GapError> {
         .count();
     let days_with_findings =
         days.iter().filter(|day| !day.findings.is_empty()).count();
+    let empty = days.iter().map(|day| day.empty).sum();
     Ok(CheckReport {
         schema_version: SCHEMA_VERSION,
         ok: errors == 0,
@@ -753,6 +792,7 @@ fn execute_check(matches: &ArgMatches) -> Result<CheckReport, GapError> {
             errors,
             warnings,
             movable,
+            empty,
         },
         days,
     })
@@ -859,6 +899,34 @@ fn check_findings(
                 move_to: None,
             });
         }
+        for bullet in &join.stale_empty {
+            let reason = bullet.reason.as_str();
+            let fix = stale_empty_fix(sections, bullet)
+                .map(|()| fix_clear_command(date, today, bullet.at, vault));
+            let message = match fix {
+                Some(_) => format!("stale empty bullet ({reason})"),
+                None if bullet.has_children => format!(
+                    "stale empty bullet ({reason}); it holds prose — edit line {} by hand",
+                    bullet.line
+                ),
+                None => format!(
+                    "stale empty bullet ({reason}); {} — edit line {} by hand",
+                    stale_empty_unwritable_reason(sections, bullet),
+                    bullet.line
+                ),
+            };
+            findings.push(CheckFinding {
+                code: "stale_empty".to_string(),
+                severity: "warning".to_string(),
+                line: bullet.line,
+                at: Some(format_hhmm(bullet.at)),
+                text: String::new(),
+                message,
+                fix,
+                session: None,
+                move_to: None,
+            });
+        }
         for warning in &join.warnings {
             let row = sections
                 .iter()
@@ -947,6 +1015,76 @@ fn unwritable_reason(
     for (index, section) in sections.iter().enumerate() {
         for row in &section.rows {
             if row.kind == super::parse::GapRowKind::Note
+                && row.minutes == Some(needle)
+                && (row.duplicate_pin || index != 0)
+            {
+                if row.duplicate_pin {
+                    return "duplicate pin";
+                }
+                return "row is in a later ## Gaps section";
+            }
+        }
+    }
+    "row is not in the first ## Gaps section"
+}
+
+/// Whether `bob gaps note -a PIN -c` safely clears a stale empty bullet:
+/// it holds no children, lives in the first section, and no authored
+/// Note owns the pin (clearing must never delete prose). Childless
+/// duplicates converge one `check` run at a time, so they still qualify.
+fn stale_empty_fix(
+    sections: &[super::parse::GapsSection],
+    bullet: &super::join::StaleEmpty,
+) -> Option<()> {
+    if bullet.has_children {
+        return None;
+    }
+    let needle = u16::try_from(bullet.at).ok()?;
+    let prose_owns =
+        sections
+            .iter()
+            .flat_map(|section| &section.rows)
+            .any(|row| {
+                row.kind == super::parse::GapRowKind::Note
+                    && row.minutes == Some(needle)
+            });
+    if prose_owns {
+        return None;
+    }
+    let first = sections.first()?;
+    first
+        .rows
+        .iter()
+        .any(|row| {
+            row.kind == super::parse::GapRowKind::Empty
+                && row.minutes == Some(needle)
+                && row.line == bullet.line
+        })
+        .then_some(())
+}
+
+/// Line-specific reason when a stale empty bullet cannot be cleared.
+fn stale_empty_unwritable_reason(
+    sections: &[super::parse::GapsSection],
+    bullet: &super::join::StaleEmpty,
+) -> &'static str {
+    let Ok(needle) = u16::try_from(bullet.at) else {
+        return "unaddressable pin";
+    };
+    let prose_owns =
+        sections
+            .iter()
+            .flat_map(|section| &section.rows)
+            .any(|row| {
+                row.kind == super::parse::GapRowKind::Note
+                    && row.minutes == Some(needle)
+            });
+    if prose_owns {
+        return "a note already owns this pin";
+    }
+    for (index, section) in sections.iter().enumerate() {
+        for row in &section.rows {
+            if row.kind == super::parse::GapRowKind::Empty
                 && row.minutes == Some(needle)
                 && (row.duplicate_pin || index != 0)
             {
@@ -1057,9 +1195,12 @@ fn execute_note(
 
     if clear {
         let pin = requested_pin.expect("clap requires --at for --clear");
+        let source_lines = before.lines().collect::<Vec<_>>();
+        let sections = super::parse::parse_all_sections(&source_lines);
         let clear_pin = clear_target_pin(
             &day,
             join.as_ref(),
+            &sections,
             pin,
             date == today,
             now_minutes(now),
@@ -1435,6 +1576,7 @@ fn validate_pin(
 fn clear_target_pin(
     day: &DaySpan,
     join: Option<&Join>,
+    sections: &[super::parse::GapsSection],
     pin: u16,
     is_today: bool,
     now: i64,
@@ -1450,6 +1592,18 @@ fn clear_target_pin(
             })
             || join.live.iter().any(|note| note.at == i64::from(pin))
     }) {
+        return Ok(Some(pin));
+    }
+    // An exact-pin Empty bullet clears like a note row.
+    if sections
+        .iter()
+        .flat_map(|section| &section.rows)
+        .any(|row| {
+            (row.kind == super::parse::GapRowKind::Note
+                || row.kind == super::parse::GapRowKind::Empty)
+                && row.minutes == Some(pin)
+        })
+    {
         return Ok(Some(pin));
     }
     if is_today && i64::from(pin) >= now {
@@ -1578,6 +1732,16 @@ fn gap_entries(
                 let notes = join
                     .map(|join| join.notes_for_gap(gap.start, gap.end))
                     .unwrap_or_default();
+                let bullet = join
+                    .and_then(|join| {
+                        join.empty.iter().find(|bullet| {
+                            gap.start <= bullet.at && bullet.at < gap.end
+                        })
+                    })
+                    .map(|bullet| GapListEmpty {
+                        at: format_hhmm(bullet.at),
+                        line: bullet.line,
+                    });
                 let entry = gap_entry(
                     gap.start,
                     gap.end,
@@ -1585,6 +1749,7 @@ fn gap_entries(
                     false,
                     notes,
                     threshold,
+                    bullet,
                 );
                 (!unnoted_only
                     || (notes.is_empty() && gap.minutes >= threshold))
@@ -1602,6 +1767,7 @@ fn gap_entries(
             true,
             notes,
             threshold,
+            None,
         );
         if !unnoted_only || (notes.is_empty() && *minutes >= threshold) {
             entries.push(entry);
@@ -1617,6 +1783,7 @@ fn gap_entry(
     open: bool,
     notes: &[AttachedNote],
     threshold: i64,
+    empty: Option<GapListEmpty>,
 ) -> GapListEntry {
     GapListEntry {
         start: format_hhmm(start),
@@ -1630,6 +1797,7 @@ fn gap_entry(
         open,
         noteworthy: minutes >= threshold || !notes.is_empty(),
         notes: notes.iter().map(list_note).collect(),
+        empty,
     }
 }
 
@@ -1824,7 +1992,18 @@ fn print_list_human(report: &ListReport) {
         let detail = if gap.open && gap.notes.is_empty() {
             "open".to_string()
         } else if gap.notes.is_empty() {
-            if !hinted {
+            if gap.empty.is_some() {
+                let teach = if !hinted {
+                    hinted = true;
+                    format!(
+                        " · bob gaps note -a {} -- …",
+                        compact_hhmm(&gap.start)
+                    )
+                } else {
+                    String::new()
+                };
+                format!("needs note{teach}")
+            } else if !hinted {
                 hinted = true;
                 format!("bob gaps note -a {} -- …", compact_hhmm(&gap.start))
             } else {
@@ -1846,7 +2025,10 @@ fn print_list_human(report: &ListReport) {
         );
     }
 
-    if !report.covered.is_empty() || !report.outside.is_empty() {
+    if !report.covered.is_empty()
+        || !report.outside.is_empty()
+        || !report.stale_empty.is_empty()
+    {
         println!("\n{}", styler.dim("Not on a gap"));
         for note in &report.covered {
             let session = note.session_name.as_deref().unwrap_or("session");
@@ -1872,6 +2054,9 @@ fn print_list_human(report: &ListReport) {
                 note.text,
                 outside_reason(&note.reason)
             );
+        }
+        for bullet in &report.stale_empty {
+            println!("  ◦ {} — stale ({})", bullet.at, bullet.reason);
         }
         println!(
             "  {}",
