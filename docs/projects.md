@@ -1466,7 +1466,10 @@ The restore invariant runs on every sync over every live note, never `done/`:
 
 Restore removes the entry (and an emptied header), removes `[cancelled::]`,
 returns the lane from the tail (`*`, `/`, else `[ ]`), and re-derives Blocked
-with reconcile's own predicates; it never writes `[unblocked::]`. Clearing
+with reconcile's own predicates; it never writes `[unblocked::]`. A reopened
+project counts as live for that derivation even though its `status:` flips back
+to `wip` later in the same pass, so its residents and sub-projects regain
+`[?]` and `#prj_is_blocked` from its prerequisites or schedule at once. Clearing
 removes the pristine entry and a stale `[cancelled::]` that matches the stamp
 date. Trees restore top-down in one pass; restore is exact per task block and
 idempotent.

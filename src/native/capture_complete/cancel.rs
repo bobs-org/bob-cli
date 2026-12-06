@@ -85,10 +85,10 @@ pub(super) fn plan_relation_cancel(
                 source.text,
                 status_display(&source, previous_status)
             );
-            if project {
-                if let Some(suffix) = project_cancel_scope_suffix(&source) {
-                    message.push_str(&suffix);
-                }
+            if project
+                && let Some(suffix) = project_cancel_scope_suffix(&source)
+            {
+                message.push_str(&suffix);
             }
             ("cancels", message)
         }
@@ -391,11 +391,11 @@ pub(super) fn read_task_source(
 fn project_cancel_scope_suffix(source: &ResolvedSource) -> Option<String> {
     let tasks = source.project_open_tasks?;
     let subprojects = source.project_open_subprojects?;
-    let open = tasks + subprojects;
-    (open > 0).then(|| {
-        let noun = if open == 1 { "task" } else { "tasks" };
-        format!(" · takes {open} open {noun} with it")
-    })
+    crate::native::project_cancel::project_cancel_scope_phrase(
+        tasks,
+        subprojects,
+    )
+    .map(|phrase| format!(" · {phrase}"))
 }
 
 fn read_task_text(

@@ -372,12 +372,13 @@ pub(crate) fn describe_offer_close(
             );
         open_scope
             .zip(subprojects)
-            .map(|(tasks, subprojects)| tasks + subprojects)
-            .filter(|count| *count > 0)
-            .map(|count| {
-                let noun = if count == 1 { "task" } else { "tasks" };
-                format!("· takes {count} open {noun} with it")
+            .and_then(|(tasks, subprojects)| {
+                crate::native::project_cancel::project_cancel_scope_phrase(
+                    tasks,
+                    subprojects,
+                )
             })
+            .map(|phrase| format!("· {phrase}"))
     } else {
         scope_note.clone()
     };

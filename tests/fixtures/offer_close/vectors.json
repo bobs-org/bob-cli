@@ -448,7 +448,7 @@
       "source": "---\ntype: [[project]]\nstatus: wip\n---\n- [ ] #task Alpha ^prj\n- [ ] #task Resident ^resident\n\n## Projects\n\n> [!projects]\n>\n> - **[[Alpha/Child]]**\n> - ✅ **[[Alpha/Done]]**\n",
       "expected": {
         "scope_note": "· its 1 open task stays open",
-        "cancel_scope_note": "· takes 2 open tasks with it"
+        "cancel_scope_note": "· takes its 1 open task and 1 sub-project with it"
       },
       "stamp": "2026-11-05 14:32"
     }

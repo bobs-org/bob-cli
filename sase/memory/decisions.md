@@ -330,8 +330,8 @@ place.
     Bob-only description text keyed by the Google event; it beats Google per field, and
     the row keeps one ownership rule.
 72. **Project Cancel Takes Its Work** (`project-cancel-takes-its-work`)
-    - Explicit project cancellation cascades to its open work; Rust writers settle under
-      the maintenance lock, and project merges require empty work first.
+    - Canceling an open ^prj takes its open resident tasks and open sub-projects with
+      it, each logging a 📁 Cancel Log entry; reopening restores every untouched row.
 73. **Projects Block Their Tasks From The ^prj Line** (`projects-block-from-prj-line`)
     - _[partly superseded by `decisions:subprojects-inherit-project-blocking`,
       `decisions:capture-link-drops-blocking-deps`]_ A project's prerequisites and date

@@ -879,7 +879,6 @@ fn pure_plan_over(
             note_index: &index,
             today,
             tasks_settings: &tasks_settings,
-            note_settings: &note_settings,
         };
         let plan = project_cancel::plan_restore(input);
         if !plan.postimages.is_empty() {

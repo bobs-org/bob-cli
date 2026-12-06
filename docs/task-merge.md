@@ -132,7 +132,7 @@ Every refusal refuses the whole operation, before any write. The codes are:
 | --- | --- |
 | `merge_source_closed` | S is closed, unless it is already merged into this same T (see §6) |
 | `merge_source_recurring` | S is a recurring task |
-| `merge_source_project` | S is a `^prj` task |
+| `merge_project_open_work` | S is an open `^prj` whose project still has open resident tasks or open direct sub-projects; cancel the project first (it takes its work with it) or move its tasks out |
 | `merge_source_open_subtasks` | S has open nested tasks |
 | `req_depth` | S's req chain plus its new head would exceed `MAX_REQ_DEPTH` (16) |
 | `merge_target_closed` | T is closed |

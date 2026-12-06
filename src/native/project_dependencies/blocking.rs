@@ -45,6 +45,20 @@ pub(crate) struct ProjectContext {
 impl ProjectContext {
     /// Build the project context for one scanned note.
     pub(crate) fn for_note(file: &FileScan) -> Self {
+        Self::build(file, false)
+    }
+
+    /// Build the context `bob projects sync` settles this note into.
+    ///
+    /// A terminal frontmatter `status:` whose sole `^prj` is open reopens
+    /// to `wip` in the same sync pass (`PrjTask::target_status`), so a
+    /// planner running ahead of that flip (the project-cancel restore)
+    /// already sees a live project and derives the blocking reconcile will.
+    pub(crate) fn for_note_after_lifecycle(file: &FileScan) -> Self {
+        Self::build(file, true)
+    }
+
+    fn build(file: &FileScan, reopen_terminal_status: bool) -> Self {
         let lines = logical_lines(&file.contents);
         let mut context = Self {
             relative_path: file.relative_path.clone(),
@@ -57,9 +71,15 @@ impl ProjectContext {
         let Some(frontmatter) = parse_frontmatter(&file.contents) else {
             return context;
         };
+        // With `reopen_terminal_status`, a terminal status still needs a
+        // sole open `^prj` below, which is exactly when sync reopens it.
         if !frontmatter_is_project(&frontmatter)
-            || ProjectStatus::parse(frontmatter_value(&frontmatter, "status"))
-                .is_terminal()
+            || (!reopen_terminal_status
+                && ProjectStatus::parse(frontmatter_value(
+                    &frontmatter,
+                    "status",
+                ))
+                .is_terminal())
             || canonical_daily_date(&file.relative_path).is_some()
         {
             return context;

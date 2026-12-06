@@ -859,7 +859,7 @@ fn cancel_prj_source_settles_its_residents() {
     assert_eq!(cancel["project_open_tasks"], 2);
     assert_eq!(
         cancel["message"],
-        "⊘ cancelled “Ship it” · Todo → Cancelled · takes 2 open tasks with it",
+        "⊘ cancelled “Ship it” · Todo → Cancelled · takes its 2 open tasks with it",
         "{cancel}"
     );
     assert_eq!(json["project_cascades"][0]["kind"], "cascade_canceled");
@@ -986,7 +986,7 @@ fn cancel_prj_source_singular_open_task() {
     assert_eq!(json["relation_cancels"][0]["project_open_tasks"], 1);
     assert_eq!(
         json["relation_cancels"][0]["message"],
-        "⊘ cancelled “Ship it” · Todo → Cancelled · takes 1 open task with it",
+        "⊘ cancelled “Ship it” · Todo → Cancelled · takes its 1 open task with it",
         "{json}"
     );
     assert!(

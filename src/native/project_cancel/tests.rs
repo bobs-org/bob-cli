@@ -17,7 +17,6 @@ use super::{
 };
 use crate::native::{
     capture_task_toggle::set_task_line_status,
-    note_tasks::NoteTaskSettings,
     task_cancel::DailyReadState,
     task_status_hooks::{
         fenced_lines, logical_lines, parse_tasks, FileScan, TaskStatusType,
@@ -279,6 +278,18 @@ fn cascade_plans_the_full_tree_and_composes_prune_and_outside_recovery() {
 
 #[test]
 fn restore_reopens_top_down_rederives_blocked_and_is_idempotent() {
+    assert_restore_rederives_blocked(false);
+}
+
+/// Sync flips each cascaded project's frontmatter to `status: canceled`,
+/// and on reopen it flips back to `wip` only after the restore pass. The
+/// restore must still derive project blocking as reconcile will see it.
+#[test]
+fn restore_rederives_project_blocking_before_the_status_flip() {
+    assert_restore_rederives_blocked(true);
+}
+
+fn assert_restore_rederives_blocked(status_canceled: bool) {
     let value = fixture();
     let source_files = fixture_files(&value);
     let index = index_for(&source_files);
@@ -298,8 +309,30 @@ fn restore_reopens_top_down_rederives_blocked_and_is_idempotent() {
         None,
     ))
     .expect("cascade");
-    let mut restored_input_files =
-        apply_postimages(&source_files, &cascade.postimages);
+    let mut postimages = cascade.postimages.clone();
+    if status_canceled {
+        for path in [
+            "projects/parent.md",
+            "projects/child.md",
+            "projects/grandchild.md",
+        ] {
+            let path = PathBuf::from(path);
+            let current = postimages.get(&path).cloned().unwrap_or_else(|| {
+                source_files
+                    .iter()
+                    .find(|file| file.relative_path == path)
+                    .unwrap()
+                    .contents
+                    .clone()
+            });
+            assert!(current.contains("status: wip\n"), "{current}");
+            postimages.insert(
+                path,
+                current.replacen("status: wip\n", "status: canceled\n", 1),
+            );
+        }
+    }
+    let mut restored_input_files = apply_postimages(&source_files, &postimages);
     let parent_index = restored_input_files
         .iter()
         .position(|file| file.relative_path == Path::new("projects/parent.md"))
@@ -342,7 +375,6 @@ fn restore_reopens_top_down_rederives_blocked_and_is_idempotent() {
         note_index: &index,
         today: NaiveDate::parse_from_str(&value.today, "%Y-%m-%d").unwrap(),
         tasks_settings: task_settings,
-        note_settings: task_settings,
     });
     assert_eq!(plan.rows.len(), 10);
     assert_eq!(plan.still_blocked, 10);
@@ -364,7 +396,6 @@ fn restore_reopens_top_down_rederives_blocked_and_is_idempotent() {
         note_index: &index,
         today: NaiveDate::parse_from_str(&value.today, "%Y-%m-%d").unwrap(),
         tasks_settings: task_settings,
-        note_settings: task_settings,
     });
     assert!(second.postimages.is_empty());
     assert!(second.rows.is_empty());
@@ -408,7 +439,6 @@ fn a_rescued_row_loses_only_its_pristine_residue() {
         note_index: &index,
         today: NaiveDate::parse_from_str(&value.today, "%Y-%m-%d").unwrap(),
         tasks_settings: task_settings,
-        note_settings: task_settings,
     });
     assert_eq!(plan.cleared.len(), 1);
     assert_eq!(plan.cleared[0].block_id.as_deref(), Some("draft"));

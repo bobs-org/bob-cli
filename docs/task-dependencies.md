@@ -3969,9 +3969,10 @@ the stamped `🤷 no reason given` entry. Open subtasks stay open and the
 descriptor's `scope_note` reports them as `· its {N} open subtask(s) stay
 open`. Completing a `^prj` also leaves its residents open and reports
 `· its {N} open task(s) stay open`. Canceling a `^prj` instead reports a
-separate `cancel_scope_note`: `· takes {N} open task(s) with it`, counting
-open resident tasks plus direct open child projects in the `## Projects`
-catalog. The lifecycle settle cancels that work after the gesture commits;
+separate `cancel_scope_note`: `· takes its {N} open task(s) with it`, or
+`· takes its {N} open task(s) and {M} sub-project(s) with it`, where N counts
+open resident tasks and M counts direct open child projects in the
+`## Projects` catalog. The lifecycle settle cancels that work after the gesture commits;
 external dependents still use ordinary recovery. Neither outcome stamps
 freshness or changes the keep count.
 
@@ -3998,7 +3999,7 @@ parent verdict contract verbatim:
 | Consequence, Cancel | `⊘ Cancels “{S}” · {Status} → Cancelled` |
 | Unblock suffix | `· unblocks “{D}”` / `· unblocks {k} tasks` |
 | Tickler suffix (every recovered dependent stamped) | `· back tomorrow as a tickler` / `· back tomorrow as ticklers` |
-| Scope suffix | `· its {N} open subtask stays open` / `· its {N} open subtasks stay open`; Done on `^prj`: `· its {N} open tasks stay open`; Cancel on `^prj`: `· takes {N} open task(s) with it` |
+| Scope suffix | `· its {N} open subtask stays open` / `· its {N} open subtasks stay open`; Done on `^prj`: `· its {N} open tasks stay open`; Cancel on `^prj`: `· takes its {N} open task(s) with it` or `· takes its {N} open task(s) and {M} sub-project(s) with it` |
 | `why` (new) | `“{S}” is new in this capture — drop it from the draft instead` |
 | `why` (recurring) | `“{S}” repeats — close it in Obsidian so Tasks writes the next one` |
 | `why` (status) | `“{S}” is {Status} — only open tasks close here` |
@@ -4061,7 +4062,7 @@ covered by the surface that owns them and are marked UI-only in the fixture.
 | SV5 | Resolved root has open subtask children | Only the root closes; children stay byte-identical and the close descriptor reports `· its 1 open subtask stays open` |
 | SV6 | Eligible offer has no block ID | Its digest offer key revalidates and resolves the same row without minting an ID |
 | SV7 | `project_finished` offer resolves its `^prj` as Done | Project task completes as `✓ Finishes ‹{P}› · {Status} → Done` in the same write pass; open project tasks stay open (`· its 1 open task stays open`) |
-| SV27 | `project_finished` offer cancels its `^prj`, with one open resident and one cataloged open child project | `cancel_scope_note` reports `· takes 2 open tasks with it`; the Done scope remains `· its 1 open task stays open` |
+| SV27 | `project_finished` offer cancels its `^prj`, with one open resident and one cataloged open child project | `cancel_scope_note` reports `· takes its 1 open task and 1 sub-project with it`; the Done scope remains `· its 1 open task stays open` |
 | SV8 | New-in-capture, recurring, muted, unsupported-status, or changed-identity row | Done and Cancel are unavailable with machine `refusal` plus Bob-authored human `why`; no write |
 | SV9 | Done recovers a dependent | Dependent receives ordinary recovery and `[unblocked:: today]` when WRITE applies; consequence gains `· unblocks “{D}” · back tomorrow as a tickler`; it is reported `resolved_in_card`, never re-offered |
 | SV10 | Cancel recovers a dependent | Same recovery and no-cascade behavior as SV9 with the Cancel consequence |

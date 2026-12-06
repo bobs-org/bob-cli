@@ -3950,8 +3950,9 @@ Done, `-X N=reason` cancels it. A resolved row reports
 `not_linked: "resolved_in_card"`; top-level `offer_closes[]` reports
 each verdict with its pre-write identity, Cancel Log outcome, recovered
 dependents, and the canonical receipt message. A canceled project offer
-includes `· takes N open tasks with it`, counting residents and direct
-open child projects in its catalog, and live capture reports lifecycle
+includes `· takes its N open tasks with it` (or `· takes its N open tasks
+and M sub-projects with it`), counting residents and the direct open child
+projects in its catalog, and live capture reports lifecycle
 settles at top level in `project_cascades[]`. `pull_in.close`
 (`supported: true`, `done_count`, `cancelled_count`) is the feature gate
 older clients omit. For example, closing a project's last task and its
@@ -8252,7 +8253,7 @@ the offending UTF-8 byte span.
 | `merge_in_arrow_spacing` | Glued arrow next to a source | “put spaces around <: New task < @a+x” |
 | `incomplete_merge_in` | Submit with a terminal `<`, a bare `@route`, or an unresolved picker | “pick tasks to merge in after <, or write \< to keep it” |
 | `merge_in_source_also_marked` | `&`/`*`/`~`/`~~` on the item names a source, or the item carries any merge-label `~~` | “that source merges into the new task; it can't also be its prerequisite/dependent/relation” |
-| reused | `transfer_source_suffix`, `transfer_source_marker`, `duplicate_capture_target`, `transfer_overlapping_sources`, `merge_source_closed`, `merge_source_recurring`, `merge_source_project`, `merge_source_open_subtasks`, `merge_dependency_cycle` | Unchanged, except `merge_source_closed` names an existing merge |
+| reused | `transfer_source_suffix`, `transfer_source_marker`, `duplicate_capture_target`, `transfer_overlapping_sources`, `merge_source_closed`, `merge_source_recurring`, `merge_project_open_work`, `merge_source_open_subtasks`, `merge_dependency_cycle` | Unchanged, except `merge_source_closed` names an existing merge |
 
 Structured rewrites: `capture-parse` diagnostics gain one additive,
 optional key, omitted when absent:

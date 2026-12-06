@@ -1097,11 +1097,11 @@ mod verdict_copy_tests {
                 "Alpha",
                 "Ready",
                 None,
-                Some("· takes 2 open tasks with it"),
+                Some("· takes its 1 open task and 1 sub-project with it"),
                 &[],
                 false,
             ),
-            "⊘ cancelled “Alpha” · Ready → Cancelled · takes 2 open tasks with it",
+            "⊘ cancelled “Alpha” · Ready → Cancelled · takes its 1 open task and 1 sub-project with it",
         );
     }
 

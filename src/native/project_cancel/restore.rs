@@ -455,9 +455,13 @@ fn derive_blocks(
     today: NaiveDate,
 ) -> Blocks {
     let states = task_dependency_states(files, &BTreeSet::new());
+    // Restore runs before sync's lifecycle stage flips a reopened project's
+    // terminal `status:` back to `wip`; derive blocking as reconcile will
+    // see it after that flip, so residents and child projects regain
+    // `#prj_is_blocked` in the same pass.
     let contexts = files
         .iter()
-        .map(ProjectContext::for_note)
+        .map(ProjectContext::for_note_after_lifecycle)
         .collect::<Vec<_>>();
     let mut project_reasons = Vec::with_capacity(files.len());
     for (file_index, file) in files.iter().enumerate() {

@@ -1032,7 +1032,7 @@ fn cancel_project_source_takes_residents_and_open_subprojects_with_it() {
     assert_eq!(json["relation_cancel"]["source"]["text"], "Big project");
     assert_eq!(
         json["relation_cancel"]["message"],
-        "⊘ Cancels “Big project” · Todo → Cancelled · takes 3 open tasks with it"
+        "⊘ Cancels “Big project” · Todo → Cancelled · takes its 2 open tasks and 1 sub-project with it"
     );
     assert_eq!(json["relation_cancel"]["source"]["project_open_tasks"], 2);
     assert_eq!(
@@ -1047,7 +1047,7 @@ fn cancel_project_source_takes_residents_and_open_subprojects_with_it() {
     assert_eq!(json["relation_cancel"]["source"]["text"], "Solo project");
     assert_eq!(
         json["relation_cancel"]["message"],
-        "⊘ Cancels “Solo project” · Todo → Cancelled · takes 1 open task with it"
+        "⊘ Cancels “Solo project” · Todo → Cancelled · takes its 1 open task with it"
     );
     assert_eq!(json["relation_cancel"]["source"]["project_open_tasks"], 1);
     assert_eq!(

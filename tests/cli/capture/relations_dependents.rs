@@ -132,6 +132,22 @@ fn capture_json_with(
     assert_eq!(dry["dry_run"], true);
     let real: serde_json::Value = run(false);
     assert_eq!(real["dry_run"], false);
+    // A `^prj` cancel settles project lifecycles only after the real commit
+    // (`docs/projects.md` _Cancelling a project_); the dry run never
+    // previews that settle, so its receipts and warning are real-run only.
+    let mut comparable = real.clone();
+    if let Some(object) = comparable.as_object_mut() {
+        object.remove("project_cascades");
+    }
+    if let Some(serde_json::Value::Array(warnings)) =
+        comparable.get_mut("warnings")
+    {
+        warnings.retain(|warning| {
+            !warning
+                .as_str()
+                .is_some_and(|text| text.contains("lifecycle settling"))
+        });
+    }
     let mut masked = dry.clone();
     masked["dry_run"] = serde_json::Value::Bool(false);
     if let Some(serde_json::Value::Array(items)) = masked.get_mut("captures") {
@@ -151,7 +167,7 @@ fn capture_json_with(
     let masked: serde_json::Value =
         serde_json::from_str(&masked_text).expect("normalized dry JSON");
     assert_eq!(
-        masked, real,
+        masked, comparable,
         "dry-run JSON must equal real-run JSON except for would-forms"
     );
     real

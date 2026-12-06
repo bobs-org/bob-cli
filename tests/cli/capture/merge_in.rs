@@ -625,7 +625,7 @@ fn merge_in_source_refusal_matrix_is_atomic() {
     let cases = [
         ("closed", "@a+closed", "merge_source_closed"),
         ("recurring", "@a+recurring", "merge_source_recurring"),
-        ("project", "@a+prj", "merge_source_project"),
+        ("project", "@a+prj", "merge_project_open_work"),
         ("open_child", "@a+parent", "merge_source_open_subtasks"),
         ("missing", "@a+missing", "task_not_found"),
         (

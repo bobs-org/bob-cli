@@ -4,8 +4,6 @@
 //! and gesture phases provide a complete snapshot and apply returned
 //! postimages through their existing guarded transaction.
 
-#![allow(dead_code, unused_imports)]
-
 use std::{collections::BTreeMap, path::PathBuf};
 
 use chrono::NaiveDate;
@@ -27,14 +25,36 @@ mod restore;
 mod tests;
 
 pub(crate) use cascade::plan_cascade;
-pub(crate) use entry::{
-    format_cascade_entry, newest_pristine_cascade, CascadeEntry, CascadeKind,
-    CascadeLane, PristineCascade,
-};
-pub(crate) use hold::{is_pending_cascade, pending_cascade_hold_indexes};
-pub(crate) use membership::{plan_membership, Closure, Refusal, RefusalCode};
+pub(crate) use entry::newest_pristine_cascade;
+pub(crate) use hold::pending_cascade_hold_indexes;
+pub(crate) use membership::plan_membership;
 pub(crate) use restore::derive_reopened_prj_line;
 pub(crate) use restore::plan_restore;
+
+/// The shared `^prj` cancel suffix body (`docs/task-relations.md` §17):
+/// `takes its N open tasks with it`, or
+/// `takes its N open tasks and M sub-projects with it` when open child
+/// projects come along. `tasks` counts same-note open residents and
+/// `subprojects` counts open direct child projects. `None` when nothing
+/// open goes with the project.
+pub(crate) fn project_cancel_scope_phrase(
+    tasks: usize,
+    subprojects: usize,
+) -> Option<String> {
+    if tasks + subprojects == 0 {
+        return None;
+    }
+    let task_part = if tasks == 1 {
+        "its 1 open task".to_string()
+    } else {
+        format!("its {tasks} open tasks")
+    };
+    Some(match subprojects {
+        0 => format!("takes {task_part} with it"),
+        1 => format!("takes {task_part} and 1 sub-project with it"),
+        count => format!("takes {task_part} and {count} sub-projects with it"),
+    })
+}
 
 /// One optional staged edit to the root project's `^prj` line. Commands
 /// use this to compose the user gesture with the cascade before committing.
@@ -44,15 +64,6 @@ pub(crate) struct ProjectPreEdit {
     pub(crate) line_index: usize,
     /// Replacement line without its line ending.
     pub(crate) line: String,
-}
-
-/// Input shared by the project lifecycle phases.
-pub(crate) struct SnapshotInput<'a> {
-    pub(crate) files: &'a [FileScan],
-    pub(crate) note_index: &'a NoteIndex,
-    pub(crate) today: NaiveDate,
-    pub(crate) tasks_settings: &'a TasksSettings,
-    pub(crate) note_settings: &'a NoteTaskSettings,
 }
 
 /// One staged project cancel. `roots` are the projects whose `^prj` edge
@@ -105,7 +116,6 @@ pub(crate) struct RestoreInput<'a> {
     pub(crate) note_index: &'a NoteIndex,
     pub(crate) today: NaiveDate,
     pub(crate) tasks_settings: &'a TasksSettings,
-    pub(crate) note_settings: &'a NoteTaskSettings,
 }
 
 /// One restored or rescued row reported by the planner.

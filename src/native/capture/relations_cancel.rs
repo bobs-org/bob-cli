@@ -515,12 +515,13 @@ fn cancel_message(
     }
     if let (Some(tasks), Some(subprojects)) =
         (project_open_tasks, project_open_subprojects)
+        && let Some(phrase) =
+            crate::native::project_cancel::project_cancel_scope_phrase(
+                tasks,
+                subprojects,
+            )
     {
-        let open = tasks + subprojects;
-        if open > 0 {
-            let noun = if open == 1 { "task" } else { "tasks" };
-            message.push_str(&format!(" · takes {open} open {noun} with it"));
-        }
+        message.push_str(&format!(" · {phrase}"));
     }
     message
 }

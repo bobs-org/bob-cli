@@ -392,15 +392,79 @@ fn reopen_derives_blocked_prj() {
     );
     write_file(
         &vault.join("Gated.md"),
-        "---\ntype: [[project]]\nstatus: wip\n---\n\n- [ ] #task Ship gated [dependsOn:: blk__door] ^prj\n\n- [ ] #task Gated work ^g1\n",
+        "---\ntype: [[project]]\nstatus: wip\n---\n\n- [ ] #task Ship gated [dependsOn:: blk__door] ^prj\n\n- [ ] #task Gated work ^g1\n- [*] #task Next gated work ^g2\n",
     );
+    write_file(
+        &vault.join("GatedKid.md"),
+        "---\ntype: [[project]]\nstatus: wip\nparent: \"[[Gated]]\"\n---\n\n- [ ] #task Kid ships ^prj\n\n- [ ] #task Kid work ^k1\n",
+    );
+    write_file(&vault.join("2026/20261206.md"), "## Pomodoros\n");
+    write_blocked_tasks_settings(&vault);
     commit_all(&vault, "blocked fixture");
+
+    // Before the cancel, reconcile has already blocked the residents and the
+    // sub-project through the project prerequisite, and sync has hidden the
+    // blocked projects and written the catalog.
+    for args in [["task", "reconcile"], ["projects", "sync"]] {
+        let settled = bob_command()
+            .args(args)
+            .arg("-b")
+            .arg(&vault)
+            .env("BOB_DIR", &vault)
+            .env("BOB_VAULT_SYNC_LOCK_FILE", vault_sync_lock_file(&temp))
+            .env("BOB_VAULT_SYNC_STATE_FILE", vault_sync_state_file(&temp))
+            .env("BOB_NOW", NOW)
+            .env("TZ", "UTC")
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("settle the fixture");
+        assert_success(&settled);
+    }
+    let blocked_gated = fs::read_to_string(vault.join("Gated.md")).unwrap();
+    let blocked_kid = fs::read_to_string(vault.join("GatedKid.md")).unwrap();
 
     let cancel =
         run_gesture(&vault, &temp, "cancel", &["Gated", "-o", "-f", "json"]);
     assert_success(&cancel);
+    let gated = fs::read_to_string(vault.join("Gated.md")).unwrap();
+    assert!(gated.contains("status: canceled"), "{gated}");
+
     let reopen = run_gesture(&vault, &temp, "reopen", &["Gated", "-o"]);
     assert_success(&reopen);
     let gated = fs::read_to_string(vault.join("Gated.md")).unwrap();
     assert!(gated.contains("- [?] #task Ship gated"), "{gated}");
+    // Restore re-derives project blocking in the same pass even though the
+    // frontmatter only flips back to `wip` later in that pass: residents
+    // and the sub-project come back exactly as reconcile had them.
+    assert!(
+        gated.contains("- [?] #task Gated work #prj_is_blocked ^g1"),
+        "{gated}"
+    );
+    assert!(
+        gated.contains("- [?] #task Next gated work #prj_is_blocked ^g2"),
+        "lane tail drops under Blocked:\n{gated}"
+    );
+    let kid = fs::read_to_string(vault.join("GatedKid.md")).unwrap();
+    assert!(kid.contains("status: wip"), "{kid}");
+    // The cascade strips the tag and restore re-adds it before `^prj`, so
+    // only its order next to sync's `#hide` may differ from the baseline.
+    let kid_prj = kid
+        .lines()
+        .find(|line| line.ends_with("^prj"))
+        .expect("kid ^prj line");
+    assert!(kid_prj.starts_with("- [?] #task Kid ships "), "{kid}");
+    assert!(kid_prj.contains("#prj_is_blocked"), "{kid}");
+    assert!(kid_prj.contains("#hide"), "{kid}");
+    assert!(
+        kid.contains("- [?] #task Kid work #prj_is_blocked ^k1"),
+        "{kid}"
+    );
+    assert_eq!(gated, blocked_gated, "round trip is exact");
+    let without_prj = |text: &str| {
+        text.lines()
+            .filter(|line| !line.ends_with("^prj"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(without_prj(&kid), without_prj(&blocked_kid), "{kid}");
 }
