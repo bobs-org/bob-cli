@@ -25,6 +25,7 @@ use crate::native::capture_record::{
     record_policy_for_draft, resolve_record_intents_with_catalog,
     RecordParseEntry,
 };
+use crate::native::records::schema::effective_description;
 use crate::native::records::{
     self, ChoiceOutline, FieldInputState, FieldKind, FolderIndex,
     IndexedFieldValue, IndexedRecord, NearValueHint, RecordCatalog,
@@ -558,7 +559,10 @@ impl<'a> Session<'a> {
                 key: field.key.clone(),
                 label: field.label.clone(),
                 kind: field.kind.kind_name(),
-                description: field.description.clone(),
+                description: effective_description(
+                    field.description.as_deref(),
+                )
+                .map(str::to_owned),
                 required: field.required,
                 list: field.list,
                 defaulted: defaulted
@@ -747,10 +751,10 @@ impl<'a> Session<'a> {
             (!intent.title.is_empty()).then(|| intent.title.clone())
         };
         let field_description = field.as_deref().and_then(|key| {
-            entry
-                .record_type
-                .field(key)
-                .and_then(|field| field.description.clone())
+            entry.record_type.field(key).and_then(|field| {
+                effective_description(field.description.as_deref())
+                    .map(str::to_owned)
+            })
         });
         result.record = Some(RecordCompletionMeta {
             record_type: entry.record_type.id.clone(),
@@ -818,7 +822,10 @@ fn choice_suggestions(
                 display: choice.label.clone(),
                 count: None,
                 detail: None,
-                description: choice.description.clone(),
+                description: effective_description(
+                    choice.description.as_deref(),
+                )
+                .map(str::to_owned),
                 depth: None,
             })
             .collect()
@@ -854,7 +861,10 @@ fn choice_suggestions(
                 description: choices
                     .iter()
                     .find(|choice| choice.value == node.key)
-                    .and_then(|choice| choice.description.clone()),
+                    .and_then(|choice| {
+                        effective_description(choice.description.as_deref())
+                            .map(str::to_owned)
+                    }),
                 depth: (node.depth > 0).then_some(node.depth),
             }
         })

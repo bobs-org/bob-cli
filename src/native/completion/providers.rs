@@ -14,6 +14,7 @@
 use std::{ffi::OsStr, fs, path::Path, time::Duration};
 
 use super::{context::Context, kinds::Kind, protocol};
+use crate::native::records::schema::effective_description;
 use crate::native::{
     capture, capture_drawers, capture_pomodoros, capture_targets, config,
     note_tasks, pomodoro,
@@ -239,7 +240,9 @@ fn record_sets(context: &Context) -> Vec<String> {
     for field in &record_type.fields {
         let mut field_detail =
             format!("{} · {}", field.label, field.kind.kind_name());
-        if let Some(description) = field.description.as_deref() {
+        if let Some(description) =
+            effective_description(field.description.as_deref())
+        {
             field_detail.push_str(" — ");
             field_detail.push_str(description);
         }
@@ -255,13 +258,12 @@ fn record_sets(context: &Context) -> Vec<String> {
         match &field.kind {
             crate::native::records::FieldKind::Choices(choices) => {
                 for choice in choices {
-                    let description = choice
-                        .description
-                        .as_deref()
-                        .map(|description| {
-                            format!("{} — {description}", choice.label)
-                        })
-                        .unwrap_or_else(|| choice.label.clone());
+                    let description =
+                        effective_description(choice.description.as_deref())
+                            .map(|description| {
+                                format!("{} — {description}", choice.label)
+                            })
+                            .unwrap_or_else(|| choice.label.clone());
                     if let Some(line) = protocol::candidate_line(
                         OsStr::new(&format!("{}={}", field.key, choice.value)),
                         &description,
@@ -841,6 +843,85 @@ record:
                 line.starts_with(
                     "category=coffee\tCoffee — Drinks and sweets.\t",
                 )
+            }),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| { line.starts_with("category=dinner\tDinner\t") }),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn record_value_completion_hides_invalid_descriptions_in_zsh_column() {
+        let temp = tempfile::tempdir().expect("temp vault");
+        std::fs::write(
+            temp.path().join("body.md"),
+            "---\ntype: \"[[area]]\"\n---\n# Body\n",
+        )
+        .expect("write root note");
+        std::fs::create_dir_all(temp.path().join("eat")).expect("album dir");
+        std::fs::write(
+            temp.path().join("eat.md"),
+            r#"---
+type: "[[album]]"
+parent: "[[body]]"
+summary: Places to eat.
+emoji: "🍽️"
+record:
+  noun: meal
+  label: Meal
+  fields:
+    category:
+      label: Category
+      description: 7
+      values:
+        coffee:
+          label: Coffee
+          description: 42
+        dinner: Dinner
+---
+# Eat
+"#,
+        )
+        .expect("write album");
+        let context = Context {
+            path: vec!["records".to_owned()],
+            bob_dir: temp.path().to_path_buf(),
+            route: None,
+            task: None,
+            repo: None,
+            record_type: Some("meal".to_owned()),
+        };
+        let lines = record_sets(&context);
+        let text = lines.join("\n");
+        assert!(!text.contains('\0'), "NUL sentinel leaks: {text}");
+        assert!(!text.contains("\\u0000"), "escaped NUL leaks: {text}");
+        assert!(
+            lines.iter().any(|line| {
+                line.starts_with("category=\tCategory · choices\t")
+            }),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| {
+                line.starts_with("category=")
+                    && line.contains(" — ")
+                    && !line.starts_with("category=dinner")
+            }),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| { line.starts_with("category=coffee\tCoffee\t") }),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| {
+                line.starts_with("category=coffee\tCoffee — ")
             }),
             "{lines:?}"
         );

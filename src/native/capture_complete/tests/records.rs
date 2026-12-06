@@ -1407,6 +1407,93 @@ record:
 }
 
 #[test]
+fn invalid_descriptions_never_leak_sentinels_into_completion() {
+    let vault = RecordVault::new("bob-cli-complete-invalid-descriptions");
+    write_file(
+        &vault.path().join("eat.md"),
+        r#"---
+parent: "[[body]]"
+type: [[album]]
+summary: Restaurants and cafes.
+emoji: "🍽️"
+record:
+  noun: restaurant
+  label: Restaurant
+  fields:
+    status:
+      description: 7
+      values:
+        to_try:
+          label: "To try"
+          description: 42
+        archived:
+          label: "Archived"
+          description: |
+            first line
+            second line
+        liked:
+          label: "Liked"
+          description: Valid sibling description.
+---
+# Eat
+"#,
+    );
+    // Field menu omits the invalid field description entirely.
+    let field_raw = "Ramen Nagi @eat/\n- ";
+    let fields = vault.complete(field_raw, field_raw.len());
+    assert_eq!(fields.context, Some(CompletionContext::RecordField));
+    let Candidates::RecordField(field_rows) = &fields.candidates else {
+        panic!("expected field candidates: {fields:?}");
+    };
+    let status_field = field_rows
+        .iter()
+        .find(|row| row.key == "status")
+        .expect("status field");
+    assert!(status_field.description.is_none(), "{status_field:?}");
+    let field_flat =
+        serde_json::to_value(status_field).expect("serialize field");
+    assert!(field_flat.get("description").is_none(), "{field_flat}");
+
+    // Value menu omits invalid choice descriptions and the invalid
+    // field description, while the valid sibling keeps its own.
+    let raw = "Ramen Nagi @eat/\n- status:: ";
+    let value = vault.complete(raw, raw.len());
+    assert_eq!(value.context, Some(CompletionContext::RecordValue));
+    assert!(
+        value
+            .record
+            .as_ref()
+            .and_then(|record| record.field_description.as_deref())
+            .is_none(),
+        "invalid field description leaks: {value:?}"
+    );
+    let rows = value_rows(&value);
+    let to_try = find_value(rows, "to_try");
+    assert!(to_try.description.is_none(), "{to_try:?}");
+    let archived = find_value(rows, "archived");
+    assert!(archived.description.is_none(), "{archived:?}");
+    let liked = find_value(rows, "liked");
+    assert_eq!(
+        liked.description.as_deref(),
+        Some("Valid sibling description."),
+        "{liked:?}"
+    );
+    // Serialized JSON omits absent descriptions and never carries NUL.
+    let json = serde_json::to_value(&value).expect("serialize result");
+    let text = serde_json::to_string(&json).expect("render json");
+    assert!(!text.contains('\0'), "NUL sentinel leaks: {text}");
+    assert!(!text.contains("\\u0000"), "escaped NUL leaks: {text}");
+    let flat_try = serde_json::to_value(to_try).expect("serialize row");
+    assert!(flat_try.get("description").is_none(), "{flat_try}");
+    let flat_liked = serde_json::to_value(liked).expect("serialize row");
+    assert_eq!(
+        flat_liked.get("description").and_then(|v| v.as_str()),
+        Some("Valid sibling description."),
+        "{flat_liked}"
+    );
+}
+
+#[test]
 fn list_field_with_parents_stays_flat_without_detail() {
     let vault = outline_vault(
         "bob-cli-complete-record-outline-list",

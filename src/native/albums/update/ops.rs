@@ -1958,10 +1958,37 @@ fn apply_choice_set(
         set: inverse_set,
     }];
 
+    let mut summary_parts = Vec::new();
+    if set.contains_key("label") || set.contains_key("emoji") {
+        summary_parts.push(format!("label to {combined:?}"));
+    }
+    if let Some(parent_value) = set.get("parent") {
+        match parent_value {
+            JsonValue::Null => {
+                summary_parts.push("no parent".to_owned());
+            }
+            JsonValue::String(text) => {
+                summary_parts.push(format!("parent to {text:?}"));
+            }
+            _ => {}
+        }
+    }
+    if let Some(description_value) = set.get("description") {
+        if description_value.is_null() {
+            summary_parts.push("description cleared".to_owned());
+        } else {
+            summary_parts.push("description set".to_owned());
+        }
+    }
+    let summary = format!(
+        "set choice {value:?} on {field:?}: {}",
+        summary_parts.join(", ")
+    );
+
     Ok(OpResult {
         op_index: index,
         op_name: "choice.set",
-        summary: format!("set choice {value:?} on {field:?} to {combined:?}"),
+        summary,
         derived_key: None,
         filled: None,
         count: None,
@@ -5296,6 +5323,97 @@ fields:
             }
             _ => panic!("section stays choices"),
         }
+    }
+
+    #[test]
+    fn choice_set_summary_names_touched_components() {
+        let raw = record_raw(
+            r#"
+noun: zettel
+fields:
+  section:
+    values:
+      what: What
+      macros:
+        label: Macros
+        parent: what
+        description: Reusable code sections.
+"#,
+        );
+        let (before_type, before_plural) = parse_type(&raw, "eat");
+        let (_vault, mut catalog) = empty_folder();
+        let folder = catalog.folder("eat").clone();
+        let inputs =
+            inputs_for(&raw, &before_type, before_plural.as_deref(), &folder);
+
+        let described = apply_ops(
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([(
+                    "description".to_owned(),
+                    JsonValue::String("New sentence.".to_owned()),
+                )]),
+            }],
+            &inputs,
+        )
+        .expect("description set applies");
+        assert_eq!(
+            described.per_op[0].summary,
+            r#"set choice "macros" on "section": description set"#,
+            "{:?}",
+            described.per_op[0]
+        );
+
+        let cleared = apply_ops(
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([(
+                    "description".to_owned(),
+                    JsonValue::Null,
+                )]),
+            }],
+            &inputs,
+        )
+        .expect("description clear applies");
+        assert_eq!(
+            cleared.per_op[0].summary,
+            r#"set choice "macros" on "section": description cleared"#,
+            "{:?}",
+            cleared.per_op[0]
+        );
+
+        let mixed = apply_ops(
+            &[Op::ChoiceSet {
+                field: "section".to_owned(),
+                value: "macros".to_owned(),
+                set: HashMap::from([
+                    (
+                        "label".to_owned(),
+                        JsonValue::String("Prompt language".to_owned()),
+                    ),
+                    ("parent".to_owned(), JsonValue::String("what".to_owned())),
+                ]),
+            }],
+            &inputs,
+        )
+        .expect("mixed label and parent applies");
+        assert_eq!(
+            mixed.per_op[0].summary,
+            r#"set choice "macros" on "section": label to "Prompt language", parent to "what""#,
+            "{:?}",
+            mixed.per_op[0]
+        );
+        // Inverse still restores the prior label, emoji, and parent.
+        assert!(
+            matches!(&mixed.inverse_ops[0], Op::ChoiceSet { set, .. }
+                if set.contains_key("label")
+                    && set.contains_key("emoji")
+                    && set.contains_key("parent")),
+            "{:?}",
+            mixed.inverse_ops[0]
+        );
     }
 
     #[test]
