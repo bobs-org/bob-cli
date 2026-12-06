@@ -114,6 +114,10 @@ mod pomodoro_homes;
 mod pomodoro_themes;
 mod pref_journal;
 mod project_dependencies;
+// Pure project cancellation cascade and restore planner; the following
+// projects phases wire these plans into sync and explicit gestures.
+#[cfg_attr(not(test), allow(dead_code))]
+mod project_cancel;
 mod projects;
 pub(crate) mod props;
 mod randomize;

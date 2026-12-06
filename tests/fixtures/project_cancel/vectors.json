@@ -1,0 +1,56 @@
+{
+  "stamp": "2026-12-06 09:15",
+  "today": "2026-12-06",
+  "daily_path": "2026/20261206.md",
+  "roots": ["projects/parent.md"],
+  "files": [
+    {
+      "path": "projects/parent.md",
+      "contents": "---\ntype: [[project]]\nstatus: wip\n---\n- [-] #task Parent project [id:: parent-id] [scheduled:: 2999-01-01] [cancelled:: 2026-12-06] ^prj\n- [*] #task Draft copy [id:: draft-id] ^draft\n  - [ ] Keep this requirement\n- [/] #task #ref Build feature [id:: build-id] ^build\n- [?] #task Waiting for project [id:: blocked-id] #prj_is_blocked ^blocked\n- [ ] #task Email client [id:: email-id] ^email\n  - [[mail/message]]\n- [ ] #task Recurring resident [repeat:: weekly] [id:: repeat-id] ^repeat\n- [ ] #task Wrapper ![[other-note]] [id:: wrapper-id] ^wrapper\n- [ ] #task **1000-1030** Event task [root:: event] [id:: event-id] ^event\n"
+    },
+    {
+      "path": "projects/child.md",
+      "contents": "---\ntype: [[project]]\nstatus: wip\nparent: [[parent]]\n---\n- [ ] #task Child project [id:: child-project] ^prj\n- [ ] #task Child work [id:: child-work] ^child-work\n"
+    },
+    {
+      "path": "projects/grandchild.md",
+      "contents": "---\ntype: [[project]]\nstatus: wip\nparent: [[child]]\n---\n- [ ] #task Grandchild project [id:: grandchild-project] ^prj\n- [ ] #task Deep work [id:: deep-work] ^deep-work\n"
+    },
+    {
+      "path": "projects/done-child.md",
+      "contents": "---\ntype: [[project]]\nstatus: done\nparent: [[parent]]\n---\n- [ ] #task Done child ^prj\n"
+    },
+    {
+      "path": "projects/done-grandchild.md",
+      "contents": "---\ntype: [[project]]\nstatus: wip\nparent: [[done-child]]\n---\n- [ ] #task Child of done project ^prj\n- [ ] #task Do not cancel ^untouched\n"
+    },
+    {
+      "path": "mail/message.md",
+      "contents": "---\ntype: [[prose]]\n---\n# Message\n"
+    },
+    {
+      "path": "outside.md",
+      "contents": "- [?] #task External dependent [dependsOn:: parent-id] [id:: outside-id] ^outside\n"
+    },
+    {
+      "path": "other-note.md",
+      "contents": "- [ ] #task Transclusion target [id:: target-id] ^target\n"
+    },
+    {
+      "path": "2026/20261206.md",
+      "contents": "## Pomodoros\n\n- [ ] Focus (0900-0930)\n  - [[projects/parent#^draft]]\n  - Keep this authored note\n"
+    }
+  ],
+  "entry_vectors": [
+    {
+      "line": "    - *2026-12-06 09:15* — 📁 project canceled · [[parent#^prj|parent]] · was Next",
+      "kind": "resident",
+      "lane": "next"
+    },
+    {
+      "line": "    - *2026-12-06 09:15* — 📁 parent project canceled · [[parent#^prj|parent]] · was In Progress",
+      "kind": "parent",
+      "lane": "in_progress"
+    }
+  ]
+}
