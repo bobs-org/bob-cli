@@ -2,6 +2,41 @@
 
 All notable changes to Bob are documented here.
 
+## [0.8.0](https://github.com/bobs-org/bob-cli/compare/v0.7.0...v0.8.0) - 2026-12-07
+
+### Added
+
+- *(ref)* add repeatable -p/--pdf selector to bob ref scan
+- *(ref)* surface reparent on scan, catalog, props, and capture-targets
+- *(ref)* add safe reference reparent command
+- *(task-move)* moved reading tasks drag their reference note along
+- *(albums)* number track PDF editions
+- *(gaps)* hook empty-bullet planner into capture, reconcile, and gcal
+- *(albums)* number sections on opted-in track pages
+- *(albums)* accept a numbered choices-field key
+- *(gap-notes)* add empty-bullet planner and bob gaps sync
+- *(gap-notes)* handle empty gap rows end to end
+- *(albums)* truthful track consequence pages and pre-order walk replans
+- *(projects)* add cancel and reopen commands with guarded sync transaction
+
+### Breaking
+
+- *(ref)* [**breaking**] transplant closed archived reading tasks on reparent
+- [**breaking**] make project cancellation take its work
+- *(projects)* [**breaking**] cancel a project's open work with it
+
+### Fixed
+
+- *(ref)* isolate selected-PDF scans from xlib membership walks
+- *(ref)* build scoped scan contexts through ScanContext::build_on
+- *(ref)* satisfy reparent check gate
+- *(albums)* include numbered flag in track page signatures
+- *(projects)* land project-cancel epic: restore re-derives project blocking, shared cancel copy
+
+### Performance
+
+- *(ref)* resolve reading-task parents lazily, once per scan
+
 ## [0.7.0](https://github.com/bobs-org/bob-cli/compare/v0.6.0...v0.7.0) - 2026-12-06
 
 ### Added
