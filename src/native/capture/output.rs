@@ -5301,6 +5301,9 @@ fn print_human_transfer_moves(result: &CaptureItemResult, styler: &Styler) {
             "  ↻ {repair_verb} {repaired_links} {link_word} in {repaired_notes} {note_word}"
         );
     }
+    for update in &output.ref_parents {
+        println!("  📖 {} now lives under {}", update.title, update.to);
+    }
 }
 
 /// Render one close task row's typed Work Log entries, each followed by

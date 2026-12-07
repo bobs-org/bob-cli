@@ -425,6 +425,7 @@ pub(crate) fn execute(report: &mut Report, request: &MoveRequest) -> i32 {
         match plan_once(&report.vault, request) {
             Ok((scan, plan)) => {
                 report.plan = Some(plan.clone());
+                adopt_plan_warnings(report, &plan);
                 match compute_move_relocation(
                     &report.vault,
                     &scan.snapshot,
@@ -524,6 +525,7 @@ fn execute_many(report: &mut Report, dest_raw: &str, tasks: &[String]) -> i32 {
             Ok((scan, plan, dest_display)) => {
                 report.many_dest = Some(dest_display);
                 report.plan = Some(plan.clone());
+                adopt_plan_warnings(report, &plan);
                 match compute_move_relocation(
                     &report.vault,
                     &scan.snapshot,
@@ -669,6 +671,8 @@ fn plan_many_from_scan(
     let mut combined_renamed = Vec::new();
     let mut combined_repaired: BTreeMap<PathBuf, (usize, usize)> =
         BTreeMap::new();
+    let mut combined_ref_parents = Vec::new();
+    let mut combined_warnings = Vec::new();
     let mut needs_reconcile = false;
     for locator in &locators {
         let locator_text = format!("{}:{}", locator.note, locator.block_id);
@@ -724,6 +728,8 @@ fn plan_many_from_scan(
             entry.0 += file.link_count;
             entry.1 += file.dependency_token_count;
         }
+        combined_ref_parents.extend(plan.ref_parents);
+        combined_warnings.extend(plan.warnings);
         needs_reconcile |= plan.needs_reconcile;
     }
     if combined_moves.is_empty() {
@@ -742,6 +748,7 @@ fn plan_many_from_scan(
             }
         })
         .collect();
+    combined_ref_parents.sort_by(|left, right| left.note.cmp(&right.note));
     Ok((
         MovePlan {
             postimages: combined_postimages,
@@ -749,9 +756,17 @@ fn plan_many_from_scan(
             renamed_block_ids: combined_renamed,
             repaired_files,
             needs_reconcile,
+            ref_parents: combined_ref_parents,
+            warnings: combined_warnings,
         },
         dest_display,
     ))
+}
+
+fn adopt_plan_warnings(report: &mut Report, plan: &MovePlan) {
+    for warning in &plan.warnings {
+        report.warn(warning.clone());
+    }
 }
 
 fn plan_and_apply_many(
@@ -803,6 +818,7 @@ fn plan_and_apply_many(
             }
         }
         report.plan = Some(plan.clone());
+        adopt_plan_warnings(report, &plan);
         let write_plan = match build_write_plan(report, &scan, &plan) {
             Ok(write_plan) => write_plan,
             Err(error) => {
@@ -1038,6 +1054,7 @@ fn plan_and_apply_with_hooks(
             }
         }
         report.plan = Some(plan.clone());
+        adopt_plan_warnings(report, &plan);
         let write_plan = match build_write_plan(report, &scan, &plan) {
             Ok(write_plan) => write_plan,
             Err(error) => {
@@ -1547,6 +1564,21 @@ fn json_document(report: &Report) -> Value {
             })
             .collect()
     });
+    let ref_parents = plan.map_or_else(Vec::new, |plan| {
+        plan.ref_parents
+            .iter()
+            .map(|item| {
+                json!({
+                    "note": display_relative(&item.note),
+                    "from": item.from,
+                    "to": item.to,
+                    "block_id": item.block_id,
+                    "embed_updated": item.embed_updated,
+                    "title": item.title,
+                })
+            })
+            .collect()
+    });
     json!({
         "schema_version": 1,
         "ok": report.error.is_none(),
@@ -1554,6 +1586,7 @@ fn json_document(report: &Report) -> Value {
         "moves": moves,
         "renamed_block_ids": renamed,
         "repaired_files": repaired,
+        "ref_parents": ref_parents,
         "needs_reconcile": plan.is_some_and(|plan| plan.needs_reconcile),
         "warnings": report.warnings,
         "relocated": report.relocated,
@@ -1669,6 +1702,9 @@ fn print_human(report: &Report) {
                     item.dependency_token_count
                 );
             }
+        }
+        for update in &plan.ref_parents {
+            println!("  📖 {} now lives under {}", update.title, update.to);
         }
         if plan.needs_reconcile {
             println!(

@@ -23,6 +23,7 @@ pub(crate) use edit::{
     edit_reading_task_checkbox, locate_original_line, READING_TASK_CHANGED,
 };
 pub(crate) use embed::find_managed_embed;
+pub(crate) use facts::parse_task_file_fact;
 pub(crate) use insert::{insert_ref_task, insert_ref_task_with_preferred_id};
 pub(crate) use line::{
     allocate_birth_block_id, allocate_ref_block_id, allocate_unique_block_id,

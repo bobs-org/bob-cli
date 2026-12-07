@@ -1,0 +1,383 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "RR-01",
+      "name": "quoted parent and stale embed follow the move",
+      "ref_note": "---\ntitle: Paper\nparent: \"[[bob]]\"\n---\n# Paper\n\n![[bob#^ref-paper]]\n\nSome body text.\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "updated",
+        "reason": null,
+        "parent_before": "bob",
+        "parent_after": "sase_blog",
+        "embed_before": "![[bob#^ref-paper]]",
+        "embed_after": "![[sase_blog#^ref-paper]]",
+        "embed_updated": true,
+        "note_after": "---\ntitle: Paper\nparent: \"[[sase_blog]]\"\n---\n# Paper\n\n![[sase_blog#^ref-paper]]\n\nSome body text.\n"
+      }
+    },
+    {
+      "id": "RR-02",
+      "name": "unquoted parent normalizes to the quoted wikilink",
+      "ref_note": "---\ntitle: Paper\nparent: [[bob]]\n---\n# Paper\n\n![[bob#^ref-paper]]\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "updated",
+        "reason": null,
+        "parent_before": "bob",
+        "parent_after": "sase_blog",
+        "embed_before": "![[bob#^ref-paper]]",
+        "embed_after": "![[sase_blog#^ref-paper]]",
+        "embed_updated": true,
+        "note_after": "---\ntitle: Paper\nparent: \"[[sase_blog]]\"\n---\n# Paper\n\n![[sase_blog#^ref-paper]]\n"
+      }
+    },
+    {
+      "id": "RR-03",
+      "name": "single-quoted parent normalizes to the quoted wikilink",
+      "ref_note": "---\ntitle: Paper\nparent: '[[bob]]'\n---\n# Paper\n\n![[bob#^ref-paper]]\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "updated",
+        "reason": null,
+        "parent_before": "bob",
+        "parent_after": "sase_blog",
+        "embed_before": "![[bob#^ref-paper]]",
+        "embed_after": "![[sase_blog#^ref-paper]]",
+        "embed_updated": true,
+        "note_after": "---\ntitle: Paper\nparent: \"[[sase_blog]]\"\n---\n# Paper\n\n![[sase_blog#^ref-paper]]\n"
+      }
+    },
+    {
+      "id": "RR-04",
+      "name": "missing parent key is appended at the end of frontmatter",
+      "ref_note": "---\ntitle: Paper\nstatus: ready\n---\n# Paper\n\n![[bob#^ref-paper]]\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "updated",
+        "reason": null,
+        "parent_before": null,
+        "parent_after": "sase_blog",
+        "embed_before": "![[bob#^ref-paper]]",
+        "embed_after": "![[sase_blog#^ref-paper]]",
+        "embed_updated": true,
+        "note_after": "---\ntitle: Paper\nstatus: ready\nparent: \"[[sase_blog]]\"\n---\n# Paper\n\n![[sase_blog#^ref-paper]]\n"
+      }
+    },
+    {
+      "id": "RR-05",
+      "name": "list-valued parent refuses without touching the note",
+      "ref_note": "---\ntitle: Paper\nparent:\n  - \"[[bob]]\"\n---\n# Paper\n\n![[bob#^ref-paper]]\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "skipped",
+        "reason": "list_parent",
+        "parent_before": null,
+        "parent_after": null,
+        "embed_before": "![[bob#^ref-paper]]",
+        "embed_after": null,
+        "embed_updated": false,
+        "note_after": null
+      }
+    },
+    {
+      "id": "RR-06",
+      "name": "crlf endings are preserved",
+      "ref_note": "---\r\ntitle: Paper\r\nparent: \"[[bob]]\"\r\n---\r\n# Paper\r\n\r\n![[bob#^ref-paper]]\r\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "updated",
+        "reason": null,
+        "parent_before": "bob",
+        "parent_after": "sase_blog",
+        "embed_before": "![[bob#^ref-paper]]",
+        "embed_after": "![[sase_blog#^ref-paper]]",
+        "embed_updated": true,
+        "note_after": "---\r\ntitle: Paper\r\nparent: \"[[sase_blog]]\"\r\n---\r\n# Paper\r\n\r\n![[sase_blog#^ref-paper]]\r\n"
+      }
+    },
+    {
+      "id": "RR-07",
+      "name": "frontmatter key order is preserved",
+      "ref_note": "---\nparent: \"[[bob]]\"\ntitle: Paper\nstatus: ready\nhighlights_marker_hash: abc\n---\n# Paper\n\n![[bob#^ref-paper]]\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "updated",
+        "reason": null,
+        "parent_before": "bob",
+        "parent_after": "sase_blog",
+        "embed_before": "![[bob#^ref-paper]]",
+        "embed_after": "![[sase_blog#^ref-paper]]",
+        "embed_updated": true,
+        "note_after": "---\nparent: \"[[sase_blog]]\"\ntitle: Paper\nstatus: ready\nhighlights_marker_hash: abc\n---\n# Paper\n\n![[sase_blog#^ref-paper]]\n"
+      }
+    },
+    {
+      "id": "RR-08",
+      "name": "missing embed is inserted below the h1",
+      "ref_note": "---\ntitle: Paper\nparent: \"[[bob]]\"\n---\n# Paper\n\nSome body text.\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "updated",
+        "reason": null,
+        "parent_before": "bob",
+        "parent_after": "sase_blog",
+        "embed_before": null,
+        "embed_after": "![[sase_blog#^ref-paper]]",
+        "embed_updated": true,
+        "note_after": "---\ntitle: Paper\nparent: \"[[sase_blog]]\"\n---\n# Paper\n\n![[sase_blog#^ref-paper]]\n\nSome body text.\n"
+      }
+    },
+    {
+      "id": "RR-09",
+      "name": "stale embed heals while an already-correct parent stays",
+      "ref_note": "---\ntitle: Paper\nparent: \"[[sase_blog]]\"\n---\n# Paper\n\n![[bob#^ref-paper]]\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "updated",
+        "reason": null,
+        "parent_before": "sase_blog",
+        "parent_after": "sase_blog",
+        "embed_before": "![[bob#^ref-paper]]",
+        "embed_after": "![[sase_blog#^ref-paper]]",
+        "embed_updated": true,
+        "note_after": "---\ntitle: Paper\nparent: \"[[sase_blog]]\"\n---\n# Paper\n\n![[sase_blog#^ref-paper]]\n"
+      }
+    },
+    {
+      "id": "RR-10",
+      "name": "loose ref link in an ordinary task is not a reading task",
+      "ref_note": "---\ntitle: Paper\nparent: \"[[bob]]\"\n---\n# Paper\n\n![[bob#^ref-paper]]\n",
+      "task_line": "- [ ] #task [[ref/papers/paper|Paper]] [created::2026-12-01] ^note-1",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "skipped",
+        "reason": "not_reading_task",
+        "parent_before": null,
+        "parent_after": null,
+        "embed_before": "![[bob#^ref-paper]]",
+        "embed_after": null,
+        "embed_updated": false,
+        "note_after": null
+      }
+    },
+    {
+      "id": "RR-11",
+      "name": "annotation follow-up is not a reading task",
+      "ref_note": "---\ntitle: Paper\nparent: \"[[bob]]\"\n---\n# Paper\n\n![[bob#^ref-paper]]\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|🔖]] [created::2026-12-01] ^h-abc",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "skipped",
+        "reason": "not_reading_task",
+        "parent_before": null,
+        "parent_after": null,
+        "embed_before": "![[bob#^ref-paper]]",
+        "embed_after": null,
+        "embed_updated": false,
+        "note_after": null
+      }
+    },
+    {
+      "id": "RR-12",
+      "name": "embed naming another block refuses the whole update",
+      "ref_note": "---\ntitle: Paper\nparent: \"[[bob]]\"\n---\n# Paper\n\n![[bob#^ref-other]]\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "skipped",
+        "reason": "embed_disagree",
+        "parent_before": null,
+        "parent_after": null,
+        "embed_before": "![[bob#^ref-other]]",
+        "embed_after": null,
+        "embed_updated": false,
+        "note_after": null
+      }
+    },
+    {
+      "id": "RR-13",
+      "name": "already-correct note is unchanged",
+      "ref_note": "---\ntitle: Paper\nparent: \"[[sase_blog]]\"\n---\n# Paper\n\n![[sase_blog#^ref-paper]]\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "unchanged",
+        "reason": null,
+        "parent_before": null,
+        "parent_after": null,
+        "embed_before": "![[sase_blog#^ref-paper]]",
+        "embed_after": null,
+        "embed_updated": false,
+        "note_after": null
+      }
+    },
+    {
+      "id": "RR-14",
+      "name": "trailing comment on the parent line is preserved",
+      "ref_note": "---\ntitle: Paper\nparent: \"[[bob]]\" # shelved\n---\n# Paper\n\n![[bob#^ref-paper]]\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "updated",
+        "reason": null,
+        "parent_before": "bob",
+        "parent_after": "sase_blog",
+        "embed_before": "![[bob#^ref-paper]]",
+        "embed_after": "![[sase_blog#^ref-paper]]",
+        "embed_updated": true,
+        "note_after": "---\ntitle: Paper\nparent: \"[[sase_blog]]\" # shelved\n---\n# Paper\n\n![[sase_blog#^ref-paper]]\n"
+      }
+    },
+    {
+      "id": "RR-15",
+      "name": "missing frontmatter is created",
+      "ref_note": "# Paper\n\n![[bob#^ref-paper]]\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "updated",
+        "reason": null,
+        "parent_before": null,
+        "parent_after": "sase_blog",
+        "embed_before": "![[bob#^ref-paper]]",
+        "embed_after": "![[sase_blog#^ref-paper]]",
+        "embed_updated": true,
+        "note_after": "---\nparent: \"[[sase_blog]]\"\n---\n# Paper\n\n![[sase_blog#^ref-paper]]\n"
+      }
+    },
+    {
+      "id": "RR-16",
+      "name": "unclosed frontmatter refuses without touching the note",
+      "ref_note": "---\ntitle: Paper\nparent: \"[[bob]]\"\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "skipped",
+        "reason": "unclosed_frontmatter",
+        "parent_before": null,
+        "parent_after": null,
+        "embed_before": null,
+        "embed_after": null,
+        "embed_updated": false,
+        "note_after": null
+      }
+    },
+    {
+      "id": "RR-17",
+      "name": "renamed block heals the embed to the new id",
+      "ref_note": "---\ntitle: Paper\nparent: \"[[bob]]\"\n---\n# Paper\n\n![[bob#^ref-paper]]\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper-2",
+      "old_block_id": "ref-paper",
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "updated",
+        "reason": null,
+        "parent_before": "bob",
+        "parent_after": "sase_blog",
+        "embed_before": "![[bob#^ref-paper]]",
+        "embed_after": "![[sase_blog#^ref-paper-2]]",
+        "embed_updated": true,
+        "note_after": "---\ntitle: Paper\nparent: \"[[sase_blog]]\"\n---\n# Paper\n\n![[sase_blog#^ref-paper-2]]\n"
+      }
+    },
+    {
+      "id": "RR-18",
+      "name": "already-correct parent with a missing embed still updates",
+      "ref_note": "---\ntitle: Paper\nparent: \"[[sase_blog]]\"\n---\n# Paper\n\nSome body text.\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "updated",
+        "reason": null,
+        "parent_before": "sase_blog",
+        "parent_after": "sase_blog",
+        "embed_before": null,
+        "embed_after": "![[sase_blog#^ref-paper]]",
+        "embed_updated": true,
+        "note_after": "---\ntitle: Paper\nparent: \"[[sase_blog]]\"\n---\n# Paper\n\n![[sase_blog#^ref-paper]]\n\nSome body text.\n"
+      }
+    },
+    {
+      "id": "RR-19",
+      "name": "duplicate parent keys refuse without touching the note",
+      "ref_note": "---\ntitle: Paper\nparent: \"[[bob]]\"\nparent: \"[[bob]]\"\n---\n# Paper\n\n![[bob#^ref-paper]]\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "skipped",
+        "reason": "ambiguous_parent",
+        "parent_before": null,
+        "parent_after": null,
+        "embed_before": "![[bob#^ref-paper]]",
+        "embed_after": null,
+        "embed_updated": false,
+        "note_after": null
+      }
+    },
+    {
+      "id": "RR-20",
+      "name": "bare scalar parent becomes the quoted wikilink",
+      "ref_note": "---\ntitle: Paper\nparent: bob\n---\n# Paper\n\n![[bob#^ref-paper]]\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "updated",
+        "reason": null,
+        "parent_before": "bob",
+        "parent_after": "sase_blog",
+        "embed_before": "![[bob#^ref-paper]]",
+        "embed_after": "![[sase_blog#^ref-paper]]",
+        "embed_updated": true,
+        "note_after": "---\ntitle: Paper\nparent: \"[[sase_blog]]\"\n---\n# Paper\n\n![[sase_blog#^ref-paper]]\n"
+      }
+    },
+    {
+      "id": "RR-21",
+      "name": "aliased parent already at the residence is unchanged",
+      "ref_note": "---\ntitle: Paper\nparent: \"[[sase_blog|Blog]]\"\n---\n# Paper\n\n![[sase_blog#^ref-paper]]\n",
+      "task_line": "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper",
+      "old_block_id": null,
+      "route": "sase_blog",
+      "expected": {
+        "outcome": "unchanged",
+        "reason": null,
+        "parent_before": null,
+        "parent_after": null,
+        "embed_before": "![[sase_blog#^ref-paper]]",
+        "embed_after": null,
+        "embed_updated": false,
+        "note_after": null
+      }
+    }
+  ]
+}

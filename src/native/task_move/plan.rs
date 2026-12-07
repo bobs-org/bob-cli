@@ -6,6 +6,7 @@ use std::{
 
 use serde::Serialize;
 
+pub(crate) use super::super::ref_residence::RefParentUpdate;
 use super::transplant;
 pub(crate) use super::transplant::{RenameRecord, RepairedFile};
 
@@ -33,6 +34,7 @@ use super::super::{
         frontmatter_is_project, frontmatter_value, parse_frontmatter,
         trim_yaml_scalar, ProjectStatus,
     },
+    ref_residence::MovedReadingTask,
     relation_labels::relation_label_key,
     task_complete::tree::remove_completion_fields,
     task_complete::{is_inbox_note, is_recurring_task_line},
@@ -137,6 +139,11 @@ pub(crate) struct MovePlan {
     pub(crate) renamed_block_ids: Vec<RenameRecord>,
     pub(crate) repaired_files: Vec<RepairedFile>,
     pub(crate) needs_reconcile: bool,
+    /// Reference notes whose `parent:` (and managed embed) followed a
+    /// moved reading task in this plan.
+    pub(crate) ref_parents: Vec<RefParentUpdate>,
+    /// Plan warnings that leave healing to the scan (residence refusals).
+    pub(crate) warnings: Vec<String>,
 }
 
 /// A routable area or open project reported to capture clients.
@@ -1188,12 +1195,43 @@ pub(crate) fn plan_task_move(
         });
     }
 
+    // The residence rule joins the postimage map after every link and
+    // owned-field repair: a moved reading task drags its reference note's
+    // `parent:` and managed embed along in the same write batch. It never
+    // stamps freshness and never refuses the move itself.
+    let residence_inputs: Vec<MovedReadingTask> = moves
+        .iter()
+        .filter_map(|record| {
+            let block_id = record
+                .new_block_id
+                .clone()
+                .or_else(|| record.old_block_id.clone())?;
+            if !block_id.starts_with("ref-") {
+                return None;
+            }
+            Some(MovedReadingTask {
+                dest_path: record.dest_path.clone(),
+                dest_line: record.dest_line,
+                block_id,
+                old_block_id: record.old_block_id.clone(),
+                title: record.title.clone(),
+            })
+        })
+        .collect();
+    let residence = crate::native::ref_residence::plan_residence_updates(
+        &snapshot.notes,
+        &mut postimages,
+        &residence_inputs,
+    );
+
     Ok(MovePlan {
         postimages,
         moves,
         renamed_block_ids: transplanted.renames,
         repaired_files: transplanted.repaired_files,
         needs_reconcile: dest_blocked || carried_block_tag,
+        ref_parents: residence.updates,
+        warnings: residence.warnings,
     })
 }
 

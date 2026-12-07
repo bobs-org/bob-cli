@@ -46,6 +46,18 @@ pub(super) struct TransferRepairedFileJson {
     pub(super) dependency_token_count: usize,
 }
 
+/// One reference note whose `parent:` followed a moved reading task.
+/// Same shape as the `bob task move` `ref_parents[]` entries.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(super) struct TransferRefParentJson {
+    pub(super) note: String,
+    pub(super) from: Option<String>,
+    pub(super) to: String,
+    pub(super) block_id: String,
+    pub(super) embed_updated: bool,
+    pub(super) title: String,
+}
+
 /// Grouped additive capture output flattened onto [`CaptureItemResult`].
 /// Defaulted so ordinary items omit every key and stay byte-identical.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
@@ -54,6 +66,8 @@ pub(super) struct TransferMoveOutput {
     pub(super) moves: Vec<TransferMoveJson>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) repaired_files: Vec<TransferRepairedFileJson>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) ref_parents: Vec<TransferRefParentJson>,
     #[serde(flatten)]
     pub(super) absorbed_plain_link_output: AbsorbedPlainLinkOutput,
 }
@@ -130,6 +144,7 @@ pub(super) fn plan_transfer_item(
     let mut relation_merge_output = RelationMergeOutput::default();
     let mut moves = Vec::new();
     let mut repaired: BTreeMap<PathBuf, (usize, usize)> = BTreeMap::new();
+    let mut ref_parents = Vec::new();
     let mut needs_reconcile = false;
     if is_move {
         for (source, path) in &resolved_sources {
@@ -187,6 +202,19 @@ pub(super) fn plan_transfer_item(
                 let entry = repaired.entry(file.path.clone()).or_insert((0, 0));
                 entry.0 += file.link_count;
                 entry.1 += file.dependency_token_count;
+            }
+            for update in &plan.ref_parents {
+                ref_parents.push(TransferRefParentJson {
+                    note: super::dependencies::display_relative(&update.note),
+                    from: update.from.clone(),
+                    to: update.to.clone(),
+                    block_id: update.block_id.clone(),
+                    embed_updated: update.embed_updated,
+                    title: update.title.clone(),
+                });
+            }
+            for warning in &plan.warnings {
+                warnings.push(CaptureWarning::Text(warning.clone()));
             }
             needs_reconcile |= plan.needs_reconcile;
             // Later items see the new identity through the staged overlay;
@@ -413,6 +441,7 @@ pub(super) fn plan_transfer_item(
             transfer_move_output: TransferMoveOutput {
                 moves,
                 repaired_files,
+                ref_parents,
                 absorbed_plain_link_output: AbsorbedPlainLinkOutput::default(),
             },
             relation_label_hides: Vec::new(),

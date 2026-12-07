@@ -125,6 +125,7 @@ mod randomize_plan;
 pub(crate) mod records;
 mod ref_jobs;
 pub(crate) mod ref_library;
+pub(crate) mod ref_residence;
 pub(crate) mod ref_tasks;
 mod relation_labels;
 mod request_scope;

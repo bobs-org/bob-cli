@@ -137,6 +137,17 @@ wikilinks, embeds, aliases, Markdown block links, and applicable pathless links.
 Pathless links are resolved using the original note context so co-moved targets
 and destination links retain their intended meanings.
 
+Reading tasks drag their reference along: when a moved block is a v2 reading
+task (its root line carries the exact `#ref` token, a trailing `^ref-…` block
+id, and a first wikilink resolving to a `ref/` note), the move also rewrites
+that reference note's frontmatter `parent:` to the destination residence and
+heals the managed embed slot, in the same write batch and the same commit.
+The rule never stamps freshness and never refuses the move: when the embed
+names another block, several open tasks claim the ref, or the destination is
+not a root residence, the plan keeps the move, leaves `parent:` for the next
+scan to repair, and reports a warning. Capture transfers and inbox routing
+inherit the rule through the shared engine.
+
 ## Preview, writes, and Git
 
 `--dry-run` uses the live planner without acquiring the lock, syncing, probing
@@ -178,7 +189,8 @@ reconcile hint when needed. Set `NO_COLOR` to disable color.
 stderr. Schema version 1 contains:
 
 - `ok`, `dry_run`, `moves[]`, `renamed_block_ids[]`, `repaired_files[]`,
-  `needs_reconcile`, `warnings[]`, and `relocated[]` (omitted when empty).
+  `ref_parents[]` (omitted when empty), `needs_reconcile`, `warnings[]`, and
+  `relocated[]` (omitted when empty).
 - `git.mode` (`sync`, `offline`, `not_a_worktree`, or `dry_run`) and nullable
   `git.pre_sync`, `git.commit`, and `git.post_sync` stage records. Stages not
   run are `null`.
@@ -192,7 +204,11 @@ stderr. Schema version 1 contains:
 under, or null), `status_symbol`/`status_name` (the moved task's final status),
 title, nullable old and new block ids, and nullable old and new dependency ids. Rename records
 include destination path and old/new block ids. Repaired-file records include
-`path`, `link_count`, and `dependency_token_count`. `relocated[]` records
+`path`, `link_count`, and `dependency_token_count`. `ref_parents[]` records
+each followed reference as `{note, from, to, block_id, embed_updated, title}`
+where `from` is the previous parent route (null when the key was missing) and
+`to` the new residence route; human output prints one
+`📖 <Title> now lives under <route>` line per reference. `relocated[]` records
 each moved link as `{route, block_id, from, to, type}` where `from` is the
 source entry name (null when unnamed), `to` the destination entry name, and
 `type` the new inherited type name; human output appends

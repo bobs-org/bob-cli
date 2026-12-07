@@ -2341,7 +2341,13 @@ generated close. A repeated run after a successful sync is a no-op.
 The reference note renders frontmatter `parent` from the task's
 residence, while stored sync bases and hashes exclude `parent`, so
 refiling the task repoints the parent without reading as a two-sided
-edit. The body carries exactly one managed embed,
+edit. Every mover writes that same projection at move time: `bob task
+move` (and capture transfers and inbox routing through its engine) sets
+`parent:` and heals the managed embed in the same commit as the move
+(see `task-move.md` § "Reading tasks drag their reference along"). The
+scan stays the backstop — it fills a missing `parent:`, heals a missing
+or stale embed, and reports every parent it rewrites — but after a move
+it should have nothing to do. The body carries exactly one managed embed,
 `![[<task-path-without-md>#^<id>]]`, on its own line one blank below the
 H1 (archive tasks address `done/...`). Sync heals a missing, stale, or
 deleted embed; authored material around the managed slot is preserved,

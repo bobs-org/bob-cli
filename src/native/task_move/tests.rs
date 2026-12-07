@@ -2343,6 +2343,157 @@ fn command_settle_leaves_move_with_nothing_note_local() {
     );
 }
 
+fn reading_source() -> String {
+    area(
+        "## Tasks\n\n- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper\n",
+    )
+}
+
+fn reading_dest() -> String {
+    area("## Tasks\n")
+}
+
+fn reading_ref(parent: &str) -> String {
+    format!(
+        "---\ntitle: Paper\nparent: \"[[{parent}]]\"\n---\n# Paper\n\n![[bob#^ref-paper]]\n"
+    )
+}
+
+fn plan_reading_move(notes: &[(&str, &str)]) -> super::MovePlan {
+    plan(notes, "bob", "sase_blog", vec![block("ref-paper")])
+}
+
+#[test]
+fn residence_rule_moves_parent_and_embed_with_the_task() {
+    let result = plan_reading_move(&[
+        ("bob.md", &reading_source()),
+        ("sase_blog.md", &reading_dest()),
+        ("ref/papers/paper.md", &reading_ref("bob")),
+    ]);
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    assert_eq!(result.ref_parents.len(), 1);
+    let update = &result.ref_parents[0];
+    assert_eq!(update.note, PathBuf::from("ref/papers/paper.md"));
+    assert_eq!(update.from.as_deref(), Some("bob"));
+    assert_eq!(update.to, "sase_blog");
+    assert_eq!(update.block_id, "ref-paper");
+    assert_eq!(update.title, "Paper");
+    let rewritten = post(&result, "ref/papers/paper.md");
+    assert!(
+        rewritten.contains("parent: \"[[sase_blog]]\""),
+        "{rewritten}"
+    );
+    assert!(
+        rewritten.contains("![[sase_blog#^ref-paper]]"),
+        "{rewritten}"
+    );
+    let dest = post(&result, "sase_blog.md");
+    assert!(
+        dest.contains(
+            "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper"
+        ),
+        "{dest}"
+    );
+}
+
+#[test]
+fn residence_rule_ignores_an_ordinary_task_move() {
+    let result = plan(
+        &[
+            (
+                "bob.md",
+                &area("## Tasks\n\n- [ ] #task Move safely ^move-me\n"),
+            ),
+            ("sase_blog.md", &reading_dest()),
+            ("ref/papers/paper.md", &reading_ref("bob")),
+        ],
+        "bob",
+        "sase_blog",
+        vec![block("move-me")],
+    );
+    assert!(result.ref_parents.is_empty());
+    assert!(result.warnings.is_empty());
+    assert!(
+        !result
+            .postimages
+            .contains_key(Path::new("ref/papers/paper.md")),
+        "untouched ref notes stay out of the write set"
+    );
+}
+
+#[test]
+fn residence_rule_warns_and_skips_on_a_second_claimant() {
+    let result = plan_reading_move(&[
+        ("bob.md", &reading_source()),
+        ("sase_blog.md", &reading_dest()),
+        ("ref/papers/paper.md", &reading_ref("bob")),
+        (
+            "other.md",
+            &area(
+                "## Tasks\n\n- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper\n",
+            ),
+        ),
+    ]);
+    assert!(result.ref_parents.is_empty());
+    assert_eq!(result.warnings.len(), 1);
+    assert!(
+        result.warnings[0].contains("2 open reading tasks claim this ref"),
+        "{}",
+        result.warnings[0]
+    );
+    // Link repair still heals the embed; only the residence rule refuses
+    // the `parent:` write.
+    let repaired = post(&result, "ref/papers/paper.md");
+    assert!(repaired.contains("parent: \"[[bob]]\""), "{repaired}");
+    assert!(repaired.contains("![[sase_blog#^ref-paper]]"), "{repaired}");
+}
+
+#[test]
+fn residence_rule_warns_and_skips_for_a_nested_destination() {
+    let result = plan(
+        &[
+            ("bob.md", &reading_source()),
+            ("projects/nested.md", &project("wip", "## Tasks\n")),
+            ("ref/papers/paper.md", &reading_ref("bob")),
+        ],
+        "bob",
+        "projects/nested",
+        vec![block("ref-paper")],
+    );
+    assert!(result.ref_parents.is_empty());
+    assert_eq!(result.warnings.len(), 1);
+    assert!(
+        result.warnings[0].contains("not a root note"),
+        "{}",
+        result.warnings[0]
+    );
+    let repaired = post(&result, "ref/papers/paper.md");
+    assert!(repaired.contains("parent: \"[[bob]]\""), "{repaired}");
+}
+
+#[test]
+fn residence_rule_warns_and_skips_when_the_embed_disagrees() {
+    let other_ref = "---\ntitle: Paper\nparent: \"[[bob]]\"\n---\n# Paper\n\n![[bob#^ref-other]]\n";
+    let result = plan_reading_move(&[
+        ("bob.md", &reading_source()),
+        ("sase_blog.md", &reading_dest()),
+        ("ref/papers/paper.md", other_ref),
+    ]);
+    assert!(result.ref_parents.is_empty());
+    assert_eq!(result.warnings.len(), 1);
+    assert!(
+        result.warnings[0].contains("managed embed names ^ref-other"),
+        "{}",
+        result.warnings[0]
+    );
+    assert!(
+        !result
+            .postimages
+            .contains_key(Path::new("ref/papers/paper.md")),
+        "skipped ref notes stay out of the write set"
+    );
+}
+
 #[test]
 fn command_settle_leaves_restore_with_nothing_note_local() {
     // Restore shares the move write pipeline, so the same settle covers it.
