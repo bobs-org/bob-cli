@@ -1321,8 +1321,9 @@ note lacks; nothing is zeroed.
 - **Keys.** `-` arms the cabinet pick; `--` folds or unfolds the compact
   details as its single rung. `-0` opens the Properties drawer; bare `_` is
   Vim's first-non-blank motion. `=` opens the Reference editor (Title, Summary,
-  Authors, Published, Source, Aliases). It routes reading state, residence,
-  and file name to the [Reference Task](#reference-task) and `bob ref rename`. `+` opens the
+  Authors, Published, Source, Aliases). Reading opens the [Reference Task](#reference-task);
+  residence opens Change parent through `bob ref reparent` when supported;
+  File name routes to `bob ref rename`. `+` opens the
   Property Editor; bob-owned sync bookkeeping folds under Managed.
 - **Passive.** Painting never writes, spawns bob, or touches a PDF. Native
   Properties return on uncertain evidence, and the reading-task embed stays
