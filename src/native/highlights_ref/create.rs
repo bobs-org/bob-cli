@@ -7375,6 +7375,59 @@ mod tests {
     }
 
     #[test]
+    fn section_numbering_numbered_track_golden_prints_author_numbers_only() {
+        let Some(_) = pandoc_command() else {
+            eprintln!("skipping section numbering test: pandoc is required");
+            return;
+        };
+        let source =
+            fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+                "tests/fixtures/albums/tracks/chapter-what-numbered.golden.md",
+            ))
+            .expect("numbered track golden");
+        let latex = section_latex(&source, true, true);
+        assert!(
+            latex.contains("Prompt language"),
+            "generated section token appears: {latex}"
+        );
+        assert!(
+            latex.contains("1.1") && latex.contains("Agent Control Flow"),
+            "generated record token appears once: {latex}"
+        );
+        assert_eq!(
+            latex.matches("Agent Control Flow").count(),
+            2,
+            "heading plus contents: {latex}"
+        );
+        assert!(
+            latex.contains(r"\section*{Breadth and Depth}"),
+            "lede stays unnumbered: {latex}"
+        );
+        assert!(
+            !latex.contains(r"\section{Breadth and Depth}"),
+            "pandoc must not number the lede: {latex}"
+        );
+        assert!(
+            latex.contains(r"\subsection*{Notes}"),
+            "body heading stays unnumbered: {latex}"
+        );
+        assert!(
+            !latex.contains(r"\subsection{Notes}")
+                && !latex.contains(r"\section{Notes}"),
+            "pandoc must not number body headings: {latex}"
+        );
+        assert!(
+            !latex.contains("1. 1. "),
+            "tokens must not be doubled: {latex}"
+        );
+        assert!(latex.contains(r"\tableofcontents"), "{latex}");
+        assert!(
+            latex.contains(r"\addcontentsline{toc}{section}{1."),
+            "contents labels survive: {latex}"
+        );
+    }
+
+    #[test]
     fn section_numbering_bare_and_malformed_prefixes_keep_numbering() {
         let Some(_) = pandoc_command() else {
             eprintln!("skipping section numbering test: pandoc is required");
@@ -8832,10 +8885,14 @@ END_LONG_BLOCK
         .enumerate()
         {
             let block = &catalog.blocks[index];
-            assert_eq!(
-                block.page,
-                Some(page_with(first_line)),
-                "block {index}"
+            let found = page_with(first_line);
+            let start = block.page.expect("catalog start page");
+            let end = block.page_end.unwrap_or(start);
+            // Start dest can sit on the previous page when the listing
+            // breaks at a boundary; visible text stays in [page, page_end].
+            assert!(
+                (start..=end).contains(&found),
+                "block {index} {first_line:?} on page {found}, catalog {start}-{end}"
             );
             assert_eq!(block.page_source.as_deref(), Some("anchor"));
         }

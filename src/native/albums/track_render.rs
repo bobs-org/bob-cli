@@ -23,7 +23,7 @@ use crate::native::{
     },
     markdown::{
         atx_heading, closes_fence, fence_marker,
-        section_number::{escape_leading_section_number, format_number},
+        section_number::{escape_leading_section_number, SectionCounter},
         setext_underline, MarkdownFence,
     },
     notebooks::catalog::inert_text,
@@ -501,32 +501,6 @@ fn heading_at(level: usize, title: &str) -> String {
         format!("**{title}**")
     } else {
         format!("{} {title}", "#".repeat(level))
-    }
-}
-
-/// Page-local outline counter for one numbered track page.
-///
-/// Counters restart at `1.` on every stored page (N-T5). Depth is heading
-/// level minus one (H2 -> depth 1), matching the prose token grammar via the
-/// shared `format_number`. Past-H6 bold fallbacks never consume a number
-/// (N-T6); callers check `level <= 6` before calling `next`.
-struct SectionCounter {
-    counters: [usize; 8],
-}
-
-impl SectionCounter {
-    fn new() -> Self {
-        Self { counters: [0; 8] }
-    }
-
-    fn next(&mut self, depth: usize) -> String {
-        if depth < self.counters.len() {
-            self.counters[depth] += 1;
-            for counter in self.counters.iter_mut().skip(depth + 1) {
-                *counter = 0;
-            }
-        }
-        format_number(&self.counters, depth)
     }
 }
 

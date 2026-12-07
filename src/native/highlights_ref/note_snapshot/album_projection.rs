@@ -30,10 +30,13 @@ use super::{
         SnapshotWarning, SourceIdentity,
     },
 };
-use crate::native::albums::tracks::{
-    chapter_children, effective_track_fields, track_alias, track_ancestors,
-    track_choice_description, track_key_is_effectively_safe, track_path,
-    track_tally_head, TrackMembership,
+use crate::native::{
+    albums::tracks::{
+        chapter_children, effective_track_fields, track_alias, track_ancestors,
+        track_choice_description, track_key_is_effectively_safe, track_path,
+        track_tally_head, TrackMembership,
+    },
+    markdown::section_number::SectionCounter,
 };
 
 use super::plan::SnapshotTitleSource;
@@ -121,6 +124,14 @@ struct TrackEditionScope {
     empty_groups: Vec<EmptyGroup>,
     total_members: usize,
     direct_members: Vec<String>,
+    numbered: bool,
+    section_numbers: TrackSectionNumbers,
+}
+
+#[derive(Clone, Debug, Default)]
+struct TrackSectionNumbers {
+    records: HashMap<String, String>,
+    groups: HashMap<String, String>,
 }
 
 pub(crate) fn project_album_snapshot<L: SourceLoader>(
@@ -422,6 +433,13 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         projected_records.push(EditionRecord {
             route: member.route.clone(),
             title: member.title.clone(),
+            section_number: track_scope.as_ref().and_then(|scope| {
+                scope
+                    .section_numbers
+                    .records
+                    .get(&member.route.to_lowercase())
+                    .cloned()
+            }),
             anchor,
             row: density != AlbumDensity::Full,
             subgroup: member.subgroup.clone(),
@@ -504,9 +522,15 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
             &note.identity,
             &mut view_anchors,
             0,
+            None,
         );
         let outlined = edition_is_outlined(&groups);
-        assign_group_kickers(&mut groups, edition.plural.as_str(), outlined);
+        assign_group_kickers(
+            &mut groups,
+            edition.plural.as_str(),
+            outlined,
+            false,
+        );
     } else if kind == EditionKind::Track && grouped {
         let scope = track_scope.as_ref().expect("track scope is resolved");
         groups = project_groups(
@@ -515,9 +539,15 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
             &note.identity,
             &mut view_anchors,
             0,
+            Some(&scope.section_numbers.groups),
         );
         let outlined = edition_is_outlined(&groups);
-        assign_group_kickers(&mut groups, edition.plural.as_str(), outlined);
+        assign_group_kickers(
+            &mut groups,
+            edition.plural.as_str(),
+            outlined,
+            scope.numbered,
+        );
     }
 
     for record in &projected_records {
@@ -1092,7 +1122,7 @@ fn resolve_track_scope(
         .direct_members
         .iter()
         .map(|member| member.path.clone())
-        .collect();
+        .collect::<Vec<_>>();
     let groups =
         track_edition_groups(record_type, outline, &tracks, &children, 0, &[]);
     let mut empty_groups = Vec::new();
@@ -1103,6 +1133,13 @@ fn resolve_track_scope(
         &[],
         &mut empty_groups,
     );
+    let numbered = field.is_numbered();
+    let is_parent = !children.is_empty();
+    let section_numbers = if numbered {
+        assign_track_section_numbers(&direct_members, &groups, is_parent)
+    } else {
+        TrackSectionNumbers::default()
+    };
     Ok(TrackEditionScope {
         field: target.field.clone(),
         field_label: field.label.clone(),
@@ -1117,7 +1154,63 @@ fn resolve_track_scope(
         empty_groups,
         total_members: membership.members.len(),
         direct_members,
+        numbered,
+        section_numbers,
     })
+}
+
+fn assign_track_section_numbers(
+    direct_members: &[String],
+    groups: &[AlbumEditionGroup],
+    is_parent: bool,
+) -> TrackSectionNumbers {
+    let mut counter = SectionCounter::new();
+    let mut numbers = TrackSectionNumbers::default();
+    if !is_parent {
+        for route in direct_members {
+            numbers.records.insert(
+                relative_member_route(route).to_lowercase(),
+                counter.next(1),
+            );
+        }
+    }
+    assign_group_section_numbers(groups, 0, &mut counter, &mut numbers);
+    numbers
+}
+
+fn assign_group_section_numbers(
+    groups: &[AlbumEditionGroup],
+    depth: usize,
+    counter: &mut SectionCounter,
+    numbers: &mut TrackSectionNumbers,
+) {
+    const MAX_STORED_HEADING: usize = 6;
+    for group in groups {
+        let section_heading = depth + 2;
+        if section_heading <= MAX_STORED_HEADING {
+            numbers
+                .groups
+                .insert(group.value.clone(), counter.next(depth + 1));
+        }
+        if group.count == 0 {
+            continue;
+        }
+        let record_heading = depth + 3;
+        if record_heading <= MAX_STORED_HEADING {
+            for route in &group.members {
+                numbers.records.insert(
+                    relative_member_route(route).to_lowercase(),
+                    counter.next(depth + 2),
+                );
+            }
+        }
+        assign_group_section_numbers(
+            &group.children,
+            depth + 1,
+            counter,
+            numbers,
+        );
+    }
 }
 
 fn track_edition_groups(
@@ -1301,6 +1394,7 @@ fn project_groups(
     identity: &super::view::SourceIdentity,
     anchors: &mut Vec<SnapshotAnchor>,
     depth: usize,
+    group_numbers: Option<&HashMap<String, String>>,
 ) -> Vec<EditionGroup> {
     source
         .iter()
@@ -1320,6 +1414,7 @@ fn project_groups(
                 identity,
                 anchors,
                 depth + 1,
+                group_numbers,
             );
             if records.is_empty() && children.is_empty() {
                 return None;
@@ -1338,6 +1433,8 @@ fn project_groups(
                 records,
                 children,
                 description: group.description.clone(),
+                section_number: group_numbers
+                    .and_then(|map| map.get(&group.value).cloned()),
             })
         })
         .collect()
@@ -1353,29 +1450,31 @@ fn assign_group_kickers(
     groups: &mut [EditionGroup],
     plural: &str,
     outlined: bool,
+    numbered: bool,
 ) {
-    let count = groups.len();
+    let sibling_count = groups.len();
     for (index, group) in groups.iter_mut().enumerate() {
-        group.kicker =
-            if outlined && group.depth > 0 && !group.ancestors.is_empty() {
-                format!(
-                    "{} › {} of {} · {} {}",
-                    group.ancestors.join(" › "),
-                    index + 1,
-                    count,
-                    group.count,
-                    plural
-                )
+        let tally = format!("{} {}", group.count, plural);
+        let breadcrumb =
+            outlined && group.depth > 0 && !group.ancestors.is_empty();
+        group.kicker = if numbered {
+            if breadcrumb {
+                format!("{} › {}", group.ancestors.join(" › "), tally)
             } else {
-                format!(
-                    "Section {} of {} · {} {}",
-                    index + 1,
-                    count,
-                    group.count,
-                    plural
-                )
-            };
-        assign_group_kickers(&mut group.children, plural, outlined);
+                tally
+            }
+        } else if breadcrumb {
+            format!(
+                "{} › {} of {} · {}",
+                group.ancestors.join(" › "),
+                index + 1,
+                sibling_count,
+                tally
+            )
+        } else {
+            format!("Section {} of {} · {}", index + 1, sibling_count, tally)
+        };
+        assign_group_kickers(&mut group.children, plural, outlined, numbered);
     }
 }
 
@@ -2293,10 +2392,9 @@ mod tests {
         }
         let title = yaml_scalar(text, "title")?;
         let mut fields = Vec::new();
-        for key in ["section", "status", "claim", "verdict"] {
-            if let Some(value) = yaml_scalar(text, key) {
-                fields
-                    .push((key.to_string(), IndexedFieldValue::Scalar(value)));
+        for key in ["section", "status", "claim", "verdict", "tags", "slot"] {
+            if let Some(value) = yaml_field(text, key) {
+                fields.push((key.to_string(), value));
             }
         }
         Some(GroupingRecord {
@@ -2306,6 +2404,45 @@ mod tests {
             created: None,
             fields,
         })
+    }
+
+    fn yaml_field(text: &str, key: &str) -> Option<IndexedFieldValue> {
+        let prefix = format!("{key}:");
+        let mut lines = text.lines().peekable();
+        while let Some(line) = lines.next() {
+            let Some(rest) = line.trim().strip_prefix(&prefix) else {
+                continue;
+            };
+            let rest = rest.trim();
+            if rest.is_empty() {
+                let mut items = Vec::new();
+                while let Some(next) = lines.peek() {
+                    let trimmed = next.trim();
+                    let Some(item) = trimmed.strip_prefix("- ") else {
+                        break;
+                    };
+                    items.push(item.trim().trim_matches('"').to_owned());
+                    lines.next();
+                }
+                if items.is_empty() {
+                    return None;
+                }
+                return Some(IndexedFieldValue::List(items));
+            }
+            let value = rest.trim_matches('"');
+            if value.starts_with('[') && value.ends_with(']') {
+                let items = value[1..value.len() - 1]
+                    .split(',')
+                    .map(|item| item.trim().trim_matches('"').to_string())
+                    .filter(|item| !item.is_empty())
+                    .collect::<Vec<_>>();
+                return Some(IndexedFieldValue::List(items));
+            }
+            if !value.is_empty() {
+                return Some(IndexedFieldValue::Scalar(value.to_owned()));
+            }
+        }
+        None
     }
 
     fn stored_page_record_stems(rendered: &str, album: &str) -> Vec<String> {
@@ -2567,6 +2704,215 @@ mod tests {
                 record("What Extra", "what", Some("seed"), "", ""),
             ),
         ]
+    }
+
+    fn with_numbered_section(album: &str) -> String {
+        album.replace(
+            "    section:\n      required: true\n",
+            "    section:\n      required: true\n      numbered: true\n",
+        )
+    }
+
+    fn numbered_nested_files() -> Vec<(String, String)> {
+        let mut files = nested_files();
+        let album = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat.md")
+            .expect("album fixture");
+        album.1 = with_numbered_section(&album.1)
+            .replace(
+                "        macros: {label: \"📜 Macros\", parent: what}",
+                concat!(
+                    "        gap: {label: \"🕳️ Gap\", parent: what}\n",
+                    "        macros: {label: \"📜 Macros\", parent: what}",
+                ),
+            )
+            .replace(
+                "        extra: {label: \"✨ Extra\"}",
+                "        extra: {label: \"✨ Extra\", parent: what}",
+            )
+            .replace(
+                "        art: {label: \"🎨 Art\"}",
+                concat!(
+                    "        art: {label: \"🎨 Art\"}\n",
+                    "        tools: {label: \"🛠️ Tools\", parent: what}",
+                ),
+            );
+        let r1 = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat/r1.md")
+            .expect("r1");
+        r1.1 = record(
+            "What Full",
+            "what",
+            Some("seed"),
+            "What full claim is long enough to count as featured prose for the nested print fixture.",
+            "## Notes\n\nKeep the surface wide.\n\n## 1. Setup\n\nBody setup stays literal.\n",
+        );
+        let r6 = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat/r6.md")
+            .expect("r6");
+        r6.1 = record("1. Introduction", "what", Some("seed"), "", "");
+        let r5 = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat/r5.md")
+            .expect("r5");
+        r5.1 = record(
+            "1. Introduction",
+            "tools",
+            Some("seed"),
+            "Tools full claim is long enough to count as featured prose for the numbered track fixture.",
+            "",
+        );
+        files.push((
+            "eat/r7.md".to_string(),
+            record("30 Burger", "tools", Some("draft"), "", ""),
+        ));
+        files.push((
+            "eat/r8.md".to_string(),
+            record("9", "tools", None, "", ""),
+        ));
+        files.push((
+            "eat/tracks/section/what.md".to_string(),
+            track_page("section", "what", "Stored summary."),
+        ));
+        files.push((
+            "eat/tracks/section/what/macros.md".to_string(),
+            track_page("section", "macros", "Stored summary."),
+        ));
+        files.push((
+            "eat/tracks/section/what/macros/inner.md".to_string(),
+            track_page("section", "inner", "Stored summary."),
+        ));
+        files.push((
+            "eat/tracks/section/what/tools.md".to_string(),
+            track_page("section", "tools", "Stored summary."),
+        ));
+        files.push((
+            "eat/tracks/section/art.md".to_string(),
+            track_page("section", "art", "Stored summary."),
+        ));
+        files
+    }
+
+    fn wikilink_target(line: &str) -> Option<String> {
+        let start = line.find("[[")?;
+        let rest = &line[start + 2..];
+        let end = rest.find('|').or_else(|| rest.find("]]"))?;
+        Some(rest[..end].to_owned())
+    }
+
+    fn stored_outline_tokens(
+        rendered: &str,
+    ) -> (HashMap<String, String>, HashMap<String, String>) {
+        use crate::native::markdown::section_number::strip_section_number;
+        let mut groups = HashMap::new();
+        let mut records = HashMap::new();
+        let lines: Vec<&str> = rendered.lines().collect();
+        let mut index = 0;
+        while index < lines.len() {
+            let line = lines[index];
+            let hashes = line.bytes().take_while(|&byte| byte == b'#').count();
+            if (1..=6).contains(&hashes)
+                && line.as_bytes().get(hashes) == Some(&b' ')
+            {
+                let title = line[hashes + 1..].trim();
+                if let Some(token) = strip_section_number(title).token {
+                    for next in &lines[index + 1..] {
+                        if next.starts_with('#') {
+                            break;
+                        }
+                        let Some(path) = wikilink_target(next) else {
+                            continue;
+                        };
+                        if next.contains("|↗") {
+                            records.insert(path, token.to_owned());
+                            break;
+                        }
+                        if next.contains("|↓") {
+                            let value = path
+                                .rsplit('/')
+                                .next()
+                                .unwrap_or(&path)
+                                .to_owned();
+                            groups.insert(value, token.to_owned());
+                            break;
+                        }
+                    }
+                }
+            }
+            index += 1;
+        }
+        (groups, records)
+    }
+
+    fn edition_outline_tokens(
+        plan: &AlbumProjectionPlan,
+    ) -> (HashMap<String, String>, HashMap<String, String>) {
+        let edition = plan.projection.view.edition.as_ref().unwrap();
+        let mut groups = HashMap::new();
+        let mut records = HashMap::new();
+        for record in &edition.records {
+            if let Some(token) = &record.section_number {
+                records.insert(record.route.clone(), token.clone());
+            }
+        }
+        fn walk(
+            source: &[EditionGroup],
+            groups: &mut HashMap<String, String>,
+            records: &mut HashMap<String, String>,
+            edition: &EditionView,
+        ) {
+            for group in source {
+                if let Some(token) = &group.section_number {
+                    groups.insert(group.value.clone(), token.clone());
+                }
+                for index in &group.records {
+                    if let Some(record) = edition.records.get(*index)
+                        && let Some(token) = &record.section_number
+                    {
+                        records.insert(record.route.clone(), token.clone());
+                    }
+                }
+                walk(&group.children, groups, records, edition);
+            }
+        }
+        walk(&edition.groups, &mut groups, &mut records, edition);
+        (groups, records)
+    }
+
+    fn assert_edition_matches_stored_tokens(
+        files: &[(String, String)],
+        field: &str,
+        value: &str,
+        plan: &AlbumProjectionPlan,
+    ) {
+        let stored = rendered_track_page(files, field, value);
+        let (stored_groups, stored_records) = stored_outline_tokens(&stored);
+        let (edition_groups, edition_records) = edition_outline_tokens(plan);
+        for (route, token) in &edition_records {
+            assert_eq!(
+                stored_records.get(route),
+                Some(token),
+                "record {route} token {token} missing from stored page:\n{stored}"
+            );
+        }
+        for (value, token) in &edition_groups {
+            assert_eq!(
+                stored_groups.get(value),
+                Some(token),
+                "group {value} token {token} missing from stored page:\n{stored}"
+            );
+        }
+        for (route, token) in &stored_records {
+            if edition_records.contains_key(route) {
+                continue;
+            }
+            panic!(
+                "stored record {route} token {token} is missing from the edition"
+            );
+        }
     }
 
     fn assert_golden(actual: &str, name: &str) {
@@ -3711,5 +4057,480 @@ mod tests {
         assert!(!output.contains(".bob-group"));
         assert!(output.contains("## One {#rec-r1 .bob-record"));
         assert_golden(&output, "album-ungrouped");
+    }
+
+    #[test]
+    fn numbered_parent_track_matches_stored_tokens_and_omits_kicker_ordinals() {
+        let files = numbered_nested_files();
+        let (output, plan) =
+            project_fixture(files.clone(), "eat/tracks/section/what.md");
+        let edition = plan.projection.view.edition.as_ref().unwrap();
+        assert_eq!(edition.kind, EditionKind::Track);
+        assert_edition_matches_stored_tokens(&files, "section", "what", &plan);
+        let lede = edition
+            .records
+            .iter()
+            .find(|record| record.route == "eat/r1")
+            .expect("lede record");
+        assert_eq!(lede.section_number, None);
+        assert_eq!(lede.title, "What Full");
+        let intro = edition
+            .records
+            .iter()
+            .find(|record| record.route == "eat/r6")
+            .expect("token-shaped lede");
+        assert_eq!(intro.section_number, None);
+        assert_eq!(intro.title, "1. Introduction");
+        let macros = edition
+            .groups
+            .iter()
+            .find(|group| group.value == "macros")
+            .expect("macros");
+        assert_eq!(macros.section_number.as_deref(), Some("2."));
+        assert_eq!(macros.kicker, "2 zettels");
+        let inner = macros
+            .children
+            .iter()
+            .find(|group| group.value == "inner")
+            .expect("inner");
+        assert_eq!(inner.section_number.as_deref(), Some("2.2"));
+        assert_eq!(inner.kicker, "📜 Macros › 1 zettels");
+        let tools = edition
+            .groups
+            .iter()
+            .find(|group| group.value == "tools")
+            .expect("tools after empty gap and empty extra");
+        assert_eq!(tools.section_number.as_deref(), Some("4."));
+        assert!(!output.contains("kicker=\"Section "), "{output}");
+        assert!(!output.contains(" › 1 of "), "{output}");
+        assert!(!output.contains("grp-gap"), "{output}");
+        assert!(!output.contains("grp-extra"), "{output}");
+        assert!(output.contains("[Notes]{.bob-micro"));
+        assert!(output.contains("[1\\. Setup]{.bob-micro"));
+        assert!(output.contains("# 2\\. 📜 Macros {#grp-macros"));
+        assert!(output.contains("## 4\\.1 1\\. Introduction {#rec-r5"));
+        assert!(!output.contains("4\\.1 1\\\\. Introduction"), "{output}");
+        assert!(output.contains("## What Full {#rec-r1 .bob-record"));
+        assert!(output.contains("## 1\\. Introduction {#rec-r6"));
+        assert!(output.contains("<#rec-r5>"));
+        assert!(output.contains("<#grp-macros>"));
+    }
+
+    #[test]
+    fn numbered_leaf_editions_restart_and_number_every_density() {
+        let files = numbered_nested_files();
+        let (parent_output, parent) =
+            project_fixture(files.clone(), "eat/tracks/section/what.md");
+        let (macros_output, macros) =
+            project_fixture(files.clone(), "eat/tracks/section/what/macros.md");
+        let (inner_output, inner) = project_fixture(
+            files.clone(),
+            "eat/tracks/section/what/macros/inner.md",
+        );
+        let (art_output, _art) =
+            project_fixture(files.clone(), "eat/tracks/section/art.md");
+        assert_edition_matches_stored_tokens(
+            &files, "section", "macros", &macros,
+        );
+        assert_edition_matches_stored_tokens(
+            &files, "section", "inner", &inner,
+        );
+        let parent_macros = parent
+            .projection
+            .view
+            .edition
+            .as_ref()
+            .unwrap()
+            .groups
+            .iter()
+            .find(|group| group.value == "macros")
+            .expect("parent macros");
+        let macros_edition = macros.projection.view.edition.as_ref().unwrap();
+        let inner_edition = inner.projection.view.edition.as_ref().unwrap();
+        assert_eq!(parent_macros.section_number.as_deref(), Some("2."));
+        assert_eq!(
+            macros_edition.groups[0].section_number.as_deref(),
+            Some("1.")
+        );
+        let inner_record = inner_edition
+            .records
+            .iter()
+            .find(|record| record.route == "eat/r4")
+            .expect("inner leaf record");
+        assert_eq!(inner_record.section_number.as_deref(), Some("1."));
+        assert!(inner_output.contains("## 1\\. Inner Card {#rec-r4"));
+        assert!(!art_output.contains(".bob-group"), "{art_output}");
+        assert!(!art_output.contains(".bob-record"), "{art_output}");
+        assert!(
+            !parent_output.contains("## 1\\. What Full"),
+            "{parent_output}"
+        );
+        assert!(macros_output.contains("# 1\\. 🧩 Inner {#grp-inner"));
+
+        let list_files = vec![
+            (
+                "Area.md".to_string(),
+                "---\ntype: [[area]]\n---\n# Food\n".to_string(),
+            ),
+            (
+                "eat.md".to_string(),
+                "---\ntype: [[album]]\nparent: [[Area]]\nrecord:\n  noun: zettel\n  label: Zettel\n  plural: zettels\n  fields:\n    tags:\n      list: true\n      numbered: true\n      values:\n        rust: Rust\n        cli: CLI\n    status:\n      values:\n        seed: Seed\n    claim: {}\n---\n# List Album\n".to_string(),
+            ),
+            (
+                "eat/r1.md".to_string(),
+                "---\ntype: [[record]]\ntitle: \"Rust Full\"\nparent: [[eat]]\ntags: [rust]\nclaim: Rust full claim is long enough to count as featured prose for the numbered list leaf fixture.\n---\n".to_string(),
+            ),
+            (
+                "eat/r2.md".to_string(),
+                "---\ntype: [[record]]\ntitle: \"Rust Row\"\nparent: [[eat]]\ntags: [rust]\nstatus: seed\n---\n".to_string(),
+            ),
+            (
+                "eat/r3.md".to_string(),
+                "---\ntype: [[record]]\ntitle: \"Rust Bare\"\nparent: [[eat]]\ntags: [rust]\n---\n".to_string(),
+            ),
+            (
+                "eat/r4.md".to_string(),
+                "---\ntype: [[record]]\ntitle: \"Shared\"\nparent: [[eat]]\ntags: [rust, cli]\n---\n".to_string(),
+            ),
+            (
+                "eat/tracks/tags/rust.md".to_string(),
+                track_page("tags", "rust", "Stored summary."),
+            ),
+            (
+                "eat/tracks/tags/cli.md".to_string(),
+                track_page("tags", "cli", "Stored summary."),
+            ),
+        ];
+        let (rust_output, rust_plan) =
+            project_fixture(list_files.clone(), "eat/tracks/tags/rust.md");
+        let (_, cli_plan) =
+            project_fixture(list_files.clone(), "eat/tracks/tags/cli.md");
+        assert_edition_matches_stored_tokens(
+            &list_files,
+            "tags",
+            "rust",
+            &rust_plan,
+        );
+        let rust_edition = rust_plan.projection.view.edition.as_ref().unwrap();
+        let rust_tokens: Vec<_> = rust_edition
+            .records
+            .iter()
+            .map(|record| {
+                (
+                    record.route.as_str(),
+                    record.section_number.as_deref(),
+                    record.row,
+                )
+            })
+            .collect();
+        assert!(
+            rust_tokens.iter().all(|(_, token, _)| token.is_some()),
+            "list leaf numbers every density: {rust_tokens:?}"
+        );
+        assert!(
+            rust_tokens.iter().any(|(_, _, row)| !*row),
+            "{rust_tokens:?}"
+        );
+        assert!(
+            rust_tokens.iter().any(|(_, _, row)| *row),
+            "{rust_tokens:?}"
+        );
+        let cli_shared = cli_plan
+            .projection
+            .view
+            .edition
+            .as_ref()
+            .unwrap()
+            .records
+            .iter()
+            .find(|record| record.route == "eat/r4")
+            .expect("shared list member");
+        assert_eq!(cli_shared.section_number.as_deref(), Some("1."));
+        assert!(rust_output.contains("1\\."), "{rust_output}");
+    }
+
+    #[test]
+    fn numbered_track_section_filter_keeps_full_page_tokens() {
+        let files = numbered_nested_files();
+        let (_, unfiltered) = try_project_fixture_with_sections(
+            files.clone(),
+            "eat/tracks/section/what.md",
+            &[],
+        )
+        .expect("unfiltered numbered parent");
+        let (tools_output, tools) = try_project_fixture_with_sections(
+            files.clone(),
+            "eat/tracks/section/what.md",
+            &["tools".to_string()],
+        )
+        .expect("select later sibling");
+        let (inner_output, inner) = try_project_fixture_with_sections(
+            files.clone(),
+            "eat/tracks/section/what.md",
+            &["inner".to_string()],
+        )
+        .expect("select grandchild");
+        let unfiltered_tools = unfiltered
+            .projection
+            .view
+            .edition
+            .as_ref()
+            .unwrap()
+            .groups
+            .iter()
+            .find(|group| group.value == "tools")
+            .expect("unfiltered tools");
+        let filtered_tools = tools
+            .projection
+            .view
+            .edition
+            .as_ref()
+            .unwrap()
+            .groups
+            .iter()
+            .find(|group| group.value == "tools")
+            .expect("filtered tools");
+        assert_eq!(
+            filtered_tools.section_number,
+            unfiltered_tools.section_number
+        );
+        assert_eq!(filtered_tools.section_number.as_deref(), Some("4."));
+        assert!(!tools_output.contains("What Full"), "{tools_output}");
+        assert!(
+            tools_output.contains("4\\.1 1\\. Introduction"),
+            "{tools_output}"
+        );
+        let inner_edition = inner.projection.view.edition.as_ref().unwrap();
+        let macros = inner_edition
+            .groups
+            .iter()
+            .find(|group| group.value == "macros")
+            .expect("macros ancestor remains");
+        assert_eq!(macros.section_number.as_deref(), Some("2."));
+        assert_eq!(macros.children[0].section_number.as_deref(), Some("2.2"));
+        let inner_record = inner_edition
+            .records
+            .iter()
+            .find(|record| record.route == "eat/r4")
+            .expect("inner record");
+        assert_eq!(inner_record.section_number.as_deref(), Some("2.2.1"));
+        assert!(
+            inner_output.contains("2\\.2\\.1 Inner Card"),
+            "{inner_output}"
+        );
+        assert_eq!(inner_edition.root_records.len(), 0);
+        let error = try_project_fixture_with_sections(
+            files,
+            "eat/tracks/section/what/macros/inner.md",
+            &["anything".to_string()],
+        )
+        .expect_err("leaf tracks have no sections");
+        assert!(error.contains("a leaf track has no sections"), "{error}");
+    }
+
+    #[test]
+    fn numbered_track_h6_cutoff_matches_stored_page() {
+        let album = concat!(
+            "---\ntype: [[album]]\nparent: [[Area]]\nrecord:\n  noun: zettel\n  label: Zettel\n  plural: zettels\n  fields:\n    section:\n      required: true\n      numbered: true\n      values:\n",
+            "        a: A\n        b: {label: B, parent: a}\n        c: {label: C, parent: b}\n        d: {label: D, parent: c}\n        e: {label: E, parent: d}\n        f: {label: F, parent: e}\n        g: {label: G, parent: f}\n",
+            "---\n# Deep Album\n",
+        );
+        let files = vec![
+            (
+                "Area.md".to_string(),
+                "---\ntype: [[area]]\n---\n# Food\n".to_string(),
+            ),
+            ("eat.md".to_string(), album.to_string()),
+            (
+                "eat/own.md".to_string(),
+                record("Own", "a", Some("seed"), "", ""),
+            ),
+            (
+                "eat/deep.md".to_string(),
+                record("Deep", "g", Some("seed"), "", ""),
+            ),
+            (
+                "eat/tracks/section/a.md".to_string(),
+                track_page("section", "a", "Stored summary."),
+            ),
+        ];
+        let (output, plan) =
+            project_fixture(files.clone(), "eat/tracks/section/a.md");
+        assert_edition_matches_stored_tokens(&files, "section", "a", &plan);
+        let edition = plan.projection.view.edition.as_ref().unwrap();
+        let own = edition
+            .records
+            .iter()
+            .find(|record| record.route == "eat/own")
+            .expect("lede");
+        assert_eq!(own.section_number, None);
+        fn deepest<'a>(groups: &'a [EditionGroup]) -> &'a EditionGroup {
+            groups
+                .first()
+                .and_then(|group| {
+                    if group.children.is_empty() {
+                        None
+                    } else {
+                        Some(deepest(&group.children))
+                    }
+                })
+                .unwrap_or(&groups[0])
+        }
+        let deep_group = deepest(&edition.groups);
+        assert_eq!(deep_group.value, "g");
+        assert_eq!(deep_group.section_number, None);
+        let deep_record = edition
+            .records
+            .iter()
+            .find(|record| record.route == "eat/deep")
+            .expect("past-H6 record");
+        assert_eq!(deep_record.section_number, None);
+        assert!(output.contains("# 1\\. B {#grp-b"));
+        assert!(output.contains("Deep {#rec-deep"));
+        assert!(!output.contains("1\\. Deep"), "{output}");
+    }
+
+    #[test]
+    fn numbered_track_titles_print_literally() {
+        let titles = [
+            ("r1.md", "1. Introduction"),
+            ("r2.md", "1.5 million users"),
+            ("r3.md", "9"),
+            ("r4.md", "30 Burger"),
+            ("r5.md", "787 Coffee"),
+            ("r6.md", "2024 taxes"),
+            ("r7.md", "🧠 Spark"),
+            ("r8.md", "Same"),
+            ("r9.md", "Same"),
+        ];
+        let mut files = vec![
+            (
+                "Area.md".to_string(),
+                "---\ntype: [[area]]\n---\n# Food\n".to_string(),
+            ),
+            (
+                "eat.md".to_string(),
+                "---\ntype: [[album]]\nparent: [[Area]]\nrecord:\n  noun: zettel\n  label: Zettel\n  plural: zettels\n  fields:\n    section:\n      required: true\n      numbered: true\n      values:\n        only: Only\n---\n# Title Album\n".to_string(),
+            ),
+            (
+                "eat/tracks/section/only.md".to_string(),
+                track_page("section", "only", "Stored summary."),
+            ),
+        ];
+        for (name, title) in titles {
+            files.push((
+                format!("eat/{name}"),
+                record(title, "only", Some("seed"), "", ""),
+            ));
+        }
+        let (output, plan) =
+            project_fixture(files.clone(), "eat/tracks/section/only.md");
+        assert_edition_matches_stored_tokens(&files, "section", "only", &plan);
+        let edition = plan.projection.view.edition.as_ref().unwrap();
+        let expected_titles: Vec<&str> =
+            titles.iter().map(|(_, title)| *title).collect();
+        let actual_titles: Vec<&str> = edition
+            .records
+            .iter()
+            .map(|record| record.title.as_str())
+            .collect();
+        for title in expected_titles {
+            assert!(
+                actual_titles.contains(&title),
+                "raw title {title} stayed on the record: {actual_titles:?}"
+            );
+        }
+        for record in &edition.records {
+            assert!(record.section_number.is_some(), "{}", record.title);
+            assert!(
+                record.anchor.id.starts_with("rec-"),
+                "{}",
+                record.anchor.id
+            );
+        }
+        assert!(output.contains("1\\. 1\\. Introduction"));
+        assert!(!output.contains("1\\. 1\\\\. Introduction"), "{output}");
+        assert!(output.contains("1\\.5 million users"));
+        assert!(output.contains("30 Burger"));
+        assert!(output.contains("787 Coffee"));
+        assert!(output.contains("2024 taxes"));
+        assert!(output.contains("🧠 Spark"));
+        assert_eq!(
+            edition
+                .records
+                .iter()
+                .filter(|record| record.title == "Same")
+                .count(),
+            2
+        );
+        assert!(output.contains("obsidian://open?vault=VAULT&file=eat%2Fr1.md"));
+        assert!(output.contains("<#rec-r1>"));
+        assert!(output.contains("<#rec-r8>"));
+        assert!(output.contains("<#rec-r9>"));
+    }
+
+    #[test]
+    fn numbered_track_contents_matches_headings_and_respects_schema_gate() {
+        let files = numbered_nested_files();
+        let (first, first_plan) =
+            project_fixture(files.clone(), "eat/tracks/section/what.md");
+        let (second, _) =
+            project_fixture(files.clone(), "eat/tracks/section/what.md");
+        assert_eq!(first, second, "repeated projection is deterministic");
+        let edition = first_plan.projection.view.edition.as_ref().unwrap();
+        assert!(edition.contents);
+        assert!(edition.records.len() >= 6);
+        assert!(first.contains("::: {.bob-contents}"));
+        assert!(first.contains("[2\\. 📜 Macros](<#grp-macros>)"));
+        assert!(first.contains("[4\\.1 1\\. Introduction](<#rec-r5>)"));
+        assert!(first.contains("[1\\. Introduction](<#rec-r6>)"));
+        assert!(first.contains("# 2\\. 📜 Macros {#grp-macros"));
+        assert!(first.contains("## 4\\.1 1\\. Introduction {#rec-r5"));
+        assert!(first.contains("obsidian://open?vault=VAULT&file=eat%2Fr5.md"));
+
+        let mut off = files.clone();
+        let album = off
+            .iter_mut()
+            .find(|(path, _)| path == "eat.md")
+            .expect("album");
+        album.1 = album.1.replace("numbered: true\n", "numbered: false\n");
+        let stale = off
+            .iter_mut()
+            .find(|(path, _)| path == "eat/tracks/section/what.md")
+            .expect("stored page");
+        stale.1 = stale.1.replace("title:", "section_numbers: true\ntitle:");
+        let (off_output, off_plan) =
+            project_fixture(off, "eat/tracks/section/what.md");
+        let off_edition = off_plan.projection.view.edition.as_ref().unwrap();
+        assert!(off_edition
+            .records
+            .iter()
+            .all(|record| record.section_number.is_none()));
+        assert!(off_edition
+            .groups
+            .iter()
+            .all(|group| group.section_number.is_none()));
+        assert!(off_output.contains("kicker=\"Section "), "{off_output}");
+        assert!(!off_output.contains("# 2\\. 📜 Macros"), "{off_output}");
+
+        let (album_output, album_plan) =
+            project_fixture(files.clone(), "eat.md");
+        let album_edition =
+            album_plan.projection.view.edition.as_ref().unwrap();
+        assert_eq!(album_edition.kind, EditionKind::Album);
+        assert!(album_edition
+            .groups
+            .iter()
+            .all(|group| group.section_number.is_none()));
+        assert!(album_output.contains("kicker=\"Section "), "{album_output}");
+        let (record_output, record_plan) = project_fixture(files, "eat/r5.md");
+        let record_edition =
+            record_plan.projection.view.edition.as_ref().unwrap();
+        assert_eq!(record_edition.kind, EditionKind::Record);
+        assert!(record_edition.records[0].section_number.is_none());
+        assert!(
+            !record_output.contains("4\\.1 1\\. Introduction"),
+            "{record_output}"
+        );
     }
 }

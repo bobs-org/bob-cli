@@ -46,6 +46,33 @@ pub(crate) fn format_number(counters: &[usize], depth: usize) -> String {
     }
 }
 
+/// Page-local outline counter for one numbered track page.
+///
+/// Counters restart at `1.` on every stored page and structured edition
+/// (N-T5). Depth is heading level minus one (H2 -> depth 1), matching the
+/// prose token grammar via [`format_number`]. Past-H6 bold fallbacks never
+/// consume a number (N-T6); callers check the stored H6 cutoff before
+/// calling [`SectionCounter::next`].
+pub(crate) struct SectionCounter {
+    counters: [usize; 8],
+}
+
+impl SectionCounter {
+    pub(crate) fn new() -> Self {
+        Self { counters: [0; 8] }
+    }
+
+    pub(crate) fn next(&mut self, depth: usize) -> String {
+        if depth < self.counters.len() {
+            self.counters[depth] += 1;
+            for counter in self.counters.iter_mut().skip(depth + 1) {
+                *counter = 0;
+            }
+        }
+        format_number(&self.counters, depth)
+    }
+}
+
 /// Escape a literal leading section-number token so a later strip-once
 /// recovers the exact source title.
 ///
@@ -122,5 +149,15 @@ mod tests {
         assert_eq!(format_number(&[0, 1, 0, 0], 1), "1.");
         assert_eq!(format_number(&[0, 1, 2, 0], 2), "1.2");
         assert_eq!(format_number(&[0, 1, 2, 3], 3), "1.2.3");
+    }
+
+    #[test]
+    fn counter_restarts_deeper_slots_and_formats_depth_one_with_dot() {
+        let mut counter = SectionCounter::new();
+        assert_eq!(counter.next(1), "1.");
+        assert_eq!(counter.next(2), "1.1");
+        assert_eq!(counter.next(2), "1.2");
+        assert_eq!(counter.next(1), "2.");
+        assert_eq!(counter.next(2), "2.1");
     }
 }

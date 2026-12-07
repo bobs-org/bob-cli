@@ -437,7 +437,14 @@ fn render_edition_contents(
     if edition.grouped {
         items.extend(edition.root_records.iter().filter_map(|record_index| {
             edition.records.get(*record_index).map(|record| {
-                edition_contents_item(&record.title, &record.anchor, Vec::new())
+                edition_contents_item(
+                    &numbered_heading_text(
+                        record.section_number.as_deref(),
+                        &record.title,
+                    ),
+                    &record.anchor,
+                    Vec::new(),
+                )
             })
         }));
         for group in &edition.groups {
@@ -446,7 +453,10 @@ fn render_edition_contents(
     } else {
         for record in &edition.records {
             items.push(edition_contents_item(
-                &record.title,
+                &numbered_heading_text(
+                    record.section_number.as_deref(),
+                    &record.title,
+                ),
                 &record.anchor,
                 Vec::new(),
             ));
@@ -509,6 +519,16 @@ fn render_edition_key(view: &SnapshotView, key: &[KeyField]) -> String {
     render_div_content("bob-key", &[], &fields.join("\n\n"))
 }
 
+/// Combine an optional page-local token with a raw title or group label.
+/// The result is fed through `Inline::Text` once; `escape_text` handles
+/// punctuation. Do not pre-escape with `escape_leading_section_number`.
+fn numbered_heading_text(number: Option<&str>, title: &str) -> String {
+    match number {
+        Some(number) if !number.is_empty() => format!("{number} {title}"),
+        _ => title.to_owned(),
+    }
+}
+
 fn edition_contents_item(
     label: &str,
     anchor: &super::view::SnapshotAnchor,
@@ -529,10 +549,12 @@ fn render_edition_group_heading(
     group: &EditionGroup,
 ) -> String {
     let level = (1 + group.depth).clamp(1, 4);
+    let heading =
+        numbered_heading_text(group.section_number.as_deref(), &group.label);
     format!(
         "{} {} {{#{} .bob-group depth=\"{}\" kicker=\"{}\"}}",
         "#".repeat(level),
-        render_inlines(view, &[Inline::Text(group.label.clone())]),
+        render_inlines(view, &[Inline::Text(heading)]),
         safe_anchor_id(&group.anchor.id),
         group.depth,
         escape_attribute(&group.kicker)
@@ -546,10 +568,12 @@ fn render_edition_record(
 ) -> String {
     let mut parts = Vec::new();
     let row_class = if record.row { " .bob-row" } else { "" };
+    let heading =
+        numbered_heading_text(record.section_number.as_deref(), &record.title);
     parts.push(format!(
         "{} {} {{#{} .bob-record{row_class}}}",
         "#".repeat(level.clamp(1, 5)),
-        render_inlines(view, &[Inline::Text(record.title.clone())]),
+        render_inlines(view, &[Inline::Text(heading)]),
         safe_anchor_id(&record.anchor.id)
     ));
     if !record.meta.is_empty() {
@@ -625,7 +649,14 @@ fn edition_contents_group(
         .iter()
         .filter_map(|record_index| edition.records.get(*record_index))
         .map(|record| {
-            edition_contents_item(&record.title, &record.anchor, Vec::new())
+            edition_contents_item(
+                &numbered_heading_text(
+                    record.section_number.as_deref(),
+                    &record.title,
+                ),
+                &record.anchor,
+                Vec::new(),
+            )
         })
         .collect::<Vec<_>>();
     if !record_items.is_empty() {
@@ -645,7 +676,11 @@ fn edition_contents_group(
             items: child_items,
         });
     }
-    edition_contents_item(&group.label, &group.anchor, children)
+    edition_contents_item(
+        &numbered_heading_text(group.section_number.as_deref(), &group.label),
+        &group.anchor,
+        children,
+    )
 }
 
 fn render_record_edition_content(

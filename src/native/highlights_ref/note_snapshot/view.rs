@@ -584,12 +584,19 @@ pub(crate) struct EditionGroup {
     pub children: Vec<EditionGroup>,
     /// Effective plain-text choice description for the group heading lede.
     pub description: Option<String>,
+    /// Page-local display token for a numbered track edition. Absent on
+    /// albums, records, unnumbered tracks, lede entries, and past-H6 rows.
+    pub section_number: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct EditionRecord {
     pub route: String,
     pub title: String,
+    /// Page-local display token for a numbered track edition. Absent on
+    /// albums, record editions, unnumbered tracks, parent ledes, and
+    /// past-H6 rows.
+    pub section_number: Option<String>,
     pub anchor: SnapshotAnchor,
     pub row: bool,
     pub subgroup: Option<String>,

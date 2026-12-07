@@ -3429,4 +3429,209 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             "record destination exists: {destinations:?}"
         );
     }
+
+    fn project_numbered_track_markdown() -> String {
+        use super::super::{
+            album_projection::project_album_snapshot, classify_target,
+            project_obsidian_syntax, serialize_projected_markdown,
+            AttachmentIndex, SnapshotSettings, SnapshotTarget, SourceStore,
+        };
+        use chrono::NaiveDate;
+        let temp = tempfile::tempdir().expect("vault fixture");
+        let files = [
+            (
+                "Area.md",
+                "---\ntype: [[area]]\n---\n# Food\n",
+            ),
+            (
+                "eat.md",
+                "---\ntype: [[album]]\nparent: [[Area]]\nrecord:\n  noun: zettel\n  label: Zettel\n  plural: zettels\n  fields:\n    section:\n      required: true\n      numbered: true\n      values:\n        what: {label: \"What\"}\n        macros: {label: \"Macros\", parent: what}\n        tools: {label: \"Tools\", parent: what}\n---\n# Nested Album\n",
+            ),
+            (
+                "eat/r1.md",
+                "---\ntype: [[record]]\ntitle: \"Lede Card\"\nparent: [[eat]]\nsection: what\nclaim: Lede claim is long enough to count as featured prose for the numbered track profile fixture.\n---\n## Notes\n\nKeep the lede.\n",
+            ),
+            (
+                "eat/r2.md",
+                "---\ntype: [[record]]\ntitle: \"1. Introduction\"\nparent: [[eat]]\nsection: macros\n---\n",
+            ),
+            (
+                "eat/r3.md",
+                "---\ntype: [[record]]\ntitle: \"Macros Two\"\nparent: [[eat]]\nsection: macros\n---\n",
+            ),
+            (
+                "eat/r4.md",
+                "---\ntype: [[record]]\ntitle: \"Tools One\"\nparent: [[eat]]\nsection: tools\n---\n",
+            ),
+            (
+                "eat/r5.md",
+                "---\ntype: [[record]]\ntitle: \"Tools Two\"\nparent: [[eat]]\nsection: tools\n---\n",
+            ),
+            (
+                "eat/r6.md",
+                "---\ntype: [[record]]\ntitle: \"Tools Three\"\nparent: [[eat]]\nsection: tools\n---\n",
+            ),
+            (
+                "eat/tracks/section/what.md",
+                "---\ntype: [[track]]\nparent: [[eat]]\nalbum: [[eat]]\ntrack_field: section\ntrack_value: what\ntitle: \"Stored what\"\nsummary: \"Stored summary.\"\n---\n# Stored what\n",
+            ),
+        ];
+        for (relative, text) in files {
+            let path = temp.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent"))
+                .expect("make parent");
+            fs::write(path, text).expect("write fixture");
+        }
+        let root = temp.path().canonicalize().expect("canonical root");
+        let mut store = SourceStore::open(&root).expect("open source store");
+        let display_path = root
+            .join("eat/tracks/section/what.md")
+            .to_string_lossy()
+            .into_owned();
+        let note = match classify_target(&mut store, &display_path)
+            .expect("classify")
+        {
+            SnapshotTarget::VaultNote(note) => note,
+            other => panic!("expected vault note, got {other:?}"),
+        };
+        let mut attachments = AttachmentIndex::new(root.clone());
+        let settings = SnapshotSettings::read(&root);
+        let syntax = project_obsidian_syntax(
+            &mut store,
+            &mut attachments,
+            &note.identity,
+            &settings,
+        )
+        .expect("syntax");
+        let date = NaiveDate::from_ymd_opt(2026, 12, 3).expect("date");
+        let title = super::super::plan::select_title(&syntax, "what", None);
+        let projection = project_album_snapshot(
+            &mut store,
+            &note,
+            &settings,
+            date,
+            None,
+            false,
+            &[],
+            &syntax,
+            title,
+        )
+        .expect("project")
+        .expect("edition route");
+        serialize_projected_markdown(&projection.projection.view)
+            .expect("serialize")
+    }
+
+    #[test]
+    fn numbered_track_projection_maps_to_tex_without_second_numbering() {
+        let Some(pandoc) = super::super::super::create::pandoc_command() else {
+            eprintln!("skipping numbered track TeX test: pandoc is required");
+            return;
+        };
+        let projected = project_numbered_track_markdown();
+        assert!(projected.contains("bob-kind: track"), "{projected}");
+        assert!(projected.contains("::: {.bob-contents}"), "{projected}");
+        assert!(projected.contains("Lede Card"), "{projected}");
+        assert!(projected.contains("1\\. Introduction"), "{projected}");
+        let temp = tempfile::tempdir().expect("tempdir");
+        let scratch = temp.path().join("scratch");
+        fs::create_dir_all(&scratch).expect("scratch");
+        fs::write(
+            scratch.join("glyphs.lua"),
+            "return { serif_uncovered = {}, sans_uncovered = {}, mono_uncovered = {}, }\n",
+        )
+        .expect("glyphs");
+        let header = scratch.join("note-profile.tex");
+        fs::write(&header, NOTE_HEADER).expect("header");
+        let note_filter = scratch.join("note.lua");
+        fs::write(&note_filter, NOTE_FILTER).expect("note filter");
+        let callouts_filter = scratch.join("callouts.lua");
+        fs::write(&callouts_filter, super::super::super::callouts::FILTER)
+            .expect("callouts filter");
+        let code_break = scratch.join("code-break.lua");
+        fs::write(
+            &code_break,
+            super::super::super::create::PANDOC_CODE_BREAK_FILTER,
+        )
+        .expect("code-break");
+        let return_filter = scratch.join("return-links.lua");
+        fs::write(&return_filter, super::super::super::return_links::FILTER)
+            .expect("return-links");
+        let source = scratch.join("track.projected.md");
+        fs::write(&source, &projected).expect("write projected");
+        let out = scratch.join("track.tex");
+        let output = std::process::Command::new(&pandoc)
+            .arg(&source)
+            .arg("-f")
+            .arg(SNAPSHOT_PANDOC_READER)
+            .arg("-t")
+            .arg("latex")
+            .arg("-s")
+            .arg("-o")
+            .arg(&out)
+            .arg("--lua-filter")
+            .arg(&code_break)
+            .arg("--lua-filter")
+            .arg(&return_filter)
+            .arg("--lua-filter")
+            .arg(&callouts_filter)
+            .arg("--lua-filter")
+            .arg(&note_filter)
+            .arg("--include-in-header")
+            .arg(&header)
+            .arg("--metadata")
+            .arg(format!(
+                "bob-return-links-report={}",
+                scratch.join("report.json").display()
+            ))
+            .arg("--metadata")
+            .arg("bob-glyph-table=glyphs.lua")
+            .current_dir(&scratch)
+            .output()
+            .expect("run pandoc");
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if stderr.contains("alerts is not supported") {
+                eprintln!(
+                    "skipping numbered track TeX test: pandoc >= 3.1.11 is required"
+                );
+                return;
+            }
+            panic!("pandoc failed: {output:?}");
+        }
+        let tex = fs::read_to_string(&out).expect("read TeX");
+        assert!(tex.contains("Lede Card"), "unnumbered lede: {tex}");
+        assert!(tex.contains("1. Introduction"), "literal title: {tex}");
+        assert!(tex.contains("Macros"), "numbered section: {tex}");
+        assert!(
+            tex.contains("\\hypertarget{rec-r1}"),
+            "record anchor: {tex}"
+        );
+        assert!(
+            tex.contains("\\hypertarget{grp-macros}"),
+            "group anchor: {tex}"
+        );
+        assert!(tex.contains("\\begin{BobContents}"), "contents: {tex}");
+        assert!(
+            tex.contains("{NOTES}"),
+            "body heading stays a micro label: {tex}"
+        );
+        assert!(
+            !tex.contains("\\subsection{Notes}")
+                && !tex.contains("\\section{Notes}"),
+            "body heading is not a numbered section: {tex}"
+        );
+        assert!(
+            tex.contains("1. Macros") && tex.contains("1.1"),
+            "contents labels carry the same tokens as headings: {tex}"
+        );
+        assert!(
+            !tex.contains("1. Lede Card"),
+            "lede stays unnumbered: {tex}"
+        );
+        assert!(
+            !tex.contains("\\thesection"),
+            "no second automatic numbering pass: {tex}"
+        );
+    }
 }
