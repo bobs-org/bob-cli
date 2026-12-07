@@ -3069,7 +3069,12 @@ fn tracks_for_field(
     let after_choices = field_choices(after, field);
     let before_list = field_is_list(before, field);
     let after_list = field_is_list(after, field);
-    if before_choices == after_choices && before_list == after_list {
+    let before_numbered = field_is_numbered(before, field);
+    let after_numbered = field_is_numbered(after, field);
+    if before_choices == after_choices
+        && before_list == after_list
+        && before_numbered == after_numbered
+    {
         return None;
     }
     // Untracked fields mint no consequence on either side.
@@ -3221,9 +3226,9 @@ fn tracks_for_field(
 /// membership (unchanged by schema ops). Equal signatures render
 /// byte-identical pages from the same member bodies: path and ancestors,
 /// parent key, title, label, description, alias inputs, the sibling ring's
-/// previous and next neighbours, the field's label and list-ness, the
-/// album title and nouns, the ordered descendant subtree, and whether the
-/// page is a parent.
+/// previous and next neighbours, the field's label, list-ness, and numbered
+/// flag, the album title and nouns, the ordered descendant subtree, and
+/// whether the page is a parent.
 #[allow(clippy::too_many_arguments)]
 fn track_page_signature(
     stem: &str,
@@ -3316,8 +3321,12 @@ fn track_page_signature(
         .map(|field| field.label.clone())
         .unwrap_or_default();
     let list = record_type.field(field_key).is_some_and(|field| field.list);
+    let numbered = record_type
+        .field(field_key)
+        .is_some_and(|field| field.is_numbered());
     signature.push(format!("field_label={field_label}"));
     signature.push(format!("list={list}"));
+    signature.push(format!("numbered={numbered}"));
     signature.push(format!("record_label={}", record_type.label));
     signature.push(format!("noun={}", record_type.id));
     signature.push(format!("plural={}", plural.unwrap_or("-")));
@@ -3407,6 +3416,10 @@ fn field_choices<'a>(
 
 fn field_is_list(record: &RecordType, field: &str) -> bool {
     record.field(field).is_some_and(|field| field.list)
+}
+
+fn field_is_numbered(record: &RecordType, field: &str) -> bool {
+    record.field(field).is_some_and(|field| field.is_numbered())
 }
 
 fn outline_of(
@@ -6927,6 +6940,83 @@ fields:
             &[],
             &["eat/tracks/section/future.md"],
         );
+    }
+
+    #[test]
+    fn tracks_cross_check_numbered_toggle_rewrites_every_tracked_page() {
+        check_tracks_against_planner(
+            "numbered toggle on a tracked nested field",
+            Op::FieldSet {
+                field: "section".to_owned(),
+                set: HashMap::from([(
+                    "numbered".to_owned(),
+                    JsonValue::Bool(true),
+                )]),
+                unset: Vec::new(),
+            },
+            &[
+                "eat/tracks/section/how.md",
+                "eat/tracks/section/intro.md",
+                "eat/tracks/section/what.md",
+                "eat/tracks/section/what/macros.md",
+                "eat/tracks/section/what/macros/nested.md",
+                "eat/tracks/section/what/tools.md",
+            ],
+            &[],
+            &[],
+        );
+    }
+
+    #[test]
+    fn tracks_cross_check_numbered_toggle_on_untracked_field_reports_nothing() {
+        use crate::native::albums::update::spans::apply_schema_ops;
+        let vault = TempVault::new();
+        vault.write("body.md", "---\ntype: [[area]]\n---\n\n# Body\n");
+        vault.write("eat.md", CROSS_CHECK_ALBUM);
+        let members = cross_check_members();
+        for (path, contents) in &members {
+            vault.write(path, contents);
+        }
+        let before_bytes =
+            planned_track_bytes(&vault.path, CROSS_CHECK_ALBUM, &members);
+        let record_raw = record_mapping_of(CROSS_CHECK_ALBUM);
+        let (before_type, before_plural) = parse_type(&record_raw, "eat");
+        let mut catalog = RecordCatalog::new(vault.path.clone());
+        let folder = catalog.folder("eat").clone();
+        let declaration = crate::native::albums::parse_album_declaration(
+            Path::new("eat.md"),
+            CROSS_CHECK_ALBUM,
+        )
+        .expect("album declaration parses");
+        let inputs = inputs_for_tracked(
+            &record_raw,
+            &before_type,
+            before_plural.as_deref(),
+            &folder,
+            &declaration.tracks,
+        );
+        let op = Op::FieldSet {
+            field: "status".to_owned(),
+            set: HashMap::from([(
+                "numbered".to_owned(),
+                JsonValue::Bool(true),
+            )]),
+            unset: Vec::new(),
+        };
+        let outcome =
+            apply_ops(std::slice::from_ref(&op), &inputs).expect("op applies");
+        assert!(outcome.tracks.is_empty(), "{:?}", outcome.tracks);
+        let edit = apply_schema_ops(
+            CROSS_CHECK_ALBUM,
+            std::slice::from_ref(&op),
+            &[None],
+            &outcome,
+            &inputs,
+        )
+        .expect("span edit applies");
+        let after_bytes =
+            planned_track_bytes(&vault.path, &edit.contents, &members);
+        assert_eq!(before_bytes, after_bytes);
     }
 
     #[test]

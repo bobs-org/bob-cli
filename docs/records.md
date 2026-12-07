@@ -779,8 +779,9 @@ object names `field`, `choices[]` (`key`, `before`, `after` breadcrumb label
 arrays; a created choice keeps an empty `before`), `moves[]` (`key`, `from`,
 `to` vault-relative paths for the choice and every descendant), and `rewrites`
 (the other track pages whose bytes change: the leaf's own ancestors, the
-walk-line neighbours whose arms move, and the subtree pages that embed the
-change). A page is listed exactly when its planned bytes differ; sibling and
+walk-line neighbours whose arms move, the subtree pages that embed the
+change, and every page of a tracked nested field when its `numbered` flag
+changes). A page is listed exactly when its planned bytes differ; sibling and
 branch pages whose bytes are identical stay out. Fields the album's `tracks:`
 selection omits mint no entry, and keys sync would skip as path-unsafe mint
 no page. Paths use the nested `<stem>/tracks/<field>/<ancestors…>/<key>.md`
