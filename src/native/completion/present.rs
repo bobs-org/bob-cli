@@ -223,6 +223,13 @@ impl<'a> Walk<'a> {
             let prefix = format!("--{name}=");
             return self.value_lines(arg, Some(&prefix));
         }
+        if !self.escaped
+            && !self.text_seen
+            && let Some((arg, prefix)) =
+                attached_short_value(self.node, &cursor_text)
+        {
+            return self.value_lines(&arg, Some(&prefix));
+        }
         if cursor_text.starts_with('-') {
             if self.escaped || self.text_seen {
                 if self.is_capture_text_command() {
@@ -338,12 +345,16 @@ impl<'a> Walk<'a> {
     }
 
     /// Next unfilled positional of the current node, if any. Words
-    /// consumed as option values never count; a trailing var-arg TEXT
-    /// is returned as-is so the caller can keep its current behavior.
+    /// consumed as option values never count; an unbounded positional
+    /// remains the current slot after each value.
     fn next_positional(&self) -> Option<Arg> {
         let mut remaining = self.positional_words;
         for arg in self.node.get_positionals() {
-            if arg.is_trailing_var_arg_set() {
+            if arg.is_trailing_var_arg_set()
+                || arg
+                    .get_num_args()
+                    .is_some_and(|range| range.max_values() == usize::MAX)
+            {
                 return Some(arg.clone());
             }
             if remaining == 0 {
@@ -357,6 +368,14 @@ impl<'a> Walk<'a> {
     /// Subcommands and positional values for a plain cursor word (rule
     /// 1); options only when nothing else applies.
     fn commands_or_value_lines(&self) -> Vec<String> {
+        if self.path.len() == 2
+            && self.path[0] == "ref"
+            && self.path[1] == "reparent"
+            && let Some(positional) = self.next_positional()
+            && positional.get_id() == "items"
+        {
+            return self.value_lines(&positional, None);
+        }
         let mut engine_command = tree();
         let args: Vec<OsString> = std::iter::once(OsString::from("bob"))
             .chain(self.before_words())
@@ -505,6 +524,18 @@ impl<'a> Walk<'a> {
         arg: &Arg,
         attached: Option<&str>,
     ) -> Vec<String> {
+        let kind = if kind == Kind::ReferenceNote
+            && self.path.len() == 2
+            && self.path[0] == "ref"
+            && self.path[1] == "reparent"
+            && arg.get_id() == "items"
+            && !self.present.iter().any(|id| id == "parent")
+            && self.positional_words == 1
+        {
+            Kind::ReparentParent
+        } else {
+            kind
+        };
         match kind {
             Kind::Choices => self.choice_lines(arg, attached),
             Kind::Route
@@ -525,6 +556,8 @@ impl<'a> Walk<'a> {
             | Kind::NotebookRoot
             | Kind::AlbumRoot
             | Kind::AlbumParent
+            | Kind::ReparentParent
+            | Kind::ReferenceNote
             | Kind::AlbumStem
             | Kind::ProseNote
             | Kind::GapPhrase => {
@@ -702,6 +735,31 @@ fn find_by_id<'a>(command: &'a ClapCommand, id: &str) -> Option<&'a Arg> {
 
 fn takes_values(arg: &Arg) -> bool {
     arg.get_num_args().is_some_and(|range| range.takes_values())
+}
+
+fn attached_short_value(
+    command: &ClapCommand,
+    cursor: &str,
+) -> Option<(Arg, String)> {
+    let mut shorts = cursor.strip_prefix('-')?.chars().peekable();
+    if shorts.peek() == Some(&'-') {
+        return None;
+    }
+    let mut prefix = String::from("-");
+    while let Some(short) = shorts.next() {
+        let arg = find_short(command, short)?;
+        prefix.push(short);
+        if takes_values(arg) {
+            if shorts.peek().is_none() {
+                return None;
+            }
+            if shorts.peek() == Some(&'=') {
+                prefix.push('=');
+            }
+            return Some((arg.clone(), prefix));
+        }
+    }
+    None
 }
 
 fn has_trailing_text(command: &ClapCommand) -> bool {

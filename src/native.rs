@@ -153,7 +153,7 @@ pub(crate) mod task_block_layout;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod task_anatomy;
 mod task_children;
-mod task_command_shell;
+pub(crate) mod task_command_shell;
 mod task_complete;
 pub(crate) mod task_dependencies;
 mod task_drawer_rename;
@@ -172,7 +172,7 @@ pub(crate) mod task_settle;
 pub(crate) mod task_split;
 mod task_status_groups;
 mod task_status_hooks;
-mod task_status_hooks_write;
+pub(crate) mod task_status_hooks_write;
 mod task_text_escape;
 mod task_theme;
 mod task_tidy;

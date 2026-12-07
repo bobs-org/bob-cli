@@ -902,7 +902,9 @@ impl Config {
 
     pub(super) fn from_matches(matches: &ArgMatches) -> Self {
         let bob_dir = matches
-            .get_one::<OsString>("bob-dir")
+            .try_get_one::<OsString>("bob-dir")
+            .ok()
+            .flatten()
             .map(PathBuf::from)
             .map(|path| bob_env::expand_tilde(&path))
             .unwrap_or_else(bob_env::bob_dir);

@@ -312,13 +312,13 @@ pub(crate) struct Report {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
-struct RelocatedInfo {
-    route: String,
-    block_id: String,
-    from: Option<String>,
-    to: String,
+pub(crate) struct RelocatedInfo {
+    pub(crate) route: String,
+    pub(crate) block_id: String,
+    pub(crate) from: Option<String>,
+    pub(crate) to: String,
     #[serde(rename = "type")]
-    type_name: String,
+    pub(crate) type_name: String,
 }
 
 impl Report {
@@ -396,6 +396,15 @@ struct Scan {
     snapshot: VaultSnapshot,
     inputs: Vec<InputSnapshot>,
     scan_paths: Vec<PathBuf>,
+}
+
+/// Captured vault scan shared with reference-addressed task moves. The
+/// snapshot, guarded inputs, and complete scan path set all describe the
+/// same read pass.
+pub(crate) struct SnapshotScan {
+    pub(crate) snapshot: VaultSnapshot,
+    pub(crate) inputs: Vec<InputSnapshot>,
+    pub(crate) scan_paths: Vec<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -1115,7 +1124,7 @@ fn plan_and_apply_with_hooks(
     }
 }
 
-fn compute_move_relocation(
+pub(crate) fn compute_move_relocation(
     vault: &Path,
     snapshot: &VaultSnapshot,
     plan: &MovePlan,
@@ -1276,6 +1285,25 @@ fn compute_move_relocation(
     } else {
         Ok((None, relocated))
     }
+}
+
+/// Reuse task-move's guarded Markdown scan for another facade that composes
+/// the same immutable move planner.
+pub(crate) fn scan_snapshot(vault: &Path) -> Result<SnapshotScan, String> {
+    let scan = scan_vault(vault).map_err(|error| error.message())?;
+    Ok(SnapshotScan {
+        snapshot: scan.snapshot,
+        inputs: scan.inputs,
+        scan_paths: scan.scan_paths,
+    })
+}
+
+/// Re-scan the same complete Markdown path set used by task-move guarded
+/// writes, for a facade that shares its apply lifecycle.
+pub(crate) fn rescan_markdown_paths(
+    vault: &Path,
+) -> std::io::Result<Vec<PathBuf>> {
+    link_repair_markdown_files(vault)
 }
 
 fn build_write_plan(

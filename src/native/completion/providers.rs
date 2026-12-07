@@ -53,10 +53,70 @@ pub(crate) fn vault_lines(
         Kind::NotebookRoot => Some(notebook_roots(&context.bob_dir)),
         Kind::AlbumRoot => Some(album_roots(&context.bob_dir)),
         Kind::AlbumParent => Some(album_parents(&context.bob_dir)),
+        Kind::ReparentParent => Some(reparent_parents(&context.bob_dir)),
+        Kind::ReferenceNote => Some(reference_notes(context)),
         Kind::AlbumStem => Some(album_stems(&context.bob_dir)),
         Kind::GapPhrase => Some(gap_phrases(&context.bob_dir)),
         Kind::Choices | Kind::Dirs | Kind::Files(_) | Kind::FreeText => None,
     }
+}
+
+fn reparent_parents(bob_dir: &Path) -> Vec<String> {
+    let mut lines = Vec::new();
+    for candidate in crate::native::parent_notes::parent_candidates(bob_dir) {
+        let kind =
+            crate::native::parent_notes::parent_kind_name(&candidate.kind);
+        let help = format!("{kind} · {}", candidate.label);
+        if let Some(line) = protocol::candidate_line(
+            OsStr::new(&candidate.route),
+            &help,
+            "reparent parents",
+            false,
+        ) {
+            lines.push(line);
+        }
+        for alias in candidate.aliases {
+            if let Some(line) = protocol::candidate_line(
+                OsStr::new(&alias),
+                &format!("alias for {} · {help}", candidate.route),
+                "reparent parents",
+                false,
+            ) {
+                lines.push(line);
+            }
+        }
+    }
+    lines
+}
+
+fn reference_notes(context: &Context) -> Vec<String> {
+    let ref_dir = crate::native::highlights_ref::configured_path_from(
+        context.ref_dir.clone(),
+        crate::native::highlights_ref::ENV_REF_DIR,
+        "ref",
+        &context.bob_dir,
+    );
+    let Ok(index) = crate::native::ref_library::build_index(
+        &crate::native::ref_library::LibraryConfig {
+            bob_dir: context.bob_dir.clone(),
+            ref_dir,
+            xlib_dir: context.bob_dir.join("xlib"),
+        },
+    ) else {
+        return Vec::new();
+    };
+    index
+        .rows
+        .into_iter()
+        .filter_map(|row| {
+            protocol::candidate_line(
+                OsStr::new(&row.path),
+                &row.title,
+                "reference notes",
+                false,
+            )
+        })
+        .collect()
 }
 
 /// Gap Note phrases in the Log Recall frecency order.
@@ -821,6 +881,7 @@ record:
             route: None,
             task: None,
             repo: None,
+            ref_dir: None,
             record_type: Some("meal".to_owned()),
         };
         let lines = record_sets(&context);
@@ -893,6 +954,7 @@ record:
             route: None,
             task: None,
             repo: None,
+            ref_dir: None,
             record_type: Some("meal".to_owned()),
         };
         let lines = record_sets(&context);

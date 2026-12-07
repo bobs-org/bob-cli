@@ -69,6 +69,10 @@ pub(crate) enum Kind {
     AlbumRoot,
     /// An area or project that can own a new album.
     AlbumParent,
+    /// A parent allowed by the reference reparent command.
+    ReparentParent,
+    /// A reference note path under the configured ref directory.
+    ReferenceNote,
     /// A root album stem for `bob albums update`.
     AlbumStem,
 }
@@ -83,6 +87,16 @@ struct Entry {
 
 /// Static decisions, most specific entry first per (path, arg).
 const TABLE: &[Entry] = &[
+    Entry {
+        path: &["ref", "reparent"],
+        arg: "items",
+        kind: Kind::ReferenceNote,
+    },
+    Entry {
+        path: &["ref", "reparent"],
+        arg: "parent",
+        kind: Kind::ReparentParent,
+    },
     Entry {
         path: &["albums"],
         arg: "root",

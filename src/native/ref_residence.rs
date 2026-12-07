@@ -252,6 +252,24 @@ pub(crate) fn apply_residence_text(
             reason: REASON_NOT_READING_TASK,
         };
     };
+    apply_residence_projection(
+        ref_note_contents,
+        route,
+        &block_id,
+        old_block_id,
+    )
+}
+
+/// Apply the same owned parent/embed projection after a caller has already
+/// resolved the reference identity. The explicit reparent facade uses this
+/// for legacy task lines that the generic mover intentionally does not
+/// recognize as `#ref` roots.
+pub(crate) fn apply_residence_projection(
+    ref_note_contents: &str,
+    route: &str,
+    block_id: &str,
+    old_block_id: Option<&str>,
+) -> ResidenceOutcome {
     let effective_old = old_block_id.filter(|old| *old != block_id);
     let body_start = match frontmatter_end(ref_note_contents) {
         Some(end) => end,
@@ -339,6 +357,52 @@ pub(crate) fn apply_residence_text(
         parent_before,
         embed_updated,
     }
+}
+
+/// Update only the frontmatter `parent:` scalar, preserving every unrelated
+/// byte. Used for frontmatter-owned references and same-parent repairs.
+pub(crate) fn edit_parent_only(
+    contents: &str,
+    route: &str,
+) -> Result<(String, Option<String>), &'static str> {
+    let body_start = match frontmatter_end(contents) {
+        Some(end) => end,
+        None if starts_with_frontmatter_opener(contents) => {
+            return Err(REASON_UNCLOSED_FRONTMATTER);
+        }
+        None => usize::MAX,
+    };
+    let ending = if contents.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut lines = yaml_spans::split_lines(contents);
+    if body_start == usize::MAX {
+        let bom = contents
+            .starts_with('\u{feff}')
+            .then_some("\u{feff}")
+            .unwrap_or_default();
+        let stripped = contents.strip_prefix('\u{feff}').unwrap_or(contents);
+        let mut created =
+            String::with_capacity(contents.len() + route.len() + 32);
+        created.push_str(bom);
+        created.push_str("---");
+        created.push_str(ending);
+        created.push_str(&format!("parent: \"[[{route}]]\""));
+        created.push_str(ending);
+        created.push_str("---");
+        created.push_str(ending);
+        created.push_str(stripped);
+        return Ok((created, None));
+    }
+    let before =
+        match set_parent_value(&mut lines, 1, body_start, route, ending) {
+            ParentEdit::Changed { before }
+            | ParentEdit::Unchanged { before } => before,
+            ParentEdit::Skipped { reason } => return Err(reason),
+        };
+    Ok((yaml_spans::join_lines(&lines), before))
 }
 
 /// True when the moved root line is a v2 reading task: the exact `#ref`
@@ -1104,5 +1168,45 @@ mod tests {
         ] {
             assert_eq!(normalize_parent_scalar(raw), expected);
         }
+    }
+
+    #[test]
+    fn parent_only_edit_preserves_crlf_comments_and_key_order() {
+        let before = "---\r\ntitle: Paper # keep title\r\nparent: \"[[old]]\" # keep parent comment\r\nstatus: ready\r\n---\r\n# Paper\r\n";
+        let (after, parent) = edit_parent_only(before, "new/route").unwrap();
+        assert_eq!(parent.as_deref(), Some("old"));
+        assert_eq!(
+            after,
+            "---\r\ntitle: Paper # keep title\r\nparent: \"[[new/route]]\" # keep parent comment\r\nstatus: ready\r\n---\r\n# Paper\r\n"
+        );
+    }
+
+    #[test]
+    fn parent_only_edit_refuses_ambiguous_list_and_unclosed_frontmatter() {
+        assert_eq!(
+            edit_parent_only(
+                "---\nparent: [[old]]\nparent: [[other]]\n---\n",
+                "new"
+            )
+            .unwrap_err(),
+            REASON_AMBIGUOUS_PARENT
+        );
+        assert_eq!(
+            edit_parent_only("---\nparent:\n  - old\n---\n", "new")
+                .unwrap_err(),
+            REASON_LIST_PARENT
+        );
+        assert_eq!(
+            edit_parent_only("---\nparent: [[old]]\n", "new").unwrap_err(),
+            REASON_UNCLOSED_FRONTMATTER
+        );
+    }
+
+    #[test]
+    fn parent_only_edit_keeps_unchanged_bytes() {
+        let before = "---\ntitle: Paper\nparent: \"[[same]]\"\n---\n# Paper\n";
+        let (after, parent) = edit_parent_only(before, "same").unwrap();
+        assert_eq!(after, before);
+        assert_eq!(parent.as_deref(), Some("same"));
     }
 }

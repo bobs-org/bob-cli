@@ -115,10 +115,19 @@ fn complete_with_env(
     words: &[&str],
     env: &[(&str, &str)],
 ) -> Output {
+    complete_with_shell(fixture, "zsh", words, env)
+}
+
+fn complete_with_shell(
+    fixture: &Fixture,
+    shell: &str,
+    words: &[&str],
+    env: &[(&str, &str)],
+) -> Output {
     let mut command = bob_completion_command();
     command
         .arg("__complete")
-        .arg("zsh")
+        .arg(shell)
         .arg("--protocol")
         .arg("1")
         .arg("--")
@@ -1105,6 +1114,131 @@ fn records_update_completion_uses_retained_type() {
         tree_hashes(&fixture.vault),
         snapshot,
         "completion wrote to the vault"
+    );
+}
+
+#[test]
+fn ref_reparent_completes_references_and_eligible_parents_by_form() {
+    let fixture = fixture();
+    let dev =
+        fs::read_to_string(fixture.vault.join("dev.md")).expect("dev note");
+    fs::write(
+        fixture.vault.join("dev.md"),
+        dev.replace(
+            "status: active\n",
+            "status: active\nproject_name_aliases: [\"dev alias\"]\n",
+        ),
+    )
+    .expect("add project alias");
+    write_file(
+        &fixture.vault.join("ref/papers/one.md"),
+        "---\ntitle: One Paper\nstatus: ready\n---\n# One Paper\n",
+    );
+    write_file(
+        &fixture.vault.join("ref/papers/two.md"),
+        "---\ntitle: Two Paper\nstatus: ready\n---\n# Two Paper\n",
+    );
+
+    let first_ref = complete(&fixture, &["bob", "ref", "reparent", ""]);
+    assert_success(&first_ref);
+    assert!(
+        values(&first_ref).contains(&"ref/papers/one.md".to_string()),
+        "{}",
+        stdout(&first_ref)
+    );
+    assert!(
+        !values(&first_ref).contains(&"cash".to_string()),
+        "{}",
+        stdout(&first_ref)
+    );
+
+    let second_single = complete(
+        &fixture,
+        &["bob", "ref", "reparent", "ref/papers/one.md", ""],
+    );
+    assert_success(&second_single);
+    assert!(
+        values(&second_single).contains(&"cash".to_string()),
+        "{}",
+        stdout(&second_single)
+    );
+    assert!(
+        values(&second_single).contains(&"dev alias".to_string()),
+        "{}",
+        stdout(&second_single)
+    );
+    assert!(
+        !values(&second_single).contains(&"ref/papers/two.md".to_string()),
+        "{}",
+        stdout(&second_single)
+    );
+
+    let batch_parent =
+        complete(&fixture, &["bob", "ref", "reparent", "-P", ""]);
+    assert_success(&batch_parent);
+    assert!(
+        values(&batch_parent).contains(&"cash".to_string()),
+        "{}",
+        stdout(&batch_parent)
+    );
+    assert!(
+        values(&batch_parent).contains(&"dev alias".to_string()),
+        "{}",
+        stdout(&batch_parent)
+    );
+
+    let short_attached = complete(&fixture, &["bob", "ref", "reparent", "-Pc"]);
+    assert_success(&short_attached);
+    assert_eq!(directives(&short_attached), vec!["!prefix 2"]);
+    assert!(values(&short_attached).contains(&"cash".to_string()));
+    let long_attached =
+        complete(&fixture, &["bob", "ref", "reparent", "--parent=c"]);
+    assert_success(&long_attached);
+    assert_eq!(directives(&long_attached), vec!["!prefix 9"]);
+    assert!(values(&long_attached).contains(&"cash".to_string()));
+
+    let batch_ref =
+        complete(&fixture, &["bob", "ref", "reparent", "-P", "cash", ""]);
+    assert_success(&batch_ref);
+    assert!(
+        values(&batch_ref).contains(&"ref/papers/one.md".to_string()),
+        "{}",
+        stdout(&batch_ref)
+    );
+    assert!(
+        !values(&batch_ref).contains(&"cash".to_string()),
+        "{}",
+        stdout(&batch_ref)
+    );
+
+    let bash_parent = complete_with_shell(
+        &fixture,
+        "bash",
+        &["bob", "ref", "reparent", "ref/papers/one.md", ""],
+        &[],
+    );
+    assert_success(&bash_parent);
+    assert!(
+        values(&bash_parent).contains(&"dev alias".to_string()),
+        "{}",
+        stdout(&bash_parent)
+    );
+
+    fs::create_dir_all(fixture.vault.join("custom")).expect("custom ref dir");
+    write_file(
+        &fixture.vault.join("custom/alternate.md"),
+        "---\ntitle: Alternate\nstatus: ready\n---\n# Alternate\n",
+    );
+    let overridden_ref = complete_with_env(
+        &fixture,
+        &["bob", "ref", "reparent", "-r", "custom", ""],
+        &[],
+    );
+    assert_success(&overridden_ref);
+    assert!(
+        values(&overridden_ref).contains(&"custom/alternate.md".to_string()),
+        "{}",
+        stdout(&overridden_ref)
     );
 }
 

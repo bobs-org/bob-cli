@@ -10,6 +10,7 @@ mod migrate_tasks;
 mod migrate_zorg;
 mod recatalog;
 mod rename;
+mod reparent;
 mod show;
 mod tasks;
 mod today;
@@ -21,7 +22,7 @@ use std::process::Output;
 
 const ALIASES: &[&str] = &["highlights", "highlights-ref"];
 const VERBS: &[&str] = &[
-    "create", "doctor", "jobs", "marker", "rename", "scan", "sync",
+    "create", "doctor", "jobs", "marker", "rename", "reparent", "scan", "sync",
 ];
 const FIXED_NOW: &str = "2026-10-06 12:00:00";
 
@@ -154,6 +155,7 @@ fn ref_error_paths_match_aliases_for_every_verb() {
         &["jobs", "list", "--format", "bogus"],
         &["marker"],
         &["rename"],
+        &["reparent"],
         &["scan", "--jobs", "0"],
         &["sync"],
     ];

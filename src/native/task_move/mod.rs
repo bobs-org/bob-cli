@@ -4,14 +4,17 @@
 //! vault-wide link repair run against in-memory note postimages. Filesystem
 //! writes belong to the command adapter.
 
-mod command;
+pub(crate) mod command;
 pub(crate) mod plan;
 pub(crate) mod restore;
 #[cfg(test)]
 mod tests;
 pub(crate) mod transplant;
 
-pub(crate) use command::{build_cli, run};
+pub(crate) use command::{
+    build_cli, compute_move_relocation, rescan_markdown_paths, run,
+    scan_snapshot, SnapshotScan,
+};
 #[cfg(test)]
 pub(crate) use plan::load_vault_snapshot;
 pub(crate) use plan::{

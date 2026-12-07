@@ -15,6 +15,9 @@ links a reference's v2 reading task under today's Pomodoro. `find`,
 intake PDF markers. `bob ref today --dry-run` plans without writing.
 `bob ref rename` renames
 an unannotated modern reference's files and updates links (preview with `-d`).
+`bob ref reparent` changes a reference's reading parent together with its
+selected live reading task, or changes only frontmatter when that owns the
+reading state. `bob ref reparent -d` previews the complete transaction.
 `bob ref migrate-zorg`
 plans copies of zorg-era `status::` reading records into legacy notes under
 `ref/zorg/`. It is a dry run by default; `-w/--write` applies the plan.
@@ -38,6 +41,7 @@ frontmatter.
 | Backfill or adopt saved sources | `bob ref attach-source [-s <PATH>]... [-d] [REF]...` | Adopt verified orphan render-time stores, then search for Markdown candidates when requested |
 | Add links to older saved-source catalogs | `bob ref recatalog [REF]... [-d]` | Record links and map pages from existing PDF annotations |
 | Read a reference today | `bob ref today <REF> [-p NAME]` | Set its reading task Next and link it under today's Pomodoro |
+| Move a reference to another reading parent | `bob ref reparent <REF> <PARENT>` | Move its selected live reading task and repair `parent:` plus the managed embed together; preview with `-d` |
 | Fix a reference's file name | `bob ref rename <REF> <NAME> -d`, then without `-d` | Move the note, PDF, and companions, update links, and make the reference id follow its stem while keeping the reading task |
 | File meeting notes | `bob ref meet -i notes.md <EVENT>` | List meetings or file notes as a `meetings` reference; see [Meeting notes](meeting-notes.md) |
 | Import a URL, local PDF, or Markdown file now | `bob ref create <TARGET> -P <parent>` | File the PDF, note, and reading task inline; use `-k` to queue it in `xlib/` |
@@ -213,6 +217,66 @@ when chapters still remain, dropped when any chapter was dropped,
 and unknown otherwise. Its `reading_state_source` is
 `legacy_chapters:<finished>/<total>`; a book without chapters stays
 `unknown`.
+
+## Moving a reference
+
+`bob ref reparent` files a reference's reading state under a new eligible
+area, open project, or inbox. The reference note and its identity stay in
+place. A reference locator can be an exact note path, stem, id, URL, arXiv
+ID, DOI, or exact title; a destination uses the existing parent resolver and
+accepts an eligible route or alias. Ambiguous and missing values return
+candidates. No fuzzy title match is used for a write.
+
+```bash
+bob ref reparent ref/papers/example.md research -d
+bob ref reparent ref/papers/example.md research
+bob ref reparent -P research ref/papers/first.md ref/papers/second.md -F
+```
+
+The command plans every reference in one batch before writing. Repeated
+locators resolving to the same note are deduplicated in first-request order;
+any refusal stops the entire batch before writes.
+
+| Reading-state owner | Reparent behavior |
+| --- | --- |
+| Selected live v2 reading task | Move that task with the task-move engine, preserve its status and stable block ID, repair inbound links, then update the reference `parent:` and managed embed in the same guarded transaction. Roots actually moved receive Bob's canonical freshness stamp. |
+| Task already in the destination note | Repair only stale or missing `parent:` and managed embed. An unchanged projection is a no-op; follow-ups are not moved or stamped. |
+| Closed v1 tracker, legacy state, or zorg record without a selected v2 task | Change only `parent:`. Do not create a task or embed. A closed v1 tracker reports `marker: follows_on_scan`; the next reference scan propagates its parent to the PDF marker. |
+| Open in-note v1 tracker, multiple open v2 claimants, or unresolved v2 shape | Refuse with a structured error so the command cannot choose a different owner by falling back to frontmatter. |
+| Selected task archived under `done/` | Refuse as `archived_task`; restore it first. Archive transplant is not part of this command phase. |
+
+Follow-ups stay in place by default. `-F, --follow-ups` moves only open
+`#task` annotation follow-up tasks that are co-resident with the selected reading task
+in its source note. Their own task block IDs are preserved; annotation target
+IDs are not used as task IDs. Closed, archived, or elsewhere follow-ups stay.
+
+The command refuses unsafe embed conflicts and malformed, duplicate, or
+list-shaped `parent:` data instead of rewriting unrelated reference bytes.
+It does not write PDF bytes. A closed-v1 marker change is left for the normal
+scan writer, which coordinates PDF updates.
+
+Use `--dry-run` to plan without a lock, sync, write, Git probe, or recovery
+state. A live online run checks that `-b/--bob-dir` and `BOB_DIR` identify the
+same vault, takes the shared maintenance lock, pre-syncs, applies guarded note
+writes, commits only changed paths, then post-syncs. `--offline` skips both
+sync cycles but retains the lock and scoped local commit. A non-Git vault can
+be edited safely but reports that no local commit was made. Sync or commit
+failures retain evidence of any local writes already applied.
+
+JSON uses `schema_version: 1` and `command: "ref reparent"`. Top-level fields
+include mode, changed/applied/committed facts, per-reference results, commit,
+sync, warnings, and structured errors. Each reference reports its ownership,
+old and new parents, task and embed projection, moved/stayed follow-ups,
+repaired files, relocation and reconciliation facts, related-family paths,
+and an undo argv when the prior parent is valid. “Move back” is a reverse
+command suggestion, not an exact byte undo; repaired and unchanged projections
+do not claim reversible prior bytes.
+
+Stable refusal codes include `unknown_reference`, `ambiguous_reference`,
+`unknown_parent`, `ambiguous_parent`, `terminal_project`, `not_a_parent`,
+`open_v1_tracker`, `multiple_open_ref_tasks`, `archived_task`,
+`block_id_collision`, `blocked_destination`, and `vault_mismatch`. Syntax
+errors exit 2; operational and safety refusals exit 1.
 
 ## Identity
 

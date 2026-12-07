@@ -708,7 +708,9 @@ pub(crate) fn configured_path(
     bob_dir: &Path,
 ) -> PathBuf {
     let configured = matches
-        .get_one::<OsString>(arg_name)
+        .try_get_one::<OsString>(arg_name)
+        .ok()
+        .flatten()
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
     configured_path_from(configured, env_name, default_value, bob_dir)

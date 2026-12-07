@@ -58,6 +58,7 @@ pub(crate) mod image_guard;
 mod image_notes;
 mod intake_status;
 mod io;
+pub(crate) mod reparent;
 pub(crate) use io::rename_no_replace;
 mod listen;
 mod listen_feed;
@@ -368,6 +369,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
             crate::native::ref_library::cli::run_list(sub_matches)
         }
         Some(("rename", sub_matches)) => rename::run(sub_matches),
+        Some(("reparent", sub_matches)) => reparent::run(sub_matches),
         Some(("attach-source", sub_matches)) => {
             crate::native::ref_library::cli::run_attach_source(sub_matches)
         }

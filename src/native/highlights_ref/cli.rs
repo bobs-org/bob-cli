@@ -20,6 +20,7 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
             "migrate-zorg",
             "recatalog",
             "rename",
+            "reparent",
             "show",
             "today",
         ],
@@ -45,6 +46,7 @@ Examples:
   bob ref list                                    Show the reading queue
   bob ref list -R finished -S 30d                 Show what was finished in the last 30 days
   bob ref rename <REF> <NAME> -d                  Preview renaming a reference's files
+  bob ref reparent <REF> <PARENT> -d              Preview moving a reference and its reading task
   bob ref show ea_graph -c                        Read your comments on one reference
   bob ref today <REF> -p reading                  Pull a reference into today's Pomodoro
   bob ref create <URL|PDF|MD> -L                  Capture a reference and narrate it
@@ -102,6 +104,7 @@ fn all_subcommands() -> Vec<ClapCommand> {
         crate::native::ref_library::migrate_zorg::migrate_zorg_command(),
         crate::native::ref_library::cli::recatalog_command(),
         rename::command(),
+        reparent::command(),
         crate::native::ref_library::cli::show_command(),
         crate::native::ref_library::today::today_command(),
         create::command(),

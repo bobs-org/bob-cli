@@ -33,6 +33,8 @@ pub(crate) struct Context {
     pub task: Option<String>,
     /// `--repo` / `-r` on `plugins sync`, else [`bob_env::plugins_dir`].
     pub repo: Option<PathBuf>,
+    /// `--ref-dir` for `bob ref` commands, if supplied.
+    pub ref_dir: Option<PathBuf>,
     /// First positional `TYPE` on `records` commands, as typed.
     pub record_type: Option<String>,
 }
@@ -64,6 +66,7 @@ struct Walker<'a> {
     route: Option<String>,
     task: Option<String>,
     repo: Option<OsString>,
+    ref_dir: Option<OsString>,
     record_type: Option<String>,
 }
 
@@ -78,6 +81,7 @@ impl<'a> Walker<'a> {
             route: None,
             task: None,
             repo: None,
+            ref_dir: None,
             record_type: None,
         }
     }
@@ -170,6 +174,7 @@ impl<'a> Walker<'a> {
                 self.task = Some(value.to_string());
             }
             "repo" => self.repo = Some(OsString::from(value)),
+            "ref-dir" => self.ref_dir = Some(OsString::from(value)),
             _ => {}
         }
     }
@@ -190,6 +195,10 @@ impl<'a> Walker<'a> {
                     .map(|path| bob_env::expand_tilde(&path))
                     .unwrap_or_else(bob_env::plugins_dir),
             ),
+            ref_dir: self
+                .ref_dir
+                .map(PathBuf::from)
+                .map(|path| bob_env::expand_tilde(&path)),
             record_type: self
                 .record_type
                 .filter(|record_type| !record_type.is_empty()),

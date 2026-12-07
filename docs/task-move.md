@@ -148,6 +148,18 @@ not a root residence, the plan keeps the move, leaves `parent:` for the next
 scan to repair, and reports a warning. Capture transfers and inbox routing
 inherit the rule through the shared engine.
 
+## Moving a reference
+
+For an intentional reading-parent change, use `bob ref reparent <REF>
+<PARENT>` (or batch form `bob ref reparent -P <PARENT> <REF>...`). It moves
+the selected reading task and repairs the reference's `parent:` and managed
+embed in the same guarded write, then applies the canonical freshness stamp
+to moved open roots. `-F` also moves eligible open annotation follow-ups in
+the same source note. Use `--dry-run` first to review the exact reference and
+task paths. See [Moving a reference](ref.md#moving-a-reference) for
+frontmatter-owned references, refusal cases, report fields, and online versus
+offline behavior.
+
 ## Preview, writes, and Git
 
 `--dry-run` uses the live planner without acquiring the lock, syncing, probing
