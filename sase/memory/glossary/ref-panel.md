@@ -21,8 +21,9 @@ Return opens the PDF in Highlights (the note when the PDF is missing) and change
 nothing in the vault; other keys open the note or the reading task in Obsidian,
 reveal the PDF in Finder, or raise in-panel cards: Copy (IDs, links, code blocks,
 highlights; [[decisions:code-copy-reads-render-time-catalog]]), Rename
-(`bob ref rename`; [[decisions:reference-renames-keep-identity]]), and Link to Today
-(`bob ref today`). `Command-S` runs `bob ref scan -a -w` and reports what it filed
+(`bob ref rename`; [[decisions:reference-renames-keep-identity]]), Change Parent
+(`bob ref reparent`), and Link to Today (`bob ref today`). `Command-S` runs
+`bob ref scan -a -w` and reports what it filed
 ([[decisions:open-pdf-writes-are-coordinated]]). Escape or `Ctrl+[` backs out of a
 card or banner, then hides the panel with its view remembered for the next show. Like
 the [[capture-panel]], it is a thin client
