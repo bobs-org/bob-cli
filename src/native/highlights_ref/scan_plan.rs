@@ -1289,13 +1289,7 @@ fn prepare_scoped_from_inputs_once(
     apply_scoped_membership_override(&mut pre_evidence, &pdfs);
     scan_test::pause("after_snapshot");
     let ctx = match invocation_date {
-        Some(invocation_date) => ScanContext {
-            index: crate::native::ref_tasks::RefTaskIndex::build(
-                &config.bob_dir,
-                &config.ref_dir,
-            ),
-            invocation_date,
-        },
+        Some(invocation_date) => ScanContext::build_on(config, invocation_date),
         None => ScanContext::build(config),
     };
     pre_evidence.candidates = candidates_by_pdf(config, &pdfs, &ctx);
@@ -1337,13 +1331,7 @@ fn prepare_scoped_from_inputs_once(
     let mut evidence =
         capture_scan_evidence(config, &pdfs, &intake, &plan_outcomes, &ctx)?;
     apply_scoped_membership_override(&mut evidence, &pdfs);
-    let fresh_ctx = ScanContext {
-        index: crate::native::ref_tasks::RefTaskIndex::build(
-            &config.bob_dir,
-            &config.ref_dir,
-        ),
-        invocation_date: invocation_date.clone(),
-    };
+    let fresh_ctx = ScanContext::build_on(config, invocation_date.clone());
     evidence.candidates = candidates_by_pdf(config, &pdfs, &fresh_ctx);
     evidence.index_rest_fingerprint = index_rest_fingerprint(&fresh_ctx);
     evidence.planned_pdfs = pdfs.clone();
