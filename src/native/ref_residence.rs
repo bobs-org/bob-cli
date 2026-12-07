@@ -270,6 +270,27 @@ pub(crate) fn apply_residence_projection(
     block_id: &str,
     old_block_id: Option<&str>,
 ) -> ResidenceOutcome {
+    apply_residence_projection_routes(
+        ref_note_contents,
+        route,
+        route,
+        block_id,
+        old_block_id,
+    )
+}
+
+/// Same parent/embed projection with a distinct embed-note route.
+///
+/// Live callers keep [`apply_residence_projection`], which uses one route
+/// for both. Archive reparent passes the live parent as `parent_route` and
+/// the destination archive path without `.md` as `embed_route`.
+pub(crate) fn apply_residence_projection_routes(
+    ref_note_contents: &str,
+    parent_route: &str,
+    embed_route: &str,
+    block_id: &str,
+    old_block_id: Option<&str>,
+) -> ResidenceOutcome {
     let effective_old = old_block_id.filter(|old| *old != block_id);
     let body_start = match frontmatter_end(ref_note_contents) {
         Some(end) => end,
@@ -317,12 +338,13 @@ pub(crate) fn apply_residence_projection(
         let stripped = ref_note_contents
             .strip_prefix('\u{feff}')
             .unwrap_or(ref_note_contents);
-        let mut created =
-            String::with_capacity(ref_note_contents.len() + route.len() + 32);
+        let mut created = String::with_capacity(
+            ref_note_contents.len() + parent_route.len() + 32,
+        );
         created.push_str(bom);
         created.push_str("---");
         created.push_str(ending);
-        created.push_str(&format!("parent: \"[[{route}]]\""));
+        created.push_str(&format!("parent: \"[[{parent_route}]]\""));
         created.push_str(ending);
         created.push_str("---");
         created.push_str(ending);
@@ -332,7 +354,7 @@ pub(crate) fn apply_residence_projection(
         body_index = 3;
     } else {
         let close = body_start;
-        match set_parent_value(&mut lines, 1, close, route, ending) {
+        match set_parent_value(&mut lines, 1, close, parent_route, ending) {
             ParentEdit::Changed { before } => {
                 parent_before = before;
                 parent_changed = true;
@@ -348,7 +370,7 @@ pub(crate) fn apply_residence_projection(
     }
     body_index = body_index.min(lines.len());
     let embed_updated =
-        heal_embed_slot(&mut lines, body_index, route, block_id);
+        heal_embed_slot(&mut lines, body_index, embed_route, block_id);
     if !parent_changed && !embed_updated {
         return ResidenceOutcome::Unchanged;
     }

@@ -398,6 +398,12 @@ guarded apply, lock, sync, commit, and report: moving from an archive repairs
 links vault-wide exactly as any move does, which reverses the archive's link
 repair, and it keeps the block's logs, children, and recorded time.
 
+To change a closed archived reading task's parent without restoring it live,
+use `bob ref reparent <REF> <PARENT>`. That command transplants the closed
+subtree into the destination parent's archive under the close-month heading,
+repairs links, and updates the reference `parent:` plus managed embed. See
+[Moving a reference](ref.md#moving-a-reference).
+
 ```text
 bob task restore [OPTIONS] <SOURCE> (-b ID | -m TEXT)...
   -b, --block ID               Select by trailing block id without ^; repeatable

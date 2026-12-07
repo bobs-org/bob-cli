@@ -21,9 +21,11 @@ use crate::native::{
         LibraryConfig, RefIndex,
     },
     ref_residence::{
-        apply_residence_projection, edit_parent_only, ResidenceOutcome,
+        apply_residence_projection, apply_residence_projection_routes,
+        edit_parent_only, ResidenceOutcome,
     },
     ref_tasks::{find_managed_embed, find_trackers, is_open_mark, Selected},
+    task_dependencies::is_archive_path,
     task_locator,
     task_move::{
         compute_move_relocation, plan_task_move, IdCollisionPolicy,
@@ -31,7 +33,9 @@ use crate::native::{
         SnapshotScan, VaultSnapshot,
     },
     task_settle,
-    task_status_hooks_write::{planned_write, WritePlan},
+    task_status_hooks_write::{
+        capture_optional, planned_write, CaptureError, InputKind, WritePlan,
+    },
 };
 
 #[derive(Debug, Clone)]
@@ -192,14 +196,21 @@ pub(super) fn build(
             )?;
         }
         let selected = selection.task.map(|Selected::V2(task)| task);
-        if selected.as_ref().is_some_and(|task| task.archived)
+        if selected
+            .as_ref()
+            .is_some_and(|task| task.archived && is_open_mark(task.mark))
             || (selected.is_none()
-                && candidates.iter().any(|task| task.archived))
+                && candidates
+                    .iter()
+                    .any(|task| task.archived && is_open_mark(task.mark)))
         {
             return Err(Failure::new(
-                "archived_task",
-                format!("the reading task for {} is archived under done/", row.path),
-                Some("restore first (bob task restore) or reparent after the archive-transplant release"),
+                "open_archived_task",
+                format!(
+                    "the reading task for {} is open under done/",
+                    row.path
+                ),
+                Some("close the task, or restore it with bob task restore, before reparenting"),
             ));
         }
 
@@ -229,9 +240,9 @@ pub(super) fn build(
         let mut outcome = String::from("frontmatter_updated");
         let ownership;
         let mut ref_postimage = reference_text.clone();
+        let mut embed_route = parent.route.clone();
 
         if let Some(selected) = selected {
-            ownership = "live_task".to_string();
             let source_path = PathBuf::from(&selected.path);
             let block_id = selected.block_id.clone().ok_or_else(|| {
                 Failure::new(
@@ -251,154 +262,263 @@ pub(super) fn build(
             let from_line =
                 line_number_for_block_id(source_contents, &block_id)
                     .ok_or_else(|| stale_failure(&selected.path))?;
-            let same_parent = source_path == destination;
-            let mut follow_ids = Vec::new();
-            let follow_refs = ref_index.ref_tasks.follow_ups(&row.path);
-            for follow in follow_refs {
-                let is_open = is_open_mark(follow.mark);
-                let follow_path = PathBuf::from(&follow.path);
-                let line =
-                    staged.notes.get(&follow_path).and_then(|contents| {
-                        follow_up_source_line(
-                            contents,
+            stay_follow_ups(
+                &mut follow_view,
+                &staged,
+                ref_index.ref_tasks.follow_ups(&row.path).iter().map(
+                    |follow| {
+                        (
+                            follow.path.as_str(),
                             follow.line_index,
-                            &follow.block_id,
+                            follow.block_id.as_str(),
                         )
-                    });
-                let own_id = line.and_then(trailing_task_block_id);
-                let locator =
-                    own_id.as_ref().map(|id| format!("{}#^{id}", follow.path));
-                let eligible = request.follow_ups
-                    && is_open
-                    && line.is_some_and(has_task_tag)
-                    && follow_path == source_path
-                    && !same_parent;
-                if eligible {
-                    let id = own_id.ok_or_else(|| {
-                        Failure::new(
-                            "follow_up_unaddressable",
-                            format!("open follow-up at {}:{} has no task block ID", follow.path, follow.line_index + 1),
-                            Some("add a stable block ID before moving follow-ups"),
-                        )
-                    })?;
-                    follow_ids.push(id.clone());
-                    follow_view.moved.push(format!("{}#^{id}", follow.path));
-                } else {
-                    follow_view.stayed.push(locator.unwrap_or_else(|| {
-                        format!("{}:{}", follow.path, follow.line_index + 1)
-                    }));
-                }
-            }
+                    },
+                ),
+            );
 
-            if same_parent {
-                match apply_residence_projection(
-                    &reference_text,
-                    &parent.route,
+            if selected.archived {
+                ownership = "archived_task".to_string();
+                let archive_plan = super::archive::plan_archive_transplant(
+                    &staged,
+                    &source_path,
                     &block_id,
-                    None,
-                ) {
-                    ResidenceOutcome::Updated { contents, .. } => {
-                        ref_postimage = contents;
-                        outcome = "repaired".to_string();
+                    &destination,
+                )
+                .map_err(|error| archive_failure(&row.path, error))?;
+                embed_route = archive_plan.embed_route.clone();
+                if archive_plan.same_archive {
+                    match apply_residence_projection_routes(
+                        &reference_text,
+                        &parent.route,
+                        &embed_route,
+                        &block_id,
+                        None,
+                    ) {
+                        ResidenceOutcome::Updated { contents, .. } => {
+                            ref_postimage = contents;
+                            outcome = "repaired".to_string();
+                        }
+                        ResidenceOutcome::Unchanged => {
+                            outcome = "unchanged".to_string()
+                        }
+                        ResidenceOutcome::Skipped { reason } => {
+                            return Err(projection_failure(&row.path, reason))
+                        }
                     }
-                    ResidenceOutcome::Unchanged => {
-                        outcome = "unchanged".to_string()
+                    task_view = Some(TaskView {
+                        from: Some(selected.path.clone()),
+                        to: Some(display_relative(&archive_plan.dest_archive)),
+                        block_id,
+                        from_line: Some(from_line),
+                        to_line: Some(from_line),
+                    });
+                } else {
+                    for (path, contents) in &archive_plan.postimages {
+                        staged.notes.insert(path.clone(), contents.clone());
+                        postimages.insert(path.clone(), contents.clone());
+                        repaired_files
+                            .entry(row.path.clone())
+                            .or_default()
+                            .insert(path.display().to_string());
                     }
-                    ResidenceOutcome::Skipped { reason } => {
-                        return Err(projection_failure(&row.path, reason))
-                    }
-                }
-            } else {
-                let mut selectors = vec![MoveSelector::Block(block_id.clone())];
-                selectors.extend(
-                    follow_ids.iter().cloned().map(MoveSelector::Block),
-                );
-                let request_move = MoveRequest {
-                    source: selected.path.clone(),
-                    dest: parent.route.clone(),
-                    selectors,
-                    allow_closed: true,
-                    placement: MovePlacement::Append,
-                    id_collision: IdCollisionPolicy::Refuse,
-                    restore: false,
-                    reopen: false,
-                };
-                let move_plan = plan_task_move(&staged, &request_move)
-                    .map_err(|error| move_failure(&row.path, error))?;
-                needs_reconcile |= move_plan.needs_reconcile;
-                warnings.extend(move_plan.warnings.iter().cloned());
-                for (path, contents) in &move_plan.postimages {
-                    staged.notes.insert(path.clone(), contents.clone());
-                    postimages.insert(path.clone(), contents.clone());
-                    repaired_files
-                        .entry(row.path.clone())
-                        .or_default()
-                        .insert(path.display().to_string());
-                }
-                let reading_move = move_plan
-                    .moves
-                    .iter()
-                    .find(|movement| {
-                        movement.old_block_id.as_deref()
-                            == Some(block_id.as_str())
-                    })
-                    .ok_or_else(|| {
-                        Failure::new(
-                            "move_plan_incomplete",
-                            format!("task move plan lost ^{block_id}"),
-                            None::<String>,
-                        )
-                    })?;
-                let moved_id = reading_move
-                    .new_block_id
-                    .as_deref()
-                    .or(reading_move.old_block_id.as_deref())
-                    .unwrap_or(&block_id)
-                    .to_string();
-                match apply_residence_projection(
-                    staged
-                        .notes
-                        .get(&ref_path)
-                        .map(String::as_str)
-                        .unwrap_or(&reference_text),
-                    &parent.route,
-                    &moved_id,
-                    reading_move.old_block_id.as_deref(),
-                ) {
-                    ResidenceOutcome::Updated { contents, .. } => {
-                        ref_postimage = contents
-                    }
-                    ResidenceOutcome::Unchanged => {
-                        ref_postimage = staged
+                    let moved_id = archive_plan.block_id.clone();
+                    match apply_residence_projection_routes(
+                        staged
                             .notes
                             .get(&ref_path)
-                            .cloned()
-                            .unwrap_or(reference_text.clone())
+                            .map(String::as_str)
+                            .unwrap_or(&reference_text),
+                        &parent.route,
+                        &embed_route,
+                        &moved_id,
+                        Some(block_id.as_str()),
+                    ) {
+                        ResidenceOutcome::Updated { contents, .. } => {
+                            ref_postimage = contents
+                        }
+                        ResidenceOutcome::Unchanged => {
+                            ref_postimage = staged
+                                .notes
+                                .get(&ref_path)
+                                .cloned()
+                                .unwrap_or(reference_text.clone())
+                        }
+                        ResidenceOutcome::Skipped { reason } => {
+                            return Err(projection_failure(&row.path, reason))
+                        }
                     }
-                    ResidenceOutcome::Skipped { reason } => {
-                        return Err(projection_failure(&row.path, reason))
+                    staged
+                        .notes
+                        .insert(ref_path.clone(), ref_postimage.clone());
+                    postimages.insert(ref_path.clone(), ref_postimage.clone());
+                    moves.extend(archive_plan.moves.iter().cloned());
+                    outcome = "moved".to_string();
+                    task_view = Some(TaskView {
+                        from: Some(selected.path.clone()),
+                        to: Some(display_relative(&archive_plan.dest_archive)),
+                        block_id: moved_id,
+                        from_line: Some(from_line),
+                        to_line: Some(archive_plan.dest_line),
+                    });
+                }
+            } else {
+                ownership = "live_task".to_string();
+                let same_parent = source_path == destination;
+                let mut follow_ids = Vec::new();
+                follow_view = FollowUpView::default();
+                let follow_refs = ref_index.ref_tasks.follow_ups(&row.path);
+                for follow in follow_refs {
+                    let is_open = is_open_mark(follow.mark);
+                    let follow_path = PathBuf::from(&follow.path);
+                    let line =
+                        staged.notes.get(&follow_path).and_then(|contents| {
+                            follow_up_source_line(
+                                contents,
+                                follow.line_index,
+                                &follow.block_id,
+                            )
+                        });
+                    let own_id = line.and_then(trailing_task_block_id);
+                    let locator = own_id
+                        .as_ref()
+                        .map(|id| format!("{}#^{id}", follow.path));
+                    let eligible = request.follow_ups
+                        && is_open
+                        && line.is_some_and(has_task_tag)
+                        && follow_path == source_path
+                        && !same_parent;
+                    if eligible {
+                        let id = own_id.ok_or_else(|| {
+                            Failure::new(
+                                "follow_up_unaddressable",
+                                format!("open follow-up at {}:{} has no task block ID", follow.path, follow.line_index + 1),
+                                Some("add a stable block ID before moving follow-ups"),
+                            )
+                        })?;
+                        follow_ids.push(id.clone());
+                        follow_view
+                            .moved
+                            .push(format!("{}#^{id}", follow.path));
+                    } else {
+                        follow_view.stayed.push(locator.unwrap_or_else(|| {
+                            format!("{}:{}", follow.path, follow.line_index + 1)
+                        }));
                     }
                 }
-                staged.notes.insert(ref_path.clone(), ref_postimage.clone());
-                postimages.insert(ref_path.clone(), ref_postimage.clone());
-                moves.extend(move_plan.moves.iter().cloned());
-                outcome = "moved".to_string();
-                task_view = Some(TaskView {
-                    from: Some(selected.path.clone()),
-                    to: Some(parent.route.clone()),
-                    block_id: moved_id,
-                    from_line: Some(from_line),
-                    to_line: Some(reading_move.dest_line),
-                });
-            }
-            if same_parent {
-                task_view = Some(TaskView {
-                    from: Some(selected.path.clone()),
-                    to: Some(parent.route.clone()),
-                    block_id,
-                    from_line: Some(from_line),
-                    to_line: Some(from_line),
-                });
+
+                if same_parent {
+                    match apply_residence_projection(
+                        &reference_text,
+                        &parent.route,
+                        &block_id,
+                        None,
+                    ) {
+                        ResidenceOutcome::Updated { contents, .. } => {
+                            ref_postimage = contents;
+                            outcome = "repaired".to_string();
+                        }
+                        ResidenceOutcome::Unchanged => {
+                            outcome = "unchanged".to_string()
+                        }
+                        ResidenceOutcome::Skipped { reason } => {
+                            return Err(projection_failure(&row.path, reason))
+                        }
+                    }
+                } else {
+                    let mut selectors =
+                        vec![MoveSelector::Block(block_id.clone())];
+                    selectors.extend(
+                        follow_ids.iter().cloned().map(MoveSelector::Block),
+                    );
+                    let request_move = MoveRequest {
+                        source: selected.path.clone(),
+                        dest: parent.route.clone(),
+                        selectors,
+                        allow_closed: true,
+                        placement: MovePlacement::Append,
+                        id_collision: IdCollisionPolicy::Refuse,
+                        restore: false,
+                        reopen: false,
+                    };
+                    let move_plan = plan_task_move(&staged, &request_move)
+                        .map_err(|error| move_failure(&row.path, error))?;
+                    needs_reconcile |= move_plan.needs_reconcile;
+                    warnings.extend(move_plan.warnings.iter().cloned());
+                    for (path, contents) in &move_plan.postimages {
+                        staged.notes.insert(path.clone(), contents.clone());
+                        postimages.insert(path.clone(), contents.clone());
+                        repaired_files
+                            .entry(row.path.clone())
+                            .or_default()
+                            .insert(path.display().to_string());
+                    }
+                    let reading_move = move_plan
+                        .moves
+                        .iter()
+                        .find(|movement| {
+                            movement.old_block_id.as_deref()
+                                == Some(block_id.as_str())
+                        })
+                        .ok_or_else(|| {
+                            Failure::new(
+                                "move_plan_incomplete",
+                                format!("task move plan lost ^{block_id}"),
+                                None::<String>,
+                            )
+                        })?;
+                    let moved_id = reading_move
+                        .new_block_id
+                        .as_deref()
+                        .or(reading_move.old_block_id.as_deref())
+                        .unwrap_or(&block_id)
+                        .to_string();
+                    match apply_residence_projection(
+                        staged
+                            .notes
+                            .get(&ref_path)
+                            .map(String::as_str)
+                            .unwrap_or(&reference_text),
+                        &parent.route,
+                        &moved_id,
+                        reading_move.old_block_id.as_deref(),
+                    ) {
+                        ResidenceOutcome::Updated { contents, .. } => {
+                            ref_postimage = contents
+                        }
+                        ResidenceOutcome::Unchanged => {
+                            ref_postimage = staged
+                                .notes
+                                .get(&ref_path)
+                                .cloned()
+                                .unwrap_or(reference_text.clone())
+                        }
+                        ResidenceOutcome::Skipped { reason } => {
+                            return Err(projection_failure(&row.path, reason))
+                        }
+                    }
+                    staged
+                        .notes
+                        .insert(ref_path.clone(), ref_postimage.clone());
+                    postimages.insert(ref_path.clone(), ref_postimage.clone());
+                    moves.extend(move_plan.moves.iter().cloned());
+                    outcome = "moved".to_string();
+                    task_view = Some(TaskView {
+                        from: Some(selected.path.clone()),
+                        to: Some(parent.route.clone()),
+                        block_id: moved_id,
+                        from_line: Some(from_line),
+                        to_line: Some(reading_move.dest_line),
+                    });
+                }
+                if same_parent {
+                    task_view = Some(TaskView {
+                        from: Some(selected.path.clone()),
+                        to: Some(parent.route.clone()),
+                        block_id,
+                        from_line: Some(from_line),
+                        to_line: Some(from_line),
+                    });
+                }
             }
         } else {
             ownership = "frontmatter_owned".to_string();
@@ -424,7 +544,7 @@ pub(super) fn build(
         }
         let parent_after = Some(parent.route.clone());
         let embed_after = managed_embed(&ref_postimage);
-        if ownership == "live_task" {
+        if ownership == "live_task" || ownership == "archived_task" {
             let fallback_id = selected_block_id(&ref_index, &row.path);
             let id = task_view
                 .as_ref()
@@ -436,6 +556,7 @@ pub(super) fn build(
                     &row.path,
                     id,
                     &parent.route,
+                    &embed_route,
                 )?;
             }
         }
@@ -507,49 +628,65 @@ pub(super) fn build(
         warnings: Vec::new(),
     };
     if !move_plan.moves.is_empty() {
-        match compute_move_relocation(&config.bob_dir, &original, &move_plan) {
-            Ok((daily_edit, relocated)) => {
-                for result in &mut results {
-                    result.relocated = relocated.iter().any(|info| {
-                        result.task.as_ref().is_some_and(|task| {
-                            task.block_id == info.block_id
-                                && task.to.as_deref()
-                                    == Some(info.route.as_str())
-                        })
-                    });
-                }
-                if let Some((path, contents)) = daily_edit {
-                    let display = path.display().to_string();
-                    for info in &relocated {
-                        if let Some(result) = results.iter().find(|result| {
+        let live_moves: Vec<_> = moves
+            .iter()
+            .filter(|movement| !is_archive_path(&movement.dest_path))
+            .cloned()
+            .collect();
+        if !live_moves.is_empty() {
+            let mut reloc_plan = move_plan.clone();
+            reloc_plan.moves = live_moves;
+            reloc_plan.postimages = postimages.clone();
+            match compute_move_relocation(
+                &config.bob_dir,
+                &original,
+                &reloc_plan,
+            ) {
+                Ok((daily_edit, relocated)) => {
+                    for result in &mut results {
+                        result.relocated = relocated.iter().any(|info| {
                             result.task.as_ref().is_some_and(|task| {
                                 task.block_id == info.block_id
                                     && task.to.as_deref()
                                         == Some(info.route.as_str())
                             })
-                        }) {
-                            repaired_files
-                                .entry(result.path.clone())
-                                .or_default()
-                                .insert(display.clone());
-                        }
+                        });
                     }
-                    staged.notes.insert(path.clone(), contents.clone());
-                    postimages.insert(path, contents);
+                    if let Some((path, contents)) = daily_edit {
+                        let display = path.display().to_string();
+                        for info in &relocated {
+                            if let Some(result) =
+                                results.iter().find(|result| {
+                                    result.task.as_ref().is_some_and(|task| {
+                                        task.block_id == info.block_id
+                                            && task.to.as_deref()
+                                                == Some(info.route.as_str())
+                                    })
+                                })
+                            {
+                                repaired_files
+                                    .entry(result.path.clone())
+                                    .or_default()
+                                    .insert(display.clone());
+                            }
+                        }
+                        staged.notes.insert(path.clone(), contents.clone());
+                        postimages.insert(path, contents);
+                    }
+                    for info in relocated {
+                        warnings.push(format!(
+                            "Pomodoro link for ^{} now uses {}",
+                            info.block_id, info.to
+                        ));
+                    }
                 }
-                for info in relocated {
-                    warnings.push(format!(
-                        "Pomodoro link for ^{} now uses {}",
-                        info.block_id, info.to
-                    ));
+                Err(error) => {
+                    return Err(Failure::new(
+                        "relocation_failed",
+                        error,
+                        None::<String>,
+                    ))
                 }
-            }
-            Err(error) => {
-                return Err(Failure::new(
-                    "relocation_failed",
-                    error,
-                    None::<String>,
-                ))
             }
         }
         stamp_moved_roots(
@@ -558,7 +695,7 @@ pub(super) fn build(
             &mut postimages,
             &moves,
         )?;
-        task_settle::settle_plan_postimages(&config.bob_dir, &mut postimages);
+        settle_live_postimages(&config.bob_dir, &mut postimages);
         for (path, contents) in &postimages {
             staged.notes.insert(path.clone(), contents.clone());
         }
@@ -645,6 +782,39 @@ fn show_failure(raw: &str, failure: ShowFailure) -> Failure {
         )
         .with_candidates(candidates),
     }
+}
+
+fn archive_failure(
+    ref_path: &str,
+    error: super::archive::ArchiveError,
+) -> Failure {
+    Failure::new(
+        error.code,
+        format!("{ref_path}: {}", error.message),
+        error.hint,
+    )
+}
+
+fn stay_follow_ups<'a>(
+    follow_view: &mut FollowUpView,
+    staged: &VaultSnapshot,
+    follow_refs: impl IntoIterator<Item = (&'a str, usize, &'a str)>,
+) {
+    for (path, line_index, annotation_block_id) in follow_refs {
+        let follow_path = PathBuf::from(path);
+        let line = staged.notes.get(&follow_path).and_then(|contents| {
+            follow_up_source_line(contents, line_index, annotation_block_id)
+        });
+        let own_id = line.and_then(trailing_task_block_id);
+        follow_view.stayed.push(own_id.map_or_else(
+            || format!("{}:{}", path, line_index + 1),
+            |id| format!("{path}#^{id}"),
+        ));
+    }
+}
+
+fn display_relative(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
 }
 
 fn move_failure(
@@ -809,14 +979,15 @@ fn verify_projection(
     contents: &str,
     ref_path: &str,
     block_id: &str,
-    route: &str,
+    parent_route: &str,
+    embed_route: &str,
 ) -> Result<(), Failure> {
-    let parent_route = parent_scalar(contents);
-    if parent_route.as_deref() != Some(route) {
+    let parent = parent_scalar(contents);
+    if parent.as_deref() != Some(parent_route) {
         return Err(Failure::new(
             "projection_verify_failed",
             format!(
-                "{ref_path} parent does not agree with task residence {route}"
+                "{ref_path} parent does not agree with task residence {parent_route}"
             ),
             None::<String>,
         ));
@@ -828,10 +999,10 @@ fn verify_projection(
             None::<String>,
         )
     })?;
-    if embed != format!("{route}#^{block_id}") {
+    if embed != format!("{embed_route}#^{block_id}") {
         return Err(Failure::new(
             "projection_verify_failed",
-            format!("{ref_path} embed does not name {route}#^{block_id}"),
+            format!("{ref_path} embed does not name {embed_route}#^{block_id}"),
             None::<String>,
         ));
     }
@@ -980,6 +1151,32 @@ fn locate_task_line(
     .map(|task| task.line)
 }
 
+fn settle_live_postimages(
+    vault: &Path,
+    postimages: &mut BTreeMap<PathBuf, String>,
+) {
+    let mut live: BTreeMap<PathBuf, String> = postimages
+        .iter()
+        .filter(|(path, _)| !is_archive_path(path))
+        .map(|(path, contents)| (path.clone(), contents.clone()))
+        .collect();
+    task_settle::settle_plan_postimages(vault, &mut live);
+    for (path, contents) in live {
+        postimages.insert(path, contents);
+    }
+}
+
+fn capture_error(relative: &Path, error: CaptureError) -> Failure {
+    match error {
+        CaptureError::Unstable(_) => {
+            stale_failure(&relative.display().to_string())
+        }
+        other => {
+            Failure::new("write_plan_failed", other.message(), None::<String>)
+        }
+    }
+}
+
 fn make_write_plan(
     config: &Config,
     scan: &SnapshotScan,
@@ -997,17 +1194,39 @@ fn make_write_plan(
         .map(|movement| movement.source_path.clone())
         .collect();
     let mut settled = postimages.clone();
-    task_settle::settle_plan_postimages(&config.bob_dir, &mut settled);
+    settle_live_postimages(&config.bob_dir, &mut settled);
     let mut paths: Vec<_> = settled.iter().collect();
     paths.sort_by(|(left, _), (right, _)| {
         output_rank(left, &destinations, &sources)
             .cmp(&output_rank(right, &destinations, &sources))
             .then_with(|| left.cmp(right))
     });
+    let mut inputs = scan.inputs.clone();
+    for (relative, _) in &paths {
+        let absolute = config.bob_dir.join(relative);
+        if inputs.iter().any(|input| input.path == absolute) {
+            continue;
+        }
+        if !is_archive_path(relative) {
+            return Err(Failure::new(
+                "write_plan_failed",
+                format!(
+                    "{} was not in the guarded read-set",
+                    relative.display()
+                ),
+                None::<String>,
+            ));
+        }
+        let snapshot = capture_optional(&absolute, InputKind::Archive)
+            .map_err(|error| capture_error(relative, error))?;
+        if !snapshot.is_missing() {
+            return Err(stale_failure(&relative.display().to_string()));
+        }
+        inputs.push(snapshot);
+    }
     for (relative, contents) in paths {
         let absolute = config.bob_dir.join(relative);
-        let original = scan
-            .inputs
+        let original = inputs
             .iter()
             .find(|input| input.path == absolute)
             .ok_or_else(|| {
@@ -1020,16 +1239,15 @@ fn make_write_plan(
                     None::<String>,
                 )
             })?;
-        let before = original
-            .utf8_contents()
-            .map_err(|error| {
-                Failure::new(
-                    "write_plan_failed",
-                    error.message(),
-                    None::<String>,
-                )
-            })?
-            .ok_or_else(|| stale_failure(&relative.display().to_string()))?;
+        let before = match original.utf8_contents().map_err(|error| {
+            Failure::new("write_plan_failed", error.message(), None::<String>)
+        })? {
+            Some(text) => text,
+            None if original.is_missing() && is_archive_path(relative) => {
+                String::new()
+            }
+            None => return Err(stale_failure(&relative.display().to_string())),
+        };
         if &before == contents {
             continue;
         }
@@ -1055,7 +1273,7 @@ fn make_write_plan(
             .bob_dir
             .canonicalize()
             .unwrap_or_else(|_| config.bob_dir.clone()),
-        inputs: scan.inputs.clone(),
+        inputs,
         scan_paths: scan.scan_paths.clone(),
         outputs,
     })

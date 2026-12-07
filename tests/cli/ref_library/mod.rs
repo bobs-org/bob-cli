@@ -11,6 +11,7 @@ mod migrate_zorg;
 mod recatalog;
 mod rename;
 mod reparent;
+mod reparent_archive;
 mod show;
 mod tasks;
 mod today;

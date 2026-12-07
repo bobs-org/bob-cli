@@ -1479,7 +1479,7 @@ fn remove_cancelled_fields(line: &str) -> String {
 /// restore emptied: nothing but blank lines may remain between the heading
 /// and the next heading or end of file. Fenced and frontmatter lines are
 /// never headings, so archived code samples survive the trim.
-fn trim_emptied_month_headings(contents: &str) -> String {
+pub(crate) fn trim_emptied_month_headings(contents: &str) -> String {
     let lines: Vec<&str> = contents.split_inclusive('\n').collect();
     if lines.is_empty() {
         return contents.to_string();

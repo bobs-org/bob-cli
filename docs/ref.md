@@ -16,8 +16,10 @@ intake PDF markers. `bob ref today --dry-run` plans without writing.
 `bob ref rename` renames
 an unannotated modern reference's files and updates links (preview with `-d`).
 `bob ref reparent` changes a reference's reading parent together with its
-selected live reading task, or changes only frontmatter when that owns the
-reading state. `bob ref reparent -d` previews the complete transaction.
+selected live reading task, transplants a closed archived reading task into
+the destination parent's `done/` archive, or changes only frontmatter when
+that owns the reading state. `bob ref reparent -d` previews the complete
+transaction.
 `bob ref migrate-zorg`
 plans copies of zorg-era `status::` reading records into legacy notes under
 `ref/zorg/`. It is a dry run by default; `-w/--write` applies the plan.
@@ -41,7 +43,7 @@ frontmatter.
 | Backfill or adopt saved sources | `bob ref attach-source [-s <PATH>]... [-d] [REF]...` | Adopt verified orphan render-time stores, then search for Markdown candidates when requested |
 | Add links to older saved-source catalogs | `bob ref recatalog [REF]... [-d]` | Record links and map pages from existing PDF annotations |
 | Read a reference today | `bob ref today <REF> [-p NAME]` | Set its reading task Next and link it under today's Pomodoro |
-| Move a reference to another reading parent | `bob ref reparent <REF> <PARENT>` | Move its selected live reading task and repair `parent:` plus the managed embed together; preview with `-d` |
+| Move a reference to another reading parent | `bob ref reparent <REF> <PARENT>` | Move its selected live reading task, or transplant a closed archived one into the destination archive, and repair `parent:` plus the managed embed together; preview with `-d` |
 | Fix a reference's file name | `bob ref rename <REF> <NAME> -d`, then without `-d` | Move the note, PDF, and companions, update links, and make the reference id follow its stem while keeping the reading task |
 | File meeting notes | `bob ref meet -i notes.md <EVENT>` | List meetings or file notes as a `meetings` reference; see [Meeting notes](meeting-notes.md) |
 | Import a URL, local PDF, or Markdown file now | `bob ref create <TARGET> -P <parent>` | File the PDF, note, and reading task inline; use `-k` to queue it in `xlib/` |
@@ -243,12 +245,14 @@ any refusal stops the entire batch before writes.
 | Task already in the destination note | Repair only stale or missing `parent:` and managed embed. An unchanged projection is a no-op; follow-ups are not moved or stamped. |
 | Closed v1 tracker, legacy state, or zorg record without a selected v2 task | Change only `parent:`. Do not create a task or embed. A closed v1 tracker reports `marker: follows_on_scan`; the next reference scan propagates its parent to the PDF marker. |
 | Open in-note v1 tracker, multiple open v2 claimants, or unresolved v2 shape | Refuse with a structured error so the command cannot choose a different owner by falling back to frontmatter. |
-| Selected task archived under `done/` | Refuse as `archived_task`; restore it first. Archive transplant is not part of this command phase. |
+| Selected closed task archived under `done/` | Move that closed subtree into the destination parent's archive under its close-month heading (`## YYYY-MM` from `[completion::]`/`[cancelled::]`, else `## Undated`). Repair inbound links, set live `parent:` and an archive embed (`![[done/…#^ref-…]]`), and create the destination archive when it is missing. Ownership is `archived_task`. Follow-ups stay, including with `-F`. An open archived root or open `#task` descendant is refused as `open_archived_task`. Unsafe archive pairing is `archive_binding_conflict`. |
 
 Follow-ups stay in place by default. `-F, --follow-ups` moves only open
-`#task` annotation follow-up tasks that are co-resident with the selected reading task
-in its source note. Their own task block IDs are preserved; annotation target
-IDs are not used as task IDs. Closed, archived, or elsewhere follow-ups stay.
+`#task` annotation follow-up tasks that are co-resident with the selected live
+reading task in its source note. Their own task block IDs are preserved;
+annotation target IDs are not used as task IDs. Closed, archived, or elsewhere
+follow-ups stay. Follow-ups of an archived owner always stay, including with
+`-F`.
 
 The command refuses unsafe embed conflicts and malformed, duplicate, or
 list-shaped `parent:` data instead of rewriting unrelated reference bytes.
@@ -274,9 +278,9 @@ do not claim reversible prior bytes.
 
 Stable refusal codes include `unknown_reference`, `ambiguous_reference`,
 `unknown_parent`, `ambiguous_parent`, `terminal_project`, `not_a_parent`,
-`open_v1_tracker`, `multiple_open_ref_tasks`, `archived_task`,
-`block_id_collision`, `blocked_destination`, and `vault_mismatch`. Syntax
-errors exit 2; operational and safety refusals exit 1.
+`open_v1_tracker`, `multiple_open_ref_tasks`, `open_archived_task`,
+`archive_binding_conflict`, `block_id_collision`, `blocked_destination`, and
+`vault_mismatch`. Syntax errors exit 2; operational and safety refusals exit 1.
 
 ## Identity
 

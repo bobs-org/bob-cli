@@ -152,13 +152,14 @@ inherit the rule through the shared engine.
 
 For an intentional reading-parent change, use `bob ref reparent <REF>
 <PARENT>` (or batch form `bob ref reparent -P <PARENT> <REF>...`). It moves
-the selected reading task and repairs the reference's `parent:` and managed
-embed in the same guarded write, then applies the canonical freshness stamp
-to moved open roots. `-F` also moves eligible open annotation follow-ups in
-the same source note. Use `--dry-run` first to review the exact reference and
-task paths. See [Moving a reference](ref.md#moving-a-reference) for
-frontmatter-owned references, refusal cases, report fields, and online versus
-offline behavior.
+the selected live reading task, or transplants a closed archived reading task
+into the destination parent's `done/` archive, and repairs the reference's
+`parent:` and managed embed in the same guarded write, then applies the
+canonical freshness stamp to moved open roots. `-F` also moves eligible open
+annotation follow-ups in the same live source note. Use `--dry-run` first to
+review the exact reference and task paths. See
+[Moving a reference](ref.md#moving-a-reference) for frontmatter-owned
+references, refusal cases, report fields, and online versus offline behavior.
 
 ## Preview, writes, and Git
 

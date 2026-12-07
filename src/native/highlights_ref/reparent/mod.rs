@@ -1,5 +1,6 @@
 //! Reference-addressed, guarded residence changes for `bob ref reparent`.
 
+mod archive;
 mod cli;
 mod plan;
 mod report;

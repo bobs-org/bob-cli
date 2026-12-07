@@ -405,8 +405,8 @@ fn batch_is_all_or_nothing_and_preserves_duplicate_resolution_order() {
     assert_eq!(duplicate["references"][0]["requested"], "live_sase");
 
     let refused =
-        error(&vault, &["-P", "bob", "live_sase", "archived", "--dry-run"]);
-    assert_eq!(refused["error"]["code"], "archived_task");
+        error(&vault, &["-P", "bob", "live_sase", "v1_open", "--dry-run"]);
+    assert_eq!(refused["error"]["code"], "open_v1_tracker");
     assert!(refused["references"].as_array().unwrap().is_empty());
     assert!(!fs::read_to_string(vault.join("sase.md"))
         .unwrap()

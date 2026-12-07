@@ -164,12 +164,12 @@ pub(super) fn archive_relative_path(
     archive_path.push(archive_name);
     Ok(archive_path)
 }
-pub(super) fn archive_wiki_link(
+pub(crate) fn archive_wiki_link(
     archive_relative_path: &Path,
 ) -> io::Result<String> {
     vault_relative_wiki_link(archive_relative_path, "archive")
 }
-pub(super) fn source_wiki_link(
+pub(crate) fn source_wiki_link(
     source_relative_path: &Path,
 ) -> io::Result<String> {
     vault_relative_wiki_link(source_relative_path, "source")

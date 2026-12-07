@@ -260,7 +260,7 @@ pub(super) fn ensure_archive_frontmatter(
 
     result
 }
-pub(super) fn archive_frontmatter(sample: &str, source_link: &str) -> String {
+pub(crate) fn archive_frontmatter(sample: &str, source_link: &str) -> String {
     let newline = preferred_line_ending(sample);
     let parent_line = archive_parent_frontmatter_line(source_link);
     format!(
@@ -270,7 +270,7 @@ pub(super) fn archive_frontmatter(sample: &str, source_link: &str) -> String {
 pub(super) fn archive_parent_frontmatter_line(source_link: &str) -> String {
     format!("parent: \"{source_link}\"")
 }
-pub(super) fn ensure_source_done_tasks_frontmatter(
+pub(crate) fn ensure_source_done_tasks_frontmatter(
     contents: &str,
     link: &str,
 ) -> String {
@@ -343,7 +343,7 @@ pub(super) fn source_done_tasks_frontmatter(
 pub(super) fn done_tasks_frontmatter_line(link: &str) -> String {
     format!("{DONE_TASKS_KEY} \"{link}\"")
 }
-pub(super) fn append_archive_blocks(
+pub(crate) fn append_archive_blocks(
     contents: &mut String,
     archive_append: &str,
 ) {
