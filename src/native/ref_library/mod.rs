@@ -442,12 +442,16 @@ pub(super) fn build_row(
             .is_some_and(|p| p.eq_ignore_ascii_case(residence));
         if !matches {
             let shown = front_parent.as_deref().unwrap_or("missing");
-            diagnostics.push(Diagnostic::new(
-                "parent_mismatch",
+            let detail = if shown == "missing" {
                 format!(
-                    "frontmatter parent {shown} ≠ residence {residence}; the next scan sets it",
-                ),
-            ));
+                    "frontmatter parent missing ≠ residence {residence}; bob ref reparent {stem} {residence} repairs the note"
+                )
+            } else {
+                format!(
+                    "frontmatter parent {shown} ≠ residence {residence}; bob ref reparent {stem} {residence} repairs the note, bob ref reparent {stem} {shown} moves the task"
+                )
+            };
+            diagnostics.push(Diagnostic::new("parent_mismatch", detail));
         }
     }
     let mut urls = front.get_all("source_url");

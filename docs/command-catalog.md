@@ -37,7 +37,7 @@ bob __catalog --protocol <N>
   "ok": true,
   "protocol": 1,
   "bob_version": "0.3.1",
-  "features": ["clicolor-force", "progress-env", "props_contract_v1", "props_ref_contract_v1", "props_v1", "run-receipt"],
+  "features": ["clicolor-force", "progress-env", "props_contract_v1", "props_ref_contract_v1", "props_ref_reparent_v1", "props_v1", "run-receipt"],
   "sections": [{"id": "daily", "title": "Daily workflow"}],
   "roots": ["articles", "capture"],
   "aliases": [{"from": ["task-status-hooks"], "to": ["task", "reconcile"]}],
@@ -56,9 +56,10 @@ environment knobs this binary honors without a TTY:
 | `run-receipt` | `BOB_RUN_RECEIPT` | Path of an atomic JSON exit receipt written after the process chooses an exit code. |
 
 Protocol capabilities also appear in `features`: `props_v1` for the property
-writer, `props_contract_v1` for area/project settings, and
-`props_ref_contract_v1` for reference settings. Clients
-ignore unknown feature names. See
+writer, `props_contract_v1` for area/project settings,
+`props_ref_contract_v1` for reference settings, and
+`props_ref_reparent_v1` for the reference Lives-under reparent action.
+Clients ignore unknown feature names. See
 [Configuration](reference/configuration.md) for the variables.
 
 `sections` are `daily`, `tasks`, `vault`, `integrations`, and `setup`,
@@ -93,11 +94,13 @@ Each `entries[]` object:
 | `invalidates` | `tasks` \| `themes` \| `relations` \| `stats` \| `references` \| `plugins` \| `gkeep` \| `bank` |
 
 `args[].slot` is one of `album-root`, `area-note`, `article-note` (the
-legacy slot for prose notes), `metric`, `notebook-root`, `pdf`, `record-set`,
+legacy slot for prose notes), `metric`, `notebook-root`, `parent`, `pdf`, `record-set`,
 `record-stem`, `record-type`, `ref`, `ref-query`, `ref-target`,
 `relation-label`, `snooze-when`, `task`, `text`, `theme`, or `url`. The table
 authors only the slot; name, required, and repeat come from clap positionals,
-defaulting the slot to `text`.
+defaulting the slot to `text`. Command Mode fills FOR THIS NOTE from a `ref`
+slot, so `ref-reparent` sits beside `ref-rename` with `REF` plus a required
+`PARENT` slot.
 
 ## Argv assembly
 

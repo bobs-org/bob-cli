@@ -41,12 +41,13 @@ fn protocol_1_parses_with_schema_version_one() {
             "progress-env",
             "props_contract_v1",
             "props_ref_contract_v1",
+            "props_ref_reparent_v1",
             "props_v1",
             "run-receipt"
         ])
     );
     let entries = json["entries"].as_array().expect("entries");
-    assert_eq!(entries.len(), 120);
+    assert_eq!(entries.len(), 121);
     assert!(entries.iter().any(|entry| {
         entry["id"] == "bank-config-show"
             && entry["path"] == serde_json::json!(["bank", "config", "show"])
@@ -195,7 +196,32 @@ fn protocol_1_parses_with_schema_version_one() {
             && entry["path"] == serde_json::json!(["props", "show"])
             && entry["effect"] == "reads"
     }));
+    assert!(entries.iter().any(|entry| {
+        entry["id"] == "ref-reparent"
+            && entry["path"] == serde_json::json!(["ref", "reparent"])
+            && entry["effect"] == "syncs"
+            && entry["policy"] == "preview-first"
+            && entry["preview"] == serde_json::json!(["--dry-run"])
+            && entry["budget_secs"] == 120
+            && entry["invalidates"]
+                == serde_json::json!(["references", "tasks"])
+            && entry["args"].as_array().is_some_and(|args| {
+                args.iter()
+                    .any(|arg| arg["name"] == "REF" && arg["slot"] == "ref")
+                    && args.iter().any(|arg| {
+                        arg["name"] == "PARENT"
+                            && arg["slot"] == "parent"
+                            && arg["required"] == true
+                    })
+            })
+    }));
     let excluded = json["excluded"].as_array().expect("excluded");
+    assert!(
+        !excluded.iter().any(|row| {
+            row["path"] == serde_json::json!(["ref", "reparent"])
+        }),
+        "ref reparent stays in Command Mode"
+    );
     assert!(excluded.iter().any(|row| {
         row["path"] == serde_json::json!(["props", "update"])
             && row["reason"]

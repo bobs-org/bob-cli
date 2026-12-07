@@ -17,7 +17,7 @@ use super::{
     projects::{
         frontmatter_is_area, frontmatter_is_notebook, frontmatter_is_project,
         frontmatter_value, is_markdown_file, parse_frontmatter,
-        project_name_aliases, ProjectStatus,
+        project_name_aliases, wikilink_path_target, ProjectStatus,
     },
     records::{context::RecordContext, RecordCatalog},
     style::{display_width, pad_right, Styler},
@@ -241,6 +241,9 @@ pub(crate) struct CaptureTarget {
     /// Notebook breadcrumb (owner through title), present only on rows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) breadcrumb: Option<Vec<String>>,
+    /// The target note's own frontmatter parent route, when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) parent: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -348,6 +351,9 @@ fn collect_notebook_targets(
             continue;
         };
         let label = capture::route_label(&route);
+        let parent = snapshot.files.get(Path::new(&label)).and_then(|file| {
+            parent_route_from_raw(file.lite.parent_raw.as_deref())
+        });
         targets.push(CaptureTarget {
             route: route.clone(),
             name: route.clone(),
@@ -364,6 +370,7 @@ fn collect_notebook_targets(
             summary: info.summary.clone(),
             owner: info.owner.clone(),
             breadcrumb: Some(info.breadcrumb.clone()),
+            parent,
         });
     }
     targets
@@ -440,7 +447,7 @@ fn scan_task_bearing_targets_inner(
     };
     let snapshot = snapshot_for_cache_policy(bob_dir, cache_policy);
     let mut report = CaptureTargetsReport {
-        targets: vec![default_inbox_target()],
+        targets: vec![inbox_target_from_snapshot(&snapshot)],
         warnings: Vec::new(),
         issues: Vec::new(),
         alias_warnings: Vec::new(),
@@ -516,11 +523,14 @@ fn scan_task_bearing_root_entry(
                 &relative_path,
                 facts.project_alias_warnings.clone(),
             );
-            areas.push(target_from_route(
-                route,
-                CaptureTargetKind::Area,
-                None,
-                facts.project_name_aliases.clone(),
+            areas.push(with_parent(
+                target_from_route(
+                    route,
+                    CaptureTargetKind::Area,
+                    None,
+                    facts.project_name_aliases.clone(),
+                ),
+                parent_route_from_raw(facts.parent_raw.as_deref()),
             ));
             return;
         }
@@ -532,11 +542,14 @@ fn scan_task_bearing_root_entry(
             &relative_path,
             facts.project_alias_warnings.clone(),
         );
-        projects.push(target_from_route(
-            route,
-            CaptureTargetKind::Project,
-            Some(facts.project_status.label().to_string()),
-            facts.project_name_aliases.clone(),
+        projects.push(with_parent(
+            target_from_route(
+                route,
+                CaptureTargetKind::Project,
+                Some(facts.project_status.label().to_string()),
+                facts.project_name_aliases.clone(),
+            ),
+            parent_route_from_raw(facts.parent_raw.as_deref()),
         ));
         return;
     }
@@ -565,11 +578,9 @@ fn scan_task_bearing_root_entry(
     if frontmatter_is_area(&frontmatter) {
         let (aliases, alias_warnings) = project_name_aliases(&frontmatter);
         push_alias_warnings(report, &relative_path, alias_warnings);
-        areas.push(target_from_route(
-            route,
-            CaptureTargetKind::Area,
-            None,
-            aliases,
+        areas.push(with_parent(
+            target_from_route(route, CaptureTargetKind::Area, None, aliases),
+            parent_route_from_raw(frontmatter_value(&frontmatter, "parent")),
         ));
         return;
     }
@@ -586,11 +597,14 @@ fn scan_task_bearing_root_entry(
 
     let (aliases, alias_warnings) = project_name_aliases(&frontmatter);
     push_alias_warnings(report, &relative_path, alias_warnings);
-    projects.push(target_from_route(
-        route,
-        CaptureTargetKind::Project,
-        Some(status.label().to_string()),
-        aliases,
+    projects.push(with_parent(
+        target_from_route(
+            route,
+            CaptureTargetKind::Project,
+            Some(status.label().to_string()),
+            aliases,
+        ),
+        parent_route_from_raw(frontmatter_value(&frontmatter, "parent")),
     ));
 }
 
@@ -615,7 +629,7 @@ fn scan_capture_targets_from_snapshot(
     context: &RecordContext,
 ) -> (CaptureTargetsReport, Vec<String>) {
     let mut report = CaptureTargetsReport {
-        targets: vec![default_inbox_target()],
+        targets: vec![inbox_target_from_snapshot(snapshot)],
         warnings: Vec::new(),
         issues: Vec::new(),
         alias_warnings: Vec::new(),
@@ -757,11 +771,14 @@ fn scan_root_entry(
                 &relative_path,
                 facts.project_alias_warnings.clone(),
             );
-            areas.push(target_from_route(
-                route,
-                CaptureTargetKind::Area,
-                None,
-                facts.project_name_aliases.clone(),
+            areas.push(with_parent(
+                target_from_route(
+                    route,
+                    CaptureTargetKind::Area,
+                    None,
+                    facts.project_name_aliases.clone(),
+                ),
+                parent_route_from_raw(facts.parent_raw.as_deref()),
             ));
             return;
         }
@@ -773,11 +790,14 @@ fn scan_root_entry(
             &relative_path,
             facts.project_alias_warnings.clone(),
         );
-        projects.push(target_from_route(
-            route,
-            CaptureTargetKind::Project,
-            Some(facts.project_status.label().to_string()),
-            facts.project_name_aliases.clone(),
+        projects.push(with_parent(
+            target_from_route(
+                route,
+                CaptureTargetKind::Project,
+                Some(facts.project_status.label().to_string()),
+                facts.project_name_aliases.clone(),
+            ),
+            parent_route_from_raw(facts.parent_raw.as_deref()),
         ));
         return;
     }
@@ -807,11 +827,9 @@ fn scan_root_entry(
     if frontmatter_is_area(&frontmatter) {
         let (aliases, alias_warnings) = project_name_aliases(&frontmatter);
         push_alias_warnings(report, &relative_path, alias_warnings);
-        areas.push(target_from_route(
-            route,
-            CaptureTargetKind::Area,
-            None,
-            aliases,
+        areas.push(with_parent(
+            target_from_route(route, CaptureTargetKind::Area, None, aliases),
+            parent_route_from_raw(frontmatter_value(&frontmatter, "parent")),
         ));
         return;
     }
@@ -828,11 +846,14 @@ fn scan_root_entry(
 
     let (aliases, alias_warnings) = project_name_aliases(&frontmatter);
     push_alias_warnings(report, &relative_path, alias_warnings);
-    projects.push(target_from_route(
-        route,
-        CaptureTargetKind::Project,
-        Some(status.label().to_string()),
-        aliases,
+    projects.push(with_parent(
+        target_from_route(
+            route,
+            CaptureTargetKind::Project,
+            Some(status.label().to_string()),
+            aliases,
+        ),
+        parent_route_from_raw(frontmatter_value(&frontmatter, "parent")),
     ));
 }
 
@@ -866,6 +887,7 @@ fn default_inbox_target() -> CaptureTarget {
         summary: None,
         owner: None,
         breadcrumb: None,
+        parent: None,
     }
 }
 
@@ -892,7 +914,40 @@ fn target_from_route(
         summary: None,
         owner: None,
         breadcrumb: None,
+        parent: None,
     }
+}
+
+fn inbox_target_from_snapshot(snapshot: &VaultSnapshot) -> CaptureTarget {
+    let mut target = default_inbox_target();
+    target.parent = snapshot
+        .files
+        .get(Path::new(capture::INBOX_FILE))
+        .and_then(|file| {
+            parent_route_from_raw(file.lite.parent_raw.as_deref())
+        });
+    target
+}
+
+fn parent_route_from_raw(raw: Option<&str>) -> Option<String> {
+    let raw = raw?;
+    let target = wikilink_path_target(raw)
+        .or_else(|| super::ref_library::bare_parent_name(raw))?;
+    let last = target.rsplit('/').next().unwrap_or(target.as_str());
+    let stem = last
+        .strip_suffix(".md")
+        .or_else(|| last.strip_suffix(".MD"))
+        .unwrap_or(last)
+        .trim();
+    (!stem.is_empty()).then(|| stem.to_ascii_lowercase())
+}
+
+fn with_parent(
+    mut target: CaptureTarget,
+    parent: Option<String>,
+) -> CaptureTarget {
+    target.parent = parent;
+    target
 }
 
 fn append_record_targets(
@@ -968,6 +1023,7 @@ fn append_record_targets(
             summary: context.album_summary_for(&kind).map(str::to_owned),
             owner: album.and_then(|album| album.owner.clone()),
             breadcrumb: album.map(|album| album.breadcrumb.clone()),
+            parent: None,
         });
     }
 }
@@ -1631,6 +1687,57 @@ mod tests {
             value["targets"][2]["project_name_aliases"],
             serde_json::json!(["bob-cli"])
         );
+        assert!(value["targets"][0].get("parent").is_none());
+        assert!(value["targets"][1].get("parent").is_none());
+        assert!(value["targets"][2].get("parent").is_none());
+    }
+
+    #[test]
+    fn parent_route_from_raw_uses_last_path_component() {
+        assert_eq!(
+            parent_route_from_raw(Some("[[sase]]")),
+            Some("sase".to_string())
+        );
+        assert_eq!(
+            parent_route_from_raw(Some("\"[[dev/Obsidian.md]]\"")),
+            Some("obsidian".to_string())
+        );
+        assert_eq!(parent_route_from_raw(None), None);
+        assert_eq!(parent_route_from_raw(Some("")), None);
+    }
+
+    #[test]
+    fn scan_reports_frontmatter_parent_on_inbox_area_project_and_notebook() {
+        let temp = TempDir::new("bob-cli-capture-targets-parent");
+        write_file(
+            &temp.path().join("mac_inbox.md"),
+            "---\ntype: [[area]]\nparent: \"[[root]]\"\n---\n",
+        );
+        write_file(
+            &temp.path().join("dev.md"),
+            "---\ntype: [[area]]\nparent: \"[[root]]\"\n---\n",
+        );
+        write_file(
+            &temp.path().join("bob.md"),
+            "---\ntype: [[project]]\nstatus: wip\nparent: \"[[dev]]\"\n---\n",
+        );
+        write_file(
+            &temp.path().join("notes.md"),
+            "---\ntype: [[notebook]]\nparent: \"[[dev]]\"\n---\n\n# Notes\n",
+        );
+
+        let report = scan_capture_targets_with_notebooks(temp.path());
+        let parent_of = |route: &str| {
+            report
+                .targets
+                .iter()
+                .find(|target| target.route == route)
+                .map(|target| target.parent.clone())
+        };
+        assert_eq!(parent_of("mac_inbox"), Some(Some("root".to_string())));
+        assert_eq!(parent_of("dev"), Some(Some("root".to_string())));
+        assert_eq!(parent_of("bob"), Some(Some("dev".to_string())));
+        assert_eq!(parent_of("notes"), Some(Some("dev".to_string())));
     }
 
     #[test]

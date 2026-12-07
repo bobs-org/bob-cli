@@ -112,6 +112,17 @@ fn list_rows_carry_task_parent_status_and_diagnostics() {
     // Mismatch and outside-area diagnostics appear.
     let mismatch = row_by_path(&doc, "ref/papers/mismatch.md");
     assert!(codes(mismatch).contains(&"parent_mismatch".to_string()));
+    let mismatch_detail = mismatch["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .find(|diagnostic| diagnostic["code"] == "parent_mismatch")
+        .and_then(|diagnostic| diagnostic["detail"].as_str())
+        .expect("parent_mismatch detail");
+    assert_eq!(
+        mismatch_detail,
+        "frontmatter parent sase ≠ residence bob; bob ref reparent mismatch bob repairs the note, bob ref reparent mismatch sase moves the task"
+    );
     let daily = row_by_path(&doc, "ref/papers/daily_target.md");
     assert!(codes(daily).contains(&"ref_task_outside_area".to_string()));
 
@@ -211,6 +222,12 @@ fn doctor_reports_ref_tasks_and_parents_rows() {
     let report = stdout(&output);
     assert!(report.contains("ref tasks:"), "{report}");
     assert!(report.contains("parents:"), "{report}");
+    assert!(
+        report.contains("parent_mismatch")
+            && report.contains("hint: frontmatter parent")
+            && report.contains("bob ref reparent"),
+        "{report}"
+    );
     // Library diagnostics must not double-count ref-task codes.
     assert!(
         !report.contains("open_v1_tracker") || report.contains("ref tasks:"),

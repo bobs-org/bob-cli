@@ -167,6 +167,7 @@ fn present_human_dry_run(
             &styler,
         );
     }
+    print_parent_revert_lines(&plan_outcomes, None);
     if plan_failures.is_empty() {
         Ok(())
     } else {
@@ -261,6 +262,12 @@ fn present_human_write(
             &styler,
         );
     }
+    print_parent_revert_lines(&plan_outcomes, Some(&write_outcomes));
+    notify_parent_reverts(
+        attended,
+        false,
+        &collected_parent_reverts(&plan_outcomes, Some(&write_outcomes)),
+    );
     if plan_failures.is_empty() && write_failures.is_empty() {
         Ok(())
     } else {
@@ -724,6 +731,7 @@ pub(super) fn plan_pdf_sync(
         reading_diagnostics: Vec::new(),
         preview_block_id: None,
         v2_residence: None,
+        parent_revert: None,
         pdf_task_signal,
         status_normalization,
         observations: PlanDependencyObservations {
@@ -1300,6 +1308,8 @@ fn plan_pdf_sync_v2(
     let consulted_vault_links = rendered_highlights
         .as_ref()
         .is_some_and(|rendered| rendered.consulted_vault_links);
+    let parent_revert =
+        detect_parent_revert(config, &note, &note_path, residence.as_deref());
     Ok(PdfSyncPlan {
         pdf: pdf.to_path_buf(),
         note_path,
@@ -1332,6 +1342,7 @@ fn plan_pdf_sync_v2(
         reading_diagnostics: diagnostics,
         preview_block_id: None,
         v2_residence: residence,
+        parent_revert,
         pdf_task_signal,
         status_normalization,
         observations: PlanDependencyObservations {
@@ -1342,6 +1353,46 @@ fn plan_pdf_sync_v2(
         },
         meeting_birth,
     })
+}
+
+/// A missing `parent:` fill stays quiet. A present parent that is not
+/// ASCII-case-equal to residence is a loud revert.
+fn detect_parent_revert(
+    config: &Config,
+    note: &ParsedNote,
+    note_path: &Path,
+    residence: Option<&str>,
+) -> Option<ParentRevert> {
+    if !note.exists() {
+        return None;
+    }
+    let residence = residence?;
+    let parent_value = note.frontmatter_value(FIELD_PARENT)?;
+    let raw = parent_value.as_string()?;
+    let front = crate::native::ref_library::bare_parent_name(raw)?;
+    let front_stem = parent_route_stem(&front);
+    if front_stem.eq_ignore_ascii_case(residence) {
+        return None;
+    }
+    let stem = note_path.file_stem()?.to_str()?.to_string();
+    let note_rel = note_path
+        .strip_prefix(&config.bob_dir)
+        .unwrap_or(note_path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    Some(ParentRevert {
+        note: note_rel,
+        stem,
+        frontmatter_parent: front_stem.to_string(),
+        residence: residence.to_string(),
+    })
+}
+
+fn parent_route_stem(name: &str) -> &str {
+    let last = name.rsplit('/').next().unwrap_or(name);
+    last.strip_suffix(".md")
+        .or_else(|| last.strip_suffix(".MD"))
+        .unwrap_or(last)
 }
 
 /// Mirror the planner's selection to retain the located task for

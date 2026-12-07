@@ -1,7 +1,7 @@
 //! One best-effort desktop notification transport shared by vault sync,
-//! Gmail sync, and snooze wake. Delivery can never roll back the work it
-//! announces and never affects exit codes or JSON output: every failure is
-//! swallowed.
+//! Gmail sync, snooze wake, and unattended reference-scan parent reverts.
+//! Delivery can never roll back the work it announces and never affects
+//! exit codes or JSON output: every failure is swallowed.
 //!
 //! macOS notifies through `osascript`; Linux notifies through `notify-send`
 //! when it is an executable on `PATH`. The existing `BOB_VAULT_SYNC_NOTIFY`
@@ -17,6 +17,8 @@ use super::env as bob_env;
 pub(crate) const VAULT_SYNC_TITLE: &str = "bob vault-sync";
 /// Title used by the Gmail archive receipt notification.
 pub(crate) const GMAIL_TITLE: &str = "bob gmail";
+/// Title used when an unattended scan rewrites a present parent.
+pub(crate) const REF_SCAN_TITLE: &str = "bob ref scan";
 
 /// Whether desktop notifications may be delivered right now.
 pub(crate) fn notifications_enabled() -> bool {

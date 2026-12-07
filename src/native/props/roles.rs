@@ -177,7 +177,7 @@ impl RoleContext {
                 "parent" if self.reference_has_task => {
                     return owned_derived(
                         "reading task",
-                        "Projected from where the reading task lives; move the task.",
+                        "Projected from where the reading task lives; change it with bob ref reparent.",
                     );
                 }
                 "source_pdf" | "source_pdf_sha256" | "pipeline_version" => {

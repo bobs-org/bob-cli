@@ -9,7 +9,7 @@ pub(crate) fn command() -> ClapCommand {
         .override_usage("bob ref reparent [OPTIONS] <REF> <PARENT>\n       bob ref reparent [OPTIONS] -P <PARENT> <REF>...")
         .arg(
             Arg::new("items")
-                .value_name("REF_OR_PARENT")
+                .value_name("REF")
                 .num_args(0..)
                 .value_parser(clap::value_parser!(String))
                 .help("Reference locator(s), and the parent in single form"),

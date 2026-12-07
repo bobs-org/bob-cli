@@ -137,6 +137,15 @@ pub(super) struct ScanJsonStatusChange {
     to: String,
 }
 
+/// One v2 parent rewrite from a present frontmatter parent to residence.
+#[derive(Debug, Clone, Serialize)]
+pub(super) struct ScanJsonParentRevert {
+    note: String,
+    frontmatter_parent: String,
+    residence: String,
+    honor: String,
+}
+
 /// One held PDF: nothing was written for it and the next scan retries.
 /// Always the last field of the success envelope, `[]` for dry runs.
 #[derive(Debug, Clone, Serialize)]
@@ -166,6 +175,8 @@ pub(super) struct ScanReportEnvelope {
     queued: Vec<ScanJsonQueued>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     preview_holds: Vec<ScanJsonHold>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    parent_reverts: Vec<ScanJsonParentRevert>,
     held: Vec<ScanJsonHold>,
 }
 
@@ -401,6 +412,14 @@ pub(super) fn scan_library_json(
             .expect("locked scans emit a receipt line");
         println!("{line}");
         let write_outcomes = applied.write_outcomes.as_deref().unwrap_or(&[]);
+        notify_parent_reverts(
+            attended,
+            options.dry_run,
+            &collected_parent_reverts(
+                &applied.prepared.plan_outcomes,
+                Some(write_outcomes),
+            ),
+        );
         let plan_failures = applied
             .prepared
             .plan_outcomes
@@ -468,6 +487,7 @@ pub(super) fn scan_library_json(
                 }
             })
             .collect::<Vec<_>>();
+        let parent_reverts = parent_reverts_json(&plan_outcomes, None);
         return print_scan_report_envelope(
             config,
             options,
@@ -480,6 +500,7 @@ pub(super) fn scan_library_json(
             notes,
             failures,
             preview_holds,
+            parent_reverts,
             Vec::new(),
             false,
         );
@@ -497,6 +518,13 @@ pub(super) fn scan_library_json(
     counts.held = held_count(&write_outcomes) + plan_hold_count(&plan_outcomes);
     let assembled =
         assemble_full_scan_entries(config, &plan_outcomes, &write_outcomes);
+    let parent_reverts =
+        parent_reverts_json(&plan_outcomes, Some(&write_outcomes));
+    notify_parent_reverts(
+        attended,
+        false,
+        &collected_parent_reverts(&plan_outcomes, Some(&write_outcomes)),
+    );
     let failure_count = plan_failures.len()
         + write_outcomes
             .iter()
@@ -514,6 +542,7 @@ pub(super) fn scan_library_json(
         assembled.notes,
         assembled.failures,
         Vec::new(),
+        parent_reverts,
         assembled.held,
         false,
     )
@@ -790,6 +819,7 @@ pub(super) fn write_scan_envelope_line(
         Vec::new(),
         false,
         Vec::new(),
+        parent_reverts_json(&prepared.plan_outcomes, Some(write_outcomes)),
         assembled.held,
     )
 }
@@ -828,6 +858,7 @@ pub(super) fn render_scan_report_envelope(
     preview_holds: Vec<ScanJsonHold>,
     intake_only: bool,
     queued: Vec<ScanJsonQueued>,
+    parent_reverts: Vec<ScanJsonParentRevert>,
     held: Vec<ScanJsonHold>,
 ) -> String {
     let envelope = ScanReportEnvelope {
@@ -845,6 +876,7 @@ pub(super) fn render_scan_report_envelope(
         intake_only,
         queued,
         preview_holds,
+        parent_reverts,
         held,
     };
     serde_json::to_string(&envelope).expect("scan envelope serializes")
@@ -867,6 +899,7 @@ fn print_scan_report_envelope(
     notes: Vec<ScanJsonNote>,
     failures: Vec<ScanJsonFailure>,
     preview_holds: Vec<ScanJsonHold>,
+    parent_reverts: Vec<ScanJsonParentRevert>,
     held: Vec<ScanJsonHold>,
     write_receipt: bool,
 ) -> i32 {
@@ -883,6 +916,7 @@ fn print_scan_report_envelope(
         preview_holds,
         false,
         Vec::new(),
+        parent_reverts,
         held,
     );
     println!("{line}");
@@ -1252,8 +1286,24 @@ pub(super) fn render_intake_only_envelope(
         true,
         queued,
         Vec::new(),
+        Vec::new(),
     );
     (line, i32::from(!ok))
+}
+
+fn parent_reverts_json(
+    plan_outcomes: &[ScanPlanOutcome],
+    write_outcomes: Option<&[ScanWriteOutcome]>,
+) -> Vec<ScanJsonParentRevert> {
+    collected_parent_reverts(plan_outcomes, write_outcomes)
+        .into_iter()
+        .map(|revert| ScanJsonParentRevert {
+            note: revert.note.clone(),
+            frontmatter_parent: revert.frontmatter_parent.clone(),
+            residence: revert.residence.clone(),
+            honor: revert.honor(),
+        })
+        .collect()
 }
 
 /// The xlib→lib move of a PDF unit; audio units move no PDF.

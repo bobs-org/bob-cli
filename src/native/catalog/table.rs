@@ -12,6 +12,7 @@ pub(crate) const KNOWN_SLOTS: &[&str] = &[
     "article-note",
     "metric",
     "notebook-root",
+    "parent",
     "pdf",
     "record-set",
     "record-stem",
@@ -1329,6 +1330,30 @@ pub(crate) const ENTRIES: &[Row] = &[
             300,
         )
     },
+    Row {
+        slots: &[
+            ("REF", "ref"),
+            ("ref", "ref"),
+            ("items", "ref"),
+            ("PARENT", "parent"),
+        ],
+        extra_args: &[StaticArg {
+            name: "PARENT",
+            slot: "parent",
+            required: true,
+            repeat: false,
+        }],
+        invalidates: &["references", "tasks"],
+        ..syncs(
+            "ref-reparent",
+            &["ref", "reparent"],
+            "Change a reference's parent",
+            &["reparent", "parent", "residence", "reference"],
+            Policy::PreviewFirst,
+            Some(DRY_RUN),
+            120,
+        )
+    },
     reads(
         "ref-doctor",
         &["ref", "doctor"],
@@ -1914,10 +1939,6 @@ pub(crate) const EXCLUDED: &[Excluded] = &[
     Excluded {
         path: &["ref", "migrate-zorg"],
         reason: "One-time migration; run it from a terminal",
-    },
-    Excluded {
-        path: &["ref", "reparent"],
-        reason: "Move a reference's parent from a terminal",
     },
     Excluded {
         path: &["task", "move"],

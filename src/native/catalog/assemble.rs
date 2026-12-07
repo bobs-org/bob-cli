@@ -112,6 +112,7 @@ pub(crate) fn document() -> Catalog {
             "progress-env".to_string(),
             "props_contract_v1".to_string(),
             "props_ref_contract_v1".to_string(),
+            "props_ref_reparent_v1".to_string(),
             "props_v1".to_string(),
             "run-receipt".to_string(),
         ],

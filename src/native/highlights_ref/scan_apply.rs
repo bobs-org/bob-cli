@@ -220,6 +220,7 @@ fn emit_recovery_receipt(config: &Config, options: SyncOptions) {
         false,
         Vec::new(),
         Vec::new(),
+        Vec::new(),
     ));
 }
 

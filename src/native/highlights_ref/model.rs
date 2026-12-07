@@ -690,10 +690,38 @@ pub(super) struct PdfSyncPlan {
         Vec<crate::native::ref_tasks::RefTaskDiagnostic>,
     pub(super) preview_block_id: Option<String>,
     pub(super) v2_residence: Option<String>,
+    /// Present when this scan rewrites a v2 note's `parent:` from a
+    /// different, already-present frontmatter parent to residence.
+    pub(super) parent_revert: Option<ParentRevert>,
     pub(super) pdf_task_signal: PdfTaskStatusSignal,
     pub(super) status_normalization: StatusNormalization,
     pub(super) observations: PlanDependencyObservations,
     pub(super) meeting_birth: Option<super::meeting_birth::MeetingBirth>,
+}
+
+/// A v2 scan that overwrote a present frontmatter parent with residence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ParentRevert {
+    pub(super) note: String,
+    pub(super) stem: String,
+    pub(super) frontmatter_parent: String,
+    pub(super) residence: String,
+}
+
+impl ParentRevert {
+    pub(super) fn honor(&self) -> String {
+        format!("bob ref reparent {} {}", self.stem, self.frontmatter_parent)
+    }
+
+    pub(super) fn human_line(&self) -> String {
+        format!(
+            "revert  {}  parent {} → {} · honor with {}",
+            self.note,
+            self.frontmatter_parent,
+            self.residence,
+            self.honor()
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -858,6 +886,38 @@ pub(super) enum ScanWriteOutcome {
     Written(SyncWriteReport),
     Held(ScanHold),
     Failed(ScanFailure),
+}
+
+/// Parent reverts a dry-run would write, or that a writing scan actually
+/// wrote. Held and failed PDFs stay silent.
+pub(super) fn collected_parent_reverts<'a>(
+    plan_outcomes: &'a [ScanPlanOutcome],
+    write_outcomes: Option<&'a [ScanWriteOutcome]>,
+) -> Vec<&'a ParentRevert> {
+    let mut write_index = 0usize;
+    let mut reverts = Vec::new();
+    for outcome in plan_outcomes {
+        match outcome {
+            ScanPlanOutcome::Planned(plan) => {
+                let include = match write_outcomes {
+                    None => true,
+                    Some(writes) => {
+                        let written = matches!(
+                            writes.get(write_index),
+                            Some(ScanWriteOutcome::Written(_))
+                        );
+                        write_index += 1;
+                        written
+                    }
+                };
+                if include && let Some(revert) = plan.parent_revert.as_ref() {
+                    reverts.push(revert);
+                }
+            }
+            ScanPlanOutcome::Held(_) | ScanPlanOutcome::Failed(_) => {}
+        }
+    }
+    reverts
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

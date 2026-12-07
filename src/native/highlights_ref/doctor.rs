@@ -666,6 +666,16 @@ fn append_ref_tasks_row(
         "ref tasks: warn ({base} · {summary} · e.g. {})",
         examples.join(", "),
     );
+    if by_code.iter().any(|(code, _)| *code == "parent_mismatch")
+        && let Some(detail) = rows.iter().find_map(|row| {
+            row.diagnostics.iter().find_map(|diagnostic| {
+                (diagnostic.code == "parent_mismatch")
+                    .then_some(diagnostic.detail.as_str())
+            })
+        })
+    {
+        println!("hint: {detail}");
+    }
     let total: usize = by_code.iter().map(|(_, count)| count).sum();
     warnings.push(format!("{total} reading-task problems"));
 }

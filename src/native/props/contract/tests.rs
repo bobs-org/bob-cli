@@ -664,7 +664,7 @@ fn reference_contract_reports_routes_capability_and_managed_target() {
     assert_eq!(report.note_kind, "reference");
     assert_eq!(
         report.capabilities,
-        vec!["props_v1", "props_ref_contract_v1"]
+        vec!["props_v1", "props_ref_contract_v1", "props_ref_reparent_v1"]
     );
     let contract = report.contract.as_ref().expect("reference contract");
     assert_eq!(contract.kind, "reference");
@@ -693,6 +693,13 @@ fn reference_contract_reports_routes_capability_and_managed_target() {
         assert_eq!(row.target.as_deref(), Some("![[reading#^ref-modern]]"));
         assert!(row.reason.is_some());
     }
+    let parent = setting(&report, "parent");
+    assert_eq!(parent.effective.value, json!("reading"));
+    assert_eq!(parent.action, Some("ref_reparent"));
+    assert!(parent
+        .reason
+        .as_deref()
+        .is_some_and(|reason| reason.contains("bob ref reparent")));
     let file_name = setting(&report, "file_name");
     assert!(file_name.disabled);
     assert_eq!(file_name.route, Some("ref_rename"));

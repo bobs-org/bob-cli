@@ -11920,9 +11920,10 @@ Leftover `records:` config is ignored. Invalid albums hide their own routes;
 incomplete discovery hides all record routes and exits 1. Human output groups
 notebook and record rows under “Notebooks” and “Record folders”. JSON has `ok`, `bob_dir`,
 `count`, and an ordered `targets` array; each target has `route`, `name`,
-`label`, `kind`, `is_default`, `status`, `relative_path`, and
+`label`, `kind`, `is_default`, `status`, `relative_path`,
 `project_name_aliases` (the note's external names, `[]` when it has none;
-human output shows them as `aka bob-cli`). `--verbose`
+human output shows them as `aka bob-cli`), and optional `parent` (the
+target note's own frontmatter parent route, omitted when absent). `--verbose`
 reports top-level Markdown files omitted because their filename is not a valid
 route, plus `project_name_aliases` problems (malformed entries, duplicate
 claims, and shadowed aliases); other omissions remain silent. See

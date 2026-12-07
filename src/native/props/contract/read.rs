@@ -60,6 +60,8 @@ pub(crate) struct SettingReport {
     pub(crate) route: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) action: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -207,6 +209,7 @@ pub(crate) fn capabilities(kind: NoteKind) -> Vec<&'static str> {
         NoteKind::Reference => vec![
             crate::native::props::show::CAPABILITY,
             crate::native::props::show::REF_CONTRACT_CAPABILITY,
+            crate::native::props::show::REF_REPARENT_CAPABILITY,
         ],
         NoteKind::Area | NoteKind::Project => {
             vec![crate::native::props::show::CAPABILITY, CONTRACT_CAPABILITY]
@@ -318,6 +321,7 @@ fn setting_report(
         reason: None,
         route: None,
         target: None,
+        action: None,
     }
 }
 
@@ -337,7 +341,9 @@ fn reference_setting_report(
     let has_task = managed_embed.is_some()
         || !crate::native::ref_tasks::find_trackers(body).is_empty();
     let managed_target = managed_embed
+        .as_ref()
         .map(|embed| format!("![[{}#^{}]]", embed.target, embed.block_id));
+    let mut action = None;
     let (effective_value, source, label, disabled, reason, route, target) =
         match setting.id {
             "reading" => (
@@ -354,20 +360,33 @@ fn reference_setting_report(
                 Some("reading_task"),
                 managed_target.clone(),
             ),
-            "parent" => (
-                value.clone(),
-                if has_task { "task" } else { "none" },
+            "parent" => {
+                let residence_value = managed_embed
+                    .as_ref()
+                    .map(|embed| json!(embed.target.clone()))
+                    .unwrap_or_else(|| value.clone());
                 if has_task {
-                    "Follows the reading task's residence"
-                } else {
-                    "No reading-task residence"
+                    action = Some("ref_reparent");
                 }
-                .to_owned(),
-                true,
-                Some("Residence is projected from where the reading task lives; move the task."),
-                Some("reading_task"),
-                managed_target.clone(),
-            ),
+                (
+                    if has_task {
+                        residence_value
+                    } else {
+                        value.clone()
+                    },
+                    if has_task { "task" } else { "none" },
+                    if has_task {
+                        "Follows the reading task's residence"
+                    } else {
+                        "No reading-task residence"
+                    }
+                    .to_owned(),
+                    true,
+                    Some("Residence is projected from where the reading task lives; change it with bob ref reparent."),
+                    Some("reading_task"),
+                    managed_target.clone(),
+                )
+            }
             "file_name" => {
                 value = json!(View::stem(path));
                 (
@@ -383,8 +402,12 @@ fn reference_setting_report(
             _ => (
                 value.clone(),
                 if declared { "self" } else { "none" },
-                if declared { "set on this note" } else { "not set" }
-                    .to_owned(),
+                if declared {
+                    "set on this note"
+                } else {
+                    "not set"
+                }
+                .to_owned(),
                 false,
                 None,
                 None,
@@ -414,7 +437,7 @@ fn reference_setting_report(
             "source" => "Set an HTTP(S) URL; legacy url notes keep that key.".to_owned(),
             "aliases" => "Set or clear a list of aliases.".to_owned(),
             "reading" => "Open the reading task to change reading state.".to_owned(),
-            "parent" => "Move the reading task to change its residence.".to_owned(),
+            "parent" => "Change residence with bob ref reparent.".to_owned(),
             "file_name" => "Use bob ref rename to change the file name.".to_owned(),
             _ => String::new(),
         },
@@ -422,6 +445,7 @@ fn reference_setting_report(
         reason: reason.map(str::to_owned),
         route,
         target,
+        action,
     }
 }
 

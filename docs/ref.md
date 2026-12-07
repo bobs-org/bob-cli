@@ -1345,7 +1345,9 @@ reference's parent note, naming that parent when known),
 ready/next/wip status but no task), `orphan_ref_task` (a `#ref` line
 resolving to no note), `ref_task_outside_area` (live task outside an
 area/project/inbox), `parent_mismatch` (frontmatter parent differs from
-residence), `earlier_dangling` (an `earlier:` entry whose target
+residence: `bob ref reparent <stem> <residence>` repairs the note,
+`bob ref reparent <stem> <frontmatter parent>` moves the task; a missing
+parent names only the repair command), `earlier_dangling` (an `earlier:` entry whose target
 resolves nowhere), and `open_v1_tracker` (open in-note `^ref`; run `bob ref
 migrate-tasks`).
 

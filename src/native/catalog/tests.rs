@@ -454,6 +454,7 @@ fn document_shape() {
             "progress-env",
             "props_contract_v1",
             "props_ref_contract_v1",
+            "props_ref_reparent_v1",
             "props_v1",
             "run-receipt",
         ]
@@ -466,8 +467,8 @@ fn document_shape() {
             .collect::<Vec<_>>(),
         vec!["daily", "tasks", "vault", "integrations", "setup"]
     );
-    assert_eq!(catalog.entries.len(), 120);
-    assert_eq!(ENTRIES.len(), 120);
+    assert_eq!(catalog.entries.len(), 121);
+    assert_eq!(ENTRIES.len(), 121);
     assert!(catalog.entries.iter().any(|entry| {
         entry.id == "bank-config-show"
             && entry.path == ["bank", "config", "show"]
@@ -550,6 +551,52 @@ fn document_shape() {
             && entry.path == ["attachments", "origin"]
     }));
     assert!(catalog.excluded.iter().any(|row| row.path == ["capture"]));
+    let reparent = catalog
+        .entries
+        .iter()
+        .find(|entry| entry.id == "ref-reparent")
+        .expect("ref-reparent catalog row");
+    assert_eq!(
+        reparent.path,
+        vec!["ref".to_string(), "reparent".to_string()]
+    );
+    assert_eq!(reparent.effect, "syncs");
+    assert_eq!(reparent.policy, "preview-first");
+    assert_eq!(
+        reparent.preview.as_deref(),
+        Some(&["--dry-run".to_string()][..])
+    );
+    assert_eq!(reparent.budget_secs, 120);
+    assert_eq!(
+        reparent.invalidates,
+        vec!["references".to_string(), "tasks".to_string()]
+    );
+    assert!(
+        reparent
+            .args
+            .iter()
+            .any(|arg| { arg.name == "REF" && arg.slot == "ref" }),
+        "ref-reparent should fill FOR THIS NOTE from the ref slot: {:?}",
+        reparent.args
+    );
+    assert!(
+        reparent.args.iter().any(|arg| {
+            arg.name == "PARENT" && arg.slot == "parent" && arg.required
+        }),
+        "ref-reparent should require a PARENT slot: {:?}",
+        reparent.args
+    );
+    assert!(
+        !catalog
+            .excluded
+            .iter()
+            .any(|row| row.path == ["ref", "reparent"]),
+        "ref reparent stays in Command Mode"
+    );
+    assert!(catalog
+        .excluded
+        .iter()
+        .any(|row| row.path == ["task", "move"]));
 }
 
 #[test]

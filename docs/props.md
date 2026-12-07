@@ -216,7 +216,8 @@ for kinds without settings.
 
 ## Reference settings
 
-Covered reference notes expose `props_ref_contract_v1` and a `contract` with
+Covered reference notes expose `props_ref_contract_v1` plus
+`props_ref_reparent_v1` and a `contract` with
 these settings in order: Title, Summary, Authors, Published, Source, Aliases,
 Reading, Lives under, and File name. Title, summary, author, published,
 `source_url` (or an existing legacy `url`), and aliases can be edited through
@@ -226,12 +227,14 @@ lists of nonblank strings. Title cannot be cleared through this setting.
 
 Reading state and residence are projections owned by a reading task. Their
 disabled rows route to `reading_task` and include the managed embed target when
-one is present. File name is the path stem; its disabled row routes to
-`ref_rename`. The same identity and derived roles protect generic `prop.set`,
-`prop.unset`, `prop.rename`, `prop.set_yaml`, and `prop.restore` operations,
-including the YAML escape hatch. Reference `id` and `ref_type` are identity;
-Highlights sync bookkeeping, importer/reread fields, Zorg provenance, and
-meeting fields remain owned by their writers. `status` and `parent` are
+one is present. For a task-owned reference, Lives under reports the residence
+(the embed target) as its effective value and advertises `action: "ref_reparent"`
+so clients can open `bob ref reparent`. File name is the path stem; its disabled
+row routes to `ref_rename`. The same identity and derived roles protect generic
+`prop.set`, `prop.unset`, `prop.rename`, `prop.set_yaml`, and `prop.restore`
+operations, including the YAML escape hatch. Reference `id` and `ref_type` are
+identity; Highlights sync bookkeeping, importer/reread fields, Zorg provenance,
+and meeting fields remain owned by their writers. `status` and `parent` are
 protected only when a managed or legacy reading-task tracker is present.
 
 These protections are a contract break for callers of `bob props update`.
@@ -239,8 +242,8 @@ Earlier releases reported these reference keys as `loose` and accepted generic
 writes to them. Now `show` reports their `identity` or `derived` role with an
 owner and reason, and generic writes refuse with `prop_identity` or
 `prop_derived`. To change the file stem, use `bob ref rename`. For sync
-bookkeeping, run `bob ref scan`. To change reading state or residence, edit or
-move the reading task.
+bookkeeping, run `bob ref scan`. To change reading state, edit the reading
+task. To change residence, run `bob ref reparent`.
 
 Card rows and `prop_owned` hints now report `"="` as the card editor;
 earlier releases reported `"=="`.
@@ -523,13 +526,14 @@ lock contention, and stale guarded writes that fail under the lock.
 
 `props_v1` appears in every `show` capability array. Area and project
 notes also report `props_contract_v1`; covered references report
-`props_ref_contract_v1` once the settings contract is present. All three
+`props_ref_contract_v1` once the settings contract is present, plus
+`props_ref_reparent_v1` for the Lives-under reparent action. All four
 names appear in the vault-independent `__catalog` feature handshake, so
 plugins probe once without selecting a note:
 
 ```sh
 bob __catalog --protocol 1 | jq '.features'
-# ["clicolor-force", "progress-env", "props_contract_v1", "props_ref_contract_v1", "props_v1", "run-receipt"]
+# ["clicolor-force", "progress-env", "props_contract_v1", "props_ref_contract_v1", "props_ref_reparent_v1", "props_v1", "run-receipt"]
 ```
 
 `props show` is a read catalog row; `props update` is excluded from command

@@ -84,7 +84,55 @@ fn capture_targets_json_lists_picker_targets_in_order() {
                 .is_some_and(|aliases| aliases.as_array().is_some()),
             "every target carries project_name_aliases: {target}"
         );
+        assert!(
+            target.get("parent").is_none(),
+            "absent parent stays off the wire: {target}"
+        );
     }
+}
+
+#[test]
+fn capture_targets_json_includes_frontmatter_parent_when_present() {
+    let temp = TempDir::new("bob-cli-capture-targets-parent");
+    let vault = temp.path().join("vault");
+
+    write_file(
+        &vault.join("mac_inbox.md"),
+        "---\ntype: [[area]]\nparent: \"[[root]]\"\n---\n",
+    );
+    write_file(
+        &vault.join("dev.md"),
+        "---\ntype: \"[[area]]\"\nparent: \"[[root]]\"\n---\n",
+    );
+    write_file(
+        &vault.join("bob.md"),
+        "---\ntype: [[project]]\nstatus: wip\nparent: \"[[dev]]\"\n---\n",
+    );
+
+    let output = bob_command()
+        .arg("capture-targets")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-f")
+        .arg("json")
+        .output()
+        .expect("run bob capture-targets json");
+
+    assert_success(&output);
+    let json: serde_json::Value = serde_json::from_str(stdout(&output).trim())
+        .unwrap_or_else(|error| {
+            panic!("stdout should be JSON: {error}\n{}", format_output(&output))
+        });
+    let targets = json["targets"].as_array().expect("targets array");
+    let parent_of = |route: &str| {
+        targets
+            .iter()
+            .find(|target| target["route"] == route)
+            .map(|target| target["parent"].clone())
+    };
+    assert_eq!(parent_of("mac_inbox"), Some(serde_json::json!("root")));
+    assert_eq!(parent_of("dev"), Some(serde_json::json!("root")));
+    assert_eq!(parent_of("bob"), Some(serde_json::json!("dev")));
 }
 
 #[test]

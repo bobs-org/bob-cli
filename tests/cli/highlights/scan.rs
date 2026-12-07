@@ -3243,3 +3243,139 @@ fn ref_scan_json_receipt_failure_only_warns() {
         format_output(&output)
     );
 }
+
+#[test]
+fn ref_scan_reports_parent_reverts_when_residence_overwrites_a_present_parent()
+{
+    let temp = TempDir::new("bob-cli-ref-scan-parent-revert");
+    let vault = temp.path().join("vault");
+    let pdf = vault.join("lib/books/moved.pdf");
+    let note = vault.join("ref/books/moved.md");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
+    write_area_note(&vault.join("sase.md"), "Sase");
+    write_highlights_pdf(
+        &pdf,
+        "- status: wip\n- parent: obsidian\n- title: Moved\n",
+    );
+
+    assert_success(&run_ref_scan(&vault, &[]));
+    let born = fs::read_to_string(&note).expect("born note");
+    assert!(
+        born.contains("parent: \"[[obsidian]]\""),
+        "v2 birth projects residence: {born}"
+    );
+    write_file(
+        &note,
+        &born.replace("parent: \"[[obsidian]]\"", "parent: \"[[sase]]\""),
+    );
+
+    let dry = run_ref_scan(&vault, &["-d", "-f", "json"]);
+    assert_eq!(
+        dry.status.code(),
+        Some(0),
+        "dry-run json should succeed:\n{}",
+        format_output(&dry)
+    );
+    let dry_doc = scan_json_stdout(&dry);
+    assert_eq!(
+        dry_doc["parent_reverts"],
+        serde_json::json!([{
+            "note": "ref/books/moved.md",
+            "frontmatter_parent": "sase",
+            "residence": "obsidian",
+            "honor": "bob ref reparent moved sase",
+        }])
+    );
+    assert_scan_json_key_order(
+        &dry,
+        "{",
+        &[
+            "ok",
+            "schema_version",
+            "command",
+            "generated_at",
+            "mode",
+            "write_pdfs",
+            "hook",
+            "intake",
+            "summary",
+            "notes",
+            "failures",
+            "intake_only",
+            "queued",
+            "parent_reverts",
+            "held",
+        ],
+    );
+
+    let human = run_ref_scan(&vault, &["-d"]);
+    assert_success(&human);
+    let report = stdout(&human);
+    assert!(
+        report.contains(
+            "revert  ref/books/moved.md  parent sase → obsidian · honor with bob ref reparent moved sase"
+        ),
+        "human dry-run should name the revert:\n{report}"
+    );
+
+    let write = run_ref_scan(&vault, &["-f", "json"]);
+    assert_eq!(
+        write.status.code(),
+        Some(0),
+        "writing json should succeed:\n{}",
+        format_output(&write)
+    );
+    let write_doc = scan_json_stdout(&write);
+    assert_eq!(
+        write_doc["parent_reverts"][0]["honor"],
+        "bob ref reparent moved sase"
+    );
+    let rewritten = fs::read_to_string(&note).expect("rewritten note");
+    assert!(
+        rewritten.contains("parent: \"[[obsidian]]\""),
+        "scan repairs parent from residence: {rewritten}"
+    );
+}
+
+#[test]
+fn ref_scan_stays_quiet_when_it_only_fills_a_missing_parent() {
+    let temp = TempDir::new("bob-cli-ref-scan-parent-fill");
+    let vault = temp.path().join("vault");
+    let pdf = vault.join("lib/books/filled.pdf");
+    let note = vault.join("ref/books/filled.md");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
+    write_highlights_pdf(
+        &pdf,
+        "- status: wip\n- parent: obsidian\n- title: Filled\n",
+    );
+
+    assert_success(&run_ref_scan(&vault, &[]));
+    let born = fs::read_to_string(&note).expect("born note");
+    write_file(&note, &born.replace("parent: \"[[obsidian]]\"\n", ""));
+
+    let json = run_ref_scan(&vault, &["-f", "json"]);
+    assert_eq!(
+        json.status.code(),
+        Some(0),
+        "json fill should succeed:\n{}",
+        format_output(&json)
+    );
+    let document = scan_json_stdout(&json);
+    assert!(
+        document.get("parent_reverts").is_none(),
+        "missing parent fills stay off the envelope:\n{document}"
+    );
+
+    let human = run_ref_scan(&vault, &["-d"]);
+    assert_success(&human);
+    let report = stdout(&human);
+    assert!(
+        !report.contains("revert  "),
+        "missing parent fills stay quiet:\n{report}"
+    );
+    let filled = fs::read_to_string(&note).expect("filled note");
+    assert!(
+        filled.contains("parent: \"[[obsidian]]\""),
+        "scan still fills missing parent: {filled}"
+    );
+}

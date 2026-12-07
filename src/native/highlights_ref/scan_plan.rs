@@ -2377,6 +2377,7 @@ mod tests {
             reading_diagnostics: Vec::new(),
             preview_block_id: None,
             v2_residence: None,
+            parent_revert: None,
             pdf_task_signal: PdfTaskStatusSignal {
                 status: PdfTaskStatus::Missing,
                 status_contributed: None,

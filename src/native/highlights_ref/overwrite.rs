@@ -388,7 +388,13 @@ pub(super) fn prepare(
             return Err(OverwriteRefusal::new(
                 "parent_mismatch",
                 format!("-P resolves to {parent}, but the reading task lives in {expected}"),
-                Some(format!("move the reading task with bob task move: {}", task_view.link)),
+                Some(format!(
+                    "change the parent with bob ref reparent {} {parent}",
+                    Path::new(&row.path)
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .unwrap_or("REF")
+                )),
                 2,
             ));
         }

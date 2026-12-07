@@ -354,7 +354,7 @@ fn overwrite_refuses_incompatible_flags_without_writing() {
     for (args, code, text) in [
         (vec!["-k"], "intake_not_supported", "-k"),
         (vec!["-t", "blogs"], "ref_type_mismatch", "-t blogs"),
-        (vec!["-P", "other"], "parent_mismatch", "bob task move"),
+        (vec!["-P", "other"], "parent_mismatch", "bob ref reparent"),
     ] {
         let mut command = if args.first() == Some(&"-P") {
             overwrite_command_with_parent(&fixture, &source, args[1])

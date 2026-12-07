@@ -1664,6 +1664,42 @@ fn scan_ref_task_cause_lines(plan_failures: &[&ScanFailure]) -> Vec<String> {
     }).collect()
 }
 
+pub(super) fn print_parent_revert_lines(
+    plan_outcomes: &[ScanPlanOutcome],
+    write_outcomes: Option<&[ScanWriteOutcome]>,
+) {
+    for revert in collected_parent_reverts(plan_outcomes, write_outcomes) {
+        println!("{}", revert.human_line());
+    }
+}
+
+pub(super) fn notify_parent_reverts(
+    attended: bool,
+    dry_run: bool,
+    reverts: &[&ParentRevert],
+) {
+    if attended || dry_run || reverts.is_empty() {
+        return;
+    }
+    let body = match reverts {
+        [one] => format!(
+            "rewrote parent on {} from {} to {}; honor with {}",
+            one.note,
+            one.frontmatter_parent,
+            one.residence,
+            one.honor()
+        ),
+        many => format!(
+            "rewrote parent on {} notes; honor with bob ref reparent <stem> <frontmatter_parent>",
+            many.len()
+        ),
+    };
+    crate::native::desktop_notify::send_notification(
+        crate::native::desktop_notify::REF_SCAN_TITLE,
+        &body,
+    );
+}
+
 fn print_scan_ref_task_causes(plan_outcomes: &[ScanPlanOutcome]) {
     let failures = plan_outcomes
         .iter()

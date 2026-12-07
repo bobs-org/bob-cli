@@ -1172,7 +1172,7 @@ queued in `queued`.
 A successful or partially failed scan prints this envelope (field order is
 fixed: `ok`, `schema_version`, `command`, `generated_at`, `mode`,
 `write_pdfs`, `hook`, `intake`, `summary`, `notes`, `failures`,
-`intake_only`, `queued`, optional `preview_holds`, `held`):
+`intake_only`, `queued`, optional `preview_holds`, optional `parent_reverts`, `held`):
 
 | Field | Meaning |
 | --- | --- |
@@ -1203,6 +1203,7 @@ fixed: `ok`, `schema_version`, `command`, `generated_at`, `mode`,
 | `intake_only` | `true` for `scan --intake-only`, otherwise `false` |
 | `queued` | `scan --intake-only` items still waiting in `xlib/` (on a dry run, items that would stay queued) as `{pdf, reason, message}`; `reason` is a stable slug (`lock_busy`, `scan_busy`, `other_vault`, `outside_vault`, `not_a_worktree`, `pre_sync_failed`, `collision`, `too_large`, `refused`, `needs_write_pdfs`). Always `[]` for a normal scan |
 | `preview_holds` | Present only when a dry-run can diagnose a hold before writes; rows have the same `{pdf, note, title, reason, message}` shape as `held`. `held` and `summary.held` remain empty/zero in dry-run output |
+| `parent_reverts` | Present only when a v2 scan overwrites a different, already-present frontmatter parent with residence: `{note, frontmatter_parent, residence, honor}` with vault-relative `note` and `honor: "bob ref reparent <stem> <frontmatter_parent>"`. Missing `parent:` fills stay off this field. Dry runs include planned reverts; writing scans include only written ones |
 | `held` | PDFs held instead of written, always last and `[]` for dry runs: `{pdf, note, title, reason, message}` with vault-relative `pdf`/`note`, a stable `reason` slug (`editor_active`, `coordination_timeout`, `marker_changed`, `replaced_capture`, `dirty_targets`), and the same message the human `held` line prints. `dirty_targets` lists rejected vault-relative paths and ends with `retrying next scan`. The error envelope has no `held` field |
 
 A hard failure prints the error envelope instead (`ok`, `schema_version`,
@@ -2347,7 +2348,12 @@ move` (and capture transfers and inbox routing through its engine) sets
 (see `task-move.md` § "Reading tasks drag their reference along"). The
 scan stays the backstop — it fills a missing `parent:`, heals a missing
 or stale embed, and reports every parent it rewrites — but after a move
-it should have nothing to do. The body carries exactly one managed embed,
+it should have nothing to do. Filling a missing `parent:` stays quiet.
+When scan overwrites a different present frontmatter parent with
+residence, it prints a `revert` line naming
+`bob ref reparent <stem> <frontmatter_parent>`, adds that row to JSON
+`parent_reverts[]`, and on an unattended writing scan sends a desktop
+notification (`BOB_VAULT_SYNC_NOTIFY=0` suppresses it). The body carries exactly one managed embed,
 `![[<task-path-without-md>#^<id>]]`, on its own line one blank below the
 H1 (archive tasks address `done/...`). Sync heals a missing, stale, or
 deleted embed; authored material around the managed slot is preserved,
