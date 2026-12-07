@@ -14,6 +14,17 @@ follows its gap through renumbering, a growing open tail, and later fills.
 Several pins may split one long gap; each owns the minutes up to the next.
 Indented children hold detail.
 
+An **empty gap bullet** is a column-0 `- **HHMM**` row in `## Gaps` with no text:
+Bob-owned scaffolding for a settled unnoted gap of at least `gaps.note_prompt`
+minutes (default 15; `gaps.track_empty` opts out). It stores no range or duration,
+never counts as noted, never wears a `◦` ring, never suppresses offers, and never
+enters Log Recall. Adding text — by card, keymap, `bob gaps note`, or typing on
+the line — turns it into a Gap Note in place. When a fill or edit covers its gap,
+shifts the start, or shrinks it below threshold, Bob silently re-pins or prunes a
+childless bullet; a row with text or children is human prose and is never deleted.
+It is not a skip marker, ghost widget, hand-typed blank for an authored write, or
+fill. See [[decisions:empty-gap-bullets-track-unnoted-gaps]].
+
 A Gap Note explains time; it never records it. Span, tracked time, Gap Time,
 coverage, and Worked are identical with or without notes. To record the time,
 fill the gap, usually with an [[off-clock-pomodoro]]; the note card offers both.

@@ -57,6 +57,38 @@ bob-cli `3f839e72` (reader warnings), `0e2ad1c6` (description updates),
 The optional field-description rule is retired; see
 [Album Fields Carry Descriptions](#album-fields-carry-descriptions).
 
+## Album Editor Reorders Stay Among Siblings; Structure Changes Are Explicit {#album-editor-reorders-stay-among-siblings-structure-changes-are-explicit}
+
+**Status:** Accepted
+
+Reordering stays within sibling groups; changing a parent is explicit.
+
+*Accepted · project*
+
+**Applies to.** bob-plugins album Schema Card.
+
+**Claim.** Reorder gestures move a choice only within its current sibling
+group. Changing its parent or nesting and lifting it use separate, explicit
+structure gestures that name the destination before preview and save.
+
+**Why.** Sibling order is a local choice-order change. A structure change can
+move track pages and break hand-written links, so its destination and bob's
+page consequence need to be visible before saving. Rejected: allowing a plain
+reorder or vertical drag to change the parent implicitly, or interpreting an
+ambiguous cross-group drop as a structure change.
+
+**Cost.** Authors use an additional gesture to change structure and review
+the preview before saving.
+
+**Reopens when.** A future gesture can communicate the destination as clearly
+while preserving the preview, or Bryan prefers faster structure changes over
+explicit intent.
+
+**Evidence.** `research:202612/subtrack_outline_editing/subtrack_outline_editing__final.md`;
+`plan:202612/subtrack_schema_card.md`; bob-plugins `55df8bf8` (sibling-aware
+arrangement), `792706e2` (nested outline), and `faf4b1a6` (keyboard-first
+Parent picker).
+
 ## Album Fields Carry Descriptions {#album-fields-carry-descriptions}
 
 **Status:** Accepted
@@ -1579,6 +1611,46 @@ title bullet, or Bryan chooses a different drawer marker.
 ALL-CAPS recognition) and `bob-cli-ph.8` (Mac rendering and typing). See
 [Task Drawer](../reference/glossary.md#task-drawer) and [Capture Bullets Mirror The Task Block](#capture-bullets-mirror-the-task-block).
 
+## Empty Gap Bullets Track Unnoted Gaps {#empty-gap-bullets-track-unnoted-gaps}
+
+**Status:** Accepted
+
+Bob stores childless pin-only bullets for settled noteworthy gaps without changing ledger-derived measures.
+
+**Applies to.** bob-cli, bob-plugins, Bob Mac Capture, and the Bob vault.
+
+**Claim.** A childless `- **HHMM**` row in `## Gaps` is a Bob-owned, pin-only
+projection for a settled, unnoted gap at least `gaps.note_prompt` minutes long.
+It stores no range or duration; its geometry is read from the ledger. Empty
+bullets never count as noted, change span, tracked time, Gap Time, coverage, or
+Worked, suppress an offer, or enter Log Recall. Bob inserts, prunes, and
+re-pins childless bullets through the `bob capture`, `bob task reconcile`, and
+`bob gcal sync` daily-note writes; `bob gaps sync` is the explicit history
+writer. `gaps.track_empty: false` disables insertion. A bullet with text or
+children is human-authored prose and Bob does not delete or move it. Typing or
+using a note action transforms an empty bullet into a Gap Note in place. There
+is no automatic history backfill.
+
+**Why.** Since Gap Notes launched on 2026-12-03, Bryan noted 27 of 31 settled
+noteworthy gaps; the four misses were the largest (5h 10m total) and arose
+where the offer engine does not run or a client lost the prompt. A stored pin
+survives client failures and gives the user a cursor-addressable inventory,
+while all time measures remain derived from the ledger.
+
+**Rejected.** Painted-only ghosts, which disappear outside supported views;
+stored ranges or durations, which duplicate ledger geometry; storing the live
+tail; and automatic history backfill.
+
+**Cost.** Scaffolding rows share a prose section with authored notes. Raw edits
+can leave a short drift window until the next reconcile, and vault sync gains
+some row churn.
+
+**Reopens when.** Vault-sync conflicts appear in the first weeks, the bullets
+feel like homework, or Bryan wants `## Gaps` to be authored-only again.
+
+Evidence: `research:202612/unnoted_gap_inventory/unnoted_gap_inventory__final.md`;
+epic `bob-cli-v3`; implementation commits `ca29d5f0` and `93fc009e`.
+
 ## Ended Off-Clock Events Settle Into Closed Sessions {#ended-off-clock-events-settle}
 
 **Status:** Superseded in part by [Settled Events Fill Their Buffers](#settled-events-fill-their-buffers)
@@ -1876,7 +1948,7 @@ Superseded in part: named clock pins now record their same-named open placeholde
 
 ## Gap Notes Are Pin-Keyed Annotations {#gap-notes-are-pin-keyed-annotations}
 
-**Status:** Superseded in part by [Gap Notes Follow Their Stretch](#gap-notes-follow-their-stretch)
+**Status:** Superseded in part by [Gap Notes Follow Their Stretch](#gap-notes-follow-their-stretch), [Empty Gap Bullets Track Unnoted Gaps](#empty-gap-bullets-track-unnoted-gaps)
 
 Gap Notes store pin+phrase annotations, joined to ledger gaps at read time.
 
@@ -1912,6 +1984,8 @@ behavior.
 Evidence: `plan:202612/gap_notes.md`,
 `research:202612/gap_notes/gap_notes.md`, and the landed Gap Notes contract,
 conformance vectors, and cross-surface implementations.
+
+The sparse section may also hold Bob-owned empty bullets for unnoted gaps; see [Empty Gap Bullets Track Unnoted Gaps](#empty-gap-bullets-track-unnoted-gaps).
 
 ## Gap Notes Follow Their Stretch {#gap-notes-follow-their-stretch}
 
@@ -1951,7 +2025,7 @@ Evidence: `plan:202612/gap_notes_follow_their_stretch.md` and the
 
 ## Gap Time Is Read From The Ledger {#gap-time-is-read-from-the-ledger}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Empty Gap Bullets Track Unnoted Gaps](#empty-gap-bullets-track-unnoted-gaps)
 
 Bob computes span, tracked union, Gap Time, and coverage at read time.
 
@@ -1982,6 +2056,8 @@ longer represent timed sessions faithfully.
 
 Evidence: epic `bob-cli-s8`, plan `plan:202611/gap_time.md`, and the landed
 day-span implementation and conformance vectors.
+
+The rule that Bob writes no gap rows is partly retired for pin-only empty bullets; see [Empty Gap Bullets Track Unnoted Gaps](#empty-gap-bullets-track-unnoted-gaps).
 
 ## A Forced Sync Resets The Day {#gcal-force-resets-the-day}
 

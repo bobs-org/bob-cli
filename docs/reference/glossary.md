@@ -638,6 +638,17 @@ follows its gap through renumbering, a growing open tail, and later fills.
 Several pins may split one long gap; each owns the minutes up to the next.
 Indented children hold detail.
 
+An **empty gap bullet** is a column-0 `- **HHMM**` row in `## Gaps` with no text:
+Bob-owned scaffolding for a settled unnoted gap of at least `gaps.note_prompt`
+minutes (default 15; `gaps.track_empty` opts out). It stores no range or duration,
+never counts as noted, never wears a `◦` ring, never suppresses offers, and never
+enters Log Recall. Adding text — by card, keymap, `bob gaps note`, or typing on
+the line — turns it into a Gap Note in place. When a fill or edit covers its gap,
+shifts the start, or shrinks it below threshold, Bob silently re-pins or prunes a
+childless bullet; a row with text or children is human prose and is never deleted.
+It is not a skip marker, ghost widget, hand-typed blank for an authored write, or
+fill. See [Empty Gap Bullets Track Unnoted Gaps](../develop/decisions.md#empty-gap-bullets-track-unnoted-gaps).
+
 A Gap Note explains time; it never records it. Span, tracked time, Gap Time,
 coverage, and Worked are identical with or without notes. To record the time,
 fill the gap, usually with an [Off-Clock Pomodoro](#off-clock-pomodoro); the note card offers both.
@@ -1898,7 +1909,8 @@ One provenance slot reads Generated, or says truthfully that the
 page needs a refresh, is refreshing, could not refresh, or was edited by hand
 (with Restore). Records (nesting a section per subtrack on a chapter), Tracks,
 and read-only Properties cabinets stack above the field-walk rail at the
-card's floor. `=` opens the album Schema Card at this track's field; `＋ <noun>`
+card's floor. `=` opens the album Schema Card at this track's own choice (its
+field in view); `＋ <noun>`
 copies a capture draft seeded with this choice. For a nested choice, ancestor
 crumbs lead to parent tracks, and the walk rail's `↑` opens its parent while
 `[n` / `]n` stay among siblings.

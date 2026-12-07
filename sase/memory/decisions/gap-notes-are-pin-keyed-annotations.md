@@ -3,7 +3,9 @@ title: Gap Notes Are Pin-Keyed Annotations
 summary: Gap Notes store pin+phrase annotations, joined to ledger gaps at read time.
 metadata:
   status: superseded-in-part
-  superseded_by: "decisions:gap-notes-follow-their-stretch"
+  superseded_by:
+  - decisions:gap-notes-follow-their-stretch
+  - decisions:empty-gap-bullets-track-unnoted-gaps
 ---
 
 **Applies to.** bob-cli, bob-plugins, Bob Mac Capture, and every Gap Note
@@ -38,3 +40,5 @@ behavior.
 Evidence: `plan:202612/gap_notes.md`,
 `research:202612/gap_notes/gap_notes.md`, and the landed Gap Notes contract,
 conformance vectors, and cross-surface implementations.
+
+The sparse section may also hold Bob-owned empty bullets for unnoted gaps; see [[decisions:empty-gap-bullets-track-unnoted-gaps]].

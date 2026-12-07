@@ -2,7 +2,9 @@
 keyword: Gap Time Is Read From The Ledger
 summary: Bob computes span, tracked union, Gap Time, and coverage at read time.
 metadata:
-  status: accepted
+  status: superseded-in-part
+  superseded_by:
+  - decisions:empty-gap-bullets-track-unnoted-gaps
 ---
 
 **Applies to.** bob-cli and every Gap Time renderer.
@@ -32,3 +34,5 @@ longer represent timed sessions faithfully.
 
 Evidence: epic `bob-cli-s8`, plan `plan:202611/gap_time.md`, and the landed
 day-span implementation and conformance vectors.
+
+The rule that Bob writes no gap rows is partly retired for pin-only empty bullets; see [[decisions:empty-gap-bullets-track-unnoted-gaps]].
