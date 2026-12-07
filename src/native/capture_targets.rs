@@ -265,6 +265,15 @@ pub(crate) fn scan_capture_targets(bob_dir: &Path) -> CaptureTargetsReport {
 pub(crate) fn scan_capture_targets_for_completion(
     bob_dir: &Path,
 ) -> CaptureTargetsReport {
+    scan_capture_targets_read_only(bob_dir)
+}
+
+/// [`scan_capture_targets`] for read-only callers, such as `bob ref scan`
+/// planning: a valid snapshot cache still accelerates the scan, but a miss
+/// never persists a cache entry.
+pub(crate) fn scan_capture_targets_read_only(
+    bob_dir: &Path,
+) -> CaptureTargetsReport {
     scan_capture_targets_inner_with_cache_policy(
         bob_dir,
         SnapshotCachePolicy::ReadOnly,

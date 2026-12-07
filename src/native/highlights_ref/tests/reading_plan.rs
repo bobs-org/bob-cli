@@ -830,9 +830,20 @@ fn plan_inputs<'a>(
         base_status: base,
         marker_status: marker,
         frontmatter_status: frontmatter,
-        archive_source_open: archive_open,
+        archive_source_open: archive_open_stub(archive_open),
         confirmed_reading: None,
         resolver,
+    }
+}
+
+/// A `'static` lazy `archive_source_open` answering `open`.
+fn archive_open_stub(open: bool) -> &'static dyn Fn() -> bool {
+    static OPEN: fn() -> bool = || true;
+    static CLOSED: fn() -> bool = || false;
+    if open {
+        &OPEN
+    } else {
+        &CLOSED
     }
 }
 
@@ -1011,6 +1022,85 @@ fn plan_reopen_archived_inserts_into_source_parent() {
         }
     );
     assert!(!plan.refuse_status_parent_writes);
+}
+
+#[test]
+fn plan_archived_terminal_without_reopen_never_checks_source_parent() {
+    let task = located(
+        "done/sase_done.md",
+        'x',
+        Some("ref-stem"),
+        true,
+        Some("sase"),
+    );
+    let body = "# Stem\n\n![[done/sase_done#^ref-stem]]\n";
+    let resolver_calls = std::cell::Cell::new(0_usize);
+    let counting_resolver = |hint: &str| {
+        resolver_calls.set(resolver_calls.get() + 1);
+        stub_resolver(hint)
+    };
+    let source_checks = std::cell::Cell::new(0_usize);
+    let counting_source_open = || {
+        source_checks.set(source_checks.get() + 1);
+        true
+    };
+    let tasks = [task];
+    let mut inputs = plan_inputs(
+        true,
+        body,
+        &tasks,
+        Some("read"),
+        Some("read"),
+        Some("read"),
+        Some("read"),
+        &counting_resolver,
+        false,
+    );
+    inputs.archive_source_open = &counting_source_open;
+    let plan = super::plan_reading_task(inputs).expect("plan");
+    assert_ne!(plan.kind, super::ReadingTaskKind::Reopen);
+    assert_eq!(plan.action, super::ReadingTaskAction::NoWrite);
+    assert_eq!(
+        source_checks.get(),
+        0,
+        "a ref that does not reopen must not resolve its source parent"
+    );
+    assert_eq!(resolver_calls.get(), 0, "no parent resolution at all");
+}
+
+#[test]
+fn plan_reopen_checks_source_parent_exactly_once() {
+    let task = located(
+        "done/sase_done.md",
+        'x',
+        Some("ref-stem"),
+        true,
+        Some("sase"),
+    );
+    let body = "# Stem\n\n![[done/sase_done#^ref-stem]]\n";
+    let resolver = &stub_resolver as &dyn Fn(&str) -> TestResolverResult;
+    let source_checks = std::cell::Cell::new(0_usize);
+    let counting_source_open = || {
+        source_checks.set(source_checks.get() + 1);
+        true
+    };
+    let tasks = [task];
+    let mut inputs = plan_inputs(
+        true,
+        body,
+        &tasks,
+        Some("next"),
+        Some("read"),
+        Some("next"),
+        Some("next"),
+        resolver,
+        false,
+    );
+    inputs.archive_source_open = &counting_source_open;
+    let plan = super::plan_reading_task(inputs).expect("plan");
+    assert_eq!(plan.kind, super::ReadingTaskKind::Reopen);
+    assert_eq!(source_checks.get(), 1);
+    assert_eq!(plan.residence.as_deref(), Some("sase"));
 }
 
 #[test]

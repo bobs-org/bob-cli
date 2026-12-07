@@ -6,7 +6,6 @@ use crate::native::file_coordination::Coordination;
 use crate::native::highlights_ref::pdf_write_policy::{
     PdfWritePolicy, ReadingHoldMode,
 };
-use lopdf::{dictionary, Document, Object, Stream};
 use std::ffi::OsStr;
 use std::time::Duration;
 
@@ -56,55 +55,6 @@ fn write_session(
         coordinated_policy().with_reading_hold(hold),
         coordinator,
     )
-}
-
-fn write_pdf_with_marker(path: &Path, marker: &str, pad: bool) {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("create PDF parent");
-    }
-    let mut doc = Document::with_version("1.4");
-    if pad {
-        let _ = doc.add_object(dictionary! { "Dummy" => "pad" });
-    }
-    let pages_id = doc.new_object_id();
-    let content_id = doc.add_object(Stream::new(dictionary! {}, Vec::new()));
-    let annot_id = doc.add_object(dictionary! {
-        "Type" => "Annot",
-        "Subtype" => "Text",
-        "Rect" => vec![
-            Object::Integer(0),
-            Object::Integer(0),
-            Object::Integer(24),
-            Object::Integer(24),
-        ],
-        "Contents" => pdf_text_string(marker),
-    });
-    let page_id = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Parent" => pages_id,
-        "MediaBox" => vec![
-            Object::Integer(0),
-            Object::Integer(0),
-            Object::Integer(612),
-            Object::Integer(792),
-        ],
-        "Contents" => content_id,
-        "Annots" => vec![Object::Reference(annot_id)],
-    });
-    doc.set_object(
-        pages_id,
-        dictionary! {
-            "Type" => "Pages",
-            "Kids" => vec![Object::Reference(page_id)],
-            "Count" => 1,
-        },
-    );
-    let catalog_id = doc.add_object(dictionary! {
-        "Type" => "Catalog",
-        "Pages" => pages_id,
-    });
-    doc.trailer.set("Root", catalog_id);
-    doc.save(path).expect("write PDF");
 }
 
 fn attach_archive_history(bob: &Path, note: &Path, archive_bytes: &[u8]) {

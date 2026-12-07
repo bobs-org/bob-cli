@@ -836,16 +836,25 @@ fn plan_pdf_sync_v2(
     // Preliminary selection to size the reopen fallback: when the selected
     // task is archived-terminal, its source residence decides the reopen
     // parent. The planner re-selects internally; this only feeds
-    // `archive_source_open`.
+    // `archive_source_open`, which the planner evaluates only on a reopen,
+    // so `consulted_parent` records a parent read that really happened.
     let consulted_parent = std::cell::Cell::new(false);
+    let resolve_in_scan = |input: &str| {
+        consulted_parent.set(true);
+        parent_notes_mod::resolve_parent_in(
+            &config.bob_dir,
+            ctx.parent_candidates(&config.bob_dir),
+            input,
+        )
+    };
     let preliminary =
         ref_tasks_mod::select_for_ref(&candidates, &v1_hits, None);
-    let archive_source_open = match &preliminary.task {
+    let archive_source_open = || match &preliminary.task {
         Some(ref_tasks_mod::Selected::V2(located)) if located.archived => {
-            located.residence.as_deref().is_some_and(|route| {
-                consulted_parent.set(true);
-                parent_notes_mod::resolve_parent(&config.bob_dir, route).is_ok()
-            })
+            located
+                .residence
+                .as_deref()
+                .is_some_and(|route| resolve_in_scan(route).is_ok())
         }
         _ => false,
     };
@@ -886,12 +895,9 @@ fn plan_pdf_sync_v2(
         base_status: base_status.as_deref(),
         marker_status: marker_status.as_deref(),
         frontmatter_status: frontmatter_status.as_deref(),
-        archive_source_open,
+        archive_source_open: &archive_source_open,
         confirmed_reading,
-        resolver: &|hint| {
-            consulted_parent.set(true);
-            parent_notes_mod::resolve_parent(&config.bob_dir, hint)
-        },
+        resolver: &resolve_in_scan,
     })?;
     // Eligibility from the merged projection before the reading-task signal,
     // mirroring the v1 path: an open merged status before the signal keeps

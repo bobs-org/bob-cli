@@ -644,24 +644,65 @@ impl PlanDependencyObservations {
     }
 }
 
-/// Shared per-scan planning context: one immutable locator index plus the
-/// invocation date. Built once after intake, shared across scoped planning
-/// threads; planning never mutates it.
+/// Shared per-scan planning context: one immutable locator index, the
+/// invocation date, and the lazily scanned reading-task parent candidates.
+/// Built once after intake, shared across scoped planning threads; planning
+/// never mutates the vault through it. Every refresh or rebuild builds a
+/// fresh context, so it starts with an empty candidate cache and sees the
+/// vault's current parents.
 #[derive(Debug)]
 pub(super) struct ScanContext {
     pub(super) index: crate::native::ref_tasks::RefTaskIndex,
     pub(super) invocation_date: String,
+    /// Filled on first use by [`ScanContext::parent_candidates`]; a scan
+    /// whose plans never resolve a parent never scans the vault root.
+    parent_candidates:
+        std::sync::OnceLock<Vec<crate::native::parent_notes::ParentCandidate>>,
+    /// Test-only count of candidate scans this context ran, for the
+    /// at-most-once-per-scan scaling guard.
+    #[cfg(test)]
+    parent_candidate_scans: std::sync::atomic::AtomicUsize,
 }
 
 impl ScanContext {
     pub(super) fn build(config: &Config) -> Self {
+        Self::build_on(config, current_local_date())
+    }
+
+    /// [`ScanContext::build`] pinned to an already chosen invocation date,
+    /// so a refresh or rebuild keeps the scan's date. The parent-candidate
+    /// cache always starts empty.
+    pub(super) fn build_on(config: &Config, invocation_date: String) -> Self {
         Self {
             index: crate::native::ref_tasks::RefTaskIndex::build(
                 &config.bob_dir,
                 &config.ref_dir,
             ),
-            invocation_date: current_local_date(),
+            invocation_date,
+            parent_candidates: std::sync::OnceLock::new(),
+            #[cfg(test)]
+            parent_candidate_scans: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    /// Reading-task parent candidates, scanned read-only at most once per
+    /// context. Concurrent planners block on the first scan and share it.
+    pub(super) fn parent_candidates(
+        &self,
+        bob_dir: &Path,
+    ) -> &[crate::native::parent_notes::ParentCandidate] {
+        self.parent_candidates.get_or_init(|| {
+            #[cfg(test)]
+            self.parent_candidate_scans
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            crate::native::parent_notes::parent_candidates_read_only(bob_dir)
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn parent_candidate_scans(&self) -> usize {
+        self.parent_candidate_scans
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 

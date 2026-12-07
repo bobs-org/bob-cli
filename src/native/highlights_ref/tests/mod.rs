@@ -113,12 +113,66 @@ fn test_png_bytes(
     bytes
 }
 
+/// One-page PDF whose single text annotation carries `marker`; `pad`
+/// shifts object numbers so two writes of one marker differ in bytes.
+fn write_pdf_with_marker(path: &Path, marker: &str, pad: bool) {
+    use lopdf::{dictionary, Document, Object, Stream};
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create PDF parent");
+    }
+    let mut doc = Document::with_version("1.4");
+    if pad {
+        let _ = doc.add_object(dictionary! { "Dummy" => "pad" });
+    }
+    let pages_id = doc.new_object_id();
+    let content_id = doc.add_object(Stream::new(dictionary! {}, Vec::new()));
+    let annot_id = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Text",
+        "Rect" => vec![
+            Object::Integer(0),
+            Object::Integer(0),
+            Object::Integer(24),
+            Object::Integer(24),
+        ],
+        "Contents" => pdf_text_string(marker),
+    });
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![
+            Object::Integer(0),
+            Object::Integer(0),
+            Object::Integer(612),
+            Object::Integer(792),
+        ],
+        "Contents" => content_id,
+        "Annots" => vec![Object::Reference(annot_id)],
+    });
+    doc.set_object(
+        pages_id,
+        dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        },
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    doc.save(path).expect("write PDF");
+}
+
 mod audio;
 mod continuations;
 mod highlight_identity;
 mod image_notes;
 mod marker;
 mod marker_write;
+mod parent_once;
 mod projection;
 mod publish;
 mod reading_execute;

@@ -1469,3 +1469,86 @@ fn v2_ready_parent_accepts_default_follow_up() {
         "ready v2 default follow-up should file into the parent with a full-path backlink:\n{parent_contents}"
     );
 }
+
+/// Every `snapshot-facts.json` under one isolated cache home, with its
+/// exact contents (the envelope is JSON, so a mismatch diffs readably).
+fn snapshot_cache_files(
+    cache_home: &std::path::Path,
+) -> Vec<(std::path::PathBuf, String)> {
+    let root = cache_home.join("bob-cli/vault-cache");
+    let mut files = Vec::new();
+    for entry in fs::read_dir(&root).into_iter().flatten().flatten() {
+        let path = entry.path().join("snapshot-facts.json");
+        if let Ok(bytes) = fs::read(&path) {
+            let text = String::from_utf8(bytes).expect("UTF-8 cache envelope");
+            files.push((path, text));
+        }
+    }
+    files.sort();
+    files
+}
+
+fn age_markdown(path: &std::path::Path) {
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .expect("open note to set mtime")
+        .set_times(fs::FileTimes::new().set_modified(
+            std::time::SystemTime::now() - std::time::Duration::from_secs(10),
+        ))
+        .expect("set note mtime outside the cache's racy window");
+}
+
+#[test]
+fn dry_run_scan_leaves_the_vault_snapshot_cache_byte_identical() {
+    let (temp, vault) = scan_vault("bob-cli-scan-integration-dry-cache");
+    let cache_home = temp.path().join("cache");
+    let parent_note = vault.join("obsidian.md");
+    write_area_note(&parent_note, "Obsidian");
+    // A birth resolves its parent, so planning scans parent candidates.
+    write_highlights_pdf(
+        &vault.join("lib/alpha.pdf"),
+        "- status: wip\n- parent: obsidian\n",
+    );
+    age_markdown(&parent_note);
+
+    // Warm the snapshot cache through a writer, then add a note it has not
+    // seen: a writable snapshot load would now persist a new envelope.
+    let warm = bob_command()
+        .args(["capture-targets", "-f", "json"])
+        .env("BOB_DIR", &vault)
+        .env("XDG_CACHE_HOME", &cache_home)
+        .env_remove("BOB_NO_CACHE")
+        .output()
+        .expect("warm the snapshot cache");
+    assert_success(&warm);
+    let warmed = snapshot_cache_files(&cache_home);
+    assert_eq!(warmed.len(), 1, "capture-targets warms one snapshot cache");
+    let late_note = vault.join("zeta.md");
+    write_area_note(&late_note, "Zeta");
+    age_markdown(&late_note);
+
+    let output = bob_command()
+        .args(["ref", "scan", "-d", "-f", "json"])
+        .env("BOB_DIR", &vault)
+        .env("BOB_NOW", PINNED_NOW)
+        .env("XDG_CACHE_HOME", &cache_home)
+        .env_remove("BOB_NO_CACHE")
+        .output()
+        .expect("dry-run scan");
+    assert_success(&output);
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        report.contains("ref/alpha.md"),
+        "the dry run should plan the birth:\n{report}"
+    );
+    assert!(
+        !vault.join("ref/alpha.md").exists(),
+        "a dry run writes no note"
+    );
+    assert_eq!(
+        snapshot_cache_files(&cache_home),
+        warmed,
+        "a dry-run scan must not rewrite the vault snapshot cache"
+    );
+}

@@ -34,7 +34,40 @@ pub(crate) struct ParentCandidate {
 /// The capture-target set, in capture-targets order. Notebooks never
 /// become task parents, so both record folders and notebooks stay out.
 pub(crate) fn parent_candidates(bob_dir: &Path) -> Vec<ParentCandidate> {
-    capture_targets::scan_capture_targets(bob_dir)
+    candidates_from_report(capture_targets::scan_capture_targets(bob_dir))
+}
+
+/// [`parent_candidates`] for read-only planning (`bob ref scan`): the same
+/// set, but a snapshot-cache miss never persists a cache entry, so a dry
+/// run leaves the vault cache untouched.
+pub(crate) fn parent_candidates_read_only(
+    bob_dir: &Path,
+) -> Vec<ParentCandidate> {
+    candidates_from_report(capture_targets::scan_capture_targets_read_only(
+        bob_dir,
+    ))
+}
+
+#[cfg(test)]
+thread_local! {
+    static CANDIDATE_SCANS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Test-only count of parent-candidate scans (writable or read-only) run
+/// on the calling thread, so scaling guards see every vault-root scan,
+/// including ones that bypass a per-scan cache.
+#[cfg(test)]
+pub(crate) fn candidate_scans_on_this_thread() -> usize {
+    CANDIDATE_SCANS.with(std::cell::Cell::get)
+}
+
+fn candidates_from_report(
+    report: capture_targets::CaptureTargetsReport,
+) -> Vec<ParentCandidate> {
+    #[cfg(test)]
+    CANDIDATE_SCANS.with(|scans| scans.set(scans.get() + 1));
+    report
         .targets
         .into_iter()
         .filter(|target| {

@@ -80,7 +80,7 @@ pub(super) struct BirthParent {
 /// with the warning child; the caller never guesses a residence.
 ///
 /// The resolver is injected so tests stay vault-free; the scan entrypoint
-/// passes `|hint| resolve_parent(&config.bob_dir, hint)`.
+/// resolves against the scan's cached candidates with `resolve_parent_in`.
 pub(super) fn resolve_birth_parent(
     hint: &str,
     resolver: &dyn Fn(&str) -> std::result::Result<ResolvedParent, ParentError>,
@@ -326,7 +326,8 @@ pub(super) fn v2_task_status_signal(
 /// Destination for a deliberate archive reopen: the archive's source parent
 /// when it still accepts work, else the inbox fallback with the warning
 /// child. `source_route` is the archived residence (already a route);
-/// `source_open` comes from the caller checking `parent_candidates`.
+/// `source_open` comes from the caller resolving that route against the
+/// scan's parent candidates, which only the reopen branch asks for.
 pub(super) fn plan_reopen_destination(
     source_route: Option<&str>,
     source_open: bool,
@@ -534,7 +535,9 @@ pub(super) struct ReadingTaskPlan {
 
 /// Pure inputs to [`plan_reading_task`]. Statuses are the parent-free
 /// `status` values; `archive_source_open` tells whether the archived
-/// residence's source parent still accepts work. `confirmed_reading` is the
+/// residence's source parent still accepts work. It is evaluated lazily,
+/// only when the plan reopens an archived task, so planning a ref that
+/// does not reopen never resolves parents. `confirmed_reading` is the
 /// lineage-derived reading for birth and reopen inserts (`None` keeps
 /// ordinary behavior).
 pub(super) struct ReadingTaskPlanInputs<'a> {
@@ -549,7 +552,7 @@ pub(super) struct ReadingTaskPlanInputs<'a> {
     pub base_status: Option<&'a str>,
     pub marker_status: Option<&'a str>,
     pub frontmatter_status: Option<&'a str>,
-    pub archive_source_open: bool,
+    pub archive_source_open: &'a dyn Fn() -> bool,
     pub confirmed_reading: Option<ReadingIdentity>,
     pub resolver:
         &'a dyn Fn(&str) -> std::result::Result<ResolvedParent, ParentError>,
@@ -687,7 +690,7 @@ fn plan_existing_task(
     if signal.reopen {
         let parent = plan_reopen_destination(
             located.residence.as_deref(),
-            inputs.archive_source_open,
+            (inputs.archive_source_open)(),
         );
         // A reopen never reuses the archived task's old residence: the
         // projected/destination residence, follow-ups, frontmatter parent,

@@ -427,14 +427,10 @@ pub(super) fn reset_prepared_finalization(prepared: &mut PreparedFullScan) {
 pub(super) fn classify_prepared_scan(
     prepared: &PreparedFullScan,
 ) -> Result<ScanChange> {
-    let fresh_index = crate::native::ref_tasks::RefTaskIndex::build(
-        &prepared.config.bob_dir,
-        &prepared.config.ref_dir,
+    let fresh_ctx = ScanContext::build_on(
+        &prepared.config,
+        prepared.invocation_date.clone(),
     );
-    let fresh_ctx = ScanContext {
-        index: fresh_index,
-        invocation_date: prepared.invocation_date.clone(),
-    };
     let mut current = capture_scan_evidence(
         &prepared.config,
         &prepared.pdfs,
@@ -1100,13 +1096,7 @@ fn prepare_from_inputs_once(
     let mut pre_evidence = capture_pre_scan_evidence(config, &pdfs, &intake)?;
     scan_test::pause("after_snapshot");
     let ctx = match invocation_date {
-        Some(invocation_date) => ScanContext {
-            index: crate::native::ref_tasks::RefTaskIndex::build(
-                &config.bob_dir,
-                &config.ref_dir,
-            ),
-            invocation_date,
-        },
+        Some(invocation_date) => ScanContext::build_on(config, invocation_date),
         None => ScanContext::build(config),
     };
     pre_evidence.candidates = candidates_by_pdf(config, &pdfs, &ctx);
@@ -1151,13 +1141,7 @@ fn prepare_from_inputs_once(
     scan_test::pause("before_evidence");
     let mut evidence =
         capture_scan_evidence(config, &pdfs, &intake, &plan_outcomes, &ctx)?;
-    let fresh_ctx = ScanContext {
-        index: crate::native::ref_tasks::RefTaskIndex::build(
-            &config.bob_dir,
-            &config.ref_dir,
-        ),
-        invocation_date: invocation_date.clone(),
-    };
+    let fresh_ctx = ScanContext::build_on(config, invocation_date.clone());
     evidence.candidates = candidates_by_pdf(config, &pdfs, &fresh_ctx);
     evidence.index_rest_fingerprint = index_rest_fingerprint(&fresh_ctx);
     evidence.planned_pdfs = planned_pdfs_from_membership(
@@ -1560,13 +1544,10 @@ pub(super) fn refresh_prepared_once(
     // Let adversarial tests place a second edit after stale detection but
     // before this pass captures its fresh input baseline.
     scan_test::pause("before_refresh");
-    let ctx = ScanContext {
-        index: crate::native::ref_tasks::RefTaskIndex::build(
-            &prepared.config.bob_dir,
-            &prepared.config.ref_dir,
-        ),
-        invocation_date: prepared.invocation_date.clone(),
-    };
+    let ctx = ScanContext::build_on(
+        &prepared.config,
+        prepared.invocation_date.clone(),
+    );
     let mut pre = capture_scan_evidence(
         &prepared.config,
         &prepared.pdfs,
@@ -1685,13 +1666,10 @@ pub(super) fn refresh_prepared_once(
     // Read the shared index again after finalization. If it changed while
     // drafts were being refreshed, the next pass will re-finalize against
     // the current index without accepting stale reservations.
-    let post_ctx = ScanContext {
-        index: crate::native::ref_tasks::RefTaskIndex::build(
-            &prepared.config.bob_dir,
-            &prepared.config.ref_dir,
-        ),
-        invocation_date: prepared.invocation_date.clone(),
-    };
+    let post_ctx = ScanContext::build_on(
+        &prepared.config,
+        prepared.invocation_date.clone(),
+    );
     let mut post = capture_scan_evidence(
         &prepared.config,
         &prepared.pdfs,
@@ -1871,13 +1849,10 @@ pub(super) fn integrate_intake_plans(
         return Ok(());
     }
     reset_prepared_finalization(prepared);
-    let ctx = ScanContext {
-        index: crate::native::ref_tasks::RefTaskIndex::build(
-            &prepared.config.bob_dir,
-            &prepared.config.ref_dir,
-        ),
-        invocation_date: prepared.invocation_date.clone(),
-    };
+    let ctx = ScanContext::build_on(
+        &prepared.config,
+        prepared.invocation_date.clone(),
+    );
     let new_outcomes =
         plan_pdfs(&prepared.config, &new_pdfs, options, jobs, &ctx);
     for outcome in &new_outcomes {
@@ -2791,13 +2766,7 @@ mod tests {
         plan.marker.source_pdf_sha256 = real_hash.clone();
         plan.stable_metadata.source_pdf_sha256 = real_hash;
         let outcomes = vec![ScanPlanOutcome::Planned(Box::new(plan))];
-        let ctx = ScanContext {
-            index: crate::native::ref_tasks::RefTaskIndex::build(
-                &config.bob_dir,
-                &config.ref_dir,
-            ),
-            invocation_date: "2026-11-17".to_string(),
-        };
+        let ctx = ScanContext::build_on(&config, "2026-11-17".to_string());
         let evidence = capture_scan_evidence(
             &config,
             std::slice::from_ref(&pdf),
@@ -2863,13 +2832,7 @@ mod tests {
         plan.marker.source_pdf_sha256 = real_hash.clone();
         plan.stable_metadata.source_pdf_sha256 = real_hash;
         let outcomes = vec![ScanPlanOutcome::Planned(Box::new(plan))];
-        let ctx = ScanContext {
-            index: crate::native::ref_tasks::RefTaskIndex::build(
-                &config.bob_dir,
-                &config.ref_dir,
-            ),
-            invocation_date: "2026-11-17".to_string(),
-        };
+        let ctx = ScanContext::build_on(&config, "2026-11-17".to_string());
         let evidence = capture_scan_evidence(
             &config,
             std::slice::from_ref(&pdf),
@@ -2951,13 +2914,7 @@ mod tests {
                 std::slice::from_ref(&pdf),
                 &[],
                 &[],
-                &ScanContext {
-                    index: crate::native::ref_tasks::RefTaskIndex::build(
-                        &config.bob_dir,
-                        &config.ref_dir,
-                    ),
-                    invocation_date: "2026-11-17".to_string(),
-                },
+                &ScanContext::build_on(&config, "2026-11-17".to_string()),
             )
             .expect("capture evidence"),
             refresh_budget: ScanRefreshBudget::default(),
@@ -3429,13 +3386,7 @@ mod tests {
         plan_b
             .routed_intents
             .push(routed_intent(dest.clone(), pdf_b.clone()));
-        let ctx = ScanContext {
-            index: crate::native::ref_tasks::RefTaskIndex::build(
-                &config.bob_dir,
-                &config.ref_dir,
-            ),
-            invocation_date: "2026-11-17".to_string(),
-        };
+        let ctx = ScanContext::build_on(&config, "2026-11-17".to_string());
         let evidence = capture_scan_evidence(
             &config,
             &[pdf_a.clone(), pdf_b.clone()],
