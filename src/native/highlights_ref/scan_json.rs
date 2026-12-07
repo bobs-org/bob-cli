@@ -157,6 +157,14 @@ pub(super) struct ScanJsonHold {
     message: String,
 }
 
+/// Scoped-scan selector in the JSON envelope. Absent means full library,
+/// which is also true of every older bob.
+#[derive(Debug, Clone, Serialize)]
+pub(super) struct ScanJsonScope {
+    kind: &'static str,
+    pdfs: Vec<String>,
+}
+
 /// Success and partial-failure envelope. Field order is the contract.
 #[derive(Debug, Clone, Serialize)]
 pub(super) struct ScanReportEnvelope {
@@ -166,6 +174,8 @@ pub(super) struct ScanReportEnvelope {
     generated_at: String,
     mode: &'static str,
     write_pdfs: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<ScanJsonScope>,
     hook: ScanJsonHook,
     intake: Vec<ScanJsonIntakeMove>,
     summary: ScanJsonSummary,
@@ -200,6 +210,8 @@ struct ScanErrorEnvelope {
     generated_at: String,
     mode: &'static str,
     write_pdfs: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<ScanJsonScope>,
     intake: Vec<ScanJsonIntakeMove>,
     error: ScanErrorBody,
     intake_only: bool,
@@ -214,6 +226,28 @@ fn scan_vault_relative(config: &Config, path: &Path) -> String {
     path.strip_prefix(&config.bob_dir)
         .map(|relative| relative.to_string_lossy().replace('\\', "/"))
         .unwrap_or_else(|_| path.to_string_lossy().into_owned())
+}
+
+/// Scoped-scan `scope` object for the JSON envelope, or `None` for a full
+/// scan (which omits the field, byte-identical to every older bob).
+pub(super) fn scan_scope_for_envelope(
+    config: &Config,
+    scope: &ScanScope,
+) -> Option<ScanJsonScope> {
+    match scope {
+        ScanScope::Library => None,
+        ScanScope::Pdfs(pdfs) => {
+            let mut relative = pdfs
+                .iter()
+                .map(|pdf| scan_vault_relative(config, pdf))
+                .collect::<Vec<_>>();
+            relative.sort();
+            Some(ScanJsonScope {
+                kind: "pdfs",
+                pdfs: relative,
+            })
+        }
+    }
 }
 
 /// Take the shared vault-maintenance lock (`bob_sync.lock`) that a
@@ -367,8 +401,10 @@ pub(super) fn scan_library_json(
     jobs: usize,
     no_hooks: bool,
     attended: bool,
+    scope: ScanScope,
 ) -> i32 {
     let mode = if options.dry_run { "dry_run" } else { "write" };
+    let scope_envelope = scan_scope_for_envelope(config, &scope);
 
     let applied = match apply_full_scan(
         config,
@@ -377,6 +413,7 @@ pub(super) fn scan_library_json(
         no_hooks,
         attended,
         HookMode::Json,
+        scope,
     ) {
         Ok(applied) => applied,
         Err(err) => {
@@ -391,6 +428,7 @@ pub(super) fn scan_library_json(
                 config,
                 options,
                 mode,
+                scope_envelope,
                 &err.intake,
                 err.completed_intake,
                 &err.error,
@@ -400,11 +438,14 @@ pub(super) fn scan_library_json(
     };
 
     let resolved_hook = applied.hook.clone();
+    let effective_no_hooks = no_hooks || applied.prepared.scope.is_scoped();
     let hook = scan_hook_for_envelope(
-        no_hooks,
+        effective_no_hooks,
         options.dry_run,
         resolved_hook.as_ref(),
     );
+    let scope_envelope =
+        scan_scope_for_envelope(config, &applied.prepared.scope);
     if applied.acquired_writer_lock {
         let line = applied
             .receipt_line
@@ -492,6 +533,7 @@ pub(super) fn scan_library_json(
             config,
             options,
             mode,
+            scope_envelope,
             hook,
             &intake,
             counts,
@@ -534,6 +576,7 @@ pub(super) fn scan_library_json(
         config,
         options,
         mode,
+        scope_envelope,
         hook,
         &intake,
         counts,
@@ -803,11 +846,13 @@ pub(super) fn write_scan_envelope_line(
         &prepared.plan_outcomes,
         write_outcomes,
     );
+    let effective_no_hooks = no_hooks || prepared.scope.is_scoped();
     render_scan_report_envelope(
         plan_failures == 0 && write_failures == 0,
         "write",
         options.write_pdf,
-        scan_hook_for_envelope(no_hooks, options.dry_run, hook),
+        scan_scope_for_envelope(config, &prepared.scope),
+        scan_hook_for_envelope(effective_no_hooks, options.dry_run, hook),
         intake_moves(config, &prepared.intake),
         scan_summary_json(
             &counts,
@@ -850,6 +895,7 @@ pub(super) fn render_scan_report_envelope(
     ok: bool,
     mode: &'static str,
     write_pdfs: bool,
+    scope: Option<ScanJsonScope>,
     hook: ScanJsonHook,
     intake: Vec<ScanJsonIntakeMove>,
     summary: ScanJsonSummary,
@@ -868,6 +914,7 @@ pub(super) fn render_scan_report_envelope(
         generated_at: generated_at(),
         mode,
         write_pdfs,
+        scope,
         hook,
         intake,
         summary,
@@ -891,6 +938,7 @@ fn print_scan_report_envelope(
     config: &Config,
     options: SyncOptions,
     mode: &'static str,
+    scope: Option<ScanJsonScope>,
     hook: ScanJsonHook,
     intake: &[IntakeMove],
     counts: ScanCounts,
@@ -908,6 +956,7 @@ fn print_scan_report_envelope(
         ok,
         mode,
         options.write_pdf,
+        scope,
         hook,
         intake_moves(config, intake),
         scan_summary_json(&counts, pdf_count, failure_count),
@@ -933,6 +982,7 @@ fn print_scan_error_envelope(
     config: &Config,
     options: SyncOptions,
     mode: &'static str,
+    scope: Option<ScanJsonScope>,
     intake: &[IntakeMove],
     completed_intake: usize,
     error: &CommandError,
@@ -942,6 +992,7 @@ fn print_scan_error_envelope(
         config,
         options,
         mode,
+        scope,
         intake_moves(config, &intake[..completed_intake.min(intake.len())]),
         error,
         false,
@@ -953,6 +1004,7 @@ fn emit_scan_error_envelope(
     config: &Config,
     options: SyncOptions,
     mode: &'static str,
+    scope: Option<ScanJsonScope>,
     intake: Vec<ScanJsonIntakeMove>,
     error: &CommandError,
     intake_only: bool,
@@ -962,6 +1014,7 @@ fn emit_scan_error_envelope(
         config,
         options,
         mode,
+        scope,
         intake,
         error,
         intake_only,
@@ -979,6 +1032,7 @@ pub(super) fn render_scan_error_envelope(
     config: &Config,
     options: SyncOptions,
     mode: &'static str,
+    scope: Option<ScanJsonScope>,
     intake: Vec<ScanJsonIntakeMove>,
     error: &CommandError,
     intake_only: bool,
@@ -991,6 +1045,7 @@ pub(super) fn render_scan_error_envelope(
         generated_at: generated_at(),
         mode,
         write_pdfs: options.write_pdf,
+        scope,
         intake,
         error: ScanErrorBody {
             code,
@@ -1113,6 +1168,7 @@ pub(super) fn scan_intake_only_json(config: &Config, dry_run: bool) -> i32 {
                 config,
                 options,
                 mode,
+                None,
                 Vec::new(),
                 &error,
                 true,
@@ -1274,6 +1330,7 @@ pub(super) fn render_intake_only_envelope(
         ok,
         mode,
         false,
+        None,
         ScanJsonHook {
             status: "skipped",
             command: None,

@@ -606,6 +606,7 @@ pub(super) fn print_concise_scan_plan_report(
     pdf_count: usize,
     plan_failure_count: usize,
     styler: &Styler,
+    scoped: bool,
 ) {
     let lines = plan_outcomes
         .iter()
@@ -629,6 +630,7 @@ pub(super) fn print_concise_scan_plan_report(
             plan_failure_count,
             "none",
             styler,
+            scoped,
         )
     );
     print_reading_summary_lines(
@@ -645,6 +647,7 @@ pub(super) fn print_concise_scan_write_report(
     plan_failure_count: usize,
     write_failure_count: usize,
     styler: &Styler,
+    scoped: bool,
 ) {
     let mut write_index = 0usize;
     let mut lines = Vec::new();
@@ -689,6 +692,7 @@ pub(super) fn print_concise_scan_write_report(
             plan_failure_count + write_failure_count,
             write_summary_from_reports(reports),
             styler,
+            scoped,
         )
     );
     let planned: Vec<&PdfSyncPlan> = plan_outcomes
@@ -1277,10 +1281,12 @@ pub(super) fn scan_summary_line(
     failure_count: usize,
     writes: &str,
     styler: &Styler,
+    scoped: bool,
 ) -> String {
     let separator = styler.separator();
+    let scoped_suffix = if scoped { " (scoped)" } else { "" };
     let mut summary = format!(
-        "{} {pdf_noun} {separator} {} created {separator} {} updated {separator} {} unchanged {separator} {} {marker_noun} {separator} {} {task_noun}",
+        "{} {pdf_noun}{scoped_suffix} {separator} {} created {separator} {} updated {separator} {} unchanged {separator} {} {marker_noun} {separator} {} {task_noun}",
         pdf_count,
         counts.creates,
         counts.updates,

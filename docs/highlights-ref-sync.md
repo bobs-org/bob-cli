@@ -143,7 +143,7 @@ Available commands:
 bob ref create <TARGET>... [-A|--author NAME] [-a|--audio PATH] [-b|--bob-dir PATH] [-C|--closed] [-d|--dry-run] [-f|--force] [-H|--html FILE] [-i|--include-id] [-k|--keep-intake] [-l|--lib-dir PATH] [-L|--listen] [-M|--plain] [-N|--name STEM] [-n|--no-audio] [-o|--output PDF] [-P|--parent NOTE] [-p|--published DATE] [-r|--ref-dir PATH] [-S|--section HEADING]... [-s|--status STATUS] [-T|--title TITLE] [-t|--ref-type DIR] [-x|--xlib-dir PATH]
 bob ref doctor [-b|--bob-dir PATH] [-l|--lib-dir PATH] [-n|--no-hooks] [-r|--ref-dir PATH] [-x|--xlib-dir PATH]
 bob ref marker <pdf> [-b|--bob-dir PATH] [-l|--lib-dir PATH] [-r|--ref-dir PATH] [-x|--xlib-dir PATH]
-bob ref scan [-b|--bob-dir PATH] [-d|--dry-run] [-f|--format human|json] [-j|--jobs N] [-l|--lib-dir PATH] [-n|--no-hooks] [-r|--ref-dir PATH] [-v|--verbose] [-w|--write-pdfs] [-x|--xlib-dir PATH]
+bob ref scan [-a|--attended] [-b|--bob-dir PATH] [-d|--dry-run] [-f|--format human|json] [-i|--intake-only] [-j|--jobs N] [-l|--lib-dir PATH] [-n|--no-hooks] [-p|--pdf PATH]... [-r|--ref-dir PATH] [-v|--verbose] [-w|--write-pdfs] [-x|--xlib-dir PATH]
 bob ref sync <pdf> [-b|--bob-dir PATH] [-d|--dry-run] [-l|--lib-dir PATH] [-p|--prefer marker|frontmatter] [-r|--ref-dir PATH] [-w|--write-pdf] [-x|--xlib-dir PATH]
 ```
 
@@ -1151,6 +1151,27 @@ Typical order: `bob ref create` files the reference itself; `bob ref scan -i`
 drains whatever `create` had to queue; the full `bob ref scan` is the
 annotation sync (and repair) pass for PDFs that already live in `lib/`.
 
+### Scoped scan
+
+`bob ref scan -p <PATH>...` (`--pdf`) scans only the named library PDFs.
+The flag is repeatable; each path is resolved like `sync`/`marker` (cwd,
+`~`, symlinked directories rebased onto `lib/`/`xlib/`) and must land under
+the configured `lib_dir` as an existing regular `.pdf` file. Any other path
+fails the whole run before any lock or hook with coded error
+`pdf_not_in_library` (exit 1): outside the library, under `xlib/` (hint:
+queued intake is filed by `bob ref scan` or `bob ref scan -i`), missing, or
+not a PDF. `-p` conflicts with `-i` (usage error, exit 2).
+
+A scoped run plans, locks, and writes only the named PDFs. It skips the
+pre-scan hook (the envelope reports `hook.status: "skipped"` the same way
+`-n` does) and never walks `xlib/`, files intake, or updates intake health.
+Output-collision validation still catches a selected PDF whose ref note
+collides with another library PDF by listing `lib/` names (no byte reads).
+A scoped scan never opens or hashes an unselected PDF's bytes. The
+vault-Markdown baseline and `RefTaskIndex` stay vault-wide. Human output is
+the same except the concise summary line carries a ` (scoped)` qualifier;
+full-scan output stays byte-identical.
+
 ### JSON output
 
 `bob ref scan -f json` (equivalently `--format json`) prints the same scan as
@@ -1171,7 +1192,7 @@ queued in `queued`.
 
 A successful or partially failed scan prints this envelope (field order is
 fixed: `ok`, `schema_version`, `command`, `generated_at`, `mode`,
-`write_pdfs`, `hook`, `intake`, `summary`, `notes`, `failures`,
+`write_pdfs`, `scope`, `hook`, `intake`, `summary`, `notes`, `failures`,
 `intake_only`, `queued`, optional `preview_holds`, optional `parent_reverts`, `held`):
 
 | Field | Meaning |
@@ -1182,7 +1203,8 @@ fixed: `ok`, `schema_version`, `command`, `generated_at`, `mode`,
 | `generated_at` | Local-time stamp, pinned by `BOB_NOW` in tests |
 | `mode` | `"write"` or `"dry_run"` |
 | `write_pdfs` | Whether `-w` was given |
-| `hook.status` | `"ran"`, `"would_run"` (dry run), `"skipped"` (`--no-hooks` or an empty override), or `"none"` (not configured) |
+| `scope` | Present only for a scoped run as `{"kind":"pdfs","pdfs":["lib/…/x.pdf",…]}` with vault-relative paths; absent means full library (true of every older bob). `summary.pdfs` counts the scoped PDFs |
+| `hook.status` | `"ran"`, `"would_run"` (dry run), `"skipped"` (`--no-hooks`, a scoped run, or an empty override), or `"none"` (not configured) |
 | `hook.command` | The hook command, or `null` when none is configured |
 | `intake` | PDF intake moves as vault-relative `from`/`to` pairs in move order; sidecar and audio moves are not listed |
 | `summary` | `pdfs`, `created`, `updated`, `unchanged`, `markers`, `tasks`, `failures`, `held`: the same counts the human summary line prints (`held` is always last) |
@@ -1207,9 +1229,11 @@ fixed: `ok`, `schema_version`, `command`, `generated_at`, `mode`,
 | `held` | PDFs held instead of written, always last and `[]` for dry runs: `{pdf, note, title, reason, message}` with vault-relative `pdf`/`note`, a stable `reason` slug (`editor_active`, `coordination_timeout`, `marker_changed`, `replaced_capture`, `dirty_targets`), and the same message the human `held` line prints. `dirty_targets` lists rejected vault-relative paths and ends with `retrying next scan`. The error envelope has no `held` field |
 
 A hard failure prints the error envelope instead (`ok`, `schema_version`,
-`command`, `generated_at`, `mode`, `write_pdfs`, `intake`, `error`,
+`command`, `generated_at`, `mode`, `write_pdfs`, `scope`, `intake`, `error`,
 `intake_only`, `queued`), where `intake` lists any moves that already happened
-before the failure. `queued` is always `[]` there.
+before the failure. `queued` is always `[]` there. `scope` is present only for
+a scoped run (same shape as above) and absent for a full scan; a
+`pdf_not_in_library` selector failure omits it.
 `error.hint` is a string or `null`; `error.paths` is always an array of
 vault-relative paths. Exit codes: 0 means `ok: true`, including all-held
 writing scans; 1 means per-PDF failures (the full envelope above, `ok: false`)
@@ -1227,6 +1251,7 @@ contract migration.
 | `hook_failed` | The pre-scan hook failed to spawn or exited non-zero |
 | `intake_collision` | An intake destination already exists (`paths`: the colliding destinations). Discovered during unlocked planning this is a prelock failure and leaves the receipt untouched; discovered after the writer lock is held it writes the error receipt |
 | `output_collision` | Two PDFs map to one note or asset path (`paths`: the colliding targets) |
+| `pdf_not_in_library` | A `scan --pdf` selector did not land under the configured `lib_dir` as an existing regular `.pdf` file (outside the library, under `xlib/`, missing, or not a PDF). Fails before any lock or hook with exit 1 and leaves the receipt untouched |
 | `dirty_targets` | A targeted `ref sync` refused a protected dirty write target, or an older bob version returned its scan-wide dirty-preflight error (`paths`: the dirty files). Current writing full scans report this reason in `held[]` and succeed when no genuine failures occur |
 | `inputs_changed` | Vault notes changed while the scan was planning; the next scan retries. `bob tick` reports this as a `waiting` step |
 | `scan_failed` | Every other hard failure, including destination-asset changes that fail closed |

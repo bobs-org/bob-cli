@@ -443,7 +443,29 @@ fn run_scan(matches: &ArgMatches, no_hooks: bool) -> i32 {
         prefer: None,
         ignore_unannotated_sidecar: false,
     };
-    let queued = (!options.dry_run).then(|| queued_xlib_count(&config));
+    let scope = match resolve_scan_scope(&config, matches) {
+        Ok(scope) => scope,
+        Err(error) => {
+            if json {
+                let mode = if options.dry_run { "dry_run" } else { "write" };
+                let line = render_scan_error_envelope(
+                    &config,
+                    options,
+                    mode,
+                    None,
+                    Vec::new(),
+                    &error,
+                    false,
+                );
+                println!("{line}");
+                return 1;
+            }
+            return report_result(Err(error));
+        }
+    };
+    let scoped = scope.is_scoped();
+    let queued =
+        (!options.dry_run && !scoped).then(|| queued_xlib_count(&config));
     if json {
         let code = scan_library_json(
             &config,
@@ -451,7 +473,11 @@ fn run_scan(matches: &ArgMatches, no_hooks: bool) -> i32 {
             jobs_from_matches(matches),
             no_hooks,
             matches.get_flag("attended"),
+            scope,
         );
+        if scoped {
+            return code;
+        }
         let failure = (code != 0).then(|| {
             format!("bob ref scan --format json exited with code {code}")
         });
@@ -468,7 +494,11 @@ fn run_scan(matches: &ArgMatches, no_hooks: bool) -> i32 {
         matches.get_flag("verbose"),
         no_hooks,
         matches.get_flag("attended"),
+        scope,
     );
+    if scoped {
+        return report_result(result);
+    }
     let failure = result.as_ref().err().map(|error| {
         (error.code.unwrap_or("scan_failed"), error.message.clone())
     });
@@ -572,6 +602,78 @@ fn resolve_pdf_argument(
         pdf,
         &[&config.lib_dir, &config.xlib_dir],
     ))
+}
+
+/// Resolve the repeatable `scan --pdf` selector into a [`ScanScope`].
+/// `None` (no flag) is the full library. Each value reuses the
+/// `sync`/`marker` resolution (cwd, tilde, lexical normalize, rebase onto
+/// `lib/`/`xlib/`), then must land under the configured `lib_dir` as an
+/// existing regular `.pdf` file. Any other path fails the whole run before
+/// any lock or hook with coded error `pdf_not_in_library`.
+fn resolve_scan_scope(
+    config: &Config,
+    matches: &ArgMatches,
+) -> Result<ScanScope> {
+    let Some(values) = matches.get_many::<OsString>("pdf") else {
+        return Ok(ScanScope::Library);
+    };
+    let mut pdfs = Vec::new();
+    for raw in values {
+        pdfs.push(resolve_single_scan_pdf(config, Path::new(raw))?);
+    }
+    pdfs.sort();
+    pdfs.dedup();
+    if pdfs.is_empty() {
+        return Ok(ScanScope::Library);
+    }
+    Ok(ScanScope::Pdfs(pdfs))
+}
+
+fn resolve_single_scan_pdf(config: &Config, raw: &Path) -> Result<PathBuf> {
+    let resolved = stamp::resolve_exact_output_path(raw).map_err(|error| {
+        CommandError::new(error.message.clone()).with_code("pdf_not_in_library")
+    })?;
+    let pdf =
+        rebase_onto_library(resolved, &[&config.lib_dir, &config.xlib_dir]);
+    if !is_pdf_path(&pdf) {
+        return Err(CommandError::new(format!(
+            "not a PDF: {} (expected a .pdf file)",
+            pdf.display()
+        ))
+        .with_code("pdf_not_in_library"));
+    }
+    if pdf.starts_with(&config.xlib_dir) {
+        return Err(CommandError::new(format!(
+            "PDF is queued in xlib/: {} (hint: queued intake is filed by `bob ref scan` or `bob ref scan -i`)",
+            pdf.display()
+        ))
+        .with_code("pdf_not_in_library"));
+    }
+    if !pdf.starts_with(&config.lib_dir) {
+        return Err(CommandError::new(format!(
+            "PDF is outside the library: {} (expected under {})",
+            pdf.display(),
+            config.lib_dir.display()
+        ))
+        .with_code("pdf_not_in_library"));
+    }
+    match fs::metadata(&pdf) {
+        Ok(meta) if meta.is_file() => Ok(pdf),
+        Ok(_) => Err(CommandError::new(format!(
+            "PDF is not a regular file: {}",
+            pdf.display()
+        ))
+        .with_code("pdf_not_in_library")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(
+            CommandError::new(format!("PDF does not exist: {}", pdf.display()))
+                .with_code("pdf_not_in_library"),
+        ),
+        Err(error) => Err(CommandError::new(format!(
+            "cannot stat PDF {}: {error}",
+            pdf.display()
+        ))
+        .with_code("pdf_not_in_library")),
+    }
 }
 
 fn rebase_onto_library(pdf: PathBuf, roots: &[&Path]) -> PathBuf {

@@ -177,6 +177,7 @@ pub(super) struct PreparedFullScan {
     pub(super) plan_outcomes: Vec<ScanPlanOutcome>,
     pub(super) evidence: ScanInputEvidence,
     pub(super) refresh_budget: ScanRefreshBudget,
+    pub(super) scope: ScanScope,
     /// Raw annotation candidates per PDF, retained before finalization so a
     /// later combined intake/library finalization can reset without
     /// duplicating intentions or retaining stale reservations.
@@ -441,6 +442,9 @@ pub(super) fn classify_prepared_scan(
         &prepared.plan_outcomes,
         &fresh_ctx,
     )?;
+    if let ScanScope::Pdfs(selected) = &prepared.scope {
+        apply_scoped_membership_override(&mut current, selected);
+    }
     // Real comparison against the bytes used by each plan: the stored
     // `pdf_hashes` are the planner's read-time hashes (what each plan was
     // built from), while `current.pdf_hashes` would naively repopulate the
@@ -1002,6 +1006,7 @@ pub(super) fn prepare_from_inputs(
     intake: Vec<IntakeMove>,
     invocation_date: Option<String>,
     refresh_budget: ScanRefreshBudget,
+    scope: ScanScope,
 ) -> Result<PreparedFullScan> {
     let attempt = prepare_from_inputs_once(
         config,
@@ -1010,6 +1015,7 @@ pub(super) fn prepare_from_inputs(
         intake,
         invocation_date,
         refresh_budget,
+        scope,
     )?;
     let PreparationAttempt {
         mut prepared,
@@ -1037,7 +1043,25 @@ fn prepare_from_inputs_once(
     intake: Vec<IntakeMove>,
     invocation_date: Option<String>,
     refresh_budget: ScanRefreshBudget,
+    scope: ScanScope,
 ) -> Result<PreparationAttempt> {
+    // Scoped runs plan, lock, and write only the named library PDFs.
+    // Membership is the selected PDFs (stat only): xlib is never walked,
+    // intake stays empty, and unselected PDFs' bytes are never opened or
+    // hashed. Output-collision validation still catches a selected PDF
+    // whose ref note collides with another library PDF by listing lib/
+    // names (no byte reads).
+    if let ScanScope::Pdfs(selected) = &scope {
+        return prepare_scoped_from_inputs_once(
+            config,
+            options,
+            jobs,
+            selected.clone(),
+            invocation_date,
+            refresh_budget,
+            scope,
+        );
+    }
     // Membership snapshot is discovery. A PDF that arrives after this
     // enumeration cannot sit in both pre/post snapshots while missing
     // from the planned list.
@@ -1177,6 +1201,197 @@ fn prepare_from_inputs_once(
             // this pass is stale. Stable attempts adopt `evidence` above.
             evidence: pre_evidence,
             refresh_budget,
+            scope,
+            draft_annotation_candidates: drafts_candidates,
+            draft_rendered: drafts_rendered,
+        },
+        observed: evidence,
+        change,
+    })
+}
+
+fn apply_scoped_membership_override(
+    evidence: &mut ScanInputEvidence,
+    selected: &[PathBuf],
+) {
+    let mut sorted = selected.to_vec();
+    sorted.sort();
+    evidence.lib_pdfs = sorted.clone();
+    evidence.xlib_members = Vec::new();
+    evidence.planned_pdfs = sorted;
+}
+
+/// Output-collision validation for a scoped run: a selected PDF whose ref
+/// note collides with another library PDF must fail, but unselected PDFs'
+/// bytes are never opened or hashed. Listing lib/ names is fine.
+pub(super) fn validate_scoped_output_collisions(
+    config: &Config,
+    selected: &[PathBuf],
+) -> Result<()> {
+    let mut full_lib = Vec::new();
+    if config.lib_dir.is_dir() {
+        super::doctor::collect_pdf_paths_from_dir(
+            &config.lib_dir,
+            &mut full_lib,
+        )?;
+    }
+    let selected_set: BTreeSet<&PathBuf> = selected.iter().collect();
+    let mut by_note: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
+    for pdf in selected {
+        let note = super::io::ref_note_path(config, pdf)?;
+        by_note.entry(note).or_default().push(pdf.clone());
+    }
+    for pdf in full_lib {
+        if selected_set.contains(&pdf) {
+            continue;
+        }
+        let Ok(note) = super::io::ref_note_path(config, &pdf) else {
+            continue;
+        };
+        by_note.entry(note).or_default().push(pdf);
+    }
+    let collisions = by_note
+        .into_iter()
+        .filter(|(_, pdfs)| {
+            pdfs.len() > 1 && pdfs.iter().any(|pdf| selected_set.contains(pdf))
+        })
+        .collect::<Vec<_>>();
+    if collisions.is_empty() {
+        return Ok(());
+    }
+    let mut message =
+        String::from("output path collision(s) detected before writes:");
+    let mut targets = Vec::new();
+    for (note_path, mut pdfs) in collisions {
+        pdfs.sort();
+        message.push('\n');
+        message.push_str("  ");
+        message.push_str(&note_path.display().to_string());
+        message.push_str(" <= ");
+        message.push_str(
+            &pdfs
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        targets.push(note_path);
+    }
+    Err(CommandError::new(message)
+        .with_code("output_collision")
+        .with_paths(targets))
+}
+
+/// Scoped preparation: plan, lock, and write only the named library PDFs.
+/// Intake stays empty, xlib is never walked, and the vault-Markdown baseline
+/// plus `RefTaskIndex` stay vault-wide (narrowing them belongs to the
+/// full-scan follow-up).
+#[allow(clippy::too_many_arguments)]
+fn prepare_scoped_from_inputs_once(
+    config: &Config,
+    options: SyncOptions,
+    jobs: usize,
+    mut selected: Vec<PathBuf>,
+    invocation_date: Option<String>,
+    refresh_budget: ScanRefreshBudget,
+    scope: ScanScope,
+) -> Result<PreparationAttempt> {
+    selected.sort();
+    selected.dedup();
+    let pdfs = selected.clone();
+    let intake = Vec::new();
+    validate_scoped_output_collisions(config, &pdfs)?;
+    let mut pre_evidence = capture_pre_scan_evidence(config, &pdfs, &intake)?;
+    apply_scoped_membership_override(&mut pre_evidence, &pdfs);
+    scan_test::pause("after_snapshot");
+    let ctx = match invocation_date {
+        Some(invocation_date) => ScanContext {
+            index: crate::native::ref_tasks::RefTaskIndex::build(
+                &config.bob_dir,
+                &config.ref_dir,
+            ),
+            invocation_date,
+        },
+        None => ScanContext::build(config),
+    };
+    pre_evidence.candidates = candidates_by_pdf(config, &pdfs, &ctx);
+    pre_evidence.index_rest_fingerprint = index_rest_fingerprint(&ctx);
+    let invocation_date = ctx.invocation_date.clone();
+    let mut plan_outcomes = plan_pdfs(config, &pdfs, options, jobs, &ctx);
+    let mut drafts_candidates: BTreeMap<PathBuf, Vec<AnnotationTaskCandidate>> =
+        BTreeMap::new();
+    let mut drafts_rendered: BTreeMap<PathBuf, (String, String, &'static str)> =
+        BTreeMap::new();
+    for outcome in &plan_outcomes {
+        if let ScanPlanOutcome::Planned(plan) = outcome {
+            drafts_candidates.insert(
+                plan.pdf.clone(),
+                plan.annotation_task_candidates.clone(),
+            );
+            drafts_rendered.insert(
+                plan.pdf.clone(),
+                (
+                    plan.rendered_body.clone(),
+                    plan.stable_rendered_note.clone(),
+                    plan.stable_note_action,
+                ),
+            );
+        }
+    }
+    {
+        let mut plans_to_finalize = plan_outcomes
+            .iter_mut()
+            .filter_map(|outcome| match outcome {
+                ScanPlanOutcome::Planned(plan) => Some(plan.as_mut()),
+                ScanPlanOutcome::Held(_) | ScanPlanOutcome::Failed(_) => None,
+            })
+            .collect::<Vec<_>>();
+        finalize_annotation_task_plans(config, &mut plans_to_finalize, &ctx)?;
+        reserve_preview_ids(config, &mut plans_to_finalize, &ctx)?;
+    }
+    scan_test::pause("before_evidence");
+    let mut evidence =
+        capture_scan_evidence(config, &pdfs, &intake, &plan_outcomes, &ctx)?;
+    apply_scoped_membership_override(&mut evidence, &pdfs);
+    let fresh_ctx = ScanContext {
+        index: crate::native::ref_tasks::RefTaskIndex::build(
+            &config.bob_dir,
+            &config.ref_dir,
+        ),
+        invocation_date: invocation_date.clone(),
+    };
+    evidence.candidates = candidates_by_pdf(config, &pdfs, &fresh_ctx);
+    evidence.index_rest_fingerprint = index_rest_fingerprint(&fresh_ctx);
+    evidence.planned_pdfs = pdfs.clone();
+    refresh_evidence_pdf_hashes(&mut evidence)?;
+    complete_comparison_evidence(&pre_evidence, &mut evidence)?;
+    for (path, owners) in &evidence.owners {
+        pre_evidence
+            .owners
+            .entry(path.clone())
+            .or_default()
+            .extend(owners.iter().cloned());
+    }
+    pre_evidence.observations = evidence.observations.clone();
+    let change = classify_scan_change_with_plan_hashes(
+        &pre_evidence,
+        &evidence,
+        config,
+        &dest_asset_roots(config, &pdfs),
+        &intake,
+        true,
+        &plan_outcomes,
+    );
+    Ok(PreparationAttempt {
+        prepared: PreparedFullScan {
+            config: config.clone(),
+            invocation_date,
+            intake,
+            pdfs,
+            plan_outcomes,
+            evidence: pre_evidence,
+            refresh_budget,
+            scope,
             draft_annotation_candidates: drafts_candidates,
             draft_rendered: drafts_rendered,
         },
@@ -1278,12 +1493,16 @@ pub(super) fn full_rebuild_prepared(
         full_rebuild_available: false,
         ..prepared.refresh_budget
     };
+    let config = prepared.config.clone();
+    let scope = prepared.scope.clone();
+    let invocation_date = prepared.invocation_date.clone();
     prepare_full_scan(
-        &prepared.config,
+        &config,
         options,
         jobs,
-        Some(prepared.invocation_date.clone()),
+        Some(invocation_date),
         budget,
+        scope,
     )
 }
 
@@ -1355,13 +1574,20 @@ pub(super) fn refresh_prepared_once(
         &prepared.plan_outcomes,
         &ctx,
     )?;
-    pre.planned_pdfs = planned_pdfs_from_membership(
-        &prepared.config,
-        options,
-        &prepared.intake,
-        &pre.lib_pdfs,
-        &pre.xlib_members,
-    )?;
+    if let ScanScope::Pdfs(selected) = &prepared.scope {
+        apply_scoped_membership_override(&mut pre, selected);
+    }
+    pre.planned_pdfs = if prepared.scope.is_scoped() {
+        prepared.pdfs.clone()
+    } else {
+        planned_pdfs_from_membership(
+            &prepared.config,
+            options,
+            &prepared.intake,
+            &pre.lib_pdfs,
+            &pre.xlib_members,
+        )?
+    };
     refresh_evidence_pdf_hashes(&mut pre)?;
     complete_comparison_evidence(&prepared.evidence, &mut pre)?;
     let dest_roots = dest_asset_roots(&prepared.config, &prepared.pdfs);
@@ -1473,13 +1699,20 @@ pub(super) fn refresh_prepared_once(
         &prepared.plan_outcomes,
         &post_ctx,
     )?;
-    post.planned_pdfs = planned_pdfs_from_membership(
-        &prepared.config,
-        options,
-        &prepared.intake,
-        &post.lib_pdfs,
-        &post.xlib_members,
-    )?;
+    if let ScanScope::Pdfs(selected) = &prepared.scope {
+        apply_scoped_membership_override(&mut post, selected);
+    }
+    post.planned_pdfs = if prepared.scope.is_scoped() {
+        prepared.pdfs.clone()
+    } else {
+        planned_pdfs_from_membership(
+            &prepared.config,
+            options,
+            &prepared.intake,
+            &post.lib_pdfs,
+            &post.xlib_members,
+        )?
+    };
     refresh_evidence_pdf_hashes(&mut post)?;
     // Live outcome evidence (retained plus newly produced) drives the
     // pre/post comparison; comparison-only owners must not leak into the
@@ -1523,7 +1756,20 @@ pub(super) fn prepare_full_scan(
     jobs: usize,
     invocation_date: Option<String>,
     refresh_budget: ScanRefreshBudget,
+    scope: ScanScope,
 ) -> Result<PreparedFullScan> {
+    // Scoped runs never drain xlib/ and never record intake health.
+    if scope.is_scoped() {
+        return prepare_from_inputs(
+            config,
+            options,
+            jobs,
+            Vec::new(),
+            invocation_date,
+            refresh_budget,
+            scope,
+        );
+    }
     let intake = plan_xlib_intake(config)?;
     prepare_from_inputs(
         config,
@@ -1532,6 +1778,7 @@ pub(super) fn prepare_full_scan(
         intake,
         invocation_date,
         refresh_budget,
+        scope,
     )
 }
 
@@ -1545,8 +1792,9 @@ pub(super) fn prepare_full_scan_with_retry(
     config: &Config,
     options: SyncOptions,
     jobs: usize,
+    scope: ScanScope,
 ) -> Result<PreparedFullScan> {
-    prepare_full_scan_with_retry_date(config, options, jobs, None)
+    prepare_full_scan_with_retry_date(config, options, jobs, None, scope)
 }
 
 #[cfg(test)]
@@ -1563,6 +1811,7 @@ pub(super) fn prepare_full_scan_with_retry_date(
     options: SyncOptions,
     jobs: usize,
     invocation_date: Option<String>,
+    scope: ScanScope,
 ) -> Result<PreparedFullScan> {
     // Resolve the clock once. Every subset refresh and rebuild reuses this
     // value. The budget is attached to the prepared scan for continuation
@@ -1574,6 +1823,7 @@ pub(super) fn prepare_full_scan_with_retry_date(
         jobs,
         Some(invocation_date),
         ScanRefreshBudget::default(),
+        scope,
     )?;
     let change = classify_prepared_scan(&prepared)?;
     settle_prepared_scan(prepared, change, options, jobs)
@@ -2564,6 +2814,7 @@ mod tests {
             plan_outcomes: outcomes,
             evidence,
             refresh_budget: ScanRefreshBudget::default(),
+            scope: ScanScope::Library,
             draft_annotation_candidates: BTreeMap::new(),
             draft_rendered: BTreeMap::new(),
         };
@@ -2635,6 +2886,7 @@ mod tests {
             plan_outcomes: outcomes,
             evidence,
             refresh_budget: ScanRefreshBudget::default(),
+            scope: ScanScope::Library,
             draft_annotation_candidates: BTreeMap::new(),
             draft_rendered: BTreeMap::new(),
         };
@@ -2709,6 +2961,7 @@ mod tests {
             )
             .expect("capture evidence"),
             refresh_budget: ScanRefreshBudget::default(),
+            scope: ScanScope::Library,
             draft_annotation_candidates: drafts_candidates,
             draft_rendered: drafts_rendered,
         };
@@ -2768,6 +3021,7 @@ mod tests {
                 planned_pdfs: Vec::new(),
             },
             refresh_budget: ScanRefreshBudget::default(),
+            scope: ScanScope::Library,
             draft_annotation_candidates: BTreeMap::new(),
             draft_rendered: BTreeMap::new(),
         };
@@ -2904,6 +3158,7 @@ mod tests {
             },
             1,
             None,
+            ScanScope::Library,
         )
         .expect("empty library prepares");
         assert_eq!(prepared.invocation_date, "2026-11-17");

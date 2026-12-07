@@ -92,19 +92,30 @@ pub(super) fn apply_full_scan(
     no_hooks: bool,
     attended: bool,
     hook_mode: HookMode,
+    scope: ScanScope,
 ) -> std::result::Result<AppliedFullScan, ApplyError> {
     validate_library_layout(config).map_err(ApplyError::prelock)?;
     refuse_nested_writing_scan(options.dry_run).map_err(ApplyError::prelock)?;
 
-    recover_pending_overwrite(config, options)?;
+    recover_pending_overwrite(config, options, &scope)?;
 
-    let hook =
-        configured_pre_scan_hook(no_hooks).map_err(ApplyError::prelock)?;
-    run_hook(config, hook.as_ref(), options.dry_run, hook_mode)
-        .map_err(ApplyError::prelock)?;
+    let scoped = scope.is_scoped();
+    let hook = if scoped {
+        None
+    } else {
+        configured_pre_scan_hook(no_hooks).map_err(ApplyError::prelock)?
+    };
+    // Scoped runs skip the hook entirely; the envelope still reports
+    // `skipped` the same way `-n` does (via `prepared.scope` in the
+    // envelope helpers).
+    if !scoped {
+        run_hook(config, hook.as_ref(), options.dry_run, hook_mode)
+            .map_err(ApplyError::prelock)?;
+    }
 
-    let prepared = prepare_full_scan_with_retry(config, options, jobs)
-        .map_err(ApplyError::prelock)?;
+    let prepared =
+        prepare_full_scan_with_retry(config, options, jobs, scope.clone())
+            .map_err(ApplyError::prelock)?;
     scan_test::pause("after_prepare");
 
     if options.dry_run {
@@ -160,6 +171,7 @@ fn refuse_nested_writing_scan(dry_run: bool) -> Result<()> {
 fn recover_pending_overwrite(
     config: &Config,
     options: SyncOptions,
+    scope: &ScanScope,
 ) -> std::result::Result<(), ApplyError> {
     match overwrite::recovery::load_intent(config)
         .map_err(ApplyError::prelock)?
@@ -193,6 +205,7 @@ fn recover_pending_overwrite(
                 Err(error) => Err(finish_locked_error(
                     config,
                     options,
+                    scope,
                     error,
                     Vec::new(),
                     0,
@@ -211,6 +224,7 @@ fn emit_recovery_receipt(config: &Config, options: SyncOptions) {
         true,
         "write",
         options.write_pdf,
+        None,
         scan_hook_for_envelope(true, false, None),
         Vec::new(),
         scan_summary_json(&counts, pdfs.len(), 0),
@@ -255,6 +269,7 @@ fn lock_validate_intake_and_execute(
             return Err(finish_locked_error(
                 config,
                 options,
+                &prepared.scope.clone(),
                 error,
                 Vec::new(),
                 0,
@@ -267,6 +282,7 @@ fn lock_validate_intake_and_execute(
                 return Err(finish_locked_error(
                     config,
                     options,
+                    &prepared.scope.clone(),
                     error,
                     prepared.intake.clone(),
                     0,
@@ -296,6 +312,7 @@ fn lock_validate_intake_and_execute(
                         return Err(finish_locked_error(
                             config,
                             options,
+                            &prepared.scope.clone(),
                             error,
                             prepared.intake.clone(),
                             0,
@@ -335,6 +352,7 @@ fn lock_validate_intake_and_execute(
                 return Err(finish_locked_error(
                     config,
                     options,
+                    &prepared.scope.clone(),
                     error,
                     prepared.intake.clone(),
                     0,
@@ -348,6 +366,7 @@ fn lock_validate_intake_and_execute(
                 return Err(finish_locked_error(
                     config,
                     options,
+                    &prepared.scope.clone(),
                     destination_asset_changed_error(&reason),
                     prepared.intake.clone(),
                     0,
@@ -398,17 +417,24 @@ fn lock_validate_intake_and_execute(
         }
 
         scan_test::pause("before_intake");
-        let intake = match plan_xlib_intake(config) {
-            Ok(intake) => intake,
-            Err(error) => {
-                return Err(finish_locked_error(
-                    config,
-                    options,
-                    error,
-                    prepared.intake.clone(),
-                    0,
-                    locks,
-                ));
+        // Scoped runs never drain xlib/: intake stays empty and the queue
+        // is never walked.
+        let intake = if prepared.scope.is_scoped() {
+            Vec::new()
+        } else {
+            match plan_xlib_intake(config) {
+                Ok(intake) => intake,
+                Err(error) => {
+                    return Err(finish_locked_error(
+                        config,
+                        options,
+                        &prepared.scope.clone(),
+                        error,
+                        prepared.intake.clone(),
+                        0,
+                        locks,
+                    ));
+                }
             }
         };
         if intake != prepared.intake {
@@ -436,16 +462,24 @@ fn lock_validate_intake_and_execute(
         // first move. This restores the former collision guard for
         // intake-only initial libraries and for conflicts between existing
         // and new PDFs. Uses the existing guard helpers so code, paths, and
-        // human/JSON behavior stay identical to dry-run.
+        // human/JSON behavior stay identical to dry-run. Scoped runs check
+        // the selected PDFs against the full library by name (no byte reads).
         {
-            let mut combined = prepared.pdfs.clone();
-            combined.extend(intake_affected_pdfs(&intake));
-            combined.sort();
-            combined.dedup();
-            if let Err(error) = validate_output_collisions(config, &combined) {
+            let scoped = prepared.scope.is_scoped();
+            let collision = if scoped {
+                validate_scoped_output_collisions(config, &prepared.pdfs)
+            } else {
+                let mut combined = prepared.pdfs.clone();
+                combined.extend(intake_affected_pdfs(&intake));
+                combined.sort();
+                combined.dedup();
+                validate_output_collisions(config, &combined)
+            };
+            if let Err(error) = collision {
                 return Err(finish_locked_error(
                     config,
                     options,
+                    &prepared.scope.clone(),
                     error,
                     intake.clone(),
                     0,
@@ -457,7 +491,13 @@ fn lock_validate_intake_and_execute(
         let (moved, result) = execute_xlib_intake_counting(&intake);
         if let Err(error) = result {
             return Err(finish_locked_error(
-                config, options, error, intake, moved, locks,
+                config,
+                options,
+                &prepared.scope.clone(),
+                error,
+                intake,
+                moved,
+                locks,
             ));
         }
         prepared.intake = intake.clone();
@@ -469,6 +509,7 @@ fn lock_validate_intake_and_execute(
             return Err(finish_locked_error(
                 config,
                 options,
+                &prepared.scope.clone(),
                 error,
                 intake.clone(),
                 intake.len(),
@@ -482,14 +523,19 @@ fn lock_validate_intake_and_execute(
         // to one ref note, or a queued/existing note collision). New retry
         // branches are forbidden after any owned move; failures use the
         // existing protected failure/cleanup semantics and never erase
-        // intervening data.
+        // intervening data. Scoped runs check the selected PDFs against the
+        // full library by name (no byte reads).
         {
-            if let Err(error) =
+            let scoped_collision = if prepared.scope.is_scoped() {
+                validate_scoped_output_collisions(config, &prepared.pdfs)
+            } else {
                 validate_output_collisions(config, &prepared.pdfs)
-            {
+            };
+            if let Err(error) = scoped_collision {
                 return Err(finish_locked_error(
                     config,
                     options,
+                    &prepared.scope.clone(),
                     error,
                     intake.clone(),
                     intake.len(),
@@ -512,6 +558,7 @@ fn lock_validate_intake_and_execute(
                 return Err(finish_locked_error(
                     config,
                     options,
+                    &prepared.scope.clone(),
                     error,
                     intake.clone(),
                     intake.len(),
@@ -520,6 +567,7 @@ fn lock_validate_intake_and_execute(
             }
         }
 
+        let scope_for_error = prepared.scope.clone();
         let executed = match execute_prepared_plans(
             config, options, attended, no_hooks, hook, prepared,
         ) {
@@ -528,6 +576,7 @@ fn lock_validate_intake_and_execute(
                 return Err(finish_locked_error(
                     config,
                     options,
+                    &scope_for_error,
                     error,
                     intake.clone(),
                     intake.len(),
@@ -606,12 +655,14 @@ fn execute_prepared_plans(
 fn finish_locked_error(
     config: &Config,
     options: SyncOptions,
+    scope: &ScanScope,
     error: CommandError,
     intake: Vec<IntakeMove>,
     completed_intake: usize,
     _locks: MutationLocks,
 ) -> ApplyError {
-    let mut receipt = WriteScanReceipt::new(config, options);
+    let scope_envelope = scan_scope_for_envelope(config, scope);
+    let mut receipt = WriteScanReceipt::new(config, options, scope_envelope);
     receipt.set_intake(intake.clone(), completed_intake);
     let line = receipt.write_error(&error);
     ApplyError {

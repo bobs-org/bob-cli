@@ -28,6 +28,7 @@ mod scan_hooks;
 mod scan_intake;
 mod scan_integration;
 mod scan_interleave;
+mod scan_pdf;
 mod spotify;
 pub(crate) mod spotify_fake;
 mod stale_save;

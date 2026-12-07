@@ -88,6 +88,7 @@ pub(super) fn scan_library(
     verbose: bool,
     no_hooks: bool,
     attended: bool,
+    scope: ScanScope,
 ) -> Result<()> {
     match apply_full_scan(
         config,
@@ -96,6 +97,7 @@ pub(super) fn scan_library(
         no_hooks,
         attended,
         HookMode::Human,
+        scope,
     ) {
         Ok(applied) if options.dry_run => {
             present_human_dry_run(config, options, verbose, attended, applied)
@@ -116,6 +118,7 @@ fn present_human_dry_run(
     attended: bool,
     applied: AppliedFullScan,
 ) -> Result<()> {
+    let scoped = applied.prepared.scope.is_scoped();
     let intake = applied.prepared.intake;
     let pdfs = applied.prepared.pdfs;
     let plan_outcomes = applied.prepared.plan_outcomes;
@@ -165,6 +168,7 @@ fn present_human_dry_run(
             pdfs.len(),
             plan_failures.len(),
             &styler,
+            scoped,
         );
     }
     print_parent_revert_lines(&plan_outcomes, None);
@@ -185,6 +189,7 @@ fn present_human_write(
     attended: bool,
     applied: AppliedFullScan,
 ) -> Result<()> {
+    let scoped = applied.prepared.scope.is_scoped();
     let intake = applied.prepared.intake;
     let pdfs = applied.prepared.pdfs;
     let plan_outcomes = applied.prepared.plan_outcomes;
@@ -260,6 +265,7 @@ fn present_human_write(
             plan_failures.len(),
             write_failures.len(),
             &styler,
+            scoped,
         );
     }
     print_parent_revert_lines(&plan_outcomes, Some(&write_outcomes));

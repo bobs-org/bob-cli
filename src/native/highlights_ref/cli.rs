@@ -251,6 +251,7 @@ pub(super) fn with_scan_args(command: ClapCommand) -> ClapCommand {
         .arg(jobs_arg())
         .arg(lib_dir_arg())
         .arg(no_hooks_arg())
+        .arg(pdf_select_arg())
         .arg(ref_dir_arg())
         .arg(verbose_arg())
         .arg(write_pdfs_arg())
@@ -273,6 +274,17 @@ pub(super) fn no_hooks_arg() -> Arg {
         .short('n')
         .action(ArgAction::SetTrue)
         .help("Ignore the configured highlights.pre_scan_hook")
+}
+
+pub(super) fn pdf_select_arg() -> Arg {
+    Arg::new("pdf")
+        .long("pdf")
+        .short('p')
+        .value_name("PATH")
+        .value_parser(OsStringValueParser::new())
+        .action(ArgAction::Append)
+        .conflicts_with("intake-only")
+        .help("Scan only this library PDF (repeatable); skips the pre-scan hook and xlib/ intake")
 }
 
 pub(super) fn with_sync_args(command: ClapCommand) -> ClapCommand {

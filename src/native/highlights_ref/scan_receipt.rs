@@ -20,15 +20,21 @@ pub(super) const SCAN_FINISHED_NOTIFICATION: &str =
 pub(super) struct WriteScanReceipt<'a> {
     config: &'a Config,
     options: SyncOptions,
+    scope: Option<ScanJsonScope>,
     intake: Vec<IntakeMove>,
     completed_intake: usize,
 }
 
 impl<'a> WriteScanReceipt<'a> {
-    pub(super) fn new(config: &'a Config, options: SyncOptions) -> Self {
+    pub(super) fn new(
+        config: &'a Config,
+        options: SyncOptions,
+        scope: Option<ScanJsonScope>,
+    ) -> Self {
         Self {
             config,
             options,
+            scope,
             intake: Vec::new(),
             completed_intake: 0,
         }
@@ -57,6 +63,7 @@ impl<'a> WriteScanReceipt<'a> {
             self.config,
             self.options,
             "write",
+            self.scope.clone(),
             self.completed_moves(),
             error,
             false,

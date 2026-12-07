@@ -38,6 +38,19 @@ pub(super) struct SyncOptions {
     pub(super) ignore_unannotated_sidecar: bool,
 }
 
+/// Scoped-scan selector: full library or only the named library PDFs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ScanScope {
+    Library,
+    Pdfs(Vec<PathBuf>),
+}
+
+impl ScanScope {
+    pub(super) fn is_scoped(&self) -> bool {
+        matches!(self, Self::Pdfs(_))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", content = "value")]
 pub(super) enum MarkerValue {

@@ -1829,6 +1829,7 @@ pub(super) fn scan_intake_only(config: &Config, dry_run: bool) -> i32 {
                         ignore_unannotated_sidecar: false,
                     },
                     mode,
+                    None,
                     Vec::new(),
                     &error,
                     true,
