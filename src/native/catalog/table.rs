@@ -1916,6 +1916,10 @@ pub(crate) const EXCLUDED: &[Excluded] = &[
         reason: "One-time migration; run it from a terminal",
     },
     Excluded {
+        path: &["ref", "reparent"],
+        reason: "Move a reference's parent from a terminal",
+    },
+    Excluded {
         path: &["task", "move"],
         reason: "Use Ctrl+Shift+M, which moves tasks through the editor",
     },

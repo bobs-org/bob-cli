@@ -191,10 +191,7 @@ pub(super) fn build(
                 Path::new(&follow_up.path),
             )?;
         }
-        let selected = match selection.task {
-            Some(Selected::V2(task)) => Some(task),
-            None => None,
-        };
+        let selected = selection.task.map(|Selected::V2(task)| task);
         if selected.as_ref().is_some_and(|task| task.archived)
             || (selected.is_none()
                 && candidates.iter().any(|task| task.archived))
@@ -567,15 +564,15 @@ pub(super) fn build(
         }
         for result in &mut results {
             result.needs_reconcile = move_plan.needs_reconcile;
-            if let Some(task) = &mut result.task {
-                if let Some(found) = locate_task_line(
+            if let Some(task) = &mut result.task
+                && let Some(found) = locate_task_line(
                     &staged,
                     &config.bob_dir,
                     &task.to,
                     &task.block_id,
-                ) {
-                    task.to_line = Some(found);
-                }
+                )
+            {
+                task.to_line = Some(found);
             }
         }
     }

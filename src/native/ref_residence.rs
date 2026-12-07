@@ -348,7 +348,7 @@ pub(crate) fn apply_residence_projection(
     }
     body_index = body_index.min(lines.len());
     let embed_updated =
-        heal_embed_slot(&mut lines, body_index, route, &block_id);
+        heal_embed_slot(&mut lines, body_index, route, block_id);
     if !parent_changed && !embed_updated {
         return ResidenceOutcome::Unchanged;
     }

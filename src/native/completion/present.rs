@@ -750,9 +750,7 @@ fn attached_short_value(
         let arg = find_short(command, short)?;
         prefix.push(short);
         if takes_values(arg) {
-            if shorts.peek().is_none() {
-                return None;
-            }
+            shorts.peek()?;
             if shorts.peek() == Some(&'=') {
                 prefix.push('=');
             }

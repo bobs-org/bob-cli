@@ -106,22 +106,22 @@ pub(crate) fn run(matches: &ArgMatches) -> i32 {
             );
         }
     };
-    if let Some(cycle) = &shell.pre_sync {
-        if !cycle.ok || !cycle.conflicts.is_empty() {
-            let mut envelope = report::Envelope::new(false, offline);
-            envelope.sync = sync_view(cycle, true);
-            return finish_failure(
-                envelope,
-                plan::Failure::new(
-                    "pre_sync_failed",
-                    cycle.error.clone().unwrap_or_else(|| {
-                        "pre-sync reported a conflict".to_string()
-                    }),
-                    Some("resolve the sync problem before retrying"),
-                ),
-                json,
-            );
-        }
+    if let Some(cycle) = &shell.pre_sync
+        && (!cycle.ok || !cycle.conflicts.is_empty())
+    {
+        let mut envelope = report::Envelope::new(false, offline);
+        envelope.sync = sync_view(cycle, true);
+        return finish_failure(
+            envelope,
+            plan::Failure::new(
+                "pre_sync_failed",
+                cycle.error.clone().unwrap_or_else(|| {
+                    "pre-sync reported a conflict".to_string()
+                }),
+                Some("resolve the sync problem before retrying"),
+            ),
+            json,
+        );
     }
 
     let started = Instant::now();
