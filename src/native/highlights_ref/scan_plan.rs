@@ -16,6 +16,7 @@ use std::cell::Cell;
 thread_local! {
     static TEST_INVOCATION_DATE: Cell<Option<&'static str>> = const { Cell::new(None) };
     static TEST_INVOCATION_DATE_READS: Cell<usize> = const { Cell::new(0) };
+    static XLIB_MEMBERSHIP_WALKS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Content fingerprint for one evidence file: existence plus, when present,
@@ -437,10 +438,8 @@ pub(super) fn classify_prepared_scan(
         &prepared.intake,
         &prepared.plan_outcomes,
         &fresh_ctx,
+        &prepared.scope,
     )?;
-    if let ScanScope::Pdfs(selected) = &prepared.scope {
-        apply_scoped_membership_override(&mut current, selected);
-    }
     // Real comparison against the bytes used by each plan: the stored
     // `pdf_hashes` are the planner's read-time hashes (what each plan was
     // built from), while `current.pdf_hashes` would naively repopulate the
@@ -516,6 +515,7 @@ fn collect_link_markdown_paths(
     root: &Path,
     directory: &Path,
     paths: &mut Vec<PathBuf>,
+    skip_root: Option<&Path>,
 ) -> Result<()> {
     let entries = fs::read_dir(directory).map_err(|error| {
         CommandError::new(format!(
@@ -548,7 +548,12 @@ fn collect_link_markdown_paths(
             {
                 continue;
             }
-            collect_link_markdown_paths(root, &path, paths)?;
+            if skip_root
+                .is_some_and(|skip| path == skip || path.starts_with(skip))
+            {
+                continue;
+            }
+            collect_link_markdown_paths(root, &path, paths, skip_root)?;
         } else if file_type.is_file()
             && path
                 .extension()
@@ -562,14 +567,49 @@ fn collect_link_markdown_paths(
     Ok(())
 }
 
+fn xlib_relative(config: &Config) -> PathBuf {
+    config
+        .xlib_dir
+        .strip_prefix(&config.bob_dir)
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|_| PathBuf::from("xlib"))
+}
+
+fn path_is_under_xlib(config: &Config, relative: &Path) -> bool {
+    let xlib = xlib_relative(config);
+    relative == xlib.as_path() || relative.starts_with(&xlib)
+}
+
+fn markdown_warning_is_under_xlib(config: &Config, warning: &str) -> bool {
+    let prefix = crate::native::capture_dependency_tasks::display_path(
+        &xlib_relative(config),
+    );
+    warning.contains(&format!(" {prefix}/"))
+        || warning.contains(&format!(" {prefix}:"))
+}
+
 /// Union of Markdown paths planning and finalization actually read:
 /// `vault_note_paths` plus the `vault_links` walker (dot-directories only).
 /// Errors propagate so an unreadable tree cannot look unchanged.
-fn collect_coherence_markdown_paths(config: &Config) -> Result<Vec<PathBuf>> {
+/// Scoped scans skip `xlib/`: intake is outside the selected-PDF contract
+/// and an unreadable queue must not fail the save path.
+fn collect_coherence_markdown_paths(
+    config: &Config,
+    scope: &ScanScope,
+) -> Result<Vec<PathBuf>> {
+    let skip_xlib = scope.is_scoped();
     let (dep_paths, warnings) =
         crate::native::capture_dependency_tasks::vault_note_paths(
             &config.bob_dir,
         );
+    let warnings = if skip_xlib {
+        warnings
+            .into_iter()
+            .filter(|warning| !markdown_warning_is_under_xlib(config, warning))
+            .collect::<Vec<_>>()
+    } else {
+        warnings
+    };
     if !warnings.is_empty() {
         return Err(CommandError::new(format!(
             "scan vault Markdown enumeration: {}",
@@ -582,10 +622,14 @@ fn collect_coherence_markdown_paths(config: &Config) -> Result<Vec<PathBuf>> {
             &config.bob_dir,
             &config.bob_dir,
             &mut link_paths,
+            skip_xlib.then_some(config.xlib_dir.as_path()),
         )?;
     }
     let mut all = dep_paths.into_iter().collect::<BTreeSet<_>>();
     all.extend(link_paths);
+    if skip_xlib {
+        all.retain(|relative| !path_is_under_xlib(config, relative));
+    }
     Ok(all.into_iter().collect())
 }
 
@@ -1093,7 +1137,8 @@ fn prepare_from_inputs_once(
     // planning pass. Compared after planning; a source mismatch is a stale
     // read that the bounded retry rebuilds, and a dest-asset mismatch fails
     // closed because overwrite protection cannot restore.
-    let mut pre_evidence = capture_pre_scan_evidence(config, &pdfs, &intake)?;
+    let mut pre_evidence =
+        capture_pre_scan_evidence(config, &pdfs, &intake, &scope)?;
     scan_test::pause("after_snapshot");
     let ctx = match invocation_date {
         Some(invocation_date) => ScanContext::build_on(config, invocation_date),
@@ -1139,8 +1184,14 @@ fn prepare_from_inputs_once(
     // this into a no-op; tests use the handshake to plant same-length
     // edits or newly created inputs that the old plan did not select.
     scan_test::pause("before_evidence");
-    let mut evidence =
-        capture_scan_evidence(config, &pdfs, &intake, &plan_outcomes, &ctx)?;
+    let mut evidence = capture_scan_evidence(
+        config,
+        &pdfs,
+        &intake,
+        &plan_outcomes,
+        &ctx,
+        &scope,
+    )?;
     let fresh_ctx = ScanContext::build_on(config, invocation_date.clone());
     evidence.candidates = candidates_by_pdf(config, &pdfs, &fresh_ctx);
     evidence.index_rest_fingerprint = index_rest_fingerprint(&fresh_ctx);
@@ -1192,17 +1243,6 @@ fn prepare_from_inputs_once(
         observed: evidence,
         change,
     })
-}
-
-fn apply_scoped_membership_override(
-    evidence: &mut ScanInputEvidence,
-    selected: &[PathBuf],
-) {
-    let mut sorted = selected.to_vec();
-    sorted.sort();
-    evidence.lib_pdfs = sorted.clone();
-    evidence.xlib_members = Vec::new();
-    evidence.planned_pdfs = sorted;
 }
 
 /// Output-collision validation for a scoped run: a selected PDF whose ref
@@ -1285,8 +1325,8 @@ fn prepare_scoped_from_inputs_once(
     let pdfs = selected.clone();
     let intake = Vec::new();
     validate_scoped_output_collisions(config, &pdfs)?;
-    let mut pre_evidence = capture_pre_scan_evidence(config, &pdfs, &intake)?;
-    apply_scoped_membership_override(&mut pre_evidence, &pdfs);
+    let mut pre_evidence =
+        capture_pre_scan_evidence(config, &pdfs, &intake, &scope)?;
     scan_test::pause("after_snapshot");
     let ctx = match invocation_date {
         Some(invocation_date) => ScanContext::build_on(config, invocation_date),
@@ -1328,9 +1368,14 @@ fn prepare_scoped_from_inputs_once(
         reserve_preview_ids(config, &mut plans_to_finalize, &ctx)?;
     }
     scan_test::pause("before_evidence");
-    let mut evidence =
-        capture_scan_evidence(config, &pdfs, &intake, &plan_outcomes, &ctx)?;
-    apply_scoped_membership_override(&mut evidence, &pdfs);
+    let mut evidence = capture_scan_evidence(
+        config,
+        &pdfs,
+        &intake,
+        &plan_outcomes,
+        &ctx,
+        &scope,
+    )?;
     let fresh_ctx = ScanContext::build_on(config, invocation_date.clone());
     evidence.candidates = candidates_by_pdf(config, &pdfs, &fresh_ctx);
     evidence.index_rest_fingerprint = index_rest_fingerprint(&fresh_ctx);
@@ -1542,10 +1587,8 @@ pub(super) fn refresh_prepared_once(
         &prepared.intake,
         &prepared.plan_outcomes,
         &ctx,
+        &prepared.scope,
     )?;
-    if let ScanScope::Pdfs(selected) = &prepared.scope {
-        apply_scoped_membership_override(&mut pre, selected);
-    }
     pre.planned_pdfs = if prepared.scope.is_scoped() {
         prepared.pdfs.clone()
     } else {
@@ -1664,10 +1707,8 @@ pub(super) fn refresh_prepared_once(
         &prepared.intake,
         &prepared.plan_outcomes,
         &post_ctx,
+        &prepared.scope,
     )?;
-    if let ScanScope::Pdfs(selected) = &prepared.scope {
-        apply_scoped_membership_override(&mut post, selected);
-    }
     post.planned_pdfs = if prepared.scope.is_scoped() {
         prepared.pdfs.clone()
     } else {
@@ -1927,6 +1968,7 @@ fn capture_shared_inventory(
     intake: &[IntakeMove],
     file_states: &mut BTreeMap<PathBuf, EvidenceFileState>,
     owners: &mut BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+    scope: &ScanScope,
 ) -> Result<(
     Vec<PathBuf>,
     Vec<PathBuf>,
@@ -1936,7 +1978,26 @@ fn capture_shared_inventory(
 )> {
     snapshot_pdf_companion_states(config, pdfs, file_states, owners)?;
     track_file(file_states, super::bob_config::config_path())?;
-    let vault_md = snapshot_vault_md_states(config)?;
+    // Scoped membership is the selected paths from the outset. Walking
+    // lib/ or xlib/ and then erasing the result still fails on unreadable
+    // xlib trees and still inventories intake the contract skips. Collect
+    // membership before vault Markdown so a full scan reports the xlib
+    // walk itself when that tree is unreadable.
+    let (lib_pdfs, xlib_members) = match scope {
+        ScanScope::Pdfs(selected) => {
+            let mut lib_pdfs = selected.to_vec();
+            lib_pdfs.sort();
+            (lib_pdfs, Vec::new())
+        }
+        ScanScope::Library => {
+            let mut lib_pdfs = collect_lib_membership(config)?;
+            lib_pdfs.sort();
+            let mut xlib_members = collect_xlib_membership(config)?;
+            xlib_members.sort();
+            (lib_pdfs, xlib_members)
+        }
+    };
+    let vault_md = snapshot_vault_md_states(config, scope)?;
     let markdown_paths = vault_md.keys().cloned().collect::<BTreeSet<_>>();
     for (path, state) in vault_md {
         file_states.entry(path).or_insert(state);
@@ -1947,10 +2008,6 @@ fn capture_shared_inventory(
     for (path, state) in source_store {
         file_states.entry(path).or_insert(state);
     }
-    let mut lib_pdfs = collect_lib_membership(config)?;
-    lib_pdfs.sort();
-    let mut xlib_members = collect_xlib_membership(config)?;
-    xlib_members.sort();
     let mut intake_destinations = intake
         .iter()
         .flat_map(|item| {
@@ -1974,6 +2031,7 @@ fn capture_pre_scan_evidence(
     config: &Config,
     pdfs: &[PathBuf],
     intake: &[IntakeMove],
+    scope: &ScanScope,
 ) -> Result<ScanInputEvidence> {
     let mut file_states = BTreeMap::new();
     let mut owners = BTreeMap::new();
@@ -1995,6 +2053,7 @@ fn capture_pre_scan_evidence(
         intake,
         &mut file_states,
         &mut owners,
+        scope,
     )?;
     Ok(ScanInputEvidence {
         pdf_hashes,
@@ -2025,6 +2084,7 @@ fn capture_scan_evidence(
     intake: &[IntakeMove],
     plan_outcomes: &[ScanPlanOutcome],
     ctx: &ScanContext,
+    scope: &ScanScope,
 ) -> Result<ScanInputEvidence> {
     let mut pdf_hashes: BTreeMap<PathBuf, String> = BTreeMap::new();
     let mut file_states: BTreeMap<PathBuf, EvidenceFileState> = BTreeMap::new();
@@ -2061,6 +2121,7 @@ fn capture_scan_evidence(
         intake,
         &mut file_states,
         &mut owners,
+        scope,
     )?;
     for outcome in plan_outcomes {
         match outcome {
@@ -2219,6 +2280,8 @@ fn collect_lib_membership(config: &Config) -> Result<Vec<PathBuf>> {
 }
 
 fn collect_xlib_membership(config: &Config) -> Result<Vec<PathBuf>> {
+    #[cfg(test)]
+    XLIB_MEMBERSHIP_WALKS.with(|walks| walks.set(walks.get() + 1));
     if !config.xlib_dir.is_dir() {
         return Ok(Vec::new());
     }
@@ -2234,8 +2297,9 @@ fn collect_xlib_membership(config: &Config) -> Result<Vec<PathBuf>> {
 /// as empty/unchanged.
 fn snapshot_vault_md_states(
     config: &Config,
+    scope: &ScanScope,
 ) -> Result<BTreeMap<PathBuf, EvidenceFileState>> {
-    let relative_paths = collect_coherence_markdown_paths(config)?;
+    let relative_paths = collect_coherence_markdown_paths(config, scope)?;
     let mut states = BTreeMap::new();
     for relative in relative_paths {
         let absolute = config.bob_dir.join(&relative);
@@ -2761,6 +2825,7 @@ mod tests {
             &[],
             &outcomes,
             &ctx,
+            &ScanScope::Library,
         )
         .expect("capture evidence");
         let prepared = PreparedFullScan {
@@ -2827,6 +2892,7 @@ mod tests {
             &[],
             &outcomes,
             &ctx,
+            &ScanScope::Library,
         )
         .expect("capture evidence");
         let prepared = PreparedFullScan {
@@ -2903,6 +2969,7 @@ mod tests {
                 &[],
                 &[],
                 &ScanContext::build_on(&config, "2026-11-17".to_string()),
+                &ScanScope::Library,
             )
             .expect("capture evidence"),
             refresh_budget: ScanRefreshBudget::default(),
@@ -3357,6 +3424,88 @@ mod tests {
         (config, pdf_a, pdf_b)
     }
 
+    fn xlib_membership_walks() -> usize {
+        XLIB_MEMBERSHIP_WALKS.with(|walks| walks.get())
+    }
+
+    fn reset_xlib_membership_walks() {
+        XLIB_MEMBERSHIP_WALKS.with(|walks| walks.set(0));
+    }
+
+    #[test]
+    fn scoped_evidence_skips_xlib_membership_and_survives_unreadable_xlib() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let bob_dir = temp.path();
+        let (config, pdf_a, pdf_b) = write_two_pdfs(bob_dir);
+        let xlib_pdf = bob_dir.join("xlib/papers/queued.pdf");
+        fs::create_dir_all(xlib_pdf.parent().expect("xlib parent"))
+            .expect("xlib");
+        fs::write(&xlib_pdf, b"%PDF-1.4 queued").expect("xlib pdf");
+        let scope = ScanScope::Pdfs(vec![pdf_a.clone()]);
+        reset_xlib_membership_walks();
+        let evidence = capture_pre_scan_evidence(
+            &config,
+            std::slice::from_ref(&pdf_a),
+            &[],
+            &scope,
+        )
+        .expect("scoped pre-evidence");
+        assert_eq!(
+            xlib_membership_walks(),
+            0,
+            "scoped capture must not enumerate xlib"
+        );
+        assert_eq!(evidence.lib_pdfs, vec![pdf_a.clone()]);
+        assert!(
+            evidence.xlib_members.is_empty(),
+            "scoped membership must leave xlib empty"
+        );
+        assert!(
+            !evidence.pdf_hashes.contains_key(&pdf_b),
+            "unselected library PDF bytes must not be hashed"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(
+                xlib_pdf.parent().expect("xlib parent"),
+                fs::Permissions::from_mode(0o000),
+            )
+            .expect("chmod xlib");
+            if fs::read_dir(xlib_pdf.parent().expect("xlib parent")).is_ok() {
+                let _ = fs::set_permissions(
+                    xlib_pdf.parent().expect("xlib parent"),
+                    fs::Permissions::from_mode(0o755),
+                );
+                return;
+            }
+            reset_xlib_membership_walks();
+            capture_pre_scan_evidence(
+                &config,
+                std::slice::from_ref(&pdf_a),
+                &[],
+                &scope,
+            )
+            .expect("scoped capture must ignore unreadable xlib");
+            assert_eq!(xlib_membership_walks(), 0);
+            let full = capture_pre_scan_evidence(
+                &config,
+                &[pdf_a.clone(), pdf_b.clone()],
+                &[],
+                &ScanScope::Library,
+            );
+            assert!(
+                full.is_err(),
+                "full capture must still detect unreadable xlib"
+            );
+            assert!(xlib_membership_walks() >= 1);
+            let _ = fs::set_permissions(
+                xlib_pdf.parent().expect("xlib parent"),
+                fs::Permissions::from_mode(0o755),
+            );
+        }
+    }
+
     #[test]
     fn companion_and_shared_target_owner_sets() {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -3384,6 +3533,7 @@ mod tests {
                 ScanPlanOutcome::Planned(Box::new(plan_b)),
             ],
             &ctx,
+            &ScanScope::Library,
         )
         .expect("capture");
         let sidecar_a = pdf_a.with_extension("md");
@@ -3415,6 +3565,7 @@ mod tests {
             &config,
             &[pdf_a.clone(), pdf_b.clone()],
             &[],
+            &ScanScope::Library,
         )
         .expect("pre");
         let mut new = old.clone();
@@ -3467,6 +3618,7 @@ mod tests {
             &config,
             &[pdf_a.clone(), pdf_b.clone()],
             &[],
+            &ScanScope::Library,
         )
         .expect("pre");
         old.markdown_paths.insert(daily.clone());
@@ -3552,6 +3704,7 @@ mod tests {
             &config,
             &[pdf_a.clone(), pdf_b.clone()],
             &[],
+            &ScanScope::Library,
         )
         .expect("pre");
         old.markdown_paths.insert(shared.clone());
@@ -3603,6 +3756,7 @@ mod tests {
             &config,
             &[pdf_a.clone(), pdf_b.clone()],
             &[],
+            &ScanScope::Library,
         )
         .expect("pre");
         old.candidates
@@ -3646,7 +3800,9 @@ mod tests {
         let bob_dir = temp.path();
         let (config, pdf_a, pdf_b) = write_two_pdfs(bob_dir);
         let pdfs = [pdf_a.clone(), pdf_b.clone()];
-        let old = capture_pre_scan_evidence(&config, &pdfs, &[]).expect("pre");
+        let old =
+            capture_pre_scan_evidence(&config, &pdfs, &[], &ScanScope::Library)
+                .expect("pre");
 
         let mut membership = old.clone();
         membership.lib_pdfs.push(bob_dir.join("lib/papers/c.pdf"));
@@ -3712,6 +3868,7 @@ mod tests {
             &config,
             &[pdf_a.clone(), pdf_b.clone()],
             &[],
+            &ScanScope::Library,
         )
         .expect("pre");
         let mut new = old.clone();
@@ -3750,7 +3907,8 @@ mod tests {
         let excluded = bob_dir.join("_templates/snippet.md");
         fs::create_dir_all(excluded.parent().expect("parent")).expect("mkdir");
         fs::write(&excluded, "# template\n").expect("template");
-        let states = snapshot_vault_md_states(&config).expect("snapshot");
+        let states = snapshot_vault_md_states(&config, &ScanScope::Library)
+            .expect("snapshot");
         assert!(
             states.get(&excluded).is_some_and(|state| state.exists),
             "notes in directories vault_links reads and the dependency walker excludes must still be snapshotted"
@@ -3808,6 +3966,7 @@ mod tests {
             &config,
             &[pdf_a.clone(), pdf_b.clone()],
             &[],
+            &ScanScope::Library,
         )
         .expect("pre");
         old.markdown_paths.insert(daily.clone());
@@ -3942,6 +4101,7 @@ mod tests {
             &config,
             &[pdf_a.clone(), pdf_b.clone()],
             &[],
+            &ScanScope::Library,
         )
         .expect("pre");
         old.markdown_paths.insert(daily.clone());
@@ -4004,6 +4164,7 @@ mod tests {
             &config,
             &[pdf_a.clone(), pdf_b.clone()],
             &[],
+            &ScanScope::Library,
         )
         .expect("pre");
         for path in [&former.clone(), &current.clone()] {

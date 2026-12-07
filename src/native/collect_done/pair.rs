@@ -440,19 +440,38 @@ fn cache_error_to_io(error: CacheError) -> io::Error {
     )
 }
 
+fn directory_is_xlib_tree(vault: &Path, directory: &Path) -> bool {
+    directory
+        .strip_prefix(vault)
+        .ok()
+        .and_then(|relative| relative.components().next())
+        .and_then(|component| component.as_os_str().to_str())
+        == Some("xlib")
+}
+
 fn collect_markdown_files(
     vault: &Path,
     directory: &Path,
     files: &mut Vec<PathBuf>,
 ) -> io::Result<()> {
-    let entries = fs::read_dir(directory)
-        .map_err(|error| {
-            io::Error::new(
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error)
+            if error.kind() == io::ErrorKind::PermissionDenied
+                && directory_is_xlib_tree(vault, directory) =>
+        {
+            // Scoped scans must survive an unreadable intake queue.
+            // Readable xlib notes stay in the census.
+            return Ok(());
+        }
+        Err(error) => {
+            return Err(io::Error::new(
                 error.kind(),
                 format!("read {}: {error}", directory.display()),
-            )
-        })?
-        .collect::<Result<Vec<_>, io::Error>>()?;
+            ));
+        }
+    }
+    .collect::<Result<Vec<_>, io::Error>>()?;
     for entry in entries {
         let file_type = entry.file_type()?;
         if file_type.is_symlink() {

@@ -3469,3 +3469,178 @@ fn lock_destination_change_fails_closed_not_no_work() {
     let document = scan_json_stdout(&output);
     assert_eq!(document["error"]["code"], "scan_failed");
 }
+
+#[cfg(unix)]
+fn chmod_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap_or_else(
+        |error| panic!("chmod {:o} {}: {error}", mode, path.display()),
+    );
+}
+
+#[cfg(unix)]
+fn host_can_read_mode_000(path: &Path) -> bool {
+    chmod_mode(path, 0o000);
+    fs::read(path).is_ok()
+}
+
+fn scoped_isolation_vault(
+    temp: &TempDir,
+) -> (ScanEnv, PathBuf, PathBuf, PathBuf, PathBuf) {
+    let env = ScanEnv {
+        vault: temp.path().join("vault"),
+        state: temp.path().join("state"),
+        lock: temp.path().join("bob_sync.lock"),
+    };
+    write_area_note(&env.vault.join("obsidian.md"), "Obsidian");
+    let selected = env.vault.join("lib/chat/live.pdf");
+    let other = env.vault.join("lib/chat/other.pdf");
+    write_textbundle(
+        &selected,
+        "Live",
+        b"asset-v1",
+        "text.md",
+        Some("Old task"),
+    );
+    write_marker_pdf(&other, "Other");
+    assert_success(&run_scan(&env, &[]));
+    let xlib_dir = env.vault.join("xlib/chat");
+    fs::create_dir_all(&xlib_dir).expect("xlib");
+    let xlib_pdf = xlib_dir.join("queued.pdf");
+    write_marker_pdf(&xlib_pdf, "Queued");
+    let intake_status = env.state.join("bob-cli/ref/intake-status.json");
+    fs::create_dir_all(intake_status.parent().expect("status parent"))
+        .expect("status dir");
+    write_file(&intake_status, "SCOPED-INTAKE-SENTINEL\n");
+    (env, selected, other, xlib_dir, xlib_pdf)
+}
+
+#[test]
+fn scoped_refresh_keeps_xlib_and_unselected_bytes_closed() {
+    let temp = TempDir::new("bob-cli-scan-interleave-scoped-refresh");
+    let (env, selected, other, xlib_dir, xlib_pdf) =
+        scoped_isolation_vault(&temp);
+    let other_note = env.vault.join("ref/chat/other.md");
+    let other_before = fs::read_to_string(&other_note).expect("other note");
+    let intake_status = env.state.join("bob-cli/ref/intake-status.json");
+    let intake_before = fs::read_to_string(&intake_status).expect("intake");
+    let sidecar = selected.with_extension("textbundle").join("text.md");
+    #[cfg(unix)]
+    {
+        if host_can_read_mode_000(&other) {
+            chmod_mode(&other, 0o644);
+            return;
+        }
+        chmod_mode(&other, 0o000);
+        chmod_mode(&xlib_dir, 0o000);
+    }
+    let hs = Handshake::new(temp.path(), "scoped-refresh");
+    let mut command = bob_command();
+    command
+        .arg("ref")
+        .arg("scan")
+        .arg("-f")
+        .arg("json")
+        .arg("-p")
+        .arg(path_str(&selected));
+    apply_scan_env(&mut command, &env)
+        .env("BOB_REF_SCAN_TEST_PAUSE", "before_evidence")
+        .env("BOB_REF_SCAN_TEST_READY", &hs.ready)
+        .env("BOB_REF_SCAN_TEST_GO", &hs.go)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = SpawnedScan {
+        child: Some(command.spawn().expect("spawn scoped refresh")),
+    };
+    wait_pause(&hs, 1);
+    let body = fs::read_to_string(&sidecar).expect("sidecar");
+    fs::write(&sidecar, same_length_replace(&body, "Old task", "New task"))
+        .expect("edit selected sidecar");
+    resume(&hs, 1);
+    let output = child.wait();
+    #[cfg(unix)]
+    {
+        chmod_mode(&xlib_dir, 0o755);
+        chmod_mode(&other, 0o644);
+    }
+    assert_success(&output);
+    let document = scan_json_stdout(&output);
+    assert_eq!(
+        document["scope"],
+        serde_json::json!({"kind": "pdfs", "pdfs": ["lib/chat/live.pdf"]}),
+    );
+    assert_eq!(
+        fs::read_to_string(&other_note).expect("other after"),
+        other_before,
+        "unselected note must stay untouched"
+    );
+    assert_eq!(
+        fs::read_to_string(&intake_status).expect("intake after"),
+        intake_before,
+        "scoped refresh must not rewrite intake health"
+    );
+    assert!(xlib_pdf.is_file(), "scoped refresh must not drain xlib");
+}
+
+#[test]
+fn scoped_rebuild_keeps_xlib_and_unselected_bytes_closed() {
+    let temp = TempDir::new("bob-cli-scan-interleave-scoped-rebuild");
+    let (env, selected, other, xlib_dir, xlib_pdf) =
+        scoped_isolation_vault(&temp);
+    let other_note = env.vault.join("ref/chat/other.md");
+    let other_before = fs::read_to_string(&other_note).expect("other note");
+    let intake_status = env.state.join("bob-cli/ref/intake-status.json");
+    let intake_before = fs::read_to_string(&intake_status).expect("intake");
+    let orphan = env.vault.join("ref/chat/orphan.md");
+    #[cfg(unix)]
+    {
+        if host_can_read_mode_000(&other) {
+            chmod_mode(&other, 0o644);
+            return;
+        }
+        chmod_mode(&other, 0o000);
+        chmod_mode(&xlib_dir, 0o000);
+    }
+    let hs = Handshake::new(temp.path(), "scoped-rebuild");
+    let mut command = bob_command();
+    command
+        .arg("ref")
+        .arg("scan")
+        .arg("-f")
+        .arg("json")
+        .arg("-p")
+        .arg(path_str(&selected));
+    apply_scan_env(&mut command, &env)
+        .env("BOB_REF_SCAN_TEST_PAUSE", "before_evidence")
+        .env("BOB_REF_SCAN_TEST_READY", &hs.ready)
+        .env("BOB_REF_SCAN_TEST_GO", &hs.go)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = SpawnedScan {
+        child: Some(command.spawn().expect("spawn scoped rebuild")),
+    };
+    wait_pause(&hs, 1);
+    write_file(&orphan, "# Orphan\n\n- [ ] stray #ref ^abc123\n");
+    resume(&hs, 1);
+    let output = child.wait();
+    #[cfg(unix)]
+    {
+        chmod_mode(&xlib_dir, 0o755);
+        chmod_mode(&other, 0o644);
+    }
+    assert_success(&output);
+    let document = scan_json_stdout(&output);
+    assert_eq!(
+        document["scope"],
+        serde_json::json!({"kind": "pdfs", "pdfs": ["lib/chat/live.pdf"]}),
+    );
+    assert_eq!(
+        fs::read_to_string(&other_note).expect("other after"),
+        other_before
+    );
+    assert_eq!(
+        fs::read_to_string(&intake_status).expect("intake after"),
+        intake_before
+    );
+    assert!(xlib_pdf.is_file(), "scoped rebuild must not drain xlib");
+}

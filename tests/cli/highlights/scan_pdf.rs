@@ -403,3 +403,247 @@ fn scoped_scan_receipt_matches_stdout_and_carries_scope() {
         serde_json::json!({"kind": "pdfs", "pdfs": ["lib/papers/a.pdf"]}),
     );
 }
+
+#[cfg(unix)]
+fn chmod_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap_or_else(
+        |error| panic!("chmod {:o} {}: {error}", mode, path.display()),
+    );
+}
+
+#[cfg(unix)]
+fn host_can_read_mode_000(path: &Path) -> bool {
+    chmod_mode(path, 0o000);
+    fs::read(path).is_ok()
+}
+
+#[test]
+fn scoped_scan_survives_unreadable_xlib_subtree() {
+    let temp = TempDir::new("bob-cli-scan-pdf-unreadable-xlib");
+    let vault = temp.path().join("vault");
+    let (a_pdf, _b_pdf, a_note, _b_note) = write_two_pdfs(&vault);
+    let xlib_dir = vault.join("xlib/papers");
+    fs::create_dir_all(&xlib_dir).expect("xlib");
+    let xlib_pdf = xlib_dir.join("queued.pdf");
+    write_highlights_pdf(&xlib_pdf, "- status: wip\n- parent: obsidian\n");
+    #[cfg(unix)]
+    {
+        if host_can_read_mode_000(&xlib_pdf) {
+            chmod_mode(&xlib_pdf, 0o644);
+            return;
+        }
+        chmod_mode(&xlib_dir, 0o000);
+        let scoped_dry = run_ref_scan(&vault, &["-d", "-p", path_str(&a_pdf)]);
+        let scoped_write = run_ref_scan(&vault, &["-p", path_str(&a_pdf)]);
+        let full = run_ref_scan(&vault, &["-d"]);
+        chmod_mode(&xlib_dir, 0o755);
+        chmod_mode(&xlib_pdf, 0o644);
+        assert_success(&scoped_dry);
+        assert_success(&scoped_write);
+        assert!(a_note.is_file(), "selected note must still be created");
+        assert!(
+            !full.status.success(),
+            "full scan must fail on unreadable xlib:\n{}",
+            format_output(&full)
+        );
+        assert!(
+            xlib_pdf.is_file(),
+            "scoped scan must not move the xlib queue"
+        );
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (a_pdf, a_note, xlib_pdf);
+    }
+}
+
+#[test]
+fn scoped_scan_rejects_bad_selectors_without_touching_receipt_or_hook() {
+    let temp = TempDir::new("bob-cli-scan-pdf-bad-selector-receipt");
+    let vault = temp.path().join("vault");
+    let state_dir = temp.path().join("state");
+    let lib_pdf = vault.join("lib/papers/good.pdf");
+    write_highlights_pdf(&lib_pdf, "- status: wip\n- parent: obsidian\n");
+    fs::create_dir_all(vault.join("xlib/papers")).expect("xlib");
+    let xlib_pdf = vault.join("xlib/papers/queued.pdf");
+    write_highlights_pdf(&xlib_pdf, "- status: wip\n- parent: obsidian\n");
+    let outside = temp.path().join("outside.pdf");
+    write_highlights_pdf(&outside, "- status: wip\n- parent: obsidian\n");
+    let not_pdf = vault.join("lib/papers/note.md");
+    write_file(&not_pdf, "# note\n");
+    let receipt = scan_receipt_path(&state_dir);
+    fs::create_dir_all(receipt.parent().expect("receipt parent"))
+        .expect("receipt dir");
+    write_file(&receipt, "SEED-RECEIPT\n");
+    let hook_sentinel = temp.path().join("hook-ran");
+    let script = temp.path().join("hook.sh");
+    write_executable(
+        &script,
+        &format!(
+            "#!/bin/sh\ntouch {}\nexit 1\n",
+            shell_single_quote(path_str(&hook_sentinel))
+        ),
+    );
+    let config = temp.path().join("config.yml");
+    write_file(
+        &config,
+        &format!(
+            "highlights:\n  pre_scan_hook: {}\n",
+            shell_single_quote(path_str(&script))
+        ),
+    );
+
+    for (label, selector) in [
+        ("outside", path_str(&outside)),
+        ("xlib", path_str(&xlib_pdf)),
+        ("missing", path_str(&vault.join("lib/papers/missing.pdf"))),
+        ("not-pdf", path_str(&not_pdf)),
+    ] {
+        let output = bob_command()
+            .arg("ref")
+            .arg("scan")
+            .arg("-f")
+            .arg("json")
+            .arg("-p")
+            .arg(selector)
+            .env("BOB_DIR", &vault)
+            .env("BOB_CONFIG_FILE", &config)
+            .env("BOB_NOW", SCAN_JSON_NOW)
+            .env("XDG_STATE_HOME", &state_dir)
+            .output()
+            .expect("bad selector scan");
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{label} selector must exit 1:\n{}",
+            format_output(&output)
+        );
+        let document = scan_json_stdout(&output);
+        assert_eq!(
+            document["error"]["code"],
+            "pdf_not_in_library",
+            "{label}:\n{}",
+            format_output(&output)
+        );
+        assert_eq!(
+            fs::read_to_string(&receipt).expect("seeded receipt"),
+            "SEED-RECEIPT\n",
+            "{label} must leave the seeded receipt untouched"
+        );
+        assert!(
+            !hook_sentinel.exists(),
+            "{label} must not run the pre-scan hook"
+        );
+    }
+}
+
+#[test]
+fn scoped_scan_detects_name_only_output_collision_with_unselected_pdf() {
+    let temp = TempDir::new("bob-cli-scan-pdf-name-collision");
+    let vault = temp.path().join("vault");
+    let selected = vault.join("lib/chat/memo.pdf");
+    let unselected = vault.join("lib/chat/memo.PDF");
+    write_highlights_pdf(&selected, "- status: wip\n- parent: obsidian\n");
+    write_highlights_pdf(&unselected, "- status: ready\n- parent: obsidian\n");
+    if fs::canonicalize(&selected).ok() == fs::canonicalize(&unselected).ok() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        if host_can_read_mode_000(&unselected) {
+            chmod_mode(&unselected, 0o644);
+            return;
+        }
+        chmod_mode(&unselected, 0o000);
+    }
+    let output =
+        run_ref_scan(&vault, &["-d", "-f", "json", "-p", path_str(&selected)]);
+    #[cfg(unix)]
+    chmod_mode(&unselected, 0o644);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "scoped name-only collision must exit 1:\n{}",
+        format_output(&output)
+    );
+    let document = scan_json_stdout(&output);
+    assert_eq!(document["error"]["code"], "output_collision");
+}
+
+#[test]
+fn scoped_scan_reports_parent_reverts_only_for_selected_pdf() {
+    let temp = TempDir::new("bob-cli-scan-pdf-parent-revert");
+    let vault = temp.path().join("vault");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
+    write_area_note(&vault.join("sase.md"), "Sase");
+    let selected_pdf = vault.join("lib/books/moved.pdf");
+    let other_pdf = vault.join("lib/books/other.pdf");
+    let selected_note = vault.join("ref/books/moved.md");
+    let other_note = vault.join("ref/books/other.md");
+    write_highlights_pdf(
+        &selected_pdf,
+        "- status: wip\n- parent: obsidian\n- title: Moved\n",
+    );
+    write_highlights_pdf(
+        &other_pdf,
+        "- status: wip\n- parent: obsidian\n- title: Other\n",
+    );
+    assert_success(&run_ref_scan(&vault, &[]));
+    let born_selected =
+        fs::read_to_string(&selected_note).expect("born selected");
+    let born_other = fs::read_to_string(&other_note).expect("born other");
+    write_file(
+        &selected_note,
+        &born_selected
+            .replace("parent: \"[[obsidian]]\"", "parent: \"[[sase]]\""),
+    );
+    write_file(
+        &other_note,
+        &born_other.replace("parent: \"[[obsidian]]\"", "parent: \"[[sase]]\""),
+    );
+
+    let dry = run_ref_scan(
+        &vault,
+        &["-d", "-f", "json", "-p", path_str(&selected_pdf)],
+    );
+    assert_success(&dry);
+    let dry_doc = scan_json_stdout(&dry);
+    assert_eq!(
+        dry_doc["scope"],
+        serde_json::json!({"kind": "pdfs", "pdfs": ["lib/books/moved.pdf"]}),
+    );
+    assert_eq!(
+        dry_doc["parent_reverts"],
+        serde_json::json!([{
+            "note": "ref/books/moved.md",
+            "frontmatter_parent": "sase",
+            "residence": "obsidian",
+            "honor": "bob ref reparent moved sase",
+        }])
+    );
+
+    let write =
+        run_ref_scan(&vault, &["-f", "json", "-p", path_str(&selected_pdf)]);
+    assert_success(&write);
+    let write_doc = scan_json_stdout(&write);
+    assert_eq!(
+        write_doc["scope"],
+        serde_json::json!({"kind": "pdfs", "pdfs": ["lib/books/moved.pdf"]}),
+    );
+    assert_eq!(
+        write_doc["parent_reverts"][0]["honor"],
+        "bob ref reparent moved sase"
+    );
+    let rewritten =
+        fs::read_to_string(&selected_note).expect("rewritten selected");
+    assert!(
+        rewritten.contains("parent: \"[[obsidian]]\""),
+        "selected PDF must execute its revert: {rewritten}"
+    );
+    let other_after = fs::read_to_string(&other_note).expect("other after");
+    assert!(
+        other_after.contains("parent: \"[[sase]]\""),
+        "unselected PDF must not execute a revert: {other_after}"
+    );
+}
