@@ -269,12 +269,24 @@ not-a-line for the others' lines (LK19, MC15).
   `capture-task-id`). Completion, dry-run, and Escape mint nothing. An
   id-less archived target is disabled ("archived tasks can't get an
   id").
-- **The source needs a `^block-id` only for the mirror.** It is
-  minted silently with `mint_block_id(description, used)` (§11.7 of
-  the dependency contract), once, inside the same transaction or
-  batch, exactly like BLOCKS dependents (§14.4).
+- **The source needs a `^block-id` only for the mirror.** Interactive
+  nav gestures never append that id without asking. Links to, Linked
+  from, labelled ⌃↵, Tab-marked batches, counted `N<Ctrl+Shift+L>`,
+  merge and move label commits, and plain-link tie chords (`⌃L` /
+  `⌃⇧L`) show the New block ID stage pre-filled with the SB mint
+  (`mintDependentBlockId` / `mint_block_id(description, used)`, §11.7
+  of the dependency contract). ↵ writes the chosen id in the same
+  transaction or batch; Esc, q, or Ctrl+[ cancel the whole gesture
+  with nothing written — no LINKS edit, no target preparation, no
+  mirror. Target `＋ id` prompts still come first; several id-less
+  sources are named one at a time (`ID k of n`). Reconcile, capture
+  (including `&` on an explicit existing dependent), hand-edit
+  mirrors, mention courtesy writes, project conversion and promotion,
+  task split, and task-status-cycler successor / keep-moving picks
+  still mint silently.
   - No `[id::]` is ever added.
-  - When `relations.linked_from_lines` is false, no source is minted.
+  - When `relations.linked_from_lines` is false, no source is minted
+    and interactive gestures prompt nothing for the mirror.
   - In `~~`, the new task is the _target_, so it is always minted.
 - **Never emit a link to an id that will not be on disk after the
   write.** Reconcile skips listing a source whose mint would land in a
@@ -848,20 +860,20 @@ The executable cases live in `tests/fixtures/relation_labels/vectors.json`
 
 | # | Gesture | Outcome |
 | --- | --- | --- |
-| LG1 | Links stage ↵ on a same-note T | S's LINKS, T's mirror, and S's mint in one transaction; one Ctrl+Z undoes all |
+| LG1 | Links stage ↵ on a same-note T | If S lacks `^block-id`, New block ID is pre-filled with the SB mint; ↵ writes S's LINKS, T's mirror, and S's mint in one transaction; one Ctrl+Z undoes all |
 | LG2 | cross-note T / the follow-up finds T changed | S commits, then T's mirror follows / S stands, suffix `· 🪢 LINKED FROM not updated` |
 | LG3 | ⌃↵ then a label / an empty label | labelled entry / plain entry |
 | LG4 | CURRENT ↵ / ⌃↵ | unlink with the mirror entry removed / relabel in place |
 | LG5 | id-less T | block-ID prompt; Escape writes and mints nothing |
 | LG6 | closed T / archived T | allowed / allowed, no mirror, suffix `· archived: shown live only` |
-| LG7 | Linked-from stage ↵ on S | S's LINKS gains this task; this task's mirror updated |
+| LG7 | Linked-from stage ↵ on S | If S lacks `^block-id`, New block ID is pre-filled with the SB mint; ↵ writes S's LINKS and this task's mirror |
 | LG8 | Ctrl+Shift+P on a LINKS / LINKED FROM line | the owner's Links / Linked-from stage |
 | LG9 | Ctrl+D on the Links to / Linked from row | every link and its mirror entries removed / refused |
 | LG10 | hand edit adds / removes / relabels a LINKS entry, cursor leaves | mirrors follow; Ctrl+Z re-fires the mirror |
 | LG11 | hand edit confined to LINKED FROM | notice once; no edge change |
 | LG12 | `3 Ctrl+Shift+L`, choose T with a label | four sources each gain one labelled entry |
 | LG13 | any relation gesture on an inbox task or a `]s` landing | no stamp, lane change, inbox routing, or walk advance, except a [§17](#17-cancel-labels) cancel of the landed source or a [§18](#18-complete-labels) complete of the landed source |
-| LG14 | kill switch off | no mirror writes and no source mints |
+| LG14 | kill switch off | no mirror writes, no source mints, and no mint-confirm prompt |
 | LG15 | Tab marks two targets, then ↵ | both linked in one gesture and one notice |
 | LG16 | `~` typed anywhere in a Links / Linked-from filter | the stage flips direction in place; filter text and caret kept, the `~` never typed, marks cleared; a counted session refuses the flip to Linked from with "Linked from needs a single task" |
 | LG17 | Links / Linked-from stage query that a Blocked task matches best | the Blocked row ranks by score inside RESULTS; the stage never shows a BLOCKED section; equal scores order In Progress, Next, then Ready and Blocked together |
@@ -880,6 +892,9 @@ The executable cases live in `tests/fixtures/relation_labels/vectors.json`
 | LG30 | `⌃B` in any relationship stage | sets the highlighted pair to owner-waits through `applyTieChange`, absorbing plain links both ways and reversing an opposite dependency |
 | LG31 | ↵ on a ⇄ Links / Linked-from row | arms first with an amber `⚠ Removes the dependency · "X" becomes Ready — ↵ again · esc keeps it` banner and an `↵ again to confirm` footer; the second ↵ commits, while moving the selection, editing the query, pressing Esc, or entering a stage disarms it |
 | LG32 | relation-label stage while a dependency ties the pair | the "Plain link (no relation)" row and any relabel-to-empty are disabled with `A dependency ties them · ⌃L makes it a plain link`; relabelling an empty entry to a labelled one never restores a released dependency |
+| LG33 | Links to, Linked from, labelled ⌃↵, Tab-marked, counted `N<Ctrl+Shift+L>`, merge/move, or `⌃L`/`⌃⇧L` on an id-less source | New block ID stage pre-filled with the SB mint; subtitle names the 🪢 LINKED FROM link and the source's note/line; input starts selected |
+| LG34 | ↵ on that pre-filled prompt | the chosen id, LINKS edit, and same-note mirror land in one transaction; one Ctrl+Z restores all of it (LG1) |
+| LG35 | Esc, q, or Ctrl+[ at the mint-confirm prompt, or closing the modal | nothing written: no LINKS edit, no target preparation, no mirror, no stamp; no error notice |
 
 ### LC — chips
 
