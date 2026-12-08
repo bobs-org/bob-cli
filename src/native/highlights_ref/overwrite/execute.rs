@@ -803,6 +803,20 @@ fn annotated_writes(
                 });
             }
         }
+        if let (Some(relative), Some(scratch)) = (
+            store.planned.audible_rel.as_deref(),
+            store.scratch_audible.as_deref(),
+        ) {
+            let created = plan.bundle_preimages.iter().any(|preimage| {
+                preimage.path == relative && preimage.sha256.is_none()
+            });
+            if created {
+                writes.push(recovery::PendingWrite {
+                    path: relative.to_string(),
+                    sha256: hash_file(scratch)?,
+                });
+            }
+        }
     }
     Ok(writes)
 }
@@ -1023,12 +1037,20 @@ fn validate_staged_files(
     let vault = fs::canonicalize(&config.bob_dir).map_err(|error| {
         CommandError::new(format!("could not resolve Bob vault: {error}"))
     })?;
-    let store_files = staged.source_store.as_ref().map(|store| {
-        [
-            ("source.md", store.scratch_source.as_path()),
-            ("code.json", store.scratch_code.as_path()),
-        ]
-    });
+    let store_files: Vec<(&str, &Path)> = staged
+        .source_store
+        .as_ref()
+        .map(|store| {
+            let mut files = vec![
+                ("source.md", store.scratch_source.as_path()),
+                ("code.json", store.scratch_code.as_path()),
+            ];
+            if let Some(snapshot) = store.scratch_audible.as_deref() {
+                files.push(("audible.json", snapshot));
+            }
+            files
+        })
+        .unwrap_or_default();
     for (label, path) in std::iter::once(("PDF", staged.private_pdf.as_path()))
         .chain(
             staged
@@ -1036,7 +1058,7 @@ fn validate_staged_files(
                 .iter()
                 .map(|audio| ("audio", audio.private_path.as_path())),
         )
-        .chain(store_files.into_iter().flatten())
+        .chain(store_files)
     {
         let metadata = fs::symlink_metadata(path).map_err(|error| {
             CommandError::new(format!(
@@ -1165,6 +1187,7 @@ fn ensure_staged_store_is_preflighted(
     };
     if planned.source_rel != store.planned.source_rel
         || planned.code_rel != store.planned.code_rel
+        || planned.audible_rel != store.planned.audible_rel
     {
         return Err(CommandError::new(
             "staged source store does not match the overwrite preflight",
@@ -1178,7 +1201,14 @@ fn ensure_staged_store_is_preflighted(
         .bundle_preimages
         .iter()
         .any(|preimage| preimage.path == store.planned.code_rel);
-    if source_ok && code_ok {
+    let audible_ok = match &store.planned.audible_rel {
+        Some(path) => plan
+            .bundle_preimages
+            .iter()
+            .any(|preimage| preimage.path == *path),
+        None => store.scratch_audible.is_none(),
+    };
+    if source_ok && code_ok && audible_ok {
         Ok(())
     } else {
         Err(CommandError::new(
@@ -1263,6 +1293,9 @@ fn apply_and_verify(
     if let Some(store) = &staged.source_store {
         all_paths.insert(PathBuf::from(&store.planned.source_rel));
         all_paths.insert(PathBuf::from(&store.planned.code_rel));
+        if let Some(path) = &store.planned.audible_rel {
+            all_paths.insert(PathBuf::from(path));
+        }
     }
     if let Some(annotated) = &plan.annotated {
         all_paths.insert(PathBuf::from(&annotated.bundle.note_path));
@@ -1979,6 +2012,20 @@ fn install_staged_source_store(
         &store.planned.dir_rel,
     ) {
         eprintln!("{}", source_store::ignored_catalog_warning());
+    }
+    if let (Some(relative), Some(scratch)) = (
+        store.planned.audible_rel.as_deref(),
+        store.scratch_audible.as_deref(),
+    ) {
+        let destination = config.bob_dir.join(relative);
+        if !destination.exists() {
+            let snapshot_bytes = fs::read(scratch).map_err(|error| {
+                CommandError::new(format!(
+                    "could not read staged audible.json: {error}"
+                ))
+            })?;
+            write_expected_bytes(config, plan, relative, &snapshot_bytes)?;
+        }
     }
     Ok(())
 }
@@ -3465,6 +3512,7 @@ mod tests {
             pdf_sha256: hex::encode(Sha256::digest(b"staged-pdf")),
             catalog: &catalog,
             verified: None,
+            audible_snapshot: None,
         };
         let staged = source_store::stage_store_files(&scratch, params)
             .expect("stage store");

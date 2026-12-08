@@ -205,6 +205,9 @@ pub(crate) struct StoreWriteParams<'a> {
     pub(crate) pdf_sha256: String,
     pub(crate) catalog: &'a CatalogOutcome,
     pub(crate) verified: Option<StoredVerified>,
+    /// Trimmed raw Audible catalog and chapter responses, when this is an
+    /// audiobook route. The first snapshot at a content-addressed path wins.
+    pub(crate) audible_snapshot: Option<&'a [u8]>,
 }
 
 fn vault_rel_forward(bob_dir: &Path, path: &Path) -> String {
@@ -317,6 +320,9 @@ pub(crate) fn write_store(
             })?;
             code_written = true;
         }
+        if let Some(snapshot) = params.audible_snapshot {
+            write_snapshot_once(&dir_abs.join("audible.json"), snapshot)?;
+        }
         let warning = ignored_catalog_warning_if_ignored(bob_dir, &dir_rel);
         return Ok(StoreWriteOutcome {
             dir_rel,
@@ -354,6 +360,9 @@ pub(crate) fn write_store(
             code_abs.display()
         ))
     })?;
+    if let Some(snapshot) = params.audible_snapshot {
+        write_snapshot_once(&dir_abs.join("audible.json"), snapshot)?;
+    }
     let warning = ignored_catalog_warning_if_ignored(bob_dir, &dir_rel);
     Ok(StoreWriteOutcome {
         dir_rel,
@@ -362,6 +371,23 @@ pub(crate) fn write_store(
         reused: false,
         warning,
     })
+}
+
+/// Install the first raw Audible snapshot at a source-store path. Existing
+/// bytes are historical evidence and are never replaced.
+fn write_snapshot_once(path: &Path, bytes: &[u8]) -> Result<bool> {
+    if path.exists() {
+        return Ok(false);
+    }
+    super::reference_mutation::atomic_write_bytes(path, bytes).map_err(
+        |error| {
+            CommandError::new(format!(
+                "write Audible source snapshot {}: {error}",
+                path.display()
+            ))
+        },
+    )?;
+    Ok(true)
 }
 
 fn build_stored_catalog(
@@ -461,6 +487,7 @@ pub(crate) struct PlannedSourceStore {
     pub(crate) pointer: String,
     pub(crate) source_rel: String,
     pub(crate) code_rel: String,
+    pub(crate) audible_rel: Option<String>,
 }
 
 impl PlannedSourceStore {
@@ -469,16 +496,32 @@ impl PlannedSourceStore {
         stem: &str,
         source_bytes: &[u8],
     ) -> Self {
+        Self::for_bytes_with_audible(ref_type, stem, source_bytes, false)
+    }
+
+    pub(crate) fn for_bytes_with_audible(
+        ref_type: &str,
+        stem: &str,
+        source_bytes: &[u8],
+        has_audible_snapshot: bool,
+    ) -> Self {
         let (dir_rel, pointer) = planned_pointer(ref_type, stem, source_bytes);
         let code_rel = dir_rel
             .join("code.json")
             .to_string_lossy()
             .replace('\\', "/");
+        let audible_rel = has_audible_snapshot.then(|| {
+            dir_rel
+                .join("audible.json")
+                .to_string_lossy()
+                .replace('\\', "/")
+        });
         Self {
             dir_rel,
             source_rel: pointer.clone(),
             pointer,
             code_rel,
+            audible_rel,
         }
     }
 }
@@ -490,6 +533,7 @@ pub(crate) struct StagedStoreFiles {
     pub(crate) planned: PlannedSourceStore,
     pub(crate) scratch_source: PathBuf,
     pub(crate) scratch_code: PathBuf,
+    pub(crate) scratch_audible: Option<PathBuf>,
 }
 
 /// Write `source.md` and `code.json` into `scratch` (outside the vault)
@@ -498,10 +542,11 @@ pub(crate) fn stage_store_files(
     scratch: &Path,
     params: StoreWriteParams<'_>,
 ) -> Result<StagedStoreFiles> {
-    let planned = PlannedSourceStore::for_bytes(
+    let planned = PlannedSourceStore::for_bytes_with_audible(
         params.ref_type,
         params.stem,
         params.source_bytes,
+        params.audible_snapshot.is_some(),
     );
     let digest = sha256_hex(params.source_bytes);
     let catalog = build_stored_catalog(&params, &digest)?;
@@ -516,6 +561,9 @@ pub(crate) fn stage_store_files(
     })?;
     let scratch_source = scratch.join("source.md");
     let scratch_code = scratch.join("code.json");
+    let scratch_audible = params
+        .audible_snapshot
+        .map(|_| scratch.join("audible.json"));
     super::reference_mutation::atomic_write_bytes(
         &scratch_source,
         params.source_bytes,
@@ -536,10 +584,23 @@ pub(crate) fn stage_store_files(
             scratch_code.display()
         ))
     })?;
+    if let (Some(snapshot), Some(path)) =
+        (params.audible_snapshot, &scratch_audible)
+    {
+        super::reference_mutation::atomic_write_bytes(path, snapshot).map_err(
+            |error| {
+                CommandError::new(format!(
+                    "stage Audible source snapshot {}: {error}",
+                    path.display()
+                ))
+            },
+        )?;
+    }
     Ok(StagedStoreFiles {
         planned,
         scratch_source,
         scratch_code,
+        scratch_audible,
     })
 }
 
@@ -755,6 +816,7 @@ pub(crate) enum SourceStoreIssue {
     Dangling { note: String, pointer: String },
     DigestMismatch { note: String, pointer: String },
     MissingCatalog { note: String, pointer: String },
+    MissingAudibleSnapshot { note: String, pointer: String },
     Orphan { store: String },
 }
 
@@ -768,6 +830,7 @@ pub(crate) struct SourceStoreHealth {
     pub(crate) dangling: Vec<SourceStoreIssue>,
     pub(crate) digest_mismatch: Vec<SourceStoreIssue>,
     pub(crate) missing_catalog: Vec<SourceStoreIssue>,
+    pub(crate) missing_audible_snapshot: Vec<SourceStoreIssue>,
     pub(crate) orphans: Vec<SourceStoreIssue>,
     pub(crate) ignored_catalogs: usize,
 }
@@ -891,6 +954,22 @@ fn consider_pointer(
                 }
             }
         }
+    }
+    if read
+        .catalog
+        .as_ref()
+        .is_some_and(|catalog| catalog.route == "audiobook")
+        && !bob_dir
+            .join(&normalized)
+            .parent()
+            .is_some_and(|dir| dir.join("audible.json").is_file())
+    {
+        health.missing_audible_snapshot.push(
+            SourceStoreIssue::MissingAudibleSnapshot {
+                note: note.to_string(),
+                pointer: normalized.clone(),
+            },
+        );
     }
     if let Some(dir) = Path::new(&normalized).parent()
         && code_catalog_ignored(bob_dir, dir)
@@ -1137,6 +1216,7 @@ pub(super) fn write_for_create(
     source_note: Option<String>,
     source_note_sha256: Option<String>,
     catalog: &CatalogOutcome,
+    audible_snapshot: Option<&[u8]>,
 ) -> Option<StoreWriteOutcome> {
     write_for_create_reporting(
         config,
@@ -1148,6 +1228,7 @@ pub(super) fn write_for_create(
         source_note,
         source_note_sha256,
         catalog,
+        audible_snapshot,
         &|line| eprintln!("{line}"),
     )
 }
@@ -1166,6 +1247,7 @@ pub(super) fn write_for_create_reporting(
     source_note: Option<String>,
     source_note_sha256: Option<String>,
     catalog: &CatalogOutcome,
+    audible_snapshot: Option<&[u8]>,
     report: &dyn Fn(&str),
 ) -> Option<StoreWriteOutcome> {
     let (ref_type, stem, pdf_rel) =
@@ -1208,6 +1290,7 @@ pub(super) fn write_for_create_reporting(
         pdf_sha256,
         catalog,
         verified: None,
+        audible_snapshot,
     };
     match write_store(&config.bob_dir, params) {
         Ok(outcome) => {
@@ -1426,6 +1509,7 @@ mod tests {
             pdf_sha256: "0123456789abcdef".repeat(4)[..64].to_string(),
             catalog: &catalog,
             verified: None,
+            audible_snapshot: None,
         };
         let first = write_store(&bob_dir, params.clone()).expect("first write");
         assert!(!first.reused);
@@ -1460,6 +1544,7 @@ mod tests {
                 pdf_sha256: "0123456789abcdef".repeat(4)[..64].to_string(),
                 catalog: &refusal_catalog,
                 verified: None,
+                audible_snapshot: None,
             },
         )
         .expect("refusal is Ok");

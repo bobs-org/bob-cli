@@ -46,7 +46,7 @@ frontmatter.
 | Move a reference to another reading parent | `bob ref reparent <REF> <PARENT>` | Move its selected live reading task, or transplant a closed archived one into the destination archive, and repair `parent:` plus the managed embed together; preview with `-d` |
 | Fix a reference's file name | `bob ref rename <REF> <NAME> -d`, then without `-d` | Move the note, PDF, and companions, update links, and make the reference id follow its stem while keeping the reading task |
 | File meeting notes | `bob ref meet -i notes.md <EVENT>` | List meetings or file notes as a `meetings` reference; see [Meeting notes](meeting-notes.md) |
-| Import a URL, local PDF, or Markdown file now | `bob ref create <TARGET> -P <parent>` | File the PDF, note, and reading task inline; use `-k` to queue it in `xlib/` |
+| Import a URL, local PDF, or Markdown file now | `bob ref create <TARGET> -P <parent>` | File the PDF, note, and reading task inline; Audible book links become `books` dossiers; use `-k` to queue it in `xlib/` |
 | Save a bare public link quickly | `bob capture '<URL>'` | Queue a background job when the routing policy admits the URL; the job files the note when it runs, and a queued clip appears in `ref list` after the host's intake drain (`bob ref scan -i`) |
 | Inspect or process background imports | `bob ref jobs`, `bob ref jobs run` | List jobs, or fetch pending links; see [ref jobs](ref-jobs.md) |
 | Drain queued PDFs | `bob ref scan -i` (`--intake-only`) | File only the PDFs and late audio queued in `xlib/` (pull, note, reading task, one commit each, push); exits 1 while anything stays queued |
@@ -63,6 +63,12 @@ keeps the exact path and derives the id from its basename; if that id is
 already used under `ref/`, create refuses and asks for a different output
 filename. Existing references are left unchanged; use `bob ref rename` to
 repair an existing id/stem mismatch.
+
+A single Audible book URL follows the browserless audiobook route: `bob ref
+create` prints a Book Dossier from public catalog and chapter metadata, then
+files the PDF, `books` reference note, and reading task together. Other Audible
+paths and Amazon product pages keep the ordinary-item or refusal behavior
+described under [URL routing](#url-routing).
 
 `bob ref create --dry-run` skips installing the final PDF and audio. A local
 PDF or Markdown file stays local: Markdown returns before pandoc runs. A PDF

@@ -497,6 +497,8 @@ makes `bob gkeep pull` able to track a new receipt.
 
 `.bob/ref-sources/<ref_type>/<stem>--<hash12>/` holds the write-once saved
 Markdown (`source.md`) plus its render-time code catalog (`code.json`).
+Audible book stores also keep the first trimmed catalog and chapter response
+snapshot in `audible.json` with its fetch timestamp.
 They travel with the vault on every host that runs `bob vault-sync`.
 `source.md` is covered by `!*.md`, but JSON is otherwise allowed only
 under `.obsidian`, so the vault root `.gitignore` also carries:

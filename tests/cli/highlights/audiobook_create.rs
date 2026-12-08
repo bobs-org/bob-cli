@@ -1,0 +1,436 @@
+//! The Audible route in `bob ref create`: catalog facts become a `books`
+//! reference with an offline Book Dossier and preserved source snapshot.
+
+use super::audible_fake::{
+    fixture as audible_fixture, FakeAudible, ASIN, CANONICAL, STEM, TITLE,
+};
+use super::fake_clip::FakeClip;
+use super::ingest::seed_synced_vault;
+use super::overwrite_local::commit_if_dirty;
+use crate::support::*;
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+};
+
+struct BookRun {
+    temp: TempDir,
+    vault: PathBuf,
+    audible: FakeAudible,
+    adapter: FakeClip,
+}
+
+fn fixture(prefix: &str, synced: bool) -> BookRun {
+    let temp = TempDir::new(prefix);
+    let vault = if synced {
+        seed_synced_vault(&temp).0
+    } else {
+        let vault = temp.path().join("vault");
+        write_area_note(&vault.join("sase.md"), "SASE");
+        vault
+    };
+    BookRun {
+        audible: FakeAudible::new(&temp),
+        adapter: FakeClip::new(&temp, "adapter"),
+        temp,
+        vault,
+    }
+}
+
+impl BookRun {
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = bob_command();
+        command
+            .args(["ref", "create"])
+            .args(args)
+            .arg("-b")
+            .arg(&self.vault)
+            .env("BOB_DIR", &self.vault)
+            .env("NO_COLOR", "1")
+            .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "1")
+            .env("BOB_REF_INTAKE_LOCK_WAIT_SECONDS", "0")
+            .env(
+                "BOB_VAULT_SYNC_LOCK_FILE",
+                self.temp.path().join("bob_sync.lock"),
+            )
+            .env(
+                "BOB_VAULT_SYNC_STATE_FILE",
+                self.temp.path().join("vault-sync.json"),
+            )
+            .env("XDG_STATE_HOME", self.temp.path().join("state"))
+            .env("HOME", self.temp.path().join("home"))
+            .env("BOB_HIGHLIGHTS_CURL", &self.audible.curl)
+            .env("FAKE_CURL_ROOT", &self.audible.root)
+            .env("BOB_WEB_CLIP_ADAPTER", &self.adapter.path)
+            .env("BOB_NOW", "2026-12-08 12:00:00");
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().expect("run bob ref create")
+    }
+
+    fn note(&self) -> String {
+        fs::read_to_string(self.vault.join(format!("ref/books/{STEM}.md")))
+            .expect("read filed audiobook reference")
+    }
+
+    fn stage_source_view(&self) -> PathBuf {
+        let render = self.temp.path().join("render");
+        fs::create_dir_all(&render).expect("create render dir");
+        let source = render.join("source.html");
+        fs::write(
+            &source,
+            "<!doctype html><html><body><article><h1>Four Thousand Weeks</h1><p>Catalog card.</p></article></body></html>",
+        )
+        .expect("write source view");
+        self.adapter.respond_render(&serde_json::json!({
+            "protocol": 1,
+            "ok": true,
+            "op": "render",
+            "pdf_bytes": 2400,
+            "source_html": source.to_string_lossy(),
+            "images": {"total": 1, "kept": 1, "skipped_small": 0, "failed": 0},
+            "warnings": [],
+        }).to_string());
+        source
+    }
+
+    fn with_store_tools(&self, command: &mut Command) {
+        command.env(
+            "BOB_TEST_FIXTURE_PDF",
+            self.adapter.root.join("fixture.pdf"),
+        );
+    }
+}
+
+fn warning_lines(output: &Output) -> Vec<String> {
+    stderr(output)
+        .lines()
+        .filter(|line| line.starts_with("warning:"))
+        .map(str::to_string)
+        .collect()
+}
+
+fn pandoc_available() -> bool {
+    Command::new("pandoc")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+#[test]
+fn dry_run_reports_book_facts_and_default_books_target() {
+    let book = fixture("bob-cli-audiobook-dry-run", false);
+    let output = book.run(&[CANONICAL, "-P", "sase", "-d"]);
+    assert_success(&output);
+    let report = stdout(&output);
+    for line in [
+        "[dry-run] ok would create Highlights-ready book dossier PDF"
+            .to_string(),
+        format!("source: {CANONICAL} (Audible book)"),
+        format!("title: {TITLE} (Audible catalog)"),
+        "subtitle: Time Management for Mortals (Audible catalog)".to_string(),
+        "author: Oliver Burkeman (Audible catalog)".to_string(),
+        "narrator: Oliver Burkeman (Audible catalog)".to_string(),
+        "published: 2021-08-10 (Audible catalog)".to_string(),
+        "duration: 6 h 13 min".to_string(),
+        "chapters: 17 (3 muted)".to_string(),
+        "cover: yes".to_string(),
+        format!("id: {STEM}"),
+        format!("- source_url: {CANONICAL}"),
+        "writes: none".to_string(),
+    ] {
+        assert!(
+            report
+                .lines()
+                .any(|candidate| candidate.trim() == line.trim()),
+            "missing `{line}`:\n{}",
+            format_output(&output)
+        );
+    }
+    assert!(
+        report.contains(&format!("xlib/books/{STEM}.pdf")),
+        "{report}"
+    );
+    assert!(!book.adapter.called(), "dry run never renders");
+    assert!(!book.vault.join("xlib").exists(), "dry run writes nothing");
+    assert!(!book.vault.join("ref").exists(), "dry run writes nothing");
+    assert!(
+        warning_lines(&output).is_empty(),
+        "{}",
+        format_output(&output)
+    );
+    assert!(book
+        .audible
+        .requests()
+        .iter()
+        .any(|url| url.contains("/content/")));
+}
+
+#[test]
+fn create_files_books_reference_and_write_once_audible_snapshot() {
+    let book = fixture("bob-cli-audiobook-create", true);
+    let source = book.stage_source_view();
+    let mut command = book.command(&[CANONICAL, "-P", "sase"]);
+    book.with_store_tools(&mut command);
+    let output = command.output().expect("run audiobook create");
+    assert_success(&output);
+    let report = stdout(&output);
+    assert!(
+        report.contains("created Highlights-ready book dossier PDF"),
+        "{report}"
+    );
+    assert!(
+        report.contains(&format!("source: {CANONICAL} (Audible book)")),
+        "{report}"
+    );
+    assert!(report.contains("duration: 6 h 13 min"), "{report}");
+
+    let note = book.note();
+    for field in [
+        format!("source_url: \"{CANONICAL}\""),
+        "author: \"Oliver Burkeman\"".to_string(),
+        "narrator: \"Oliver Burkeman\"".to_string(),
+        "duration_minutes: 373".to_string(),
+        "published: 2021-08-10".to_string(),
+        "summary: \"Time Management for Mortals\"".to_string(),
+        "parent: \"[[sase]]\"".to_string(),
+    ] {
+        assert!(note.contains(&field), "missing `{field}`:\n{note}");
+    }
+    assert!(book.vault.join(format!("lib/books/{STEM}.pdf")).is_file());
+    let parent =
+        fs::read_to_string(book.vault.join("sase.md")).expect("read parent");
+    assert!(parent.contains("^ref-four-thousand-weeks"), "{parent}");
+
+    let payload = book.adapter.rendered_article();
+    assert_eq!(payload["kind"], "audiobook", "{payload}");
+    assert_eq!(payload["source_url"], CANONICAL, "{payload}");
+    assert_eq!(payload["audiobook"]["asin"], ASIN, "{payload}");
+    assert_eq!(payload["audiobook"]["duration_minutes"], 373, "{payload}");
+    assert_eq!(payload["audiobook"]["access_url"], CANONICAL, "{payload}");
+    assert_eq!(
+        payload["audiobook"]["cover"], "assets/cover.jpg",
+        "{payload}"
+    );
+    assert_eq!(
+        payload["audiobook"]["chapters"].as_array().unwrap().len(),
+        22
+    );
+    assert!(source.is_file());
+
+    if pandoc_available() {
+        let pointer = note
+            .lines()
+            .find_map(|line| line.strip_prefix("source_markdown: "))
+            .unwrap_or_else(|| {
+                panic!(
+                    "source store pointer missing from note:\n{note}\n{report}"
+                )
+            });
+        let store_dir = book
+            .vault
+            .join(pointer.trim().trim_matches('"'))
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let source_store = fs::read_to_string(store_dir.join("code.json"))
+            .expect("code catalog");
+        let code: serde_json::Value =
+            serde_json::from_str(&source_store).expect("parse code catalog");
+        assert_eq!(code["route"], "audiobook", "{code}");
+        let snapshot: serde_json::Value = serde_json::from_slice(
+            &fs::read(store_dir.join("audible.json"))
+                .expect("audible snapshot"),
+        )
+        .expect("parse Audible snapshot");
+        assert!(snapshot["fetched_at"].as_str().is_some(), "{snapshot}");
+        assert_eq!(snapshot["catalog"]["title"], TITLE, "{snapshot}");
+        assert_eq!(
+            snapshot["chapters"]["chapters"].as_array().unwrap().len(),
+            22
+        );
+    }
+}
+
+#[test]
+fn chapter_failure_is_one_warning_and_fails_open() {
+    let book = fixture("bob-cli-audiobook-no-chapters", false);
+    book.audible
+        .serve("content", 503, "application/json", b"{}");
+    let output = book.run(&[CANONICAL, "-P", "sase", "-d"]);
+    assert_success(&output);
+    assert!(
+        stdout(&output).contains("chapters: none"),
+        "{}",
+        stdout(&output)
+    );
+    let warnings = warning_lines(&output);
+    assert_eq!(warnings.len(), 1, "{}", format_output(&output));
+    assert!(
+        warnings[0].contains("chapters unavailable: HTTP 503"),
+        "{warnings:?}"
+    );
+    assert!(!book.adapter.called());
+}
+
+#[test]
+fn a_stub_without_json_ld_fails_closed_without_writes() {
+    let book = fixture("bob-cli-audiobook-stub", false);
+    book.audible.serve_file(
+        "catalog",
+        200,
+        "application/json",
+        &audible_fixture("catalog_stub.json"),
+    );
+    book.audible.serve("page", 404, "text/html", b"");
+    let output = book.run(&[CANONICAL, "-P", "sase"]);
+    assert_eq!(output.status.code(), Some(1), "{}", format_output(&output));
+    assert!(
+        stderr(&output).contains("Audible returned no book metadata"),
+        "{}",
+        format_output(&output)
+    );
+    assert!(!book.adapter.called());
+    for path in ["xlib", "lib", "ref"] {
+        assert!(
+            !book.vault.join(path).exists(),
+            "{path} must not be written"
+        );
+    }
+}
+
+#[test]
+fn a_series_product_refuses_after_catalog_fetch() {
+    let book = fixture("bob-cli-audiobook-series", false);
+    book.audible.serve_file(
+        "catalog",
+        200,
+        "application/json",
+        &audible_fixture("catalog_series.json"),
+    );
+    let output = book.run(&[CANONICAL, "-P", "sase"]);
+    assert_eq!(output.status.code(), Some(1), "{}", format_output(&output));
+    assert!(
+        stderr(&output).contains("Audible series are not references"),
+        "{}",
+        format_output(&output)
+    );
+    assert_eq!(
+        book.audible.requests().len(),
+        1,
+        "{}",
+        book.audible.requests().join("\n")
+    );
+    assert!(!book.adapter.called());
+    assert!(!book.vault.join("xlib").exists());
+}
+
+#[test]
+fn drm_aax_audio_refuses_before_fetching() {
+    let book = fixture("bob-cli-audiobook-aax", false);
+    let audio = book.temp.path().join("book.AAXC");
+    fs::write(&audio, b"locked").expect("write fixture audio");
+    let audio = audio.to_string_lossy().to_string();
+    let output = book.run(&[CANONICAL, "-P", "sase", "-a", &audio]);
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    assert!(stderr(&output).contains("Audible AAX/AAXC files are DRM-locked; bob never binds them as companion audio"), "{}", format_output(&output));
+    assert!(
+        book.audible.requests().is_empty(),
+        "no network before refusal"
+    );
+}
+
+#[test]
+fn bare_force_rereads_a_book_as_a_second_reading() {
+    let book = fixture("bob-cli-audiobook-reread", true);
+    book.stage_source_view();
+    let mut first = book.command(&[CANONICAL, "-P", "sase"]);
+    book.with_store_tools(&mut first);
+    let output = first.output().expect("create first reading");
+    assert_success(&output);
+
+    book.stage_source_view();
+    let mut reread = book.command(&[CANONICAL, "-f"]);
+    book.with_store_tools(&mut reread);
+    let output = reread.output().expect("reread audiobook");
+    assert_success(&output);
+    assert!(
+        stdout(&output).contains("reread:"),
+        "{}",
+        format_output(&output)
+    );
+    let second =
+        fs::read_to_string(book.vault.join(format!("ref/books/{STEM}__v2.md")))
+            .expect("read second audiobook reading");
+    assert!(
+        second.contains(&format!("source_url: \"{CANONICAL}\""))
+            && second.contains(&format!("id: {STEM}__v2")),
+        "{second}"
+    );
+    assert!(!book.vault.join(format!("ref/books/{STEM}__v3.md")).exists());
+}
+
+#[test]
+fn overwrite_upgrades_a_markdown_born_audible_reference_in_place() {
+    let book = fixture("bob-cli-audiobook-phase0-upgrade", true);
+    let pdf = book.vault.join(format!("lib/books/{STEM}.pdf"));
+    write_highlights_pdf(
+        &pdf,
+        &format!(
+            "- status: ready\n- parent: sase\n- title: {TITLE}\n- id: {STEM}\n- source_url: {CANONICAL}\n- author: Oliver Burkeman\n"
+        ),
+    );
+    let sync = bob_command()
+        .args(["ref", "sync"])
+        .arg(&pdf)
+        .env("BOB_DIR", &book.vault)
+        .env("BOB_NOW", "2026-12-08 12:00:00")
+        .output()
+        .expect("file Markdown-born reference");
+    assert_success(&sync);
+    commit_if_dirty(&book.vault, "file Markdown-born Audible reference");
+    let note_before = book.note();
+    let task_before = fs::read_to_string(book.vault.join("sase.md"))
+        .expect("read task parent")
+        .lines()
+        .find(|line| line.contains("^ref-four-thousand-weeks"))
+        .expect("reading task")
+        .to_string();
+
+    let source = book.stage_source_view();
+    let mut command = book.command(&[CANONICAL, "-f", "overwrite"]);
+    book.with_store_tools(&mut command);
+    let output = command.output().expect("upgrade Markdown-born book");
+    assert_success(&output);
+    assert!(
+        stdout(&output).contains("replaced Highlights-ready PDF"),
+        "{}",
+        format_output(&output)
+    );
+    assert!(source.is_file());
+    let note_after = book.note();
+    for field in [
+        format!("id: {STEM}"),
+        "parent: \"[[sase]]\"".to_string(),
+        format!("source_url: \"{CANONICAL}\""),
+        "narrator: \"Oliver Burkeman\"".to_string(),
+        "duration_minutes: 373".to_string(),
+    ] {
+        assert!(
+            note_after.contains(&field),
+            "missing `{field}`:\n{note_after}"
+        );
+    }
+    assert!(!note_before.contains("narrator:"));
+    assert!(!book.vault.join(format!("ref/books/{STEM}__v2.md")).exists());
+    let task_after = fs::read_to_string(book.vault.join("sase.md"))
+        .expect("read task parent")
+        .lines()
+        .find(|line| line.contains("^ref-four-thousand-weeks"))
+        .expect("reading task retained")
+        .to_string();
+    assert_eq!(task_after, task_before);
+}

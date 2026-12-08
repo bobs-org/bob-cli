@@ -432,6 +432,7 @@ full reference-import toolchain.
 | Local PDF | No external renderer; Bob stamps the PDF directly |
 | PDF URL or arXiv | `curl` for downloads |
 | Spotify episode | `curl` fetches metadata, cover, and optional publisher material; then `uv` runs the web-clip adapter with a supported browser (see Web article below) to print the episode PDF offline. No Spotify login is required |
+| Audible book | `curl` fetches the public catalog, chapter metadata, and cover; then `uv` runs the web-clip adapter's offline `render` operation. No browser, Audible login, or DRM audio is involved |
 | Web article | `curl` for initial URL classification (skipped with `--html`), `uv` for the pinned Python adapter, and a browser: Google Chrome at `/opt/google/chrome/chrome`, `/usr/bin/google-chrome`, `/usr/bin/google-chrome-stable`, or the macOS Google Chrome app, then Playwright's bundled Chromium. Set `BOB_CHROME` for any other executable, including a system Chromium package. Headed retries use Xvfb on Linux and an off-screen window on macOS |
 | Markdown | `pandoc`, `xelatex`, the LaTeX packages below, and DejaVu Serif, DejaVu Sans, and DejaVu Sans Mono (`mainfont`, `sansfont`, and `monofont`) |
 | Markdown with Mermaid | `uv` and a discovered browser are optional; without them Mermaid blocks print as source with a visible note |
@@ -581,6 +582,7 @@ state only.
 | PDF URL (PDF content-type or sniffed `%PDF-`) | Downloaded with `curl`, stamped as-is | `papers` | `-T`, plausible Info `/Title`, humanized stem | `-N`, URL slug, short-title stem, `<host>_<YYYYMMDD>` |
 | arXiv (`arxiv.org` abs/html/pdf) | PDF fetched from `arxiv.org/pdf/<id>`, metadata from the API | `papers` | `-T`, arXiv API title, plausible Info `/Title`, `arXiv <id>` (no version) | `-N`, short-title stem, `arxiv_<id>` (no version) |
 | Spotify episode (`open.spotify.com/episode/…`, `spotify:episode:…`, short link) | Episode dossier printed from Spotify's public metadata | `podcasts` | `-T`, episode title | `-N`, title stem, `spotify_episode_<lowercased id>` |
+| Audible book (`audible.com/pd/…`, any marketplace) | Book Dossier printed from Audible's public catalog and first-party chapters | `books` | `-T`, Audible title | `-N`, title stem |
 | Web article (HTML 2xx or 403/429/503) | Captured with the web-article engine | `blogs` | web-article rules (`-T` overrides the title) | web-article rules (`-N`) |
 | Several web articles (2–20 URLs) | Captured in order and composed into one PDF | `blogs` | Shared title prefix or humanized name (`-T` overrides) | Collection naming waterfall above |
 
@@ -1119,8 +1121,25 @@ missing cover is one warning; a dossier without art is still a
 dossier. The publisher overview drops a leading all-uppercase
 paragraph and any review-quote or upsell block.
 
-Until the audiobook route lands, book links canonicalize and still reach
-the article engine. That is no worse than today.
+`bob ref create` prints a Book Dossier offline: cover, title and edition
+facts, the publisher overview, and a chapter table when Audible returns
+one. It files a `books/<title_stem>` PDF with one reading task and stamps
+`narrator` and integer `duration_minutes` on the reference. `-t` can select
+another type and `-N` overrides the title stem. A dry run fetches the same
+public facts and reports their source without writing; `-f` rereads under
+`<stem>__vN`, and `-f overwrite` replaces a matching filed reading in place.
+The overwrite route also upgrades a Markdown-born book reference whose
+`source_url` is the canonical Audible URL. After the PDF installs, the
+write-once source store keeps its Markdown, code catalog, and first trimmed
+Audible catalog/chapter snapshot with `fetched_at`.
+
+Audible is only the source for this book edition. Bob does not download,
+decrypt, or bind DRM-locked AAX/AAXC files; store Audible or Amazon
+credentials; sync Audible clips, bookmarks, or progress; transcribe the
+book; close reading tasks from Audible's finished flag; add listening time
+to the ledger; guess an Audible book from an Amazon product URL; add a
+separate LISTEN task type; or create chapter checkboxes. Listening remains
+reading: use the ordinary reading task and Pomodoro flow.
 
 ## Dedupe
 

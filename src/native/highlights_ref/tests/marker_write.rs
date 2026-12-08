@@ -169,6 +169,7 @@ fn write_birth_source(config: &Config, pdf: &Path) -> String {
             pdf_sha256: sha256_file(pdf).expect("PDF digest"),
             catalog: &catalog,
             verified: None,
+            audible_snapshot: None,
         },
     )
     .expect("write birth source store");

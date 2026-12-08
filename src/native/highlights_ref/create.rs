@@ -44,6 +44,7 @@ use super::{sources as sources_mod, target as target_mod};
 use super::{FIELD_CAPTURED, FIELD_SOURCE_NOTE};
 use crate::native::style::Styler;
 
+mod audiobook_route;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod meet_route;
 mod podcast_route;
@@ -53,6 +54,7 @@ const DEFAULT_NOTE_REF_TYPE: &str = "notes";
 const DEFAULT_PDF_REF_TYPE: &str = "papers";
 const DEFAULT_ARTICLE_REF_TYPE: &str = "blogs";
 const DEFAULT_PODCAST_REF_TYPE: &str = "podcasts";
+const DEFAULT_AUDIOBOOK_REF_TYPE: &str = "books";
 const DEFAULT_STATUS: &str = "ready";
 const ENV_PANDOC_COMMAND: &str = "BOB_PANDOC_COMMAND";
 const ENV_AUDIO_LINK_TEMPLATE: &str = "BOB_HIGHLIGHTS_AUDIO_LINK_TEMPLATE";
@@ -385,6 +387,14 @@ pub(super) fn table_layout_settings() -> Result<(String, u32)> {
     ))
 }
 
+pub(super) fn tables_settings() -> Result<super::clip_adapter::TablesSettings> {
+    let (layout, prose_words) = table_layout_settings()?;
+    Ok(super::clip_adapter::TablesSettings {
+        layout,
+        prose_words,
+    })
+}
+
 /// `highlights.podcasts.enrich` (default `auto`).
 pub(super) fn podcast_enrich_setting(
 ) -> Result<crate::native::config::PodcastEnrich> {
@@ -393,6 +403,16 @@ pub(super) fn podcast_enrich_setting(
     )
     .map_err(super::config_error)?;
     Ok(highlights.podcast_enrich())
+}
+
+/// `highlights.audible.chapters` (default `auto`).
+pub(super) fn audible_chapters_setting(
+) -> Result<crate::native::config::AudibleChapters> {
+    let highlights = super::bob_config::load_highlights_config(
+        &super::bob_config::config_path(),
+    )
+    .map_err(super::config_error)?;
+    Ok(highlights.audible_chapters())
 }
 
 impl CreatePlan {
@@ -479,7 +499,7 @@ pub(crate) fn command() -> ClapCommand {
                 .num_args(1..)
                 .action(ArgAction::Append)
                 .value_parser(clap::builder::OsStringValueParser::new())
-                .help("Vault note, Markdown file, PDF file, PDF URL, arXiv paper URL, or web article URL; several web article URLs become one reference"),
+                .help("Vault note, Markdown file, PDF file, PDF URL, arXiv paper URL, Spotify episode URL, Audible book URL, or web article URL; several web article URLs become one reference"),
         )
         .arg(
             Arg::new("author")
@@ -505,7 +525,7 @@ pub(crate) fn command() -> ClapCommand {
                 .value_parser(clap::builder::OsStringValueParser::new())
                 .value_hint(clap::ValueHint::FilePath)
                 .conflicts_with("no-audio")
-                .help("Use this companion audio file instead of discovering one"),
+                .help("Use this companion audio file instead of discovering one; DRM-locked Audible AAX/AAXC files cannot be bound"),
         )
         .arg(bob_dir_arg())
         .arg(dry_run_arg())
@@ -1726,6 +1746,18 @@ fn create_pdf(
                 &recorded,
             );
         }
+        // An Audible book never reaches the article engine: its dossier
+        // comes from the public catalog and first-party chapter metadata.
+        if let Some(book) = audiobook_route::audible_book(target_raw) {
+            return audiobook_route::create_audiobook_route(
+                config,
+                book,
+                url,
+                &mut scratch,
+                options,
+                &recorded,
+            );
+        }
         match target_mod::fetch_and_route(
             url.clone(),
             &scratch,
@@ -2139,7 +2171,7 @@ pub(super) fn stage_overwrite_audio(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn finish_local_overwrite(
+pub(super) fn finish_local_overwrite(
     config: &Config,
     options: &CreateOptions,
     plan: &OverwritePreflight,
@@ -2401,6 +2433,7 @@ fn overwrite_markdown(
         None,
         &stamped,
         &reports.code_catalog,
+        None,
     )?;
     let rebind_source = canonical.display().to_string();
     let audio = stage_overwrite_audio(
@@ -2645,6 +2678,7 @@ fn overwrite_vault_note(
         Some(store_note_sha),
         &stamped,
         &store_catalog,
+        None,
     )?;
     let listen_target = if options.plain {
         stamped.display().to_string()
@@ -2826,7 +2860,10 @@ fn check_dedupe_with_listen_hint(
 /// names the earlier episode it leaves behind, while a plain reread
 /// without `-L` or `-a` names the newest narrated earlier reading (if
 /// any), since earlier audio is never inherited.
-fn print_reread_or_renamed(plan: &TargetPlan, options: &CreateOptions) {
+pub(super) fn print_reread_or_renamed(
+    plan: &TargetPlan,
+    options: &CreateOptions,
+) {
     if let Some(preflight) = options.reread() {
         println!("{}", preflight.plan.report_line());
         super::recapture::print_overwrite_hint(preflight);
@@ -2853,6 +2890,7 @@ fn default_ref_type_for_kind(
         "pdf" | "arxiv" => DEFAULT_PDF_REF_TYPE.to_string(),
         "article" => DEFAULT_ARTICLE_REF_TYPE.to_string(),
         "podcast" => DEFAULT_PODCAST_REF_TYPE.to_string(),
+        "audiobook" => DEFAULT_AUDIOBOOK_REF_TYPE.to_string(),
         "note" => DEFAULT_NOTE_REF_TYPE.to_string(),
         _ => DEFAULT_MARKDOWN_REF_TYPE.to_string(),
     })
@@ -4150,6 +4188,74 @@ pub(super) fn stage_web_overwrite_store(
     OverwritePreflight,
     Option<super::source_store::StagedStoreFiles>,
 )> {
+    stage_web_overwrite_store_with_snapshot(
+        config,
+        selection,
+        request,
+        plan,
+        scratch,
+        staged_pdf,
+        rendered_pdf,
+        source_html,
+        code_anchors,
+        origin,
+        route,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn stage_web_overwrite_store_with_audible(
+    config: &Config,
+    selection: &OverwriteSelection,
+    request: &mut OverwriteRequest,
+    plan: OverwritePreflight,
+    scratch: &Path,
+    staged_pdf: &Path,
+    rendered_pdf: &Path,
+    source_html: Option<&str>,
+    code_anchors: Option<&str>,
+    origin: String,
+    route: &str,
+    audible_snapshot: &[u8],
+) -> Result<(
+    OverwritePreflight,
+    Option<super::source_store::StagedStoreFiles>,
+)> {
+    stage_web_overwrite_store_with_snapshot(
+        config,
+        selection,
+        request,
+        plan,
+        scratch,
+        staged_pdf,
+        rendered_pdf,
+        source_html,
+        code_anchors,
+        origin,
+        route,
+        Some(audible_snapshot),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stage_web_overwrite_store_with_snapshot(
+    config: &Config,
+    selection: &OverwriteSelection,
+    request: &mut OverwriteRequest,
+    plan: OverwritePreflight,
+    scratch: &Path,
+    staged_pdf: &Path,
+    rendered_pdf: &Path,
+    source_html: Option<&str>,
+    code_anchors: Option<&str>,
+    origin: String,
+    route: &str,
+    audible_snapshot: Option<&[u8]>,
+) -> Result<(
+    OverwritePreflight,
+    Option<super::source_store::StagedStoreFiles>,
+)> {
     match super::web_source::prepare_web_store(
         source_html,
         code_anchors,
@@ -4159,12 +4265,14 @@ pub(super) fn stage_web_overwrite_store(
         Ok(prepared) => {
             prepared.print_warnings();
             request.clear_source_markdown = false;
-            request.planned_source_store =
-                Some(super::source_store::PlannedSourceStore::for_bytes(
+            request.planned_source_store = Some(
+                super::source_store::PlannedSourceStore::for_bytes_with_audible(
                     &plan.ref_type,
                     &plan.member.stem,
                     &prepared.source_bytes,
-                ));
+                    audible_snapshot.is_some(),
+                ),
+            );
             let plan = super::overwrite::prepare(
                 config,
                 selection.family.selected_member(),
@@ -4183,6 +4291,7 @@ pub(super) fn stage_web_overwrite_store(
                 None,
                 staged_pdf,
                 &prepared.catalog,
+                audible_snapshot,
             )?;
             Ok((plan, Some(staged)))
         }
@@ -4206,6 +4315,7 @@ fn stage_overwrite_source_store(
     source_note_sha256: Option<String>,
     staged_pdf: &Path,
     catalog: &super::code_catalog::CatalogOutcome,
+    audible_snapshot: Option<&[u8]>,
 ) -> Result<super::source_store::StagedStoreFiles> {
     let pdf_sha256 = super::io::sha256_file(staged_pdf).map_err(|error| {
         CommandError::new(format!(
@@ -4226,6 +4336,7 @@ fn stage_overwrite_source_store(
         pdf_sha256,
         catalog,
         verified: None,
+        audible_snapshot,
     };
     super::source_store::stage_store_files(
         &scratch.join("ref-source-store"),
@@ -4278,6 +4389,7 @@ fn persist_markdown_store(
         source_note,
         source_note_sha256,
         catalog,
+        None,
     ) {
         Some(outcome) => {
             println!("source_markdown: {}", outcome.pointer);
@@ -4332,6 +4444,7 @@ fn persist_snapshot_store(
         source_note,
         source_note_sha256,
         catalog,
+        None,
     ) {
         Some(outcome) => {
             println!("source_markdown: {}", outcome.pointer);
@@ -5672,7 +5785,7 @@ fn create_arxiv_route(
     Ok(())
 }
 
-fn plan_pdf_audio(
+pub(super) fn plan_pdf_audio(
     config: &Config,
     target_plan: &TargetPlan,
     options: &CreateOptions,
@@ -6671,7 +6784,7 @@ fn generic_glyph_header(font_dir: &Path) -> String {
 
 /// The dry-run parent line: the resolved `parent    route  (kind · label
 /// [· via alias])` line for an explicit `-P`, else today's `parent: …` line.
-fn print_parent_line(options: &CreateOptions) {
+pub(super) fn print_parent_line(options: &CreateOptions) {
     let line = options
         .resolved_parent
         .as_ref()

@@ -690,7 +690,9 @@ pub(crate) fn record_source_catalog(
         "markdown" | "plain_note" | "attached" => {
             code_catalog::MARKDOWN_PANDOC_READER
         }
-        "web_article" | "web_collection" => code_catalog::WEB_PANDOC_READER,
+        "web_article" | "web_collection" | "audiobook" => {
+            code_catalog::WEB_PANDOC_READER
+        }
         "note_snapshot" => {
             crate::native::highlights_ref::note_snapshot::profile::SNAPSHOT_PANDOC_READER
         }
@@ -1377,6 +1379,7 @@ fn attach_verified(
                 matched: verified.matched,
                 total: verified.total,
             }),
+            audible_snapshot: None,
         },
     )
     .map_err(|error| format!("write source store: {error}"))?;
@@ -1454,6 +1457,7 @@ fn classify_store_destination(
             | "note_snapshot"
             | "web_article"
             | "web_collection"
+            | "audiobook"
     ) {
         return StoreDestination::Refuse(
             "destination is not a render-time store".to_string(),

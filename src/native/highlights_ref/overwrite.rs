@@ -671,6 +671,9 @@ pub(super) fn prepare(
     if let Some(store) = &request.planned_source_store {
         touched.insert(PathBuf::from(&store.source_rel));
         touched.insert(PathBuf::from(&store.code_rel));
+        if let Some(audible) = &store.audible_rel {
+            touched.insert(PathBuf::from(audible));
+        }
     }
     let user_fields = ["aliases", "topics", "research"]
         .into_iter()

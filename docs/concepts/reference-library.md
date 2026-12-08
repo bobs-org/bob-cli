@@ -20,6 +20,11 @@ A source is the PDF or web material itself. A reference note is the vault file u
 
 The demo vault's `ref/seed-starting.md` note is the reference; a task like this one, in whatever note owns the reading, is the handle that Today, lanes, and review all operate on. The note never doubles as the task, and the task never stores the annotations.
 
+Works can have editions. A book remains one book whether the edition is an
+Audible recording, a print copy, or an ebook; the edition's source URL,
+narrator, and runtime describe how that copy is accessed. The reference type
+stays `books` across those editions.
+
 ## Reading state without a second workflow
 
 Reading state is derived — queued, started, finished, or dropped — from the reference note and its reading task, not tracked as an independent workflow. A reading task can be linked into Today and is reviewed by the same ordinary freshness rules as other tasks: an unconfirmed reading task is NEW, a resurfaced one is TICKLER, and an expired one is ROTTEN. Blocked is a separate overlay on reading state: a reading task waits like any other task when its prerequisites are open or its schedule is future, and unblocks the same way.

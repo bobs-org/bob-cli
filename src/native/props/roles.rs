@@ -187,7 +187,7 @@ impl RoleContext {
                     );
                 }
                 "audio" | "return_links" | "earlier" | "recaptured"
-                | "source_markdown" => {
+                | "source_markdown" | "narrator" | "duration_minutes" => {
                     let owner = if matches!(key, "earlier" | "recaptured") {
                         "reread lineage"
                     } else {

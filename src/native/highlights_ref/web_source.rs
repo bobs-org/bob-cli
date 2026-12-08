@@ -296,6 +296,7 @@ pub(super) fn persist_prepared_store(
     origin: String,
     route: &str,
     prepared: &PreparedWebStore,
+    audible_snapshot: Option<&[u8]>,
 ) -> Option<String> {
     if matches!(plan.workflow, TargetWorkflow::External) {
         println!("source_markdown: none (output outside the library)");
@@ -314,6 +315,7 @@ pub(super) fn persist_prepared_store(
         None,
         None,
         &prepared.catalog,
+        audible_snapshot,
     ) {
         Some(outcome) => {
             println!("source_markdown: {}", outcome.pointer);
@@ -380,6 +382,7 @@ pub(super) fn persist_collection_store(
             origin,
             WEB_COLLECTION_ROUTE,
             &prepared,
+            None,
         ),
         Err(skip) => {
             if !matches!(plan.workflow, TargetWorkflow::External) {
@@ -417,6 +420,46 @@ pub(super) fn persist_article_store(
             origin,
             WEB_ARTICLE_ROUTE,
             &prepared,
+            None,
+        ),
+        Err(skip) => {
+            if !matches!(plan.workflow, TargetWorkflow::External) {
+                print_web_store_skip(&skip);
+            } else {
+                println!("source_markdown: none (output outside the library)");
+            }
+            None
+        }
+    }
+}
+
+/// Persist the audiobook dossier source and catalog under its own route
+/// tag so `bob ref doctor` can require the accompanying audible.json.
+pub(super) fn persist_audiobook_store(
+    config: &Config,
+    plan: &TargetPlan,
+    rendered_pdf: &Path,
+    installed_pdf: &Path,
+    source_html: Option<&str>,
+    code_anchors: Option<&str>,
+    origin: String,
+    audible_snapshot: &[u8],
+) -> Option<String> {
+    const AUDIOBOOK_ROUTE: &str = "audiobook";
+    match prepare_web_store(
+        source_html,
+        code_anchors,
+        rendered_pdf,
+        AUDIOBOOK_ROUTE,
+    ) {
+        Ok(prepared) => persist_prepared_store(
+            config,
+            plan,
+            installed_pdf,
+            origin,
+            AUDIOBOOK_ROUTE,
+            &prepared,
+            Some(audible_snapshot),
         ),
         Err(skip) => {
             if !matches!(plan.workflow, TargetWorkflow::External) {
@@ -482,6 +525,7 @@ pub(super) fn persist_article_store_quiet(
         None,
         None,
         &prepared.catalog,
+        None,
         &report,
     )
     .map(|outcome| outcome.pointer)

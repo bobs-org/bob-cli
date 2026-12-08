@@ -13,6 +13,7 @@
 //! string, the way `podcast::dossier` does it.
 
 pub(crate) mod chapters;
+pub(crate) mod dossier;
 pub(crate) mod metadata;
 
 use std::path::Path;
