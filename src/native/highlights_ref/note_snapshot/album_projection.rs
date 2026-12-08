@@ -10,9 +10,9 @@ use chrono::NaiveDate;
 
 use super::{
     album::{
-        edition_masthead_omitted, load_album_edition, load_record_edition,
-        AlbumCounters, AlbumDensity, AlbumEdition, AlbumEditionGroup,
-        AlbumField, AlbumMember, EmptyGroup, FieldDisplay,
+        edition_masthead_omitted, hidden_notes_phrase, load_album_edition,
+        load_record_edition, AlbumCounters, AlbumDensity, AlbumEdition,
+        AlbumEditionGroup, AlbumField, AlbumMember, EmptyGroup, FieldDisplay,
     },
     classify::{
         source_identity, ClassifiedNote, NoteKind, SourceLoader, SourceStore,
@@ -55,6 +55,9 @@ pub(crate) struct AlbumEditionSummary {
     pub track_full: usize,
     pub track_rows: usize,
     pub track_bare: usize,
+    /// Tagged `#hide` roots across printed records, including under `-U`.
+    pub hidden_notes: usize,
+    pub show_hidden: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -134,6 +137,7 @@ struct TrackSectionNumbers {
     groups: HashMap<String, String>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn project_album_snapshot<L: SourceLoader>(
     store: &mut SourceStore<L>,
     note: &ClassifiedNote,
@@ -141,6 +145,7 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
     snapshot_date: NaiveDate,
     title_override: Option<&str>,
     include_legacy_sources: bool,
+    show_hidden: bool,
     section_names: &[String],
     syntax: &super::obsidian::SyntaxProjection,
     selected_title: (String, SnapshotTitleSource, Option<String>),
@@ -160,6 +165,7 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
                 &note.identity.route,
                 snapshot_date,
                 include_legacy_sources,
+                show_hidden,
             )
             .map_err(|error| AlbumProjectionError::Other(error.to_string()))?,
             None,
@@ -171,6 +177,7 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
                 &note.identity.route,
                 snapshot_date,
                 include_legacy_sources,
+                show_hidden,
             ) else {
                 // A typed record without a resolvable parent album keeps the
                 // ordinary-note route.
@@ -191,6 +198,7 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
                     &target.album_route,
                     snapshot_date,
                     include_legacy_sources,
+                    show_hidden,
                 )
                 .map_err(|error| {
                     AlbumProjectionError::Other(error.to_string())
@@ -414,7 +422,7 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
             member_fields_for_edition(member, kind, track_scope.as_ref());
         let density =
             member_density_for_edition(member, kind, track_scope.as_ref());
-        let (meta, fields) = render_fields(
+        let (mut meta, fields) = render_fields(
             store,
             &mut attachments,
             &member_identity,
@@ -426,6 +434,10 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
             &mut assets,
             &mut warnings,
         )?;
+        if member.hidden_notes > 0 && !show_hidden {
+            push_separator(&mut meta);
+            meta.push(Inline::Text(hidden_notes_phrase(member.hidden_notes)));
+        }
         pending_arrows.push(
             matches!(kind, EditionKind::Album | EditionKind::Track)
                 .then_some(record_uri),
@@ -637,8 +649,15 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
         .filter_map(|index| edition.members.get(*index))
         .map(|member| member.legacy_omitted)
         .sum::<usize>();
-    let omitted = edition_masthead_omitted(printed_legacy_omitted)
-        .map(|text| vec![Inline::Text(text)]);
+    let printed_hidden_notes = selected_indices
+        .iter()
+        .filter_map(|index| edition.members.get(*index))
+        .map(|member| member.hidden_notes)
+        .sum::<usize>();
+    let masthead_hidden = if show_hidden { 0 } else { printed_hidden_notes };
+    let omitted =
+        edition_masthead_omitted(masthead_hidden, printed_legacy_omitted)
+            .map(|text| vec![Inline::Text(text)]);
     let kicker = match kind {
         EditionKind::Album => {
             format!("ALBUM · {}", edition.parent_crumb.to_uppercase())
@@ -863,6 +882,8 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
                 })
             })
             .count(),
+        hidden_notes: printed_hidden_notes,
+        show_hidden,
     };
     let source_digest = edition.digest.clone();
     let source_kind = kind.as_str();
@@ -1356,7 +1377,7 @@ fn member_density_for_edition(
         })
     {
         AlbumDensity::Full
-    } else if !fields.is_empty() {
+    } else if !fields.is_empty() || member.hidden_notes > 0 {
         AlbumDensity::Row
     } else {
         AlbumDensity::Bare
@@ -2568,7 +2589,7 @@ mod tests {
         files: Vec<(String, String)>,
         target: &str,
     ) -> (String, AlbumProjectionPlan) {
-        project_fixture_with_sections(files, target, &[])
+        project_fixture_with(files, target, &[], false)
     }
 
     fn project_fixture_with_sections(
@@ -2576,7 +2597,23 @@ mod tests {
         target: &str,
         section_names: &[String],
     ) -> (String, AlbumProjectionPlan) {
-        try_project_fixture_with_sections(files, target, section_names)
+        project_fixture_with(files, target, section_names, false)
+    }
+
+    fn project_fixture_show_hidden(
+        files: Vec<(String, String)>,
+        target: &str,
+    ) -> (String, AlbumProjectionPlan) {
+        project_fixture_with(files, target, &[], true)
+    }
+
+    fn project_fixture_with(
+        files: Vec<(String, String)>,
+        target: &str,
+        section_names: &[String],
+        show_hidden: bool,
+    ) -> (String, AlbumProjectionPlan) {
+        try_project_fixture_with(files, target, section_names, show_hidden)
             .expect("project album edition")
     }
 
@@ -2584,6 +2621,15 @@ mod tests {
         files: Vec<(String, String)>,
         target: &str,
         section_names: &[String],
+    ) -> Result<(String, AlbumProjectionPlan), String> {
+        try_project_fixture_with(files, target, section_names, false)
+    }
+
+    fn try_project_fixture_with(
+        files: Vec<(String, String)>,
+        target: &str,
+        section_names: &[String],
+        show_hidden: bool,
     ) -> Result<(String, AlbumProjectionPlan), String> {
         let temp = tempfile::tempdir().expect("vault fixture");
         for (relative, text) in files {
@@ -2623,6 +2669,7 @@ mod tests {
             DATE,
             None,
             false,
+            show_hidden,
             section_names,
             &syntax,
             title,
@@ -3453,6 +3500,226 @@ mod tests {
         );
     }
 
+    fn with_hidden_notes(
+        mut files: Vec<(String, String)>,
+    ) -> Vec<(String, String)> {
+        for (path, text) in &mut files {
+            match path.as_str() {
+                "eat/r1.md" => text.push_str(concat!(
+                    "\n## Notes\n\n",
+                    "- Visible keep\n",
+                    "- Rec parent #hide\n",
+                    "  - Why: because\n",
+                    "  - Where: here\n",
+                    "  - Fix: do it\n",
+                )),
+                "eat/r3.md" => {
+                    *text = text.replace(
+                        "## Source",
+                        concat!(
+                            "- secret recipe #hide\n",
+                            "\n  ```rust\n",
+                            "  fn hidden_code() {}\n",
+                            "  ```\n",
+                            "- leftover secret #hide\n\n",
+                            "## Source",
+                        ),
+                    );
+                }
+                "eat/r5.md" => {
+                    text.push_str("\n## Notes\n\n- only secret #hide\n")
+                }
+                _ => {}
+            }
+        }
+        files
+    }
+
+    fn meta_text(plan: &AlbumProjectionPlan, stem: &str) -> String {
+        plan.projection
+            .view
+            .edition
+            .as_ref()
+            .expect("edition")
+            .records
+            .iter()
+            .find(|record| record.route.ends_with(stem))
+            .map(|record| {
+                record
+                    .meta
+                    .iter()
+                    .filter_map(|inline| match inline {
+                        Inline::Text(text) => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<String>()
+            })
+            .unwrap_or_default()
+    }
+
+    fn record_is_row(plan: &AlbumProjectionPlan, stem: &str) -> bool {
+        plan.projection
+            .view
+            .edition
+            .as_ref()
+            .expect("edition")
+            .records
+            .iter()
+            .find(|record| record.route.ends_with(stem))
+            .map(|record| record.row)
+            .expect("record")
+    }
+
+    #[test]
+    fn fixtures_without_hide_match_show_hidden_byte_for_byte() {
+        let files = synthetic_files();
+        let (default_output, default_plan) =
+            project_fixture(files.clone(), "eat.md");
+        let (shown_output, shown_plan) =
+            project_fixture_show_hidden(files, "eat.md");
+        assert_eq!(default_output, shown_output);
+        assert_eq!(default_plan.album.hidden_notes, 0);
+        assert_eq!(shown_plan.album.hidden_notes, 0);
+    }
+
+    #[test]
+    fn album_hides_notes_and_show_hidden_restores_the_source() {
+        let files = with_hidden_notes(synthetic_files());
+        let (hidden, hidden_plan) = project_fixture(files.clone(), "eat.md");
+        let (shown, shown_plan) =
+            project_fixture_show_hidden(files.clone(), "eat.md");
+        assert_eq!(hidden_plan.album.hidden_notes, 4);
+        assert_eq!(shown_plan.album.hidden_notes, 4);
+        assert_eq!(
+            masthead_omitted_text(&hidden_plan).as_deref(),
+            Some(
+                "4 hidden notes (-U restores) · 1 legacy Source sections (-C restores)"
+            ),
+        );
+        assert_eq!(
+            masthead_omitted_text(&shown_plan).as_deref(),
+            Some("1 legacy Source sections (-C restores)"),
+        );
+        assert!(
+            !hidden.contains("Rec parent")
+                && !hidden.contains("secret recipe")
+                && !hidden.contains("leftover secret")
+                && !hidden.contains("only secret")
+                && !hidden.contains("fn hidden_code"),
+            "default edition drops hidden notes, got:\n{hidden}"
+        );
+        assert!(
+            hidden.contains("Visible keep") && hidden.contains("fn sample"),
+            "visible notes and unhidden code stay, got:\n{hidden}"
+        );
+        assert!(
+            shown.contains("Rec parent")
+                && shown.contains("secret recipe")
+                && shown.contains("leftover secret")
+                && shown.contains("only secret")
+                && shown.contains("fn hidden_code"),
+            "-U restores hidden notes, got:\n{shown}"
+        );
+        assert!(
+            meta_text(&hidden_plan, "r1").contains("1 hidden note"),
+            "singular card meta, got:\n{}",
+            meta_text(&hidden_plan, "r1")
+        );
+        assert!(
+            meta_text(&hidden_plan, "r3").contains("2 hidden notes"),
+            "plural card meta, got:\n{}",
+            meta_text(&hidden_plan, "r3")
+        );
+        assert!(
+            meta_text(&hidden_plan, "r5").contains("1 hidden note"),
+            "all-hidden card keeps the count, got:\n{}",
+            meta_text(&hidden_plan, "r5")
+        );
+        assert!(
+            !meta_text(&shown_plan, "r1").contains("hidden note")
+                && !meta_text(&shown_plan, "r3").contains("hidden note")
+                && !meta_text(&shown_plan, "r5").contains("hidden note"),
+            "-U leaves card meta unmarked, got r1={:?} r3={:?} r5={:?}",
+            meta_text(&shown_plan, "r1"),
+            meta_text(&shown_plan, "r3"),
+            meta_text(&shown_plan, "r5"),
+        );
+        assert!(
+            record_is_row(&hidden_plan, "r5"),
+            "an all-hidden record compact to a row"
+        );
+        assert!(
+            !record_is_row(&shown_plan, "r5"),
+            "-U keeps an all-hidden record full when its notes print"
+        );
+        assert_golden(&shown, "album-hidden-shown");
+        assert_golden(&hidden, "album-hidden");
+    }
+
+    #[test]
+    fn record_and_track_editions_print_hidden_note_mastheads() {
+        let files = with_hidden_notes(synthetic_files());
+        let (record_hidden, record_plan) =
+            project_fixture(files.clone(), "eat/r1.md");
+        let (record_shown, _) =
+            project_fixture_show_hidden(files.clone(), "eat/r1.md");
+        assert_eq!(record_plan.album.kind, EditionKind::Record);
+        assert_eq!(record_plan.album.hidden_notes, 1);
+        assert_eq!(
+            masthead_omitted_text(&record_plan).as_deref(),
+            Some("1 hidden note (-U restores)"),
+        );
+        assert!(!record_hidden.contains("Rec parent"));
+        assert!(record_shown.contains("Rec parent"));
+        assert_golden(&record_shown, "record-hidden-shown");
+
+        let mut track_files = with_hidden_notes(nested_files());
+        track_files.push((
+            "eat/tracks/section/what.md".to_string(),
+            track_page("section", "what", "Stored summary."),
+        ));
+        let (track_hidden, track_plan) =
+            project_fixture(track_files.clone(), "eat/tracks/section/what.md");
+        let (track_shown, _) = project_fixture_show_hidden(
+            track_files,
+            "eat/tracks/section/what.md",
+        );
+        assert_eq!(track_plan.album.kind, EditionKind::Track);
+        assert!(
+            track_plan.album.hidden_notes >= 1,
+            "track sums printed hidden notes, got {}",
+            track_plan.album.hidden_notes
+        );
+        assert!(
+            masthead_omitted_text(&track_plan)
+                .as_deref()
+                .is_some_and(|text| text.contains("hidden note")),
+            "track masthead names hidden notes, got {:?}",
+            masthead_omitted_text(&track_plan)
+        );
+        assert!(!track_hidden.contains("Rec parent"));
+        assert!(track_shown.contains("Rec parent"));
+        assert_golden(&track_shown, "track-hidden-shown");
+    }
+
+    #[test]
+    fn section_filter_counts_only_printed_hidden_notes() {
+        let files = with_hidden_notes(synthetic_files());
+        let (_, full) = project_fixture(files.clone(), "eat.md");
+        assert_eq!(full.album.hidden_notes, 4);
+        let memory = "Memory".to_string();
+        let (_, narrowed) =
+            project_fixture_with_sections(files, "eat.md", &[memory]);
+        assert_eq!(
+            narrowed.album.hidden_notes, 1,
+            "-S Memory prints only r1's hidden note"
+        );
+        assert_eq!(
+            masthead_omitted_text(&narrowed).as_deref(),
+            Some("1 hidden note (-U restores)"),
+        );
+    }
+
     #[test]
     fn index_by_projection_golden_has_subgroups_and_missing_label() {
         let mut files = vec![
@@ -3765,6 +4032,7 @@ mod tests {
             &settings,
             DATE,
             None,
+            false,
             false,
             &["Nope".to_string()],
             &syntax,

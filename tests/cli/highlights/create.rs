@@ -7447,7 +7447,7 @@ fn highlights_create_closed_and_plain_require_one_vault_note() {
     let external = temp.path().join("outside.md");
     write_file(&external, "# Outside\n");
 
-    for flag in ["--closed", "--plain"] {
+    for flag in ["--closed", "--plain", "--show-hidden"] {
         let output = bob_command()
             .arg("highlights")
             .arg("create")
@@ -7486,6 +7486,19 @@ fn highlights_create_closed_and_plain_require_one_vault_note() {
     let output = bob_command()
         .arg("highlights")
         .arg("create")
+        .arg("https://example.com/one")
+        .arg("https://example.com/two")
+        .arg("--show-hidden")
+        .arg("-b")
+        .arg(&vault)
+        .output()
+        .expect("reject --show-hidden for a collection");
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    assert!(stderr(&output).contains("require a single vault-note TARGET"));
+
+    let output = bob_command()
+        .arg("highlights")
+        .arg("create")
         .arg("Missing")
         .arg("--closed")
         .arg("--plain")
@@ -7493,6 +7506,19 @@ fn highlights_create_closed_and_plain_require_one_vault_note() {
         .arg(&vault)
         .output()
         .expect("reject mutually exclusive note flags");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("cannot be used with"));
+
+    let output = bob_command()
+        .arg("highlights")
+        .arg("create")
+        .arg("Missing")
+        .arg("--show-hidden")
+        .arg("--plain")
+        .arg("-b")
+        .arg(&vault)
+        .output()
+        .expect("reject --show-hidden with --plain");
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("cannot be used with"));
 

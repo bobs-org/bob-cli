@@ -188,27 +188,52 @@ pub(crate) struct AlbumMember {
     /// The masthead sums this over printed records so `-S` and
     /// Track/Record scope narrow the count.
     pub(crate) legacy_omitted: usize,
+    /// Tagged `#hide` note roots in this member. Counted even under `-U`.
+    pub(crate) hidden_notes: usize,
+}
+
+/// One phrase for hidden-note counts: `1 hidden note` / `N hidden notes`.
+pub(crate) fn hidden_notes_phrase(count: usize) -> String {
+    if count == 1 {
+        "1 hidden note".to_string()
+    } else {
+        format!("{count} hidden notes")
+    }
 }
 
 /// Restorable masthead segment shared by every record-bearing edition.
-/// The edition-hiding phase adds the hidden-notes segment in front of this.
+/// Hidden notes lead; legacy Source sections follow.
 pub(crate) fn edition_masthead_omitted(
+    hidden_notes: usize,
     legacy_sources_omitted: usize,
 ) -> Option<String> {
-    (legacy_sources_omitted > 0).then(|| {
-        format!("{legacy_sources_omitted} legacy Source sections (-C restores)")
-    })
+    let mut parts = Vec::new();
+    if hidden_notes > 0 {
+        parts.push(format!(
+            "{} (-U restores)",
+            hidden_notes_phrase(hidden_notes)
+        ));
+    }
+    if legacy_sources_omitted > 0 {
+        parts.push(format!(
+            "{legacy_sources_omitted} legacy Source sections (-C restores)"
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// Full dry-run omitted line shared by every record-bearing edition.
 /// Bookkeeping counters stay here; they never reach the masthead slot.
 pub(crate) fn edition_dry_run_omitted(
+    hidden_notes: usize,
     legacy_sources_omitted: usize,
     hidden_keys: usize,
     walk_lines_removed: usize,
 ) -> Option<String> {
     let mut parts = Vec::new();
-    if let Some(segment) = edition_masthead_omitted(legacy_sources_omitted) {
+    if let Some(segment) =
+        edition_masthead_omitted(hidden_notes, legacy_sources_omitted)
+    {
         parts.push(segment);
     }
     if hidden_keys > 0 {
@@ -270,12 +295,14 @@ impl RecordEdition {
 }
 
 /// Load one album edition from a single read of the album and each member.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn load_album_edition<L: SourceLoader>(
     store: &mut SourceStore<L>,
     bob_dir: &Path,
     album_route: &str,
     snapshot_date: NaiveDate,
     include_legacy_sources: bool,
+    show_hidden: bool,
 ) -> Result<AlbumEdition, AlbumEditionError> {
     let stem = confined_album_route(album_route).ok_or_else(|| {
         AlbumEditionError::refuse(format!(
@@ -537,6 +564,7 @@ pub(crate) fn load_album_edition<L: SourceLoader>(
         warnings,
         snapshot_date,
         include_legacy_sources,
+        show_hidden,
     )
 }
 
@@ -665,6 +693,7 @@ fn build_edition(
     warnings: Vec<String>,
     snapshot_date: NaiveDate,
     include_legacy_sources: bool,
+    show_hidden: bool,
 ) -> Result<AlbumEdition, AlbumEditionError> {
     let fields = &record_type.fields;
     let grouping_records = indexed
@@ -780,7 +809,14 @@ fn build_edition(
         };
         let relative = indexed_record.relative_path.clone();
         let raw_text = member_texts.get(&relative).cloned().unwrap_or_default();
-        let chrome = record_chrome(&raw_text, stem, include_legacy_sources);
+        let hidden =
+            crate::native::markdown::hidden_notes::hide_record_notes(&raw_text);
+        let chrome_source = if show_hidden {
+            raw_text.as_str()
+        } else {
+            hidden.text.as_str()
+        };
+        let chrome = record_chrome(chrome_source, stem, include_legacy_sources);
         walk_total += chrome.walk_lines_removed;
         legacy_total += chrome.legacy_omitted;
         hidden_total += hidden_key_count(indexed_record, fields);
@@ -806,7 +842,7 @@ fn build_edition(
             )
         });
         let has_body = !chrome.body_text.trim().is_empty();
-        let has_displayable = !typed.is_empty();
+        let has_displayable = !typed.is_empty() || hidden.hidden > 0;
         let density = if has_featured || has_body {
             full += 1;
             AlbumDensity::Full
@@ -858,6 +894,7 @@ fn build_edition(
                 .any(|d| d.message.contains("could not parse YAML")),
             hidden_keys: hidden_key_count(indexed_record, fields),
             legacy_omitted: chrome.legacy_omitted,
+            hidden_notes: hidden.hidden,
         });
     }
     counters.full = full;
@@ -1732,6 +1769,7 @@ pub(crate) fn load_record_edition<L: SourceLoader>(
     record_route: &str,
     snapshot_date: NaiveDate,
     include_legacy_sources: bool,
+    show_hidden: bool,
 ) -> Result<RecordEdition, AlbumEditionError> {
     let record_relative = record_route_to_relative(record_route);
     let (_, record_bytes) = store
@@ -1755,6 +1793,7 @@ pub(crate) fn load_record_edition<L: SourceLoader>(
         &parent_stem,
         snapshot_date,
         include_legacy_sources,
+        show_hidden,
     )
     .map_err(|error| {
         // A record whose album does not resolve is not an edition; the
@@ -1973,6 +2012,7 @@ mod tests {
             "eat",
             SNAPSHOT_DATE,
             false,
+            false,
         )
         .expect("load edition");
         assert_eq!(edition.members.len(), 2);
@@ -2008,6 +2048,7 @@ mod tests {
             "eat",
             SNAPSHOT_DATE,
             false,
+            false,
         )
         .expect("load edition");
         assert_eq!(edition.members.len(), 2);
@@ -2026,6 +2067,7 @@ mod tests {
             &fixture.root,
             "eat",
             SNAPSHOT_DATE,
+            false,
             false,
         )
         .expect("load edition");
@@ -2069,6 +2111,7 @@ mod tests {
             &fixture.root,
             "eat",
             SNAPSHOT_DATE,
+            false,
             false,
         )
         .expect("load edition");
@@ -2177,6 +2220,7 @@ mod tests {
             "eat",
             SNAPSHOT_DATE,
             false,
+            false,
         )
         .expect("load edition");
         let subgrouped =
@@ -2219,6 +2263,7 @@ mod tests {
             &fixture.root,
             "eat",
             SNAPSHOT_DATE,
+            false,
             false,
         )
         .expect("load edition");
@@ -2266,6 +2311,7 @@ mod tests {
             "eat",
             SNAPSHOT_DATE,
             false,
+            false,
         )
         .expect("load short edition");
         assert!(
@@ -2302,6 +2348,7 @@ mod tests {
             &fixture.root,
             "eat",
             SNAPSHOT_DATE,
+            false,
             false,
         )
         .expect("load edition");
@@ -2345,6 +2392,7 @@ mod tests {
             "eat",
             SNAPSHOT_DATE,
             false,
+            false,
         )
         .expect("load edition");
         let member_a = &edition.members[0];
@@ -2362,6 +2410,7 @@ mod tests {
             "eat",
             SNAPSHOT_DATE,
             true,
+            false,
         )
         .expect("load with -C");
         assert!(kept.members[0].body_text.contains("legacy dump"));
@@ -2379,6 +2428,7 @@ mod tests {
             &fixture.root,
             "eat",
             SNAPSHOT_DATE,
+            false,
             false,
         )
         .expect("load edition");
@@ -2404,6 +2454,7 @@ mod tests {
             &fixture.root,
             "movies",
             SNAPSHOT_DATE,
+            false,
             false,
         )
         .expect("load edition");
@@ -2455,6 +2506,7 @@ mod tests {
             "eat",
             SNAPSHOT_DATE,
             false,
+            false,
         )
         .expect("load edition");
         assert!(
@@ -2505,6 +2557,7 @@ mod tests {
             "eat",
             SNAPSHOT_DATE,
             false,
+            false,
         )
         .expect("load edition");
         assert!(
@@ -2534,6 +2587,7 @@ mod tests {
             &fixture.root,
             "eat",
             SNAPSHOT_DATE,
+            false,
             false,
         )
         .expect("load edition");
@@ -2582,6 +2636,7 @@ mod tests {
             "eat",
             SNAPSHOT_DATE,
             false,
+            false,
         )
         .expect("load edition");
         assert!(
@@ -2621,6 +2676,7 @@ mod tests {
             "eat",
             SNAPSHOT_DATE,
             false,
+            false,
         )
         .expect("load edition");
         for row in [
@@ -2654,6 +2710,7 @@ mod tests {
             &fixture.root,
             "eat",
             SNAPSHOT_DATE,
+            false,
             false,
         )
         .expect("load edition");
@@ -2694,6 +2751,7 @@ mod tests {
             "eat",
             SNAPSHOT_DATE,
             false,
+            false,
         )
         .expect("load edition");
         assert_eq!(
@@ -2724,6 +2782,7 @@ mod tests {
             "eat",
             SNAPSHOT_DATE,
             false,
+            false,
         )
         .expect("load edition");
         assert_eq!(edition.members.len(), 2);
@@ -2747,6 +2806,7 @@ mod tests {
             "eat",
             SNAPSHOT_DATE,
             false,
+            false,
         )
         .expect_err("unreadable member refuses");
         assert!(error.message.contains("could not be read"));
@@ -2766,6 +2826,7 @@ mod tests {
             &fixture.root,
             "eat",
             SNAPSHOT_DATE,
+            false,
             false,
         )
         .expect_err("invalid schema refuses");
@@ -2794,6 +2855,7 @@ mod tests {
             "eat",
             SNAPSHOT_DATE,
             false,
+            false,
         )
         .expect_err("damaged region refuses");
         assert!(error.message.contains("damaged Records region"));
@@ -2809,6 +2871,7 @@ mod tests {
             "eat",
             SNAPSHOT_DATE,
             false,
+            false,
         )
         .expect("load edition");
         let mut second_store = fixture.counting_store();
@@ -2817,6 +2880,7 @@ mod tests {
             &fixture.root,
             "eat",
             SNAPSHOT_DATE,
+            false,
             false,
         )
         .expect("load edition");
@@ -2853,6 +2917,7 @@ mod tests {
             "eat",
             SNAPSHOT_DATE,
             false,
+            false,
         )
         .expect("load edition");
         assert_ne!(first.digest, third.digest);
@@ -2860,26 +2925,133 @@ mod tests {
 
     #[test]
     fn omitted_views_split_restorable_from_bookkeeping() {
-        assert_eq!(edition_masthead_omitted(0), None);
+        assert_eq!(edition_masthead_omitted(0, 0), None);
         assert_eq!(
-            edition_masthead_omitted(1),
+            edition_masthead_omitted(0, 1),
             Some("1 legacy Source sections (-C restores)".to_string()),
         );
         assert_eq!(
-            edition_dry_run_omitted(2, 0, 0),
-            Some("2 legacy Source sections (-C restores)".to_string()),
-        );
-        assert_eq!(
-            edition_dry_run_omitted(1, 15, 2),
+            edition_masthead_omitted(1, 1),
             Some(
-                "1 legacy Source sections (-C restores) · 15 hidden keys · 2 walk lines removed"
+                "1 hidden note (-U restores) · 1 legacy Source sections (-C restores)"
                     .to_string()
             ),
         );
-        assert_eq!(edition_dry_run_omitted(0, 0, 0), None);
         assert_eq!(
-            edition_dry_run_omitted(0, 3, 0),
+            edition_dry_run_omitted(0, 2, 0, 0),
+            Some("2 legacy Source sections (-C restores)".to_string()),
+        );
+        assert_eq!(
+            edition_dry_run_omitted(3, 1, 15, 2),
+            Some(
+                "3 hidden notes (-U restores) · 1 legacy Source sections (-C restores) · 15 hidden keys · 2 walk lines removed"
+                    .to_string()
+            ),
+        );
+        assert_eq!(edition_dry_run_omitted(0, 0, 0, 0), None);
+        assert_eq!(
+            edition_dry_run_omitted(0, 0, 3, 0),
             Some("3 hidden keys".to_string()),
+        );
+    }
+
+    #[test]
+    fn hiding_strips_tagged_notes_and_show_hidden_keeps_them() {
+        let album = album_note("eat", "restaurants", status_fields());
+        let hidden_body = concat!(
+            "[[eat|↑ Eat]]\n\n## Notes\n\n",
+            "- keep me\n",
+            "- Rec parent #hide\n",
+            "  - Why: because\n",
+            "  - Where: here\n",
+            "  - Fix: do it\n",
+        );
+        let fixture = Fixture::new(&[
+            area_note(),
+            ("eat.md", &album),
+            (
+                "eat/a.md",
+                &member(
+                    "A place",
+                    Some("to_try"),
+                    "claim: Short\n",
+                    hidden_body,
+                ),
+            ),
+            (
+                "eat/b.md",
+                &member(
+                    "B place",
+                    Some("liked"),
+                    "claim: Short\n",
+                    "More body.\n",
+                ),
+            ),
+        ]);
+        let mut store = fixture.counting_store();
+        let hidden = load_album_edition(
+            &mut store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+            false,
+        )
+        .expect("load hidden edition");
+        let a = hidden
+            .members
+            .iter()
+            .find(|member| member.stem == "a")
+            .expect("member a");
+        assert_eq!(a.hidden_notes, 1);
+        assert!(
+            a.body_text.contains("keep me"),
+            "visible notes stay, got:\n{}",
+            a.body_text
+        );
+        assert!(
+            !a.body_text.contains("Rec parent")
+                && !a.body_text.contains("Why:"),
+            "hidden subtree drops, got:\n{}",
+            a.body_text
+        );
+
+        let mut shown_store = fixture.counting_store();
+        let shown = load_album_edition(
+            &mut shown_store,
+            &fixture.root,
+            "eat",
+            SNAPSHOT_DATE,
+            false,
+            true,
+        )
+        .expect("load shown edition");
+        let a_shown = shown
+            .members
+            .iter()
+            .find(|member| member.stem == "a")
+            .expect("member a");
+        assert_eq!(a_shown.hidden_notes, 1);
+        assert!(
+            a_shown.body_text.contains("Rec parent")
+                && a_shown.body_text.contains("Why:"),
+            "-U keeps the source body, got:\n{}",
+            a_shown.body_text
+        );
+        let b = shown
+            .members
+            .iter()
+            .find(|member| member.stem == "b")
+            .expect("member b");
+        assert_eq!(b.hidden_notes, 0);
+        assert_eq!(
+            b.body_text,
+            hidden
+                .members
+                .iter()
+                .find(|member| member.stem == "b")
+                .expect("hidden b")
+                .body_text
         );
     }
 
@@ -2893,6 +3065,7 @@ mod tests {
             "eat/a",
             SNAPSHOT_DATE,
             false,
+            false,
         )
         .expect("load record edition");
         let mut album_store = fixture.counting_store();
@@ -2901,6 +3074,7 @@ mod tests {
             &fixture.root,
             "eat",
             SNAPSHOT_DATE,
+            false,
             false,
         )
         .expect("load album");

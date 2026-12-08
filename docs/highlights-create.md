@@ -184,7 +184,8 @@ once as a card or row, in the album's own `[!records]` index order, with PDF
 bookmarks and a Contents list when at least six records are selected.
 A note with `type: "[[record]]"` whose parent
 album resolves creates a record edition: the same card for that one record,
-without Contents or groups.
+without Contents or groups. Album, track, and record editions hide `#hide`
+note bullets by default; see [Hidden notes](records.md#hidden-notes).
 
 Cards show the record title, meta strip, featured fields, and projected body.
 Records with no featured prose and no body print as compact rows; records with
@@ -237,15 +238,20 @@ Ancestors of a kept group print as context openers without their own
 records unless they were themselves selected. Repeats union. An unknown
 name exits 2 and lists available groups in outline pre-order. The filtered
 masthead reads `Showing N of M <record plural>`. `-C/--closed` also restores
-legacy `## Source` sections. `-M/--plain` prints the album note as written.
+legacy `## Source` sections. `-U/--show-hidden` restores notes tagged `#hide`
+(see [Hidden notes](records.md#hidden-notes)); it conflicts with `-M`. `-M/--plain`
+prints the album note as written.
 A dry run prints `source: <note> (album · sha256 <8> · N records)`,
 `album: N <plural> · <occupied> of <declared> <groups> · <full> full ·
 <rows> rows · <bare> bare · <needs> need a section`, and
-`omitted: N legacy Source sections (-C restores) · N hidden keys · N walk lines removed` (segments
-only when non-zero). The PDF masthead carries only the restorable
-`N legacy Source sections (-C restores)` segment, summed over the printed
-records; hidden keys and walk-line removals stay on the dry-run line.
-Track and record editions print the same dry-run `omitted:` line.
+`omitted: N hidden notes (-U restores) · N legacy Source sections (-C restores) · N hidden keys · N walk lines removed` (segments
+only when non-zero). Under `-U`, the omitted line drops the hidden-notes
+segment and a `hidden: N notes shown` line prints when N > 0. The PDF masthead
+carries only restorable segments, summed over the printed records:
+`N hidden notes (-U restores)` then `N legacy Source sections (-C restores)`.
+Hidden keys and walk-line removals stay on the dry-run line. Each printed card
+with hidden notes appends `N hidden notes` beside its `↗`. Track and record
+editions print the same dry-run `omitted:` line.
 
 Creation fails closed: an invalid album, an unreadable member, a damaged
 Records region, or a clipped page refuses before anything is installed. After
@@ -260,6 +266,7 @@ bob ref create sase_blog_zettel -d
 bob ref create sase_blog_zettel
 bob ref create sase_blog_zettel -S Memory
 bob ref create eat -C
+bob ref create sase_blog_zettel -U
 bob ref create sase_blog_zettel -M
 bob ref create sase_blog_zettel/memory
 ```
@@ -301,8 +308,10 @@ track edition is unavailable, under the ordinary `<note-stem>_<YYMMDD>` name,
 with a warning. Track editions retain the album's parent chain,
 `source_note` route, and composite album/member digest. A dry run prints the
 track tally, section and card-density counts, an `omitted:` line with the same
-segments as album editions, and `writes: none`. The track and record PDF
-mastheads carry the same restorable omitted segment as album editions.
+segments as album editions (including hidden notes; see
+[Hidden notes](records.md#hidden-notes)), and `writes: none`. The track and
+record PDF mastheads carry the same restorable omitted segment as album
+editions. `-U/--show-hidden` restores hidden notes on all three kinds.
 
 ## Other single targets
 

@@ -96,6 +96,63 @@ fn album_dry_run_prints_album_lines_and_writes_nothing() {
 }
 
 #[test]
+fn album_dry_run_hides_notes_and_show_hidden_prints_shown_line() {
+    let temp = TempDir::new("bob-cli-album-hidden-notes");
+    let vault = temp.path().join("vault");
+    album_vault(&vault);
+    write(
+        &vault.join("eat/a.md"),
+        concat!(
+            "---\ntitle: Alpha\nparent: \"[[eat]]\"\nstatus: to_try\n",
+            "claim: Alpha claim is long enough to count as featured prose for the card layout test fixture.\n---\n",
+            "Body for alpha.\n\n",
+            "- keep me\n",
+            "- Rec parent #hide\n",
+            "  - Why: because\n",
+        ),
+    );
+
+    let hidden = bob_command()
+        .arg("highlights")
+        .arg("create")
+        .arg("eat")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-d")
+        .env("BOB_NOW", "2026-10-16 12:00:00")
+        .env("BOB_PANDOC_COMMAND", "/definitely/missing/pandoc")
+        .output()
+        .expect("dry-run album with hidden notes");
+    assert_success(&hidden);
+    let hidden_report = stdout(&hidden);
+    assert!(
+        hidden_report.contains("omitted: 1 hidden note (-U restores)")
+            && !hidden_report.contains("hidden: 1 notes shown"),
+        "default dry run names the omitted hidden note:\n{hidden_report}"
+    );
+
+    let shown = bob_command()
+        .arg("highlights")
+        .arg("create")
+        .arg("eat")
+        .arg("-U")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-d")
+        .env("BOB_NOW", "2026-10-16 12:00:00")
+        .env("BOB_PANDOC_COMMAND", "/definitely/missing/pandoc")
+        .output()
+        .expect("dry-run album -U");
+    assert_success(&shown);
+    let shown_report = stdout(&shown);
+    assert!(
+        shown_report.contains("hidden: 1 notes shown")
+            && !shown_report.contains("hidden note (-U restores)"),
+        "-U prints the shown line and drops the omitted hidden-notes segment:\n{shown_report}"
+    );
+}
+
+#[test]
 fn album_dry_run_section_narrows_the_edition() {
     let temp = TempDir::new("bob-cli-album-section");
     let vault = temp.path().join("vault");

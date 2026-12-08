@@ -31,7 +31,9 @@ struct ListItem<'a> {
 /// Whether a list item's text carries a live #hide tag.
 ///
 /// The text starts after the list marker. Task rows and checkbox rows are
-/// deliberately outside the note rule.
+/// deliberately outside the note rule. The record-body pass uses the
+/// masked twin; this wrapper stays for the later ordinary-note AST pass.
+#[allow(dead_code)]
 pub(crate) fn marker_line_hides(item_text: &str) -> bool {
     if is_checkbox(item_text) {
         return false;

@@ -1155,7 +1155,7 @@ Markdown that commit writes. For a healthy album, `Blaze @eat` refuses with
 
 On a record note bullet, the exact lowercase `#hide` tag is preserved as
 note text for hidden-note projections. It is not a task type; every other
-task marker outside field values remains refused.
+task marker outside field values remains refused. See [Hidden notes](#hidden-notes).
 
 Capture plans created records' walk lines from the final batch overlay. It
 stages each created record and only the pre-existing neighbours whose lines
@@ -1171,6 +1171,52 @@ including an incomplete record after a task, writes nothing. Duplicate paths
 refuse with `record_exists` and never add a suffix. See
 [Capture](capture.md#record-notes) and
 [JSON outputs](reference/json-outputs.md#record-notes).
+
+## Hidden notes
+
+A **hidden note** is a list item, not a checkbox, whose marker line carries
+the whole tag `#hide`. Bob keeps it in its note but leaves it, and everything
+nested under it, out of every compiled projection of that note, and says how
+many it left out. `#hide` keeps a line in its note but out of Bob's derived
+views: review and lanes for a task, tracks and reading editions for a note.
+
+v1 covers record bodies only. Album, track, and record editions hide tagged
+notes by default. Ordinary, notebook, area, and project snapshots do not.
+
+**Matching.** Exact lowercase whole-token `#hide`. Boundaries follow the
+Tasks plugin: start of text, whitespace, `(`, `[`, or `{` on the left; end of
+text, whitespace, `]`, `)`, `}`, `:`, `.`, `,`, `;`, `!`, or `?` on the
+right. `#hidden`, `#hide/x`, `#hide-x`, and `#Hide` do not match. Matching
+skips inline code spans, `\#` escapes, `%%…%%` and `<!-- … -->` comments,
+`[[…]]` wikilink and embed interiors, Markdown link destinations, `<…>`
+autolinks, and bare URLs.
+
+**Unit and counting.** The root item and its whole indented subtree hide
+together, including untagged children. Count one per hidden root. A tagged
+child under a hidden parent is not counted again. A tagged child under a
+visible parent hides only its own subtree and counts 1. Zero prints nothing.
+The phrase is `1 hidden note` / `N hidden notes`.
+
+**Never hidden.** Checkbox items; lines that carry `#task`; anything nested
+under a `#task` line; and any tagged root whose subtree contains a `#task`
+line, which stays visible and uncounted. Headings and paragraphs are never
+touched. When hiding empties a level-2 `## Notes` section, that heading
+drops.
+
+**Seeing hidden notes.** Open the record itself (the edition card's `↗`
+link). Or print the unhidden edition with
+`bob ref create <album|track|record> -U/--show-hidden`. `-U` conflicts with
+`-M/--plain`, needs one vault-note TARGET, and is refused for a URL, a
+Markdown file, a PDF, or several TARGETs (exit 2). On ordinary vault notes,
+`-U` is accepted and changes nothing in v1. Under `-U` the PDF matches the
+unhidden render byte for byte: no mark on the revealed notes. When N > 0,
+create prints `hidden: N notes shown` instead of an omitted hidden-notes
+segment.
+
+Each printed edition card with a count above zero appends `N hidden notes`
+on the meta line, next to `↗`. The masthead and dry-run `omitted:` line lead
+with `N hidden notes (-U restores)`, summed over the records actually
+printed (`-S` can narrow that).
 
 ## `bob records`
 

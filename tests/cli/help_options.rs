@@ -990,11 +990,21 @@ fn highlights_create_help_lists_options_alphabetically() {
             && help.contains("-C, --closed")
             && help.contains("-M, --plain")
             && help.contains("-S, --section")
+            && help.contains("-U, --show-hidden")
             && help.contains("default ref type notes")
             && help.contains("source_note")
             && help.contains("earlier snapshot")
             && help.contains("BOB_HIGHLIGHTS_KEEP_WORKDIR=1"),
         "expected vault-note create options and workflow in help:\n{help}"
+    );
+    assert_text_order(
+        &help,
+        &[
+            "-C, --closed",
+            "-M, --plain",
+            "-S, --section",
+            "-U, --show-hidden",
+        ],
     );
     assert_stdout_has_no_ansi(&output);
 }

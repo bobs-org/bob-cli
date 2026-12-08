@@ -65,6 +65,7 @@ pub(crate) struct SnapshotPlan {
 
 /// Select defaults and build the snapshot projection from one cached syntax pass.
 /// An explicit parent, when present, is already resolved by create's preflight.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_snapshot<L: SourceLoader>(
     store: &mut SourceStore<L>,
     note: ClassifiedNote,
@@ -72,6 +73,7 @@ pub(crate) fn plan_snapshot<L: SourceLoader>(
     snapshot_date: NaiveDate,
     title_override: Option<&str>,
     include_closed: bool,
+    show_hidden: bool,
     section_names: &[String],
     parent: ResolvedParent,
     parent_default_reason: Option<String>,
@@ -125,6 +127,7 @@ pub(crate) fn plan_snapshot<L: SourceLoader>(
             snapshot_date,
             title_override,
             include_closed,
+            show_hidden,
             section_names,
             &syntax,
             selected_title,
@@ -521,6 +524,7 @@ mod tests {
             &settings,
             NaiveDate::from_ymd_opt(2026, 10, 16).expect("date"),
             title_override,
+            false,
             false,
             &[],
             parent.resolved,
