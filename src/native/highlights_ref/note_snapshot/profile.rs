@@ -2636,6 +2636,125 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
     }
 
     #[test]
+    fn omitted_without_stats_prints_and_combined_notes_are_stable() {
+        let Some(pandoc) = super::super::super::create::pandoc_command() else {
+            eprintln!("skipping omitted AST test: pandoc is required");
+            return;
+        };
+        let temp = tempfile::tempdir().expect("tempdir");
+        let scratch = temp.path().join("scratch");
+        fs::create_dir_all(&scratch).expect("scratch");
+        fs::write(scratch.join("glyphs.lua"), "return {}\n").expect("glyphs");
+        fs::write(scratch.join("note.lua"), NOTE_FILTER).expect("filter");
+        fs::write(scratch.join("note-profile.tex"), NOTE_HEADER)
+            .expect("header");
+        let render = |name: &str, frontmatter: &str| -> String {
+            let input = scratch.join(format!("{name}.projected.md"));
+            fs::write(
+                &input,
+                format!("{frontmatter}\n# Body {{#body}}\n\nBody text.\n"),
+            )
+            .expect("write fixture");
+            let out = scratch.join(format!("{name}.tex"));
+            let output = std::process::Command::new(&pandoc)
+                .arg(&input)
+                .arg("-f")
+                .arg(SNAPSHOT_PANDOC_READER)
+                .arg("-t")
+                .arg("latex")
+                .arg("-s")
+                .arg("-o")
+                .arg(&out)
+                .arg("--lua-filter")
+                .arg(scratch.join("note.lua"))
+                .arg("--include-in-header")
+                .arg(scratch.join("note-profile.tex"))
+                .arg("--metadata")
+                .arg("bob-glyph-table=glyphs.lua")
+                .current_dir(&scratch)
+                .output()
+                .expect("run pandoc");
+            assert!(output.status.success(), "pandoc failed: {output:?}");
+            fs::read_to_string(&out).expect("read TeX")
+        };
+        let edition_frontmatter = concat!(
+            "---\n",
+            "title: Album · 2026-12-03\n",
+            "bob-snapshot: true\n",
+            "bob-kicker: ALBUM · FOOD\n",
+            "bob-display-title: Album\n",
+            "bob-meta:\n- 1 zettel\n",
+            "bob-stats: []\n",
+            "bob-omitted: '1 legacy Source sections (-C restores)'\n",
+            "bob-snapshot-line: Snapshot of Album · eat · Dec 3, 2026\n",
+            "bob-footer: Album · Dec 3, 2026\n",
+            "bob-glyph-table: glyphs.lua\n",
+            "bob-return-links: true\n",
+            "bob-kind: album\n",
+            "---\n",
+        );
+        let edition_tex = render("edition-omitted", edition_frontmatter);
+        let stats_at = edition_tex
+            .find("\\BobStatsBegin{}")
+            .expect("omitted stats block");
+        let omitted_at = edition_tex[stats_at..]
+            .find("legacy Source sections")
+            .expect("omitted text");
+        let end_at = edition_tex[stats_at..]
+            .find("\\BobStatsEnd{}")
+            .expect("stats end");
+        assert!(
+            omitted_at < end_at,
+            "omitted text prints inside the stats block:\n{edition_tex}"
+        );
+        assert!(
+            !edition_tex.contains("\\BobStOpen{}"),
+            "no status glyph without stats:\n{edition_tex}"
+        );
+        let bare_tex = render(
+            "edition-bare",
+            &edition_frontmatter.replace(
+                "bob-omitted: '1 legacy Source sections (-C restores)'\n",
+                "",
+            ),
+        );
+        assert!(
+            !bare_tex.contains("\\BobStatsBegin{}"),
+            "empty stats without omitted print no block:\n{bare_tex}"
+        );
+        let note_tex = render(
+            "note-combined",
+            concat!(
+                "---\n",
+                "title: Note · 2026-12-03\n",
+                "bob-snapshot: true\n",
+                "bob-kicker: NOTE\n",
+                "bob-display-title: Note\n",
+                "bob-stats:\n- status: open\n  count: 2\n",
+                "bob-omitted: '8 closed not shown'\n",
+                "bob-snapshot-line: Snapshot\n",
+                "bob-footer: Note\n",
+                "bob-glyph-table: glyphs.lua\n",
+                "bob-return-links: true\n",
+                "---\n",
+            ),
+        );
+        let note_stats_at = note_tex
+            .find("\\BobStatsBegin{}")
+            .expect("combined stats block");
+        let glyph_at = note_tex[note_stats_at..]
+            .find("\\BobStOpen{}")
+            .expect("status glyph");
+        let note_omitted_at = note_tex[note_stats_at..]
+            .find("8 closed not shown")
+            .expect("combined omitted text");
+        assert!(
+            glyph_at < note_omitted_at,
+            "stats keep leading the combined block:\n{note_tex}"
+        );
+    }
+
+    #[test]
     fn bob_contents_definition_keeps_shrinkable_paragraph_gaps() {
         assert!(
             NOTE_HEADER.contains(

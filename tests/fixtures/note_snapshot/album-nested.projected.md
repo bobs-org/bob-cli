@@ -8,7 +8,6 @@ bob-meta:
 - 6 zettels · 🌱 5 seed
 - Grouped by Section
 bob-stats: []
-bob-omitted: 18 hidden keys
 bob-snapshot-line: Snapshot of Nested Album · eat · Dec 3\, 2026
 bob-footer: Nested Album · Dec 3\, 2026
 bob-glyph-table: glyphs.lua

@@ -1077,10 +1077,10 @@ function Pandoc(doc)
     end
     if #joined > 0 then mast[#mast + 1] = para_wrapped("\\BobMetaBegin{}", joined, "\\BobMetaEnd{}") end
   end
+  local joined = {}
   local stats = doc.meta["bob-stats"]
   if is_meta_list(stats) then
     local items = stats.content or stats
-    local joined = {}
     for _, item in ipairs(items) do
       if is_meta_map(item) then
         local fields = item.content or item
@@ -1100,17 +1100,17 @@ function Pandoc(doc)
         end
       end
     end
-    local omitted = meta_to_inlines(doc.meta["bob-omitted"])
-    if omitted then
-      if #joined > 0 then
-        joined[#joined + 1] = pandoc.Space()
-        joined[#joined + 1] = pandoc.Str("·")
-        joined[#joined + 1] = pandoc.Space()
-      end
-      for _, n in ipairs(process_inlines(omitted)) do joined[#joined + 1] = n end
-    end
-    if #joined > 0 then mast[#mast + 1] = para_wrapped("\\BobStatsBegin{}", joined, "\\BobStatsEnd{}") end
   end
+  local omitted = meta_to_inlines(doc.meta["bob-omitted"])
+  if omitted then
+    if #joined > 0 then
+      joined[#joined + 1] = pandoc.Space()
+      joined[#joined + 1] = pandoc.Str("·")
+      joined[#joined + 1] = pandoc.Space()
+    end
+    for _, n in ipairs(process_inlines(omitted)) do joined[#joined + 1] = n end
+  end
+  if #joined > 0 then mast[#mast + 1] = para_wrapped("\\BobStatsBegin{}", joined, "\\BobStatsEnd{}") end
   if #h1s > 0 and not album_bob_kind then
     local nav = { raw_latex("\\BobNavBegin{}") }
     for i, h in ipairs(h1s) do

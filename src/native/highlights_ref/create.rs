@@ -3675,26 +3675,11 @@ fn album_omitted_line(
     snapshot: &note_snapshot::SnapshotPlan,
 ) -> Option<String> {
     let album = snapshot.album.as_ref()?;
-    if album.kind != note_snapshot::EditionKind::Album {
-        return None;
-    }
-    let mut parts = Vec::new();
-    if album.counters.legacy_sources_omitted > 0 {
-        parts.push(format!(
-            "{} legacy Source sections (-C restores)",
-            album.counters.legacy_sources_omitted
-        ));
-    }
-    if album.counters.hidden_keys > 0 {
-        parts.push(format!("{} hidden keys", album.counters.hidden_keys));
-    }
-    if album.counters.walk_lines_removed > 0 {
-        parts.push(format!(
-            "{} walk lines removed",
-            album.counters.walk_lines_removed
-        ));
-    }
-    (!parts.is_empty()).then(|| parts.join(" · "))
+    note_snapshot::edition_dry_run_omitted(
+        album.counters.legacy_sources_omitted,
+        album.counters.hidden_keys,
+        album.counters.walk_lines_removed,
+    )
 }
 
 fn album_source_suffix(
@@ -3791,6 +3776,9 @@ fn print_snapshot_projection_summary(
     }
     if let Some(line) = track_edition_line(snapshot) {
         println!("track: {line}");
+        if let Some(omitted) = album_omitted_line(snapshot) {
+            println!("omitted: {omitted}");
+        }
         println!(
             "embeds: {} images ({} missing) · {} transclusions · {} guarded omissions",
             snapshot.summary.assets,
@@ -3819,6 +3807,9 @@ fn print_snapshot_projection_summary(
         return;
     }
     if snapshot.album.is_some() {
+        if let Some(omitted) = album_omitted_line(snapshot) {
+            println!("omitted: {omitted}");
+        }
         print_large_album_warning(snapshot);
         println!(
             "embeds: {} images ({} missing) · {} transclusions · {} guarded omissions",
@@ -3920,7 +3911,15 @@ fn print_snapshot_shown_omitted(snapshot: &note_snapshot::SnapshotPlan) {
         }
         return;
     }
-    if snapshot.album.is_some() {
+    if let Some(album) = &snapshot.album {
+        if album.kind == note_snapshot::EditionKind::Track
+            && let Some(line) = track_edition_line(snapshot)
+        {
+            println!("shown: {line}");
+        }
+        if let Some(omitted) = album_omitted_line(snapshot) {
+            println!("omitted: {omitted}");
+        }
         return;
     }
     let summary = &snapshot.summary;

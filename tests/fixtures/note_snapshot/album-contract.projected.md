@@ -8,7 +8,7 @@ bob-meta:
 - '40 records · 🌱 38 seed · 🧠 2 draft'
 - 'Grouped by section'
 bob-stats: []
-bob-omitted: '12 legacy Source sections (-C restores) · 3 hidden keys'
+bob-omitted: '12 legacy Source sections (-C restores)'
 bob-snapshot-line: 'Snapshot of sase_blog_zettel · Dec 3, 2026'
 bob-footer: 'Sase Blog Zettel · Dec 3, 2026'
 bob-glyph-table: glyphs.lua

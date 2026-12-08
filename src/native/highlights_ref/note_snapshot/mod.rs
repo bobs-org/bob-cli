@@ -27,6 +27,8 @@ pub(crate) mod tests;
 // These crate-visible exports are the integration seam for later snapshot phases;
 // their production callers are intentionally added by the create-wiring phase.
 #[allow(unused_imports)]
+pub(crate) use album::{edition_dry_run_omitted, edition_masthead_omitted};
+#[allow(unused_imports)]
 pub(crate) use bob::{apply_bob_task_rows, BobTaskContext};
 #[cfg(test)]
 #[allow(unused_imports)]

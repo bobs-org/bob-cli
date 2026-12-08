@@ -8,7 +8,7 @@ bob-meta:
 - 6 zettels · 🌱 2 seed · 📝 2 draft · ⚠️ 2 need a status
 - Grouped by Section
 bob-stats: []
-bob-omitted: 1 legacy Source sections \(\-C restores\) · 15 hidden keys · 1 walk lines removed
+bob-omitted: 1 legacy Source sections \(\-C restores\)
 bob-snapshot-line: Snapshot of 📇 Synthetic Album · eat · Dec 3\, 2026
 bob-footer: 📇 Synthetic Album · Dec 3\, 2026
 bob-glyph-table: glyphs.lua

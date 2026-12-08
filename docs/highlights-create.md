@@ -242,7 +242,10 @@ A dry run prints `source: <note> (album · sha256 <8> · N records)`,
 `album: N <plural> · <occupied> of <declared> <groups> · <full> full ·
 <rows> rows · <bare> bare · <needs> need a section`, and
 `omitted: N legacy Source sections (-C restores) · N hidden keys · N walk lines removed` (segments
-only when non-zero).
+only when non-zero). The PDF masthead carries only the restorable
+`N legacy Source sections (-C restores)` segment, summed over the printed
+records; hidden keys and walk-line removals stay on the dry-run line.
+Track and record editions print the same dry-run `omitted:` line.
 
 Creation fails closed: an invalid album, an unreadable member, a damaged
 Records region, or a clipped page refuses before anything is installed. After
@@ -297,7 +300,9 @@ canonical page for the value, and missing track frontmatter (`track_field` /
 track edition is unavailable, under the ordinary `<note-stem>_<YYMMDD>` name,
 with a warning. Track editions retain the album's parent chain,
 `source_note` route, and composite album/member digest. A dry run prints the
-track tally, section and card-density counts, and `writes: none`.
+track tally, section and card-density counts, an `omitted:` line with the same
+segments as album editions, and `writes: none`. The track and record PDF
+mastheads carry the same restorable omitted segment as album editions.
 
 ## Other single targets
 

@@ -184,6 +184,40 @@ pub(crate) struct AlbumMember {
     pub(crate) body_text: String,
     pub(crate) invalid_frontmatter: bool,
     pub(crate) hidden_keys: usize,
+    /// Legacy `## Source` sections removed from this member's printed body.
+    /// The masthead sums this over printed records so `-S` and
+    /// Track/Record scope narrow the count.
+    pub(crate) legacy_omitted: usize,
+}
+
+/// Restorable masthead segment shared by every record-bearing edition.
+/// The edition-hiding phase adds the hidden-notes segment in front of this.
+pub(crate) fn edition_masthead_omitted(
+    legacy_sources_omitted: usize,
+) -> Option<String> {
+    (legacy_sources_omitted > 0).then(|| {
+        format!("{legacy_sources_omitted} legacy Source sections (-C restores)")
+    })
+}
+
+/// Full dry-run omitted line shared by every record-bearing edition.
+/// Bookkeeping counters stay here; they never reach the masthead slot.
+pub(crate) fn edition_dry_run_omitted(
+    legacy_sources_omitted: usize,
+    hidden_keys: usize,
+    walk_lines_removed: usize,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(segment) = edition_masthead_omitted(legacy_sources_omitted) {
+        parts.push(segment);
+    }
+    if hidden_keys > 0 {
+        parts.push(format!("{hidden_keys} hidden keys"));
+    }
+    if walk_lines_removed > 0 {
+        parts.push(format!("{walk_lines_removed} walk lines removed"));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// Engine-neutral album edition, in `[!records]` index order.
@@ -823,6 +857,7 @@ fn build_edition(
                 .iter()
                 .any(|d| d.message.contains("could not parse YAML")),
             hidden_keys: hidden_key_count(indexed_record, fields),
+            legacy_omitted: chrome.legacy_omitted,
         });
     }
     counters.full = full;
@@ -2821,6 +2856,31 @@ mod tests {
         )
         .expect("load edition");
         assert_ne!(first.digest, third.digest);
+    }
+
+    #[test]
+    fn omitted_views_split_restorable_from_bookkeeping() {
+        assert_eq!(edition_masthead_omitted(0), None);
+        assert_eq!(
+            edition_masthead_omitted(1),
+            Some("1 legacy Source sections (-C restores)".to_string()),
+        );
+        assert_eq!(
+            edition_dry_run_omitted(2, 0, 0),
+            Some("2 legacy Source sections (-C restores)".to_string()),
+        );
+        assert_eq!(
+            edition_dry_run_omitted(1, 15, 2),
+            Some(
+                "1 legacy Source sections (-C restores) · 15 hidden keys · 2 walk lines removed"
+                    .to_string()
+            ),
+        );
+        assert_eq!(edition_dry_run_omitted(0, 0, 0), None);
+        assert_eq!(
+            edition_dry_run_omitted(0, 3, 0),
+            Some("3 hidden keys".to_string()),
+        );
     }
 
     #[test]

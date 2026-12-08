@@ -10,9 +10,9 @@ use chrono::NaiveDate;
 
 use super::{
     album::{
-        load_album_edition, load_record_edition, AlbumCounters, AlbumDensity,
-        AlbumEdition, AlbumEditionGroup, AlbumField, AlbumMember, EmptyGroup,
-        FieldDisplay,
+        edition_masthead_omitted, load_album_edition, load_record_edition,
+        AlbumCounters, AlbumDensity, AlbumEdition, AlbumEditionGroup,
+        AlbumField, AlbumMember, EmptyGroup, FieldDisplay,
     },
     classify::{
         source_identity, ClassifiedNote, NoteKind, SourceLoader, SourceStore,
@@ -632,27 +632,13 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
             .filter(|summary| !summary.trim().is_empty())
             .map(str::to_string)
     };
-    let omitted = if kind == EditionKind::Album {
-        let mut parts = Vec::new();
-        if edition.counters.legacy_sources_omitted > 0 {
-            parts.push(format!(
-                "{} legacy Source sections (-C restores)",
-                edition.counters.legacy_sources_omitted
-            ));
-        }
-        if edition.counters.hidden_keys > 0 {
-            parts.push(format!("{} hidden keys", edition.counters.hidden_keys));
-        }
-        if edition.counters.walk_lines_removed > 0 {
-            parts.push(format!(
-                "{} walk lines removed",
-                edition.counters.walk_lines_removed
-            ));
-        }
-        (!parts.is_empty()).then(|| vec![Inline::Text(parts.join(" · "))])
-    } else {
-        None
-    };
+    let printed_legacy_omitted = selected_indices
+        .iter()
+        .filter_map(|index| edition.members.get(*index))
+        .map(|member| member.legacy_omitted)
+        .sum::<usize>();
+    let omitted = edition_masthead_omitted(printed_legacy_omitted)
+        .map(|text| vec![Inline::Text(text)]);
     let kicker = match kind {
         EditionKind::Album => {
             format!("ALBUM · {}", edition.parent_crumb.to_uppercase())
@@ -3378,6 +3364,93 @@ mod tests {
         assert!(output.contains("[]{#rec-r1}"));
         assert!(!output.contains(".bob-record}"));
         assert_golden(&output, "record-edition");
+    }
+
+    fn masthead_omitted_text(plan: &AlbumProjectionPlan) -> Option<String> {
+        plan.projection
+            .view
+            .masthead
+            .omitted
+            .as_ref()
+            .map(|inlines| {
+                inlines
+                    .iter()
+                    .filter_map(|inline| match inline {
+                        Inline::Text(text) => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("")
+            })
+    }
+
+    #[test]
+    fn record_edition_masthead_carries_the_restorable_segment() {
+        let (output, plan) = project_fixture(synthetic_files(), "eat/r3.md");
+        assert_eq!(plan.album.kind, EditionKind::Record);
+        assert_eq!(
+            masthead_omitted_text(&plan).as_deref(),
+            Some("1 legacy Source sections (-C restores)"),
+        );
+        assert!(
+            output.contains("bob-omitted:")
+                && output.contains("legacy Source sections"),
+            "record output keeps the restorable segment, got:\n{output}"
+        );
+        assert!(
+            !output.contains("hidden keys")
+                && !output.contains("walk lines removed"),
+            "bookkeeping stays out of the masthead, got:\n{output}"
+        );
+    }
+
+    #[test]
+    fn track_edition_masthead_carries_the_restorable_segment() {
+        let mut files = nested_files();
+        let r1 = files
+            .iter_mut()
+            .find(|(path, _)| path == "eat/r1.md")
+            .expect("r1");
+        r1.1.push_str("\n## Source\n\n```text\nlegacy source dump\n```\n");
+        files.push((
+            "eat/tracks/section/what.md".to_string(),
+            track_page("section", "what", "Stored summary."),
+        ));
+        let (output, plan) =
+            project_fixture(files, "eat/tracks/section/what.md");
+        assert_eq!(plan.album.kind, EditionKind::Track);
+        assert_eq!(
+            masthead_omitted_text(&plan).as_deref(),
+            Some("1 legacy Source sections (-C restores)"),
+        );
+        assert!(
+            output.contains("bob-omitted:")
+                && output.contains("legacy Source sections"),
+            "track output keeps the restorable segment, got:\n{output}"
+        );
+        assert!(
+            !output.contains("hidden keys")
+                && !output.contains("walk lines removed"),
+            "bookkeeping stays out of the masthead, got:\n{output}"
+        );
+    }
+
+    #[test]
+    fn album_masthead_sums_only_printed_records() {
+        let files = synthetic_files();
+        let (_, full) = project_fixture(files.clone(), "eat.md");
+        assert_eq!(
+            masthead_omitted_text(&full).as_deref(),
+            Some("1 legacy Source sections (-C restores)"),
+        );
+        let section = "Memory".to_string();
+        let (_, narrowed) =
+            project_fixture_with_sections(files, "eat.md", &[section]);
+        assert_eq!(
+            masthead_omitted_text(&narrowed).as_deref(),
+            None,
+            "-S Memory prints no legacy-dump record, so the masthead is empty"
+        );
     }
 
     #[test]

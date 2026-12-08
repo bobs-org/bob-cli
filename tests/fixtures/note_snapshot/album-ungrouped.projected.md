@@ -7,7 +7,6 @@ bob-meta:
 - 2 zettels · 🌱 2 seed
 - Grouped by Status
 bob-stats: []
-bob-omitted: 6 hidden keys
 bob-snapshot-line: Snapshot of Ungrouped Album · eat · Dec 3\, 2026
 bob-footer: Ungrouped Album · Dec 3\, 2026
 bob-glyph-table: glyphs.lua
