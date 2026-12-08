@@ -16,6 +16,7 @@ Build it from source with [Continue with Mac Capture](../../start/mac-capture.md
 ## Capture
 
 - [Capture panel](capture-panel.md) for the panel, editor, completion, drafts, live preview, submit, and stash.
+- [Copy task text](copy-task-text.md) for Command-Shift-Return and Bob's clipboard contract.
 - [Pickers](pickers.md) for the shared picker lifecycle, with [task pickers](task-pickers.md) and [relationship pickers](relationship-pickers.md).
 - [Capture previews](capture-previews.md) for preview cards, session controls, completions, and successor offers.
 - [Capture lists](capture-lists.md) for lone `@file` headers over bullets, first-bullet entry, task-ID prompts, and grouped previews.
