@@ -426,6 +426,9 @@ fn json_success_shape_is_stable() {
     assert_eq!(value["target"], "/tmp/bob/groceries.md");
     assert_eq!(value["inbox_route"]["supported"], true);
     assert_eq!(value["inbox_route"]["candidate_count"], 0);
+    assert_eq!(value["copy_text"]["supported"], true);
+    assert!(value["copy_text"].get("template").is_none(), "{value}");
+    assert!(value["copy_text"].get("texts").is_none(), "{value}");
     assert_eq!(value["text"], "buy milk");
     assert_eq!(
         value["task_line"],

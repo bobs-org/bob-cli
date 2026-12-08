@@ -8,6 +8,7 @@ fn template_request(vault: &Path, raw_text: &str) -> CaptureRequest {
     CaptureRequest {
         bob_dir: vault.to_path_buf(),
         dry_run: true,
+        copy_text: false,
         forced_clip: None,
         forced_destination_flags: Vec::new(),
         forced_route: None,

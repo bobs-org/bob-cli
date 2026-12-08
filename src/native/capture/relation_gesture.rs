@@ -502,6 +502,7 @@ fn relation_capture_request(
     Ok(CaptureRequest {
         bob_dir: vault.to_path_buf(),
         dry_run: preview,
+        copy_text: false,
         forced_clip: None,
         forced_destination_flags: Vec::new(),
         forced_route: None,

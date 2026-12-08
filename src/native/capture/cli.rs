@@ -645,6 +645,7 @@ In expansion mode all other capture options are accepted and ignored.",
         .arg(carry_arg())
         .arg(clip_arg())
         .arg(complete_offer_arg())
+        .arg(copy_text_arg())
         .arg(drawer_arg())
         .arg(dry_run_arg())
         .arg(expand_arg())
@@ -709,6 +710,16 @@ pub(super) fn complete_offer_arg() -> Arg {
         .action(ArgAction::Append)
         .help(
             "Mark offer(s) Done or acknowledge requirement(s) as Met; PICKS is a comma list. Repeatable",
+        )
+}
+
+pub(super) fn copy_text_arg() -> Arg {
+    Arg::new("copy-text")
+        .long("copy-text")
+        .short('y')
+        .action(ArgAction::SetTrue)
+        .help(
+            "Render each new task through capture.copy_template and return the strings in copy_text; refuse before writing when the draft creates no task, the template is unset or invalid, or a needed block ID is missing. Bob never writes the clipboard",
         )
 }
 
@@ -992,6 +1003,8 @@ pub(super) enum InboxRoutePick {
 pub(super) struct CaptureRequest {
     pub(super) bob_dir: PathBuf,
     pub(super) dry_run: bool,
+    /// `-y/--copy-text`: render each new task after planning, before write.
+    pub(super) copy_text: bool,
     pub(super) forced_clip: Option<ClipRequest>,
     pub(super) forced_destination_flags: Vec<&'static str>,
     pub(super) forced_route: Option<String>,
@@ -1077,6 +1090,7 @@ impl CaptureRequest {
         Ok(Self {
             bob_dir: bob_dir_from_matches(matches),
             dry_run: matches.get_flag("dry-run"),
+            copy_text: matches.get_flag("copy-text"),
             forced_clip,
             forced_destination_flags: forced_destination_flags(matches),
             forced_route,

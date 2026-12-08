@@ -679,6 +679,7 @@ mod tests {
                 let request = CaptureRequest {
                     bob_dir: dir.path().to_path_buf(),
                     dry_run: false,
+                    copy_text: false,
                     forced_clip: None,
                     forced_destination_flags: Vec::new(),
                     forced_route: None,

@@ -601,6 +601,41 @@ pub(super) struct CaptureResult {
     /// runs and when this capture produced neither an offer nor a write.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) gap_note: Option<super::gap_note::CaptureGapNoteJson>,
+    /// Copy-text capability and, with `-y`, the rendered strings. Always
+    /// present; `supported` is the Mac's positive proof and reads no config.
+    pub(super) copy_text: CopyTextJson,
+}
+
+/// Batch-level `copy_text` object. Every success carries `supported`; `-y`
+/// adds `template` and `texts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct CopyTextJson {
+    pub(super) supported: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) template: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) texts: Option<Vec<CopyTextEntryJson>>,
+}
+
+impl CopyTextJson {
+    pub(super) fn supported_only() -> Self {
+        Self {
+            supported: true,
+            template: None,
+            texts: None,
+        }
+    }
+}
+
+/// One rendered new-task string. `item` indexes the batch (`captures[]`
+/// when the draft has several items, else the flattened item at 0).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct CopyTextEntryJson {
+    pub(super) item: usize,
+    pub(super) text: String,
+    pub(super) relative_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) block_id: Option<String>,
 }
 
 /// One Pomodoro name agreement applied to today's daily note.
@@ -689,6 +724,7 @@ impl CaptureResult {
             walk_files,
             mail_close: None,
             gap_note: None,
+            copy_text: CopyTextJson::supported_only(),
         }
     }
 }
@@ -2492,6 +2528,7 @@ pub(super) fn print_success(
         OutputFormat::Human => {
             print_capture_warnings(result);
             print_human_success(result);
+            super::copy_text::print_copy_texts(result);
             print_gap_note_hint(result);
             print_plan_budget(result);
             let items = if result.captures.is_empty() {

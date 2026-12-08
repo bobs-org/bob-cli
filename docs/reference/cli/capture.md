@@ -109,6 +109,9 @@ Options:
   -x, --complete-offer <PICKS>
           Mark offer(s) Done or acknowledge requirement(s) as Met; PICKS is a comma list. Repeatable
 
+  -y, --copy-text
+          Render each new task through capture.copy_template and return the strings in copy_text; refuse before writing when the draft creates no task, the template is unset or invalid, or a needed block ID is missing. Bob never writes the clipboard
+
   -D, --drawer <TITLE>
           Nest under the exact drawer TITLE; requires --route and --task
 

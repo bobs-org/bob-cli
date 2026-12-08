@@ -649,6 +649,7 @@ fn move_choice_capture_rolls_back_every_file_when_source_replace_fails() {
     let request = CaptureRequest {
         bob_dir: dir.path().to_path_buf(),
         dry_run: false,
+        copy_text: false,
         forced_clip: None,
         forced_destination_flags: Vec::new(),
         forced_route: None,
@@ -818,6 +819,7 @@ fn merge_fixture() -> (
     let request = CaptureRequest {
         bob_dir: dir.path().to_path_buf(),
         dry_run: false,
+        copy_text: false,
         forced_clip: None,
         forced_destination_flags: Vec::new(),
         forced_route: None,
@@ -938,6 +940,7 @@ fn moving_close_fixture(same_note: bool) -> MovingCloseFixture {
     let request = CaptureRequest {
         bob_dir: dir.path().to_path_buf(),
         dry_run: false,
+        copy_text: false,
         forced_clip: None,
         forced_destination_flags: Vec::new(),
         forced_route: None,

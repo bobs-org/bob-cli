@@ -106,6 +106,7 @@ impl ClipFixture {
         CaptureRequest {
             bob_dir: self.vault.clone(),
             dry_run: true,
+            copy_text: false,
             forced_clip: None,
             forced_destination_flags: Vec::new(),
             forced_route: None,

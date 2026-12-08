@@ -1,4 +1,5 @@
-//! Saved-template shelf capacity and editor type leads (`capture:` block).
+//! Saved-template shelf capacity, editor type leads, and copy template
+//! (`capture:` block).
 use std::{collections::BTreeMap, path::Path};
 
 use crate::native::{
@@ -78,6 +79,17 @@ pub(crate) struct TypeLead {
 pub(crate) struct TypeLeadsConfig {
     pub(crate) leads: BTreeMap<String, TypeLead>,
     pub(crate) warnings: Vec<String>,
+}
+
+/// Independently loaded `capture.copy_template`. A missing or null value
+/// is unset. A bad value never changes how sibling capture keys load, and
+/// is reported only when `bob capture -y` asks for the template.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) enum CopyTemplateConfig {
+    #[default]
+    Unset,
+    Template(String),
+    Invalid(String),
 }
 
 const TYPE_LEAD_WARNING_LIMIT: usize = 24;
@@ -220,6 +232,62 @@ pub(crate) fn load_type_leads_config(path: &Path) -> TypeLeadsConfig {
         }
     };
     parse_type_leads_config(&text)
+}
+
+/// Read `capture.copy_template` without allowing its errors to affect any
+/// other config consumer. A missing file, a missing key, and a null value
+/// are unset. A non-string or empty string is invalid, reported later by
+/// `-y`. A syntactically invalid YAML file is unset here; loaders that own
+/// the whole-file parse already report that.
+pub(crate) fn load_copy_template_config(path: &Path) -> CopyTemplateConfig {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return CopyTemplateConfig::Unset;
+        }
+        Err(error) => {
+            return CopyTemplateConfig::Invalid(format!(
+                "could not read config: {error}"
+            ));
+        }
+    };
+    parse_copy_template_config(&text)
+}
+
+fn parse_copy_template_config(text: &str) -> CopyTemplateConfig {
+    let Ok(root) = serde_yaml::from_str::<serde_yaml::Value>(text) else {
+        return CopyTemplateConfig::Unset;
+    };
+    let Some(root) = root.as_mapping() else {
+        return CopyTemplateConfig::Unset;
+    };
+    let capture_key = serde_yaml::Value::String("capture".to_string());
+    let Some(capture) = root.get(&capture_key) else {
+        return CopyTemplateConfig::Unset;
+    };
+    if capture.is_null() {
+        return CopyTemplateConfig::Unset;
+    }
+    let Some(capture) = capture.as_mapping() else {
+        return CopyTemplateConfig::Unset;
+    };
+    let template_key = serde_yaml::Value::String("copy_template".to_string());
+    let Some(value) = capture.get(&template_key) else {
+        return CopyTemplateConfig::Unset;
+    };
+    if value.is_null() {
+        return CopyTemplateConfig::Unset;
+    }
+    let serde_yaml::Value::String(template) = value else {
+        return CopyTemplateConfig::Invalid(format!(
+            "must be a string; got {}",
+            render_scalar(value)
+        ));
+    };
+    if template.is_empty() {
+        return CopyTemplateConfig::Invalid("must not be empty".to_string());
+    }
+    CopyTemplateConfig::Template(template.clone())
 }
 
 fn parse_type_leads_config(text: &str) -> TypeLeadsConfig {
@@ -824,5 +892,65 @@ mod tests {
         )
         .unwrap()
         .is_some());
+    }
+
+    fn parse_copy(text: &str) -> CopyTemplateConfig {
+        parse_copy_template_config(text)
+    }
+
+    #[test]
+    fn copy_template_missing_or_null_is_unset() {
+        for text in [
+            "properties: []\n",
+            "capture:\n",
+            "capture: null\n",
+            "capture:\n  max_saved_templates: 10\n",
+            "capture:\n  copy_template: null\n",
+        ] {
+            assert_eq!(parse_copy(text), CopyTemplateConfig::Unset, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn copy_template_accepts_a_string() {
+        assert_eq!(
+            parse_copy(
+                "capture:\n  copy_template: \"the ^{block_id} task in the {path} file\"\n"
+            ),
+            CopyTemplateConfig::Template(
+                "the ^{block_id} task in the {path} file".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn copy_template_rejects_empty_and_non_string_without_poisoning_siblings() {
+        let empty = "capture:\n  copy_template: \"\"\n  max_saved_templates: 12\n  clipboard_history: alfred\n";
+        assert_eq!(
+            parse_copy(empty),
+            CopyTemplateConfig::Invalid("must not be empty".to_string())
+        );
+        assert_eq!(parse(empty).unwrap().max_saved_templates, 12);
+        assert_eq!(
+            parse_history(empty).unwrap().setting,
+            ClipboardHistorySetting::Alfred
+        );
+
+        let number = "capture:\n  copy_template: 3\n  max_saved_templates: 8\n";
+        match parse_copy(number) {
+            CopyTemplateConfig::Invalid(reason) => {
+                assert!(reason.contains("must be a string"), "{reason}");
+            }
+            other => panic!("expected invalid, got {other:?}"),
+        }
+        assert_eq!(parse(number).unwrap().max_saved_templates, 8);
+
+        let bad_sibling = "capture:\n  copy_template: \"the ^{block_id} task\"\n  max_saved_templates: 99\n  clipboard_history: spotlight\n";
+        assert_eq!(
+            parse_copy(bad_sibling),
+            CopyTemplateConfig::Template("the ^{block_id} task".to_string())
+        );
+        assert!(parse(bad_sibling).is_err());
+        assert!(parse_history(bad_sibling).is_err());
     }
 }

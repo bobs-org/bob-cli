@@ -95,7 +95,7 @@ pub(super) fn build_open_notes(
 /// An item whose target task moved to another note in this batch: the
 /// entry opens the destination at the moved line. Only tasks with block
 /// IDs reroute; id-less landings keep today's source-note behavior.
-fn routed_landing<'a>(
+pub(super) fn routed_landing<'a>(
     landings: &'a [RoutedTaskMove],
     item: &CaptureItemResult,
 ) -> Option<&'a RoutedTaskMove> {
@@ -389,7 +389,7 @@ fn absolute_day_file(bob_dir: &Path) -> PathBuf {
     }
 }
 
-fn resolve_path(bob_dir: &Path, path: &str) -> Option<PathBuf> {
+pub(super) fn resolve_path(bob_dir: &Path, path: &str) -> Option<PathBuf> {
     if path.is_empty() {
         return None;
     }
@@ -404,14 +404,14 @@ fn resolve_staged_path(bob_dir: &Path, path: &Path) -> PathBuf {
     }
 }
 
-fn relative_path(bob_dir: &Path, absolute: &Path) -> String {
+pub(super) fn relative_path(bob_dir: &Path, absolute: &Path) -> String {
     absolute
         .strip_prefix(bob_dir)
         .map(display_relative)
         .unwrap_or_else(|_| absolute.display().to_string())
 }
 
-fn file_text(
+pub(super) fn file_text(
     bob_dir: &Path,
     text_files: &[StagedTextFile],
     path: &Path,

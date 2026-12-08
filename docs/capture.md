@@ -74,6 +74,7 @@ workflow guide.
   - [Section bullets](#section-bullets)
   - [Command-line options](#command-line-options)
   - [Input, stdin, and JSON output](#input-stdin-and-json-output)
+  - [Copying new tasks' text with `--copy-text`](#copying-new-tasks-text-with-copy-text)
   - [Interactive editor markers](#interactive-editor-markers)
 - [`bob capture-parse`](#bob-capture-parse)
 - [`bob capture-related`](#bob-capture-related)
@@ -8655,6 +8656,11 @@ Useful options:
 - `-x, --complete-offer PICKS`: mark successor offer(s) Done
   (`PICKS` is a comma list of offer numbers and/or keys); repeatable.
   See [task-dependencies.md §12.14](task-dependencies.md#1214-cli-selection)
+- `-y, --copy-text`: render each new task through `capture.copy_template`
+  and return the strings in `copy_text`; refuse before writing when the
+  draft creates no task, the template is unset or invalid, or a needed
+  block ID is missing. Bob never writes the clipboard. See
+  [Copying new tasks' text with `--copy-text`](#copying-new-tasks-text-with-copy-text)
 - `-C, --mail-close DIGEST`: confirm closing Gmail Tasks; `DIGEST` is the
   12-hex value from a dry-run's `mail_close.digest`. A real run that would
   close a Gmail Task refuses without a matching digest. See
@@ -8716,6 +8722,8 @@ stable fields include `ok`, `dry_run`, `routed`, `route`, `route_label`,
 `inbox_route`, `move_choice`
 (`supported: true` on every success; see [Routing inbox tasks out](#routing-inbox-tasks-out)
 and [Choosing parent tasks in](#choosing-parent-tasks-in)),
+`copy_text` (`supported: true` on every success; with `-y` also `template`
+and `texts` — see [Copying new tasks' text with `--copy-text`](#copying-new-tasks-text-with-copy-text)),
 and `mail_close` when the plan would close a Gmail Task
 (see [Confirming email-task closes](#confirming-email-task-closes)).
 `open_notes` is a batch-level array on every success (dry-run and real run
@@ -8759,8 +8767,9 @@ single object with `ok: false` and an `error` string. Template framing and
 refusal errors include their stable `template_*` code. `code` also appears on
 `pull_in_choice_required`, `offer_jump_stale`,
 `inbox_route_choice_required`, `inbox_route_stale`, `inbox_route_refused`,
-move-choice refusal codes, `mail_close_confirmation_required`, and
-`mail_close_confirmation_mismatch`.
+move-choice refusal codes, `mail_close_confirmation_required`,
+`mail_close_confirmation_mismatch`, `copy_template_unset`,
+`copy_template_invalid`, `copy_needs_task`, and `copy_needs_block_id`.
 
 A reference item (`kind: "ref"`) uses `placement: "queued"` or
 `"unchanged"`, leaves `task_line` empty, and carries the additive `ref`
@@ -9567,6 +9576,52 @@ Omitted when empty. Dry-run JSON equals live JSON apart from `dry_run`.
 
 See [Blocking existing tasks with '*'](#blocking-existing-tasks-with)
 for the human lines and a full JSON example.
+
+### Copying new tasks' text with `--copy-text`
+
+`-y, --copy-text` asks bob to render each **new** task this capture creates
+through `capture.copy_template` and return those strings in batch-level
+`copy_text`. Bob never writes the system clipboard; clients such as Bob Mac
+Capture copy the returned strings.
+
+Every successful `bob capture -f json` includes `"copy_text": {"supported": true}`
+whether or not `-y` was passed. That constant is the Mac's positive capability
+proof and reads no config, so a dry-run preview stays cheap. With `-y`, the
+object also carries:
+
+- `template`: the configured `capture.copy_template` string
+- `texts`: an ordered array of `{item, text, relative_path, block_id?}`, where
+  `item` is the 0-based index into `captures[]` (or `0` for a single-item
+  result whose item is flattened)
+
+Human output prints one `⧉ {text}` line per entry after the summary.
+
+The template uses the Copy card grammar (`{path}`, `{absolute_path}`,
+`{file_name}`, `{note_name}`, `{block_id}`, with `{{` / `}}` for literal
+braces). `{path}` uses `~/…` only at a real home-directory boundary.
+`{block_id}` is the bare ID, so write `^{block_id}` in the template.
+See [`capture.copy_template`](reference/configuration.md#capture).
+
+With `-y`, after planning and every existing refusal and **before any write**
+(dry runs included):
+
+1. An unset `capture.copy_template` refuses with `copy_template_unset` and
+   names the config path.
+2. A non-string, empty, or grammatically invalid template refuses with
+   `copy_template_invalid`.
+3. Each capture item that creates a new task line contributes one entry, in
+   draft order: kind `task` (including a `<` merge-in that created its
+   target), kind `pomodoro_task`, and the `^prj` task of a new
+   `project_note`. Authored child bullets never get their own entry. Items
+   that only touch existing tasks or Pomodoros contribute nothing.
+4. If nothing created a task, refuse with `copy_needs_task`.
+5. Each entry uses the task's **final** location after inbox-route answers
+   and routed landings (the new note for a project note).
+6. If the template uses `{block_id}` and an entry has no block ID, refuse
+   with `copy_needs_block_id`, naming the task and a free suggested rewrite
+   such as `@mac_inbox^call-the-bank`. Nothing is written.
+
+Dry-run JSON with `-y` matches a real run except for `dry_run`.
 
 ### Interactive editor markers
 

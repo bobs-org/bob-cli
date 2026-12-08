@@ -59,6 +59,7 @@ mod clock_tags;
 mod collect_done;
 pub(crate) mod completion;
 mod config;
+mod copy_template;
 mod daily_headline;
 mod dataview;
 // Day-span engine for bob-cli-s8; consumed by clock-pin-fills (s8.3),

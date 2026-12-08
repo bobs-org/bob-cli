@@ -412,6 +412,26 @@ routed dry-run 1.19 s → 18 ms (preview request context), link dry-run
 still misses its 50 ms gate; see the session-gate verdict on the phase
 bead. The Mac post-change re-run against these floors is owed.
 
+### bob-cli-vy.1 copy-text (this phase)
+
+Release A/B on apollo: HEAD `dd6c0f4a` versus this phase's release
+binary, `BOB_DIR=~/bob`, 5 runs, 1 warmup, private per-binary cache.
+Dry-run preview lanes only. Default JSON gained 31 bytes
+(`"copy_text":{"supported":true}`); config is not read on this lane.
+
+| Lane | HEAD p50 / p95 (ms) | New p50 / p95 (ms) | stdout bytes |
+| --- | ---: | ---: | ---: |
+| `dry-run-plain` | 23.4 / 23.5 | 21.1 / 30.1 | 894 → 925 |
+| `dry-run-typed` | 53.8 / 54.4 | 47.5 / 88.4 | 1294 → 1325 |
+| `dry-run-link` | 680.0 / 775.1 | 657.0 / 763.6 | 2259 → 2290 |
+| `dry-run-start` | 37.6 / 42.9 | 38.8 / 46.7 | 1863 → 1894 |
+| `dry-run-routed` | 563.7 / 589.6 | 608.0 / 723.5 | 978 → 1009 |
+
+p50 deltas stay within 12% of HEAD (plain −10%, typed −12%, link −3%,
+start +3%, routed +8%), under the 20% landing bar. n=5 p95 equals max,
+so one slow sample inflates plain/typed/routed p95; an 11-run follow-up
+kept start p95 at 47.7 ms on both binaries.
+
 ## Related
 
 - [Vault fact cache](vault-cache.md)

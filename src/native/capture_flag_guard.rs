@@ -77,6 +77,7 @@ pub(crate) fn capture_spec() -> GuardSpec {
         long("cancel-offer", true),
         long("carry", true),
         long("complete-offer", true),
+        long("copy-text", false),
         long("inbox-route", true),
         long("jump-offer", true),
         long("mail-close", true),
@@ -98,7 +99,7 @@ pub(crate) fn capture_spec() -> GuardSpec {
     GuardSpec {
         longs: LONGS,
         short_values: "CbfgijkmprstDxX",
-        short_flags: "cdEhnR",
+        short_flags: "cdEhnRy",
         equals_only_shorts: "",
     }
 }

@@ -487,6 +487,7 @@ mod tests {
         let request = CaptureRequest {
             bob_dir: vault.clone(),
             dry_run: true,
+            copy_text: false,
             forced_clip: None,
             forced_destination_flags: Vec::new(),
             forced_route: None,
