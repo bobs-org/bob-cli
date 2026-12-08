@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "configured": false,
+  "keep": {
+    "state": "unconfigured",
+    "verified": false,
+    "stale": false,
+    "in_flight": false,
+    "busy": false,
+    "checked_at": null,
+    "next_check_at": null,
+    "source": null,
+    "pull": null,
+    "stays": null,
+    "error": null,
+    "indicator": {
+      "show": false,
+      "tone": null,
+      "count": null,
+      "reason": "unconfigured",
+      "label": null,
+      "lines": []
+    }
+  },
+  "inbox": {
+    "path": "gkeep_inbox.md",
+    "exists": false,
+    "open": null
+  }
+}

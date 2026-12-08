@@ -245,6 +245,14 @@ fn cache_only_never_spawns_the_adapter_or_reads_the_token() {
     assert_eq!(doc["inbox"]["path"], "gkeep_inbox.md");
     assert_eq!(doc["inbox"]["exists"], true);
     assert_eq!(doc["inbox"]["open"], 1);
+    assert_eq!(doc["keep"]["indicator"]["show"], true);
+    assert_eq!(doc["keep"]["indicator"]["tone"], "fresh");
+    assert_eq!(doc["keep"]["indicator"]["count"], 3);
+    assert_eq!(doc["keep"]["indicator"]["reason"], "fresh");
+    assert_eq!(
+        doc["keep"]["indicator"]["label"],
+        "3 Google Keep notes to pull"
+    );
 
     assert_eq!(rig.adapter_calls(), 0, "no adapter spawn");
     assert!(!rig.token_marker.exists(), "no token read");
@@ -276,6 +284,10 @@ fn a_fresh_host_is_unverified_with_no_inbox_file() {
     let doc = rig.json(&[]);
     assert_eq!(doc["keep"]["state"], "unverified");
     assert_eq!(doc["keep"]["verified"], false);
+    assert_eq!(doc["keep"]["indicator"]["show"], false);
+    assert!(doc["keep"]["indicator"]["tone"].is_null());
+    assert!(doc["keep"]["indicator"]["count"].is_null());
+    assert_eq!(doc["keep"]["indicator"]["reason"], "unverified");
     assert!(doc["keep"]["pull"].is_null());
     assert!(doc["keep"]["stays"].is_null());
     assert!(doc["keep"]["checked_at"].is_null());
@@ -295,6 +307,10 @@ fn unconfigured_hosts_print_configured_false_and_exit_zero() {
         let doc = rig.json(&["-r"]);
         assert_eq!(doc["configured"], false, "{config:?}");
         assert_eq!(doc["keep"]["state"], "unconfigured");
+        assert_eq!(doc["keep"]["indicator"]["show"], false);
+        assert!(doc["keep"]["indicator"]["tone"].is_null());
+        assert!(doc["keep"]["indicator"]["count"].is_null());
+        assert_eq!(doc["keep"]["indicator"]["reason"], "unconfigured");
         assert_eq!(doc["keep"]["refresh"]["ran"], false);
         assert_eq!(doc["keep"]["refresh"]["skipped"], "unconfigured");
         assert!(doc["keep"]["next_check_at"].is_null());

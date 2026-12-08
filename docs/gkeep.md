@@ -325,8 +325,8 @@ Failure matrix:
 `bob gkeep status` answers two questions in one call: how many Keep notes a
 default `bob gkeep pull` would act on, and how many top-level tasks in
 `gkeep_inbox.md` are open. It exists for status bars (the Obsidian footer
-reads its Keep count) and scripts. It observes and never pulls, archives, or edits the
-vault.
+and the Mac capture panel both follow `keep.indicator`) and scripts. It
+observes and never pulls, archives, or edits the vault.
 
 ```text
 💡 Keep    3 to pull · 1 new · 1 link → reading queue · 1 pending archive · 1 pinned stays   checked 4m ago
@@ -437,6 +437,15 @@ added) carries no note titles, bodies, or secrets:
     "pull": {"total": 3, "new": 1, "links": 1, "revised": 0, "pending": 1},
     "stays": {"pinned": 1, "shared": 0, "empty": 0},
     "error": null,
+    "indicator": {
+      "show": true, "tone": "fresh", "count": 3, "reason": "fresh",
+      "label": "3 Google Keep notes to pull",
+      "lines": [
+        "Google Keep · 3 notes to pull",
+        "1 new · 1 link → reading queue · 1 archive-only",
+        "1 pinned stays in Keep"
+      ]
+    },
     "refresh": {"ran": true, "skipped": null}
   },
   "inbox": {"path": "gkeep_inbox.md", "exists": true, "open": 1}
@@ -462,6 +471,8 @@ added) carries no note titles, bodies, or secrets:
   observation exists.
 - `error` is `null` when `ok`, else `{kind, message, hint, since, failures}`
   with one scrubbed message line.
+- `indicator` is bob's Keep visibility rule (see [Keep indicator](#keep-indicator)).
+  An `ok: false` error document carries no indicator, and clients hide.
 - `refresh` appears only with `-r`: `ran` says whether Keep was contacted;
   `skipped` is one of the gate names above, else `null`.
 - `inbox.open` is `null` (and `exists` false) when the target note is
@@ -469,6 +480,77 @@ added) carries no note titles, bodies, or secrets:
 
 A missing config file, a missing `gkeep:` section, or a missing `gkeep.email`
 is not an error: `status` prints `configured: false` and exits 0.
+
+### Keep indicator
+
+`keep.indicator` is the one rule both the Obsidian footer Keep segment and
+the Mac capture panel Keep mark follow. Clients render this block; they do
+not re-derive visibility, tone, count, or copy from `state` / `pull` /
+`checked_at`. Human `bob gkeep status` output is unchanged.
+
+| Field | Shown | Hidden |
+| --- | --- | --- |
+| `show` | `true` | `false` |
+| `tone` | equal to `reason`: `fresh`, `stale`, or `signin` | `null` |
+| `count` | `pull.total` for `fresh` and `stale`; `null` for `signin` | `null` |
+| `reason` | `fresh`, `stale`, or `signin` | `clear`, `unknown`, `unverified`, or `unconfigured` |
+| `label` | one spoken sentence with no relative age | `null` |
+| `lines` | the facts behind the reason | `[]` |
+
+`label` copy: `3 Google Keep notes to pull` (singular `1 Google Keep note to
+pull`); stale appends `, as of HH:MM`; sign-in is `Google Keep sign-in
+expired`. `lines` is the footer's tooltip copy without its relative
+"Checked …" line or click hints, with every clock time in bob's local
+`HH:MM` (`Clock::hhmm`):
+
+- **fresh:** `Google Keep · N notes to pull` (singular `1 note to pull`),
+  then the breakdown joined with `·` (`N new`, `1 link → reading queue` /
+  `N links → reading queue`, `N revised`, `N archive-only`; omitted when
+  empty), then stays joined with `·` (`1 pinned stays in Keep` /
+  `N pinned stay in Keep`, and the same for shared and empty; omitted when
+  empty).
+- **stale:** `Google Keep · N notes to pull, as of HH:MM`, then the
+  breakdown, then the state lines:
+  - `ok`, invalidated by a pull:
+    `A pull changed Keep since this count · rechecking soon`.
+  - `offline`: `Offline since HH:MM · next try about HH:MM`, or the
+    partial forms when `error.since` or `next_check_at` is missing.
+  - `locked`: `Can't read the Keep token without a passphrase prompt`, then
+    `Run bob gkeep list in a terminal once to unlock`.
+  - `rate_limited`:
+    `Google asked Bob to slow down · next check after HH:MM`.
+  - `error` or anything else: `Keep check failed: <first message line>`,
+    then `Run bob gkeep doctor`.
+- **signin:** `Google Keep sign-in expired`,
+  `Run bob gkeep login in a terminal`.
+
+Recency is decided with bob's clock at report time:
+`0 ≤ now − checked_at ≤ 24 h`. The `unconfigured` document carries
+`{show:false, reason:"unconfigured", …}`. An error document (`ok: false`,
+exit 2) carries no indicator.
+
+### Keep indicator conformance vectors
+
+UTC clock, `now` = 2026-10-31T14:30:00Z unless noted. Rust tests run these
+vectors; the Obsidian footer model and the Mac panel are pinned to the same
+table.
+
+| Id  | Report setup                                                                 | show · tone · count · reason       | `lines[0]`                                                                                                |
+| --- | ---------------------------------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| K1  | `configured: false`                                                          | false · null · null · unconfigured | —                                                                                                         |
+| K2  | configured, no observation, no failure                                       | false · null · null · unverified   | —                                                                                                         |
+| K3  | not verified, `offline` failure                                              | false · null · null · unverified   | —                                                                                                         |
+| K4  | ok, total 3 (1 new, 1 link, 1 pending), 1 pinned, checked 14:26              | true · fresh · 3 · fresh           | `Google Keep · 3 notes to pull`                                                                           |
+| K5  | ok, total 1, checked 14:26                                                   | true · fresh · 1 · fresh           | `Google Keep · 1 note to pull`                                                                            |
+| K6  | ok, total 0                                                                  | false · null · null · clear        | —                                                                                                         |
+| K7  | ok, total 3, checked 25 h ago                                                | false · null · null · unknown      | —                                                                                                         |
+| K8  | ok, total 3, invalidated by a pull, checked 14:02                            | true · stale · 3 · stale           | `Google Keep · 3 notes to pull, as of 14:02`                                                              |
+| K9  | offline failure with a prior total 2, checked 14:02, since 14:05, next 14:45 | true · stale · 2 · stale           | `Google Keep · 2 notes to pull, as of 14:02` (lines contain `Offline since 14:05 · next try about 14:45`) |
+| K10 | offline failure with a prior total 0                                         | false · null · null · unknown      | —                                                                                                         |
+| K11 | verified, `auth` failure                                                     | true · signin · null · signin      | `Google Keep sign-in expired`                                                                             |
+| K12 | rate_limited with a prior total 4, checked 30 h ago                          | false · null · null · unknown      | —                                                                                                         |
+| K13 | locked with a prior total 2, checked 14:02                                   | true · stale · 2 · stale           | `Google Keep · 2 notes to pull, as of 14:02` (lines contain the two locked lines)                         |
+| K14 | ok, total 3, `checked_at` 10 min in the future                               | false · null · null · unknown      | —                                                                                                         |
 
 ### The status cache
 

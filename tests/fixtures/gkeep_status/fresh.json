@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "configured": true,
+  "keep": {
+    "state": "ok",
+    "verified": true,
+    "stale": false,
+    "in_flight": false,
+    "busy": false,
+    "checked_at": "2026-10-31T14:26:00Z",
+    "next_check_at": "2026-10-31T14:56:00Z",
+    "source": "list",
+    "pull": {
+      "total": 3,
+      "new": 1,
+      "links": 1,
+      "revised": 0,
+      "pending": 1
+    },
+    "stays": {
+      "pinned": 1,
+      "shared": 0,
+      "empty": 0
+    },
+    "error": null,
+    "indicator": {
+      "show": true,
+      "tone": "fresh",
+      "count": 3,
+      "reason": "fresh",
+      "label": "3 Google Keep notes to pull",
+      "lines": [
+        "Google Keep · 3 notes to pull",
+        "1 new · 1 link → reading queue · 1 archive-only",
+        "1 pinned stays in Keep"
+      ]
+    }
+  },
+  "inbox": {
+    "path": "gkeep_inbox.md",
+    "exists": true,
+    "open": 1
+  }
+}

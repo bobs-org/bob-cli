@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "configured": true,
+  "keep": {
+    "state": "offline",
+    "verified": true,
+    "stale": true,
+    "in_flight": false,
+    "busy": false,
+    "checked_at": "2026-10-31T14:02:00Z",
+    "next_check_at": "2026-10-31T14:32:00Z",
+    "source": "list",
+    "pull": {
+      "total": 2,
+      "new": 1,
+      "links": 1,
+      "revised": 0,
+      "pending": 0
+    },
+    "stays": {
+      "pinned": 0,
+      "shared": 0,
+      "empty": 0
+    },
+    "error": {
+      "kind": "network",
+      "message": "down",
+      "hint": null,
+      "since": "2026-10-31T14:05:00Z",
+      "failures": 1
+    },
+    "indicator": {
+      "show": true,
+      "tone": "stale",
+      "count": 2,
+      "reason": "stale",
+      "label": "2 Google Keep notes to pull, as of 14:02",
+      "lines": [
+        "Google Keep · 2 notes to pull, as of 14:02",
+        "1 new · 1 link → reading queue",
+        "Offline since 14:05 · next try about 14:32"
+      ]
+    }
+  },
+  "inbox": {
+    "path": "gkeep_inbox.md",
+    "exists": true,
+    "open": 1
+  }
+}

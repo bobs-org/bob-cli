@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "configured": true,
+  "keep": {
+    "state": "auth",
+    "verified": true,
+    "stale": true,
+    "in_flight": false,
+    "busy": false,
+    "checked_at": "2026-10-31T14:02:00Z",
+    "next_check_at": null,
+    "source": "list",
+    "pull": {
+      "total": 3,
+      "new": 1,
+      "links": 1,
+      "revised": 0,
+      "pending": 1
+    },
+    "stays": {
+      "pinned": 1,
+      "shared": 0,
+      "empty": 0
+    },
+    "error": {
+      "kind": "auth",
+      "message": "credentials rejected",
+      "hint": null,
+      "since": "2026-10-31T14:02:00Z",
+      "failures": 1
+    },
+    "indicator": {
+      "show": true,
+      "tone": "signin",
+      "count": null,
+      "reason": "signin",
+      "label": "Google Keep sign-in expired",
+      "lines": [
+        "Google Keep sign-in expired",
+        "Run bob gkeep login in a terminal"
+      ]
+    }
+  },
+  "inbox": {
+    "path": "gkeep_inbox.md",
+    "exists": true,
+    "open": 1
+  }
+}

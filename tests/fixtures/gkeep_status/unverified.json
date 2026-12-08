@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "configured": true,
+  "keep": {
+    "state": "unverified",
+    "verified": false,
+    "stale": false,
+    "in_flight": false,
+    "busy": false,
+    "checked_at": null,
+    "next_check_at": "2026-10-31T14:30:00Z",
+    "source": null,
+    "pull": null,
+    "stays": null,
+    "error": null,
+    "indicator": {
+      "show": false,
+      "tone": null,
+      "count": null,
+      "reason": "unverified",
+      "label": null,
+      "lines": []
+    }
+  },
+  "inbox": {
+    "path": "gkeep_inbox.md",
+    "exists": true,
+    "open": 1
+  }
+}

@@ -8,6 +8,7 @@ pub(crate) mod cli;
 mod config;
 mod doctor;
 mod imports;
+mod indicator;
 mod ledger;
 mod list;
 mod login;

@@ -4,7 +4,8 @@
 //! no ledger scan. `-r` runs at most one never-prompting Keep check when
 //! bob's gates allow it. The gates are a pure function of the cache
 //! document, the config, the clock, `-m`, and two lock probes, so
-//! clients (the Obsidian footer) ask and bob decides.
+//! clients (the Obsidian footer and the Mac capture panel) ask and bob
+//! decides.
 
 use std::{
     fs::{self, File, OpenOptions},
@@ -21,6 +22,7 @@ use sha2::{Digest, Sha256};
 use super::{
     adapter::{AdapterClient, Credentials},
     config::{CheckInterval, GkeepConfig, DEFAULT_TARGET},
+    indicator::{Indicator, IndicatorView},
     ledger::{is_open_status, read_target_tasks_with_imports},
     pull::pull_lock_path,
     status_cache::{
@@ -104,7 +106,7 @@ impl Clock {
         }
     }
 
-    fn hhmm(&self, at: DateTime<Utc>) -> String {
+    pub(super) fn hhmm(&self, at: DateTime<Utc>) -> String {
         at.with_timezone(&self.offset).format("%H:%M").to_string()
     }
 }
@@ -264,7 +266,7 @@ pub(crate) fn run(args: &StatusArgs) -> i32 {
             ran: false,
             skipped: Some(Skip::Unconfigured),
         });
-        render(args, &unconfigured_view(inbox, refresh), &clock);
+        render(args, &unconfigured_view(inbox, refresh, &clock), &clock);
         return 0;
     };
 
@@ -462,35 +464,36 @@ fn read_inbox(bob_dir: &Path, target_rel: &str) -> InboxView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct ErrorView {
-    kind: String,
-    message: String,
-    hint: Option<String>,
-    since: String,
-    failures: u32,
+pub(super) struct ErrorView {
+    pub(super) kind: String,
+    pub(super) message: String,
+    pub(super) hint: Option<String>,
+    pub(super) since: String,
+    pub(super) failures: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct RefreshView {
-    ran: bool,
-    skipped: Option<&'static str>,
+pub(super) struct RefreshView {
+    pub(super) ran: bool,
+    pub(super) skipped: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct KeepView {
-    state: &'static str,
-    verified: bool,
-    stale: bool,
-    in_flight: bool,
-    busy: bool,
-    checked_at: Option<String>,
-    next_check_at: Option<String>,
-    source: Option<String>,
-    pull: Option<PullCounts>,
-    stays: Option<StayCounts>,
-    error: Option<ErrorView>,
+pub(super) struct KeepView {
+    pub(super) state: &'static str,
+    pub(super) verified: bool,
+    pub(super) stale: bool,
+    pub(super) in_flight: bool,
+    pub(super) busy: bool,
+    pub(super) checked_at: Option<String>,
+    pub(super) next_check_at: Option<String>,
+    pub(super) source: Option<String>,
+    pub(super) pull: Option<PullCounts>,
+    pub(super) stays: Option<StayCounts>,
+    pub(super) error: Option<ErrorView>,
+    pub(super) indicator: IndicatorView,
     #[serde(skip_serializing_if = "Option::is_none")]
-    refresh: Option<RefreshView>,
+    pub(super) refresh: Option<RefreshView>,
 }
 
 /// The public status document (`schema_version: 1`).
@@ -503,27 +506,45 @@ struct View {
     inbox: InboxView,
 }
 
-fn unconfigured_view(inbox: InboxView, refresh: Option<Refresh>) -> View {
+fn unconfigured_view(
+    inbox: InboxView,
+    refresh: Option<Refresh>,
+    clock: &Clock,
+) -> View {
     View {
         schema_version: 1,
         ok: true,
         configured: false,
-        keep: KeepView {
-            state: "unconfigured",
-            verified: false,
-            stale: false,
-            in_flight: false,
-            busy: false,
-            checked_at: None,
-            next_check_at: None,
-            source: None,
-            pull: None,
-            stays: None,
-            error: None,
-            refresh: refresh.map(refresh_view),
-        },
+        keep: with_indicator(
+            KeepView {
+                state: "unconfigured",
+                verified: false,
+                stale: false,
+                in_flight: false,
+                busy: false,
+                checked_at: None,
+                next_check_at: None,
+                source: None,
+                pull: None,
+                stays: None,
+                error: None,
+                indicator: IndicatorView::hidden("unconfigured"),
+                refresh: refresh.map(refresh_view),
+            },
+            false,
+            clock,
+        ),
         inbox,
     }
+}
+
+fn with_indicator(
+    mut keep: KeepView,
+    configured: bool,
+    clock: &Clock,
+) -> KeepView {
+    keep.indicator = Indicator::build(configured, &keep, clock);
+    keep
 }
 
 fn refresh_view(refresh: Refresh) -> RefreshView {
@@ -565,31 +586,36 @@ impl View {
             schema_version: 1,
             ok: true,
             configured: true,
-            keep: KeepView {
-                state,
-                verified: doc.verified,
-                stale,
-                in_flight,
-                busy,
-                checked_at: observation.map(|o| o.started_at.clone()),
-                next_check_at: next_check_at(
-                    doc,
-                    config.check_interval(),
-                    clock,
-                )
-                .map(fmt_utc),
-                source: observation.map(|o| o.source.clone()),
-                pull: observation.map(|o| o.pull.clone()),
-                stays: observation.map(|o| o.stays.clone()),
-                error: doc.failure.as_ref().map(|failure| ErrorView {
-                    kind: failure.kind.clone(),
-                    message: failure.message.clone(),
-                    hint: failure.hint.clone(),
-                    since: failure.since.clone(),
-                    failures: failure.count,
-                }),
-                refresh: refresh.map(refresh_view),
-            },
+            keep: with_indicator(
+                KeepView {
+                    state,
+                    verified: doc.verified,
+                    stale,
+                    in_flight,
+                    busy,
+                    checked_at: observation.map(|o| o.started_at.clone()),
+                    next_check_at: next_check_at(
+                        doc,
+                        config.check_interval(),
+                        clock,
+                    )
+                    .map(fmt_utc),
+                    source: observation.map(|o| o.source.clone()),
+                    pull: observation.map(|o| o.pull.clone()),
+                    stays: observation.map(|o| o.stays.clone()),
+                    error: doc.failure.as_ref().map(|failure| ErrorView {
+                        kind: failure.kind.clone(),
+                        message: failure.message.clone(),
+                        hint: failure.hint.clone(),
+                        since: failure.since.clone(),
+                        failures: failure.count,
+                    }),
+                    indicator: IndicatorView::hidden("unknown"),
+                    refresh: refresh.map(refresh_view),
+                },
+                true,
+                clock,
+            ),
             inbox,
         }
     }
@@ -1184,12 +1210,25 @@ mod tests {
         assert!(keep["error"].is_null());
         assert_eq!(keep["refresh"]["ran"], false);
         assert_eq!(keep["refresh"]["skipped"], "fresh");
+        assert_eq!(keep["indicator"]["show"], true);
+        assert_eq!(keep["indicator"]["tone"], "fresh");
+        assert_eq!(keep["indicator"]["count"], 3);
+        assert_eq!(keep["indicator"]["reason"], "fresh");
         assert_eq!(json["inbox"]["open"], 1);
 
         let plain = serde_json::to_value(view_for(&empty_doc(), None))
             .expect("serializes");
         assert!(plain["keep"].get("refresh").is_none());
         assert!(plain["keep"]["pull"].is_null());
+        assert_eq!(plain["keep"]["indicator"]["show"], false);
+        assert_eq!(plain["keep"]["indicator"]["reason"], "unverified");
+        assert!(plain["keep"]["indicator"]["tone"].is_null());
+        assert!(plain["keep"]["indicator"]["count"].is_null());
+        assert!(plain["keep"]["indicator"]["label"].is_null());
+        assert_eq!(
+            plain["keep"]["indicator"]["lines"].as_array().map(Vec::len),
+            Some(0)
+        );
     }
 
     #[test]
@@ -1279,6 +1318,7 @@ mod tests {
                     open: None,
                 },
                 None,
+                &clock,
             ),
             &clock,
             &styler,
@@ -1314,5 +1354,109 @@ mod tests {
         let missing = read_inbox(dir.path(), "absent.md");
         assert!(!missing.exists);
         assert_eq!(missing.open, None);
+    }
+
+    fn golden_inbox() -> InboxView {
+        InboxView {
+            path: "gkeep_inbox.md".to_string(),
+            exists: true,
+            open: Some(1),
+        }
+    }
+
+    fn golden_view(doc: &CacheDoc) -> View {
+        let config = GkeepConfig::for_tests("bryan@example.com", "abc123", 30);
+        View::build(
+            &config,
+            doc,
+            &clock_at("2026-10-31T14:30:00Z"),
+            false,
+            false,
+            None,
+            golden_inbox(),
+        )
+    }
+
+    fn golden_bytes(view: &View) -> String {
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(view).expect("status serializes")
+        )
+    }
+
+    fn check_status_golden(name: &str, view: &View) {
+        let rendered = golden_bytes(view);
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/gkeep_status")
+            .join(name);
+        if std::env::var("BOB_UPDATE_GOLDENS").is_ok() {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("golden dir");
+            }
+            std::fs::write(&path, &rendered).unwrap_or_else(|error| {
+                panic!("write {}: {error}", path.display())
+            });
+            return;
+        }
+        let expected = std::fs::read_to_string(&path).unwrap_or_else(|error| {
+            panic!(
+                "missing golden {}; run with BOB_UPDATE_GOLDENS=1 ({error})",
+                path.display()
+            )
+        });
+        assert_eq!(
+            rendered, expected,
+            "golden {name} drifted; run with BOB_UPDATE_GOLDENS=1 to refresh"
+        );
+    }
+
+    #[test]
+    fn status_goldens_match_seeded_cache_docs() {
+        check_status_golden(
+            "fresh.json",
+            &golden_view(&doc_observed("2026-10-31T14:26:00Z")),
+        );
+
+        let mut stale = doc_observed("2026-10-31T14:02:00Z");
+        if let Some(observation) = &mut stale.observation {
+            observation.pull = PullCounts {
+                total: 2,
+                new: 1,
+                links: 1,
+                revised: 0,
+                pending: 0,
+            };
+            observation.stays = StayCounts::default();
+        }
+        stale.failure = Some(Failure {
+            state: "offline".to_string(),
+            kind: "network".to_string(),
+            message: "down".to_string(),
+            hint: None,
+            since: "2026-10-31T14:05:00Z".to_string(),
+            last_at: "2026-10-31T14:05:00Z".to_string(),
+            count: 1,
+        });
+        check_status_golden("stale-offline.json", &golden_view(&stale));
+
+        let mut signin = doc_observed("2026-10-31T14:02:00Z");
+        let mut auth = failing("auth", 1, "2026-10-31T14:02:00Z");
+        auth.kind = "auth".to_string();
+        auth.message = "credentials rejected".to_string();
+        signin.failure = Some(auth);
+        check_status_golden("signin.json", &golden_view(&signin));
+
+        check_status_golden("unverified.json", &golden_view(&empty_doc()));
+
+        let unconfigured = unconfigured_view(
+            InboxView {
+                path: "gkeep_inbox.md".to_string(),
+                exists: false,
+                open: None,
+            },
+            None,
+            &clock_at("2026-10-31T14:30:00Z"),
+        );
+        check_status_golden("unconfigured.json", &unconfigured);
     }
 }
