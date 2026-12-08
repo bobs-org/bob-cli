@@ -1214,6 +1214,71 @@ fn classifies_paths_structured_text_and_attachment_limits() {
 }
 
 #[test]
+fn missing_path_lines_refuse_only_when_the_clipboard_is_a_path_list() {
+    let root = test_root("missing-path-text");
+    let vault = root.join("vault");
+    fs::create_dir_all(&vault).expect("vault");
+
+    let diagnostic = "/Users/x/Foo.swift:12:3: error: missing argument";
+    assert_eq!(
+        plan(&vault, Some("clip"), diagnostic, test_now())
+            .expect("compiler diagnostic is text")
+            .output
+            .mode,
+        ClipMode::Inline
+    );
+    assert_eq!(
+        plan(&vault, Some("clip"), "/sase_plan fix the thing", test_now())
+            .expect("slash command is text")
+            .output
+            .mode,
+        ClipMode::Inline
+    );
+
+    let traceback = format!(
+        "error: recipe `install` failed on line 42 with exit code 1\n  ✕ build failed after 2:26 · exit 1\n    {}\n    2876 |            return true\n    …",
+        root.join("CapturePanelController.swift:2878:39: error: missing argument")
+            .display()
+    );
+    assert_eq!(
+        plan(&vault, Some("clip"), &traceback, test_now())
+            .expect("traceback is text")
+            .output
+            .mode,
+        ClipMode::Snippet
+    );
+
+    let missing = root.join("missing.png");
+    let mixed = format!("Build log at\n{}", missing.display());
+    assert_eq!(
+        plan(&vault, Some("clip"), &mixed, test_now())
+            .expect("mixed clipboard is text")
+            .output
+            .mode,
+        ClipMode::Lines
+    );
+
+    let spaced_missing = root.join("missing dir/shot.png");
+    for text in [
+        format!("\"{}\"", spaced_missing.display()),
+        format!("file://{}", spaced_missing.display()).replace(' ', "%20"),
+    ] {
+        let error = plan(&vault, Some("clip"), &text, test_now())
+            .expect_err("explicit missing path token");
+        assert!(error.contains("does not exist"), "{error}");
+    }
+
+    let existing = root.join("existing.png");
+    fs::write(&existing, b"image").expect("existing attachment");
+    let path_list = format!("{}\n{}", existing.display(), missing.display());
+    let error = plan(&vault, Some("clip"), &path_list, test_now())
+        .expect_err("missing item in path list");
+    assert!(error.contains("does not exist"), "{error}");
+
+    fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
 fn saves_reuses_and_hash_suffixes_attachments_atomically() {
     let root = test_root("save");
     let vault = root.join("vault");

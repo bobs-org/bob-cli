@@ -1287,6 +1287,52 @@ fn capture_clip_failures_leave_vault_untouched() {
 }
 
 #[test]
+fn capture_clip_traceback_with_missing_path_is_saved_as_text() {
+    let temp = TempDir::new("bob-cli-capture-clip-missing-path-text");
+    let vault = temp.path().join("vault");
+    let clipboard = temp.path().join("clipboard");
+    fs::create_dir_all(&vault).expect("create vault");
+    let traceback = concat!(
+        "error: recipe `install` failed on line 42 with exit code 1\n",
+        "  ✕ build failed after 2:26 · exit 1\n",
+        "    /Users/x/CapturePanelController.swift:2878:39: error: missing argument\n",
+        "    2876 |            return true\n",
+        "    …\n",
+    );
+    write_executable(
+        &clipboard,
+        &format!("#!/bin/sh\nprintf '%s' {}\n", shell_single_quote(traceback)),
+    );
+
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .args(["task", "%c"])
+        .env("BOB_CLIPBOARD_CMD", &clipboard)
+        .env("BOB_NOW", "2026-07-15 13:14:15")
+        .output()
+        .expect("run traceback clipboard capture");
+    assert_success(&output);
+
+    let inbox = fs::read_to_string(vault.join("mac_inbox.md"))
+        .expect("read captured task");
+    assert!(inbox.contains("#task task"), "{inbox}");
+    assert!(inbox.contains("[[file/clip-20260715-131415"), "{inbox}");
+    let snippet_path = fs::read_dir(vault.join("file"))
+        .expect("snippet directory")
+        .map(|entry| entry.expect("snippet entry").path())
+        .find(|path| {
+            path.extension().is_some_and(|extension| extension == "md")
+        })
+        .expect("snippet file");
+    assert_eq!(
+        fs::read_to_string(snippet_path).expect("read snippet"),
+        traceback
+    );
+}
+
+#[test]
 fn capture_bare_terminal_marker_clipboard_marker_writes_children_beneath_note()
 {
     let temp = TempDir::new("bob-cli-capture-pomodoro-note-clip");

@@ -1637,11 +1637,17 @@ Clipboard content is rendered according to its shape:
 - One to ten top-level unordered Markdown list items using `-`, `*`, or `+`
   become child bullets. Their source list markers and separating whitespace are
   removed while inline Markdown, including checkbox text, is preserved.
-- Absolute file paths (including quoted paths, `file://` URIs, and `~/...`)
-  become attachments. Images are copied to `img/` and videos to `vid/`,
-  both embedded at 400px; other files are copied to `file/` and linked.
-  See the [shared media catalog](attachments.md#shared-media-catalog)
-  for the exact extension sets.
+- A value becomes attachments only when every line is a path to an existing
+  file. Images are copied to `img/` and videos to `vid/`, both embedded at
+  400px; other files are copied to `file/` and linked. Paths may be quoted,
+  use `file://` URIs, or start with `~/...`. See the [shared media
+  catalog](attachments.md#shared-media-catalog) for the exact extension sets.
+- If every non-blank line is a single path token (including quoted paths and
+  `file://` URIs) but any file is missing, capture fails with
+  `clipboard attachment does not exist`.
+- A path-looking line inside other text is text. For example, a compiler
+  diagnostic such as `/src/App.swift:12:3: error: …`, a traceback, or a copied
+  slash command follows the text rules above.
 - Long, indented, blank-line-separated, or other Markdown-structured text is
   saved verbatim as `file/clip-YYYYMMDD-HHMMSS[-slug].md` and linked without
   the `.md` suffix. Ordered, nested, wrapped, mixed, or empty-item lists use

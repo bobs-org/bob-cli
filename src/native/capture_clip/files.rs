@@ -98,6 +98,15 @@ fn strip_matching_wrapper(value: &str) -> &str {
     value
 }
 
+/// A missing line only counts as an intended attachment when it is one path token.
+pub(super) fn is_path_token(line: &str) -> bool {
+    let trimmed = line.trim();
+    let unwrapped = strip_matching_wrapper(trimmed);
+    unwrapped != trimmed
+        || unwrapped.starts_with("file://")
+        || !trimmed.chars().any(char::is_whitespace)
+}
+
 pub(super) fn percent_decode(value: &str) -> Result<String, String> {
     let bytes = value.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());

@@ -4,7 +4,7 @@ use chrono::NaiveDateTime;
 
 use super::{
     files::{
-        classify_path_candidate, plan_attachments, plan_snippet,
+        classify_path_candidate, is_path_token, plan_attachments, plan_snippet,
         AttachmentLimits, PathState,
     },
     model::{ClipPlanError, FileReservations},
@@ -311,20 +311,25 @@ fn plan_entry(
         .collect::<Result<Vec<_>, _>>()
         .map_err(ClipPlanError::Other)?;
 
-    for state in &path_states {
-        if let PathState::Missing(path) = state {
+    // Refuse only when the value would have been attachments had missing files existed.
+    let path_list = lines.iter().zip(&path_states).all(|(line, state)| {
+        !line.trim().is_empty()
+            && match state {
+                PathState::File(_) => true,
+                PathState::Missing(_) => is_path_token(line),
+                PathState::NotPath | PathState::Directory => false,
+            }
+    });
+    if path_list {
+        if let Some(PathState::Missing(path)) = path_states
+            .iter()
+            .find(|state| matches!(state, PathState::Missing(_)))
+        {
             return Err(ClipPlanError::Other(format!(
                 "clipboard attachment does not exist: {}",
                 path.display()
             )));
         }
-    }
-
-    let all_nonempty_attachments =
-        lines.iter().zip(&path_states).all(|(line, state)| {
-            !line.trim().is_empty() && matches!(state, PathState::File(_))
-        });
-    if all_nonempty_attachments {
         if lines.len() > MAX_ATTACHMENT_COUNT {
             return Err(ClipPlanError::Other(format!(
                 "clipboard contains {} attachments; at most {MAX_ATTACHMENT_COUNT} are supported",
