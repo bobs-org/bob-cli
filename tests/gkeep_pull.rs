@@ -1210,6 +1210,10 @@ esac
     (path, root, log)
 }
 
+const AUDIBLE_CANONICAL: &str = "https://www.audible.com/pd/1250834384";
+const AUDIBLE_STEM: &str = "four_thousand_weeks";
+const AUDIBLE_TITLE: &str = "Four Thousand Weeks";
+
 const SPOTIFY_ID: &str = "4UgVFWty2I8hGAgSvT7pjC";
 const SPOTIFY_CANONICAL: &str =
     "https://open.spotify.com/episode/4UgVFWty2I8hGAgSvT7pjC";
@@ -1333,6 +1337,83 @@ else
     *"/embed/episode/"*) surface=embed ;;
     *"open.spotify.com/episode/"*) surface=page ;;
     *"itunes.apple.com/search?"*) surface=itunes ;;
+    *) surface=cover ;;
+  esac
+fi
+status=404
+type="text/html"
+if [ -f "$ROOT/$surface.status" ]; then status="$(cat "$ROOT/$surface.status")"; fi
+if [ -f "$ROOT/$surface.type" ]; then type="$(cat "$ROOT/$surface.type")"; fi
+if [ -f "$ROOT/$surface.body" ]; then cp "$ROOT/$surface.body" "$dest"; else : > "$dest"; fi
+printf '%s\n%s\n\n' "$status" "$type"
+"#,
+    );
+    (path, root)
+}
+
+/// Fake curl serving the trimmed Audible fixtures by URL shape
+/// (catalog API, chapter metadata, product page, cover).
+fn write_audible_curl(dir: &Path) -> (PathBuf, PathBuf) {
+    let root = dir.join("audible");
+    fs::create_dir_all(&root).expect("audible root");
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/audible");
+    let serve = |surface: &str, status: u16, content_type: &str, file: &str| {
+        fs::write(root.join(format!("{surface}.status")), status.to_string())
+            .expect("audible status");
+        fs::write(root.join(format!("{surface}.type")), content_type)
+            .expect("audible type");
+        fs::write(
+            root.join(format!("{surface}.body")),
+            fs::read(fixtures.join(file)).expect("audible fixture"),
+        )
+        .expect("audible body");
+    };
+    serve(
+        "catalog",
+        200,
+        "application/json",
+        "catalog_four_thousand_weeks.json",
+    );
+    serve(
+        "content",
+        200,
+        "application/json",
+        "chapters_four_thousand_weeks.json",
+    );
+    serve(
+        "page",
+        200,
+        "text/html",
+        "product_page_four_thousand_weeks.html",
+    );
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F'];
+    jpeg.extend_from_slice(&[0; 24]);
+    fs::write(root.join("cover.status"), "200").expect("audible status");
+    fs::write(root.join("cover.type"), "image/jpeg").expect("audible type");
+    fs::write(root.join("cover.body"), jpeg).expect("audible body");
+    let path = dir.join("fake-audible-curl.sh");
+    write_executable(
+        &path,
+        r#"#!/bin/sh
+ROOT="$FAKE_CURL_ROOT"
+dest=""
+url=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "-o" ]; then dest="$arg"; fi
+  prev="$arg"
+  url="$arg"
+done
+printf '%s\n' "$url" >> "$ROOT/requests.log"
+key="url-$(printf '%s' "$url" | tr -c 'A-Za-z0-9' '_')"
+if [ -f "$ROOT/$key.status" ] || [ -f "$ROOT/$key.exit" ]; then
+  surface="$key"
+else
+  case "$url" in
+    *"/1.0/content/"*"/metadata"*) surface=content ;;
+    *"/1.0/catalog/products/"*) surface=catalog ;;
+    *"/pd/"*) surface=page ;;
     *) surface=cover ;;
   esac
 fi
@@ -1797,6 +1878,94 @@ fn url_only_spotify_share_note_files_a_podcasts_reference() {
         payload["episode"]["transcript"]["format"], "vtt",
         "{payload}"
     );
+}
+
+#[test]
+fn url_only_audible_share_note_files_a_books_reference() {
+    let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-ref-audible");
+    env.init_synced_origin();
+    let (curl, root) = write_audible_curl(state.path());
+    let (clip, clip_root) = write_clip_adapter(
+        state.path(),
+        r#"{"protocol":1,"ok":true,"op":"capture"}"#,
+    );
+    let render = state.path().join("render");
+    fs::create_dir_all(&render).expect("render dir");
+    let source = render.join("source.html");
+    fs::write(
+        &source,
+        format!(
+            "<!DOCTYPE html><html><body><article><h1>{AUDIBLE_TITLE}</h1>\
+             <p>Time Management for Mortals</p></article></body></html>"
+        ),
+    )
+    .expect("write source view");
+    let response = serde_json::json!({
+        "protocol": 1,
+        "ok": true,
+        "op": "render",
+        "pdf_bytes": 2400,
+        "source_html": source.to_string_lossy(),
+        "images": {"total": 1, "kept": 1, "skipped_small": 0, "failed": 0},
+        "warnings": [],
+    });
+    fs::write(
+        clip_root.join("render.json"),
+        serde_json::to_string(&response).expect("render JSON"),
+    )
+    .expect("write render response");
+    let share = format!("{AUDIBLE_CANONICAL} %l");
+    let n1 = note("").id("note-1").text(&share).build();
+    fake.respond("snapshot", &snapshot_ok("bryanbugyi34@gmail.com", vec![n1]));
+    fake.respond("archive", &archive_ok(vec![("note-1", "archived")]));
+    let extra = vec![
+        ("BOB_HIGHLIGHTS_CURL", curl.to_str().expect("curl path")),
+        ("FAKE_CURL_ROOT", root.to_str().expect("curl root")),
+        ("BOB_WEB_CLIP_ADAPTER", clip.to_str().expect("clip path")),
+    ];
+    let out = run_pull(&env, &fake, &state, &["-f", "json"], &extra);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let body = stdout(&out);
+    let doc: serde_json::Value =
+        serde_json::from_str(&body).expect("stdout is exactly one JSON doc");
+    let clip_json = &doc["notes"][0]["clip"];
+    assert_eq!(clip_json["outcome"], "created", "{doc}");
+    assert_eq!(clip_json["intake"], "ingested", "{doc}");
+    assert_eq!(clip_json["route"], "audiobook", "{doc}");
+    assert_eq!(
+        clip_json["note"],
+        format!("ref/books/{AUDIBLE_STEM}.md"),
+        "{doc}"
+    );
+    assert_eq!(clip_json["listen"], true, "{doc}");
+    assert_eq!(
+        clip_json["listen_hint"],
+        "Audible books are already audio · %l ignored · listen in the Audible app",
+        "{doc}"
+    );
+    assert_eq!(clip_json["url"], AUDIBLE_CANONICAL, "{doc}");
+    assert_eq!(clip_json["display"], "audible.com/pd/1250834384", "{doc}");
+
+    let note_text = fs::read_to_string(
+        env.vault().join(format!("ref/books/{AUDIBLE_STEM}.md")),
+    )
+    .expect("read filed audiobook note");
+    assert!(
+        note_text.contains(&format!("source_url: \"{AUDIBLE_CANONICAL}\""))
+            && note_text.contains(&format!("id: {AUDIBLE_STEM}"))
+            && note_text.contains("narrator: \"Oliver Burkeman\"")
+            && note_text.contains("duration_minutes: 373"),
+        "{note_text}"
+    );
+    let payload: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(clip_root.join("render-article.json"))
+            .expect("read rendered article.json"),
+    )
+    .expect("parse article.json");
+    assert_eq!(payload["kind"], "audiobook", "{payload}");
+    assert_eq!(payload["source_url"], AUDIBLE_CANONICAL, "{payload}");
+    assert_eq!(payload["audiobook"]["asin"], "1250834384", "{payload}");
+    assert_eq!(payload["audiobook"]["duration_minutes"], 373, "{payload}");
 }
 
 #[test]

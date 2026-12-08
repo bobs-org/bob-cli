@@ -229,6 +229,13 @@ pub(crate) fn collection_refusal(url: &str) -> AudibleRefusal {
     }
 }
 
+/// The `%l` hint for an Audible book: books are already audio, so the
+/// marker is ignored on queued and unchanged items alike.
+pub(crate) fn listen_ignored_hint() -> String {
+    "Audible books are already audio · %l ignored · listen in the Audible app"
+        .to_string()
+}
+
 /// The canonical URL for any Audible book spelling, or `None` when
 /// `raw` names no book.
 pub(crate) fn canonical_entity_url(raw: &str) -> Option<String> {

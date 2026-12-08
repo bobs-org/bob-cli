@@ -5,6 +5,11 @@
 //! fake curl serves every fetch and `FakeClip` answers every adapter
 //! call. The kick stays off except in the kick's own unit tests.
 
+use super::audible_fake::{
+    fixture as audible_fixture, FakeAudible, ASIN as AUDIBLE_ASIN,
+    CANONICAL as AUDIBLE_CANONICAL, STEM as AUDIBLE_STEM,
+    TITLE as AUDIBLE_TITLE,
+};
 use super::fake_clip::*;
 use super::spotify_fake::{FakeSpotify, CANONICAL, ID, STEM, TITLE};
 use crate::support::*;
@@ -137,6 +142,67 @@ fn seed_pending_spotify(
     fs::write(&path, serde_json::to_vec_pretty(&job).expect("encode job"))
         .expect("seed pending Spotify job");
     path
+}
+
+/// Seed an Audible book job whose original URL is the canonical book
+/// link; `listen` proves ingest ignores `%l` on books.
+fn seed_pending_audible(
+    temp: &TempDir,
+    vault: &std::path::Path,
+    id: &str,
+    listen: bool,
+) -> std::path::PathBuf {
+    let pending = state_dir(temp).join("bob-cli/ref/jobs/pending");
+    fs::create_dir_all(&pending).expect("create pending dir");
+    let path = pending.join(format!("{id}.json"));
+    let job = serde_json::json!({
+        "schema_version": 1,
+        "id": id,
+        "created_at": FIXED_CREATED_AT,
+        "source": "capture",
+        "bob_dir": vault,
+        "url": AUDIBLE_CANONICAL,
+        "cleaned_url": AUDIBLE_CANONICAL,
+        "dedupe_key": AUDIBLE_CANONICAL,
+        "display": "audible.com/pd/1250834384",
+        "route_hint": "audiobook",
+        "listen": listen,
+        "parent": "mac_inbox",
+        "attempts": 0,
+        "fallback": {
+            "relative_target": "mac_inbox.md",
+            "task_line": format!(
+                "- [ ] #task {AUDIBLE_CANONICAL} [created::2026-10-07]"
+            ),
+        },
+    });
+    fs::write(&path, serde_json::to_vec_pretty(&job).expect("encode job"))
+        .expect("seed pending Audible job");
+    path
+}
+
+fn stage_book_source_view(temp: &TempDir, adapter: &FakeClip) {
+    let render = temp.path().join("render");
+    fs::create_dir_all(&render).expect("create render dir");
+    let source = render.join("source.html");
+    fs::write(
+        &source,
+        format!(
+            "<!DOCTYPE html><html><body><article><h1>{AUDIBLE_TITLE}</h1>\
+             <p>Time Management for Mortals</p></article></body></html>"
+        ),
+    )
+    .expect("write source view");
+    let response = serde_json::json!({
+        "protocol": 1,
+        "ok": true,
+        "op": "render",
+        "pdf_bytes": 2400,
+        "source_html": source.to_string_lossy(),
+        "images": {"total": 1, "kept": 1, "skipped_small": 0, "failed": 0},
+        "warnings": [],
+    });
+    adapter.respond_render(&serde_json::to_string(&response).expect("JSON"));
 }
 
 fn stage_episode_source_view(temp: &TempDir, adapter: &FakeClip) {
@@ -1215,6 +1281,146 @@ fn ref_jobs_run_files_a_spotify_episode_through_the_dossier() {
     assert!(
         done.contains("\"intake\":\"ingested\"")
             && done.contains(&format!("ref/podcasts/{STEM}.md")),
+        "{done}"
+    );
+}
+
+#[test]
+fn ref_jobs_run_files_an_audible_book_through_the_dossier() {
+    let temp = TempDir::new("bob-cli-ref-jobs-audible");
+    let vault = seed_jobs_git_vault(&temp);
+    let audible = FakeAudible::new(&temp);
+    let adapter = FakeClip::new(&temp, "fake");
+    stage_book_source_view(&temp, &adapter);
+    seed_pending_audible(&temp, &vault, "20261007T143012-audible", true);
+
+    let output = jobs_command(&temp, &vault, &["run"])
+        .env("BOB_WEB_CLIP_ADAPTER", &adapter.path)
+        .env("BOB_HIGHLIGHTS_CURL", &audible.curl)
+        .env("FAKE_CURL_ROOT", &audible.root)
+        .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "1")
+        .env(
+            "BOB_VAULT_SYNC_LOCK_FILE",
+            temp.path().join("bob_sync.lock"),
+        )
+        .env(
+            "BOB_VAULT_SYNC_STATE_FILE",
+            temp.path().join("vault-sync.json"),
+        )
+        .output()
+        .expect("run bob ref jobs run for an Audible book");
+    assert_success(&output);
+    let report = stdout(&output);
+    assert!(
+        report.contains(&format!(
+            "✓ filed audible.com/pd/1250834384 → ref/books/{AUDIBLE_STEM}.md"
+        )) && report.contains("ok 1 filed"),
+        "{report}"
+    );
+    assert!(
+        !report.contains("companion audio") && !report.contains("listen"),
+        "ingest ignores %l on an Audible book:\n{report}"
+    );
+
+    let note =
+        fs::read_to_string(vault.join(format!("ref/books/{AUDIBLE_STEM}.md")))
+            .expect("read filed audiobook note");
+    assert!(
+        note.contains(&format!("source_url: \"{AUDIBLE_CANONICAL}\""))
+            && note.contains(&format!("id: {AUDIBLE_STEM}"))
+            && note.contains("narrator: \"Oliver Burkeman\"")
+            && note.contains("duration_minutes: 373"),
+        "{note}"
+    );
+    assert!(
+        vault
+            .join(format!("lib/books/{AUDIBLE_STEM}.pdf"))
+            .is_file(),
+        "the dossier PDF lands in the library"
+    );
+    if std::process::Command::new("pandoc")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
+        assert!(
+            note.lines().any(|line| line
+                .starts_with("source_markdown: .bob/ref-sources/books/")),
+            "the source store pointer rides intake:\n{note}"
+        );
+    }
+
+    let payload = adapter.rendered_article();
+    assert_eq!(payload["kind"], "audiobook", "{payload}");
+    assert_eq!(payload["source_url"], AUDIBLE_CANONICAL, "{payload}");
+    assert_eq!(payload["audiobook"]["asin"], AUDIBLE_ASIN, "{payload}");
+    assert_eq!(payload["audiobook"]["duration_minutes"], 373, "{payload}");
+
+    let done = done_contents(&temp);
+    assert!(
+        done.contains("\"intake\":\"ingested\"")
+            && done.contains(&format!("ref/books/{AUDIBLE_STEM}.md")),
+        "{done}"
+    );
+}
+
+#[test]
+fn ref_jobs_run_fails_an_audible_series_permanently() {
+    let temp = TempDir::new("bob-cli-ref-jobs-audible-series");
+    let vault = seed_jobs_git_vault(&temp);
+    let audible = FakeAudible::new(&temp);
+    audible.serve_file(
+        "catalog",
+        200,
+        "application/json",
+        &audible_fixture("catalog_series.json"),
+    );
+    let adapter = FakeClip::new(&temp, "fake");
+    stage_book_source_view(&temp, &adapter);
+    seed_pending_audible(&temp, &vault, "20261007T143012-series", false);
+
+    let output = jobs_command(&temp, &vault, &["run"])
+        .env("BOB_WEB_CLIP_ADAPTER", &adapter.path)
+        .env("BOB_HIGHLIGHTS_CURL", &audible.curl)
+        .env("FAKE_CURL_ROOT", &audible.root)
+        .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "1")
+        .env(
+            "BOB_VAULT_SYNC_LOCK_FILE",
+            temp.path().join("bob_sync.lock"),
+        )
+        .env(
+            "BOB_VAULT_SYNC_STATE_FILE",
+            temp.path().join("vault-sync.json"),
+        )
+        .output()
+        .expect("run bob ref jobs run for an Audible series");
+    assert_success(&output);
+    let report = stdout(&output);
+    assert!(
+        report.contains(
+            "↩ fell back audible.com/pd/1250834384 → mac_inbox.md (unsupported_content:"
+        ) && report.contains("ok 1 fell back"),
+        "{report}"
+    );
+    let inbox = fs::read_to_string(vault.join("mac_inbox.md"))
+        .expect("read fallback target");
+    assert!(
+        inbox.contains("⚠️ Clip failed (unsupported_content)")
+            && inbox.contains("Audible series are not references"),
+        "{inbox}"
+    );
+    assert!(
+        !vault.join("xlib/books").exists() && !vault.join("lib/books").exists(),
+        "a refused series files nothing"
+    );
+    assert!(
+        !adapter.called(),
+        "a refused series never reaches the adapter"
+    );
+    let done = done_contents(&temp);
+    assert!(
+        done.contains("\"outcome\":\"fell_back\"")
+            && done.contains("\"kind\":\"unsupported_content\""),
         "{done}"
     );
 }

@@ -342,7 +342,9 @@ fn render_dossier(
         .map_err(|error| CommandError::new(error.render()))
 }
 
-fn marker_fields(dossier: &Dossier) -> Vec<(&'static str, MarkerValue)> {
+pub(crate) fn marker_fields(
+    dossier: &Dossier,
+) -> Vec<(&'static str, MarkerValue)> {
     let mut fields =
         vec![("source_url", MarkerValue::String(dossier.canonical_url()))];
     if let Some(author) = &dossier.author {

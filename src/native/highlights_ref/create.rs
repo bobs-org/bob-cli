@@ -44,7 +44,7 @@ use super::{sources as sources_mod, target as target_mod};
 use super::{FIELD_CAPTURED, FIELD_SOURCE_NOTE};
 use crate::native::style::Styler;
 
-mod audiobook_route;
+pub(super) mod audiobook_route;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod meet_route;
 mod podcast_route;

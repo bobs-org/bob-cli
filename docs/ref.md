@@ -1418,7 +1418,12 @@ any of the eleven marketplaces (`audible.com`, `audible.co.uk`,
 `audible.com.br`), with an optional `www.` or `m.` prefix. Book links
 carry route hint `audiobook`, and every spelling records and dedupes as
 `https://www.<host>/pd/<ASIN>`. Other Audible paths and Amazon product
-pages stay ordinary items, exactly like excluded hosts.
+pages stay ordinary items, exactly like excluded hosts. An admitted book
+clips through the audiobook dossier builder (see
+[Ingest boundary](highlights-create.md#ingest-boundary)): capture files
+it as a `books` dossier with narrator and runtime, and `%l` is ignored
+on queued and unchanged items with
+`Audible books are already audio · %l ignored · listen in the Audible app`.
 
 Policy lives under `highlights.url_routing` in `~/.config/bob/config.yml`
 (`BOB_CONFIG_FILE` overrides the file; `XDG_CONFIG_HOME` overrides its base):

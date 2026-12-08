@@ -3104,13 +3104,18 @@ fn print_human_ref_row(
     };
     let podcast_listen =
         report.intent.listen && report.intent.route_hint == RouteHint::Podcast;
-    let no_listen_hint = if podcast_listen {
-        format!(
-            " · {}",
+    let audiobook_listen = report.intent.listen
+        && report.intent.route_hint == RouteHint::Audiobook;
+    let already_audio_listen = podcast_listen || audiobook_listen;
+    let no_listen_hint = if already_audio_listen {
+        let hint = if audiobook_listen {
+            crate::native::highlights_ref::audible::listen_ignored_hint()
+        } else {
             crate::native::highlights_ref::spotify::SpotifyEpisode::listen_ignored_hint(
                 &report.intent.cleaned,
             )
-        )
+        };
+        format!(" · {hint}")
     } else if report.intent.listen {
         match &report.outcome {
             ClipOutcome::AlreadyInLibrary { .. }
@@ -3128,7 +3133,7 @@ fn print_human_ref_row(
             pdf, note, intake, ..
         } => {
             let suffix = archive_suffix("archived");
-            let audio_suffix = if podcast_listen {
+            let audio_suffix = if already_audio_listen {
                 no_listen_hint.as_str()
             } else if report.intent.listen {
                 " · companion audio requested"
@@ -3256,6 +3261,10 @@ fn clip_json(report: &ClipReport) -> serde_json::Value {
                 crate::native::highlights_ref::spotify::SpotifyEpisode::listen_ignored_hint(
                     &report.intent.cleaned,
                 )
+            );
+        } else if report.intent.route_hint == RouteHint::Audiobook {
+            value["listen_hint"] = json!(
+                crate::native::highlights_ref::audible::listen_ignored_hint()
             );
         } else {
             // Unchanged marked outcomes carry the explicit no-new-listen

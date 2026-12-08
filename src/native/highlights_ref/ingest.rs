@@ -4,9 +4,10 @@
 //! `bob gkeep pull` — call [`ingest_url`]. It composes the same building
 //! blocks as create (`resolve_url_syntactic`, `fetch_and_route`, `sources`
 //! dedupe, `pdf_target` planning/stamp/install, `ClipAdapterClient`, the
-//! podcast dossier builder) with create's fixed reading-queue defaults
-//! (blogs/papers/podcasts, status ready, no force; companion audio only
-//! when `%l` asks, and never for Spotify episodes) plus the caller's
+//! podcast and audiobook dossier builders) with create's fixed
+//! reading-queue defaults (blogs/papers/podcasts/books, status ready, no
+//! force; companion audio only when `%l` asks, and never for Spotify
+//! episodes or Audible books) plus the caller's
 //! resolved parent route, holds the machine-wide ingest lock serializing
 //! the capture worker and Keep pull, and installs with fsync. Web articles
 //! and Spotify episodes also save create's write-once source store and
@@ -40,6 +41,7 @@ const INGEST_STATUS: &str = "ready";
 const INGEST_ARTICLE_REF_TYPE: &str = "blogs";
 const INGEST_PDF_REF_TYPE: &str = "papers";
 const INGEST_PODCAST_REF_TYPE: &str = "podcasts";
+const INGEST_AUDIOBOOK_REF_TYPE: &str = "books";
 
 /// One URL ingest request.
 pub(crate) struct IngestRequest<'a> {
@@ -68,16 +70,19 @@ pub(crate) enum IngestRoute {
     Pdf,
     Arxiv,
     Podcast,
+    Audiobook,
 }
 
 impl IngestRoute {
-    /// The JSON spelling: `article`, `pdf`, `arxiv`, or `podcast`.
+    /// The JSON spelling: `article`, `pdf`, `arxiv`, `podcast`, or
+    /// `audiobook`.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Article => "article",
             Self::Pdf => "pdf",
             Self::Arxiv => "arxiv",
             Self::Podcast => "podcast",
+            Self::Audiobook => "audiobook",
         }
     }
 }
@@ -632,7 +637,8 @@ fn lock_ingest_at(
 /// narrated with the configured listen command using the same cleaned
 /// URL, resolved title, unstamped PDF, and scratch audio placeholder
 /// meanings as CLI create. Spotify episodes ignore `listen` so a job
-/// queued with `%l` before this route still files.
+/// queued with `%l` before this route still files. Audible books ignore
+/// `listen` the same way: the marker is a hint, never narration.
 pub(crate) fn ingest_url(
     request: &IngestRequest,
 ) -> Result<IngestOutcome, IngestError> {
@@ -648,10 +654,12 @@ pub(crate) fn ingest_url(
     )
     .map_err(command_error)?;
     let episode = spotify_episode_for_ingest(request, spotify_url.as_deref());
-    let dedupe_key = match (&episode, &arxiv) {
-        (Some(episode), _) => episode.dedupe_key(),
-        (None, Some(paper)) => paper.dedupe_key(),
-        (None, None) => url.dedupe_key.clone(),
+    let audiobook = audible_book_for_ingest(request)?;
+    let dedupe_key = match (&episode, &arxiv, &audiobook) {
+        (Some(episode), _, _) => episode.dedupe_key(),
+        (None, _, Some(book)) => book.canonical_url().expect("book link"),
+        (None, Some(paper), _) => paper.dedupe_key(),
+        (None, None, None) => url.dedupe_key.clone(),
     };
     // Pre-lock dedupe so already-known links never take the lock.
     // Existing references stay fast unchanged outcomes even when marked:
@@ -684,20 +692,31 @@ pub(crate) fn ingest_url(
     }
     // For a new marked import, resolve/validate the listen command
     // before fetch/render, while retaining the ingest lock and its
-    // under-lock dedupe recheck. Spotify episodes skip this: `%l` is a
-    // hint, not narration.
-    let listen_command = if request.listen && episode.is_none() {
-        Some(require_listen_command()?)
-    } else {
-        None
-    };
+    // under-lock dedupe recheck. Spotify episodes and Audible books skip
+    // this: `%l` is a hint, not narration.
+    let listen_command =
+        if request.listen && episode.is_none() && audiobook.is_none() {
+            Some(require_listen_command()?)
+        } else {
+            None
+        };
 
-    // Web articles and Spotify episodes save a source store; its
-    // verified pointer rides intake the way create's does.
+    // Web articles, Spotify episodes, and Audible books save a source
+    // store; its verified pointer rides intake the way create's does.
     let (outcome, source_pointer) = if let Some(episode) = episode {
         ingest_podcast_route(
             &config,
             episode,
+            &url,
+            &recorded,
+            superseded_legacy,
+            request.parent,
+            request.progress,
+        )?
+    } else if let Some(book) = audiobook {
+        ingest_audiobook_route(
+            &config,
+            book,
             &url,
             &recorded,
             superseded_legacy,
@@ -828,6 +847,32 @@ fn spotify_episode_for_ingest(
         .or_else(|| from(request.url))
 }
 
+/// The Audible book this ingest names, if it names one. Anything else
+/// on an Audible or Amazon host fails as a typed, permanent
+/// `unsupported_content` error carrying the create refusal's message and
+/// hint.
+fn audible_book_for_ingest(
+    request: &IngestRequest,
+) -> Result<Option<super::audible::AudibleLink>, IngestError> {
+    use super::audible::AudibleLink;
+    let unsupported = |refusal: super::audible::AudibleRefusal| IngestError {
+        kind: IngestErrorKind::UnsupportedContent,
+        message: refusal.message,
+        hint: Some(refusal.hint.to_string()),
+        retryable_override: Some(false),
+    };
+    let Some(link) = AudibleLink::parse(request.url) else {
+        return Ok(None);
+    };
+    if let Some(refusal) = link.refusal(request.url.trim()) {
+        return Err(unsupported(refusal));
+    }
+    match link {
+        book @ AudibleLink::Book { .. } => Ok(Some(book)),
+        _ => Ok(None),
+    }
+}
+
 /// Map a dossier failure to a typed ingest error without going through
 /// the substring classifier: HTTP statuses, transport, missing title,
 /// and adapter render/browser failures keep the kinds the plan names.
@@ -871,6 +916,74 @@ fn dossier_ingest_error(
                 hint: error.hint(),
                 retryable_override: Some(false),
             },
+        },
+        DossierError::Render { message, hint } => {
+            let kind = if message.starts_with("browser:") {
+                IngestErrorKind::Browser
+            } else {
+                IngestErrorKind::Render
+            };
+            IngestError {
+                kind,
+                message,
+                hint,
+                retryable_override: None,
+            }
+        }
+        DossierError::Io { message } => IngestError {
+            kind: IngestErrorKind::Internal,
+            message,
+            hint: None,
+            retryable_override: None,
+        },
+    }
+}
+
+/// Map an audiobook dossier failure to a typed ingest error without
+/// going through the substring classifier. Series, podcast, and no-title
+/// results are permanent `unsupported_content` errors carrying the
+/// create message and hint; transient failures keep their classified
+/// (retryable) kinds, so a failed fetch falls back to the existing inbox
+/// task instead of a storefront PDF.
+fn audiobook_ingest_error(
+    error: super::audiobook::dossier::DossierError,
+) -> IngestError {
+    use super::audiobook::dossier::DossierError;
+    use super::audiobook::metadata::AudiobookError;
+    match error {
+        DossierError::Metadata(error) => match error {
+            AudiobookError::Series { .. }
+            | AudiobookError::Podcast { .. }
+            | AudiobookError::NoMetadata { .. } => IngestError {
+                kind: IngestErrorKind::UnsupportedContent,
+                message: error.message(),
+                hint: error.hint(),
+                retryable_override: Some(false),
+            },
+            AudiobookError::HttpStatus { .. } => {
+                let message = error.message();
+                IngestError {
+                    kind: IngestErrorKind::HttpStatus,
+                    message: message.clone(),
+                    hint: error.hint(),
+                    retryable_override: Some(http_status_retryable(&message)),
+                }
+            }
+            AudiobookError::Fetch {
+                error: ref fetch, ..
+            } => {
+                let kind = if fetch.message().starts_with("timed out") {
+                    IngestErrorKind::Timeout
+                } else {
+                    IngestErrorKind::Network
+                };
+                IngestError {
+                    kind,
+                    message: error.message(),
+                    hint: error.hint(),
+                    retryable_override: None,
+                }
+            }
         },
         DossierError::Render { message, hint } => {
             let kind = if message.starts_with("browser:") {
@@ -1014,6 +1127,125 @@ fn ingest_podcast_route(
             INGEST_PODCAST_REF_TYPE.to_string(),
             Some(dossier.title),
             IngestRoute::Podcast,
+            superseded_legacy,
+        ),
+        source_pointer,
+    ))
+}
+
+/// File an Audible book through the shared dossier builder.
+#[allow(clippy::too_many_arguments)]
+fn ingest_audiobook_route(
+    config: &Config,
+    book: super::audible::AudibleLink,
+    url: &WebUrl,
+    recorded: &[super::sources::RecordedSource],
+    superseded_legacy: Option<String>,
+    parent: &str,
+    progress: Option<&dyn Fn(&str)>,
+) -> Result<(IngestOutcome, Option<String>), IngestError> {
+    use super::audiobook::dossier::{self, BookOverrides};
+    let (table_layout, table_prose_words) =
+        super::create::table_layout_settings().map_err(command_error)?;
+    let tables = super::clip_adapter::TablesSettings {
+        layout: table_layout,
+        prose_words: table_prose_words,
+    };
+    let clock = capture_clock();
+    let scratch =
+        super::workdir::ScratchDir::create("ingest").map_err(command_error)?;
+    if let Some(report) = progress {
+        report("capturing book…");
+    }
+    let chapters =
+        super::create::audible_chapters_setting().map_err(command_error)?;
+    let dossier = dossier::prepare(
+        &book,
+        &BookOverrides::default(),
+        &clock.date,
+        scratch.path(),
+        chapters,
+        progress,
+    )
+    .map_err(audiobook_ingest_error)?;
+    for warning in &dossier.warnings {
+        if let Some(report) = progress {
+            report(&format!("warning: {warning}"));
+        }
+    }
+    let key = dossier.canonical_url();
+    let mut keys = vec![key.clone()];
+    if url.dedupe_key != key {
+        keys.push(url.dedupe_key.clone());
+    }
+    let identity = DefaultTargetIdentity::Url { keys, recorded };
+    let stem = dossier.stem();
+    let plan = plan_default_target(
+        config,
+        std::ffi::OsStr::new(&stem),
+        INGEST_AUDIOBOOK_REF_TYPE,
+        false,
+        &identity,
+    )
+    .map_err(command_error)?;
+    let final_stem = plan.stem.clone();
+    if let Some(outcome) =
+        outcome_for_refusing_hit(config, recorded, &key, Some(&plan.target))
+            .or_else(|| {
+                outcome_for_refusing_hit(
+                    config,
+                    recorded,
+                    &url.dedupe_key,
+                    Some(&plan.target),
+                )
+            })
+    {
+        return Ok((outcome, None));
+    }
+    let mut fields = super::create::audiobook_route::marker_fields(&dossier);
+    fields.push((
+        super::FIELD_CAPTURED,
+        MarkerValue::String(clock.stamp.clone()),
+    ));
+    let marker = compose_marker(
+        INGEST_STATUS,
+        parent,
+        &dossier.title,
+        Some(&final_stem),
+        &fields,
+    )
+    .map_err(command_error)?;
+    let rendered = dossier.render(tables).map_err(audiobook_ingest_error)?;
+    for warning in &rendered.warnings {
+        if let Some(report) = progress {
+            report(&format!("warning: {warning}"));
+        }
+    }
+    let info = PdfInfo {
+        title: Some(dossier.title.clone()),
+        author: dossier.pdf_author(),
+    };
+    stamp_and_install(&rendered.pdf, &plan.target, &marker, &info)
+        .map_err(command_error)?;
+    let snapshot = dossier.audible_snapshot();
+    let source_pointer = super::web_source::persist_audiobook_store_quiet(
+        config,
+        &plan,
+        &rendered.pdf,
+        &plan.target,
+        rendered.source_html.as_deref(),
+        rendered.code_anchors.as_deref(),
+        dossier.canonical_url(),
+        &snapshot,
+        progress,
+    );
+    let _ = scratch.path();
+    Ok((
+        clipped_created(
+            vault_relative_path_value(config, &plan.target),
+            INGEST_AUDIOBOOK_REF_TYPE.to_string(),
+            Some(dossier.title),
+            IngestRoute::Audiobook,
             superseded_legacy,
         ),
         source_pointer,
@@ -1786,6 +2018,35 @@ mod tests {
             assert_eq!(error.kind, kind, "{message}");
             assert_eq!(error.retryable(), retryable, "{message}");
             assert_eq!(error.kind.as_str(), error.kind.as_str());
+        }
+    }
+
+    #[test]
+    fn audiobook_refusals_are_permanent_and_carry_the_create_hint() {
+        use super::super::audiobook::dossier::DossierError;
+        use super::super::audiobook::metadata::AudiobookError;
+        for error in [
+            AudiobookError::Series {
+                asin: "1250834384".to_string(),
+            },
+            AudiobookError::Podcast {
+                asin: "1250834384".to_string(),
+            },
+            AudiobookError::NoMetadata {
+                asin: "1250834384".to_string(),
+            },
+        ] {
+            let expected_message = error.message();
+            let expected_hint = error.hint();
+            let mapped = audiobook_ingest_error(DossierError::Metadata(error));
+            assert_eq!(
+                mapped.kind,
+                IngestErrorKind::UnsupportedContent,
+                "{expected_message}",
+            );
+            assert_eq!(mapped.message, expected_message);
+            assert_eq!(mapped.hint, expected_hint);
+            assert!(!mapped.retryable(), "{expected_message}");
         }
     }
 

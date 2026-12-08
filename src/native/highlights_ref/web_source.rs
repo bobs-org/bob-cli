@@ -531,6 +531,68 @@ pub(super) fn persist_article_store_quiet(
     .map(|outcome| outcome.pointer)
 }
 
+/// [`persist_audiobook_store`] for URL ingest: the same convert, catalog,
+/// map, and write-once store (plus the trimmed Audible catalog/chapter
+/// snapshot), but it prints nothing. Ingest's contract forbids stdout
+/// and stderr, so every warning goes through `progress` and no
+/// `source_markdown:` / `code:` / `links:` lines are printed. Returns
+/// the verified pointer for intake, or `None` when no store was written
+/// (the reference still files).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn persist_audiobook_store_quiet(
+    config: &Config,
+    plan: &TargetPlan,
+    rendered_pdf: &Path,
+    installed_pdf: &Path,
+    source_html: Option<&str>,
+    code_anchors: Option<&str>,
+    origin: String,
+    audible_snapshot: &[u8],
+    progress: Option<&dyn Fn(&str)>,
+) -> Option<String> {
+    const AUDIOBOOK_ROUTE: &str = "audiobook";
+    let report = |line: &str| {
+        if let Some(progress) = progress {
+            progress(line);
+        }
+    };
+    if matches!(plan.workflow, TargetWorkflow::External) {
+        return None;
+    }
+    let prepared = match prepare_web_store(
+        source_html,
+        code_anchors,
+        rendered_pdf,
+        AUDIOBOOK_ROUTE,
+    ) {
+        Ok(prepared) => prepared,
+        Err(skip) => {
+            report(&format!(
+                "warning: {}; skipping source store (reference still filed)",
+                skip.detail
+            ));
+            return None;
+        }
+    };
+    for warning in &prepared.warnings {
+        report(&format!("warning: {warning}"));
+    }
+    super::source_store::write_for_create_reporting(
+        config,
+        plan,
+        installed_pdf,
+        &prepared.source_bytes,
+        AUDIOBOOK_ROUTE,
+        origin,
+        None,
+        None,
+        &prepared.catalog,
+        Some(audible_snapshot),
+        &report,
+    )
+    .map(|outcome| outcome.pointer)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

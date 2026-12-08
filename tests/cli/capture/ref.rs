@@ -497,6 +497,74 @@ fn capture_spotify_episode_queues_a_podcast_ref_and_shows_stay_tasks() {
     );
 }
 
+const AUDIBLE_CANONICAL: &str = "https://www.audible.com/pd/1250834384";
+
+#[test]
+fn capture_audible_book_dry_run_shows_audiobook_route_hint() {
+    let temp = TempDir::new("bob-cli-capture-ref-audible");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+
+    let output =
+        capture(&temp, &vault, &["-d", "-f", "json", AUDIBLE_CANONICAL])
+            .output()
+            .expect("run book capture");
+    assert_success(&output);
+    let json = parse_json(&output);
+    assert_eq!(json["kind"], "ref", "{json}");
+    assert_eq!(json["placement"], "queued", "{json}");
+    assert_eq!(json["ref"]["cleaned_url"], AUDIBLE_CANONICAL, "{json}");
+    assert_eq!(json["ref"]["dedupe_key"], AUDIBLE_CANONICAL, "{json}");
+    assert_eq!(json["ref"]["route_hint"], "audiobook", "{json}");
+    assert!(json["ref"].get("job").is_none(), "{json}");
+    assert!(pending_files(&temp).is_empty(), "dry runs enqueue nothing");
+}
+
+#[test]
+fn capture_audible_percent_listen_is_a_hint_and_plans_without_listen() {
+    let temp = TempDir::new("bob-cli-capture-ref-audible-listen");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+    let hint = "Audible books are already audio · %l ignored · listen in the Audible app";
+    let draft = format!("{AUDIBLE_CANONICAL} %l");
+
+    let output = capture(&temp, &vault, &["-d", "-f", "json", &draft])
+        .output()
+        .expect("dry-run book percent-listen");
+    assert_success(&output);
+    let json = parse_json(&output);
+    assert_eq!(json["kind"], "ref", "{json}");
+    assert_eq!(json["placement"], "queued", "{json}");
+    assert_eq!(json["ref"]["listen"], true, "{json}");
+    assert_eq!(json["ref"]["listen_hint"], hint, "{json}");
+    assert_eq!(json["ref"]["route_hint"], "audiobook", "{json}");
+    assert!(json["ref"].get("job").is_none(), "{json}");
+    assert!(pending_files(&temp).is_empty(), "dry runs enqueue nothing");
+
+    let output = capture(&temp, &vault, &["-f", "json", &draft])
+        .env("BOB_REF_JOBS_KICK", "off")
+        .output()
+        .expect("submit book percent-listen");
+    assert_success(&output);
+    let json = parse_json(&output);
+    assert_eq!(json["kind"], "ref", "{json}");
+    assert_eq!(json["placement"], "queued", "{json}");
+    assert_eq!(json["ref"]["listen"], true, "{json}");
+    assert_eq!(json["ref"]["listen_hint"], hint, "{json}");
+    let jobs = pending_files(&temp);
+    assert_eq!(jobs.len(), 1, "{json}");
+    let job: serde_json::Value =
+        serde_json::from_slice(&fs::read(&jobs[0]).expect("read queued job"))
+            .expect("job JSON");
+    assert!(
+        job.get("listen").is_none() || job["listen"] == false,
+        "the job is planned without listen: {job}"
+    );
+    assert_eq!(job["url"], AUDIBLE_CANONICAL, "{job}");
+    assert_eq!(job["cleaned_url"], AUDIBLE_CANONICAL, "{job}");
+    assert_eq!(job["route_hint"], "audiobook", "{job}");
+}
+
 #[test]
 fn capture_spotify_percent_listen_is_a_hint_and_plans_without_listen() {
     let temp = TempDir::new("bob-cli-capture-ref-spotify-listen");

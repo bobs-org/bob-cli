@@ -1145,7 +1145,12 @@ another type and `-N` overrides the title stem. A dry run fetches the same
 public facts and reports their source without writing; `-f` rereads under
 `<stem>__vN`, and `-f overwrite` replaces a matching filed reading in place.
 The overwrite route also upgrades a Markdown-born book reference whose
-`source_url` is the canonical Audible URL. After the PDF installs, the
+`source_url` is the canonical Audible URL. Capture jobs and Keep
+pulls (`ingest_url`) file an admitted book through the same dossier
+builder with the same stamped fields, and fail anything but one book as a
+permanent `unsupported_content` error with the same message and hint;
+`%l` on an Audible book is ignored on queued and unchanged items alike
+(see Ingest boundary). After the PDF installs, the
 write-once source store keeps its Markdown, code catalog, and first trimmed
 Audible catalog/chapter snapshot with `fetched_at`.
 
@@ -1283,18 +1288,18 @@ fails with `no free default filename for <stem>; pass -N/--name or -o/--output`.
 non-printing URL ingest shared by the capture background worker and
 `bob gkeep pull`. It composes the same building blocks as create
 (`resolve_url_syntactic`, `fetch_and_route`, `sources` dedupe,
-`pdf_target` planning/stamp/install, `ClipAdapterClient`, the podcast
-dossier builder). It takes a vault root, a cleaned URL, the original
-captured URL (so a Spotify episode's `?t=` becomes the dossier's Shared-at
-pill), and the resolved parent route, and returns `Created`,
+`pdf_target` planning/stamp/install, `ClipAdapterClient`, the podcast and
+audiobook dossier builders). It takes a vault root, a cleaned URL, the
+original captured URL (so a Spotify episode's `?t=` becomes the dossier's
+Shared-at pill), and the resolved parent route, and returns `Created`,
 `AlreadyInLibrary`, or `AlreadyQueued`, or an `IngestError` with a
 snake-case `kind` and a `retryable()` flag. Fixed defaults: route-default
 ref type (`blogs` for articles, `papers` for PDFs and arXiv, `podcasts`
-for Spotify episodes), status `ready`, no force, no title or name
-override. The created route is `article`, `pdf`, `arxiv`, or `podcast`.
-Companion audio is narrated only when the link carries `%l` (see Listen);
-Spotify episodes ignore `%l` so a job queued before this route still
-files.
+for Spotify episodes, `books` for Audible books), status `ready`, no
+force, no title or name override. The created route is `article`, `pdf`,
+`arxiv`, `podcast`, or `audiobook`. Companion audio is narrated only when
+the link carries `%l` (see Listen); Spotify episodes and Audible books
+ignore `%l` so a job queued before the route still files.
 It holds
 the machine-wide
 `${XDG_STATE_HOME:-~/.local/state}/bob-cli/ref/ingest.lock` (fs2
@@ -1306,10 +1311,16 @@ waits. `bob ref create` keeps its own printing routes and never calls
 `<stem>_3`, …) with its URL identity and `force = false`. A web article or Spotify episode
 saves the same write-once source store as create (see Saved Markdown) and
 carries its verified pointer through inline intake; a queued capture's note
-adopts the store by PDF digest at scan time. Podcast ingest failures are
+adopts the store by PDF digest at scan time. An Audible book files
+through the same dossier builder (narrator, `duration_minutes`, and the
+trimmed Audible snapshot ride the quiet source store) and stamps the same
+fields as create. Podcast ingest failures are
 typed directly: HTTP 404 is `http_status` and not retryable, 429 and 5xx
 are `http_status` and retryable, transport is `network` or `timeout`, a
-missing title is `thin`, and adapter failures are `render` or `browser`. Ingest writes nothing to stdout
+missing title is `thin`, and adapter failures are `render` or `browser`.
+Audiobook ingest failures are typed the same way, except series, podcast,
+and no-title results are permanent `unsupported_content` errors carrying
+the create message and hint. Ingest writes nothing to stdout
 and prints nothing to stderr itself: it prints no `source_markdown:`,
 `code:`, or `links:` lines, and store warnings go through its progress
 callback.
