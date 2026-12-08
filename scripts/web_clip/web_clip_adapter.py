@@ -22,9 +22,8 @@ Ops:
 - ``diagrams``: render up to 200 Mermaid sources in one offline Chrome page
   as fitted vector PDFs with per-diagram error isolation.
 - ``render``: print one Bob-built ``article.json`` offline (no network,
-  no Defuddle, no fidelity verdict). A ``podcast_episode`` payload prints
-  as an episode dossier: cover card, chapters, show notes, sponsors, and
-  a transcript on a new page when the payload carries one.
+  no Defuddle, no fidelity verdict). ``podcast_episode`` payloads print as
+  episode dossiers; ``audiobook`` payloads print as Book Dossiers.
 
 Siblings loaded at runtime (same directory, on ``sys.path``):
 
@@ -2430,9 +2429,13 @@ def _render_request(request: dict) -> tuple[str, dict, str, str, dict]:
     if WEB_CLIP_DIR not in sys.path:
         sys.path.insert(0, WEB_CLIP_DIR)
     import web_clip_render
-    if web_clip_render.is_podcast_episode(article):
+    if (web_clip_render.is_podcast_episode(article)
+            or web_clip_render.is_audiobook(article)):
         try:
-            web_clip_render.validate_episode(article)
+            if web_clip_render.is_podcast_episode(article):
+                web_clip_render.validate_episode(article)
+            else:
+                web_clip_render.validate_audiobook(article)
         except web_clip_render.PayloadError as exc:
             raise AdapterFail(
                 "invalid_request", f"article_json: {exc}") from exc
@@ -2442,9 +2445,9 @@ def _render_request(request: dict) -> tuple[str, dict, str, str, dict]:
 def op_render(request: dict) -> dict:
     """Print one Bob-built article.json offline (no network, no Defuddle).
 
-    Rust writes the payload (a ``podcast_episode`` dossier, or an ordinary
-    article) and its ``assets/``; this op only typesets and prints it, so
-    there is no fidelity verdict.
+    Rust writes the payload (a ``podcast_episode`` or ``audiobook`` dossier,
+    or an ordinary article) and its ``assets/``; this op only typesets and
+    prints it, so there is no fidelity verdict.
     """
     article_json, _article, workdir, out_pdf, tables = _render_request(request)
     os.makedirs(workdir, mode=0o700, exist_ok=True)
@@ -3126,6 +3129,13 @@ def _episode_fixture(fixtures_dir: str) -> dict:
         return json.load(handle)
 
 
+def _audiobook_fixture(fixtures_dir: str) -> dict:
+    """The catalog-card payload used by the audiobook dossier renderer."""
+    with open(os.path.join(fixtures_dir, "audiobook.json"),
+              encoding="utf-8") as handle:
+        return json.load(handle)
+
+
 def _write_test_cover(path: str, size: int = 300) -> None:
     from PIL import Image
 
@@ -3476,6 +3486,191 @@ def _episode_render_failures(fixtures_dir: str) -> list[str]:
         except render.RenderError:
             pass
     check("render op is dispatched", OPS.get("render") is op_render)
+    return failures
+
+
+def _audiobook_render_failures(fixtures_dir: str) -> list[str]:
+    """Pure audiobook dossier checks: no browser, no network."""
+    import copy
+    import tempfile
+
+    if WEB_CLIP_DIR not in sys.path:
+        sys.path.insert(0, WEB_CLIP_DIR)
+    import web_clip_render as render
+
+    failures: list[str] = []
+
+    def check(label: str, condition: bool) -> None:
+        if not condition:
+            failures.append(f"audiobook: {label}")
+
+    payload = _audiobook_fixture(fixtures_dir)
+    title = payload["title"]
+
+    def build(mutate=None, cover_size: int | None = 300
+              ) -> tuple[str, str, dict, list[str]]:
+        article = copy.deepcopy(payload)
+        if mutate is not None:
+            mutate(article)
+        render.validate_audiobook(article)
+        warnings: list[str] = []
+        with tempfile.TemporaryDirectory(prefix="bob-audiobook-") as root:
+            assets = os.path.join(root, "assets")
+            render_assets = os.path.join(root, "render", "assets")
+            os.makedirs(render_assets)
+            if cover_size is not None:
+                _write_test_cover(os.path.join(assets, "cover.jpg"),
+                                  cover_size)
+            prepared, images = render.prepare_audiobook(
+                article, sanitize_html, assets, render_assets, warnings)
+        return (render.assemble_audiobook(prepared),
+                render.assemble_audiobook_source(prepared), images, warnings)
+
+    def body_of(page: str) -> str:
+        return page.split("<body", 1)[1]
+
+    page, source, images, warnings = build()
+    body = body_of(page)
+    check("title and subtitle appear in the book plate and source view",
+          body.count(title) == 1 and source.count(title) == 2
+          and '<h1>Four Thousand Weeks</h1>' in source
+          and "<em>Time Management for Mortals</em>" in source)
+    check("kicker names the audiobook publisher",
+          '<p class="book-kicker">AUDIOBOOK · Macmillan Audio</p>' in body)
+    check("author-narrator byline collapses the duplicate name",
+          "By Oliver Burkeman · Read by the author" in body)
+    check("facts omit absent fields and format known metadata",
+          "Unabridged · 6 h 13 min · August 10, 2021 · ★ 4.7 (6,589)"
+          in body)
+    check("cover is the dossier's only image",
+          body.count("<img") == 1 and 'src="assets/cover.jpg"' in body
+          and 'alt="Audiobook cover"' in body
+          and images == {"total": 1, "kept": 1, "skipped_small": 0,
+                         "failed": 0} and warnings == [])
+    check("access pill and canonical URL point to the Audible product page",
+          'href="https://www.audible.com/pd/1250834384">Open on Audible'
+          in body
+          and body.count(
+              'href="https://www.audible.com/pd/1250834384"') >= 2)
+    check("only three genre chips are shown",
+          body.count('<li>') == 3
+          and '<ul class="book-genres">' in body
+          and "Audiobooks" not in body)
+    check("chapter rows show starts and lengths",
+          '<span class="book-chapter-time">18:20</span>' in body
+          and '<span class="book-chapter-duration">22 min</span>' in body)
+    check("part dividers and credits have distinct styles",
+          'class="book-chapter book-chapter-part"' in body
+          and 'class="book-chapter book-chapter-credit"' in body)
+    check("short chapter lists stay in one column",
+          "book-chapters-columns" not in body)
+    check("overview is sanitized, linked, and heading-shifted",
+          '<section class="book-overview">' in body
+          and '<h3>Publisher note</h3>' in body
+          and 'href="https://www.audible.com/pd/1250834384"'
+          in body
+          and "<script" not in body and "alert(" not in body
+          and "extra image" not in body)
+    check("provenance footer names both sources, ASIN, and capture date",
+          "Metadata: Audible public catalog API" in body
+          and "Chapters: Audible first-party content API" in body
+          and "ASIN: 1250834384" in body
+          and "Captured December 8, 2026" in body)
+    check("source view has plain chapters and publisher overview",
+          "<h2>Chapters</h2>" in source
+          and "<li>18:20 · The Efficiency Trap · 22 min</li>" in source
+          and "<h2>Publisher overview</h2>" in source
+          and "<script" not in source and "alert(" not in source)
+
+    different_narrator = body_of(build(lambda a: a["audiobook"].update(
+        narrator="Michael Kramer"))[0])
+    check("different narrator is named",
+          "By Oliver Burkeman · Read by Michael Kramer" in different_narrator)
+    series = body_of(build(lambda a: a["audiobook"].update(
+        series="The Oxford History of the United States",
+        series_sequence="12"))[0])
+    check("series and sequence replace the generic kicker",
+          '<p class="book-kicker">The Oxford History of the United States · '
+          "12 · Macmillan Audio</p>" in series)
+
+    many = body_of(build(lambda a: a["audiobook"].update(
+        chapters=[{"title": f"Chapter {i}", "start_secs": i * 60,
+                   "duration_secs": 60} for i in range(25)]))[0])
+    check("more than 24 chapters flow into two columns",
+          "book-chapters-columns" in many
+          and many.count('class="book-chapter-time"') == 25)
+    bare_body = body_of(build(cover_size=None)[0])
+    check("a missing cover prints a bare book plate",
+          "<img" not in bare_body and "book-card-bare" in bare_body)
+    _page, _source, tiny_images, tiny_warnings = build(cover_size=32)
+    check("a tiny book cover is skipped with a warning",
+          tiny_images["skipped_small"] == 1 and len(tiny_warnings) == 1)
+
+    def rejects(label: str, mutate) -> None:
+        article = copy.deepcopy(payload)
+        mutate(article)
+        try:
+            render.validate_audiobook(article)
+            check(f"payload rejects {label}", False)
+        except render.PayloadError:
+            pass
+
+    rejects("a missing title", lambda a: a.update(title="  "))
+    rejects("a non-http source URL",
+            lambda a: a.update(source_url="audible:1250834384"))
+    rejects("a missing audiobook object", lambda a: a.pop("audiobook"))
+    rejects("an invalid ASIN",
+            lambda a: a["audiobook"].update(asin="not-an-asin"))
+    rejects("a boolean runtime",
+            lambda a: a["audiobook"].update(duration_minutes=True))
+    rejects("an out-of-range rating",
+            lambda a: a["audiobook"].update(rating=5.1))
+    rejects("a cover outside assets/",
+            lambda a: a["audiobook"].update(cover="../cover.jpg"))
+    rejects("a non-string genre",
+            lambda a: a["audiobook"].update(genres=["Memoir", 5]))
+    rejects("an unknown chapter type",
+            lambda a: a["audiobook"]["chapters"].append(
+                {"type": "ad", "title": "Advertisement"}))
+    rejects("a negative chapter start",
+            lambda a: a["audiobook"]["chapters"][1].update(
+                start_secs=-1))
+    rejects("a chapter without a duration",
+            lambda a: a["audiobook"]["chapters"][1].pop("duration_secs"))
+
+    with tempfile.TemporaryDirectory(prefix="bob-audiobook-req-") as root:
+        good = os.path.join(root, "article.json")
+        with open(good, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle)
+        bad_payload = copy.deepcopy(payload)
+        bad_payload["audiobook"]["chapters"] = "chapters"
+        bad = os.path.join(root, "bad.json")
+        with open(bad, "w", encoding="utf-8") as handle:
+            json.dump(bad_payload, handle)
+        base = {"protocol": 1, "op": "render", "workdir": root,
+                "out_pdf": os.path.join(root, "out.pdf")}
+        try:
+            _render_request(dict(base, article_json=bad))
+            check("render request rejects a malformed audiobook payload",
+                  False)
+        except AdapterFail as exc:
+            check("render request rejects malformed audiobook as invalid_request",
+                  exc.kind == "invalid_request")
+        try:
+            accepted = _render_request(dict(base, article_json=good))
+            check("render request accepts the audiobook fixture",
+                  accepted[0] == good and accepted[3] == base["out_pdf"])
+        except AdapterFail as exc:
+            check(f"render request accepts the audiobook fixture ({exc})",
+                  False)
+        try:
+            render.render(good, os.path.join(root, "out.pdf"), None)
+            check("audiobook render without a sanitizer fails", False)
+        except render.PayloadError:
+            check("audiobook render without a sanitizer is not a payload "
+                  "error", False)
+        except render.RenderError:
+            pass
     return failures
 
 
@@ -4233,6 +4428,10 @@ def self_test() -> int:
 
     # -- Podcast episode dossier: payload, assembly, and source view ---------
     for failure in _episode_render_failures(fixtures_dir):
+        check(failure, False)
+
+    # -- Audiobook Book Dossier: payload, assembly, and source view ----------
+    for failure in _audiobook_render_failures(fixtures_dir):
         check(failure, False)
 
     # -- Redirect/websocket guards and positional img parsing ---------------

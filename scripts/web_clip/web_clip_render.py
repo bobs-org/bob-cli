@@ -7,10 +7,10 @@ supplied by the adapter's ``launcher``.
 
 ``render(article_json_path, out_pdf, launcher)`` returns
 ``{"pdf_bytes", "images", "warnings", "source_html", "code_anchors"}``.
-A Bob-built ``article.json`` whose ``kind`` is ``podcast_episode`` prints
-as an episode dossier instead of an article; that branch needs the
-adapter's ``sanitize`` callable for the publisher's show-notes HTML. A
-transcript object, when present, starts a new page after the notes.
+A Bob-built ``article.json`` whose ``kind`` is ``podcast_episode`` or
+``audiobook`` prints as a dossier instead of an article; those branches need
+the adapter's ``sanitize`` callable for publisher HTML. A podcast transcript,
+when present, starts a new page after the notes.
 
 ``render_collection(parts, collection, workdir, out_pdf, launcher)``
 typesets ordered article.json parts into one PDF: an opening page with
@@ -957,11 +957,15 @@ def build_collection_html(part_json_paths: list[str], collection: dict,
 # ---------------------------------------------------------------------------
 
 PODCAST_EPISODE_KIND = "podcast_episode"
+AUDIOBOOK_KIND = "audiobook"
 # More than this many chapters flow into two columns.
 CHAPTER_SINGLE_COLUMN_MAX = 8
+BOOK_CHAPTER_SINGLE_COLUMN_MAX = 24
 _EPISODE_ID_PREFIX = "ep-"
+_AUDIOBOOK_ID_PREFIX = "book-"
 _LANG_TAG_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$")
 _COVER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_BOOK_ASIN_RE = re.compile(r"^(?=.*[0-9])[A-Z0-9]{10}$")
 _EMPTY_ANCHOR_RE = re.compile(r"<a\b[^>]*>\s*</a>", re.IGNORECASE)
 _TRANSCRIPT_FORMAT_LABELS = {
     "json": "JSON",
@@ -991,6 +995,11 @@ _CLOCK_ICON = (
 def is_podcast_episode(article: dict) -> bool:
     """Whether ``article`` is a Bob-built podcast episode payload."""
     return article.get("kind") == PODCAST_EPISODE_KIND
+
+
+def is_audiobook(article: dict) -> bool:
+    """Whether ``article`` is a Bob-built audiobook payload."""
+    return article.get("kind") == AUDIOBOOK_KIND
 
 
 def _is_count(value) -> bool:
@@ -1078,6 +1087,84 @@ def validate_episode(article: dict) -> None:
             raise PayloadError(
                 f"episode.provenance[{index}] needs string label and source")
     _validate_transcript(episode.get("transcript"))
+
+
+def validate_audiobook(article: dict) -> None:
+    """Check the ``audiobook`` payload contract; raise ``PayloadError``."""
+    title = article.get("title")
+    if not isinstance(title, str) or not title.strip():
+        raise PayloadError("title must be a non-empty string")
+    source_url = article.get("source_url")
+    if (not isinstance(source_url, str)
+            or not source_url.startswith(("https://", "http://"))):
+        raise PayloadError("source_url must be an http(s) URL")
+    if not isinstance(article.get("captured"), str):
+        raise PayloadError("captured must be a YYYY-MM-DD string")
+    for key in ("author", "subtitle", "published", "language"):
+        _optional_str(article, key, "")
+
+    book = article.get("audiobook")
+    if not isinstance(book, dict):
+        raise PayloadError("audiobook must be an object")
+    asin = book.get("asin")
+    if not isinstance(asin, str) or not _BOOK_ASIN_RE.fullmatch(asin):
+        raise PayloadError("audiobook.asin must be a 10-character ASIN")
+    for key in (
+            "subtitle", "publisher", "narrator", "series",
+            "series_sequence", "format", "overview_html",
+            "metadata_source", "chapter_source"):
+        _optional_str(book, key, "audiobook.")
+    duration = book.get("duration_minutes")
+    if duration is not None and not _is_count(duration):
+        raise PayloadError(
+            "audiobook.duration_minutes must be a non-negative integer or null")
+    rating = book.get("rating")
+    if (rating is not None
+            and (isinstance(rating, bool)
+                 or not isinstance(rating, (float, int))
+                 or not 0 <= rating <= 5)):
+        raise PayloadError("audiobook.rating must be between 0 and 5 or null")
+    rating_count = book.get("rating_count")
+    if rating_count is not None and not _is_count(rating_count):
+        raise PayloadError(
+            "audiobook.rating_count must be a non-negative integer or null")
+    cover = book.get("cover")
+    if cover is not None and (
+            not isinstance(cover, str) or not cover.startswith("assets/")
+            or not _COVER_NAME_RE.match(cover[len("assets/"):])):
+        raise PayloadError(
+            "audiobook.cover must be an assets/<file> path or null")
+    genres = book.get("genres", [])
+    if (not isinstance(genres, list)
+            or any(not isinstance(genre, str) for genre in genres)):
+        raise PayloadError("audiobook.genres must be an array of strings")
+    chapters = book.get("chapters", [])
+    if not isinstance(chapters, list):
+        raise PayloadError("audiobook.chapters must be an array")
+    for index, chapter in enumerate(chapters):
+        where = f"audiobook.chapters[{index}]"
+        if not isinstance(chapter, dict):
+            raise PayloadError(f"{where} must be an object")
+        chapter_type = chapter.get("type", chapter.get("kind", "chapter"))
+        if chapter.get("is_part") is True:
+            chapter_type = "part"
+        if chapter_type not in ("chapter", "part", "credit"):
+            raise PayloadError(
+                f"{where}.type must be chapter, part, or credit")
+        chapter_title = chapter.get("title")
+        if not isinstance(chapter_title, str) or not chapter_title.strip():
+            raise PayloadError(f"{where}.title must be a non-empty string")
+        if chapter_type == "part":
+            for key in ("start_secs", "duration_secs"):
+                value = chapter.get(key)
+                if value is not None and not _is_count(value):
+                    raise PayloadError(
+                        f"{where}.{key} must be a non-negative integer")
+        else:
+            for key in ("start_secs", "duration_secs"):
+                if not _is_count(chapter.get(key)):
+                    raise PayloadError(
+                        f"{where}.{key} must be a non-negative integer")
 
 
 def _validate_transcript(transcript) -> None:
@@ -1204,6 +1291,77 @@ def _episode_meta(article: dict) -> str:
     if duration:
         bits.append(duration)
     return " · ".join(bits)
+
+
+def format_book_runtime(duration_minutes: int | None) -> str | None:
+    """Format book runtime as ``6 h 13 min`` or ``48 min``."""
+    if duration_minutes is None:
+        return None
+    hours, minutes = divmod(int(duration_minutes), 60)
+    if hours and minutes:
+        return f"{hours} h {minutes} min"
+    if hours:
+        return f"{hours} h"
+    return f"{minutes} min"
+
+
+def format_chapter_duration(duration_secs: int | None) -> str:
+    """Format a chapter length compactly for the dossier table."""
+    if duration_secs is None:
+        return ""
+    minutes, seconds = divmod(max(0, int(duration_secs)), 60)
+    if seconds >= 30:
+        minutes += 1
+    if minutes:
+        return f"{minutes} min"
+    return f"{seconds} s"
+
+
+def _audiobook_meta(article: dict) -> str:
+    book = article.get("audiobook") or {}
+    bits: list[str] = []
+    format_name = (book.get("format") or "").strip()
+    if format_name:
+        bits.append(format_name)
+    duration = format_book_runtime(book.get("duration_minutes"))
+    if duration:
+        bits.append(duration)
+    published = format_long_date(article.get("published"))
+    if published:
+        bits.append(published)
+    rating = book.get("rating")
+    if rating is not None:
+        score = f"★ {float(rating):.1f}"
+        count = book.get("rating_count")
+        if count is not None:
+            score += f" ({int(count):,})"
+        bits.append(score)
+    return " · ".join(bits)
+
+
+def _audiobook_byline(article: dict) -> str:
+    book = article.get("audiobook") or {}
+    author = (article.get("author") or "").strip()
+    narrator = (book.get("narrator") or "").strip()
+    bits: list[str] = []
+    if author:
+        bits.append(f"By {author}")
+    if narrator:
+        if author and _squash(author) == _squash(narrator):
+            bits.append("Read by the author")
+        else:
+            bits.append(f"Read by {narrator}")
+    return " · ".join(bits)
+
+
+def clean_audiobook_html(markup: str, sanitize, base_url: str) -> str:
+    """Sanitize the publisher overview for the offline dossier."""
+    cleaned = sanitize(markup or "")
+    cleaned = _IMG_TAG_RE.sub("", cleaned)
+    cleaned = _EMPTY_ANCHOR_RE.sub("", cleaned)
+    cleaned = resolve_relative_hrefs(cleaned, base_url)
+    cleaned = namespace_ids(cleaned, _AUDIOBOOK_ID_PREFIX)
+    return shift_headings(cleaned, target_level=3)
 
 
 def clean_episode_html(markup: str, sanitize, base_url: str) -> str:
@@ -1566,6 +1724,245 @@ def assemble_episode_source(article: dict) -> str:
     return _source_document(title, "\n".join(parts), episode_language(article))
 
 
+def prepare_audiobook(article: dict, sanitize, assets_dir: str,
+                      render_assets_dir: str,
+                      warnings: list[str]) -> tuple[dict, dict]:
+    """Sanitize the publisher overview and normalize the book cover."""
+    book = dict(article.get("audiobook") or {})
+    book["overview_html"] = clean_audiobook_html(
+        book.get("overview_html") or "", sanitize,
+        article.get("source_url") or "")
+    manifest = {"total": 0, "kept": 0, "skipped_small": 0, "failed": 0}
+    book["cover"] = _prepare_episode_cover(
+        book.get("cover"), assets_dir, render_assets_dir, warnings,
+        manifest)
+    return dict(article, audiobook=book), manifest
+
+
+def _audiobook_chapter_list(chapters: list[dict]) -> str:
+    classes = ["book-chapters"]
+    if len(chapters) > BOOK_CHAPTER_SINGLE_COLUMN_MAX:
+        classes.append("book-chapters-columns")
+    if any((chapter.get("start_secs") or 0) >= 3600
+           for chapter in chapters):
+        classes.append("book-chapters-hours")
+    rows = [f'<ol class="{" ".join(classes)}">']
+    for chapter in chapters:
+        chapter_type = chapter.get("type", chapter.get("kind", "chapter"))
+        if chapter.get("is_part") is True:
+            chapter_type = "part"
+        title = html.escape(chapter["title"].strip())
+        if chapter_type == "part":
+            rows.append(
+                f'<li class="book-chapter book-chapter-part">'
+                f'<span class="book-chapter-title">{title}</span></li>')
+            continue
+        start = format_timestamp(chapter["start_secs"])
+        duration = format_chapter_duration(chapter.get("duration_secs"))
+        row_class = "book-chapter book-chapter-credit" \
+            if chapter_type == "credit" else "book-chapter"
+        rows.append(
+            f'<li class="{row_class}">'
+            f'<span class="book-chapter-time">{start}</span>'
+            f'<span class="book-chapter-title">{title}</span>'
+            f'<span class="book-chapter-duration">'
+            f'{html.escape(duration)}</span></li>')
+    rows.append("</ol>")
+    return "".join(rows)
+
+
+def _audiobook_provenance(article: dict) -> list[str]:
+    book = article.get("audiobook") or {}
+    entries: list[str] = []
+    metadata_source = book.get("metadata_source")
+    chapter_source = book.get("chapter_source")
+    if metadata_source:
+        entries.append(f"Metadata: {html.escape(metadata_source)}")
+    if chapter_source:
+        entries.append(f"Chapters: {html.escape(chapter_source)}")
+    asin = book.get("asin")
+    if asin:
+        entries.append(f"ASIN: {html.escape(asin)}")
+    captured = format_long_date(article.get("captured"))
+    if captured:
+        entries.append(f"Captured {html.escape(captured)}")
+    return entries
+
+
+def assemble_audiobook(article: dict) -> str:
+    """Build a quiet Book Dossier page from a prepared audiobook payload."""
+    book = article.get("audiobook") or {}
+    title = article.get("title") or "Untitled"
+    subtitle = (book.get("subtitle") or article.get("subtitle") or "").strip()
+    source_url = article.get("source_url") or ""
+    captured = format_long_date(article.get("captured"))
+    series = (book.get("series") or "").strip()
+    sequence = (book.get("series_sequence") or "").strip()
+    publisher = (book.get("publisher") or "").strip()
+    kicker = " · ".join(bit for bit in (
+        " · ".join(bit for bit in (series, sequence) if bit)
+        if series else "AUDIOBOOK",
+        publisher) if bit)
+
+    heading: list[str] = []
+    if kicker:
+        heading.append(
+            f'<p class="book-kicker">{html.escape(kicker)}</p>')
+    heading.append(
+        f'<h1 class="masthead-title book-title">{html.escape(title)}</h1>')
+    if subtitle:
+        heading.append(
+            f'<p class="book-subtitle">{html.escape(subtitle)}</p>')
+    byline = _audiobook_byline(article)
+    if byline:
+        heading.append(
+            f'<p class="book-byline">{html.escape(byline)}</p>')
+    facts = _audiobook_meta(article)
+    if facts:
+        heading.append(
+            f'<p class="book-meta">{html.escape(facts)}</p>')
+    heading.append(
+        '<p class="book-access">'
+        f'<a class="book-access-pill" href="'
+        f'{html.escape(source_url, quote=True)}">Open on Audible</a></p>')
+
+    cover = book.get("cover")
+    card_class = "book-card" if cover else "book-card book-card-bare"
+    card = [f'<div class="{card_class}">']
+    if cover:
+        card.append(
+            '<div class="book-cover">'
+            f'<img src="{html.escape(cover, quote=True)}" '
+            'alt="Audiobook cover"></div>')
+    card.append(f'<div class="book-heading">{"".join(heading)}</div>')
+    card.append("</div>")
+    provenance = [f'<span><a href="{html.escape(source_url, quote=True)}">'
+                  f"{html.escape(source_url)}</a></span>"]
+    if captured:
+        provenance.append(f"<span>Captured {html.escape(captured)}</span>")
+    masthead = ('<header class="masthead book-masthead">'
+                + "".join(card)
+                + '<p class="masthead-provenance">'
+                + " · ".join(provenance) + "</p></header>")
+
+    genres = book.get("genres") or []
+    genre_html = ""
+    if genres:
+        genre_html = '<ul class="book-genres">' + "".join(
+            f"<li>{html.escape(genre)}</li>" for genre in genres[:3]) + "</ul>"
+    canonical = (
+        '<p class="book-canonical">'
+        f'<a href="{html.escape(source_url, quote=True)}">'
+        f'{html.escape(source_url)}</a></p>')
+
+    body: list[str] = []
+    if genres or source_url:
+        body.append(f'<section class="book-catalog">{canonical}{genre_html}'
+                    "</section>")
+    chapters = book.get("chapters") or []
+    if chapters:
+        body.append('<h2 class="book-section-label">Chapters</h2>')
+        body.append(_audiobook_chapter_list(chapters))
+    overview = book.get("overview_html") or ""
+    if overview:
+        body.append('<section class="book-overview">'
+                    '<h2 class="book-section-label">Publisher overview</h2>'
+                    f"{overview}</section>")
+    footer = _audiobook_provenance(article)
+    if footer:
+        body.append('<footer class="book-footer"><p>'
+                    + " · ".join(footer) + "</p></footer>")
+
+    footer_title = css_escape_string(short_footer_title(title))
+    lang = episode_language(article)
+    return f"""<!DOCTYPE html>
+<html lang="{html.escape(lang, quote=True)}">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{html.escape(CSP)}">
+<title>{html.escape(title)}</title>
+<link rel="stylesheet" href="/template/reader.css">
+<style>
+@page {{
+  @bottom-left {{
+    content: "{footer_title}";
+  }}
+}}
+@page :first {{
+  @bottom-left {{
+    content: none;
+  }}
+}}
+</style>
+</head>
+<body class="audiobook">
+{masthead}
+<div class="article-body audiobook-body">
+{"".join(body)}
+</div>
+</body>
+</html>
+"""
+
+
+def assemble_audiobook_source(article: dict) -> str:
+    """Build a plain semantic source view for the audiobook dossier."""
+    book = article.get("audiobook") or {}
+    title = article.get("title") or "Untitled"
+    source_url = article.get("source_url") or ""
+    parts = [f"<h1>{html.escape(title)}</h1>"]
+    subtitle = (book.get("subtitle") or article.get("subtitle") or "").strip()
+    if subtitle:
+        parts.append(f"<p><em>{html.escape(subtitle)}</em></p>")
+    byline = _audiobook_byline(article)
+    if byline:
+        parts.append(f"<p>{html.escape(byline)}</p>")
+    publisher = (book.get("publisher") or "").strip()
+    if publisher:
+        parts.append(f"<p>{html.escape(publisher)}</p>")
+    meta = _audiobook_meta(article)
+    if meta:
+        parts.append(f"<p>{html.escape(meta)}</p>")
+    if source_url:
+        parts.append(
+            f'<p><a href="{html.escape(source_url, quote=True)}">'
+            f"{html.escape(source_url)}</a></p>")
+    genres = book.get("genres") or []
+    if genres:
+        parts.append("<p>Genres: " + html.escape(" · ".join(genres[:3]))
+                     + "</p>")
+    chapters = book.get("chapters") or []
+    if chapters:
+        parts.append("<h2>Chapters</h2>")
+        rows: list[str] = []
+        for chapter in chapters:
+            chapter_type = chapter.get(
+                "type", chapter.get("kind", "chapter"))
+            if chapter.get("is_part") is True:
+                chapter_type = "part"
+            title_html = html.escape(chapter["title"].strip())
+            if chapter_type == "part":
+                rows.append(f"<li><strong>{title_html}</strong></li>")
+                continue
+            timestamp = format_timestamp(chapter["start_secs"])
+            duration = format_chapter_duration(
+                chapter.get("duration_secs"))
+            label = f"{timestamp} · {title_html}"
+            if duration:
+                label += f" · {html.escape(duration)}"
+            css_class = ' class="credit"' if chapter_type == "credit" else ""
+            rows.append(f"<li{css_class}>{label}</li>")
+        parts.append("<ol>" + "".join(rows) + "</ol>")
+    overview = book.get("overview_html") or ""
+    if overview:
+        parts.append("<h2>Publisher overview</h2>")
+        parts.append(overview)
+    provenance = _audiobook_provenance(article)
+    if provenance:
+        parts.append("<p>" + " · ".join(provenance) + "</p>")
+    return _source_document(title, "\n".join(parts), episode_language(article))
+
+
 # ---------------------------------------------------------------------------
 # Offline print.
 # ---------------------------------------------------------------------------
@@ -1915,8 +2312,8 @@ def render(article_json_path: str, out_pdf: str, launcher,
 
     Assets resolve against the ``article.json`` directory; ``render/``
     goes under ``workdir`` (default: that same directory). A
-    ``podcast_episode`` payload prints as an episode dossier and needs the
-    adapter's ``sanitize`` callable.
+    ``podcast_episode`` and ``audiobook`` payloads print as dossiers and need
+    the adapter's ``sanitize`` callable.
     """
     import json
 
@@ -1930,11 +2327,15 @@ def render(article_json_path: str, out_pdf: str, launcher,
     render_assets_dir = os.path.join(render_dir, "assets")
 
     episode = is_podcast_episode(article)
-    if episode:
+    audiobook = is_audiobook(article)
+    if episode or audiobook:
         if sanitize is None:
             raise RenderError(
-                "podcast episodes need the adapter's HTML sanitizer")
+                "dossiers need the adapter's HTML sanitizer")
+    if episode:
         validate_episode(article)
+    elif audiobook:
+        validate_audiobook(article)
     os.makedirs(render_assets_dir, exist_ok=True)
     warnings: list[str] = []
     if episode:
@@ -1942,6 +2343,11 @@ def render(article_json_path: str, out_pdf: str, launcher,
             article, sanitize, assets_dir, render_assets_dir, warnings)
         page = assemble_episode(article)
         source = assemble_episode_source(article)
+    elif audiobook:
+        article, images = prepare_audiobook(
+            article, sanitize, assets_dir, render_assets_dir, warnings)
+        page = assemble_audiobook(article)
+        source = assemble_audiobook_source(article)
     else:
         markup, images = normalize_images(article.get("html") or "",
                                          assets_dir, render_assets_dir,

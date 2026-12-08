@@ -1,0 +1,34 @@
+{
+  "kind": "audiobook",
+  "title": "Four Thousand Weeks",
+  "source_url": "https://www.audible.com/pd/1250834384",
+  "captured": "2026-12-08",
+  "published": "2021-08-10",
+  "language": "en",
+  "author": "Oliver Burkeman",
+  "audiobook": {
+    "asin": "1250834384",
+    "subtitle": "Time Management for Mortals",
+    "publisher": "Macmillan Audio",
+    "narrator": "Oliver Burkeman",
+    "duration_minutes": 373,
+    "format": "Unabridged",
+    "rating": 4.7,
+    "rating_count": 6589,
+    "cover": "assets/cover.jpg",
+    "genres": ["Personal Development", "Time Management", "Philosophy",
+               "Audiobooks"],
+    "metadata_source": "Audible public catalog API",
+    "chapter_source": "Audible first-party content API",
+    "chapters": [
+      {"type": "part", "title": "Part One · Choosing to Choose"},
+      {"title": "The Limit-Embracing Life", "start_secs": 0,
+       "duration_secs": 1100},
+      {"title": "The Efficiency Trap", "start_secs": 1100,
+       "duration_secs": 1320},
+      {"type": "credit", "title": "Credits", "start_secs": 3720,
+       "duration_secs": 55}
+    ],
+    "overview_html": "<p>There is a very big difference between doing something because you want to do it and doing it because you feel you ought to do it.</p><p><a href=\"/pd/1250834384\">View the Audible edition</a></p><h1>Publisher note</h1><script>alert('should be removed')</script><img src=\"https://example.com/cover.jpg\" alt=\"extra image\">"
+  }
+}

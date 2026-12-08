@@ -703,6 +703,235 @@ h3.transcript-chapter {
   padding-top: 0.28em;
 }
 
+/* -- Audiobook Book Dossier (adapter `render` op) ------------------------- */
+
+.book-card {
+  display: grid;
+  grid-template-columns: 1.7in 1fr;
+  column-gap: 0.28in;
+  align-items: start;
+  margin: 0 0 0.8em;
+  break-inside: avoid;
+}
+
+.book-card-bare {
+  grid-template-columns: 1fr;
+}
+
+.book-cover {
+  width: 1.7in;
+  height: 1.7in;
+  box-sizing: border-box;
+  border: 0.5pt solid #d0d7de;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.book-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.book-kicker {
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 7.5pt;
+  font-weight: 600;
+  font-variant-caps: small-caps;
+  letter-spacing: 0.08em;
+  color: #2b4c7e;
+  margin: 0.1em 0 0.55em;
+}
+
+.book-title {
+  margin: 0 0 0.2em;
+}
+
+.book-subtitle {
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 11pt;
+  font-style: italic;
+  color: #57606a;
+  margin: 0 0 0.6em;
+}
+
+.book-byline {
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 9.5pt;
+  color: #1f2328;
+  margin: 0 0 0.3em;
+}
+
+.book-meta {
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 8.5pt;
+  font-variant-numeric: tabular-nums;
+  color: #57606a;
+  margin: 0 0 0.8em;
+}
+
+.book-access {
+  margin: 0;
+}
+
+.book-access-pill {
+  display: inline-block;
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 8pt;
+  font-weight: 500;
+  line-height: 1;
+  color: #2b4c7e;
+  background: #f3f6fa;
+  border: 0.5pt solid #b6c3d6;
+  border-radius: 999px;
+  padding: 0.48em 0.9em;
+  text-decoration: none;
+}
+
+.book-catalog {
+  max-width: 365.5pt;
+  margin: 0 0 1.15em;
+  break-inside: avoid;
+}
+
+.book-canonical {
+  overflow-wrap: anywhere;
+  font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 7.5pt;
+  color: #57606a;
+  margin: 0 0 0.7em;
+}
+
+.book-canonical a {
+  color: inherit;
+  border-bottom: none;
+  text-decoration: none;
+}
+
+.book-genres {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.book-genres li {
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 7pt;
+  color: #57606a;
+  background: #f6f8fa;
+  border: 0.5pt solid #e1e4e8;
+  border-radius: 999px;
+  padding: 0.2em 0.65em;
+}
+
+.article-body.audiobook-body > .book-section-label,
+.article-body.audiobook-body > .book-chapters,
+.article-body.audiobook-body > .book-overview,
+.article-body.audiobook-body > .book-footer {
+  max-width: 365.5pt;
+}
+
+.book-section-label {
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 12pt;
+  font-weight: 600;
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.08em;
+  color: #2b4c7e;
+  margin: 1.15em 0 0.5em;
+}
+
+.book-chapters {
+  --book-time-width: 3.1em;
+  --book-length-width: 3.4em;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1.25em;
+  font-size: 9.5pt;
+  line-height: 1.38;
+}
+
+.book-chapters-hours {
+  --book-time-width: 4.1em;
+}
+
+.book-chapters-columns {
+  columns: 2;
+  column-gap: 1.55em;
+}
+
+.book-chapter {
+  display: grid;
+  grid-template-columns: var(--book-time-width) 1fr var(--book-length-width);
+  column-gap: 0.5em;
+  margin: 0 0 0.38em;
+  break-inside: avoid;
+}
+
+.book-chapter-time,
+.book-chapter-duration {
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 7.5pt;
+  font-variant-numeric: tabular-nums;
+  color: #57606a;
+  padding-top: 0.16em;
+}
+
+.book-chapter-time {
+  text-align: right;
+}
+
+.book-chapter-duration {
+  text-align: right;
+}
+
+.book-chapter-credit {
+  color: #737c87;
+  font-size: 8.5pt;
+  font-style: italic;
+}
+
+.book-chapter-part {
+  display: block;
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 7.5pt;
+  font-weight: 600;
+  font-variant-caps: small-caps;
+  letter-spacing: 0.07em;
+  color: #57606a;
+  border-top: 0.5pt solid #d0d7de;
+  padding-top: 0.55em;
+  margin: 0.8em 0 0.45em;
+}
+
+.book-overview {
+  font-size: 10pt;
+  line-height: 1.5;
+}
+
+.book-overview .book-section-label {
+  margin-top: 0;
+}
+
+.book-footer {
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 7.5pt;
+  color: #57606a;
+  border-top: 0.5pt solid #d0d7de;
+  padding-top: 0.6em;
+  margin-top: 1.8em;
+}
+
+.book-footer p {
+  margin: 0;
+}
+
 .article-body .transcript-time a {
   color: #2b4c7e;
   border-bottom: none;
