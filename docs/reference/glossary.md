@@ -926,6 +926,11 @@ nested note bullets. A checkbox or numbered item beneath it is an ordinary check
 list, never a req. [Event Task](#event-task) description bullets are note bullets. A note bullet
 never carries `#task`.
 
+On record note bullets, the exact lowercase tag `#hide` stays in the authored
+record but hides that note subtree from album tracks and reading editions. It
+does not make the bullet a task or a task-type marker; the record remains the
+place to read the note.
+
 **Display.** Inside a task block, Obsidian's default dot belongs to note bullets alone;
 every other row wears its own mark (checkbox, req diamond, drawer tray, link and log
 glyphs, the log-row tick). The dot means every Bob writer treats the line as a note, so

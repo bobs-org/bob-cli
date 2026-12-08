@@ -1153,6 +1153,10 @@ put. `capture-parse` and `bob capture --dry-run` show the same planned
 Markdown that commit writes. For a healthy album, `Blaze @eat` refuses with
 `album_holds_no_tasks` and teaches `@eat/`.
 
+On a record note bullet, the exact lowercase `#hide` tag is preserved as
+note text for hidden-note projections. It is not a task type; every other
+task marker outside field values remains refused.
+
 Capture plans created records' walk lines from the final batch overlay. It
 stages each created record and only the pre-existing neighbours whose lines
 change in the same guarded transaction; capture record updates do not stage

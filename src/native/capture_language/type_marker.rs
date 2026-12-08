@@ -337,7 +337,14 @@ pub(crate) fn completion_at_raw(
             .iter()
             .any(|line| cursor >= line.raw.start && cursor <= line.raw.end)
     })?;
-    completion_at(item, cursor)
+    let completion = completion_at(item, cursor)?;
+    if super::record::is_record_hide_tag_candidate(
+        item,
+        (completion.span.start, completion.span.end),
+    ) {
+        return None;
+    }
+    Some(completion)
 }
 
 fn decoded_completion_query(

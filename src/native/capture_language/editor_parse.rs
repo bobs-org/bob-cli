@@ -3545,7 +3545,13 @@ fn parse_editor_item_singleton_with_target_run<'a>(
     if let Some(outcome) = parse_editor_task_goto_item(item) {
         return outcome;
     }
-    let occurrences = super::type_marker::collect_item(item);
+    let hidden_note_tag_spans =
+        super::record::record_note_hide_tag_spans(item, options.record_policy);
+    let mut occurrences = super::type_marker::collect_item(item);
+    occurrences.retain(|occurrence| {
+        let span = occurrence.span();
+        !hidden_note_tag_spans.contains(&(span.start, span.end))
+    });
     let type_masked_source =
         super::type_marker::masked_source(item, &occurrences);
     let type_masked_item =

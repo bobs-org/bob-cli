@@ -1428,6 +1428,12 @@ fn refuse_record_markers(
             if in_field_values(field_value_ranges, span) {
                 continue;
             }
+            if marker.name == "hide"
+                && is_exact_hide_tag(item.source, span)
+                && record_note_line_contains(claim, span)
+            {
+                continue;
+            }
             return Some(unsupported(format!("#{}", marker.name), Some(span)));
         }
     }
@@ -1580,6 +1586,102 @@ fn refuse_record_markers(
         }
     }
     None
+}
+
+/// `#hide` is prose on a record note line, not a task-type marker. Keep the
+/// exception pinned to the complete Tasks-style tag and a parsed note line.
+fn is_exact_hide_tag(source: &str, span: (usize, usize)) -> bool {
+    if source.get(span.0..span.1) != Some("#hide") {
+        return false;
+    }
+    let left = source[..span.0].chars().next_back();
+    let right = source[span.1..].chars().next();
+    left.is_none_or(|ch| ch.is_whitespace() || matches!(ch, '(' | '[' | '{'))
+        && right.is_none_or(|ch| {
+            ch.is_whitespace()
+                || matches!(
+                    ch,
+                    ']' | ')' | '}' | ':' | '.' | ',' | ';' | '!' | '?'
+                )
+        })
+}
+
+fn record_note_line_contains(
+    claim: &RecordNoteIntent,
+    span: (usize, usize),
+) -> bool {
+    fn contains(lines: &[RecordNoteLine], span: (usize, usize)) -> bool {
+        lines.iter().any(|line| {
+            line.range.0 <= span.0 && span.1 <= line.range.1
+                || contains(&line.children, span)
+        })
+    }
+    claim.notes.iter().any(|group| contains(&group.lines, span))
+}
+
+/// Whether the cursor is on an exact `#hide` token in a bullet belonging to
+/// a syntactic record route. Completion uses this before a vault policy is
+/// available; execution still validates the route and note structure above.
+pub(crate) fn is_record_hide_tag_candidate(
+    item: &CaptureItem<'_>,
+    span: (usize, usize),
+) -> bool {
+    if !is_exact_hide_tag(item.source, span) {
+        return false;
+    }
+    let Some(parent) = item.lines.first() else {
+        return false;
+    };
+    if find_record_route_token(parent.raw.text, parent.raw.start).is_none() {
+        return false;
+    }
+    item.lines.iter().skip(1).any(|line| {
+        let text = line.raw.text.trim_start();
+        line.raw.start <= span.0
+            && span.1 <= line.raw.end
+            && (text.starts_with("- ") || text.starts_with("* "))
+            && !text.starts_with("- **")
+            && !text.contains("::")
+    })
+}
+
+pub(crate) fn record_note_hide_tag_spans(
+    item: &CaptureItem<'_>,
+    policy: Option<&RecordRoutePolicy>,
+) -> Vec<(usize, usize)> {
+    let occurrences = super::type_marker::collect_item(item);
+    if !occurrences.iter().any(|occurrence| {
+        matches!(
+            occurrence,
+            super::type_marker::TypeMarkerOccurrence::Complete(marker)
+                if marker.name == "hide"
+                    && is_exact_hide_tag(
+                        item.source,
+                        (marker.span.start, marker.span.end),
+                    )
+        )
+    }) {
+        return Vec::new();
+    }
+    let Some(RecordClaim::Note(claim)) = classify_record_item(item, policy)
+    else {
+        return Vec::new();
+    };
+    occurrences
+        .iter()
+        .filter_map(|occurrence| {
+            let super::type_marker::TypeMarkerOccurrence::Complete(marker) =
+                occurrence
+            else {
+                return None;
+            };
+            let span = (marker.span.start, marker.span.end);
+            (marker.name == "hide"
+                && is_exact_hide_tag(item.source, span)
+                && record_note_line_contains(&claim, span))
+            .then_some(span)
+        })
+        .collect()
 }
 
 /// Mask template directives inside fields of configured record items before

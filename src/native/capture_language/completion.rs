@@ -2433,6 +2433,14 @@ pub(crate) fn completion_field_at_with(
     let masked_item;
     let (item, line) = {
         if let Some(marker) = super::type_marker::completion_at(item, cursor) {
+            if super::record::is_record_hide_tag_candidate(
+                item,
+                (marker.span.start, marker.span.end),
+            ) {
+                // `#hide` on a record note is authored note text. It must
+                // not open the task-type picker or unique-prefix expansion.
+                return None;
+            }
             return Some(CompletionField {
                 context: CompletionContext::TaskType,
                 route: None,

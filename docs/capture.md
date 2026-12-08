@@ -7623,9 +7623,11 @@ record's parent line files clipboard rows into `## Notes`; on a note bullet it
 nests rows under that note, and a note bullet containing only `%c` is a slot the
 rows replace. A bold section header files its clipboard rows under that
 `## <Section>`. `--clip` behaves like parent-line `%c`. Clipboard checkbox rows
-are escaped so imported content stays inert. Other task markers outside field
-values (`#TYPE`, `%s<N>`, `%p<N>`, `%n`, `%l`, `&`, `*`, `~`, `!`, `+`, `:`,
-session operators, task-ID bullets) refuse with `record_marker_unsupported`.
+are escaped so imported content stays inert. On a record note bullet, the exact
+lowercase tag `#hide` stays as note text and is not offered as a task type.
+Other task markers outside field values (`#TYPE`, `%s<N>`, `%p<N>`, `%n`,
+`%l`, `&`, `*`, `~`, `!`, `+`, `:`, session operators, task-ID bullets)
+refuse with `record_marker_unsupported`.
 
 A duplicate create refusal (`record_exists`) offers one `Add to it` rewrite
 when the colliding path resolves to exactly one existing or earlier staged

@@ -600,6 +600,66 @@ fn marker_families_refuse_outside_field_values() {
 }
 
 #[test]
+fn hide_is_accepted_only_as_a_whole_tag_on_record_note_lines() {
+    for raw in [
+        "@eat/ Ramen\n- Good broth #hide",
+        "@eat/ Ramen\n- Good broth\n  - Why: #hide",
+    ] {
+        let parsed =
+            strict(raw).expect("#hide is note text on record note lines");
+        let CaptureKind::RecordNote { intent } = parsed.kind else {
+            panic!("not a record note: {parsed:?}");
+        };
+        assert!(intent.notes[0].lines[0].text.contains("#hide"));
+    }
+
+    for raw in [
+        "@eat/ #hide Ramen",
+        "@eat/ Ramen\n- Good broth #hidden",
+        "@eat/ Ramen\n- Good broth #hide/x",
+        "@eat/ Ramen\n- Good broth #hide-x",
+    ] {
+        let error = strict(raw).expect_err("other task markers still refuse");
+        assert!(error.contains("task marker"), "{raw}: {error}");
+    }
+
+    let escaped = strict("@eat/ Ramen\n- Literal \\#hide")
+        .expect("escaped marker remains literal prose");
+    let CaptureKind::RecordNote { intent } = escaped.kind else {
+        panic!("not a record note: {escaped:?}");
+    };
+    assert!(intent.notes[0].lines[0].text.contains("\\#hide"));
+}
+
+#[test]
+fn record_hide_note_tags_are_not_task_type_spans_or_completions() {
+    let raw = "@eat/ Ramen\n- Good broth #hide";
+    let parsed = editor_parse(raw);
+    assert_eq!(parsed.mode, EditorMode::RecordNote);
+    assert!(parsed.diagnostics.is_empty(), "{parsed:?}");
+    assert!(!parsed
+        .spans
+        .iter()
+        .any(|span| span.kind == SpanKind::TaskType));
+    assert!(
+        completion_field_at(raw, raw.len()).is_none(),
+        "#hide must not open task type completion"
+    );
+    assert!(
+        task_type_completion_at(raw, raw.len()).is_none(),
+        "#hide must not produce a task type expansion candidate"
+    );
+
+    let update = strict("@eat/ramen_nagi\n- Keep this #hide")
+        .expect("record update note accepts #hide");
+    let CaptureKind::RecordNote { intent } = update.kind else {
+        panic!("not a record update: {update:?}");
+    };
+    assert_eq!(intent.action, super::super::record::RecordAction::Update);
+    assert!(intent.notes[0].lines[0].text.contains("#hide"));
+}
+
+#[test]
 fn field_values_stay_opaque() {
     let parsed = strict(
         "@eat/ Ramen\n- note:: had #dinner with %s3 and %p2 %c &x:y ~z http://x [[Wikilink]] :link ^id +q =3 x2",
