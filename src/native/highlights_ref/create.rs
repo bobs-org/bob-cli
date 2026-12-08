@@ -41,7 +41,7 @@ use super::{
     PdfInfo, RenamedFrom, Result, TargetPlan, TargetWorkflow, COMMAND_NAME,
 };
 use super::{sources as sources_mod, target as target_mod};
-use super::{FIELD_CAPTURED, FIELD_SOURCE_NOTE};
+use super::{FIELD_CAPTURED, FIELD_HIDDEN_NOTES, FIELD_SOURCE_NOTE};
 use crate::native::style::Styler;
 
 pub(super) mod audiobook_route;
@@ -323,6 +323,7 @@ struct CreatePlan {
     source_note: Option<String>,
     source_markdown: Option<String>,
     captured: Option<String>,
+    hidden_notes: Option<usize>,
     id: Option<String>,
     marker: String,
     audio: Option<AudioCopyPlan>,
@@ -2384,6 +2385,7 @@ fn overwrite_markdown(
         source_note: None,
         source_markdown: Some(markdown.clone()),
         captured: Some(super::note::capture_clock().stamp),
+        hidden_notes: None,
         id: Some(plan.member.stem.clone()),
         marker: String::new(),
         audio: None,
@@ -2525,6 +2527,10 @@ fn overwrite_vault_note(
         extras.push(("summary", MarkerValue::String(summary.clone())));
     }
     extras.push((FIELD_SOURCE_NOTE, MarkerValue::String(source_note.clone())));
+    if let Some(count) = stamped_hidden_notes(&snapshot) {
+        extras
+            .push((FIELD_HIDDEN_NOTES, MarkerValue::Number(count.to_string())));
+    }
     let info = PdfInfo {
         title: Some(title.clone()),
         author: author.clone(),
@@ -2574,6 +2580,7 @@ fn overwrite_vault_note(
             source_note: Some(source_note.clone()),
             source_markdown: Some(snapshot.source_markdown.clone()),
             captured: Some(super::note::capture_clock().stamp),
+            hidden_notes: stamped_hidden_notes(&snapshot),
             id: Some(plan.member.stem.clone()),
             marker: String::new(),
             audio: None,
@@ -3082,6 +3089,7 @@ fn create_vault_note_route(
     let author = options.author.clone().filter(|value| !value.is_empty());
     let published = options.published.clone().filter(|value| !value.is_empty());
     let summary = vault_note_summary(&snapshot);
+    let hidden_notes = stamped_hidden_notes(&snapshot);
     let marker = compose_markdown_marker(
         &options.status,
         &options.parent,
@@ -3093,6 +3101,7 @@ fn create_vault_note_route(
         Some(&source_note),
         Some(&clock_stamp),
         false,
+        hidden_notes,
     )?;
     let audio = plan_audio_copy(
         config,
@@ -3118,6 +3127,7 @@ fn create_vault_note_route(
         source_note: Some(source_note),
         source_markdown: Some(snapshot.source_markdown.clone()),
         captured: Some(clock_stamp),
+        hidden_notes,
         id,
         marker,
         audio,
@@ -6067,6 +6077,7 @@ fn plan_markdown(
         None,
         Some(&clock.stamp),
         false,
+        None,
     )?;
 
     let audio =
@@ -6089,6 +6100,7 @@ fn plan_markdown(
         source_note: None,
         source_markdown: Some(markdown),
         captured: Some(clock.stamp),
+        hidden_notes: None,
         id,
         marker,
         audio,
@@ -6147,6 +6159,7 @@ fn compose_markdown_marker(
     source_note: Option<&str>,
     captured: Option<&str>,
     return_links: bool,
+    hidden_notes: Option<usize>,
 ) -> Result<String> {
     let mut extras: Vec<(&str, MarkerValue)> = Vec::new();
     if let Some(author) = author.filter(|value| !value.is_empty()) {
@@ -6170,6 +6183,10 @@ fn compose_markdown_marker(
     }
     if return_links {
         extras.push(("return_links", MarkerValue::Bool(true)));
+    }
+    if let Some(count) = hidden_notes {
+        extras
+            .push((FIELD_HIDDEN_NOTES, MarkerValue::Number(count.to_string())));
     }
     compose_marker(
         status,
@@ -6213,7 +6230,16 @@ fn stamp_marker_for_outcome(
         plan.source_note.as_deref(),
         plan.captured.as_deref(),
         true,
+        plan.hidden_notes,
     )
+}
+
+/// Marker extra for the edition total, only when hiding actually ran.
+fn stamped_hidden_notes(
+    snapshot: &note_snapshot::SnapshotPlan,
+) -> Option<usize> {
+    let album = snapshot.album.as_ref()?;
+    (!album.show_hidden && album.hidden_notes > 0).then_some(album.hidden_notes)
 }
 
 fn derive_marker_id(source: &Path) -> Result<String> {
@@ -6879,7 +6905,7 @@ fn print_plan(
 mod tests {
     use super::super::{
         parse_marker_with_normalization, stamp_and_install, MarkerValue,
-        FIELD_ID,
+        FIELD_HIDDEN_NOTES, FIELD_ID,
     };
     use super::*;
 
@@ -7123,6 +7149,7 @@ mod tests {
             None,
             Some("2026-10-16T12:00-0400"),
             false,
+            None,
         )
         .expect("compose marker");
         let published_pos = marker
@@ -7220,6 +7247,7 @@ mod tests {
             None,
             Some("2026-10-16T12:00-0400"),
             false,
+            None,
         )
         .expect("compose marker");
         let captured_pos = marker
@@ -7245,6 +7273,112 @@ mod tests {
         assert_eq!(
             parsed.projection.get("captured"),
             Some(&MarkerValue::String("2026-10-16T12:00-0400".to_string()))
+        );
+    }
+
+    #[test]
+    fn markdown_marker_carries_hidden_notes_after_return_links() {
+        let marker = compose_markdown_marker(
+            "ready",
+            "sase",
+            "Report",
+            Some("report"),
+            None,
+            None,
+            None,
+            Some("eat"),
+            Some("2026-10-16T12:00-0400"),
+            true,
+            Some(2),
+        )
+        .expect("compose marker");
+        let links_pos = marker
+            .find("- return_links: true")
+            .expect("return_links line");
+        let hidden_pos =
+            marker.find("- hidden_notes: 2").expect("hidden_notes line");
+        assert!(
+            links_pos < hidden_pos,
+            "hidden_notes follows return_links per MARKER_EXTRA_ORDER: {marker}"
+        );
+        let parsed =
+            parse_marker_with_normalization(&marker).expect("parse marker");
+        assert_eq!(
+            parsed.projection.get(FIELD_HIDDEN_NOTES),
+            Some(&MarkerValue::Number("2".to_string()))
+        );
+        let omitted = compose_markdown_marker(
+            "ready",
+            "sase",
+            "Report",
+            Some("report"),
+            None,
+            None,
+            None,
+            Some("eat"),
+            Some("2026-10-16T12:00-0400"),
+            false,
+            None,
+        )
+        .expect("compose marker without hidden notes");
+        assert!(
+            !omitted.contains("hidden_notes"),
+            "zero or unhidden editions omit the extra: {omitted}"
+        );
+    }
+
+    #[test]
+    fn stamp_marker_for_outcome_keeps_hidden_notes() {
+        let temp = TempDir::new("stamp-marker-keeps-hidden-notes");
+        let source = temp.path.join("report.md");
+        fs::write(&source, "# Report\n").expect("write source");
+        let mut plan = plan_create(&config(&temp.path), &source, &options())
+            .expect("plan");
+        plan.hidden_notes = Some(3);
+        plan.marker = compose_markdown_marker(
+            "ready",
+            "mac_inbox",
+            &plan.title,
+            plan.id.as_deref(),
+            None,
+            None,
+            None,
+            None,
+            plan.captured.as_deref(),
+            false,
+            Some(3),
+        )
+        .expect("planned marker");
+        assert!(
+            plan.marker.contains("- hidden_notes: 3\n"),
+            "planned marker carries hidden_notes: {}",
+            plan.marker
+        );
+        let outcome = super::super::return_links::ReportOutcome::Report(
+            super::super::return_links::Report {
+                version: 1,
+                enabled: true,
+                prefix: "bob:ret:".to_string(),
+                paired: 2,
+                targets: 1,
+                untagged: 0,
+                github: 0,
+                dead: Vec::new(),
+                duplicates: Vec::new(),
+            },
+        );
+        let stamped = stamp_marker_for_outcome(&plan, &options(), &outcome)
+            .expect("stamp marker");
+        assert!(
+            stamped.contains("- hidden_notes: 3\n"),
+            "recompose keeps hidden_notes: {stamped}"
+        );
+        assert!(stamped.contains("- return_links: true\n"), "{stamped}");
+        let links_pos = stamped.find("return_links").expect("return_links");
+        let hidden_pos = stamped.find("hidden_notes").expect("hidden_notes");
+        assert!(
+            links_pos < hidden_pos,
+            "hidden_notes still follows return_links: {stamped}"
         );
     }
 
@@ -7799,6 +7933,7 @@ mod tests {
             source_note: None,
             source_markdown: Some(LONE_H1_SOURCE.to_string()),
             captured: None,
+            hidden_notes: None,
             id: None,
             marker: compose_marker(
                 "ready",
@@ -7991,6 +8126,7 @@ mod tests {
             source_note: None,
             source_markdown: Some("# Report".to_string()),
             captured: None,
+            hidden_notes: None,
             id: None,
             marker: compose_marker(
                 "ready",
@@ -8302,6 +8438,7 @@ mod tests {
             source_note: None,
             source_markdown: Some(source.clone()),
             captured: None,
+            hidden_notes: None,
             id: None,
             marker: compose_marker(
                 "ready",
@@ -8527,6 +8664,7 @@ mod tests {
             source_note: None,
             source_markdown: Some(mermaid_markdown()),
             captured: None,
+            hidden_notes: None,
             id: None,
             marker: compose_marker(
                 "ready",

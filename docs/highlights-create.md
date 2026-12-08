@@ -661,7 +661,10 @@ one link ink (`#2F5E96`); the TOC stays black. Existing PDFs gain the feature
 only when re-rendered. When a render pairs links, bob stamps
 `return_links: true` so `bob ref sync` can keep exports clean. Dry runs
 preview the planned marker without `return_links`; the flag is added only
-after an actual render pairs a link.
+after an actual render pairs a link. Album, track, and record editions
+that hide notes also stamp `hidden_notes: N` after `return_links` when
+N > 0; `-U/--show-hidden` and an overwrite after the tags are gone omit
+it, so a later scan cannot leave a stale count on the reference note.
 
 ## Tables
 

@@ -2884,7 +2884,7 @@ mod tests {
     #[test]
     fn note_local_frontmatter_keeps_created_lineage_and_custom_fields() {
         let parsed = frontmatter::parse_note(
-            "---\ntitle: Old\ncreated: 2026-01-01\nearlier:\n  - [[ref/papers/old]]\nrecaptured: 2026-01-02\ncustom:\n  keep: yes\nhighlights_marker_hash: deadbeef\n---\nbody\n",
+            "---\ntitle: Old\nhidden_notes: 4\ncreated: 2026-01-01\nearlier:\n  - [[ref/papers/old]]\nrecaptured: 2026-01-02\ncustom:\n  keep: yes\nhighlights_marker_hash: deadbeef\n---\nbody\n",
         );
         let entries = with_recaptured(
             retain_note_local_frontmatter(parsed.frontmatter, false),
@@ -2902,6 +2902,7 @@ mod tests {
         assert!(note.contains("recaptured: 2026-02-03"));
         assert!(!note.contains("highlights_marker_hash"));
         assert!(!note.contains("title: Old"));
+        assert!(!note.contains("hidden_notes"));
     }
 
     #[test]

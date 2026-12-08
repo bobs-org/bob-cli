@@ -609,7 +609,7 @@ base.
 
 Standard synced user fields are `status`, `parent`, `title`, `id`, `research`,
 `aliases`, `topics`, `source_url`, `source_note`, `author`, `published`,
-`captured`, and `return_links`. `source_note` is the canonical source vault
+`captured`, `return_links`, and `hidden_notes`. `source_note` is the canonical source vault
 route for note snapshots. `id` is ordinary
 user frontmatter for the basename-derived source identifier and does not
 require `highlights_marker_fields`. Existing `research` values remain legacy
@@ -620,7 +620,11 @@ readers accept legacy date-only values. Like the other provenance fields it
 is omitted rather than written wrong. `return_links` is stamped `true` by
 `bob ref create` when a Markdown render actually pairs return links, so
 `bob ref sync` knows to keep their tag glyphs and return pills out of synced
-highlight text; it never needs `highlights_marker_fields`.
+highlight text; it never needs `highlights_marker_fields`. `hidden_notes` is
+the count of `#hide` note roots the edition left out (see
+[Hidden notes](records.md#hidden-notes)); it is stamped only when hiding
+applied and N > 0, projects without an unknown-field warning, and drops
+on `-f overwrite -U` or once the tags are gone.
 
 Every new reference note also records a note-local `created` field stamped
 from the writing invocation's clock (`BOB_NOW` overrides it for testing):

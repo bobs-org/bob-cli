@@ -464,6 +464,96 @@ fn album_real_create_installs_pdf_with_shown_line() {
 }
 
 #[test]
+fn album_real_create_stamps_hidden_notes_and_show_hidden_omits_it() {
+    let pandoc_available = std::process::Command::new("pandoc")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    let xelatex_available = std::process::Command::new("xelatex")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !pandoc_available || !xelatex_available {
+        eprintln!(
+            "skipping album hidden_notes stamp test: pandoc and xelatex are required"
+        );
+        return;
+    }
+    let temp = TempDir::new("bob-cli-album-hidden-notes-stamp");
+    let vault = temp.path().join("vault");
+    album_vault(&vault);
+    write(
+        &vault.join("eat/a.md"),
+        concat!(
+            "---\ntitle: Alpha\nparent: \"[[eat]]\"\nstatus: to_try\n",
+            "claim: Alpha claim is long enough to count as featured prose for the card layout test fixture.\n---\n",
+            "Body for alpha.\n\n",
+            "- keep me\n",
+            "- Rec parent #hide\n",
+            "  - Why: because\n",
+        ),
+    );
+    if skip_if_missing_note_profile_packages(
+        &vault,
+        "album hidden_notes stamp test",
+    ) {
+        return;
+    }
+
+    let marker_of = |pdf: &std::path::Path| {
+        let marker_output = bob_command()
+            .arg("highlights")
+            .arg("marker")
+            .arg(pdf)
+            .arg("-b")
+            .arg(&vault)
+            .output()
+            .expect("inspect created PDF marker");
+        assert_success(&marker_output);
+        stdout(&marker_output)
+    };
+
+    let hidden_pdf = temp.path().join("eat-hidden.pdf");
+    let hidden = bob_command()
+        .arg("highlights")
+        .arg("create")
+        .arg("eat")
+        .arg("-o")
+        .arg(&hidden_pdf)
+        .arg("-b")
+        .arg(&vault)
+        .env("BOB_NOW", "2026-10-16 12:00:00")
+        .output()
+        .expect("album create with hidden notes");
+    assert_success(&hidden);
+    let hidden_marker = marker_of(&hidden_pdf);
+    assert!(
+        hidden_marker.contains("- hidden_notes: 1\n"),
+        "hiding stamps the edition total on -o:\n{hidden_marker}"
+    );
+
+    let shown_pdf = temp.path().join("eat-shown.pdf");
+    let shown = bob_command()
+        .arg("highlights")
+        .arg("create")
+        .arg("eat")
+        .arg("-U")
+        .arg("-o")
+        .arg(&shown_pdf)
+        .arg("-b")
+        .arg(&vault)
+        .env("BOB_NOW", "2026-10-16 12:00:00")
+        .output()
+        .expect("album create -U");
+    assert_success(&shown);
+    let shown_marker = marker_of(&shown_pdf);
+    assert!(
+        !shown_marker.contains("hidden_notes"),
+        "-U omits hidden_notes:\n{shown_marker}"
+    );
+}
+
+#[test]
 fn record_real_create_installs_pdf_with_own_destination() {
     let pandoc_available = std::process::Command::new("pandoc")
         .arg("--version")

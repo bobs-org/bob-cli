@@ -275,6 +275,7 @@ const PIPELINE_FIELDS: &[&str] = &[
 
 const FIELD_CAPTURED: &str = "captured";
 const FIELD_RETURN_LINKS: &str = "return_links";
+const FIELD_HIDDEN_NOTES: &str = "hidden_notes";
 const COMMON_USER_FIELDS: &[&str] = &[
     FIELD_PARENT,
     "title",
@@ -289,6 +290,7 @@ const COMMON_USER_FIELDS: &[&str] = &[
     "summary",
     FIELD_CAPTURED,
     FIELD_RETURN_LINKS,
+    FIELD_HIDDEN_NOTES,
 ];
 
 /// A bare `bob ref jobs` (or bare flags) lists: rewrite to

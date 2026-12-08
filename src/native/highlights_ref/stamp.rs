@@ -77,6 +77,7 @@ pub(super) const MARKER_EXTRA_ORDER: &[&str] = &[
     "summary",
     "captured",
     "return_links",
+    FIELD_HIDDEN_NOTES,
 ];
 
 /// Existing names and ids that a default target must not duplicate.
@@ -869,9 +870,10 @@ pub(super) fn validate_ref_type(ref_type: &str) -> Result<()> {
 
 /// Compose a page-1 marker with the required keys plus the optional
 /// provenance extras (`source_url`, `author`, `published`, `captured`,
-/// `return_links`). Extras are inserted in [`MARKER_EXTRA_ORDER`] order;
-/// empty strings are skipped. Values keep their [`MarkerValue`] shape so
-/// `return_links` rides as a boolean and renders as `- return_links: true`.
+/// `return_links`, `hidden_notes`). Extras are inserted in
+/// [`MARKER_EXTRA_ORDER`] order; empty strings are skipped. Values keep
+/// their [`MarkerValue`] shape so `return_links` rides as a boolean and
+/// `hidden_notes` as a number.
 pub(super) fn compose_marker(
     status: &str,
     parent: &str,
@@ -2066,6 +2068,42 @@ mod tests {
         assert_eq!(
             MarkerValue::Bool(true).as_frontmatter_value(),
             "true".to_string()
+        );
+    }
+
+    #[test]
+    fn marker_hidden_notes_key_orders_after_return_links_and_round_trips() {
+        let marker = compose_marker(
+            "ready",
+            "obsidian_ref",
+            "Report",
+            None,
+            &[
+                ("captured", MarkerValue::String("2026-10-01".to_string())),
+                ("return_links", MarkerValue::Bool(true)),
+                (FIELD_HIDDEN_NOTES, MarkerValue::Number("3".to_string())),
+            ],
+        )
+        .expect("marker");
+        assert_eq!(
+            marker,
+            "- status: ready\n\
+             - parent: obsidian_ref\n\
+             - title: Report\n\
+             - captured: 2026-10-01\n\
+             - return_links: true\n\
+             - hidden_notes: 3\n"
+        );
+        let parsed = parse_marker_with_normalization(&marker).expect("marker");
+        assert_eq!(
+            parsed.projection.get(FIELD_HIDDEN_NOTES),
+            Some(&MarkerValue::Number("3".to_string()))
+        );
+        assert!(is_standard_user_field(FIELD_HIDDEN_NOTES));
+        assert!(unknown_synced_fields(&parsed.projection).is_empty());
+        assert_eq!(
+            MarkerValue::Number("3".to_string()).as_frontmatter_value(),
+            "3".to_string()
         );
     }
 

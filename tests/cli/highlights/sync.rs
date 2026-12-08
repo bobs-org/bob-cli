@@ -227,6 +227,67 @@ fn highlights_ref_sync_creates_note_frontmatter_from_marker_pdf_note() {
 }
 
 #[test]
+fn highlights_ref_sync_projects_hidden_notes_and_survives_rescan() {
+    let temp = TempDir::new("bob-cli-highlights-ref-hidden-notes");
+    let vault = temp.path().join("vault");
+    let pdf = vault.join("lib/notes/eat_261016.pdf");
+    let note = vault.join("ref/notes/eat_261016.md");
+    write_area_note(&vault.join("sase.md"), "SASE");
+    write_highlights_pdf(
+        &pdf,
+        concat!(
+            "- status: ready\n",
+            "- parent: sase\n",
+            "- title: Eat\n",
+            "- id: eat_261016\n",
+            "- source_note: eat\n",
+            "- captured: 2026-10-16T12:00-0400\n",
+            "- return_links: true\n",
+            "- hidden_notes: 2\n",
+        ),
+    );
+
+    let output = bob_command()
+        .arg("highlights")
+        .arg("sync")
+        .arg(&pdf)
+        .env("BOB_DIR", &vault)
+        .output()
+        .expect("sync hidden_notes marker");
+    assert_success(&output);
+    let contents = fs::read_to_string(&note).expect("read generated ref note");
+    assert!(
+        contents.contains("hidden_notes: 2\n"),
+        "scan projects hidden_notes without an unknown-field warning:\n{contents}"
+    );
+    assert!(
+        !contents.contains("highlights_marker_fields"),
+        "hidden_notes is a standard user field:\n{contents}"
+    );
+    let hidden_pos = contents.find("hidden_notes: 2\n").expect("hidden_notes");
+    if let Some(links_pos) = contents.find("return_links: true\n") {
+        assert!(
+            links_pos < hidden_pos,
+            "frontmatter keeps marker extra order:\n{contents}"
+        );
+    }
+
+    let output = bob_command()
+        .arg("highlights")
+        .arg("sync")
+        .arg(&pdf)
+        .env("BOB_DIR", &vault)
+        .output()
+        .expect("rescan hidden_notes");
+    assert_success(&output);
+    let repeat = fs::read_to_string(&note).expect("read rescan ref note");
+    assert!(
+        repeat.contains("hidden_notes: 2\n"),
+        "hidden_notes survives a rescan:\n{repeat}"
+    );
+}
+
+#[test]
 fn highlights_ref_sync_preserves_legacy_research_frontmatter() {
     let temp = TempDir::new("bob-cli-highlights-ref-legacy-research");
     let vault = temp.path().join("vault");
