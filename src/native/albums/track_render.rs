@@ -232,8 +232,7 @@ pub(crate) fn render_track_with_cache(
         numbered,
     };
     let mut counter = SectionCounter::new();
-    let lede = numbered && is_parent;
-    ctx.render_own_records(membership, 0, cache, &mut out, &mut counter, lede);
+    ctx.render_own_records(membership, 0, cache, &mut out, &mut counter);
     for child in children {
         ctx.render_section(child, 1, cache, &mut out, &mut counter);
     }
@@ -507,9 +506,9 @@ fn heading_at(level: usize, title: &str) -> String {
 /// Outline heading on a numbered page: prose-style number plus the N-T8
 /// escape, with the number preceding any emoji.
 ///
-/// `number` is `None` for lede records and past-H6 bold fallbacks, which
-/// still escape their titles. Unnumbered pages never call this helper, so
-/// they stay byte-identical.
+/// `number` is `None` only for past-H6 bold fallbacks, which still escape
+/// their titles. Unnumbered pages never call this helper, so they stay
+/// byte-identical.
 fn outline_heading(level: usize, title: &str, number: Option<&str>) -> String {
     let escaped = escape_leading_section_number(title.trim());
     let title = escaped.as_ref();
@@ -545,10 +544,9 @@ impl TrackRenderCtx<'_> {
         cache: &mut TrackBodyCache,
         out: &mut String,
         counter: &mut SectionCounter,
-        lede: bool,
     ) {
         for member in &membership.direct_members {
-            self.render_member(member, depth, cache, out, counter, lede);
+            self.render_member(member, depth, cache, out, counter);
         }
     }
 
@@ -596,7 +594,7 @@ impl TrackRenderCtx<'_> {
         if child.members.is_empty() {
             return;
         }
-        self.render_own_records(child, depth, cache, out, counter, false);
+        self.render_own_records(child, depth, cache, out, counter);
         for grandchild in grandchildren {
             self.render_section(grandchild, depth + 1, cache, out, counter);
         }
@@ -609,7 +607,6 @@ impl TrackRenderCtx<'_> {
         cache: &mut TrackBodyCache,
         out: &mut String,
         counter: &mut SectionCounter,
-        lede: bool,
     ) {
         let typed = classify_grouping_member_fields(
             member,
@@ -646,7 +643,7 @@ impl TrackRenderCtx<'_> {
         let level = 2 + depth;
         let raw_title = sanitize_walk_label(&member.title, &member.stem);
         let heading = if self.numbered {
-            if lede || level > 6 {
+            if level > 6 {
                 outline_heading(level, &raw_title, None)
             } else {
                 let number = counter.next(level - 1);
@@ -2890,17 +2887,16 @@ mod tests {
         );
         assert_render_contract(&what);
         assert!(what.contains("section_numbers: true\n"), "{what}");
-        // Lede stays unnumbered; sections count in outline order.
-        assert!(what.contains("\n## Breadth and Depth\n"), "{what}");
-        assert!(!what.contains("## 1. Breadth"), "{what}");
+        // Own records and sections share one page-local counter.
+        assert!(what.contains("\n## 1. Breadth and Depth\n"), "{what}");
         assert!(
-            what.contains("\n## 1. 📜 Prompt language (macros)\n"),
+            what.contains("\n## 2. 📜 Prompt language (macros)\n"),
             "{what}"
         );
-        assert!(what.contains("\n### 1.1 Agent Control Flow\n"), "{what}");
+        assert!(what.contains("\n### 2.1 Agent Control Flow\n"), "{what}");
         assert!(what.contains("\n#### Notes\n"), "{what}");
         // Empty stub keeps its slot.
-        assert!(what.contains("\n## 2. 🛠️ Tools + Compute\n"), "{what}");
+        assert!(what.contains("\n## 3. 🛠️ Tools + Compute\n"), "{what}");
         check_golden("chapter-what-numbered", &what);
         let macros = render_track(
             &declaration,
@@ -3027,12 +3023,88 @@ mod tests {
             &tracks,
             &records,
         );
-        // Own lede absent; B section is 1.; its two records share depth-2
-        // with no grandchildren yet.
+        // With no own records, the all-in-subtracks page still starts at 1.;
+        // B's records share depth-2 with no grandchildren yet.
         assert!(rendered.contains("\n## 1. B\n"), "{rendered}");
         assert!(rendered.contains("\n### 1.1 "), "{rendered}");
         assert!(rendered.contains("\n### 1.2 "), "{rendered}");
         assert!(!rendered.contains("## 1. Bee"), "{rendered}");
+    }
+
+    #[test]
+    fn numbered_parent_numbers_own_records_before_sections() {
+        let yaml = concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "title: Nested\n",
+            "record:\n",
+            "  noun: note\n",
+            "  label: Note\n",
+            "  plural: notes\n",
+            "  fields:\n",
+            "    section:\n",
+            "      label: Section\n",
+            "      numbered: true\n",
+            "      values:\n",
+            "        a: A\n",
+            "        b: {label: B, parent: a}\n",
+            "        c: {label: C, parent: b}\n",
+            "        d: {label: D, parent: a}\n",
+            "---\n",
+        );
+        let declaration = album(yaml, "nested.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let own_one = record(
+            "nested/own-one.md",
+            "Own One",
+            vec![("section", scalar("a"))],
+            None,
+        );
+        let own_two = record(
+            "nested/own-two.md",
+            "Own Two",
+            vec![("section", scalar("a"))],
+            None,
+        );
+        let child_record = record(
+            "nested/child.md",
+            "Child Record",
+            vec![("section", scalar("b"))],
+            None,
+        );
+        let grandchild_record = record(
+            "nested/grandchild.md",
+            "Grandchild Record",
+            vec![("section", scalar("c"))],
+            None,
+        );
+        let records = [own_one, own_two, child_record, grandchild_record];
+        let paths: Vec<String> =
+            records.iter().map(|record| record.path.clone()).collect();
+        let tracks = super::super::project_track_membership(
+            &declaration,
+            &[record_type.field("section").unwrap()],
+            &records,
+            &paths,
+        );
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            by_value(&tracks, "a"),
+            &HashMap::new(),
+            &tracks,
+            &records,
+        );
+        assert!(rendered.contains("\n## 1. Own One\n"), "{rendered}");
+        assert!(rendered.contains("\n## 2. Own Two\n"), "{rendered}");
+        assert!(rendered.contains("\n## 3. B\n"), "{rendered}");
+        assert!(rendered.contains("\n### 3.1 Child Record\n"), "{rendered}");
+        assert!(rendered.contains("\n### 3.2 C\n"), "{rendered}");
+        assert!(
+            rendered.contains("\n#### 3.2.1 Grandchild Record\n"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("\n## 4. D\n"), "{rendered}");
     }
 
     #[test]
@@ -3237,7 +3309,8 @@ mod tests {
             &records,
         );
         assert!(rendered.contains("section_numbers: true\n"), "{rendered}");
-        assert!(rendered.contains("## 1. B\n"), "{rendered}");
+        assert!(rendered.contains("## 1. Own\n"), "{rendered}");
+        assert!(rendered.contains("## 2. B\n"), "{rendered}");
         assert!(rendered.contains("**G**"), "{rendered}");
         assert!(!rendered.contains("#######"), "{rendered}");
         // Bold fallback carries no number.
@@ -3291,6 +3364,38 @@ mod tests {
             classify_track(Some(&numbered_rendered), &numbered_rendered),
             TrackState::Current
         );
+        // The old parent-lede writer left own records bare and numbered its
+        // child sections from one. Its valid trailer still classifies stale.
+        let (numbered_body, _) = numbered_rendered
+            .rsplit_once("<!-- bob:track v1 sha256:")
+            .expect("writer trailer");
+        let old_rule_body = numbered_body
+            .replace("\n## 1. Breadth and Depth\n", "\n## Breadth and Depth\n")
+            .replace(
+                "\n## 2. 📜 Prompt language (macros)\n",
+                "\n## 1. 📜 Prompt language (macros)\n",
+            )
+            .replace(
+                "\n## 3. 🛠️ Tools + Compute\n",
+                "\n## 2. 🛠️ Tools + Compute\n",
+            );
+        let old_rule_rendered = format!(
+            "{old_rule_body}<!-- bob:track v1 sha256:{} -->\n",
+            link_blind_digest(&old_rule_body)
+        );
+        assert_eq!(
+            classify_track(Some(&old_rule_rendered), &numbered_rendered),
+            TrackState::Stale
+        );
+        let second_render = render_track(
+            &numbered,
+            numbered_type,
+            by_value(&numbered_tracks, "what"),
+            &HashMap::new(),
+            &numbered_tracks,
+            &records,
+        );
+        assert_eq!(second_render, numbered_rendered);
         let edited = numbered_rendered.replacen("title:", "title: edited", 1);
         assert_eq!(
             classify_track(Some(&edited), &numbered_rendered),

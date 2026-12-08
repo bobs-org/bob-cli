@@ -7391,7 +7391,7 @@ mod tests {
             "generated section token appears: {latex}"
         );
         assert!(
-            latex.contains("1.1") && latex.contains("Agent Control Flow"),
+            latex.contains("2.1") && latex.contains("Agent Control Flow"),
             "generated record token appears once: {latex}"
         );
         assert_eq!(
@@ -7400,12 +7400,12 @@ mod tests {
             "heading plus contents: {latex}"
         );
         assert!(
-            latex.contains(r"\section*{Breadth and Depth}"),
-            "lede stays unnumbered: {latex}"
+            latex.contains(r"\section*{1. Breadth and Depth}"),
+            "own record prints its author token once: {latex}"
         );
         assert!(
-            !latex.contains(r"\section{Breadth and Depth}"),
-            "pandoc must not number the lede: {latex}"
+            !latex.contains(r"\section{1. Breadth and Depth}"),
+            "pandoc must not add a second number to the own record: {latex}"
         );
         assert!(
             latex.contains(r"\subsection*{Notes}"),

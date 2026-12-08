@@ -3600,7 +3600,10 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             panic!("pandoc failed: {output:?}");
         }
         let tex = fs::read_to_string(&out).expect("read TeX");
-        assert!(tex.contains("Lede Card"), "unnumbered lede: {tex}");
+        assert!(
+            tex.contains("Lede Card"),
+            "own record appears in TeX: {tex}"
+        );
         assert!(tex.contains("1. Introduction"), "literal title: {tex}");
         assert!(tex.contains("Macros"), "numbered section: {tex}");
         assert!(
@@ -3622,12 +3625,12 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             "body heading is not a numbered section: {tex}"
         );
         assert!(
-            tex.contains("1. Macros") && tex.contains("1.1"),
+            tex.contains("2. Macros") && tex.contains("2.1"),
             "contents labels carry the same tokens as headings: {tex}"
         );
         assert!(
-            !tex.contains("1. Lede Card"),
-            "lede stays unnumbered: {tex}"
+            tex.contains("1. Lede Card"),
+            "own record prints with its author number: {tex}"
         );
         assert!(
             !tex.contains("\\thesection"),

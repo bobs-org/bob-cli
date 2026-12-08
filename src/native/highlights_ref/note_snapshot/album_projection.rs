@@ -1134,9 +1134,8 @@ fn resolve_track_scope(
         &mut empty_groups,
     );
     let numbered = field.is_numbered();
-    let is_parent = !children.is_empty();
     let section_numbers = if numbered {
-        assign_track_section_numbers(&direct_members, &groups, is_parent)
+        assign_track_section_numbers(&direct_members, &groups)
     } else {
         TrackSectionNumbers::default()
     };
@@ -1162,17 +1161,14 @@ fn resolve_track_scope(
 fn assign_track_section_numbers(
     direct_members: &[String],
     groups: &[AlbumEditionGroup],
-    is_parent: bool,
 ) -> TrackSectionNumbers {
     let mut counter = SectionCounter::new();
     let mut numbers = TrackSectionNumbers::default();
-    if !is_parent {
-        for route in direct_members {
-            numbers.records.insert(
-                relative_member_route(route).to_lowercase(),
-                counter.next(1),
-            );
-        }
+    for route in direct_members {
+        numbers.records.insert(
+            relative_member_route(route).to_lowercase(),
+            counter.next(1),
+        );
     }
     assign_group_section_numbers(groups, 0, &mut counter, &mut numbers);
     numbers
@@ -4067,51 +4063,51 @@ mod tests {
         let edition = plan.projection.view.edition.as_ref().unwrap();
         assert_eq!(edition.kind, EditionKind::Track);
         assert_edition_matches_stored_tokens(&files, "section", "what", &plan);
-        let lede = edition
+        let own = edition
             .records
             .iter()
             .find(|record| record.route == "eat/r1")
-            .expect("lede record");
-        assert_eq!(lede.section_number, None);
-        assert_eq!(lede.title, "What Full");
+            .expect("own record");
+        assert_eq!(own.section_number.as_deref(), Some("2."));
+        assert_eq!(own.title, "What Full");
         let intro = edition
             .records
             .iter()
             .find(|record| record.route == "eat/r6")
-            .expect("token-shaped lede");
-        assert_eq!(intro.section_number, None);
+            .expect("token-shaped own record");
+        assert_eq!(intro.section_number.as_deref(), Some("1."));
         assert_eq!(intro.title, "1. Introduction");
         let macros = edition
             .groups
             .iter()
             .find(|group| group.value == "macros")
             .expect("macros");
-        assert_eq!(macros.section_number.as_deref(), Some("2."));
+        assert_eq!(macros.section_number.as_deref(), Some("5."));
         assert_eq!(macros.kicker, "2 zettels");
         let inner = macros
             .children
             .iter()
             .find(|group| group.value == "inner")
             .expect("inner");
-        assert_eq!(inner.section_number.as_deref(), Some("2.2"));
+        assert_eq!(inner.section_number.as_deref(), Some("5.2"));
         assert_eq!(inner.kicker, "📜 Macros › 1 zettels");
         let tools = edition
             .groups
             .iter()
             .find(|group| group.value == "tools")
             .expect("tools after empty gap and empty extra");
-        assert_eq!(tools.section_number.as_deref(), Some("4."));
+        assert_eq!(tools.section_number.as_deref(), Some("7."));
         assert!(!output.contains("kicker=\"Section "), "{output}");
         assert!(!output.contains(" › 1 of "), "{output}");
         assert!(!output.contains("grp-gap"), "{output}");
         assert!(!output.contains("grp-extra"), "{output}");
         assert!(output.contains("[Notes]{.bob-micro"));
         assert!(output.contains("[1\\. Setup]{.bob-micro"));
-        assert!(output.contains("# 2\\. 📜 Macros {#grp-macros"));
-        assert!(output.contains("## 4\\.1 1\\. Introduction {#rec-r5"));
-        assert!(!output.contains("4\\.1 1\\\\. Introduction"), "{output}");
-        assert!(output.contains("## What Full {#rec-r1 .bob-record"));
-        assert!(output.contains("## 1\\. Introduction {#rec-r6"));
+        assert!(output.contains("# 5\\. 📜 Macros {#grp-macros"));
+        assert!(output.contains("## 7\\.1 1\\. Introduction {#rec-r5"));
+        assert!(!output.contains("7\\.1 1\\\\. Introduction"), "{output}");
+        assert!(output.contains("## 2\\. What Full {#rec-r1 .bob-record"));
+        assert!(output.contains("## 1\\. 1\\. Introduction {#rec-r6"));
         assert!(output.contains("<#rec-r5>"));
         assert!(output.contains("<#grp-macros>"));
     }
@@ -4147,10 +4143,10 @@ mod tests {
             .expect("parent macros");
         let macros_edition = macros.projection.view.edition.as_ref().unwrap();
         let inner_edition = inner.projection.view.edition.as_ref().unwrap();
-        assert_eq!(parent_macros.section_number.as_deref(), Some("2."));
+        assert_eq!(parent_macros.section_number.as_deref(), Some("5."));
         assert_eq!(
             macros_edition.groups[0].section_number.as_deref(),
-            Some("1.")
+            Some("2.")
         );
         let inner_record = inner_edition
             .records
@@ -4162,10 +4158,10 @@ mod tests {
         assert!(!art_output.contains(".bob-group"), "{art_output}");
         assert!(!art_output.contains(".bob-record"), "{art_output}");
         assert!(
-            !parent_output.contains("## 1\\. What Full"),
+            parent_output.contains("## 2\\. What Full"),
             "{parent_output}"
         );
-        assert!(macros_output.contains("# 1\\. 🧩 Inner {#grp-inner"));
+        assert!(macros_output.contains("# 2\\. 🧩 Inner {#grp-inner"));
 
         let list_files = vec![
             (
@@ -4294,10 +4290,10 @@ mod tests {
             filtered_tools.section_number,
             unfiltered_tools.section_number
         );
-        assert_eq!(filtered_tools.section_number.as_deref(), Some("4."));
+        assert_eq!(filtered_tools.section_number.as_deref(), Some("7."));
         assert!(!tools_output.contains("What Full"), "{tools_output}");
         assert!(
-            tools_output.contains("4\\.1 1\\. Introduction"),
+            tools_output.contains("7\\.1 1\\. Introduction"),
             "{tools_output}"
         );
         let inner_edition = inner.projection.view.edition.as_ref().unwrap();
@@ -4306,16 +4302,16 @@ mod tests {
             .iter()
             .find(|group| group.value == "macros")
             .expect("macros ancestor remains");
-        assert_eq!(macros.section_number.as_deref(), Some("2."));
-        assert_eq!(macros.children[0].section_number.as_deref(), Some("2.2"));
+        assert_eq!(macros.section_number.as_deref(), Some("5."));
+        assert_eq!(macros.children[0].section_number.as_deref(), Some("5.2"));
         let inner_record = inner_edition
             .records
             .iter()
             .find(|record| record.route == "eat/r4")
             .expect("inner record");
-        assert_eq!(inner_record.section_number.as_deref(), Some("2.2.1"));
+        assert_eq!(inner_record.section_number.as_deref(), Some("5.2.1"));
         assert!(
-            inner_output.contains("2\\.2\\.1 Inner Card"),
+            inner_output.contains("5\\.2\\.1 Inner Card"),
             "{inner_output}"
         );
         assert_eq!(inner_edition.root_records.len(), 0);
@@ -4363,7 +4359,7 @@ mod tests {
             .iter()
             .find(|record| record.route == "eat/own")
             .expect("lede");
-        assert_eq!(own.section_number, None);
+        assert_eq!(own.section_number.as_deref(), Some("1."));
         fn deepest<'a>(groups: &'a [EditionGroup]) -> &'a EditionGroup {
             groups
                 .first()
@@ -4385,7 +4381,7 @@ mod tests {
             .find(|record| record.route == "eat/deep")
             .expect("past-H6 record");
         assert_eq!(deep_record.section_number, None);
-        assert!(output.contains("# 1\\. B {#grp-b"));
+        assert!(output.contains("# 2\\. B {#grp-b"));
         assert!(output.contains("Deep {#rec-deep"));
         assert!(!output.contains("1\\. Deep"), "{output}");
     }
@@ -4481,11 +4477,11 @@ mod tests {
         assert!(edition.contents);
         assert!(edition.records.len() >= 6);
         assert!(first.contains("::: {.bob-contents}"));
-        assert!(first.contains("[2\\. 📜 Macros](<#grp-macros>)"));
-        assert!(first.contains("[4\\.1 1\\. Introduction](<#rec-r5>)"));
-        assert!(first.contains("[1\\. Introduction](<#rec-r6>)"));
-        assert!(first.contains("# 2\\. 📜 Macros {#grp-macros"));
-        assert!(first.contains("## 4\\.1 1\\. Introduction {#rec-r5"));
+        assert!(first.contains("[5\\. 📜 Macros](<#grp-macros>)"));
+        assert!(first.contains("[7\\.1 1\\. Introduction](<#rec-r5>)"));
+        assert!(first.contains("[1\\. 1\\. Introduction](<#rec-r6>)"));
+        assert!(first.contains("# 5\\. 📜 Macros {#grp-macros"));
+        assert!(first.contains("## 7\\.1 1\\. Introduction {#rec-r5"));
         assert!(first.contains("obsidian://open?vault=VAULT&file=eat%2Fr5.md"));
 
         let mut off = files.clone();
@@ -4511,7 +4507,7 @@ mod tests {
             .iter()
             .all(|group| group.section_number.is_none()));
         assert!(off_output.contains("kicker=\"Section "), "{off_output}");
-        assert!(!off_output.contains("# 2\\. 📜 Macros"), "{off_output}");
+        assert!(!off_output.contains("# 5\\. 📜 Macros"), "{off_output}");
 
         let (album_output, album_plan) =
             project_fixture(files.clone(), "eat.md");
