@@ -1508,8 +1508,8 @@ fn select_family(
 }
 
 /// The URL-derived identity keys used for exact-set comparison: the
-/// `arxiv:`, `doi:`, and `raw:` aliases identify the same source and
-/// never split a family.
+/// `arxiv:`, `doi:`, `audible:`, and `raw:` aliases identify the same
+/// source and never split a family.
 fn comparison_keys(row: &RefRow) -> Vec<String> {
     let mut keys: Vec<String> = row
         .identity
@@ -1518,6 +1518,7 @@ fn comparison_keys(row: &RefRow) -> Vec<String> {
         .filter(|key| {
             !key.starts_with("arxiv:")
                 && !key.starts_with("doi:")
+                && !key.starts_with("audible:")
                 && !key.starts_with("raw:")
         })
         .cloned()

@@ -643,6 +643,9 @@ fn query_classification_table() {
         ("math.GT/0309136v2", QueryKind::Arxiv),
         ("10.48550/arXiv.1706.03762", QueryKind::Doi),
         ("doi:10.1234/abc-def", QueryKind::Doi),
+        ("audible:us:1250834384", QueryKind::Audible),
+        ("AUDIBLE:1250834384", QueryKind::Audible),
+        ("audible:uk:1473564956", QueryKind::Audible),
         ("ref/papers/x", QueryKind::Path),
         ("note.pdf", QueryKind::Path),
         ("ea_graph", QueryKind::Name),
@@ -796,6 +799,47 @@ fn spotify_spellings_share_one_identity_key() {
         );
     assert_eq!(stored_uri.keys, stored.keys);
     assert!(stored_uri.opaque.is_empty());
+}
+
+#[test]
+fn audible_spellings_share_canonical_and_audible_keys() {
+    // A tracking-parameter source and every spelling of the same book
+    // (slug, m. host, webplayer, lowercase ASIN) meet on the canonical
+    // key plus the stored `audible:<code>:<ASIN>` key; a different
+    // marketplace is a different book.
+    let stored = stored_identity(&[
+        "https://www.audible.com/pd/1250834384?source_code=x&pf_rd_p=y"
+            .to_string(),
+    ]);
+    assert_eq!(
+        stored.keys,
+        vec![
+            "https://www.audible.com/pd/1250834384",
+            "audible:us:1250834384",
+        ]
+    );
+    for query in [
+        "https://www.audible.com/pd/1250834384",
+        "https://www.audible.com/pd/Four-Thousand-Weeks/1250834384",
+        "https://m.audible.com/pd/1250834384",
+        "https://audible.com/pd/1250834384",
+        "https://www.audible.com/webplayer?asin=1250834384",
+        "https://www.audible.com/ac/x/1250834384",
+    ] {
+        let keys = url_query_keys(query);
+        assert!(
+            keys.iter()
+                .any(|key| key == "https://www.audible.com/pd/1250834384"),
+            "query {query} must look up the canonical key: {keys:?}"
+        );
+        assert!(
+            keys.iter().any(|key| key == "audible:us:1250834384"),
+            "query {query} must look up the audible key: {keys:?}"
+        );
+    }
+    // The UK edition is a different book.
+    let other = url_query_keys("https://www.audible.co.uk/pd/1473564956");
+    assert!(!other.iter().any(|key| stored.keys.contains(key)));
 }
 
 #[test]

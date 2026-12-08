@@ -2,6 +2,7 @@
 
 mod album_create;
 mod annotation_relation;
+mod audible;
 mod continuations;
 mod corpus_gate;
 mod create;

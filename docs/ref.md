@@ -286,9 +286,10 @@ Stable refusal codes include `unknown_reference`, `ambiguous_reference`,
 
 Stored values come from `source_url` then `url` (scalars or lists).
 HTTP(S) values key on the shared
-[URL dedupe key](highlights-clip.md#marker-fields-and-dedupe) (already arXiv-aware),
-plus `arxiv:<id>` for arXiv URLs (including `10.48550/arXiv.<id>` DOIs)
-and `doi:<doi>` for `doi.org` URLs. Values that fail validation use
+[URL dedupe key](highlights-clip.md#marker-fields-and-dedupe) (already arXiv-, Spotify-, and Audible-aware),
+plus `arxiv:<id>` for arXiv URLs (including `10.48550/arXiv.<id>` DOIs),
+`doi:<doi>` for `doi.org` URLs, and `audible:<code>:<ASIN>` for Audible
+book URLs. Values that fail validation use
 opaque `raw:` keys and earn an `opaque_url` diagnostic.
 
 Path-escape normalization applies to both stored URLs and lookup queries:
@@ -299,13 +300,17 @@ subdomains, and later `@` characters do not receive that alias. Matching
 does not rewrite the note's stored URLs.
 
 Queries classify in order: URL, arXiv ID (bare or `arxiv:`-prefixed),
-DOI (bare or `doi:`-prefixed), path (contains `/` or ends in
+DOI (bare or `doi:`-prefixed), Audible (`audible:<code>:<ASIN>` or
+`audible:<ASIN>`), path (contains `/` or ends in
 `.md`/`.pdf`), single token (note stem or frontmatter `id`), anything
 else (title). URL queries derive the same stored-side keys (the dedupe
 key plus `doi:`/`arxiv:` through the same DOI helpers, so a
-percent-encoded DOI URL matches too); bare and `doi:`-prefixed DOI
+percent-encoded DOI URL matches too, plus `audible:<code>:<ASIN>` for
+Audible book URLs); bare and `doi:`-prefixed DOI
 queries derive the `doi:` key plus the `arxiv:` key for arXiv DOIs, so
-one paper's twin notes both match in primary-match order. Title scoring
+one paper's twin notes both match in primary-match order. A bare
+`audible:<ASIN>` query expands across every marketplace, so either the
+US or the UK edition matches. Title scoring
 is Dice over normalized token sets (0-100, normalized equality is 100
 with kind `title_exact`); URL misses fall back to scoring their slug
 words as `slug_title`. At most 5 candidates are kept.
@@ -1398,6 +1403,16 @@ worker resolves. Both carry route hint `podcast`, and an episode's cleaned
 URL and dedupe key are `https://open.spotify.com/episode/<id>`. Shows,
 music, audiobooks, user pages, and other Spotify paths stay ordinary items,
 exactly like excluded hosts.
+
+Audible links are admitted only as one book: a `/pd/<ASIN>`,
+`/pd/<slug>/<ASIN>`, `/ac/…/<ASIN>`, or `/webplayer?asin=<ASIN>` link on
+any of the eleven marketplaces (`audible.com`, `audible.co.uk`,
+`audible.ca`, `audible.com.au`, `audible.de`, `audible.fr`,
+`audible.co.jp`, `audible.it`, `audible.es`, `audible.in`,
+`audible.com.br`), with an optional `www.` or `m.` prefix. Book links
+carry route hint `audiobook`, and every spelling records and dedupes as
+`https://www.<host>/pd/<ASIN>`. Other Audible paths and Amazon product
+pages stay ordinary items, exactly like excluded hosts.
 
 Policy lives under `highlights.url_routing` in `~/.config/bob/config.yml`
 (`BOB_CONFIG_FILE` overrides the file; `XDG_CONFIG_HOME` overrides its base):

@@ -6,7 +6,8 @@
 //! scheme/host, no `www.`, no default port, no trailing slash, sorted
 //! query) so the same article reached through two spellings dedupes.
 //! A Spotify entity link records and dedupes as its canonical
-//! `https://open.spotify.com/<kind>/<id>` (see `spotify.rs`).
+//! `https://open.spotify.com/<kind>/<id>` (see `spotify.rs`), and an
+//! Audible book link as `https://www.<host>/pd/<ASIN>` (see `audible.rs`).
 
 use std::borrow::Cow;
 
@@ -73,6 +74,21 @@ pub(crate) fn validate_and_clean(raw: &str) -> Result<WebUrl> {
             host: "open.spotify.com".to_string(),
         });
     }
+    // Every spelling of one Audible book (www./m./bare hosts, slug or
+    // no-slug /pd, /ac, webplayer, tracking parameters, fragments)
+    // records and dedupes as `https://www.<host>/pd/<ASIN>`.
+    if let Some(canonical) = super::audible::canonical_entity_url(raw) {
+        let host = url::Url::parse(&canonical)
+            .ok()
+            .and_then(|parsed| parsed.host_str().map(str::to_string))
+            .map(|host| normalize_host(&host))
+            .unwrap_or_else(|| "audible.com".to_string());
+        return Ok(WebUrl {
+            dedupe_key: canonical.clone(),
+            cleaned: canonical,
+            host,
+        });
+    }
     let mut cleaned = url.clone();
     cleaned.set_fragment(None);
     strip_tracking_params(&mut cleaned);
@@ -87,8 +103,10 @@ pub(crate) fn validate_and_clean(raw: &str) -> Result<WebUrl> {
 
 /// Compute the dedupe key for an already-validated URL. Any spelling of
 /// an arXiv paper (abs, html, or pdf, with or without a version) maps to
-/// `https://arxiv.org/abs/<id>`, and any spelling of a Spotify entity to
-/// `https://open.spotify.com/<kind>/<id>` (case-preserved id, no query);
+/// `https://arxiv.org/abs/<id>`, any spelling of a Spotify entity to
+/// `https://open.spotify.com/<kind>/<id>` (case-preserved id, no query),
+/// and any spelling of an Audible book to
+/// `https://www.<host>/pd/<ASIN>` (uppercased ASIN, no query);
 /// everything else uses the lowercase scheme and host (no leading
 /// `www.`, no default port), path without a trailing slash, and
 /// remaining query parameters sorted.
@@ -97,6 +115,10 @@ pub(crate) fn dedupe_key_for(url: &url::Url) -> String {
         return paper.dedupe_key();
     }
     if let Some(canonical) = super::spotify::canonical_entity_url(url.as_str())
+    {
+        return canonical;
+    }
+    if let Some(canonical) = super::audible::canonical_entity_url(url.as_str())
     {
         return canonical;
     }

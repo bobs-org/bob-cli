@@ -802,6 +802,14 @@ fn validate_targets(
             )
             .with_exit_code(2));
         }
+        // Like Spotify episodes, Audible books are captured one at a
+        // time; any Audible or Amazon-product spelling refuses.
+        if super::audible::AudibleLink::parse(&raw).is_some() {
+            return Err(CommandError::new(
+                super::audible::collection_refusal(raw.trim()).render(),
+            )
+            .with_exit_code(2));
+        }
         if !super::target::looks_like_url(&raw) {
             return Err(usage_error(
                 format!(

@@ -1057,6 +1057,41 @@ A dry run looks the feed up and does not download the transcript. Setting
 capture line then reads `episode dossier (publisher feed lookup off)` and
 no enrichment warning prints.
 
+## Audible
+
+An Audible link is recognized without any fetch: the eleven marketplace
+hosts (`audible.com`, `audible.co.uk`, `audible.ca`, `audible.com.au`,
+`audible.de`, `audible.fr`, `audible.co.jp`, `audible.it`, `audible.es`,
+`audible.in`, `audible.com.br`), matched exactly after an optional `www.`
+or `m.` prefix. `help.audible.com` and other subdomains stay ordinary
+articles. A book is `/pd/<slug>/<ASIN>`, `/pd/<ASIN>`, `/ac/…/<ASIN>`, or
+`/webplayer?asin=<ASIN>`. An ASIN is 10 ASCII alphanumerics with at least
+one digit (both the `B0…` and ISBN-10 shapes) and normalizes to uppercase.
+
+Only one book is a reference. Everything else refuses with exit 2
+before any capture work:
+
+| Input | `error:` | `hint:` |
+| --- | --- | --- |
+| author page | `Audible author pages are not references: <url>` | `share one book's link from the Audible app (⋯ → Share)` |
+| series page | `Audible series are not references: <url>` | `capture each book by its own link` |
+| search, library, wishlist, podcast, other | `not an Audible book link: <url>` | `share the book's link (audible.com/pd/…)` |
+| Amazon product page | `Amazon product pages are not references: <url>` | `for an audiobook, share its link from the Audible app (audible.com/pd/…); for a print book, file your own Markdown with -t books` |
+| `-L` with any Audible link | `--listen does not apply to Audible books: the book is already audio` | `drop -L; listen in the Audible app` |
+| `-H` with any Audible link | `--html does not apply to Audible links: bob reads books from Audible's public catalog` | `drop -H` |
+| an Audible link among several URLs | `Audible books are captured one at a time: <url>` | `run bob ref create once per book` |
+
+Every spelling of one book (slug or no slug, `www.`/`m.`/bare host,
+lowercase ASIN, tracking parameters and fragments dropped) records and
+dedupes as `https://www.<host>/pd/<ASIN>`, with `WebUrl.host` as the
+marketplace host without `www.`. Marketplace identity is part of the
+book: the US and UK editions are different references. `bob ref find`
+resolves `audible:<code>:<ASIN>` and bare `audible:<ASIN>` (expanded
+across every marketplace) the way `arxiv:` does.
+
+Until the audiobook route lands, book links canonicalize and still reach
+the article engine. That is no worse than today.
+
 ## Dedupe
 
 Every URL dedupes before any fetch on its syntactic key. arXiv spellings
@@ -1065,7 +1100,10 @@ Every URL dedupes before any fetch on its syntactic key. arXiv spellings
 `intl-*` and `embed` prefixes, the `play.spotify.com` host, a `spotify:`
 URI, or a resolved short link, with any `si`, `sci`, `t`, or other query
 and fragment dropped) shares `https://open.spotify.com/<kind>/<id>` as its
-recorded URL and key. Recorded sources are re-keyed when they are read, so
+recorded URL and key. Every spelling of one Audible book (slug or no slug,
+`www.`/`m.`/bare host, lowercase ASIN, any tracking query or fragment
+dropped) shares `https://www.<host>/pd/<ASIN>` as its recorded URL and
+key. Recorded sources are re-keyed when they are read, so
 an older ref whose `source_url` still carries `si`/`sci` share tokens
 matches a clean link with no migration. Everything else uses the
 web-article key. Ref notes

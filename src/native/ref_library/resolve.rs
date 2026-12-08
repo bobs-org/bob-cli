@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 
 use super::identity::{
     classify_query, doi_keys, normalize_doi_query, parse_arxiv_query,
-    url_query_keys, QueryKind,
+    parse_audible_query, url_query_keys, QueryKind,
 };
 use super::row::RefRow;
 use super::status::reading_state_rank;
@@ -65,6 +65,13 @@ pub(crate) fn resolve_query(
             // Bare and `doi:` queries derive the same keys as stored
             // keys: the `doi:` key plus an `arxiv:` key for arXiv DOIs.
             let keys = doi_keys(&doi);
+            exact_hits(rows, MatchKind::Identity, |row| {
+                row.identity.keys.iter().any(|key| keys.contains(key))
+            })
+        }
+        QueryKind::Audible => {
+            let keys =
+                parse_audible_query(trimmed).expect("classified audible");
             exact_hits(rows, MatchKind::Identity, |row| {
                 row.identity.keys.iter().any(|key| keys.contains(key))
             })

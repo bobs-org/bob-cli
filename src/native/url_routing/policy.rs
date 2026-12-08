@@ -5,7 +5,7 @@
 
 use crate::native::{
     config::{self, ConfigError},
-    highlights_ref::spotify::SpotifyLink,
+    highlights_ref::{audible::AudibleLink, spotify::SpotifyLink},
 };
 
 use super::UrlIntent;
@@ -80,9 +80,10 @@ impl UrlRoutingPolicy {
 
     /// Whether `intent` is admitted for `entry`: the entry toggle is
     /// on, the host matches no exclusion (each entry matches the host
-    /// and every subdomain), and a Spotify link names an episode or is a
-    /// short link (shows, music, and other Spotify paths stay ordinary
-    /// items, exactly like excluded hosts).
+    /// and every subdomain), a Spotify link names an episode or is a
+    /// short link, and an Audible link names a book (shows, music, and
+    /// other Spotify paths, non-book Audible paths, and Amazon product
+    /// pages stay ordinary items, exactly like excluded hosts).
     pub(crate) fn admits(
         &self,
         intent: &UrlIntent,
@@ -96,6 +97,11 @@ impl UrlRoutingPolicy {
             return false;
         }
         if SpotifyLink::parse(&intent.cleaned)
+            .is_some_and(|link| !link.is_routable())
+        {
+            return false;
+        }
+        if AudibleLink::parse(&intent.cleaned)
             .is_some_and(|link| !link.is_routable())
         {
             return false;
@@ -197,6 +203,39 @@ mod tests {
             format!("https://open.spotify.com/episode/{}", &id[..21]),
         ] {
             let intent = super::super::classify_token(&raw).expect("classify");
+            assert!(!policy.admits(&intent, RoutingEntry::Capture), "{raw}");
+            assert!(!policy.admits(&intent, RoutingEntry::Gkeep), "{raw}");
+        }
+    }
+
+    #[test]
+    fn audible_admits_books_only() {
+        let policy = UrlRoutingPolicy::default();
+        for raw in [
+            "https://www.audible.com/pd/1250834384".to_string(),
+            "https://m.audible.co.uk/pd/Some-Book/1473564956?source_code=x#frag"
+                .to_string(),
+            "https://www.audible.com/webplayer?asin=1250834384".to_string(),
+        ] {
+            let intent = super::super::classify_token(&raw).expect("classify");
+            assert_eq!(
+                intent.route_hint,
+                super::super::intent::RouteHint::Audiobook,
+                "{raw}"
+            );
+            assert!(policy.admits(&intent, RoutingEntry::Capture), "{raw}");
+            assert!(policy.admits(&intent, RoutingEntry::Gkeep), "{raw}");
+        }
+        for raw in [
+            "https://www.audible.com/author/X/B0012345678",
+            "https://www.audible.com/series/X/B0012345678",
+            "https://www.audible.com/search?keywords=x",
+            "https://www.audible.com/library/titles",
+            "https://www.audible.com/podcast/xyz",
+            "https://www.amazon.com/dp/B08XZY5ZF7",
+            "https://www.amazon.co.uk/gp/product/1473564956",
+        ] {
+            let intent = super::super::classify_token(raw).expect("classify");
             assert!(!policy.admits(&intent, RoutingEntry::Capture), "{raw}");
             assert!(!policy.admits(&intent, RoutingEntry::Gkeep), "{raw}");
         }

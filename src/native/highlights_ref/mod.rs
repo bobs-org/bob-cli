@@ -34,6 +34,7 @@ pub(crate) mod intake;
 mod annotation_tasks;
 mod arxiv;
 mod attach;
+pub(crate) mod audible;
 mod audio;
 mod birth;
 pub(crate) mod callouts;

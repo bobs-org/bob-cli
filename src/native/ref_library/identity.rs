@@ -1,16 +1,17 @@
 //! Stored identity keys and query classification.
 //!
-//! URL keys reuse the `highlights_ref` cleaning (already arXiv- and
-//! Spotify-aware) and add `arxiv:<id>` / `doi:<doi>` keys plus opaque `raw:`
-//! keys for values that fail validation. A `spotify:<kind>:<id>` URI is a
-//! URL spelling of its canonical `https://open.spotify.com/<kind>/<id>`.
-//! Query classification follows the plan order: url, arxiv, doi, path,
-//! name, title.
+//! URL keys reuse the `highlights_ref` cleaning (already arXiv-,
+//! Spotify-, and Audible-aware) and add `arxiv:<id>` / `doi:<doi>` /
+//! `audible:<code>:<ASIN>` keys plus opaque `raw:` keys for values that
+//! fail validation. A `spotify:<kind>:<id>` URI is a URL spelling of its
+//! canonical `https://open.spotify.com/<kind>/<id>`.
+//! Query classification follows the plan order: url, arxiv, doi,
+//! audible, path, name, title.
 use regex::Regex;
 use std::sync::OnceLock;
 
 use crate::native::highlights_ref::{
-    percent_decode, spotify, validate_and_clean, ArxivPaper,
+    audible, percent_decode, spotify, validate_and_clean, ArxivPaper,
 };
 
 /// Stored identity for one row's `source_url` + `url` values.
@@ -35,7 +36,15 @@ pub(crate) fn stored_identity(urls: &[String]) -> StoredIdentity {
         let value = spotify_uri.as_deref().unwrap_or(value);
         match validate_and_clean(value) {
             Ok(cleaned) => {
-                push_unique(&mut identity.keys, cleaned.dedupe_key);
+                push_unique(&mut identity.keys, cleaned.dedupe_key.clone());
+                if let Some((code, asin)) =
+                    audible::book_identity(&cleaned.dedupe_key)
+                {
+                    push_unique(
+                        &mut identity.keys,
+                        audible::audible_key(&code, &asin),
+                    );
+                }
                 if let Some(paper) = ArxivPaper::parse(value) {
                     if identity.arxiv.is_none() {
                         identity.arxiv = Some(paper.id.clone());
@@ -94,6 +103,7 @@ pub(crate) enum QueryKind {
     Url,
     Arxiv,
     Doi,
+    Audible,
     Path,
     Name,
     Title,
@@ -115,6 +125,9 @@ pub(crate) fn classify_query(raw: &str) -> QueryKind {
     if normalize_doi_query(query).is_some() {
         return QueryKind::Doi;
     }
+    if parse_audible_query(query).is_some() {
+        return QueryKind::Audible;
+    }
     if query.contains('/')
         || query.to_lowercase().ends_with(".md")
         || query.to_lowercase().ends_with(".pdf")
@@ -130,15 +143,21 @@ pub(crate) fn classify_query(raw: &str) -> QueryKind {
 
 /// The identity keys a URL query looks up: the cleaned dedupe key plus
 /// the stored-side DOI keys (a `doi:<doi>` key, with an `arxiv:<id>` key
-/// for arXiv DOIs). A value that fails validation yields its opaque
-/// `raw:` key instead. This is the query side of [`stored_identity`].
+/// for arXiv DOIs) and the stored-side `audible:` key for Audible books.
+/// A value that fails validation yields its opaque `raw:` key instead.
+/// This is the query side of [`stored_identity`].
 pub(crate) fn url_query_keys(raw: &str) -> Vec<String> {
     let mut keys = Vec::new();
     let spotify_uri = spotify_uri_url(raw);
     let raw = spotify_uri.as_deref().unwrap_or(raw);
     match validate_and_clean(raw) {
         Ok(cleaned) => {
-            keys.push(cleaned.dedupe_key);
+            keys.push(cleaned.dedupe_key.clone());
+            if let Some((code, asin)) =
+                audible::book_identity(&cleaned.dedupe_key)
+            {
+                keys.push(audible::audible_key(&code, &asin));
+            }
             if let Some(paper) = ArxivPaper::parse(raw) {
                 keys.push(format!("arxiv:{}", paper.id));
             }
@@ -149,6 +168,13 @@ pub(crate) fn url_query_keys(raw: &str) -> Vec<String> {
         Err(_) => keys.push(raw_identity_key(raw)),
     }
     keys
+}
+
+/// The identity keys an `audible:` query looks up: one key for
+/// `audible:<code>:<ASIN>`, every marketplace's key for a bare
+/// `audible:<ASIN>`.
+pub(crate) fn parse_audible_query(query: &str) -> Option<Vec<String>> {
+    audible::parse_audible_query(query)
 }
 
 /// The canonical `https://open.spotify.com/<kind>/<id>` for a

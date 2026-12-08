@@ -7,7 +7,8 @@
 //! non-empty labels.
 
 use crate::native::highlights_ref::{
-    dedupe_key_for, spotify::SpotifyLink, validate_and_clean, ArxivPaper,
+    audible::AudibleLink, dedupe_key_for, spotify::SpotifyLink,
+    validate_and_clean, ArxivPaper,
 };
 
 /// How the URL would likely be clipped. Only a hint; the real route is
@@ -20,6 +21,8 @@ pub(crate) enum RouteHint {
     /// A Spotify episode link, or a Spotify short link the worker
     /// resolves.
     Podcast,
+    /// An Audible book link.
+    Audiobook,
 }
 
 impl RouteHint {
@@ -29,6 +32,7 @@ impl RouteHint {
             RouteHint::Pdf => "pdf",
             RouteHint::Article => "article",
             RouteHint::Podcast => "podcast",
+            RouteHint::Audiobook => "audiobook",
         }
     }
 }
@@ -88,6 +92,10 @@ pub(crate) fn classify_token(token: &str) -> Option<UrlIntent> {
         .is_some_and(|link| link.is_routable())
     {
         RouteHint::Podcast
+    } else if AudibleLink::parse(&cleaned.cleaned)
+        .is_some_and(|link| link.is_routable())
+    {
+        RouteHint::Audiobook
     } else if parsed.path().to_lowercase().ends_with(".pdf") {
         RouteHint::Pdf
     } else {
@@ -294,6 +302,26 @@ mod tests {
         )
         .expect("show classifies");
         assert_eq!(show.route_hint, RouteHint::Article);
+
+        // Audible books hint `audiobook` with the canonical identity;
+        // non-book Audible paths and Amazon product pages keep `article`.
+        let book = classify_token(
+            "https://m.audible.com/pd/Four-Thousand-Weeks/1250834384?source_code=x#frag",
+        )
+        .expect("book classifies");
+        assert_eq!(book.route_hint, RouteHint::Audiobook);
+        assert_eq!(book.route_hint.as_str(), "audiobook");
+        assert_eq!(book.cleaned, "https://www.audible.com/pd/1250834384");
+        assert_eq!(book.dedupe_key, book.cleaned);
+        assert_eq!(book.host, "audible.com");
+        for raw in [
+            "https://www.audible.com/author/Oliver-Burkeman/B0012345678",
+            "https://www.audible.com/search?keywords=x",
+            "https://www.amazon.com/dp/B08XZY5ZF7",
+        ] {
+            let intent = classify_token(raw).expect("classifies");
+            assert_eq!(intent.route_hint, RouteHint::Article, "{raw}");
+        }
 
         // Rejected: corporate short links, localhost, IP literals.
         for raw in [

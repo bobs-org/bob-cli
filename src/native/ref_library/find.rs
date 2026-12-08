@@ -10,8 +10,8 @@ use serde::Serialize;
 
 use super::{
     classify_query, doi_keys, normalize_doi_query, parse_arxiv_query,
-    path_matches, resolve_query, stored_identity, url_query_keys, MatchKind,
-    QueryKind, RefIndex, RefRow,
+    parse_audible_query, path_matches, resolve_query, stored_identity,
+    url_query_keys, MatchKind, QueryKind, RefIndex, RefRow,
 };
 use crate::native::highlights_ref::IntakeRecord;
 
@@ -186,6 +186,7 @@ fn query_keys(query: &str, kind: QueryKind) -> Vec<String> {
         QueryKind::Doi => normalize_doi_query(query)
             .map(|doi| doi_keys(&doi))
             .unwrap_or_default(),
+        QueryKind::Audible => parse_audible_query(query).unwrap_or_default(),
         QueryKind::Path | QueryKind::Name | QueryKind::Title => Vec::new(),
     }
 }
@@ -195,6 +196,7 @@ fn query_kind_name(kind: QueryKind) -> &'static str {
         QueryKind::Url => "url",
         QueryKind::Arxiv => "arxiv",
         QueryKind::Doi => "doi",
+        QueryKind::Audible => "audible",
         QueryKind::Path => "path",
         QueryKind::Name => "name",
         QueryKind::Title => "title",
