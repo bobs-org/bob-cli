@@ -436,11 +436,7 @@ defines actions, eligibility, and errors.
 | `bob stats metrics` | `-f json` | Catalog with `gaps`/`coverage` | `schema_version: 1` | [Stats](../stats.md) |
 
 Do not copy the freshness `16` onto stored files: it is the command
-envelope version. See
-[Stats summaries](../stats.md#ranges-grouping-summaries-display),
-[Clocks](../stats.md#clocks),
-[Health](../stats.md#data-model-and-quality), and
-[Daily Stats](../stats.md).
+envelope version.
 
 ## Period notes
 
@@ -528,9 +524,10 @@ capture unversioned).
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
+| `bob audible search` | `--json` / `-j` | Ranked hits plus `filed_stem`; empty `[]` exits 1 | Unversioned | [Audible](../highlights-create.md#audible) |
 | `bob ref find` | `-f json` | Library verdicts and title candidates | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [Reference library](../ref.md) |
-| `bob ref list` | `-f json` | Notes by reading state with dates and parents, plus additive `source_markdown` pointer when saved | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [Reference library](../ref.md) |
-| `bob ref show` | `-f json` | One note: reading state, dates, annotation pointers, additive `source_markdown` pointer, and an additive `sections` list (omitted when the region has none; `schema_version` stays 1) | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [Reference library](../ref.md) |
+| `bob ref list` | `-f json` | Notes by reading state with dates and parents, plus additive `source_markdown` when saved | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [Reference library](../ref.md) |
+| `bob ref show` | `-f json` | One note: reading state, dates, annotation pointers, additive `source_markdown`, and `sections` (omitted when empty; `schema_version` stays 1) | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [Reference library](../ref.md) |
 | `bob ref code` | `-f json` | One reference's saved source and render-time code catalog, optional block/page filters, and a status (`available`, `no_code`, `no_catalog`, `no_source`, `source_missing`, `source_invalid`) | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [Reference library](../ref.md#bob-ref-code) |
 | `bob ref links` | `-f json` | One reference's recorded URI links with bob-computed `label`, `site`, and `markdown`, optional link/page filters, and a status (`available`, `no_links`, `not_recorded`, `no_catalog`, `no_source`, `source_missing`, `source_invalid`) | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [Reference library](../ref.md#bob-ref-links) |
 | `bob ref scan` | `-f json` | Scan mode, write and intake state, summaries, failures, queued, held, and parent_reverts; intake-only queues PDFs/audio without annotation. Hard failures use an error envelope. | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [JSON output](../highlights-ref-sync.md#json-output) |
@@ -588,5 +585,4 @@ These public non-JSON formats use their own flags.
 - [Your first Bob day](../start/first-bob-day.md)
 - [Capture syntax](capture-syntax.md) for the tokens these envelopes describe.
 - [CLI reference](cli/index.md) for the exact flags of every command.
-- [Configuration and environment](configuration.md) for the `BOB_*` names that
-  select vaults, adapters, and plugin roots used above.
+- [Configuration and environment](configuration.md) for `BOB_*` names used above.

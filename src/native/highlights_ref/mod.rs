@@ -35,6 +35,7 @@ mod annotation_tasks;
 mod arxiv;
 mod attach;
 pub(crate) mod audible;
+pub(crate) mod audible_cli;
 // The Audible book metadata ladder; the audiobook route consumes it.
 // Remove the allow once `create/audiobook_route.rs` lands.
 mod audio;

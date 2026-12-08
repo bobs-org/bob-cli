@@ -178,14 +178,14 @@ impl AudibleLink {
                 },
                 AudibleNonBookKind::Other => AudibleRefusal {
                     message: format!("not an Audible book link: {url}"),
-                    hint: "share the book's link (audible.com/pd/…)",
+                    hint: "share the book's link (audible.com/pd/…), or find it with bob audible search <title>",
                 },
             }),
             Self::AmazonProduct { .. } => Some(AudibleRefusal {
                 message: format!(
                     "Amazon product pages are not references: {url}"
                 ),
-                hint: "for an audiobook, share its link from the Audible app (audible.com/pd/…); for a print book, file your own Markdown with -t books",
+                hint: "for an audiobook, share its link from the Audible app (audible.com/pd/…); for a print book, file your own Markdown with -t books, or find it with bob audible search <title>",
             }),
         }
     }
@@ -266,6 +266,126 @@ pub(crate) fn store_host_for_code(code: &str) -> Option<&'static str> {
 /// `api.audible.com`), or `None` for an unknown code.
 pub(crate) fn api_host_for_code(code: &str) -> Option<String> {
     store_host_for_code(code).map(|host| format!("api.{host}"))
+}
+
+/// One ranked book from a public catalog search.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SearchHit {
+    pub asin: String,
+    pub marketplace: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub authors: Vec<String>,
+    pub narrators: Vec<String>,
+    pub duration_minutes: Option<u64>,
+    pub released: Option<String>,
+    pub canonical_url: String,
+}
+
+/// The public catalog search URL for `keywords` on marketplace `code`.
+pub(crate) fn search_url(
+    code: &str,
+    keywords: &str,
+    num_results: u64,
+) -> Option<String> {
+    let api_host = api_host_for_code(code)?;
+    let encoded: String =
+        url::form_urlencoded::byte_serialize(keywords.as_bytes()).collect();
+    Some(format!(
+        "https://{api_host}/1.0/catalog/products?keywords={encoded}&num_results={num_results}&products_sort_by=Relevance&response_groups=contributors,product_attrs,media"
+    ))
+}
+
+/// Parse a catalog search body (`{products:[…]}`) into books, dropping
+/// series and podcasts. `None` when the body is not JSON with a
+/// `products` array, or when `marketplace` is unknown.
+pub(crate) fn parse_search_hits(
+    body: &str,
+    marketplace: &str,
+) -> Option<Vec<SearchHit>> {
+    let host = store_host_for_code(marketplace)?;
+    let marketplace = marketplace.to_ascii_lowercase();
+    let parsed: serde_json::Value = serde_json::from_str(body).ok()?;
+    let products = parsed.get("products")?.as_array()?;
+    Some(
+        products
+            .iter()
+            .filter_map(|product| parse_search_hit(product, &marketplace, host))
+            .collect(),
+    )
+}
+
+const DROPPED_DELIVERY_TYPES: &[&str] =
+    &["BookSeries", "PodcastParent", "PodcastEpisode"];
+
+fn parse_search_hit(
+    product: &serde_json::Value,
+    marketplace: &str,
+    host: &str,
+) -> Option<SearchHit> {
+    let delivery = product
+        .get("content_delivery_type")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    if DROPPED_DELIVERY_TYPES.contains(&delivery) {
+        return None;
+    }
+    let asin = product
+        .get("asin")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| is_asin(value))?;
+    let asin = asin.to_ascii_uppercase();
+    let title = search_text(product.get("title"))?;
+    Some(SearchHit {
+        canonical_url: format!("https://www.{host}/pd/{asin}"),
+        subtitle: search_text(product.get("subtitle")),
+        authors: search_people(product.get("authors")),
+        narrators: search_people(product.get("narrators")),
+        duration_minutes: product
+            .get("runtime_length_min")
+            .and_then(serde_json::Value::as_u64),
+        released: search_year(product),
+        marketplace: marketplace.to_string(),
+        asin,
+        title,
+    })
+}
+
+fn search_text(value: Option<&serde_json::Value>) -> Option<String> {
+    value
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
+fn search_people(value: Option<&serde_json::Value>) -> Vec<String> {
+    value
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| search_text(item.get("name")))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn search_year(product: &serde_json::Value) -> Option<String> {
+    product
+        .get("release_date")
+        .or_else(|| product.get("issue_date"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|raw| {
+            let year = raw.trim().get(..4)?;
+            if year.len() == 4 && year.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                Some(year.to_string())
+            } else {
+                None
+            }
+        })
 }
 
 /// The identity keys an `audible:` query looks up: one key for
@@ -710,6 +830,10 @@ mod tests {
             refusal.message,
             format!("not an Audible book link: {other}")
         );
+        assert_eq!(
+            refusal.hint,
+            "share the book's link (audible.com/pd/…), or find it with bob audible search <title>"
+        );
         let product = "https://www.amazon.com/dp/B08XZY5ZF7";
         let refusal = AudibleLink::parse(product)
             .expect("parses")
@@ -718,6 +842,10 @@ mod tests {
         assert!(refusal
             .message
             .starts_with("Amazon product pages are not references:"));
+        assert_eq!(
+            refusal.hint,
+            "for an audiobook, share its link from the Audible app (audible.com/pd/…); for a print book, file your own Markdown with -t books, or find it with bob audible search <title>"
+        );
         assert_eq!(
             listen_refusal().message,
             "--listen does not apply to Audible books: the book is already audio"
@@ -755,5 +883,85 @@ mod tests {
         ] {
             assert_eq!(parse_audible_query(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn search_url_encodes_keywords_and_names_the_api_host() {
+        assert_eq!(
+            search_url("us", "four thousand weeks", 5).as_deref(),
+            Some(
+                "https://api.audible.com/1.0/catalog/products?keywords=four+thousand+weeks&num_results=5&products_sort_by=Relevance&response_groups=contributors,product_attrs,media"
+            )
+        );
+        assert_eq!(
+            search_url("uk", "atomic habits", 10).as_deref(),
+            Some(
+                "https://api.audible.co.uk/1.0/catalog/products?keywords=atomic+habits&num_results=10&products_sort_by=Relevance&response_groups=contributors,product_attrs,media"
+            )
+        );
+        assert_eq!(search_url("zz", "x", 5), None);
+    }
+
+    #[test]
+    fn parse_search_hits_keeps_books_and_drops_series_and_podcasts() {
+        let body = r#"{
+            "products": [
+                {
+                    "asin": "1250834384",
+                    "title": "Four Thousand Weeks",
+                    "subtitle": "Time Management for Mortals",
+                    "authors": [{"name": "Oliver Burkeman"}],
+                    "narrators": [{"name": "Oliver Burkeman"}],
+                    "runtime_length_min": 373,
+                    "release_date": "2021-08-10",
+                    "content_delivery_type": "SinglePartBook"
+                },
+                {
+                    "asin": "B08SERIES0",
+                    "title": "A Series",
+                    "content_delivery_type": "BookSeries"
+                },
+                {
+                    "asin": "B08PODCAST",
+                    "title": "A Podcast",
+                    "content_delivery_type": "PodcastParent"
+                },
+                {
+                    "asin": "not-an-asin",
+                    "title": "Bad"
+                },
+                {
+                    "asin": "B07D23CFG1",
+                    "title": "Atomic Habits",
+                    "issue_date": "2018-10-16"
+                }
+            ]
+        }"#;
+        let hits = parse_search_hits(body, "us").expect("parses");
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].asin, "1250834384");
+        assert_eq!(hits[0].marketplace, "us");
+        assert_eq!(hits[0].title, "Four Thousand Weeks");
+        assert_eq!(
+            hits[0].subtitle.as_deref(),
+            Some("Time Management for Mortals")
+        );
+        assert_eq!(hits[0].authors, vec!["Oliver Burkeman".to_string()]);
+        assert_eq!(hits[0].narrators, vec!["Oliver Burkeman".to_string()]);
+        assert_eq!(hits[0].duration_minutes, Some(373));
+        assert_eq!(hits[0].released.as_deref(), Some("2021"));
+        assert_eq!(hits[0].canonical_url, CANONICAL);
+        assert_eq!(hits[1].asin, "B07D23CFG1");
+        assert_eq!(hits[1].released.as_deref(), Some("2018"));
+        assert_eq!(
+            hits[1].canonical_url,
+            "https://www.audible.com/pd/B07D23CFG1"
+        );
+        assert_eq!(parse_search_hits("{}", "us"), None);
+        assert_eq!(parse_search_hits(r#"{"products":[]}"#, "zz"), None);
+        assert_eq!(
+            parse_search_hits(r#"{"products":[]}"#, "us"),
+            Some(Vec::new())
+        );
     }
 }

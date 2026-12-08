@@ -1471,6 +1471,25 @@ pub(crate) const ENTRIES: &[Row] = &[
     ),
     // Integrations
     Row {
+        network: true,
+        fixed: &["--json"],
+        ..reads(
+            "audible-search",
+            &["audible", "search"],
+            "Search Audible's public catalog",
+            &[
+                "audible",
+                "search",
+                "audiobook",
+                "book",
+                "asin",
+                "catalog",
+            ],
+            Presentation::Report,
+            60,
+        )
+    },
+    Row {
         fixed: JSON,
         ..reads(
             "bank-check",

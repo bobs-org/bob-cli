@@ -427,6 +427,27 @@ Examples:
 See docs/attachments.md for the origin journal contract.
 Run 'bob attachments <command> --help' for more information on a command.";
 
+const AUDIBLE_MEMBERS: &[Member] = &[Member {
+    name: "search",
+    about: "Search Audible's public catalog for canonical book links",
+    leaf: Leaf {
+        native_command: NativeCommand::AudibleSearch,
+        script_command: None,
+    },
+}];
+
+const AUDIBLE_AFTER_HELP: &str = "\
+Bare `bob audible` prints this help: the group has no flag-only
+read-only member.
+
+Examples:
+  bob audible search four thousand weeks   Rank matching Audible books
+  bob audible search -j four thousand weeks  The same rows as JSON
+  bob audible search -m uk -l 10 atomic habits  UK store, ten rows
+
+See docs/highlights-create.md for Audible book capture.
+Run 'bob audible <command> --help' for more information on a command.";
+
 const BANK_MEMBERS: &[Member] = &[
     Member {
         name: "ack",
@@ -1490,6 +1511,20 @@ const SUBCOMMANDS: &[Subcommand] = &[
         target: Target::Leaf(Leaf {
             native_command: NativeCommand::VaultSync,
             script_command: None,
+        }),
+    },
+    Subcommand {
+        name: "audible",
+        about: "Look up books in Audible's public catalog",
+        section: Section::Integrations,
+        target: Target::Group(Group {
+            members: AUDIBLE_MEMBERS,
+            default: None,
+            extra_about: Some(
+                "Bare `bob audible` prints this help. Members are read-only lookups against Audible's public catalog. `search` ranks books and prints a ready-to-run create line, or the stem when the book is already filed.",
+            ),
+            after_help: AUDIBLE_AFTER_HELP,
+            usage: "bob audible <COMMAND>",
         }),
     },
     Subcommand {
@@ -2950,6 +2985,7 @@ mod tests {
             NativeCommand::AreasSync,
             NativeCommand::AttachmentsImport,
             NativeCommand::AttachmentsOrigin,
+            NativeCommand::AudibleSearch,
             NativeCommand::BankAck,
             NativeCommand::BankCheck,
             NativeCommand::BankConfig,

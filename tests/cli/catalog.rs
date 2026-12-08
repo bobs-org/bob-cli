@@ -47,7 +47,7 @@ fn protocol_1_parses_with_schema_version_one() {
         ])
     );
     let entries = json["entries"].as_array().expect("entries");
-    assert_eq!(entries.len(), 121);
+    assert_eq!(entries.len(), 122);
     assert!(entries.iter().any(|entry| {
         entry["id"] == "bank-config-show"
             && entry["path"] == serde_json::json!(["bank", "config", "show"])

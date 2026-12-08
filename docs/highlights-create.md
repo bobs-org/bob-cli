@@ -1082,8 +1082,8 @@ before any capture work:
 | --- | --- | --- |
 | author page | `Audible author pages are not references: <url>` | `share one book's link from the Audible app (⋯ → Share)` |
 | series page | `Audible series are not references: <url>` | `capture each book by its own link` |
-| search, library, wishlist, podcast, other | `not an Audible book link: <url>` | `share the book's link (audible.com/pd/…)` |
-| Amazon product page | `Amazon product pages are not references: <url>` | `for an audiobook, share its link from the Audible app (audible.com/pd/…); for a print book, file your own Markdown with -t books` |
+| search, library, wishlist, podcast, other | `not an Audible book link: <url>` | `share the book's link (audible.com/pd/…), or find it with bob audible search <title>` |
+| Amazon product page | `Amazon product pages are not references: <url>` | `for an audiobook, share its link from the Audible app (audible.com/pd/…); for a print book, file your own Markdown with -t books, or find it with bob audible search <title>` |
 | `-L` with any Audible link | `--listen does not apply to Audible books: the book is already audio` | `drop -L; listen in the Audible app` |
 | `-H` with any Audible link | `--html does not apply to Audible links: bob reads books from Audible's public catalog` | `drop -H` |
 | an Audible link among several URLs | `Audible books are captured one at a time: <url>` | `run bob ref create once per book` |
@@ -1094,7 +1094,14 @@ dedupes as `https://www.<host>/pd/<ASIN>`, with `WebUrl.host` as the
 marketplace host without `www.`. Marketplace identity is part of the
 book: the US and UK editions are different references. `bob ref find`
 resolves `audible:<code>:<ASIN>` and bare `audible:<ASIN>` (expanded
-across every marketplace) the way `arxiv:` does.
+across every marketplace) the way `arxiv:` does. `bob audible search
+<WORDS>` ranks matching books from Audible's public catalog (`-m`
+selects a marketplace, default `us`) and prints a ready-to-run `bob
+ref create` line, or `filed: <stem>` when that canonical key is already
+in the library. `--json` prints the same rows as objects (`asin`,
+`marketplace`, `title`, `subtitle`, `authors`, `narrators`,
+`duration_minutes`, `released`, `canonical_url`, `filed_stem`).
+No matches exit 1 with `hint: try fewer words or another --marketplace`.
 
 ### Metadata ladder
 

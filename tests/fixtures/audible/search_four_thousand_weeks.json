@@ -1,0 +1,50 @@
+{
+  "products": [
+    {
+      "asin": "1250834384",
+      "title": "Four Thousand Weeks",
+      "subtitle": "Time Management for Mortals",
+      "authors": [
+        {
+          "name": "Oliver Burkeman"
+        }
+      ],
+      "narrators": [
+        {
+          "name": "Oliver Burkeman"
+        }
+      ],
+      "runtime_length_min": 373,
+      "release_date": "2021-08-10",
+      "content_delivery_type": "SinglePartBook"
+    },
+    {
+      "asin": "B08SERIES0",
+      "title": "A Series",
+      "content_delivery_type": "BookSeries"
+    },
+    {
+      "asin": "B08PODCAST",
+      "title": "A Podcast",
+      "content_delivery_type": "PodcastParent"
+    },
+    {
+      "asin": "B07D23CFG1",
+      "title": "Atomic Habits",
+      "subtitle": "Tiny Changes, Remarkable Results",
+      "authors": [
+        {
+          "name": "James Clear"
+        }
+      ],
+      "narrators": [
+        {
+          "name": "James Clear"
+        }
+      ],
+      "runtime_length_min": 335,
+      "release_date": "2018-10-16",
+      "content_delivery_type": "SinglePartBook"
+    }
+  ]
+}

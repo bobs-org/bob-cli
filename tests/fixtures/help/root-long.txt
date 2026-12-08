@@ -48,6 +48,7 @@ Vault:
   vault-sync   Reconcile the vault through Git (default: run) or show status
 
 Integrations:
+  audible      Look up books in Audible's public catalog
   bank         Commands over bank rows, bank month notes, their import journal,
                the hub's bank: setup, and the subscription records rows link to
   clipboard    Diagnose clipboard history for counted capture

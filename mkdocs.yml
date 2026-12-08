@@ -281,6 +281,7 @@ nav:
               - "bob tick": reference/cli/tick.md
               - "bob vault-sync": reference/cli/vault-sync.md
           - "Integrations":
+              - "bob audible": reference/cli/audible.md
               - "bob bank": reference/cli/bank.md
               - "bob clipboard": reference/cli/clipboard.md
               - "bob gcal": reference/cli/gcal.md

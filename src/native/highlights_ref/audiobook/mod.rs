@@ -325,6 +325,7 @@ if [ -f "$ROOT/$key.status" ] || [ -f "$ROOT/$key.exit" ]; then
 else
   case "$url" in
     *"/1.0/content/"*"/metadata"*) surface=content ;;
+    *"/1.0/catalog/products?"*) surface=search ;;
     *"/1.0/catalog/products/"*) surface=catalog ;;
     *"/pd/"*) surface=page ;;
     *) surface=cover ;;

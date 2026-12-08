@@ -4,8 +4,8 @@
 //! (catalog API, chapter metadata, product page, cover) and exact URLs
 //! for anything else. No test touches the network.
 //!
-//! The audiobook route (`audiobook_route`) consumes this helper; until
-//! its CLI tests land the allow keeps the gate green.
+//! The audiobook route (`audiobook_route`) consumes helpers that search
+//! tests do not call yet; the allow keeps the gate green.
 
 #![allow(dead_code)]
 
@@ -82,6 +82,7 @@ if [ -f "$ROOT/$key.status" ] || [ -f "$ROOT/$key.exit" ]; then
 else
   case "$url" in
     *"/1.0/content/"*"/metadata"*) surface=content ;;
+    *"/1.0/catalog/products?"*) surface=search ;;
     *"/1.0/catalog/products/"*) surface=catalog ;;
     *"/pd/"*) surface=page ;;
     *) surface=cover ;;

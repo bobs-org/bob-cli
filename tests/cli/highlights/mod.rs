@@ -4,6 +4,7 @@ mod album_create;
 mod annotation_relation;
 mod audible;
 pub(crate) mod audible_fake;
+mod audible_search;
 mod audiobook_create;
 mod continuations;
 mod corpus_gate;

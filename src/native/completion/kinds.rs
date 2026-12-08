@@ -400,6 +400,11 @@ const TABLE: &[Entry] = &[
         kind: Kind::FreeText,
     },
     Entry {
+        path: &["audible", "search"],
+        arg: "words",
+        kind: Kind::FreeText,
+    },
+    Entry {
         path: &["gmail", "search"],
         arg: "query",
         kind: Kind::FreeText,

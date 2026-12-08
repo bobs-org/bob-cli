@@ -49,6 +49,9 @@ impl NativeCommand {
             NativeCommand::AttachmentsOrigin => {
                 crate::native::attachments::cli::build_cli_origin()
             }
+            NativeCommand::AudibleSearch => {
+                crate::native::highlights_ref::audible_cli::build_cli()
+            }
             NativeCommand::BankAck => crate::native::bank::build_cli_ack(),
             NativeCommand::BankCheck => crate::native::bank::build_cli_check(),
             NativeCommand::BankConfig => {

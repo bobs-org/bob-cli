@@ -86,8 +86,8 @@ fn create_refuses_everything_but_one_book_with_teaching_hints() {
     const AUTHOR_HINT: &str =
         "share one book's link from the Audible app (⋯ → Share)";
     const SERIES_HINT: &str = "capture each book by its own link";
-    const SHARE_BOOK: &str = "share the book's link (audible.com/pd/…)";
-    const AMAZON_HINT: &str = "for an audiobook, share its link from the Audible app (audible.com/pd/…); for a print book, file your own Markdown with -t books";
+    const SHARE_BOOK: &str = "share the book's link (audible.com/pd/…), or find it with bob audible search <title>";
+    const AMAZON_HINT: &str = "for an audiobook, share its link from the Audible app (audible.com/pd/…); for a print book, file your own Markdown with -t books, or find it with bob audible search <title>";
     // `help.audible.com` is an ordinary article URL, so it is not an
     // Audible refusal: it reaches the missing-parent error instead.
     let rows: Vec<(Vec<&str>, String, &str)> = vec![
