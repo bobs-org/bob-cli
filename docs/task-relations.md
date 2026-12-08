@@ -386,7 +386,7 @@ failed follow-ups are repaired by reconcile.
 | nav mention courtesy write | When the cursor leaves an edited line and the note's mention pairs changed, write T's LINKED FROM. Same note: one transaction with any S mint. Cross-note: preimage-checked follow-up. Silent on success and failure. Diffs the whole note's pairs, not one owner's subtree. |
 | capture mention mirror | A capture whose written notes change mention pairs stages T's LINKED FROM entry and S's mint in the same all-or-nothing batch. A draft with no task block links produces byte-identical output to today. |
 | Hand edit of LINKED FROM | Never an edge change. A notice appears once per burst, and reconcile restores the line. |
-| Ctrl+Shift+M, `bob task move`, `bob task archive`, Obsidian rename | The LINKS line moves with its task, and generic link rebasing applies. Reconcile re-sorts and repairs the mirrors. |
+| Ctrl+Shift+M, `bob task move`, `bob task archive`, Obsidian rename, project promotion | The LINKS line moves with its task (onto `^prj` for promotion), and generic link rebasing applies. Reconcile re-sorts and repairs the mirrors. |
 | Closes, cancels, reopens | None. Lifecycle events never write or remove a relation. |
 | Cancel-label commit | [§17](#17-cancel-labels). An explicit add or relabel into a cancel label cancels the source as Task Card Cancel would. |
 | Complete-label commit | [§18](#18-complete-labels). An explicit add or relabel into a complete label marks the source Done as that surface's managed Done gesture would. |

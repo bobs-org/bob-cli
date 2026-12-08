@@ -442,8 +442,12 @@ field onto the new project's `^prj` task line and removes it from the completion
 criteria. The date remains inline; conversion does not write schedule frontmatter.
 Invalid or duplicate schedule fields stop creation with a focused notice. The
 source task's managed Depends-On line moves to be the first child of `^prj`, with
-same-note links rebased to the source note. It is not copied into `## Tasks`, and
-a legacy Sub-projects child is skipped on reverse conversion. A blocked
+same-note links rebased to the source note. An authored LINKS line and any frozen
+MOVED record follow it as `^prj` children, with same-note links rebased the same way.
+Generated BLOCKS and LINKED FROM mirrors and a legacy Sub-projects row are dropped,
+never filed into `## Notes`; reconcile regenerates those mirrors on `^prj`. The
+Depends-On line is not copied into `## Tasks`, and a legacy Sub-projects child is
+skipped on reverse conversion. A blocked
 source (`[?]`) is accepted and seeds a Ready project unless a carried open
 prerequisite or a future inline date still blocks it. If the new project is
 blocked, its open residents are tagged `#prj_is_blocked` and their live links
@@ -476,7 +480,10 @@ picker, KEYS, and PICK rule.
   `…; nothing was promoted`.
 - **No stale buffers.** The new note is created closed and opened only at the
   end with the cursor on `^prj`. Project-note writes go to disk and locate
-  rows by identity, never by line number or editor text.
+  rows by identity, never by line number or editor text. The source note is
+  written once: its inbound-link rewrites and the source-task removal share
+  one `vault.process`. Generated BLOCKS and LINKED FROM lines that change
+  during the gesture do not block that removal.
 
 Offer rows enumerate the seeded project's open `#task` lines in document
 order at any depth, except `^prj` and the template placeholder. Closed tasks
@@ -536,7 +543,9 @@ requirement-less tasks. A bold drawer becomes a `##` section that keeps its
 authored title byte for byte (`API Design`, `C++ Notes`, `Q1: Goals`, `Café`),
 including an eligible empty drawer. Plain uppercase bullets remain tasks or
 notes and do not create sections. Unmarked children — images and Gmail
-links included — become `## Notes`, never `#task` rows. A task with no
+links included — become `## Notes`, never `#task` rows. Managed link lines
+(Depends-On, LINKS, BLOCKS, LINKED FROM, MOVED, and a legacy Sub-projects row)
+are not unmarked children. A task with no
 requirements promotes to an empty `## Tasks` with the notice `No requirements
 to promote — Ctrl+] marks one`. The receipt reads `Promoted “{S}” · {t} tasks
 · {n} notes`, and content the seed cannot convert still refuses losslessly
