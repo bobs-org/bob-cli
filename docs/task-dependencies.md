@@ -376,7 +376,7 @@ The stage ports `capture_link_tasks.rs::rank`:
 | ↑ / ↓, ^N / ^P | move |
 | ↵ | **toggle** the highlighted row (add if absent, remove if present) and close; with marks, apply every mark; on a ⇄ row, convert the tie (absorb on one press) |
 | ⇥ | mark or unmark the row (`＋ add` / `− remove` / `＋ id`) and move down |
-| Esc | cancel; writes nothing and allocates no ids |
+| Esc | cancel; writes nothing and allocates no ids. Esc at a mint-confirm prompt (a mirror-side `^id` for an existing task) also cancels the whole gesture. |
 | ⌃B / ⌃⇧B / ⌃L / ⌃⇧L | set the highlighted pair's tie to owner-waits / other-waits / plain-out / plain-in through `applyTieChange`; desired-state commands, never toggles; Ctrl only, never Meta; repeat and IME ignored; refused with marks or in a counted session |
 
 Guarded rows are disabled and show their reason: the dependent itself;
@@ -410,6 +410,15 @@ Highlighting a row never writes. Typing replaces the suggestion and Escape
 writes nothing. Project conversion's automatic IDs still use the existing
 `suggestBlockIdFromTask`; capture and successor minting (§11.7, §12) are
 unchanged.
+
+When the **dependent** (or a Blocks-stage source) has no `^block-id` and
+the gesture needs one for a 🧱 BLOCKS mirror, a later mint-confirm
+prompt uses the SB pipeline (`mintDependentBlockId`) rather than
+`suggestPromptBlockId`. The input is pre-filled with that mint, the
+subtitle names the mirror and the task's note/line, and ↵ writes `^id`
+only — never `[id::]`. Several id-less dependents in one gesture are
+prompted `ID k of n` with shared reservations. Target `＋ id` prompts
+still come first.
 
 For a tie chord whose two tasks both need ids, the stage gathers both ids
 before starting either preparation or dependency write. Escape at either
@@ -5305,6 +5314,14 @@ closed T   → its line is never touched: frozen history
   §11.7: the body after the status box, cleaned with the `#task`
   global filter. `used` is every block id in the dependent's note plus
   this gesture's or run's reservations.
+- **Interactive nav gestures ask first.** When a Depends-On or Blocks
+  gesture would append that mint to an existing task, nav shows the
+  New block ID stage pre-filled with the SB mint. ↵ writes the chosen
+  id in the same transaction the mint used; Esc, q, and Ctrl+[ cancel
+  the whole gesture with nothing written. Target `＋ id` prompts still
+  come first. Reconcile, capture, hand-edit mirrors, conversion,
+  promotion, and any other path with no interactive gesture still mint
+  silently.
 - The mint happens once per dependent. Existing ids stay stable.
 - Minting never adds `[id::]`, because `[id::]` means "is a
   prerequisite".
@@ -5410,8 +5427,8 @@ reconcile.
 
 | Writer | BLOCKS behaviour |
 | --- | --- |
-| nav Blocks stage (Task Card ⇧B, Ctrl+Shift+Alt+B, palette, line entries, counted, marked batches) | Applies the same Depends-On, status, freshness, lane, Pomodoro, and project effects as the equivalent forward edits (§15.6). Same-note writes use one transaction; cross-note sources are prepared before dependent notes, then BLOCKS mirrors follow only committed dependents. |
-| nav Depends on stage (Task Card `b`, Ctrl+Shift+B, Ctrl+Shift+P on the line, counted, palette, marked batches) | **Same-note targets:** the owner's BLOCKS edit and any minted dependent id go into the dependent's one transaction, so one Ctrl+Z undoes both. **Cross-note targets:** after the commit, a best-effort follow-up per target note, for old ∪ new targets. It uses the open editor (its own undo entry), otherwise a preimage-checked `vault.process`. On failure the notice gains `· 🧱 BLOCKS not updated`; nothing rolls back. Preparation never writes a reverse entry. |
+| nav Blocks stage (Task Card ⇧B, Ctrl+Shift+Alt+B, palette, line entries, counted, marked batches) | Applies the same Depends-On, status, freshness, lane, Pomodoro, and project effects as the equivalent forward edits (§15.6). Same-note writes use one transaction; cross-note sources are prepared before dependent notes, then BLOCKS mirrors follow only committed dependents. An id-less open dependent is named first on the New block ID stage, pre-filled with the SB mint; ↵ writes that id in the same transaction; Esc cancels with nothing written. |
+| nav Depends on stage (Task Card `b`, Ctrl+Shift+B, Ctrl+Shift+P on the line, counted, palette, marked batches) | **Same-note targets:** the owner's BLOCKS edit and any minted dependent id go into the dependent's one transaction, so one Ctrl+Z undoes both. **Cross-note targets:** after the commit, a best-effort follow-up per target note, for old ∪ new targets. It uses the open editor (its own undo entry), otherwise a preimage-checked `vault.process`. On failure the notice gains `· 🧱 BLOCKS not updated`; nothing rolls back. Preparation never writes a reverse entry. Target `＋ id` prompts still come first; then an id-less dependent is named on the New block ID stage, pre-filled with the SB mint. Esc at that prompt cancels the whole gesture. |
 | nav removals (chip ×, api v3 `removeDependency`, Ctrl+D on the Depends on row, counted Ctrl+D) | Remove the dependent from each removed target's line, deleting the line when it empties. |
 | nav hand-edit mirror (cursor leaves an edited Depends-On line; undo re-arms it) | Diff the burst baseline's targets against the final targets and mirror the difference. Clearing the whole line removes every old target. This keeps cross-note undo honest. |
 | capture `&` (and Bob Mac Capture through bob) | Stage each added target's BLOCKS entry and the dependent's minted `^id` in the same batch, using the shared Rust planner. The target's block is reported as a `dependency_target` task block. |
@@ -5629,7 +5646,12 @@ surrounds it. `verdict` is one of `accept(n)` (a line with n entries),
 | BW1 | stage adds same-note T to D | D's line and T's BLOCKS change in one transaction; one Ctrl+Z restores both |
 | BW2 | stage adds cross-note T | D commits; then T's note gains or updates its line (open editor, else preimage-checked `vault.process`) |
 | BW3 | the cross-note follow-up finds T changed or unreadable | D's write stands; notice suffix `· 🧱 BLOCKS not updated`; no rollback |
-| BW4 | D lacks `^block-id` | mint in D's own transaction, before any follow-up; no `[id::]` |
+| BW4 | D lacks `^block-id` on an interactive Depends-On or Blocks gesture | New block ID stage pre-filled with the SB mint; ↵ writes `^id` in D's own transaction, before any follow-up; no `[id::]`. Reconcile, capture, and hand-edit mirrors still mint silently. |
+| BW20 | Ctrl+Shift+B (or Task Card `b`) on an id-less open D picking an ID'd open T | mint-confirm stage; subtitle names the 🧱 BLOCKS link and D's note/line; input starts selected |
+| BW21 | ↵ on that pre-filled prompt | D's line, `^id`, and T's BLOCKS entry land in one transaction; one Ctrl+Z restores all of it (BW1) |
+| BW22 | a typed valid unique id on the mint-confirm prompt | that id is written in place of the SB mint |
+| BW23 | Esc, q, or Ctrl+[ at the mint-confirm prompt, or closing the modal | nothing written: no Depends-On edit, no target preparation, no mirror, no stamp, no lane change, no Pomodoro consumption, no inbox routing; no error notice |
+| BW24 | counted or marked gesture with k id-less dependents | `ID k of n` one at a time; reservations carry across the queue so later suggestions skip chosen ids; target `＋ id` prompts still come first |
 | BW5 | removal via stage, chip ×, api `removeDependency`, or Ctrl+D on the Depends on row | D's entry leaves T's line; empty line deleted |
 | BW6 | add to a T that already lists D | byte-identical; no write; no undo entry |
 | BW7 | T closed, or in the previous daily note | T not written |
