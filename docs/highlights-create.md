@@ -1089,6 +1089,31 @@ book: the US and UK editions are different references. `bob ref find`
 resolves `audible:<code>:<ASIN>` and bare `audible:<ASIN>` (expanded
 across every marketplace) the way `arxiv:` does.
 
+### Metadata ladder
+
+Book facts come from the public catalog API
+(`https://api.<host>/1.0/catalog/products/<ASIN>`), which names the
+title, subtitle, authors, narrators, publisher, runtime, release date,
+cover (preferring 1024 px, then 500 px), series, leaf genres (at most
+3), and rating. When the API fails or answers a stub (an HTTP 200
+without a title, or with empty `asset_details` and no product fields),
+the ladder reads the product page's Schema.org `Audiobook` JSON-LD
+instead and prints one `warning:` line naming what the catalog API did.
+When neither tier yields a real single-book title, the capture fails
+closed: it writes nothing and never falls through to the article
+engine. Series parents (`Audible series are not references`) and
+podcast parents or episodes (`Audible podcasts are not references`)
+refuse with teaching hints and write nothing.
+
+First-party chapters come from the content metadata endpoint, fail
+open behind `highlights.audible.chapters`, and print the same way the
+publisher feed does: any failure files the dossier without chapters
+plus exactly one `warning:` line. With
+`highlights.audible.chapters: off`, bob makes no chapter request. A
+missing cover is one warning; a dossier without art is still a
+dossier. The publisher overview drops a leading all-uppercase
+paragraph and any review-quote or upsell block.
+
 Until the audiobook route lands, book links canonicalize and still reach
 the article engine. That is no worse than today.
 

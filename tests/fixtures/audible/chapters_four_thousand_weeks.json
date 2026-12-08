@@ -1,0 +1,145 @@
+{
+ "content_metadata": {
+  "chapter_info": {
+   "brandIntroDurationMs": 4040,
+   "brandOutroDurationMs": 5061,
+   "chapters": [
+    {
+     "length_ms": 23219,
+     "start_offset_ms": 0,
+     "start_offset_sec": 0,
+     "title": "Opening Credits"
+    },
+    {
+     "length_ms": 1101043,
+     "start_offset_ms": 23219,
+     "start_offset_sec": 23,
+     "title": "Introduction: In the Long Run, We’re All Dead"
+    },
+    {
+     "length_ms": 4000,
+     "start_offset_ms": 1124262,
+     "start_offset_sec": 1124,
+     "title": "Part I: Choosing to Choose"
+    },
+    {
+     "length_ms": 1827590,
+     "start_offset_ms": 1128262,
+     "start_offset_sec": 1128,
+     "title": "1. The Limit-Embracing Life"
+    },
+    {
+     "length_ms": 1781945,
+     "start_offset_ms": 2955852,
+     "start_offset_sec": 2955,
+     "title": "2. The Efficiency Trap"
+    },
+    {
+     "length_ms": 1238970,
+     "start_offset_ms": 4737797,
+     "start_offset_sec": 4737,
+     "title": "3. Facing Finitude"
+    },
+    {
+     "length_ms": 1653260,
+     "start_offset_ms": 5976767,
+     "start_offset_sec": 5976,
+     "title": "4. Becoming a Better Procrastinator"
+    },
+    {
+     "length_ms": 1031105,
+     "start_offset_ms": 7630027,
+     "start_offset_sec": 7630,
+     "title": "5. The Watermelon Problem"
+    },
+    {
+     "length_ms": 790175,
+     "start_offset_ms": 8661132,
+     "start_offset_sec": 8661,
+     "title": "6. The Intimate Interrupter"
+    },
+    {
+     "length_ms": 4000,
+     "start_offset_ms": 9451307,
+     "start_offset_sec": 9451,
+     "title": "Part II: Beyond Control"
+    },
+    {
+     "length_ms": 1015541,
+     "start_offset_ms": 9455307,
+     "start_offset_sec": 9455,
+     "title": "7. We Never Really Have Time"
+    },
+    {
+     "length_ms": 1513523,
+     "start_offset_ms": 10470848,
+     "start_offset_sec": 10470,
+     "title": "8. You Are Here"
+    },
+    {
+     "length_ms": 1952333,
+     "start_offset_ms": 11984371,
+     "start_offset_sec": 11984,
+     "title": "9. Rediscovering Rest"
+    },
+    {
+     "length_ms": 945702,
+     "start_offset_ms": 13936704,
+     "start_offset_sec": 13936,
+     "title": "10. The Impatience Spiral"
+    },
+    {
+     "length_ms": 1072343,
+     "start_offset_ms": 14882406,
+     "start_offset_sec": 14882,
+     "title": "11. Staying on the Bus"
+    },
+    {
+     "length_ms": 1587455,
+     "start_offset_ms": 15954749,
+     "start_offset_sec": 15954,
+     "title": "12. The Loneliness of the Digital Nomad"
+    },
+    {
+     "length_ms": 997947,
+     "start_offset_ms": 17542204,
+     "start_offset_sec": 17542,
+     "title": "13. Cosmic Insignificance Therapy"
+    },
+    {
+     "length_ms": 1256942,
+     "start_offset_ms": 18540151,
+     "start_offset_sec": 18540,
+     "title": "14. The Human Disease"
+    },
+    {
+     "length_ms": 513950,
+     "start_offset_ms": 19797093,
+     "start_offset_sec": 19797,
+     "title": "Afterword: Beyond Hope"
+    },
+    {
+     "length_ms": 895129,
+     "start_offset_ms": 20311043,
+     "start_offset_sec": 20311,
+     "title": "Apendix"
+    },
+    {
+     "length_ms": 1171632,
+     "start_offset_ms": 21206172,
+     "start_offset_sec": 21206,
+     "title": "Excerpt"
+    },
+    {
+     "length_ms": 48760,
+     "start_offset_ms": 22377804,
+     "start_offset_sec": 22377,
+     "title": "End Credits"
+    }
+   ],
+   "is_accurate": true,
+   "runtime_length_ms": 22426564,
+   "runtime_length_sec": 22426
+  }
+ }
+}

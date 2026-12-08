@@ -253,6 +253,21 @@ pub(crate) fn audible_key(code: &str, asin: &str) -> String {
     )
 }
 
+/// The store host for a marketplace code (`us` becomes
+/// `audible.com`), or `None` for an unknown code.
+pub(crate) fn store_host_for_code(code: &str) -> Option<&'static str> {
+    MARKETPLACES
+        .iter()
+        .find(|market| market.code.eq_ignore_ascii_case(code))
+        .map(|market| market.host)
+}
+
+/// The catalog API host for a marketplace code (`us` becomes
+/// `api.audible.com`), or `None` for an unknown code.
+pub(crate) fn api_host_for_code(code: &str) -> Option<String> {
+    store_host_for_code(code).map(|host| format!("api.{host}"))
+}
+
 /// The identity keys an `audible:` query looks up: one key for
 /// `audible:<code>:<ASIN>`, every marketplace's key for a bare
 /// `audible:<ASIN>`. `None` when `query` is not an `audible:` query.

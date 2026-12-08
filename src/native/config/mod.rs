@@ -186,6 +186,17 @@ pub(crate) enum PodcastEnrich {
     Off,
 }
 
+/// `highlights.audible.chapters`: whether an Audible book capture
+/// fetches the book's first-party chapter metadata (the default).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum AudibleChapters {
+    /// Fetch chapters; any failure files the dossier without them.
+    #[default]
+    Auto,
+    /// Make no chapter metadata request at all.
+    Off,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HighlightsConfig {
     pre_scan_hook: Option<String>,
@@ -201,6 +212,7 @@ pub(crate) struct HighlightsConfig {
     table_prose_words: u32,
     annotation_task_relation: Option<String>,
     podcast_enrich: PodcastEnrich,
+    audible_chapters: AudibleChapters,
 }
 
 impl Default for HighlightsConfig {
@@ -219,6 +231,7 @@ impl Default for HighlightsConfig {
             table_prose_words: DEFAULT_TABLE_PROSE_WORDS,
             annotation_task_relation: None,
             podcast_enrich: PodcastEnrich::Auto,
+            audible_chapters: AudibleChapters::Auto,
         }
     }
 }
@@ -381,6 +394,13 @@ impl HighlightsConfig {
     /// `highlights.podcasts.enrich` (default `auto`).
     pub(crate) fn podcast_enrich(&self) -> PodcastEnrich {
         self.podcast_enrich
+    }
+
+    /// `highlights.audible.chapters` (default `auto`). The audiobook
+    /// route consumes it; the allow goes away with that route.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn audible_chapters(&self) -> AudibleChapters {
+        self.audible_chapters
     }
 }
 
@@ -627,12 +647,20 @@ struct RawHighlights {
     annotation_task_relation: Option<String>,
     #[serde(default)]
     podcasts: Option<RawPodcasts>,
+    #[serde(default)]
+    audible: Option<RawAudible>,
 }
 
 #[derive(Debug, Deserialize)]
 struct RawPodcasts {
     #[serde(default)]
     enrich: Option<serde_yaml::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawAudible {
+    #[serde(default)]
+    chapters: Option<serde_yaml::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -844,6 +872,36 @@ fn parse_table_prose_words(
     }
 }
 
+/// Parse `highlights.audible.chapters` (`auto | off`, default `auto`).
+/// Matching is trimmed and ASCII case-insensitive; anything else is
+/// `ConfigError::Invalid`, naming the key, the config path, and the
+/// allowed values.
+fn parse_audible_chapters(
+    raw: Option<&serde_yaml::Value>,
+    path: &Path,
+) -> Result<AudibleChapters, ConfigError> {
+    let Some(raw) = raw else {
+        return Ok(AudibleChapters::Auto);
+    };
+    let folded = match raw {
+        serde_yaml::Value::String(text) => text.trim().to_ascii_lowercase(),
+        _ => String::new(),
+    };
+    match folded.as_str() {
+        "auto" => Ok(AudibleChapters::Auto),
+        "off" => Ok(AudibleChapters::Off),
+        _ => {
+            let shown = serde_yaml::to_string(raw)
+                .map(|text| text.trim().to_string())
+                .unwrap_or_default();
+            Err(ConfigError::Invalid(format!(
+                "highlights.audible.chapters in {} must be one of auto, off (got '{shown}')",
+                path.display()
+            )))
+        }
+    }
+}
+
 /// Parse `highlights.podcasts.enrich` (`auto | off`, default `auto`).
 /// Matching is trimmed and ASCII case-insensitive; anything else is
 /// `ConfigError::Invalid`, naming the key, the config path, and the
@@ -962,6 +1020,14 @@ pub(crate) fn parse_highlights_config(
             .and_then(|podcasts| podcasts.enrich.as_ref()),
         path,
     )?;
+    let audible_chapters = parse_audible_chapters(
+        config
+            .highlights
+            .as_ref()
+            .and_then(|highlights| highlights.audible.as_ref())
+            .and_then(|audible| audible.chapters.as_ref()),
+        path,
+    )?;
 
     Ok(HighlightsConfig {
         pre_scan_hook,
@@ -984,6 +1050,7 @@ pub(crate) fn parse_highlights_config(
         table_prose_words,
         annotation_task_relation,
         podcast_enrich,
+        audible_chapters,
     })
 }
 
@@ -1294,6 +1361,57 @@ highlights:
                 error.message(),
                 format!(
                     "highlights.podcasts.enrich in /config.yml must be one of auto, off (got '{shown}')"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn parses_highlights_audible_chapters() {
+        let path = Path::new("/config.yml");
+        let parse = |text: &str| parse_highlights_config(text, path);
+
+        assert_eq!(
+            parse("highlights:\n  audible:\n    chapters: auto\n")
+                .expect("auto")
+                .audible_chapters(),
+            AudibleChapters::Auto
+        );
+        assert_eq!(
+            parse("highlights:\n  audible:\n    chapters: ' OFF '\n")
+                .expect("off")
+                .audible_chapters(),
+            AudibleChapters::Off
+        );
+        // Absent key, absent block, and no highlights at all are auto.
+        for text in [
+            "highlights:\n  audible: {}\n",
+            "highlights:\n  table_layout: auto\n",
+            "timezone: America/New_York\n",
+        ] {
+            assert_eq!(
+                parse(text).expect("default").audible_chapters(),
+                AudibleChapters::Auto,
+                "{text}"
+            );
+        }
+        assert_eq!(
+            HighlightsConfig::default().audible_chapters(),
+            AudibleChapters::Auto
+        );
+
+        for (text, shown) in [
+            (
+                "highlights:\n  audible:\n    chapters: sometimes\n",
+                "sometimes",
+            ),
+            ("highlights:\n  audible:\n    chapters: false\n", "false"),
+        ] {
+            let error = parse(text).expect_err("unknown mode is invalid");
+            assert_eq!(
+                error.message(),
+                format!(
+                    "highlights.audible.chapters in /config.yml must be one of auto, off (got '{shown}')"
                 )
             );
         }

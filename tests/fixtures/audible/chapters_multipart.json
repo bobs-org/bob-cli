@@ -1,0 +1,44 @@
+{
+ "content_metadata": {
+  "chapter_info": {
+   "brandIntroDurationMs": 0,
+   "brandOutroDurationMs": 0,
+   "runtime_length_ms": 100000,
+   "runtime_length_sec": 100,
+   "chapters": [
+    {
+     "start_offset_ms": 0,
+     "length_ms": 20000,
+     "title": "Opening Credits"
+    },
+    {
+     "start_offset_ms": 20000,
+     "length_ms": 5000,
+     "title": "Part One",
+     "chapters": [
+      {
+       "start_offset_ms": 25000,
+       "length_ms": 30000,
+       "title": "Chapter 1\t"
+      },
+      {
+       "start_offset_ms": 55000,
+       "length_ms": 20000,
+       "title": "Chapter 2"
+      }
+     ]
+    },
+    {
+     "start_offset_ms": 75000,
+     "length_ms": 15000,
+     "title": "Free Preview"
+    },
+    {
+     "start_offset_ms": 90000,
+     "length_ms": 10000,
+     "title": "End Credits"
+    }
+   ]
+  }
+ }
+}

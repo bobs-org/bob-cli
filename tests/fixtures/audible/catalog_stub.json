@@ -1,0 +1,48 @@
+{
+ "product": {
+  "asin": "B08XZY5ZF7",
+  "asset_details": [],
+  "is_vvab": false,
+  "rating": {
+   "num_reviews": 0,
+   "overall_distribution": {
+    "average_rating": 0.0,
+    "display_average_rating": "0.0",
+    "display_stars": 0.0,
+    "num_five_star_ratings": 0,
+    "num_four_star_ratings": 0,
+    "num_one_star_ratings": 0,
+    "num_ratings": 0,
+    "num_three_star_ratings": 0,
+    "num_two_star_ratings": 0
+   },
+   "performance_distribution": {
+    "average_rating": 0.0,
+    "display_average_rating": "0.0",
+    "display_stars": 0.0,
+    "num_five_star_ratings": 0,
+    "num_four_star_ratings": 0,
+    "num_one_star_ratings": 0,
+    "num_ratings": 0,
+    "num_three_star_ratings": 0,
+    "num_two_star_ratings": 0
+   },
+   "story_distribution": {
+    "average_rating": 0.0,
+    "display_average_rating": "0.0",
+    "display_stars": 0.0,
+    "num_five_star_ratings": 0,
+    "num_four_star_ratings": 0,
+    "num_one_star_ratings": 0,
+    "num_ratings": 0,
+    "num_three_star_ratings": 0,
+    "num_two_star_ratings": 0
+   }
+  }
+ },
+ "response_groups": [
+  "always-returned",
+  "rating",
+  "category_ladders"
+ ]
+}
