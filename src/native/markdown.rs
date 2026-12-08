@@ -1,3 +1,8 @@
+// Shared #hide subtree pass; edition-hiding (bob-cli-w1.4) and track-hiding
+// (bob-cli-w1.6) wire hide_record_notes into production. Tests are the only
+// caller until then.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod hidden_notes;
 pub(crate) mod section_number;
 
 use std::collections::BTreeSet;

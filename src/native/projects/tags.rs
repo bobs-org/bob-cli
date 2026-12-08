@@ -1,5 +1,8 @@
 //! Tag spans, inline fields, descriptions, and whitespace helpers.
 use super::*;
+use crate::native::markdown::hidden_notes::{
+    is_task_tag_left_boundary, is_task_tag_right_boundary,
+};
 
 pub(crate) fn contains_task_tag(text: &str) -> bool {
     contains_tag(text, "#task")
@@ -43,18 +46,6 @@ pub(super) fn tag_span(text: &str, tag: &str) -> Option<(usize, usize)> {
         offset = index + 1;
     }
     None
-}
-
-pub(super) fn is_task_tag_left_boundary(character: char) -> bool {
-    character.is_whitespace() || matches!(character, '(' | '[' | '{')
-}
-
-pub(super) fn is_task_tag_right_boundary(character: char) -> bool {
-    character.is_whitespace()
-        || matches!(
-            character,
-            ']' | ')' | '}' | ':' | '.' | ',' | ';' | '!' | '?'
-        )
 }
 
 pub(crate) fn has_trailing_prj_anchor(line: &str) -> bool {

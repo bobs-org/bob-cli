@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "name": "record Rec parent with nested Why Where and Fix details",
+      "input": "---\ntype: \"[[record]]\"\n---\n# Record\n## Notes\n- Visible note\n- #hide Rec\n  - Why: this is internal\n  - Where: in the source note\n  - Fix: keep the details private\n- Keep this note\n",
+      "output": "---\ntype: \"[[record]]\"\n---\n# Record\n## Notes\n- Visible note\n- Keep this note\n",
+      "hidden": 1
+    },
+    {
+      "name": "tag in leading middle and trailing position",
+      "input": "- #hide leading\n- middle #hide note\n- trailing note #hide.\n- visible\n",
+      "output": "- visible\n",
+      "hidden": 3
+    },
+    {
+      "name": "removed roots do not leave doubled separator blanks",
+      "input": "- first\n\n- #hide private\n  - detail\n\n- next\n",
+      "output": "- first\n\n- next\n",
+      "hidden": 1
+    },
+    {
+      "name": "whole-token boundary negatives",
+      "input": "- #hidden\n- #hide/x\n- #hide-x\n- #Hide\n- visible\n",
+      "output": "- #hidden\n- #hide/x\n- #hide-x\n- #Hide\n- visible\n",
+      "hidden": 0
+    },
+    {
+      "name": "inline masks fences links and destinations",
+      "input": "- inline \u0060#hide\u0060\n- escaped \\#hide\n- percent %%#hide%%\n- html <!-- #hide -->\n- wikilink [[#hide]]\n- embed ![[#hide]]\n- destination [label](https://example.test/#hide)\n- autolink <https://example.test/#hide>\n- url https://example.test/#hide\n- \u0060\u0060\u0060markdown\n- #hide in fenced code\n- \u0060\u0060\u0060\n- visible\n",
+      "output": "- inline \u0060#hide\u0060\n- escaped \\#hide\n- percent %%#hide%%\n- html <!-- #hide -->\n- wikilink [[#hide]]\n- embed ![[#hide]]\n- destination [label](https://example.test/#hide)\n- autolink <https://example.test/#hide>\n- url https://example.test/#hide\n- \u0060\u0060\u0060markdown\n- #hide in fenced code\n- \u0060\u0060\u0060\n- visible\n",
+      "hidden": 0
+    },
+    {
+      "name": "multiline comments and fences relative to list content",
+      "input": "<!--\n- #hide in html comment\n-->\n%%\n- #hide in percent comment\n%%\n- Visible item\n  - \u0060\u0060\u0060markdown\n  - #hide in nested fence\n  - \u0060\u0060\u0060\n  - child visible\n- #hide after comments\n  - removed child\n- Keep\n",
+      "output": "<!--\n- #hide in html comment\n-->\n%%\n- #hide in percent comment\n%%\n- Visible item\n  - \u0060\u0060\u0060markdown\n  - #hide in nested fence\n  - \u0060\u0060\u0060\n  - child visible\n- Keep\n",
+      "hidden": 1
+    },
+    {
+      "name": "visible parent hidden child and nested tag counted once",
+      "input": "- Visible parent\n  - #hide child\n    - child detail\n  - Visible sibling\n- #hide outer\n  - inner #hide tag\n    - deeper detail\n- Keep\n",
+      "output": "- Visible parent\n  - Visible sibling\n- Keep\n",
+      "hidden": 2
+    },
+    {
+      "name": "ordered tab-indented and loose list subtrees",
+      "input": "  1. #hide ordered\n     ordered detail\n  2. visible ordered\n\t- #hide tabbed\n\t  tabbed detail\n- #hide loose\n  continuation\n- visible loose\n",
+      "output": "  2. visible ordered\n- visible loose\n",
+      "hidden": 3
+    },
+    {
+      "name": "checkbox task and task-holding note subtrees stay visible",
+      "input": "- [ ] #hide checkbox\n- #task task root #hide\n- #hide parent\n  - [ ] #task real task\n- Keep\n",
+      "output": "- [ ] #hide checkbox\n- #task task root #hide\n- #hide parent\n  - [ ] #task real task\n- Keep\n",
+      "hidden": 0
+    },
+    {
+      "name": "note nested under a task remains independently hideable",
+      "input": "- [ ] #task Owner\n  - #hide nested note\n    - nested detail\n  - visible task note\n",
+      "output": "- [ ] #task Owner\n  - visible task note\n",
+      "hidden": 1
+    },
+    {
+      "name": "all-hidden Notes section disappears",
+      "input": "---\ntype: \"[[record]]\"\n---\n# Record\n## Notes\n\n- #hide only note\n  - detail\n\n## Other\n- Keep\n",
+      "output": "---\ntype: \"[[record]]\"\n---\n# Record\n## Other\n- Keep\n",
+      "hidden": 1
+    },
+    {
+      "name": "surviving Notes content keeps the section",
+      "input": "---\ntype: \"[[record]]\"\n---\n# Record\n## Notes\n- #hide private\n  - detail\n- visible note\n",
+      "output": "---\ntype: \"[[record]]\"\n---\n# Record\n## Notes\n- visible note\n",
+      "hidden": 1
+    },
+    {
+      "name": "frontmatter BOM and CRLF survive",
+      "input": "\ufeff---\r\ntype: record\r\nnotes:\r\n  - #hide metadata\r\n---\r\n- #hide private\r\n  - detail\r\n- visible\r\n",
+      "output": "\ufeff---\r\ntype: record\r\nnotes:\r\n  - #hide metadata\r\n---\r\n- visible\r\n",
+      "hidden": 1
+    },
+    {
+      "name": "without frontmatter the pass still runs",
+      "input": "# Plain record\n## Notes\n- #hide private\n- visible\n",
+      "output": "# Plain record\n## Notes\n- visible\n",
+      "hidden": 1
+    }
+  ]
+}
