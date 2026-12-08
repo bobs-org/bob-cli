@@ -372,11 +372,12 @@ page's own records). Past H6, the heading becomes a bold paragraph.
 
 | Element | Level | Number |
 | --- | --- | --- |
-| Section at depth k ≥ 1 | H(1 + k) | page-local `1.`, `2.`, … |
-| Record heading | H(2 + k) | page-local `1.1`, `1.2`, … |
+| Section at depth k ≥ 1 | H(1 + k) | page-local token at its depth (`1.`, `1.1`, `1.1.1`, …) |
+| Record heading | H(2 + k) | depth 0 `1.`, `2.`, …; deeper `1.1`, `1.2`, … |
 | Record body heading L | H(max(L, 2) + 1 + k) | never numbered |
 
-At k = 0 this is today's demotion, so leaves and flat albums do not churn. The
+At k = 0, leaves keep their existing record numbering; parent pages now use
+the same top-level sequence for their own records before child sections. The
 track's own scalar field is omitted from every record's meta line on the page.
 
 A leaf's `[!track]` callout is unchanged. A parent's tally is inclusive, with
@@ -402,18 +403,18 @@ A Choices field opts its track pages into prose-style section numbers with
 every host so it reports `album_track_numbers_v1` before writing `numbered:`
 into a vault album.
 
-On a numbered page, `bob albums sync` numbers exactly the generated outline:
-subtrack section headings and member-record headings. Record-body headings
+On a numbered page, `bob albums sync` numbers every generated outline
+heading: subtrack sections and member records. Record-body headings
 (`### Notes`, projected through demotion) are never numbered. Counters are
-page-local and restart at `1.` on every stored page. A parent chapter keeps
-its own root records as an unnumbered lede; its child sections number `1.`,
-`2.`, … in outline declaration order, including empty stubs. Under a section,
-its records and then its grandchild sections share one document-order counter
-(`1.1`, `1.2`, …). A leaf page numbers its own records as depth-1 sections
-(`1.`, `2.`, `3.`). Numbers use prose's token grammar (`1.`, `1.1`,
-`1.1.1`), written `{hashes} {number} {title}` with the number before any
-emoji (`## 1. 📜 Prompt language (macros)`). Past-H6 headings become bold
-paragraphs, unnumbered and consuming no number.
+page-local and restart on every stored page. A parent chapter's own records
+take `1.`, `2.`, … first; child sections continue that counter in outline
+declaration order, including empty stubs. Under a section, its records and
+then its grandchild sections share one document-order counter (`1.1`, `1.2`,
+…). A leaf page numbers its own records as depth-1 sections (`1.`, `2.`,
+`3.`). Numbers use prose's token grammar (`1.`, `1.1`, `1.1.1`), written
+`{hashes} {number} {title}` with the number before any emoji (`## 1. 📜 Prompt
+language (macros)`). Past-H6 headings become bold paragraphs, unnumbered and
+consuming no number.
 
 Every numbered page emits `section_numbers: true` in frontmatter immediately
 before `aliases:`, after `title:` and the optional `summary:`. Pages of other
@@ -426,13 +427,13 @@ Titles such as `9`, `30 Burger`, `787 Coffee`, and `2024 taxes` never match and
 are never touched. Unnumbered pages are never escaped.
 
 ```markdown
-## Breadth and Depth
+## 1. Breadth and Depth
 
-## 1. 📜 Prompt language (macros)
+## 2. 📜 Prompt language (macros)
 
 [[sase_blog_zettel/tracks/section/what/macros|↓ Section]] · 6 zettels · 🌱 6 seed
 
-### 1.1 Agent Control Flow
+### 2.1 Agent Control Flow
 ```
 
 Do not link into generated headings: numbers are page-local and a re-sync can
