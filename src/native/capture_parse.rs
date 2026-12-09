@@ -2,6 +2,7 @@ use std::{
     ffi::OsString,
     io::{self, IsTerminal, Read},
     iter,
+    path::Path,
 };
 
 use clap::{
@@ -159,7 +160,8 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         priority_level_count:
             crate::native::config::loaded_priority_level_count(),
     };
-    let mut result = CaptureParseResult::new(raw_text, &options);
+    let mut result =
+        CaptureParseResult::with_bob_dir(raw_text, &options, Some(&bob_dir));
     attach_gmail_spans(&mut result);
     attach_caret_goto(&mut result, &bob_dir);
     let theme_keys = theme_component_keys(&result);
@@ -1478,6 +1480,14 @@ struct SourceRange {
 
 impl CaptureParseResult {
     fn new(input: String, options: &EditorParseOptions<'_>) -> Self {
+        Self::with_bob_dir(input, options, None)
+    }
+
+    fn with_bob_dir(
+        input: String,
+        options: &EditorParseOptions<'_>,
+        bob_dir: Option<&Path>,
+    ) -> Self {
         let analysis = capture_language::template::analyze_for_capture(
             &input,
             options.record_policy,
@@ -1560,6 +1570,7 @@ impl CaptureParseResult {
             &input,
             &parse.items,
             options.record_policy,
+            bob_dir,
         ));
         diagnostics.extend(parse.diagnostics.into_iter().filter(
             |diagnostic| {
@@ -3847,6 +3858,7 @@ fn collection_route_diagnostics(
     input: &str,
     items: &[EditorItemParse],
     policy: Option<&capture_language::RecordRoutePolicy>,
+    bob_dir: Option<&Path>,
 ) -> Vec<Diagnostic> {
     items
         .iter()
@@ -3900,6 +3912,26 @@ fn collection_route_diagnostics(
                         replacement: "@mac_inbox".to_owned(),
                         label: "Capture to the inbox with @mac_inbox"
                             .to_owned(),
+                    }),
+                });
+            }
+            if bob_dir.is_some_and(|bob_dir| {
+                super::capture::route_is_prose_note(bob_dir, route)
+            }) {
+                return Some(Diagnostic {
+                    severity: Severity::Error,
+                    code: capture_language::PROSE_HOLDS_NO_TASKS_CODE,
+                    message: capture_language::prose_holds_no_tasks_error(
+                        route,
+                    ),
+                    range: Some((span.start, span.end)),
+                    rewrite: Some(DiagnosticRewrite {
+                        start: span.start,
+                        end: span.end,
+                        replacement: format!("@{route}#"),
+                        label: format!(
+                            "Capture a section bullet with @{route}#section"
+                        ),
                     }),
                 });
             }

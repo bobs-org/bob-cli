@@ -219,6 +219,7 @@ pub(crate) use self::line::is_vault_root_route;
 pub(crate) use self::line::missing_text_error;
 pub(crate) use self::line::normalize_task_text;
 pub(crate) use self::line::notebook_holds_no_tasks_error;
+pub(crate) use self::line::prose_holds_no_tasks_error;
 pub(crate) use self::line::root_holds_no_tasks_error;
 pub(crate) use self::line::selector_slug;
 #[cfg(test)]
@@ -307,6 +308,7 @@ pub(crate) use self::record::RecordRoutePolicy;
 pub(crate) use self::record::ALBUM_HOLDS_NO_TASKS_CODE;
 pub(crate) use self::record::ALBUM_SCHEMA_INVALID_CODE;
 pub(crate) use self::record::BANK_HOLDS_NO_TASKS_CODE;
+pub(crate) use self::record::PROSE_HOLDS_NO_TASKS_CODE;
 pub(crate) use self::record::RECORD_ASSIST_VERSION;
 pub(crate) use self::record::RECORD_DISCOVERY_INCOMPLETE_CODE;
 pub(crate) use self::record::ROOT_HOLDS_NO_TASKS_CODE;

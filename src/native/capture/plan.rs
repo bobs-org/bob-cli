@@ -406,6 +406,16 @@ fn plan_capture_batch_inner(
         if let Some(error) = root_task_home_refusal(route) {
             return Err(error);
         }
+        let has_prose_task = parsed_items
+            .iter()
+            .any(|item| is_prose_guarded_task_kind(&item.parsed.kind));
+        if has_prose_task {
+            if let Some(error) =
+                prose_task_home_refusal(&request.bob_dir, route)
+            {
+                return Err(error);
+            }
+        }
     }
     if let Some(global) = parsed_draft.global.as_ref() {
         let inherits = parsed_items.iter().any(|item| {
@@ -424,6 +434,17 @@ fn plan_capture_batch_inner(
                 return Err(error);
             }
             if let Some(error) = root_task_home_refusal(&global.route) {
+                return Err(error);
+            }
+        }
+        let inherits_prose_task = parsed_items.iter().any(|item| {
+            item.parsed.route.is_none()
+                && is_prose_guarded_task_kind(&item.parsed.kind)
+        });
+        if inherits_prose_task {
+            if let Some(error) =
+                prose_task_home_refusal(&request.bob_dir, &global.route)
+            {
                 return Err(error);
             }
         }
@@ -2466,6 +2487,37 @@ fn root_task_home_refusal(route: &str) -> Option<CaptureError> {
     ))
 }
 
+/// Refuse a task routed at a prose note. Identity is the destination
+/// file's frontmatter (`type: [[prose]]` or legacy `[[article]]`), from a
+/// bounded read of that one path. Section bullets keep working.
+fn prose_task_home_refusal(
+    bob_dir: &Path,
+    route: &str,
+) -> Option<CaptureError> {
+    if !route_is_prose_note(bob_dir, route) {
+        return None;
+    }
+    Some(CaptureError::usage_code(
+        capture_language::prose_holds_no_tasks_error(route),
+        capture_language::PROSE_HOLDS_NO_TASKS_CODE,
+    ))
+}
+
+pub(crate) fn route_is_prose_note(bob_dir: &Path, route: &str) -> bool {
+    if route.is_empty() {
+        return false;
+    }
+    let path = bob_dir.join(route_label(route));
+    let Ok(contents) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    crate::native::projects::parse_frontmatter(&contents).is_some_and(
+        |frontmatter| {
+            crate::native::projects::frontmatter_is_prose(&frontmatter)
+        },
+    )
+}
+
 /// Whether an item kind writes its body to its route's note (or targets
 /// tasks in it). Record, notebook, transfer, ref-parent, project-note,
 /// and note-pull items own their destinations elsewhere and are excluded
@@ -2483,6 +2535,13 @@ fn is_album_guarded_task_kind(kind: &CaptureKind) -> bool {
             | CaptureKind::ProjectNote { .. }
             | CaptureKind::NotePull { .. }
     )
+}
+
+/// Prose notes accept section bullets (`CaptureKind::Bullet`) and refuse
+/// the other album-guarded kinds, which would write `#task` lines.
+fn is_prose_guarded_task_kind(kind: &CaptureKind) -> bool {
+    is_album_guarded_task_kind(kind)
+        && !matches!(kind, CaptureKind::Bullet { .. })
 }
 
 fn capture_error_context(
@@ -3142,6 +3201,11 @@ pub(super) fn plan_capture_item(
                 if let Some(error) = root_task_home_refusal(route) {
                     return Err(error);
                 }
+                if let Some(error) =
+                    prose_task_home_refusal(&request.bob_dir, route)
+                {
+                    return Err(error);
+                }
             }
             return super::snooze::plan_existing(
                 request,
@@ -3335,6 +3399,13 @@ fn plan_capture_item_inner(
         }
         if let Some(error) = root_task_home_refusal(route) {
             return Err(error);
+        }
+        if is_prose_guarded_task_kind(&parsed_item.parsed.kind) {
+            if let Some(error) =
+                prose_task_home_refusal(&request.bob_dir, route)
+            {
+                return Err(error);
+            }
         }
     }
     if matches!(

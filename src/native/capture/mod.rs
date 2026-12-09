@@ -94,6 +94,7 @@ mod offer_verdicts;
 mod open_notes;
 mod output;
 mod plan;
+pub(crate) use plan::route_is_prose_note;
 pub(crate) use plan::scheduled_date_string;
 mod pomodoro_adjust;
 mod pomodoro_blocks;

@@ -358,6 +358,12 @@ pub(crate) fn root_holds_no_tasks_error() -> String {
         .to_owned()
 }
 
+pub(crate) fn prose_holds_no_tasks_error(route: &str) -> String {
+    format!(
+        "{route}.md is a prose note and holds no tasks — capture a section bullet with @{route}#section <text>"
+    )
+}
+
 /// The vault-root route (`root`), whatever `root.md`'s frontmatter says
 /// and whether or not the file exists. Root identity is path-canonical,
 /// never type-based, so `@root` can never fall through to the tag page.

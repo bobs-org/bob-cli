@@ -113,6 +113,7 @@ anything is written, and any failure rolls the whole batch back.
 | `Title @eat` | An album route refuses with `album_holds_no_tasks` and teaches `@eat/` |
 | `Buy stamps @bank` | The bank hub holds no tasks: `@bank` refuses with `bank_holds_no_tasks` and teaches `@cash` |
 | `Buy stamps @root` | The vault root holds no tasks: `@root` refuses with `root_holds_no_tasks` and teaches `@mac_inbox` |
+| `test idea @sase_blog_contents` | A prose note holds no tasks: `@sase_blog_contents` refuses with `prose_holds_no_tasks` and teaches `@sase_blog_contents#section <text>` |
 | `@route+id @route+id <note>` | Apply the same note, child bullets, and item operations to each named existing task (see [Several tasks on one line](#several-tasks-on-one-line)) |
 | `@route` alone on its line, with no bullets or other markers | Pull the note's unlinked, unblocked Pending, Next, and Ready tasks into today's Pomodoros through the explicit Pull-In choice; see [Pulling ready tasks from a note](#pulling-ready-tasks-from-a-note) |
 | `- ^<id>` in a sealed project-note item | Move that open top-level task from the parent note into this slot in the new project's `## Tasks` section; see [Moving parent tasks in](#moving-parent-tasks-in) |
@@ -7688,6 +7689,16 @@ and writes nothing. `capture-parse` reports the same code with an `@mac_inbox`
 rewrite. Identity is the route, whatever `root.md`'s frontmatter says and
 whether or not the file exists, so `@root` can never fall through to the tag
 page.
+
+A prose note (`type: "[[prose]]"` or legacy `type: "[[article]]"`) holds no
+tasks. A task routed at that note — `--route`, a draft-wide `@@route`, an
+inline `@route` (leading or trailing), or a Pomodoro-link/snooze drop —
+refuses with `prose_holds_no_tasks`
+("essay.md is a prose note and holds no tasks — capture a section bullet with @essay#section <text>")
+and writes nothing. `capture-parse` reports the same code with an `@essay#`
+rewrite. Identity is the destination note's frontmatter, from a bounded read
+of that one file. Section bullets (`@prose#section …`), Note Go To, and other
+non-task kinds keep working.
 
 `--dry-run` prints `would create` or `would update` plus the exact Markdown
 that commit writes. Album-backed drafts also print the staged album index

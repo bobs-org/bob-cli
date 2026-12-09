@@ -57,6 +57,20 @@ Formatting skips the whole note in these cases; it never formats only part of a 
 Task lines, anchors, and conflict markers inside frontmatter, fenced code, math,
 comments, and HTML comments are ignored. A prose mention of `#task` is not a task.
 
+## Capture
+
+A prose note holds no `#task` lines. Capture refuses a task item routed at a
+prose note — `--route`, a draft-wide `@@route`, a leading or trailing
+`@route`, or a Pomodoro-link/snooze drop — with `prose_holds_no_tasks` and
+writes nothing. The teaching form is `@<stem>#<section> <text>`. Section
+bullets, Note Go To, and other non-task kinds keep working. Identity comes
+from the destination note's frontmatter (`type: "[[prose]]"` or legacy
+`[[article]]`), never from a vault-wide scan.
+
+| Code | Condition and response |
+| --- | --- |
+| `prose_holds_no_tasks` | A task home names a prose note; capture a section bullet with `@<stem>#<section> <text>`. |
+
 ## Section numbering: N1–N9
 
 | Rule | Behavior |
