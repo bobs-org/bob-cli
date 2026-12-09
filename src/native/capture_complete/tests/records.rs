@@ -1769,7 +1769,7 @@ fn record_note_gaps_never_fall_through_to_task_menus() {
     assert!(
         value.context.is_none()
             || value.context == Some(CompletionContext::RecordTag)
-            || value.candidates.len() == 0,
+            || value.candidates.is_empty(),
         "{value:?}"
     );
     // The empty success carries no picker and no auto-apply.
