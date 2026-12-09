@@ -428,9 +428,31 @@ Dry-run preview lanes only. Default JSON gained 31 bytes
 | `dry-run-routed` | 563.7 / 589.6 | 608.0 / 723.5 | 978 → 1009 |
 
 p50 deltas stay within 12% of HEAD (plain −10%, typed −12%, link −3%,
-start +3%, routed +8%), under the 20% landing bar. n=5 p95 equals max,
-so one slow sample inflates plain/typed/routed p95; an 11-run follow-up
-kept start p95 at 47.7 ms on both binaries.
+start +3%, routed +8%). The five-run sample could not settle the p95 gate:
+nearest-rank p95 equaled max, and the recorded plain, typed, and routed
+results crossed the 20% bar. The controlled acceptance run below replaces
+those p95 comparisons for this phase.
+
+### Controlled acceptance A/B (2026-12-09)
+
+Release builds on `Kellys-MacBook-Pro.local` (MacBookPro17,1, macOS 26.5):
+baseline `c511f18fba2d723b5d4188bb0c4620da10c5db15` versus feature
+`36daa4eb89d560375480bf315ffd255072ce1927`, using clean Bob vault snapshot
+`21f6b690d94998756a17c54665218f7871922805`. The benchmark ran AB then BA
+batches with 30 measured runs per lane/binary in each batch, 10 warmups per
+lane/binary in each batch, and a private per-binary cache seeded from the host
+cache. Both binaries used the same clean git-cloned vault snapshot. Results
+combine both batches (`n=60` per binary/lane); p95 uses nearest-rank.
+
+| Lane | Baseline p50 / p95 (ms) | Feature p50 / p95 (ms) | p95 change | stdout bytes | Conclusion |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `dry-run-plain` | 10.549 / 11.502 | 10.748 / 11.757 | +2.2% | 954 → 985 (+31) | Below 20%; no blocking regression |
+| `dry-run-typed` | 29.203 / 32.114 | 29.489 / 34.646 | +7.9% | 1354 → 1385 (+31) | Below 20%; no blocking regression |
+| `dry-run-routed` | 11.534 / 12.486 | 11.717 / 12.568 | +0.7% | 940 → 971 (+31) | Below 20%; no blocking regression |
+
+All three dry-run lanes remain below the feature's greater-than-20% p95
+landing bar. The additional 31 stdout bytes are the constant
+`"copy_text":{"supported":true}` field; no config read occurs on preview.
 
 ## Related
 
