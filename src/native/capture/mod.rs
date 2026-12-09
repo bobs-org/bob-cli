@@ -513,7 +513,11 @@ fn capture(
         follow.moves,
         follow.warnings,
     );
-    let copy_text_json = copy_text::prepare(&request, &batch)?;
+    let copy_text_json = if request.copy_text {
+        Some(copy_text::prepare(&request, &batch)?)
+    } else {
+        None
+    };
     let cancels_project = batch.items.iter().any(|item| {
         item.result.relation_cancels.iter().any(|cancel| {
             cancel.effect == RelationCancelEffect::Cancelled
@@ -639,7 +643,9 @@ fn capture(
     result.mail_close = batch.mail_close;
     result.clip_sha256 = batch.clip_sha256;
     result.gap_note = gap_note_json;
-    result.copy_text = copy_text_json;
+    if let Some(copy_text_json) = copy_text_json {
+        result.copy_text = copy_text_json;
+    }
     result.warnings.extend(gap_note_warnings);
     result.warnings.extend(hide_failures);
     result.warnings.extend(origin_failures);

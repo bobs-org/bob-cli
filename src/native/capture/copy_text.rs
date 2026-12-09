@@ -22,15 +22,12 @@ struct LocatedTask {
     block_id: Option<String>,
 }
 
-/// Run copy-text refusals after planning and before commit. Without `-y`
-/// this is a constant `supported: true` and reads no config.
+/// Run copy-text refusals after planning and before commit. The caller only
+/// invokes this for `-y`, so ordinary previews do no copy-text work.
 pub(super) fn prepare(
     request: &CaptureRequest,
     batch: &PlannedCaptureBatch,
 ) -> Result<CopyTextJson, CaptureError> {
-    if !request.copy_text {
-        return Ok(CopyTextJson::supported_only());
-    }
     let config_path = config::config_path();
     let template = match config::load_copy_template_config(&config_path) {
         CopyTemplateConfig::Unset => {
