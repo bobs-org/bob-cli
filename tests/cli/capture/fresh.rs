@@ -51,6 +51,70 @@ fn fresh_vault(name: &str) -> (TempDir, std::path::PathBuf) {
     (temp, vault)
 }
 
+const FRESH_DAY: &str = "## Pomodoros\n\n- [ ] (**1200-1230**) — RUNNING\n  - running context\n- [ ] () — LATER\n\n## Tail\nkeep tail bytes\n";
+
+struct RoutedFreshFixture {
+    temp: TempDir,
+    vault: std::path::PathBuf,
+    day: std::path::PathBuf,
+    config: std::path::PathBuf,
+}
+
+impl RoutedFreshFixture {
+    fn new(name: &str) -> Self {
+        let temp = TempDir::new(name);
+        let vault = temp.path().join("vault");
+        fs::create_dir_all(&vault).expect("create vault");
+        let day = vault.join("2026/20261125.md");
+        let config = temp.path().join("bob.yml");
+        write_file(
+            &config,
+            "timezone: America/New_York\nplan:\n  max_links: 1\n",
+        );
+        write_blocked_tasks_settings(&vault);
+        write_file(&vault.join("jobs.md"), "# Jobs\n");
+        write_file(&day, FRESH_DAY);
+        Self {
+            temp,
+            vault,
+            day,
+            config,
+        }
+    }
+
+    fn run(&self, draft: &str, dry: bool, json: bool) -> std::process::Output {
+        let mut cmd = bob_command();
+        cmd.args(["capture", "-b"]).arg(&self.vault);
+        if json {
+            cmd.args(["-f", "json"]);
+        }
+        if dry {
+            cmd.arg("--dry-run");
+        }
+        cmd.arg("--")
+            .arg(draft)
+            .env("BOB_DAY_FILE", &self.day)
+            .env("BOB_NOW", "2026-11-25 12:03:00")
+            .env("BOB_CONFIG_FILE", &self.config)
+            .env("XDG_STATE_HOME", self.temp.path().join("state"));
+        cmd.output().expect("run capture")
+    }
+
+    fn ok(&self, draft: &str) -> serde_json::Value {
+        let out = self.run(draft, false, true);
+        assert_success(&out);
+        serde_json::from_str(stdout(&out).trim()).expect("capture JSON")
+    }
+
+    fn tasks(&self) -> String {
+        fs::read_to_string(self.vault.join("jobs.md")).expect("read jobs")
+    }
+
+    fn day(&self) -> String {
+        fs::read_to_string(&self.day).expect("read daily note")
+    }
+}
+
 #[test]
 fn fresh_next_writes_canonical_stamp_byte_exact() {
     let (_temp, vault) = fresh_vault("bob-cli-fresh-next");
@@ -103,6 +167,134 @@ fn fresh_leading_and_trailing_edges_both_sides_of_route() {
         let json = run_capture_json(&vault, &[draft]);
         assert_eq!(json["fresh_lane"], "ready", "draft: {draft}");
     }
+}
+
+#[test]
+fn fresh_new_task_colon_links_match_caret_bytes_without_touching_today() {
+    for (index, (colon, caret)) in [
+        ("@jobs:new-id Fix sink %f", "@jobs^new-id Fix sink %f"),
+        ("Fix sink @jobs:new-id %f", "Fix sink @jobs^new-id %f"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let colon_fixture = RoutedFreshFixture::new(&format!(
+            "fresh-colon-caret-colon-{index}"
+        ));
+        let caret_fixture = RoutedFreshFixture::new(&format!(
+            "fresh-colon-caret-caret-{index}"
+        ));
+        let colon_day = colon_fixture.day();
+        let caret_day = caret_fixture.day();
+        let colon_json = colon_fixture.ok(colon);
+        let caret_json = caret_fixture.ok(caret);
+
+        assert_eq!(colon_json["kind"], "task", "{colon_json}");
+        assert_eq!(colon_json["fresh_lane"], "next", "{colon_json}");
+        assert_eq!(colon_json["task_line"], caret_json["task_line"]);
+        assert_eq!(colon_fixture.tasks(), caret_fixture.tasks());
+        assert_eq!(colon_fixture.day(), colon_day);
+        assert_eq!(caret_fixture.day(), caret_day);
+        assert!(
+            colon_json
+                .as_object()
+                .unwrap()
+                .keys()
+                .all(|key| !key.starts_with("pomodoro_")),
+            "{colon_json}"
+        );
+    }
+}
+
+#[test]
+fn fresh_list_bullet_colon_link_is_written_as_a_caret_task() {
+    let fixture = RoutedFreshFixture::new("fresh-colon-list-bullet");
+    let day = fixture.day();
+    let json = fixture.ok("@jobs\n- Fix sink :new-id %f");
+    assert_eq!(json["kind"], "task", "{json}");
+    assert_eq!(json["fresh_lane"], "next", "{json}");
+    assert_eq!(
+        json["task_line"],
+        "- [*] #task Fix sink [fresh:: 2026-11-25] [created::2026-11-25] ^new-id"
+    );
+    assert_eq!(fixture.day(), day);
+    assert!(
+        json.as_object()
+            .unwrap()
+            .keys()
+            .all(|key| !key.starts_with("pomodoro_")),
+        "{json}"
+    );
+}
+
+#[test]
+fn fresh_ready_colon_link_is_rewritten_as_ready_and_unlinked() {
+    let colon_fixture = RoutedFreshFixture::new("fresh-colon-ready-colon");
+    let caret_fixture = RoutedFreshFixture::new("fresh-colon-ready-caret");
+    let colon_day = colon_fixture.day();
+    let caret_day = caret_fixture.day();
+    let colon = colon_fixture.ok("@jobs:new-id Fix sink %f0");
+    let caret = caret_fixture.ok("@jobs^new-id Fix sink %f0");
+    assert_eq!(colon["kind"], "task", "{colon}");
+    assert_eq!(colon["fresh_lane"], "ready", "{colon}");
+    assert_eq!(colon["task_line"], caret["task_line"]);
+    assert!(colon["task_line"]
+        .as_str()
+        .unwrap()
+        .starts_with("- [ ] #task"));
+    assert_eq!(colon_fixture.tasks(), caret_fixture.tasks());
+    assert_eq!(colon_fixture.day(), colon_day);
+    assert_eq!(caret_fixture.day(), caret_day);
+}
+
+#[test]
+fn fresh_colon_link_modifier_refusals_precede_pomodoro_planning() {
+    for fresh_token in ["%f", "%f0"] {
+        for (modifier, expected) in
+            [("#BUILD", "`#<pomodoro>`"), ("=", "`=<X>`"), ("=x", "`=x`")]
+        {
+            let fixture = RoutedFreshFixture::new(&format!(
+                "fresh-colon-modifier-{fresh_token}-{modifier}"
+            ));
+            let before = (fixture.tasks(), fixture.day());
+            let draft =
+                format!("@jobs:new-id{modifier} Fix sink {fresh_token}");
+            let out = fixture.run(&draft, false, false);
+            assert!(!out.status.success(), "{}", format_output(&out));
+            let text = format_output(&out);
+            assert!(text.contains(fresh_token), "{text}");
+            assert!(text.contains(expected), "{text}");
+            assert!(
+                !text.contains("active timed Pomodoro"),
+                "fresh refusal must precede Pomodoro planning: {text}"
+            );
+            assert_eq!((fixture.tasks(), fixture.day()), before);
+        }
+    }
+}
+
+#[test]
+fn fresh_colon_link_dry_run_matches_real_write_and_human_output_has_no_link() {
+    let fixture = RoutedFreshFixture::new("fresh-colon-dry-run");
+    let before = (fixture.tasks(), fixture.day());
+    let preview = fixture.run("@jobs:new-id Fix sink %f", true, true);
+    assert_success(&preview);
+    let preview: serde_json::Value =
+        serde_json::from_str(stdout(&preview).trim()).expect("preview JSON");
+    assert_eq!((fixture.tasks(), fixture.day()), before);
+
+    let result = fixture.ok("@jobs:new-id Fix sink %f");
+    assert_eq!(preview["kind"], "task");
+    assert_eq!(preview["task_line"], result["task_line"]);
+    assert_eq!(preview["fresh_lane"], result["fresh_lane"]);
+    assert_eq!(fixture.day(), before.1);
+
+    let human_fixture = RoutedFreshFixture::new("fresh-colon-human-output");
+    let human = human_fixture.run("@jobs:new-id Fix sink %f", true, false);
+    assert_success(&human);
+    let text = stdout(&human);
+    assert!(!text.contains("Pomodoro"), "{text}");
+    assert!(!text.contains("would link"), "{text}");
 }
 
 #[test]

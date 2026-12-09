@@ -3087,6 +3087,32 @@ pub(super) fn plan_capture_item(
     earlier_items: &[PlannedCaptureItem],
     project_moves: &[ProjectMoveLanding],
 ) -> Result<PlannedCaptureItem, CaptureError> {
+    // Like `%z`, fresh new-task `:` links reuse ordinary task construction.
+    // `%f` has no Today link by design, so `@route:id` becomes `@route^id`.
+    if let Some(fresh) = parsed_item.parsed.fresh.as_ref()
+        && let CaptureKind::Pomodoro {
+            block_id,
+            pomodoro_name,
+            start,
+            close,
+            ..
+        } = &parsed_item.parsed.kind
+        && !parsed_item.parsed.body.trim().is_empty()
+    {
+        if let Some(message) =
+            crate::native::freshness::fresh_policy::reject_link_modifiers(
+                fresh.token(),
+                start.is_some(),
+                close.is_some(),
+                pomodoro_name.is_some(),
+            )
+        {
+            return Err(CaptureError::usage(message));
+        }
+        parsed_item.parsed.kind = CaptureKind::TaskWithBlockId {
+            block_id: block_id.clone(),
+        };
+    }
     let intent = parsed_item.parsed.snooze.clone();
     let clock = intent
         .as_ref()
@@ -3234,18 +3260,9 @@ fn plan_capture_item_inner(
             return Err(CaptureError::usage(message));
         }
         if fresh.ready {
-            let has_pomodoro_link = matches!(
-                parsed_item.parsed.kind,
-                crate::native::capture_language::CaptureKind::Pomodoro { .. }
-            ) && !parsed_item
-                .parsed
-                .body
-                .trim()
-                .is_empty();
             let has_star = !parsed_item.parsed.blocked_tasks.is_empty();
             if let Some(message) =
                 crate::native::freshness::fresh_policy::reject_ready_promotion(
-                    has_pomodoro_link,
                     has_star,
                 )
             {

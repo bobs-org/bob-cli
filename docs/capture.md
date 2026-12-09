@@ -776,14 +776,18 @@ Next (`[*]` plus `[fresh:: today]`); `%f0` creates fresh Ready P0
 (`[ ]` plus `[fresh:: today]`, with no priority field). One run resolves one
 local date, shared by template rows. The gesture adds no Task Link, block ID,
 priority, refresh interval, keep streak, or Rotten Log. `%f` composes with
-`%c`, `#type`, free clock tags, `~` / `*`, and `<`, and with a new `@route:id`
-link (the link owns Next and Today, so a later unlink does not drop the row
-into NEW). A derived schedule or prerequisite still yields `[?]` Blocked, and
-the stamp stays for TICKLER recovery. `%f` refuses on existing-task items,
+`%c`, `#type`, free clock tags, `~` / `*`, and `<`. A new-task `@route:id`
+link, including a list bullet's trailing ` :id`, is written as `@route^id`:
+it has no Task Link or Pomodoro creation, just like typing `^`. Its `&`, `*`,
+`~`, `%c`, `#type`, `%o`, and derived Blocked behavior match the caret form.
+`#<pomodoro>`, `=<X>`, and `=x` on the `:` link refuse because they need the
+Pomodoro destination. This rewrite follows the `%z` new-task link rewrite.
+A derived schedule or prerequisite still yields `[?]` Blocked, and the stamp
+stays for TICKLER recovery. `%f` refuses on existing-task items,
 child lines that write notes, records, notebooks, references, `%l`, `%n`,
 transfers, Pomodoro starts, list headers, new `^prj` lines, recurring or
-PRE/POST rows, and destinations outside freshness scope; `%f0` plus a link
-that makes the task Next also refuses. `%f` / `%f0` with `%s`, `%p`, or `%z`
+PRE/POST rows, and destinations outside freshness scope; `%f0` also refuses
+when a `*` prerequisite would promote the task to Next. `%f` / `%f0` with `%s`, `%p`, or `%z`
 on the same line refuses: they answer the same "when does this return"
 question. `%f1`–`%f9` teach the fresh/priority split. A `%f0` birth stamp
 counts toward the daily `✓ N today` upkeep meter like any Ready stamp. JSON

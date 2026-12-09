@@ -1479,14 +1479,14 @@ Contract: [Pomodoro notes](../capture.md#pomodoro-notes).
 
 ### `%f` / `%f0` {#percent-fresh}
 
-`%f` is fresh Next; `%f0` is fresh Ready P0. Either edge; refuses with `%s`, `%p`, `%z`.
+`%f`: Next; `%f0`: Ready P0; conflicts with `%s`/`%p`/`%z`.
+New-task `@route:id` becomes unlinked `@route^id`; `#<pomodoro>`, `=<X>`, `=x` refuse.
 
 ```bash
-bob capture 'Fix sink %f'
-bob capture 'Triage inbox %f0'
+bob capture '@cash:call-bank Call %f'
 ```
 
-Contract: [Fresh tasks](../capture.md#fresh-tasks).
+[Fresh tasks](../capture.md#fresh-tasks).
 
 ### `%s` / `%s<N>` {#percent-schedule}
 

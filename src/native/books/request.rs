@@ -18,6 +18,7 @@ pub(crate) enum BookBirthRequest {
 }
 
 impl BookBirthRequest {
+    #[allow(dead_code)] // Used by the authored-outline CLI input path.
     pub(crate) fn authored(text: &str) -> Result<Self, String> {
         let outline = parse_authored(text)?;
         Ok(Self::Authored(outline))
@@ -51,6 +52,7 @@ impl BookBirthRequest {
 pub(crate) enum BookSourceKind {
     Audible,
     Pdf,
+    #[allow(dead_code)] // Reserved for routes without an outline source.
     Other,
 }
 

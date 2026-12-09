@@ -149,20 +149,72 @@ pub(crate) fn reject_scope(
     None
 }
 
-/// `%f0` promotion refusal: a Ready stamp must not ride a link that makes
-/// the new task Next. `has_new_task_link` covers a new-task `@route:id`
-/// link (body-bearing `:` links); `has_next_promoting_star` covers `*`
-/// modifiers whose resolved target is Next or WIP.
+/// `%f0` promotion refusal: a Ready stamp must not ride a `*` modifier
+/// that makes the new task Next.
 pub(crate) fn reject_ready_promotion(
-    has_new_task_link: bool,
     has_next_promoting_star: bool,
 ) -> Option<String> {
-    if has_new_task_link || has_next_promoting_star {
+    if has_next_promoting_star {
         Some(
             "`%f0` keeps the task Ready, but this link makes it Next — use `%f`"
                 .to_string(),
         )
     } else {
         None
+    }
+}
+
+/// A fresh new-task link is rewritten without its Pomodoro destination, so
+/// report any modifier whose meaning depends on that destination before the
+/// capture planner inspects or changes the ledger.
+pub(crate) fn reject_link_modifiers(
+    fresh_token: &str,
+    has_start: bool,
+    has_close: bool,
+    has_pomodoro_name: bool,
+) -> Option<String> {
+    let modifier = if has_start {
+        "`=<X>`"
+    } else if has_close {
+        "`=x`"
+    } else if has_pomodoro_name {
+        "`#<pomodoro>`"
+    } else {
+        return None;
+    };
+    Some(format!(
+        "`{fresh_token}` writes `@route:id` as `@route^id`, so it cannot be combined with {modifier}; drop one of them"
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reject_link_modifiers;
+
+    #[test]
+    fn fresh_link_modifier_refusals_name_token_and_modifier_in_order() {
+        for (start, close, name, modifier) in [
+            (true, false, false, "`=<X>`"),
+            (false, true, false, "`=x`"),
+            (false, false, true, "`#<pomodoro>`"),
+        ] {
+            let message = reject_link_modifiers("%f0", start, close, name)
+                .expect("modifier refusal");
+            assert!(message.contains("`%f0`"), "{message}");
+            assert!(message.contains(modifier), "{message}");
+            assert!(
+                message.contains("`@route:id` as `@route^id`"),
+                "{message}"
+            );
+        }
+        assert_eq!(
+            reject_link_modifiers("%f", true, true, true).as_deref(),
+            Some("`%f` writes `@route:id` as `@route^id`, so it cannot be combined with `=<X>`; drop one of them")
+        );
+    }
+
+    #[test]
+    fn fresh_link_without_modifiers_is_accepted() {
+        assert_eq!(reject_link_modifiers("%f", false, false, false), None);
     }
 }

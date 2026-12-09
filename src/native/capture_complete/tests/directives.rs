@@ -323,6 +323,44 @@ fn schedule_presets_and_explicit_freshness_rows_remain_visible() {
 }
 
 #[test]
+fn fresh_new_task_colon_rows_stay_enabled_unless_a_pomodoro_modifier_is_present(
+) {
+    let temp = TempDir::new("bob-cli-capture-complete-fresh-colon");
+    write_file(&temp.path().join("jobs.md"), "# Jobs\n");
+
+    let fresh = configured_result(temp.path(), "@jobs:new-id Fix sink %f");
+    let Candidates::Directive(fresh_rows) = fresh.candidates else {
+        panic!("expected Fresh rows");
+    };
+    assert_eq!(
+        fresh_rows
+            .iter()
+            .map(|row| row.token.as_str())
+            .collect::<Vec<_>>(),
+        ["%f", "%f0"]
+    );
+    assert!(fresh_rows.iter().all(|row| row.disabled_reason.is_none()));
+
+    let modified = configured_result(temp.path(), "@jobs:new-id=x Fix sink %f");
+    let Candidates::Directive(modified_rows) = modified.candidates else {
+        panic!("expected Fresh explanations");
+    };
+    assert_eq!(
+        modified_rows
+            .iter()
+            .map(|row| row.token.as_str())
+            .collect::<Vec<_>>(),
+        ["%f", "%f0"]
+    );
+    assert!(modified_rows.iter().all(|row| {
+        row.disabled_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("`=x`"))
+    }));
+    assert!(modified_rows.iter().all(|row| row.replacement.is_empty()));
+}
+
+#[test]
 fn shell_completion_exposes_safe_directive_rows_under_directives_group() {
     let temp = TempDir::new("bob-cli-capture-complete-directive-shell");
     let _guard = TestEnvGuard::set(&[

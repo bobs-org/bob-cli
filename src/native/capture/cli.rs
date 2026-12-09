@@ -142,7 +142,9 @@ priority level (`[ ]` plus `[fresh::YYYY-MM-DD]`). The gesture adds no Task \
 Link, ID, priority, refresh interval, keep streak, or Rotten Log. `%f1` \
 through `%f9` teach the fresh/priority split, and any other `%f` suffix \
 refuses; `%F` is unknown. `%f` and `%f0` refuse with `%s`, `%p`, or `%z` \
-on the same line.\n\n\
+on the same line. A new-task `@route:id` or list ` :id` is written as \
+`@route^id` with no Task Link; `#<pomodoro>`, `=<X>`, and `=x` on that \
+link refuse.\n\n\
 Append a `%o` directive at either edge of any physical line to tag the new \
 task it creates `#off`, byte-identical to typing a trailing `#off`. The tag \
 lands after the task text (trailing whitespace trimmed) and before \

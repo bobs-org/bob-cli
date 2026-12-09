@@ -1076,16 +1076,25 @@ fn task_directive_refusal(
         {
             return Some(reason);
         }
+        if item.mode == EditorMode::PomodoroTask
+            && !item.body.trim().is_empty()
+            && let Some(reason) =
+                crate::native::freshness::fresh_policy::reject_link_modifiers(
+                    token,
+                    item.pomodoro_start.is_some(),
+                    item.pomodoro_close.is_some(),
+                    item.section.is_some(),
+                )
+        {
+            return Some(reason);
+        }
         if token == "%f0" {
-            let has_new_task_link = item.mode == EditorMode::PomodoroTask
-                && !item.body.trim().is_empty();
             let has_star = item
                 .blocked_tasks
                 .iter()
                 .any(|entry| entry.start < item.end && item.start < entry.end);
             if let Some(reason) =
                 crate::native::freshness::fresh_policy::reject_ready_promotion(
-                    has_new_task_link,
                     has_star,
                 )
             {
