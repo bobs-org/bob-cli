@@ -1002,6 +1002,108 @@ def is_audiobook(article: dict) -> bool:
     return article.get("kind") == AUDIOBOOK_KIND
 
 
+_CHAPTER_ROLE_TO_TYPE = {
+    "front": "credit",
+    "back": "credit",
+    "part": "part",
+    "chapter": "chapter",
+}
+
+
+def _join_people(names) -> str:
+    """Format a name list as ``A``, ``A and B``, or ``A, B, and C``."""
+    people = [name.strip() for name in names
+              if isinstance(name, str) and name.strip()]
+    if not people:
+        return ""
+    if len(people) == 1:
+        return people[0]
+    if len(people) == 2:
+        return f"{people[0]} and {people[1]}"
+    return f"{', '.join(people[:-1])}, and {people[-1]}"
+
+
+def _ms_to_secs(value):
+    """Whole seconds from a millisecond count; ``None`` when unusable."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value) // 1000
+
+
+def _normalize_audiobook_payload(article: dict) -> None:
+    """Fold the epic's shared contract into the renderer's working view.
+
+    Rust writes authors/narrators arrays, a rating object, chapter
+    ``role``/``start_ms``/``length_ms``, and provenance entries. The
+    fixture and the layout helpers use scalar narrator/rating fields and
+    ``start_secs``. Accept both so a live ``bob ref create`` can print.
+    """
+    book = article.get("audiobook")
+    if not isinstance(book, dict):
+        return
+
+    if not (article.get("author") or "").strip():
+        authors = book.get("authors")
+        if isinstance(authors, list):
+            joined = _join_people(authors)
+            if joined:
+                article["author"] = joined
+
+    if not (book.get("narrator") or "").strip():
+        narrators = book.get("narrators")
+        if isinstance(narrators, list):
+            joined = _join_people(narrators)
+            if joined:
+                book["narrator"] = joined
+
+    series = book.get("series")
+    if isinstance(series, dict):
+        name = series.get("name")
+        sequence = series.get("sequence")
+        book["series"] = name if isinstance(name, str) else None
+        if book.get("series_sequence") is None and isinstance(sequence, str):
+            book["series_sequence"] = sequence
+
+    rating = book.get("rating")
+    if isinstance(rating, dict):
+        book["rating"] = rating.get("average")
+        if book.get("rating_count") is None:
+            book["rating_count"] = rating.get("count")
+
+    if not book.get("metadata_source") or not book.get("chapter_source"):
+        provenance = book.get("provenance")
+        if isinstance(provenance, list):
+            for entry in provenance:
+                if not isinstance(entry, dict):
+                    continue
+                label = entry.get("label")
+                source = entry.get("source")
+                if not isinstance(source, str) or not source.strip():
+                    continue
+                if label == "Metadata" and not book.get("metadata_source"):
+                    book["metadata_source"] = source
+                elif label == "Chapters" and not book.get("chapter_source"):
+                    book["chapter_source"] = source
+
+    chapters = book.get("chapters")
+    if not isinstance(chapters, list):
+        return
+    for chapter in chapters:
+        if not isinstance(chapter, dict):
+            continue
+        role = chapter.get("role")
+        if isinstance(role, str) and role in _CHAPTER_ROLE_TO_TYPE:
+            chapter.setdefault("type", _CHAPTER_ROLE_TO_TYPE[role])
+        if chapter.get("start_secs") is None and "start_ms" in chapter:
+            secs = _ms_to_secs(chapter.get("start_ms"))
+            if secs is not None:
+                chapter["start_secs"] = secs
+        if chapter.get("duration_secs") is None and "length_ms" in chapter:
+            secs = _ms_to_secs(chapter.get("length_ms"))
+            if secs is not None:
+                chapter["duration_secs"] = secs
+
+
 def _is_count(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
@@ -1091,6 +1193,7 @@ def validate_episode(article: dict) -> None:
 
 def validate_audiobook(article: dict) -> None:
     """Check the ``audiobook`` payload contract; raise ``PayloadError``."""
+    _normalize_audiobook_payload(article)
     title = article.get("title")
     if not isinstance(title, str) or not title.strip():
         raise PayloadError("title must be a non-empty string")
@@ -1782,7 +1885,12 @@ def _audiobook_provenance(article: dict) -> list[str]:
         entries.append(f"Chapters: {html.escape(chapter_source)}")
     asin = book.get("asin")
     if asin:
-        entries.append(f"ASIN: {html.escape(asin)}")
+        marketplace = (book.get("marketplace") or "").strip()
+        if marketplace:
+            entries.append(
+                f"ASIN: {html.escape(asin)} ({html.escape(marketplace)})")
+        else:
+            entries.append(f"ASIN: {html.escape(asin)}")
     captured = format_long_date(article.get("captured"))
     if captured:
         entries.append(f"Captured {html.escape(captured)}")
@@ -1795,6 +1903,7 @@ def assemble_audiobook(article: dict) -> str:
     title = article.get("title") or "Untitled"
     subtitle = (book.get("subtitle") or article.get("subtitle") or "").strip()
     source_url = article.get("source_url") or ""
+    access_url = (book.get("access_url") or source_url or "").strip()
     captured = format_long_date(article.get("captured"))
     series = (book.get("series") or "").strip()
     sequence = (book.get("series_sequence") or "").strip()
@@ -1824,7 +1933,7 @@ def assemble_audiobook(article: dict) -> str:
     heading.append(
         '<p class="book-access">'
         f'<a class="book-access-pill" href="'
-        f'{html.escape(source_url, quote=True)}">Open on Audible</a></p>')
+        f'{html.escape(access_url, quote=True)}">Open on Audible</a></p>')
 
     cover = book.get("cover")
     card_class = "book-card" if cover else "book-card book-card-bare"

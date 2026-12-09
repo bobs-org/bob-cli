@@ -3586,6 +3586,56 @@ def _audiobook_render_failures(fixtures_dir: str) -> list[str]:
         narrator="Michael Kramer"))[0])
     check("different narrator is named",
           "By Oliver Burkeman · Read by Michael Kramer" in different_narrator)
+
+    plan_article = {
+        "kind": "audiobook",
+        "title": "Four Thousand Weeks",
+        "source_url": "https://www.audible.com/pd/1250834384",
+        "captured": "2026-12-08",
+        "published": "2021-08-10",
+        "language": "en",
+        "audiobook": {
+            "subtitle": "Time Management for Mortals",
+            "authors": ["Oliver Burkeman"],
+            "narrators": ["Oliver Burkeman"],
+            "publisher": "Macmillan Audio",
+            "format": "Unabridged",
+            "duration_minutes": 373,
+            "series": None,
+            "genres": ["Time Management", "Personal Success"],
+            "rating": {"average": 4.7, "count": 6589},
+            "cover": None,
+            "access_url": "https://www.audible.com/pd/1250834384",
+            "overview_html": "<p>Quiet overview.</p>",
+            "chapters": [
+                {"start_ms": 0, "length_ms": 21000,
+                 "title": "Opening Credits", "role": "front"},
+                {"start_ms": 21000, "length_ms": 4000,
+                 "title": "Part One", "role": "part"},
+                {"start_ms": 25000, "length_ms": 1094000,
+                 "title": "Introduction", "role": "chapter"},
+            ],
+            "asin": "1250834384",
+            "marketplace": "us",
+            "provenance": [
+                {"label": "Metadata", "source": "Audible catalog API"},
+                {"label": "Chapters", "source": "Audible content metadata"},
+            ],
+        },
+    }
+    render.validate_audiobook(plan_article)
+    plan_prepared, _images = render.prepare_audiobook(
+        plan_article, sanitize_html, "/nonexistent", "/nonexistent", [])
+    plan_body = render.assemble_audiobook(plan_prepared)
+    check("plan-shaped payload renders byline, rating, and chapter roles",
+          "By Oliver Burkeman · Read by the author" in plan_body
+          and "★ 4.7 (6,589)" in plan_body
+          and 'class="book-chapter book-chapter-part"' in plan_body
+          and 'class="book-chapter book-chapter-credit"' in plan_body
+          and "Introduction" in plan_body
+          and "ASIN: 1250834384 (us)" in plan_body
+          and "Metadata: Audible catalog API" in plan_body)
+
     series = body_of(build(lambda a: a["audiobook"].update(
         series="The Oxford History of the United States",
         series_sequence="12"))[0])
