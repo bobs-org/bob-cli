@@ -1,4 +1,16 @@
 //! Parity guard between authored property-card keys and their edit routes.
+//!
+//! Area, Project, and Reference keys come from `settings::for_kind`. Prose and
+//! Notebook have no species-specific typed settings contract yet, so their
+//! current authored keys live in explicit legacy inventories in `families()`.
+//! Replace those inventories with the contract's keys when `settings::for_kind`
+//! covers those species. A generic Property Editor `prop.set` route is not that
+//! contract, and the Prose numbering command is not an accepted album/props op.
+//!
+//! Notebook's displayed title is opening H1, then alias/stem; it is not an
+//! authored Notebook `title:` setting. Generic `created`, `aliases`, `tags`,
+//! and `template` remain generic. Generated extraction metadata is not a new
+//! authored setting.
 
 use crate::native::{
     albums::{self, update::protocol::ALBUM_UPDATE_OP_NAMES},
@@ -134,7 +146,44 @@ const CLASSIFICATIONS: &[(&str, &str, Coverage)] = &[
         "parent",
         Coverage::Identity("bob ref reparent"),
     ),
+    (
+        "props.prose",
+        "title",
+        Coverage::Deferred("prose-notebook-contracts"),
+    ),
+    (
+        "props.prose",
+        "summary",
+        Coverage::Deferred("prose-notebook-contracts"),
+    ),
+    (
+        "props.prose",
+        "parent",
+        Coverage::Deferred("prose-notebook-contracts"),
+    ),
+    (
+        "props.prose",
+        "section_numbers",
+        Coverage::Deferred("prose-notebook-contracts"),
+    ),
+    (
+        "props.notebook",
+        "summary",
+        Coverage::Deferred("prose-notebook-contracts"),
+    ),
+    (
+        "props.notebook",
+        "parent",
+        Coverage::Deferred("prose-notebook-contracts"),
+    ),
 ];
+
+/// Authored Prose settings with no `settings::for_kind` contract yet.
+const PROSE_LEGACY_KEYS: &[&str] =
+    &["title", "summary", "parent", "section_numbers"];
+
+/// Authored Notebook settings with no `settings::for_kind` contract yet.
+const NOTEBOOK_LEGACY_KEYS: &[&str] = &["summary", "parent"];
 
 struct Family {
     name: String,
@@ -179,6 +228,11 @@ fn families() -> Vec<Family> {
             .collect::<Vec<_>>();
         families.push(family(settings_family(kind), &keys));
     }
+
+    // Explicit until `settings::for_kind` covers these species. Do not invent
+    // empty production settings contracts just to feed this guard.
+    families.push(family("props.prose", PROSE_LEGACY_KEYS));
+    families.push(family("props.notebook", NOTEBOOK_LEGACY_KEYS));
     families
 }
 
@@ -186,9 +240,25 @@ fn family_contains(family: &Family, key: &str) -> bool {
     family.keys.iter().any(|candidate| candidate == key)
 }
 
+fn assert_legacy_family(families: &[Family], name: &str, keys: &[&str]) {
+    let family = families.iter().find(|family| family.name == name).unwrap_or_else(|| {
+        panic!(
+            "legacy family `{name}` must stay in families() until a settings::for_kind contract exists"
+        )
+    });
+    for key in keys {
+        assert!(
+            family_contains(family, key),
+            "legacy `{name}.{key}` must stay in the explicit inventory until a settings::for_kind contract exists",
+        );
+    }
+}
+
 #[test]
 fn every_authored_property_card_key_has_one_live_editor_classification() {
     let families = families();
+    assert_legacy_family(&families, "props.prose", PROSE_LEGACY_KEYS);
+    assert_legacy_family(&families, "props.notebook", NOTEBOOK_LEGACY_KEYS);
 
     for family in &families {
         for key in &family.keys {
