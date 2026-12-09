@@ -596,10 +596,23 @@ pub(crate) fn record_completion_at(
             }
             // A `#TYPE` marker refusal on a claimed record item still owns
             // the caret for completion: mid-line `#` offers `#hide` (or an
-            // empty `record_tag`), and every other marker is an empty
-            // success so the wrong menus never open. Route errors stay with
-            // the album diagnostic path (`None` here).
+            // empty `record_tag`). A bare `%` is also an incomplete task
+            // marker in the record parser, but it still opens the shared
+            // directive menu when the caret is on that exact token. Every
+            // other marker is an empty success so the wrong menus never
+            // open. Route errors stay with the album diagnostic path
+            // (`None` here).
             if code == super::record::RECORD_MARKER_UNSUPPORTED_CODE {
+                if let Some((start, end)) = span
+                    && let Some(field) =
+                        super::completion::directive_completion_field_at(
+                            item, cursor,
+                        )
+                    && field.query.is_empty()
+                    && field.replacement == (start, end)
+                {
+                    return None;
+                }
                 if let Some((start, end)) = span
                     && start <= cursor
                     && cursor <= end
