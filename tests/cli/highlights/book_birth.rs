@@ -569,9 +569,9 @@ fn collection_with_flags_refuses() {
     let output = create_command(
         &temp,
         &vault,
-        &Path::new("https://example.com/one"),
-        &Path::new(""),
-        &Path::new(""),
+        Path::new("https://example.com/one"),
+        Path::new(""),
+        Path::new(""),
     )
     .arg("https://example.com/two")
     .arg("-c")

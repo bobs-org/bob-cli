@@ -6,7 +6,6 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use serde_json;
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 

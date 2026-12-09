@@ -26,9 +26,8 @@ pub(crate) fn chapters_file_from_outline(
     }
 }
 
-/// Restore a live outline from a persisted chapters.json. Birth writes
-/// this file; this phase only round-trips it in tests.
-#[cfg_attr(not(test), allow(dead_code))]
+/// Restore a live outline from a persisted chapters.json, preserving the
+/// stored task IDs verbatim.
 pub(crate) fn outline_from_chapters_file(
     file: ChaptersFile,
 ) -> Result<BookOutline, String> {
