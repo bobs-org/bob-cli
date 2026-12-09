@@ -429,7 +429,7 @@ fn http_status_retryable(message: &str) -> bool {
     else {
         return false;
     };
-    code == 408 || code == 429 || (500..600).contains(&code)
+    super::fetch::http_status_is_retryable(code)
 }
 
 fn ingest_error(message: String, hint: Option<String>) -> IngestError {
@@ -960,15 +960,14 @@ fn audiobook_ingest_error(
                 hint: error.hint(),
                 retryable_override: Some(false),
             },
-            AudiobookError::HttpStatus { .. } => {
-                let message = error.message();
-                IngestError {
-                    kind: IngestErrorKind::HttpStatus,
-                    message: message.clone(),
-                    hint: error.hint(),
-                    retryable_override: Some(http_status_retryable(&message)),
-                }
-            }
+            AudiobookError::HttpStatus { status, .. } => IngestError {
+                kind: IngestErrorKind::HttpStatus,
+                message: error.message(),
+                hint: error.hint(),
+                retryable_override: Some(
+                    super::fetch::http_status_is_retryable(status),
+                ),
+            },
             AudiobookError::Fetch {
                 error: ref fetch, ..
             } => {
@@ -2048,6 +2047,30 @@ mod tests {
             assert_eq!(mapped.hint, expected_hint);
             assert!(!mapped.retryable(), "{expected_message}");
         }
+    }
+
+    #[test]
+    fn audiobook_http_status_keeps_classified_retryable_kind() {
+        use super::super::audiobook::dossier::DossierError;
+        use super::super::audiobook::metadata::AudiobookError;
+        let retryable = audiobook_ingest_error(DossierError::Metadata(
+            AudiobookError::HttpStatus {
+                asin: "1250834384".to_string(),
+                status: 503,
+            },
+        ));
+        assert_eq!(retryable.kind, IngestErrorKind::HttpStatus);
+        assert!(retryable.retryable());
+        assert_eq!(retryable.hint.as_deref(), Some("retry later"));
+
+        let permanent = audiobook_ingest_error(DossierError::Metadata(
+            AudiobookError::HttpStatus {
+                asin: "1250834384".to_string(),
+                status: 404,
+            },
+        ));
+        assert_eq!(permanent.kind, IngestErrorKind::HttpStatus);
+        assert!(!permanent.retryable());
     }
 
     #[test]

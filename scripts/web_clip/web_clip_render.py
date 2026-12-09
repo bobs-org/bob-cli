@@ -1002,12 +1002,8 @@ def is_audiobook(article: dict) -> bool:
     return article.get("kind") == AUDIOBOOK_KIND
 
 
-_CHAPTER_ROLE_TO_TYPE = {
-    "front": "credit",
-    "back": "credit",
-    "part": "part",
-    "chapter": "chapter",
-}
+_CHAPTER_ROLES = frozenset({"front", "part", "chapter", "back"})
+_CHAPTER_MS_HOUR = 3_600_000
 
 
 def _join_people(names) -> str:
@@ -1023,85 +1019,13 @@ def _join_people(names) -> str:
     return f"{', '.join(people[:-1])}, and {people[-1]}"
 
 
-def _ms_to_secs(value):
-    """Whole seconds from a millisecond count; ``None`` when unusable."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return int(value) // 1000
-
-
-def _normalize_audiobook_payload(article: dict) -> None:
-    """Fold the epic's shared contract into the renderer's working view.
-
-    Rust writes authors/narrators arrays, a rating object, chapter
-    ``role``/``start_ms``/``length_ms``, and provenance entries. The
-    fixture and the layout helpers use scalar narrator/rating fields and
-    ``start_secs``. Accept both so a live ``bob ref create`` can print.
-    """
-    book = article.get("audiobook")
-    if not isinstance(book, dict):
-        return
-
-    if not (article.get("author") or "").strip():
-        authors = book.get("authors")
-        if isinstance(authors, list):
-            joined = _join_people(authors)
-            if joined:
-                article["author"] = joined
-
-    if not (book.get("narrator") or "").strip():
-        narrators = book.get("narrators")
-        if isinstance(narrators, list):
-            joined = _join_people(narrators)
-            if joined:
-                book["narrator"] = joined
-
-    series = book.get("series")
-    if isinstance(series, dict):
-        name = series.get("name")
-        sequence = series.get("sequence")
-        book["series"] = name if isinstance(name, str) else None
-        if book.get("series_sequence") is None and isinstance(sequence, str):
-            book["series_sequence"] = sequence
-
-    rating = book.get("rating")
-    if isinstance(rating, dict):
-        book["rating"] = rating.get("average")
-        if book.get("rating_count") is None:
-            book["rating_count"] = rating.get("count")
-
-    if not book.get("metadata_source") or not book.get("chapter_source"):
-        provenance = book.get("provenance")
-        if isinstance(provenance, list):
-            for entry in provenance:
-                if not isinstance(entry, dict):
-                    continue
-                label = entry.get("label")
-                source = entry.get("source")
-                if not isinstance(source, str) or not source.strip():
-                    continue
-                if label == "Metadata" and not book.get("metadata_source"):
-                    book["metadata_source"] = source
-                elif label == "Chapters" and not book.get("chapter_source"):
-                    book["chapter_source"] = source
-
-    chapters = book.get("chapters")
-    if not isinstance(chapters, list):
-        return
-    for chapter in chapters:
-        if not isinstance(chapter, dict):
-            continue
-        role = chapter.get("role")
-        if isinstance(role, str) and role in _CHAPTER_ROLE_TO_TYPE:
-            chapter.setdefault("type", _CHAPTER_ROLE_TO_TYPE[role])
-        if chapter.get("start_secs") is None and "start_ms" in chapter:
-            secs = _ms_to_secs(chapter.get("start_ms"))
-            if secs is not None:
-                chapter["start_secs"] = secs
-        if chapter.get("duration_secs") is None and "length_ms" in chapter:
-            secs = _ms_to_secs(chapter.get("length_ms"))
-            if secs is not None:
-                chapter["duration_secs"] = secs
+def _same_people(left, right) -> bool:
+    """Case- and whitespace-insensitive equality of two name lists."""
+    if not isinstance(left, list) or not isinstance(right, list):
+        return False
+    if len(left) != len(right):
+        return False
+    return all(_squash(a) == _squash(b) for a, b in zip(left, right))
 
 
 def _is_count(value) -> bool:
@@ -1191,9 +1115,20 @@ def validate_episode(article: dict) -> None:
     _validate_transcript(episode.get("transcript"))
 
 
+def _string_list(container: dict, key: str, where: str) -> None:
+    value = container.get(key, [])
+    if (not isinstance(value, list)
+            or any(not isinstance(item, str) for item in value)):
+        raise PayloadError(f"{where}{key} must be an array of strings")
+
+
 def validate_audiobook(article: dict) -> None:
-    """Check the ``audiobook`` payload contract; raise ``PayloadError``."""
-    _normalize_audiobook_payload(article)
+    """Check the ``audiobook`` payload contract; raise ``PayloadError``.
+
+    This is a pure check: it never mutates ``article``.
+    """
+    if article.get("kind") != AUDIOBOOK_KIND:
+        raise PayloadError("kind must be audiobook")
     title = article.get("title")
     if not isinstance(title, str) or not title.strip():
         raise PayloadError("title must be a non-empty string")
@@ -1203,7 +1138,7 @@ def validate_audiobook(article: dict) -> None:
         raise PayloadError("source_url must be an http(s) URL")
     if not isinstance(article.get("captured"), str):
         raise PayloadError("captured must be a YYYY-MM-DD string")
-    for key in ("author", "subtitle", "published", "language"):
+    for key in ("published", "language"):
         _optional_str(article, key, "")
 
     book = article.get("audiobook")
@@ -1212,35 +1147,50 @@ def validate_audiobook(article: dict) -> None:
     asin = book.get("asin")
     if not isinstance(asin, str) or not _BOOK_ASIN_RE.fullmatch(asin):
         raise PayloadError("audiobook.asin must be a 10-character ASIN")
-    for key in (
-            "subtitle", "publisher", "narrator", "series",
-            "series_sequence", "format", "overview_html",
-            "metadata_source", "chapter_source"):
+    for key in ("subtitle", "publisher", "format", "overview_html",
+                "marketplace"):
         _optional_str(book, key, "audiobook.")
+    for key in ("authors", "narrators", "genres"):
+        _string_list(book, key, "audiobook.")
     duration = book.get("duration_minutes")
     if duration is not None and not _is_count(duration):
         raise PayloadError(
             "audiobook.duration_minutes must be a non-negative integer or null")
+    series = book.get("series")
+    if series is not None:
+        if not isinstance(series, dict):
+            raise PayloadError("audiobook.series must be an object or null")
+        if not isinstance(series.get("name"), str):
+            raise PayloadError("audiobook.series.name must be a string")
+        sequence = series.get("sequence")
+        if sequence is not None and not isinstance(sequence, str):
+            raise PayloadError(
+                "audiobook.series.sequence must be a string or null")
     rating = book.get("rating")
-    if (rating is not None
-            and (isinstance(rating, bool)
-                 or not isinstance(rating, (float, int))
-                 or not 0 <= rating <= 5)):
-        raise PayloadError("audiobook.rating must be between 0 and 5 or null")
-    rating_count = book.get("rating_count")
-    if rating_count is not None and not _is_count(rating_count):
-        raise PayloadError(
-            "audiobook.rating_count must be a non-negative integer or null")
+    if rating is not None:
+        if not isinstance(rating, dict):
+            raise PayloadError("audiobook.rating must be an object or null")
+        average = rating.get("average")
+        if (isinstance(average, bool)
+                or not isinstance(average, (int, float))
+                or not 0 <= average <= 5):
+            raise PayloadError(
+                "audiobook.rating.average must be a number between 0 and 5")
+        if not _is_count(rating.get("count")):
+            raise PayloadError(
+                "audiobook.rating.count must be a non-negative integer")
     cover = book.get("cover")
     if cover is not None and (
             not isinstance(cover, str) or not cover.startswith("assets/")
             or not _COVER_NAME_RE.match(cover[len("assets/"):])):
         raise PayloadError(
             "audiobook.cover must be an assets/<file> path or null")
-    genres = book.get("genres", [])
-    if (not isinstance(genres, list)
-            or any(not isinstance(genre, str) for genre in genres)):
-        raise PayloadError("audiobook.genres must be an array of strings")
+    access_url = book.get("access_url")
+    if access_url is not None and (
+            not isinstance(access_url, str)
+            or not access_url.startswith(("https://", "http://"))):
+        raise PayloadError(
+            "audiobook.access_url must be an http(s) URL or null")
     chapters = book.get("chapters", [])
     if not isinstance(chapters, list):
         raise PayloadError("audiobook.chapters must be an array")
@@ -1248,26 +1198,28 @@ def validate_audiobook(article: dict) -> None:
         where = f"audiobook.chapters[{index}]"
         if not isinstance(chapter, dict):
             raise PayloadError(f"{where} must be an object")
-        chapter_type = chapter.get("type", chapter.get("kind", "chapter"))
-        if chapter.get("is_part") is True:
-            chapter_type = "part"
-        if chapter_type not in ("chapter", "part", "credit"):
+        role = chapter.get("role")
+        if role not in _CHAPTER_ROLES:
             raise PayloadError(
-                f"{where}.type must be chapter, part, or credit")
+                f"{where}.role must be front, part, chapter, or back")
         chapter_title = chapter.get("title")
         if not isinstance(chapter_title, str) or not chapter_title.strip():
             raise PayloadError(f"{where}.title must be a non-empty string")
-        if chapter_type == "part":
-            for key in ("start_secs", "duration_secs"):
-                value = chapter.get(key)
-                if value is not None and not _is_count(value):
-                    raise PayloadError(
-                        f"{where}.{key} must be a non-negative integer")
-        else:
-            for key in ("start_secs", "duration_secs"):
-                if not _is_count(chapter.get(key)):
-                    raise PayloadError(
-                        f"{where}.{key} must be a non-negative integer")
+        if not _is_count(chapter.get("start_ms")):
+            raise PayloadError(
+                f"{where}.start_ms must be a non-negative integer")
+        if not _is_count(chapter.get("length_ms")):
+            raise PayloadError(
+                f"{where}.length_ms must be a non-negative integer")
+    provenance = book.get("provenance", [])
+    if not isinstance(provenance, list):
+        raise PayloadError("audiobook.provenance must be an array")
+    for index, entry in enumerate(provenance):
+        if (not isinstance(entry, dict)
+                or not isinstance(entry.get("label"), str)
+                or not isinstance(entry.get("source"), str)):
+            raise PayloadError(
+                f"audiobook.provenance[{index}] needs string label and source")
 
 
 def _validate_transcript(transcript) -> None:
@@ -1433,9 +1385,9 @@ def _audiobook_meta(article: dict) -> str:
     if published:
         bits.append(published)
     rating = book.get("rating")
-    if rating is not None:
-        score = f"★ {float(rating):.1f}"
-        count = book.get("rating_count")
+    if isinstance(rating, dict) and rating.get("average") is not None:
+        score = f"★ {float(rating['average']):.1f}"
+        count = rating.get("count")
         if count is not None:
             score += f" ({int(count):,})"
         bits.append(score)
@@ -1444,13 +1396,15 @@ def _audiobook_meta(article: dict) -> str:
 
 def _audiobook_byline(article: dict) -> str:
     book = article.get("audiobook") or {}
-    author = (article.get("author") or "").strip()
-    narrator = (book.get("narrator") or "").strip()
+    authors = book.get("authors") or []
+    narrators = book.get("narrators") or []
+    author = _join_people(authors)
+    narrator = _join_people(narrators)
     bits: list[str] = []
     if author:
         bits.append(f"By {author}")
     if narrator:
-        if author and _squash(author) == _squash(narrator):
+        if author and _same_people(authors, narrators):
             bits.append("Read by the author")
         else:
             bits.append(f"Read by {narrator}")
@@ -1842,28 +1796,41 @@ def prepare_audiobook(article: dict, sanitize, assets_dir: str,
     return dict(article, audiobook=book), manifest
 
 
+def _chapter_role(chapter: dict) -> str:
+    role = chapter.get("role")
+    return role if isinstance(role, str) else "chapter"
+
+
+def _chapter_start_secs(chapter: dict) -> int:
+    return int(chapter.get("start_ms") or 0) // 1000
+
+
+def _chapter_length_secs(chapter: dict) -> int:
+    return int(chapter.get("length_ms") or 0) // 1000
+
+
 def _audiobook_chapter_list(chapters: list[dict]) -> str:
+    story = [chapter for chapter in chapters
+             if _chapter_role(chapter) == "chapter"]
     classes = ["book-chapters"]
-    if len(chapters) > BOOK_CHAPTER_SINGLE_COLUMN_MAX:
+    if len(story) > BOOK_CHAPTER_SINGLE_COLUMN_MAX:
         classes.append("book-chapters-columns")
-    if any((chapter.get("start_secs") or 0) >= 3600
+    if any(int(chapter.get("start_ms") or 0) >= _CHAPTER_MS_HOUR
            for chapter in chapters):
         classes.append("book-chapters-hours")
     rows = [f'<ol class="{" ".join(classes)}">']
     for chapter in chapters:
-        chapter_type = chapter.get("type", chapter.get("kind", "chapter"))
-        if chapter.get("is_part") is True:
-            chapter_type = "part"
+        role = _chapter_role(chapter)
         title = html.escape(chapter["title"].strip())
-        if chapter_type == "part":
+        if role == "part":
             rows.append(
                 f'<li class="book-chapter book-chapter-part">'
                 f'<span class="book-chapter-title">{title}</span></li>')
             continue
-        start = format_timestamp(chapter["start_secs"])
-        duration = format_chapter_duration(chapter.get("duration_secs"))
+        start = format_timestamp(_chapter_start_secs(chapter))
+        duration = format_chapter_duration(_chapter_length_secs(chapter))
         row_class = "book-chapter book-chapter-credit" \
-            if chapter_type == "credit" else "book-chapter"
+            if role in ("front", "back") else "book-chapter"
         rows.append(
             f'<li class="{row_class}">'
             f'<span class="book-chapter-time">{start}</span>'
@@ -1877,12 +1844,13 @@ def _audiobook_chapter_list(chapters: list[dict]) -> str:
 def _audiobook_provenance(article: dict) -> list[str]:
     book = article.get("audiobook") or {}
     entries: list[str] = []
-    metadata_source = book.get("metadata_source")
-    chapter_source = book.get("chapter_source")
-    if metadata_source:
-        entries.append(f"Metadata: {html.escape(metadata_source)}")
-    if chapter_source:
-        entries.append(f"Chapters: {html.escape(chapter_source)}")
+    for entry in book.get("provenance") or []:
+        if not isinstance(entry, dict):
+            continue
+        label = entry.get("label")
+        source = entry.get("source")
+        if isinstance(label, str) and isinstance(source, str):
+            entries.append(f"{html.escape(label)}: {html.escape(source)}")
     asin = book.get("asin")
     if asin:
         marketplace = (book.get("marketplace") or "").strip()
@@ -1901,17 +1869,18 @@ def assemble_audiobook(article: dict) -> str:
     """Build a quiet Book Dossier page from a prepared audiobook payload."""
     book = article.get("audiobook") or {}
     title = article.get("title") or "Untitled"
-    subtitle = (book.get("subtitle") or article.get("subtitle") or "").strip()
+    subtitle = (book.get("subtitle") or "").strip()
     source_url = article.get("source_url") or ""
     access_url = (book.get("access_url") or source_url or "").strip()
     captured = format_long_date(article.get("captured"))
-    series = (book.get("series") or "").strip()
-    sequence = (book.get("series_sequence") or "").strip()
-    publisher = (book.get("publisher") or "").strip()
-    kicker = " · ".join(bit for bit in (
-        " · ".join(bit for bit in (series, sequence) if bit)
-        if series else "AUDIOBOOK",
-        publisher) if bit)
+    series = book.get("series")
+    if isinstance(series, dict) and (series.get("name") or "").strip():
+        name = series["name"].strip()
+        sequence = (series.get("sequence") or "").strip()
+        kicker = f"{name} · BOOK {sequence}" if sequence else name
+    else:
+        publisher = (book.get("publisher") or "").strip()
+        kicker = " · ".join(bit for bit in ("AUDIOBOOK", publisher) if bit)
 
     heading: list[str] = []
     if kicker:
@@ -1933,7 +1902,8 @@ def assemble_audiobook(article: dict) -> str:
     heading.append(
         '<p class="book-access">'
         f'<a class="book-access-pill" href="'
-        f'{html.escape(access_url, quote=True)}">Open on Audible</a></p>')
+        f'{html.escape(access_url, quote=True)}">'
+        f'{_PLAY_ICON}<span>Listen on Audible</span></a></p>')
 
     cover = book.get("cover")
     card_class = "book-card" if cover else "book-card book-card-bare"
@@ -2020,7 +1990,7 @@ def assemble_audiobook_source(article: dict) -> str:
     title = article.get("title") or "Untitled"
     source_url = article.get("source_url") or ""
     parts = [f"<h1>{html.escape(title)}</h1>"]
-    subtitle = (book.get("subtitle") or article.get("subtitle") or "").strip()
+    subtitle = (book.get("subtitle") or "").strip()
     if subtitle:
         parts.append(f"<p><em>{html.escape(subtitle)}</em></p>")
     byline = _audiobook_byline(article)
@@ -2045,21 +2015,17 @@ def assemble_audiobook_source(article: dict) -> str:
         parts.append("<h2>Chapters</h2>")
         rows: list[str] = []
         for chapter in chapters:
-            chapter_type = chapter.get(
-                "type", chapter.get("kind", "chapter"))
-            if chapter.get("is_part") is True:
-                chapter_type = "part"
+            role = _chapter_role(chapter)
             title_html = html.escape(chapter["title"].strip())
-            if chapter_type == "part":
+            if role == "part":
                 rows.append(f"<li><strong>{title_html}</strong></li>")
                 continue
-            timestamp = format_timestamp(chapter["start_secs"])
-            duration = format_chapter_duration(
-                chapter.get("duration_secs"))
+            timestamp = format_timestamp(_chapter_start_secs(chapter))
+            duration = format_chapter_duration(_chapter_length_secs(chapter))
             label = f"{timestamp} · {title_html}"
             if duration:
                 label += f" · {html.escape(duration)}"
-            css_class = ' class="credit"' if chapter_type == "credit" else ""
+            css_class = ' class="credit"' if role in ("front", "back") else ""
             rows.append(f"<li{css_class}>{label}</li>")
         parts.append("<ol>" + "".join(rows) + "</ol>")
     overview = book.get("overview_html") or ""

@@ -102,6 +102,11 @@ impl From<CommandError> for FetchError {
     }
 }
 
+/// Only 408, 429, and 5xx HTTP statuses are retryable ingest failures.
+pub(super) fn http_status_is_retryable(status: u16) -> bool {
+    status == 408 || status == 429 || (500..600).contains(&status)
+}
+
 /// Download `url` to `dest` (overwritten), following redirects manually.
 ///
 /// `max_time_secs` caps the whole `curl` invocation for one hop.

@@ -328,6 +328,12 @@ impl Dossier {
             })
         });
         let provenance = self.provenance();
+        let authors =
+            if matches!(self.author_origin, Some(FieldOrigin::Override)) {
+                self.author.iter().cloned().collect::<Vec<_>>()
+            } else {
+                self.metadata.authors.clone()
+            };
         json!({
             "kind": PAYLOAD_KIND,
             "title": self.title,
@@ -337,7 +343,7 @@ impl Dossier {
             "language": self.metadata.language,
             "audiobook": {
                 "subtitle": self.metadata.subtitle,
-                "authors": self.metadata.authors,
+                "authors": authors,
                 "narrators": self.metadata.narrators,
                 "publisher": self.metadata.publisher,
                 "format": self.metadata.format_type,
@@ -419,5 +425,60 @@ impl Dossier {
             code_anchors: response.code_anchors,
             warnings: response.warnings,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_support::FakeAudible;
+    use super::*;
+    use crate::native::config::AudibleChapters;
+    use crate::native::highlights_ref::audible::AudibleLink;
+
+    const ASIN: &str = "1250834384";
+
+    fn book() -> AudibleLink {
+        AudibleLink::Book {
+            code: "us",
+            host: "audible.com",
+            asin: ASIN.to_string(),
+        }
+    }
+
+    fn serve_catalog(fake: &FakeAudible) {
+        fake.serve_fixture(
+            &super::super::catalog_url("api.audible.com", ASIN),
+            200,
+            "application/json",
+            &FakeAudible::fixture("catalog_four_thousand_weeks.json"),
+        );
+    }
+
+    #[test]
+    fn article_json_uses_title_and_author_overrides() {
+        let fake = FakeAudible::new();
+        serve_catalog(&fake);
+        let overrides = BookOverrides {
+            title: Some("Custom Title".to_string()),
+            author: Some("Jane Doe".to_string()),
+            published: Some("2020-01-02".to_string()),
+        };
+        let dossier = prepare(
+            &book(),
+            &overrides,
+            "2026-12-08",
+            &fake.scratch("overrides"),
+            AudibleChapters::Off,
+            None,
+        )
+        .expect("dossier");
+        let payload = dossier.article_json();
+        assert_eq!(payload["title"], "Custom Title");
+        assert_eq!(payload["audiobook"]["authors"], json!(["Jane Doe"]));
+        assert_eq!(payload["published"], "2020-01-02");
+        assert_eq!(
+            payload["audiobook"]["narrators"],
+            json!(["Oliver Burkeman"])
+        );
     }
 }

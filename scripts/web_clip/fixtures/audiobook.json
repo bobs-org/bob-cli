@@ -5,30 +5,37 @@
   "captured": "2026-12-08",
   "published": "2021-08-10",
   "language": "en",
-  "author": "Oliver Burkeman",
   "audiobook": {
-    "asin": "1250834384",
     "subtitle": "Time Management for Mortals",
+    "authors": ["Oliver Burkeman"],
+    "narrators": ["Oliver Burkeman"],
     "publisher": "Macmillan Audio",
-    "narrator": "Oliver Burkeman",
-    "duration_minutes": 373,
     "format": "Unabridged",
-    "rating": 4.7,
-    "rating_count": 6589,
-    "cover": "assets/cover.jpg",
+    "duration_minutes": 373,
+    "series": null,
     "genres": ["Personal Development", "Time Management", "Philosophy",
                "Audiobooks"],
-    "metadata_source": "Audible public catalog API",
-    "chapter_source": "Audible first-party content API",
+    "rating": {"average": 4.7, "count": 6589},
+    "cover": "assets/cover.jpg",
+    "access_url": "https://www.audible.com/pd/1250834384",
+    "overview_html": "<p>There is a very big difference between doing something because you want to do it and doing it because you feel you ought to do it.</p><p><a href=\"/pd/1250834384\">View the Audible edition</a></p><h1>Publisher note</h1><script>alert('should be removed')</script><img src=\"https://example.com/cover.jpg\" alt=\"extra image\">",
     "chapters": [
-      {"type": "part", "title": "Part One · Choosing to Choose"},
-      {"title": "The Limit-Embracing Life", "start_secs": 0,
-       "duration_secs": 1100},
-      {"title": "The Efficiency Trap", "start_secs": 1100,
-       "duration_secs": 1320},
-      {"type": "credit", "title": "Credits", "start_secs": 3720,
-       "duration_secs": 55}
+      {"start_ms": 0, "length_ms": 21000, "title": "Opening Credits",
+       "role": "front"},
+      {"start_ms": 21000, "length_ms": 4000,
+       "title": "Part One · Choosing to Choose", "role": "part"},
+      {"start_ms": 25000, "length_ms": 1094000,
+       "title": "The Limit-Embracing Life", "role": "chapter"},
+      {"start_ms": 1100000, "length_ms": 1320000,
+       "title": "The Efficiency Trap", "role": "chapter"},
+      {"start_ms": 3720000, "length_ms": 55000, "title": "Credits",
+       "role": "back"}
     ],
-    "overview_html": "<p>There is a very big difference between doing something because you want to do it and doing it because you feel you ought to do it.</p><p><a href=\"/pd/1250834384\">View the Audible edition</a></p><h1>Publisher note</h1><script>alert('should be removed')</script><img src=\"https://example.com/cover.jpg\" alt=\"extra image\">"
+    "asin": "1250834384",
+    "marketplace": "us",
+    "provenance": [
+      {"label": "Metadata", "source": "Audible catalog API"},
+      {"label": "Chapters", "source": "Audible content metadata"}
+    ]
   }
 }

@@ -8782,11 +8782,12 @@ move-choice refusal codes, `mail_close_confirmation_required`,
 A reference item (`kind: "ref"`) uses `placement: "queued"` or
 `"unchanged"`, leaves `task_line` empty, and carries the additive `ref`
 object: `url`, `cleaned_url`, `dedupe_key`, `display`, `route_hint`
-(`"article"`, `"pdf"`, `"arxiv"`, or `"podcast"` for a Spotify episode or
-short link), `library` (`verdict` plus the known
-`path`, `title`, `reading_state`, or `message`), `job` (`id` and `state`,
-only on a real run that queued), and `fallback` (`relative_target` and the
-exact `task_line` the failed clip writes, only when queued). A dry run's
+(`"article"`, `"pdf"`, `"arxiv"`, `"podcast"` for a Spotify episode or
+short link, or `"audiobook"` for an Audible book link), `library` (`verdict`
+plus the known `path`, `title`, `reading_state`, or `message`), `job`
+(`id` and `state`, only on a real run that queued), and `fallback`
+(`relative_target` and the exact `task_line` the failed clip writes, only
+when queued). A dry run's
 output equals the real run's apart from `dry_run` and `job`.
 
 A capture with authored sub-bullets additionally includes a `sub_bullets`

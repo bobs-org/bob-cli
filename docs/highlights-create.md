@@ -1127,9 +1127,13 @@ the ladder reads the product page's Schema.org `Audiobook` JSON-LD
 instead and prints one `warning:` line naming what the catalog API did.
 When neither tier yields a real single-book title, the capture fails
 closed: it writes nothing and never falls through to the article
-engine. Series parents (`Audible series are not references`) and
-podcast parents or episodes (`Audible podcasts are not references`)
-refuse with teaching hints and write nothing.
+engine. A timeout, a transport error, or an HTTP 408/429/5xx on the
+catalog or product page keeps a retryable `timeout`, `network`, or
+`http_status` kind. Series parents (`Audible series are not references`)
+and podcast parents or episodes (`Audible podcasts are not references`)
+refuse with teaching hints and write nothing, and a page without a
+title (or a non-retryable 403/404) is a permanent `unsupported_content`
+no-metadata result.
 
 First-party chapters come from the content metadata endpoint, fail
 open behind `highlights.audible.chapters`, and print the same way the
@@ -1141,8 +1145,9 @@ dossier. The publisher overview drops a leading all-uppercase
 paragraph and any review-quote or upsell block.
 
 `bob ref create` prints a Book Dossier offline: cover, title and edition
-facts, the publisher overview, and a chapter table when Audible returns
-one. It files a `books/<title_stem>` PDF with one reading task and stamps
+facts, the publisher overview, a chapter table when Audible returns
+one, and a Listen on Audible pill that opens the product page. It files a
+`books/<title_stem>` PDF with one reading task and stamps
 `narrator` and integer `duration_minutes` on the reference. `-t` can select
 another type and `-N` overrides the title stem. A dry run fetches the same
 public facts and reports their source without writing; `-f` rereads under
@@ -1150,8 +1155,10 @@ public facts and reports their source without writing; `-f` rereads under
 The overwrite route also upgrades a Markdown-born book reference whose
 `source_url` is the canonical Audible URL. Capture jobs and Keep
 pulls (`ingest_url`) file an admitted book through the same dossier
-builder with the same stamped fields, and fail anything but one book as a
-permanent `unsupported_content` error with the same message and hint;
+builder with the same stamped fields. Transient catalog or product-page
+failures keep retryable `http_status`, `network`, or `timeout` kinds;
+series, podcast, and no-metadata results are permanent
+`unsupported_content` errors with the same message and hint;
 `%l` on an Audible book is ignored on queued and unchanged items alike
 (see Ingest boundary). After the PDF installs, the
 write-once source store keeps its Markdown, code catalog, and first trimmed
@@ -1159,11 +1166,14 @@ Audible catalog/chapter snapshot with `fetched_at`.
 
 Audible is only the source for this book edition. Bob does not download,
 decrypt, or bind DRM-locked AAX/AAXC files; store Audible or Amazon
-credentials; sync Audible clips, bookmarks, or progress; transcribe the
-book; close reading tasks from Audible's finished flag; add listening time
-to the ledger; guess an Audible book from an Amazon product URL; add a
-separate LISTEN task type; or create chapter checkboxes. Listening remains
-reading: use the ordinary reading task and Pomodoro flow.
+credentials, account endpoints, or device registration; sync Audible clips,
+bookmarks, or progress; transcribe the book; close reading tasks from
+Audible's finished flag; add listening time to the ledger; guess an
+Audible book from an Amazon product URL; add a separate LISTEN task type,
+chapter checkboxes, or progress bars; write an `audio:` key holding a URL;
+call the third-party Audnexus service; or honor `-L`/`--listen` on an
+Audible link (that flag is refused). Listening remains reading: use the
+ordinary reading task and Pomodoro flow.
 
 ## Dedupe
 
@@ -1321,9 +1331,11 @@ fields as create. Podcast ingest failures are
 typed directly: HTTP 404 is `http_status` and not retryable, 429 and 5xx
 are `http_status` and retryable, transport is `network` or `timeout`, a
 missing title is `thin`, and adapter failures are `render` or `browser`.
-Audiobook ingest failures are typed the same way, except series, podcast,
-and no-title results are permanent `unsupported_content` errors carrying
-the create message and hint. Ingest writes nothing to stdout
+Audiobook ingest failures are typed the same way: transient catalog or
+product-page failures keep retryable `http_status`, `network`, or
+`timeout` kinds, while series, podcast, and no-title results are
+permanent `unsupported_content` errors carrying the create message and
+hint. The dossier's access pill reads Listen on Audible. Ingest writes nothing to stdout
 and prints nothing to stderr itself: it prints no `source_markdown:`,
 `code:`, or `links:` lines, and store warnings go through its progress
 callback.

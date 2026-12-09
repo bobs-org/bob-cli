@@ -3548,8 +3548,8 @@ def _audiobook_render_failures(fixtures_dir: str) -> list[str]:
           and images == {"total": 1, "kept": 1, "skipped_small": 0,
                          "failed": 0} and warnings == [])
     check("access pill and canonical URL point to the Audible product page",
-          'href="https://www.audible.com/pd/1250834384">Open on Audible'
-          in body
+          ">Listen on Audible</span>" in body
+          and 'href="https://www.audible.com/pd/1250834384"' in body
           and body.count(
               'href="https://www.audible.com/pd/1250834384"') >= 2)
     check("only three genre chips are shown",
@@ -3572,9 +3572,9 @@ def _audiobook_render_failures(fixtures_dir: str) -> list[str]:
           and "<script" not in body and "alert(" not in body
           and "extra image" not in body)
     check("provenance footer names both sources, ASIN, and capture date",
-          "Metadata: Audible public catalog API" in body
-          and "Chapters: Audible first-party content API" in body
-          and "ASIN: 1250834384" in body
+          "Metadata: Audible catalog API" in body
+          and "Chapters: Audible content metadata" in body
+          and "ASIN: 1250834384 (us)" in body
           and "Captured December 8, 2026" in body)
     check("source view has plain chapters and publisher overview",
           "<h2>Chapters</h2>" in source
@@ -3582,70 +3582,47 @@ def _audiobook_render_failures(fixtures_dir: str) -> list[str]:
           and "<h2>Publisher overview</h2>" in source
           and "<script" not in source and "alert(" not in source)
 
+    unchanged = copy.deepcopy(payload)
+    snapshot = copy.deepcopy(unchanged)
+    render.validate_audiobook(unchanged)
+    check("validate_audiobook leaves its input unchanged",
+          unchanged == snapshot)
+
     different_narrator = body_of(build(lambda a: a["audiobook"].update(
-        narrator="Michael Kramer"))[0])
+        narrators=["Michael Kramer"]))[0])
     check("different narrator is named",
           "By Oliver Burkeman · Read by Michael Kramer" in different_narrator)
 
-    plan_article = {
-        "kind": "audiobook",
-        "title": "Four Thousand Weeks",
-        "source_url": "https://www.audible.com/pd/1250834384",
-        "captured": "2026-12-08",
-        "published": "2021-08-10",
-        "language": "en",
-        "audiobook": {
-            "subtitle": "Time Management for Mortals",
-            "authors": ["Oliver Burkeman"],
-            "narrators": ["Oliver Burkeman"],
-            "publisher": "Macmillan Audio",
-            "format": "Unabridged",
-            "duration_minutes": 373,
-            "series": None,
-            "genres": ["Time Management", "Personal Success"],
-            "rating": {"average": 4.7, "count": 6589},
-            "cover": None,
-            "access_url": "https://www.audible.com/pd/1250834384",
-            "overview_html": "<p>Quiet overview.</p>",
-            "chapters": [
-                {"start_ms": 0, "length_ms": 21000,
-                 "title": "Opening Credits", "role": "front"},
-                {"start_ms": 21000, "length_ms": 4000,
-                 "title": "Part One", "role": "part"},
-                {"start_ms": 25000, "length_ms": 1094000,
-                 "title": "Introduction", "role": "chapter"},
-            ],
-            "asin": "1250834384",
-            "marketplace": "us",
-            "provenance": [
-                {"label": "Metadata", "source": "Audible catalog API"},
-                {"label": "Chapters", "source": "Audible content metadata"},
-            ],
-        },
-    }
-    render.validate_audiobook(plan_article)
-    plan_prepared, _images = render.prepare_audiobook(
-        plan_article, sanitize_html, "/nonexistent", "/nonexistent", [])
-    plan_body = render.assemble_audiobook(plan_prepared)
-    check("plan-shaped payload renders byline, rating, and chapter roles",
-          "By Oliver Burkeman · Read by the author" in plan_body
-          and "★ 4.7 (6,589)" in plan_body
-          and 'class="book-chapter book-chapter-part"' in plan_body
-          and 'class="book-chapter book-chapter-credit"' in plan_body
-          and "Introduction" in plan_body
-          and "ASIN: 1250834384 (us)" in plan_body
-          and "Metadata: Audible catalog API" in plan_body)
-
     series = body_of(build(lambda a: a["audiobook"].update(
-        series="The Oxford History of the United States",
-        series_sequence="12"))[0])
+        series={"name": "The Oxford History of the United States",
+                "sequence": "12"}))[0])
     check("series and sequence replace the generic kicker",
           '<p class="book-kicker">The Oxford History of the United States · '
-          "12 · Macmillan Audio</p>" in series)
+          "BOOK 12</p>" in series)
+    unnamed_sequence = body_of(build(lambda a: a["audiobook"].update(
+        series={"name": "The Oxford History of the United States",
+                "sequence": None}))[0])
+    check("a series without a sequence omits BOOK n",
+          '<p class="book-kicker">The Oxford History of the United States</p>'
+          in unnamed_sequence)
 
+    none_rating = body_of(build(lambda a: a["audiobook"].update(
+        rating=None))[0])
+    check("a missing rating is omitted from the facts row",
+          "★" not in none_rating)
+
+    def chapter_rows(count: int) -> list[dict]:
+        return [{"title": f"Chapter {i}", "start_ms": i * 60_000,
+                 "length_ms": 60_000, "role": "chapter"}
+                for i in range(count)]
+
+    twenty_four = body_of(build(lambda a: a["audiobook"].update(
+        chapters=chapter_rows(24)))[0])
+    check("24 chapter rows stay in one column",
+          "book-chapters-columns" not in twenty_four
+          and twenty_four.count('class="book-chapter-time"') == 24)
     many = body_of(build(lambda a: a["audiobook"].update(
-        chapters=[{"title": f"Chapter {i}", "start_secs": i * 60,
-                   "duration_secs": 60} for i in range(25)]))[0])
+        chapters=chapter_rows(25)))[0])
     check("more than 24 chapters flow into two columns",
           "book-chapters-columns" in many
           and many.count('class="book-chapter-time"') == 25)
@@ -3671,22 +3648,26 @@ def _audiobook_render_failures(fixtures_dir: str) -> list[str]:
     rejects("a missing audiobook object", lambda a: a.pop("audiobook"))
     rejects("an invalid ASIN",
             lambda a: a["audiobook"].update(asin="not-an-asin"))
+    rejects("authors that are not a list",
+            lambda a: a["audiobook"].update(authors="Oliver Burkeman"))
     rejects("a boolean runtime",
             lambda a: a["audiobook"].update(duration_minutes=True))
     rejects("an out-of-range rating",
-            lambda a: a["audiobook"].update(rating=5.1))
+            lambda a: a["audiobook"].update(
+                rating={"average": 5.1, "count": 1}))
     rejects("a cover outside assets/",
             lambda a: a["audiobook"].update(cover="../cover.jpg"))
     rejects("a non-string genre",
             lambda a: a["audiobook"].update(genres=["Memoir", 5]))
-    rejects("an unknown chapter type",
+    rejects("an unknown chapter role",
             lambda a: a["audiobook"]["chapters"].append(
-                {"type": "ad", "title": "Advertisement"}))
+                {"start_ms": 0, "length_ms": 1000, "title": "Credits",
+                 "role": "credit"}))
     rejects("a negative chapter start",
-            lambda a: a["audiobook"]["chapters"][1].update(
-                start_secs=-1))
+            lambda a: a["audiobook"]["chapters"][2].update(
+                start_ms=-1))
     rejects("a chapter without a duration",
-            lambda a: a["audiobook"]["chapters"][1].pop("duration_secs"))
+            lambda a: a["audiobook"]["chapters"][2].pop("length_ms"))
 
     with tempfile.TemporaryDirectory(prefix="bob-audiobook-req-") as root:
         good = os.path.join(root, "article.json")

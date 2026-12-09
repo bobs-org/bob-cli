@@ -1426,6 +1426,64 @@ fn ref_jobs_run_fails_an_audible_series_permanently() {
 }
 
 #[test]
+fn ref_jobs_run_keeps_transient_audible_failures_retryable() {
+    let temp = TempDir::new("bob-cli-ref-jobs-audible-503");
+    let vault = seed_jobs_git_vault(&temp);
+    let audible = FakeAudible::new(&temp);
+    audible.serve("catalog", 503, "text/html", b"down");
+    audible.serve("page", 503, "text/html", b"down");
+    let adapter = FakeClip::new(&temp, "fake");
+    stage_book_source_view(&temp, &adapter);
+    seed_pending_audible(&temp, &vault, "20261007T143012-outage", false);
+
+    let output = jobs_command(&temp, &vault, &["run"])
+        .env("BOB_WEB_CLIP_ADAPTER", &adapter.path)
+        .env("BOB_HIGHLIGHTS_CURL", &audible.curl)
+        .env("FAKE_CURL_ROOT", &audible.root)
+        .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "1")
+        .env(
+            "BOB_VAULT_SYNC_LOCK_FILE",
+            temp.path().join("bob_sync.lock"),
+        )
+        .env(
+            "BOB_VAULT_SYNC_STATE_FILE",
+            temp.path().join("vault-sync.json"),
+        )
+        .output()
+        .expect("run bob ref jobs run for an Audible outage");
+    assert_success(&output);
+    let report = stdout(&output);
+    assert!(
+        report.contains(
+            "↩ fell back audible.com/pd/1250834384 → mac_inbox.md (http_status:"
+        ) && report.contains("ok 1 fell back"),
+        "{report}"
+    );
+    let inbox = fs::read_to_string(vault.join("mac_inbox.md"))
+        .expect("read fallback target");
+    assert!(
+        inbox.contains("⚠️ Clip failed (http_status)")
+            && !inbox.contains("unsupported_content"),
+        "{inbox}"
+    );
+    assert!(
+        !vault.join("xlib/books").exists() && !vault.join("lib/books").exists(),
+        "a transient Audible outage files nothing"
+    );
+    assert!(
+        !adapter.called(),
+        "a transient Audible outage never reaches the adapter"
+    );
+    let done = done_contents(&temp);
+    assert!(
+        done.contains("\"outcome\":\"fell_back\"")
+            && done.contains("\"kind\":\"http_status\"")
+            && done.contains("\"retryable\":true"),
+        "{done}"
+    );
+}
+
+#[test]
 fn ref_jobs_run_queued_article_store_is_adopted_at_scan() {
     use super::scan_intake::scan_command;
     use super::web_source_store::{skip_unless_pandoc, stage_source_view};

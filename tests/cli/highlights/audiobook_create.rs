@@ -170,6 +170,74 @@ fn dry_run_reports_book_facts_and_default_books_target() {
 }
 
 #[test]
+fn overrides_win_on_dry_run_and_filed_note() {
+    let book = fixture("bob-cli-audiobook-overrides-dry", false);
+    let output = book.run(&[
+        CANONICAL,
+        "-T",
+        "Custom Title",
+        "-A",
+        "Jane Doe",
+        "-p",
+        "2020-01-02",
+        "-P",
+        "sase",
+        "-d",
+    ]);
+    assert_success(&output);
+    let report = stdout(&output);
+    for line in [
+        "title: Custom Title (override)",
+        "author: Jane Doe (override)",
+        "published: 2020-01-02 (override)",
+        "id: custom_title",
+    ] {
+        assert!(
+            report
+                .lines()
+                .any(|candidate| candidate.trim() == line.trim()),
+            "missing `{line}`:\n{}",
+            format_output(&output)
+        );
+    }
+
+    let book = fixture("bob-cli-audiobook-overrides-create", true);
+    let _source = book.stage_source_view();
+    let mut command = book.command(&[
+        CANONICAL,
+        "-T",
+        "Custom Title",
+        "-A",
+        "Jane Doe",
+        "-p",
+        "2020-01-02",
+        "-P",
+        "sase",
+    ]);
+    book.with_store_tools(&mut command);
+    let output = command
+        .output()
+        .expect("run audiobook create with overrides");
+    assert_success(&output);
+    let note = fs::read_to_string(book.vault.join("ref/books/custom_title.md"))
+        .expect("read overridden audiobook reference");
+    for field in [
+        "title: \"Custom Title\"",
+        "author: \"Jane Doe\"",
+        "published: 2020-01-02",
+    ] {
+        assert!(note.contains(field), "missing `{field}`:\n{note}");
+    }
+    let payload = book.adapter.rendered_article();
+    assert_eq!(payload["title"], "Custom Title", "{payload}");
+    assert_eq!(
+        payload["audiobook"]["authors"],
+        serde_json::json!(["Jane Doe"]),
+        "{payload}"
+    );
+}
+
+#[test]
 fn create_files_books_reference_and_write_once_audible_snapshot() {
     let book = fixture("bob-cli-audiobook-create", true);
     let source = book.stage_source_view();

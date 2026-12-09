@@ -209,7 +209,7 @@ impl AudiobookError {
                 "retry later; if it persists, Audible changed its page and bob needs an update"
                     .to_string(),
             ),
-            Self::HttpStatus { .. } => None,
+            Self::HttpStatus { .. } => Some("retry later".to_string()),
             Self::Fetch { error, .. } => error.hint().map(str::to_string),
         }
     }
@@ -242,8 +242,12 @@ pub(crate) fn fetch_audiobook(
     let mut ladder = Ladder::default();
 
     // Tier 1: the catalog API. Series and podcast products refuse;
-    // stubs and failures fall down the ladder.
+    // stubs and failures fall down the ladder. Transient transport and
+    // retryable HTTP failures are recorded so a double miss stays
+    // retryable instead of becoming NoMetadata.
     let mut tier1_reason: Option<String> = None;
+    let mut catalog_transient: Option<AudiobookError> = None;
+    let mut page_transient: Option<AudiobookError> = None;
     let catalog = super::catalog_url(&api_host, &asin);
     match fetch_surface(
         &catalog,
@@ -268,9 +272,11 @@ pub(crate) fn fetch_audiobook(
         }
         Ok(Surface::Status(status)) => {
             tier1_reason = Some(format!("answered HTTP {status}"));
+            catalog_transient = transient_http(&asin, status);
         }
         Err(error) => {
             tier1_reason = Some(describe_fetch(&error));
+            catalog_transient = Some(error);
         }
     }
 
@@ -290,13 +296,17 @@ pub(crate) fn fetch_audiobook(
             }
             Ok(Surface::Status(status)) => {
                 tier1_reason.get_or_insert(format!("answered HTTP {status}"));
+                page_transient = transient_http(&asin, status);
             }
             Err(error) => {
                 tier1_reason.get_or_insert(describe_fetch(&error));
+                page_transient = Some(error);
             }
         }
         if ladder.fields.title.is_none() {
-            return Err(AudiobookError::NoMetadata { asin });
+            return Err(page_transient
+                .or(catalog_transient)
+                .unwrap_or(AudiobookError::NoMetadata { asin }));
         }
         let reason = tier1_reason.unwrap_or_else(|| "failed".to_string());
         ladder.warnings.push(format!(
@@ -305,6 +315,17 @@ pub(crate) fn fetch_audiobook(
     }
 
     Ok(ladder.finish(&asin, code, &canonical))
+}
+
+/// A retryable HTTP status from one ladder surface, or `None` for a
+/// permanent miss such as 403/404.
+fn transient_http(asin: &str, status: u16) -> Option<AudiobookError> {
+    super::super::fetch::http_status_is_retryable(status).then(|| {
+        AudiobookError::HttpStatus {
+            asin: asin.to_string(),
+            status,
+        }
+    })
 }
 
 /// What one ladder fetch produced.
@@ -537,7 +558,10 @@ impl Ladder {
             authors: self.fields.authors,
             narrators: self.fields.narrators,
             publisher: self.fields.publisher,
-            format_type: self.fields.format_type,
+            format_type: self
+                .fields
+                .format_type
+                .map(|value| title_case_format(&value)),
             release_date: self.fields.release_date,
             duration_minutes: self.fields.duration_minutes,
             language: self.fields.language,
@@ -549,6 +573,17 @@ impl Ladder {
             sources: self.sources,
             warnings: self.warnings,
         }
+    }
+}
+
+/// Title-case a catalog format such as `unabridged` → `Unabridged`.
+fn title_case_format(value: &str) -> String {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(first) => {
+            first.to_uppercase().collect::<String>() + chars.as_str()
+        }
+        None => String::new(),
     }
 }
 
@@ -1000,7 +1035,7 @@ mod tests {
         assert_eq!(metadata.authors, vec!["Oliver Burkeman".to_string()]);
         assert_eq!(metadata.narrators, vec!["Oliver Burkeman".to_string()]);
         assert_eq!(metadata.publisher.as_deref(), Some("Macmillan Audio"));
-        assert_eq!(metadata.format_type.as_deref(), Some("unabridged"));
+        assert_eq!(metadata.format_type.as_deref(), Some("Unabridged"));
         assert_eq!(
             metadata.release_date,
             Some(NaiveDate::from_ymd_opt(2021, 8, 10).expect("date"))
@@ -1095,6 +1130,49 @@ mod tests {
         );
         fake.serve_url(&page_url_for(ASIN), 404, "text/html", b"missing");
         let scratch = fake.scratch("closed");
+        assert_eq!(
+            fetch_audiobook("us", ASIN, &scratch, None),
+            Err(AudiobookError::NoMetadata {
+                asin: ASIN.to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn double_retryable_status_stays_http_status() {
+        let fake = FakeAudible::new();
+        fake.serve_url(&catalog_url_for(ASIN), 503, "text/html", b"down");
+        fake.serve_url(&page_url_for(ASIN), 503, "text/html", b"down");
+        let scratch = fake.scratch("both-503");
+        let error = fetch_audiobook("us", ASIN, &scratch, None)
+            .expect_err("retryable status");
+        assert_eq!(
+            error,
+            AudiobookError::HttpStatus {
+                asin: ASIN.to_string(),
+                status: 503,
+            }
+        );
+        assert_eq!(error.hint().as_deref(), Some("retry later"));
+    }
+
+    #[test]
+    fn catalog_transport_and_page_404_stays_fetch() {
+        let fake = FakeAudible::new();
+        fake.fail_url(&catalog_url_for(ASIN), 7);
+        fake.serve_url(&page_url_for(ASIN), 404, "text/html", b"missing");
+        let scratch = fake.scratch("catalog-transport");
+        let error =
+            fetch_audiobook("us", ASIN, &scratch, None).expect_err("transport");
+        assert!(matches!(error, AudiobookError::Fetch { .. }), "{error:?}");
+    }
+
+    #[test]
+    fn catalog_404_and_page_403_is_no_metadata() {
+        let fake = FakeAudible::new();
+        fake.serve_url(&catalog_url_for(ASIN), 404, "text/html", b"missing");
+        fake.serve_url(&page_url_for(ASIN), 403, "text/html", b"denied");
+        let scratch = fake.scratch("permanent-status");
         assert_eq!(
             fetch_audiobook("us", ASIN, &scratch, None),
             Err(AudiobookError::NoMetadata {
