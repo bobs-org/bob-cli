@@ -5931,9 +5931,22 @@ fn book_outline_for_pdf(
     if options.ref_type.as_deref() != Some("books") {
         return None;
     }
-    Some(crate::native::books::sources::pdf_toc::from_pdf_path(
-        pdf_path?,
-    ))
+    let candidate =
+        crate::native::books::sources::pdf_toc::from_pdf_path(pdf_path?);
+    match crate::native::books::select_source(
+        &crate::native::books::BookBirthRequest::Automatic,
+        crate::native::books::BookSourceKind::Pdf,
+        None,
+        Some(&candidate),
+    )
+    .ok()?
+    {
+        crate::native::books::BookBirthSelection::Outline(outline) => {
+            Some(outline)
+        }
+        crate::native::books::BookBirthSelection::WholeBook
+        | crate::native::books::BookBirthSelection::NoSource => None,
+    }
 }
 
 fn print_pdf_dry_run(

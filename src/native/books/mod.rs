@@ -7,11 +7,21 @@
 //! object.
 
 pub(crate) mod outline;
+// The guarded execution phase consumes these production adapters.
+#[allow(dead_code)]
+pub(crate) mod pending;
+pub(crate) mod request;
 pub(crate) mod schema;
 pub(crate) mod sources;
+// BookBirthPlan consumes the immutable store in the following phase.
+#[allow(dead_code)]
+pub(crate) mod store;
 
 pub(crate) use outline::{
     classify_role, render_human, BookOutline, ChapterRole, ClassifyHints,
+};
+pub(crate) use request::{
+    select_source, BookBirthRequest, BookBirthSelection, BookSourceKind,
 };
 pub(crate) use schema::chapters_file_from_outline;
 

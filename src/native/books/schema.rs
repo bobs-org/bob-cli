@@ -2,7 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::outline::{BookOutline, OutlineEntry, OutlineSource};
+use super::outline::{
+    is_confident, BookOutline, ChapterRole, OutlineEntry, OutlineSource,
+};
 
 /// Persisted chapters.json document (version 1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,7 +38,74 @@ pub(crate) fn outline_from_chapters_file(
             file.version
         ));
     }
-    Ok(BookOutline::new(file.source, file.entries))
+    let mut ids = std::collections::BTreeSet::new();
+    for entry in &file.entries {
+        match (entry.role, entry.block_id.as_deref()) {
+            (ChapterRole::Chapter, Some(id)) => {
+                if !safe_block_id(id) {
+                    return Err(format!(
+                        "chapters.json has unsafe task ID `{id}`"
+                    ));
+                }
+                if !ids.insert(id) {
+                    return Err(format!(
+                        "chapters.json has duplicate task ID `{id}`"
+                    ));
+                }
+            }
+            (ChapterRole::Chapter, None) => {
+                return Err(format!(
+                    "chapters.json chapter `{}` has no task ID",
+                    entry.title
+                ));
+            }
+            (_, Some(id)) => {
+                return Err(format!(
+                    "chapters.json non-task row `{}` has task ID `{id}`",
+                    entry.title
+                ));
+            }
+            (_, None) => {}
+        }
+    }
+    if file.source == OutlineSource::None && !file.entries.is_empty() {
+        return Err(
+            "chapters.json source `none` cannot contain entries".to_string()
+        );
+    }
+    let confident = is_confident(file.source, &file.entries);
+    Ok(BookOutline {
+        source: file.source,
+        entries: file.entries,
+        confident,
+    })
+}
+
+/// Deterministic schema-v1 bytes for immutable storage. An unconfident
+/// candidate keeps its source provenance but never persists task IDs.
+pub(crate) fn serialize_effective_chapters(
+    outline: &BookOutline,
+) -> Result<Vec<u8>, String> {
+    let effective = if is_confident(outline.source, &outline.entries) {
+        outline.clone()
+    } else {
+        BookOutline::new(outline.source, Vec::new())
+    };
+    let file = chapters_file_from_outline(&effective);
+    outline_from_chapters_file(file.clone())?;
+    let mut bytes = serde_json::to_vec_pretty(&file)
+        .map_err(|error| format!("serialize chapters.json: {error}"))?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+fn safe_block_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+        })
+        && !id.starts_with('-')
+        && !id.ends_with('-')
 }
 
 #[cfg(test)]

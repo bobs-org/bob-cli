@@ -48,6 +48,8 @@ impl ChapterRole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum OutlineSource {
+    /// No source was available for an automatic selection.
+    None,
     Audible,
     PdfOutline,
     Authored,
@@ -56,6 +58,7 @@ pub(crate) enum OutlineSource {
 impl OutlineSource {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
+            Self::None => "none",
             Self::Audible => "audible",
             Self::PdfOutline => "pdf_outline",
             Self::Authored => "authored",
@@ -100,7 +103,7 @@ pub(crate) struct OutlineEntry {
 }
 
 /// Classified outline for one book.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct BookOutline {
     pub(crate) source: OutlineSource,
     pub(crate) entries: Vec<OutlineEntry>,
@@ -622,7 +625,10 @@ fn decode_numeric_entity(entity: &str) -> Option<char> {
     char::from_u32(digits)
 }
 
-fn is_confident(source: OutlineSource, entries: &[OutlineEntry]) -> bool {
+pub(super) fn is_confident(
+    source: OutlineSource,
+    entries: &[OutlineEntry],
+) -> bool {
     let chapters: Vec<&OutlineEntry> = entries
         .iter()
         .filter(|entry| entry.role.is_story())
@@ -635,6 +641,7 @@ fn is_confident(source: OutlineSource, entries: &[OutlineEntry]) -> bool {
         .filter(|entry| parse_chapter_number(&entry.title).is_some())
         .count();
     match source {
+        OutlineSource::None => false,
         OutlineSource::Audible => !chapters.is_empty(),
         OutlineSource::PdfOutline | OutlineSource::Authored => {
             numbered >= MIN_NUMBERED

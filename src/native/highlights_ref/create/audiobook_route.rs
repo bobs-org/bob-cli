@@ -399,10 +399,22 @@ fn print_dry_run(
     legacy: &[sources_mod::RecordedSource],
 ) {
     let snapshot = dossier.audible_snapshot();
-    let outline = std::str::from_utf8(&snapshot)
-        .ok()
-        .and_then(crate::native::books::sources::audible::from_json);
-    if super::emit_json_dry_run(options, outline.as_ref()) {
+    let candidate = (options.ref_type.as_deref().is_none()
+        || options.ref_type.as_deref() == Some("books"))
+    .then(|| std::str::from_utf8(&snapshot).ok())
+    .flatten()
+    .and_then(crate::native::books::sources::audible::from_json);
+    let selection = crate::native::books::select_source(
+        &crate::native::books::BookBirthRequest::Automatic,
+        crate::native::books::BookSourceKind::Audible,
+        candidate.as_ref(),
+        None,
+    )
+    .ok();
+    let outline = selection
+        .as_ref()
+        .and_then(crate::native::books::BookBirthSelection::preview_outline);
+    if super::emit_json_dry_run(options, outline) {
         return;
     }
     println!(
@@ -448,7 +460,7 @@ fn print_dry_run(
         plan,
         options.keep_intake_reason.as_deref(),
     );
-    super::print_human_chapter_outline(outline.as_ref());
+    super::print_human_chapter_outline(outline);
     println!("writes: none");
 }
 
