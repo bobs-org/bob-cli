@@ -1295,13 +1295,58 @@ fn relation_offer_placement(
         });
     }
 
-    implicit.map(|implicit| RelationOfferPlacement {
-        target: implicit.target.clone(),
+    if let Some(implicit) = implicit {
+        return Some(RelationOfferPlacement {
+            target: implicit.target.clone(),
+            destination: offer_destination(
+                day_relative,
+                implicit.entry_name.clone(),
+                EntryRole::Implicit,
+                true,
+            ),
+        });
+    }
+    // Last-entry close no longer leaves an empty stub, so a later `!`
+    // has no implicit open slot. Offer a created continuation after the
+    // last completed entry; the headline is written only if picked,
+    // matching close-time case 3 of `resolve_closing_target`.
+    created_continuation_from_last_completed(placement_day_text, day_relative)
+}
+
+/// When the ledger has no open entry, land a relation offer by creating
+/// a same-name continuation after the last completed block. Returns
+/// `None` when an open entry exists (implicit dest failed for another
+/// reason) or when there is nothing completed to continue.
+fn created_continuation_from_last_completed(
+    placement_day_text: &str,
+    day_relative: &Path,
+) -> Option<RelationOfferPlacement> {
+    let scan = capture_pomodoros::scan(placement_day_text);
+    if !scan.has_section {
+        return None;
+    }
+    if scan
+        .entries
+        .iter()
+        .any(|entry| entry.state == capture_pomodoros::PomodoroState::Open)
+    {
+        return None;
+    }
+    let completed = scan.entries.iter().rev().find(|entry| {
+        entry.state == capture_pomodoros::PomodoroState::Completed
+    })?;
+    let name = completed.name.clone().unwrap_or_default();
+    Some(RelationOfferPlacement {
+        target: SuccessorTarget::Closing {
+            entry_index: None,
+            insert_at: named_creation_insert_at(placement_day_text),
+            created_name: Some(name.clone()),
+        },
         destination: offer_destination(
             day_relative,
-            implicit.entry_name.clone(),
-            EntryRole::Implicit,
-            true,
+            name,
+            EntryRole::Created,
+            false,
         ),
     })
 }

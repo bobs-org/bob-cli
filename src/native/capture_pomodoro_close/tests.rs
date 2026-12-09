@@ -192,22 +192,31 @@ fn midnight_crossing_range_uses_signed_remaining() {
 }
 
 #[test]
-fn unnamed_empty_last_entry_creates_placeholder_and_stub() {
+fn unnamed_empty_last_entry_creates_no_placeholder() {
     let contents = note(&["## Pomodoros", "- [ ] (**0920-0950** [t:: 30m])"]);
     let plan = close_at(&contents, 9, 37);
     assert_eq!(
         plan.contents,
-        note(&[
-            "## Pomodoros",
-            "- [x] (**0920-0940** [t:: 20m])",
-            "- [ ] ()",
-            "\t- ",
-        ])
+        note(&["## Pomodoros", "- [x] (**0920-0940** [t:: 20m])",])
     );
-    let next = plan.next_pomodoro.expect("next");
-    assert!(next.created);
-    assert_eq!(next.name, None);
-    assert_eq!(next.line, 3);
+    assert!(plan.next_pomodoro.is_none());
+    assert_eq!(plan.skipped_continuation.as_deref(), Some("- [ ] ()"));
+}
+
+#[test]
+fn named_empty_last_entry_skips_the_continuation_headline() {
+    let contents =
+        note(&["## Pomodoros", "- [ ] (**0920-0950** [t:: 30m]) — PLAN"]);
+    let plan = close_at(&contents, 9, 37);
+    assert_eq!(
+        plan.contents,
+        note(&["## Pomodoros", "- [x] (**0920-0940** [t:: 20m]) — PLAN",])
+    );
+    assert!(plan.next_pomodoro.is_none());
+    assert_eq!(
+        plan.skipped_continuation.as_deref(),
+        Some("- [ ] () — PLAN")
+    );
 }
 
 #[test]

@@ -394,7 +394,7 @@ Bob refuses two cases before planning writes:
 | `x` + `- *` | Incomplete: `` `- *` is incomplete: type the Work Log text after `*` `` (`capture-parse` needs `pomodoro_close_log_text`) |
 | `x2` + `- a` + `- * b` | Error: ``every task `x2` works (1 task: 2) already has its own Work Log entry, so `- *` has no task left to log to; drop the `- *` bullet`` |
 | `+2 x` | Extend by 10 minutes, then close; exactly like `+2`, blank line, `x` |
-| `x =` | Close the running session, then start the next future Pomodoro |
+| `x =` | Close the running session, then start the next future Pomodoro; on a last-entry close with nothing carried, that start re-creates a childless continuation of the closed session |
 | `x =bugs` | Close the running session, then start the open `BUGS` Pomodoro; a session switch in one line |
 | `=bugs +2` | Swap `BUGS` in, then extend it by 10 minutes; session operators chain left to right exactly like blank-line items |
 | `=~2` | Start the next session without queued Task Link 2 |
@@ -4338,7 +4338,10 @@ the retirement error and teaches the matching `=` spelling.
 
 Guards, checked in order on the staged daily note: a missing day file, a
 missing `## Pomodoros` section, more than one open timed entry, and no future
-Pomodoro (a bare `=` never creates an entry;
+Pomodoro (a later, separate bare `=` never creates an entry;
+a same-capture `x =` or `x` then `=` after a last-entry close with nothing
+carried materializes that skipped continuation as a childless headline and
+starts it;
 `=name` creates and starts a named session (see "Starting a named
 Pomodoro"), and `^route:block-id=` starts a task's session). "Next future
 Pomodoro" means the first entry
@@ -4361,7 +4364,10 @@ Composable idioms: `x`, blank line, `=` switches sessions (or `x =` on one
 line; the `x` closes before `=` plans, so no override warning appears);
 `=`, blank line, `+2` starts then extends; `=`, blank line,
 `^bob:ready` starts then links a
-task into the now-running session. A `@@` declaration never applies to start
+task into the now-running session. When the close was the last entry and
+nothing carried, that same-capture start re-creates the closed session's
+continuation as a childless headline and starts it. A later, separate bare
+`=` refuses with today's "no future Pomodoro to start" message. A `@@` declaration never applies to start
 items, and forced `--route`/`--section`/`--task`/`--task-ref`/
 `--drawer`/`--clip` fail on them; `%`, `%s<N>`, and `%p<N>` after a
 counted token are shape errors by construction.
@@ -5620,8 +5626,13 @@ a task (`!` selection → `[x]`) never stamps.
 Carried lines (worked-on then deferred, in source order, at original
 indentation) move into a new `- [ ] ()` (or `- [ ] () — NAME`) placeholder
 inserted after the session's sub-bullet range, created iff something is
-carried or no later entry follows; with nothing carried the placeholder gets
-a `\t- ` stub. The one exception is a MEET close that carries later
+carried. When nothing carries and no later entry follows, `next_pomodoro` is
+`null` and Bob leaves no empty placeholder. A same-capture bare start
+(`x =`, or `x` then `=`) materializes that skipped continuation as a
+childless headline and starts it. A later, separate bare `=` refuses with
+today's "no future Pomodoro to start" message. Unnamed `x=` after a
+last-entry `x` in the same capture refuses with
+`no future Pomodoro to record; name one`. The one exception is a MEET close that carries later
 meetings with an open Pomodoro below: its continuation goes last, after
 the last open Pomodoro block (see [A MEET close carries later meetings to
 the end](#a-meet-close-carries-later-meetings-to-the-end)). Direct-child qualifying links with descendants write stamped
@@ -5777,7 +5788,9 @@ zero numbered rows the output is byte-identical to before. The "switch tasks" ba
 idiom is `x`, blank line, `^route:id=` — close the running session,
 then start the next one through the existing start rules. The session
 switch idiom is `x`, blank line, `=` (or `x =` on one line) — close the running session, then
-start the next future Pomodoro.
+start the next future Pomodoro. When that close was last and nothing
+carried, the same-capture start writes a childless timed continuation of
+the closed name rather than an empty `\t- ` stub.
 
 Worked example (`BOB_NOW=2026-09-28 09:37:00`, day file
 `2026/20260928.md`, TAB indentation):

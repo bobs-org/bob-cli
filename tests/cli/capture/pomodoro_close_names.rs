@@ -177,10 +177,10 @@ fn drifted_work_settles_the_closed_session() {
         close["entry_line"], "- [x] (**0920-0940** [t:: 20m]) — READ",
         "{json}"
     );
-    // Nothing carries, so the continuation keeps the running name.
-    let next = &close["next_pomodoro"];
-    assert_eq!(next["name"], "BUILD + FIX", "{json}");
-    assert!(next.get("shed").is_none(), "{json}");
+    // Nothing carries, so last-entry close creates no continuation.
+    assert!(close["next_pomodoro"].is_null(), "{json}");
+    let day = fs::read_to_string(&day_file).expect("read day");
+    assert!(!day.contains("- [ ] ()"), "{day}");
 }
 
 #[test]
@@ -193,9 +193,11 @@ fn untyped_work_never_renames() {
     let json = close(&vault, &day_file, &config_file, &["x!1"]);
     let close = &json["pomodoro_close"];
     assert_eq!(close["closed_name"], "BUILD + FIX", "{json}");
-    let next = &close["next_pomodoro"];
-    assert_eq!(next["name"], "BUILD + FIX", "{json}");
-    assert!(next.get("shed").is_none(), "{json}");
+    // Completing the only (untyped) link carries nothing, so last-entry
+    // close creates no continuation.
+    assert!(close["next_pomodoro"].is_null(), "{json}");
+    let day = fs::read_to_string(&day_file).expect("read day");
+    assert!(!day.contains("- [ ] ()"), "{day}");
 }
 
 #[test]
@@ -205,8 +207,11 @@ fn single_type_entries_keep_matching_work() {
     let json = close(&vault, &day_file, &config_file, &["x!1"]);
     let close = &json["pomodoro_close"];
     assert_eq!(close["closed_name"], "FIX", "{json}");
-    assert_eq!(close["next_pomodoro"]["name"], "FIX", "{json}");
-    assert!(close["next_pomodoro"].get("shed").is_none(), "{json}");
+    // Completing the only link carries nothing, so last-entry close
+    // creates no continuation.
+    assert!(close["next_pomodoro"].is_null(), "{json}");
+    let day = fs::read_to_string(&day_file).expect("read day");
+    assert!(!day.contains("- [ ] ()"), "{day}");
 }
 
 #[test]

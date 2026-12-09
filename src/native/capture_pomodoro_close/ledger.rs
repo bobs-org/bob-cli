@@ -22,7 +22,6 @@ use super::{
 };
 
 const PLACEHOLDER_LINE: &str = "- [ ] ()";
-const EMPTY_SUB_BULLET: &str = "\t- ";
 const HALF_DAY_MINUTES: i64 = 720;
 const DAY_MINUTES: i64 = 1440;
 
@@ -143,6 +142,9 @@ pub(crate) struct LedgerClosePlan {
     /// Type components the created continuation shed, as `(key, spelling)`.
     /// Empty unless this close created the continuation.
     pub shed: Vec<(String, String)>,
+    /// Headline the old last-entry rule would have written when this close
+    /// created nothing. Same-capture unnamed starts materialize it.
+    pub skipped_continuation: Option<String>,
 }
 
 pub(crate) fn find_running_pomodoro(
@@ -274,8 +276,8 @@ pub(crate) fn plan_ledger_close(
 /// How a close plans its continuation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LedgerClosePolicy {
-    /// Ordinary `x`: always leave a next entry; MEET continuations move
-    /// to the end of the open queue.
+    /// Ordinary `x`: create a continuation only when links carry; MEET
+    /// continuations move to the end of the open queue.
     Ordinary,
     /// Recorded past session: create a continuation only when links
     /// carry, at the source slot (no MEET last-placement).
@@ -290,8 +292,8 @@ pub(crate) fn plan_ledger_close_with_policy(
     names: Option<&CloseNames>,
     policy: LedgerClosePolicy,
 ) -> LedgerClosePlan {
-    // Record and ordinary share the ledger implementation except for the
-    // continuation decision; branch here so ordinary stays byte-identical.
+    // Record and ordinary share the ledger implementation except MEET
+    // last-placement of a created continuation.
     if policy == LedgerClosePolicy::Ordinary {
         return plan_ledger_close_with_parked(
             contents,
@@ -440,11 +442,7 @@ fn plan_record_ledger_close(
         };
         let placeholder_index = output_lines.len();
         output_lines.push(placeholder);
-        if carried_lines.is_empty() {
-            output_lines.push(EMPTY_SUB_BULLET.to_string());
-        } else {
-            output_lines.extend(carried_lines.iter().cloned());
-        }
+        output_lines.extend(carried_lines.iter().cloned());
         created_next = Some(NextPomodoro {
             line: placeholder_index + 1,
             name: continuation_name.clone(),
@@ -499,6 +497,7 @@ fn plan_record_ledger_close(
         closed_name,
         continuation_name,
         shed,
+        skipped_continuation: None,
     }
 }
 
@@ -607,7 +606,22 @@ pub(crate) fn plan_ledger_close_with_parked(
         deferred_lines.union(&dropped_lines).copied().collect();
 
     let later_entry = find_next_pomodoro_line(&line_text, entry_index);
-    let should_create = !carried_lines.is_empty() || later_entry.is_none();
+    let should_create = !carried_lines.is_empty();
+    // When nothing carries and this was the last entry, remember the
+    // headline the old rule would have written so a same-capture start
+    // can materialize it. Ordinary and record now share the create
+    // rule; they still differ in MEET last-placement of a created
+    // continuation.
+    let skipped_continuation = if !should_create && later_entry.is_none() {
+        Some(match continuation_name.as_deref() {
+            Some(name) => {
+                capture_pomodoros::format_named_placeholder_line(name)
+            }
+            None => PLACEHOLDER_LINE.to_string(),
+        })
+    } else {
+        None
+    };
 
     let mut output_lines = Vec::new();
     for (index, line) in line_text.iter().enumerate() {
@@ -671,11 +685,7 @@ pub(crate) fn plan_ledger_close_with_parked(
         };
         let placeholder_index = output_lines.len();
         output_lines.push(placeholder);
-        if carried_lines.is_empty() {
-            output_lines.push(EMPTY_SUB_BULLET.to_string());
-        } else {
-            output_lines.extend(carried_lines.iter().cloned());
-        }
+        output_lines.extend(carried_lines.iter().cloned());
         created_next = Some(NextPomodoro {
             line: placeholder_index + 1,
             name: continuation_name.clone(),
@@ -729,6 +739,7 @@ pub(crate) fn plan_ledger_close_with_parked(
         closed_name,
         continuation_name,
         shed,
+        skipped_continuation,
     }
 }
 

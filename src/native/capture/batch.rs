@@ -16,6 +16,10 @@ pub(crate) struct CaptureBatchPlanner {
     notebook_snapshot: Option<VaultSnapshot>,
     pub(super) dependent_provenance:
         BTreeMap<(PathBuf, String), BTreeSet<(PathBuf, String)>>,
+    /// Headline a last-entry close skipped, keyed by day file. A later
+    /// skipping close overwrites it; a same-capture unnamed start may
+    /// take it. Never written on its own.
+    skipped_continuations: HashMap<PathBuf, String>,
 }
 
 /// Inputs consulted during planning even when the batch does not write them.
@@ -126,6 +130,22 @@ impl CaptureBatchPlanner {
             .files
             .entry(path.to_path_buf())
             .or_insert(original);
+    }
+
+    pub(super) fn set_skipped_continuation(
+        &mut self,
+        path: &Path,
+        headline: String,
+    ) {
+        self.skipped_continuations
+            .insert(path.to_path_buf(), headline);
+    }
+
+    pub(super) fn take_skipped_continuation(
+        &mut self,
+        path: &Path,
+    ) -> Option<String> {
+        self.skipped_continuations.remove(path)
     }
 
     pub(super) fn begin_item(&mut self, pre_day: Option<String>) {

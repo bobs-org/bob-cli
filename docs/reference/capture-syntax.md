@@ -914,10 +914,10 @@ Contract: [Shifting the current Pomodoro](../capture.md#shifting-the-current-pom
 ### `=` / `=<X>` {#equals-start}
 
 `=` starts or restarts today's next future Pomodoro, defaulting to 25 minutes.
-An uncounted non-MEET start shortens to whole five-minute blocks before an
-event or its buffer when at least five minutes fit. `=5` explicitly keeps
-25 minutes; `=3` gives 15. `=-2`/`=+2` shift the start 10 minutes earlier/later.
-Restarts warn; use the token alone. An empty-suffix `MEET` start uses its
+A later `=` refuses. An uncounted non-MEET start shortens to five-minute
+blocks before an event when at least five minutes fit. `=5` keeps 25 minutes;
+`=3` gives 15. `=-2`/`=+2` shift the start 10 minutes earlier/later. Restarts
+warn; use the token alone. An empty-suffix `MEET` start uses its
 [Event Tasks' span](../capture.md#meet-starts-follow-the-calendar).
 The [counted-links rule](../capture.md#which-clock-a-session-is-on) selects
 `[t::]` or `[off::]`.
@@ -1047,7 +1047,7 @@ Contract: [Starting the next Pomodoro](../capture.md#starting-the-next-pomodoro)
 
 ### `x` {#x-close}
 
-`x` closes today's timed Pomodoro. Numeric lists defer unlisted links; Event Tasks keep
+`x` closes today's timed Pomodoro. Continuation only when links carry. Event Tasks keep
 [clock outcomes](../capture.md#event-task-links-close-by-the-clock).
 Authored markers stay. Order is free; `0` selects none; `@<N>` keep-list last.
 
@@ -1174,10 +1174,10 @@ Contract: [Logging work while closing](../capture.md#logging-work-while-closing)
 
 ### `+2 x` / `x =` {#operator-chain}
 
-Whitespace-separated session tokens on one line run left to right exactly
-like blank-line items (`+2 x`, `x =`, `x =bugs`, `=/ =`). An inline
-Work Log entry sits right after its close, with operators trailing
-(`x wired the lexer =`). Child bullets attach to that line's `x`.
+Whitespace-separated session tokens on one line run like blank-line items
+(`+2 x`, `x =`, `x =bugs`, `=/ =`). An inline Work Log sits after `x`,
+operators trailing (`x wired the lexer =`). Child bullets attach to that
+line's `x`. Last-entry `x =` starts a childless continuation.
 
 ```bash
 bob capture --dry-run '+2 x'

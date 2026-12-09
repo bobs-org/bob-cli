@@ -823,6 +823,27 @@ fn close_entry_line(post_day: &str, closed_name: &str, hint: usize) -> usize {
 /// logic created it (§12.5): unless the close already named a created
 /// continuation, the first linked row reporting a created entry becomes
 /// `next_pomodoro` (`{line, name, time_range: None, created: true}`).
+/// Remember a last-entry close that skipped its continuation, so a later
+/// same-capture unnamed start can materialize it. Successor-created
+/// continuations already leave an open placeholder, so they drop the hint.
+fn remember_skipped_continuation(
+    planner: &mut CaptureBatchPlanner,
+    day_file: &Path,
+    plan: &capture_pomodoro_close::PomodoroClosePlan,
+    summary: &PomodoroCloseSummaryJson,
+) {
+    if summary
+        .next_pomodoro
+        .as_ref()
+        .is_some_and(|next| next.created)
+    {
+        return;
+    }
+    if let Some(headline) = plan.summary.ledger.skipped_continuation.clone() {
+        planner.set_skipped_continuation(day_file, headline);
+    }
+}
+
 fn name_successor_continuation(
     summary: &mut PomodoroCloseSummaryJson,
     outcome: &CloseSuccessorOutcome,
@@ -2651,6 +2672,7 @@ pub(super) fn plan_pomodoro_close_item(
             &mut task_block_refs,
         )?;
         name_successor_continuation(&mut summary, &successors);
+        remember_skipped_continuation(planner, &day_file, &plan, &summary);
         summary.unblocked = successors.unblocked;
         summary.keep_moving = successors.keep_moving;
         summary.relation_successors = successors.relation_successors;
@@ -2845,6 +2867,7 @@ pub(super) fn plan_pomodoro_close_item(
         &mut task_block_refs,
     )?;
     name_successor_continuation(&mut summary, &successors);
+    remember_skipped_continuation(planner, &day_file, &plan, &summary);
     summary.unblocked = successors.unblocked;
     summary.keep_moving = successors.keep_moving;
     summary.relation_successors = successors.relation_successors;
@@ -3705,6 +3728,7 @@ pub(super) fn plan_pomodoro_close_link_item(
         &mut task_block_refs,
     )?;
     name_successor_continuation(&mut summary, &successors);
+    remember_skipped_continuation(planner, &day_file, &plan, &summary);
     summary.unblocked = successors.unblocked;
     summary.keep_moving = successors.keep_moving;
     summary.relation_successors = successors.relation_successors;
@@ -4096,6 +4120,7 @@ pub(super) fn plan_pomodoro_close_task_item(
         &mut task_block_refs,
     )?;
     name_successor_continuation(&mut summary, &successors);
+    remember_skipped_continuation(planner, &day_file, &plan, &summary);
     summary.unblocked = successors.unblocked;
     summary.keep_moving = successors.keep_moving;
     summary.relation_successors = successors.relation_successors;

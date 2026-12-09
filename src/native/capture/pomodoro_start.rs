@@ -912,6 +912,33 @@ pub(super) fn start_existing_pomodoro_entry(
     move_started_pomodoro_to_current_slot(&started, index)
 }
 
+/// Insert a skipped last-entry continuation headline after the last
+/// completed Pomodoro block, with no blank child.
+fn insert_skipped_continuation_headline(
+    contents: &str,
+    headline: &str,
+) -> Result<String, CaptureError> {
+    let lines = line_spans(contents);
+    let line_text = lines.iter().map(|line| line.text).collect::<Vec<_>>();
+    let section =
+        pomodoro::pomodoros_section_range(&line_text).ok_or_else(|| {
+            CaptureError::io("Bob daily note has no Pomodoros section")
+        })?;
+    let (completed, opens) = pomodoro_placement_scan(&lines, &section);
+    let insertion_index = new_pomodoro_insertion_index(
+        &lines,
+        &section,
+        completed.last().copied(),
+        opens.first().copied(),
+    );
+    let addition = insertion_text_preserving_line_endings(
+        contents,
+        insertion_index,
+        headline,
+    );
+    Ok(insert_at(contents, insertion_index, &addition))
+}
+
 pub(super) fn create_started_pomodoro_entry(
     contents: &str,
     lines: &[LineSpan<'_>],
@@ -1020,8 +1047,8 @@ pub(super) fn plan_pomodoro_start_item(
             "no future Pomodoro to start: today's daily note `{rel}` does not exist"
         )));
     }
-    let staged = planner.read_existing(&day_file)?;
-    let scan = capture_pomodoros::scan(&staged);
+    let mut staged = planner.read_existing(&day_file)?;
+    let mut scan = capture_pomodoros::scan(&staged);
     if !scan.has_section {
         return Err(CaptureError::io(
             "Bob daily note has no Pomodoros section",
@@ -1088,6 +1115,33 @@ pub(super) fn plan_pomodoro_start_item(
     } else {
         (start, end, duration_minutes, time_range)
     };
+    let missing_placeholder = || {
+        CaptureError::io(format!(
+            "no future Pomodoro to start: today's ledger (`{rel}`) has no open `- [ ] ()` placeholder (start a new named session with `=<name>`, or a task's session with `^route:block-id=`)"
+        ))
+    };
+    let mut materialized_continuation = false;
+    if unnamed_start_target_with(
+        Path::new(&rel),
+        &staged,
+        &scan,
+        now,
+        &spec,
+        Some(&start_vault),
+    )
+    .is_none()
+    {
+        let Some(headline) = planner.take_skipped_continuation(&day_file)
+        else {
+            return Err(missing_placeholder());
+        };
+        staged = insert_skipped_continuation_headline(&staged, &headline)?;
+        planner.stage(&day_file, staged.clone())?;
+        scan = capture_pomodoros::scan(&staged);
+        materialized_continuation = true;
+    }
+    let start_vault =
+        SnapshotCloseVault::from_planner(planner, &request.bob_dir);
     let Some(entry) = unnamed_start_target_with(
         Path::new(&rel),
         &staged,
@@ -1096,9 +1150,7 @@ pub(super) fn plan_pomodoro_start_item(
         &spec,
         Some(&start_vault),
     ) else {
-        return Err(CaptureError::io(format!(
-            "no future Pomodoro to start: today's ledger (`{rel}`) has no open `- [ ] ()` placeholder (start a new named session with `=<name>`, or a task's session with `^route:block-id=`)"
-        )));
+        return Err(missing_placeholder());
     };
     let index = entry.line.checked_sub(1).ok_or_else(|| {
         CaptureError::io(
@@ -1176,7 +1228,7 @@ pub(super) fn plan_pomodoro_start_item(
         later_units: spec.later_units,
         pomodoro_name: entry_name.clone(),
         pomodoro_line: moved_index + 1,
-        created_pomodoro: false,
+        created_pomodoro: materialized_continuation,
         time_range,
         tasks: Some(tasks),
         drop: drop_list,
@@ -1299,11 +1351,11 @@ pub(super) fn plan_pomodoro_start_item(
             relation_groups: Vec::new(),
         },
         clip_plans: Vec::new(),
-        pomodoro_refs: vec![PomodoroBlockRef::at(
-            PomodoroBlockRole::Started,
-            index,
-            moved_index,
-        )],
+        pomodoro_refs: vec![if materialized_continuation {
+            PomodoroBlockRef::created(PomodoroBlockRole::Started, moved_index)
+        } else {
+            PomodoroBlockRef::at(PomodoroBlockRole::Started, index, moved_index)
+        }],
         task_block_refs: Vec::new(),
         project_move_landings: Vec::new(),
         req_owners: Vec::new(),

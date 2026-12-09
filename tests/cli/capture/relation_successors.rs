@@ -1365,6 +1365,17 @@ fn sa20_edge_after_park_warns_without_offer() {
 #[test]
 fn sa21_later_link_of_source_drops_row() {
     let (_temp, vault, day_file, config) = park_vault("bob-cli-sa21-source");
+    // Untyped `@` attaches to an open entry. Last-entry close no longer
+    // leaves a stub, so keep a later placeholder for the later link.
+    write_file(
+        &day_file,
+        concat!(
+            "## Pomodoros\n",
+            "- [ ] (**0920-0950**) \u{2014} BUILD\n",
+            "  - [[agents#^implement]]\n",
+            "- [ ] ()\n",
+        ),
+    );
     let json = capture_json(
         &vault,
         &day_file,
