@@ -329,11 +329,20 @@ pub(crate) struct RecordNoteLine {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RecordNoteGroup {
     pub(crate) section: Option<String>,
+    /// `Some` when the section came from a `- #Section` selector rather
+    /// than a whole-bold header. The selector's `exact` flag controls
+    /// create spelling; matching remains record-body aware at resolution.
+    pub(crate) section_selector: Option<RecordSectionSelector>,
     pub(crate) section_range: Option<(usize, usize)>,
     pub(crate) section_clip: Option<ClipRequest>,
     pub(crate) section_clip_range: Option<(usize, usize)>,
     pub(crate) section_source: Option<ClipSourceIdentity>,
     pub(crate) lines: Vec<RecordNoteLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecordSectionSelector {
+    pub(crate) exact: bool,
 }
 
 /// Whether a record route creates a note or updates an existing one.
@@ -365,6 +374,15 @@ pub(crate) struct RecordNoteIntent {
     pub(crate) route_range: (usize, usize),
     pub(crate) title_range: Option<(usize, usize)>,
     pub(crate) stem_range: Option<(usize, usize)>,
+}
+
+/// The record target needed to offer section completion even when the
+/// current selector is incomplete or otherwise refused by the full parser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecordSectionTarget {
+    pub(crate) dir: String,
+    pub(crate) action: RecordAction,
+    pub(crate) update_stem: Option<String>,
 }
 
 /// Lexical record claim result: either a parsed creation intent or a
@@ -919,6 +937,64 @@ pub(crate) fn classify_record_item(
                 record_clip_site(&directives, line.raw.start, line.raw.end);
             let clean_body =
                 remove_record_clip_tokens(body, body_start, &directives);
+            match super::section_bullet::scan_leading(&clean_body, body_start) {
+                Some(super::section_bullet::SectionBulletHit::Complete {
+                    span,
+                    selector,
+                    exact,
+                    leftover,
+                    authored,
+                }) if !(selector.eq_ignore_ascii_case("hide") && !exact) => {
+                    if !leftover.is_empty() {
+                        return Some(RecordClaim::refused(
+                            "section_bullet_text",
+                            super::section_bullet::section_bullet_text_error(),
+                            Some((span.start, span.end)),
+                        ));
+                    }
+                    if !record_header_has_group_content(item, line_index)
+                        && clip.is_none()
+                    {
+                        return Some(RecordClaim::refused(
+                            "empty_section_bullet",
+                            super::section_bullet::empty_section_bullet_error(
+                                &authored,
+                            ),
+                            Some((span.start, span.end)),
+                        ));
+                    }
+                    if let Some(group) = current_group.take() {
+                        notes.push(group);
+                    }
+                    current_group = Some(RecordNoteGroup {
+                        section: Some(selector),
+                        section_selector: Some(RecordSectionSelector { exact }),
+                        section_range: Some((span.start, span.end)),
+                        section_clip: clip,
+                        section_clip_range: clip_range,
+                        section_source: Some(record_clip_source(
+                            line.line_number,
+                            line.raw.start,
+                            line.raw.end,
+                            line_index,
+                        )),
+                        lines: Vec::new(),
+                    });
+                    last_first_level = Some(LastFirstLevel::Note);
+                    continue;
+                }
+                Some(super::section_bullet::SectionBulletHit::Incomplete {
+                    span,
+                }) => {
+                    return Some(RecordClaim::refused(
+                        "record_section_required",
+                        super::section_bullet::notebook_section_required_error(
+                        ),
+                        Some((span.start, span.end)),
+                    ));
+                }
+                _ => {}
+            }
             if let Some(parts) = super::drawer_bullet::bold_container_parts(
                 &clean_body,
                 body_start,
@@ -939,6 +1015,7 @@ pub(crate) fn classify_record_item(
                 }
                 current_group = Some(RecordNoteGroup {
                     section: Some(parts.title),
+                    section_selector: None,
                     section_range: Some((
                         parts.title_range.start,
                         parts.title_range.end,
@@ -956,8 +1033,16 @@ pub(crate) fn classify_record_item(
                 last_first_level = Some(LastFirstLevel::Note);
                 continue;
             }
+            if current_group
+                .as_ref()
+                .is_some_and(|group| group.section.is_some())
+                && let Some(group) = current_group.take()
+            {
+                notes.push(group);
+            }
             let group = current_group.get_or_insert_with(|| RecordNoteGroup {
                 section: None,
+                section_selector: None,
                 section_range: None,
                 section_clip: None,
                 section_clip_range: None,
@@ -1018,6 +1103,7 @@ pub(crate) fn classify_record_item(
             } else {
                 notes.push(RecordNoteGroup {
                     section: None,
+                    section_selector: None,
                     section_range: None,
                     section_clip: None,
                     section_clip_range: None,
@@ -1058,6 +1144,60 @@ pub(crate) fn classify_record_item(
     Some(RecordClaim::Note(claim))
 }
 
+/// Resolve only the route identity for a section-menu probe. This keeps the
+/// section picker available while a first-level `#` selector is incomplete,
+/// childless, or has refused trailing text.
+pub(crate) fn record_section_target_at(
+    raw_text: &str,
+    cursor: usize,
+    policy: Option<&RecordRoutePolicy>,
+) -> Option<RecordSectionTarget> {
+    let policy = policy?;
+    let draft = super::draft::split_capture_draft(raw_text);
+    let item = draft.items.iter().find(|item| {
+        item.lines
+            .iter()
+            .any(|line| cursor >= line.raw.start && cursor <= line.raw.end)
+    })?;
+    if !matches!(
+        classify_record_item(item, Some(policy)),
+        Some(RecordClaim::Note(_))
+            | Some(RecordClaim::Refused {
+                code: "record_section_required"
+                    | "empty_section_bullet"
+                    | "section_bullet_text",
+                ..
+            })
+    ) {
+        return None;
+    }
+    let parent = item.lines.first()?.raw;
+    if normalize_task_text(parent.text).is_empty() {
+        return None;
+    }
+    let (route, _) = find_record_route_token(parent.text, parent.start)?;
+    if !matches!(
+        resolve_record_route(&route, policy),
+        RouteResolution::Configured
+    ) {
+        return None;
+    }
+    let (action, update_stem) = match route.stem {
+        RecordRouteStem::None | RecordRouteStem::Explicit(_, _) => {
+            (RecordAction::Create, None)
+        }
+        RecordRouteStem::Update(range) => (
+            RecordAction::Update,
+            Some(item.source[range.0..range.1].to_owned()),
+        ),
+    };
+    Some(RecordSectionTarget {
+        dir: route.dir,
+        action,
+        update_stem,
+    })
+}
+
 fn record_header_has_group_content(
     item: &CaptureItem<'_>,
     header_index: usize,
@@ -1087,7 +1227,9 @@ fn record_header_has_group_content(
                 {
                     continue;
                 }
-                return true;
+                // A later first-level note begins an unsectioned group; it
+                // is not content owned by the preceding bold section.
+                return false;
             }
             AuthoredLineClass::Invalid => continue,
         }
@@ -1430,6 +1572,12 @@ fn refuse_record_markers(
         {
             let span = (marker.span.start, marker.span.end);
             if in_field_values(field_value_ranges, span) {
+                continue;
+            }
+            if claim.notes.iter().any(|group| {
+                group.section_selector.is_some()
+                    && group.section_range == Some(span)
+            }) {
                 continue;
             }
             if marker.name == "hide"
@@ -2175,35 +2323,49 @@ pub(crate) fn editor_view_for_claim(
                 if let (Some(title), Some((start, end))) =
                     (group.section.as_ref(), group.section_range)
                 {
-                    spans.push(Span {
-                        start,
-                        end,
-                        kind: SpanKind::DrawerBullet,
-                        project_note: None,
-                        title: Some(title.clone()),
-                        key: Some(crate::native::capture_drawers::drawer_key(
-                            title,
-                        )),
-                        section_action: None,
-                    });
-                    spans.push(Span {
-                        start: start.saturating_sub(2),
-                        end: start,
-                        kind: SpanKind::DrawerMarker,
-                        project_note: None,
-                        title: None,
-                        key: None,
-                        section_action: None,
-                    });
-                    spans.push(Span {
-                        start: end,
-                        end: end + 2,
-                        kind: SpanKind::DrawerMarker,
-                        project_note: None,
-                        title: None,
-                        key: None,
-                        section_action: None,
-                    });
+                    if group.section_selector.is_some() {
+                        spans.push(Span {
+                            start,
+                            end,
+                            kind: SpanKind::RecordSection,
+                            project_note: None,
+                            title: Some(title.clone()),
+                            key: None,
+                            section_action: None,
+                        });
+                    } else {
+                        spans.push(Span {
+                            start,
+                            end,
+                            kind: SpanKind::DrawerBullet,
+                            project_note: None,
+                            title: Some(title.clone()),
+                            key: Some(
+                                crate::native::capture_drawers::drawer_key(
+                                    title,
+                                ),
+                            ),
+                            section_action: None,
+                        });
+                        spans.push(Span {
+                            start: start.saturating_sub(2),
+                            end: start,
+                            kind: SpanKind::DrawerMarker,
+                            project_note: None,
+                            title: None,
+                            key: None,
+                            section_action: None,
+                        });
+                        spans.push(Span {
+                            start: end,
+                            end: end + 2,
+                            kind: SpanKind::DrawerMarker,
+                            project_note: None,
+                            title: None,
+                            key: None,
+                            section_action: None,
+                        });
+                    }
                     if let Some((start, end)) = group.section_clip_range {
                         spans.push(record_clip_span(start, end));
                     }
@@ -2247,6 +2409,29 @@ pub(crate) fn editor_view_for_claim(
                     route: None,
                     needs: vec![Need::RecordTitle],
                     spans: Vec::new(),
+                    clip_sites: Vec::new(),
+                    diagnostics: Vec::new(),
+                };
+            }
+            if *code == "record_section_required" {
+                return RecordEditorView {
+                    mode: EditorMode::RecordNote,
+                    body: String::new(),
+                    route: None,
+                    needs: vec![Need::RecordSection],
+                    spans: span
+                        .map(|(start, end)| {
+                            vec![Span {
+                                start,
+                                end,
+                                kind: SpanKind::RecordSection,
+                                project_note: None,
+                                title: None,
+                                key: None,
+                                section_action: None,
+                            }]
+                        })
+                        .unwrap_or_default(),
                     clip_sites: Vec::new(),
                     diagnostics: Vec::new(),
                 };

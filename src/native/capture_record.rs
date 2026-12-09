@@ -426,15 +426,25 @@ pub(crate) fn resolve_record_intents_with_catalog(
         };
         let (ref_hits, links, ref_issue) =
             resolve_intent_refs(intent, catalog, predicted_stem.as_deref());
-        let notes = if ref_issue.is_none() {
-            record_note_inputs_expanded(intent, &HashMap::new(), &ref_hits)
-        } else {
-            record_note_inputs(intent)
-        };
         let near_values =
             collect_near_value_hints(catalog, record_type, intent);
         match intent.action {
             super::capture_language::record::RecordAction::Create => {
+                let note_hits = if ref_issue.is_none() {
+                    ref_hits.as_slice()
+                } else {
+                    &[]
+                };
+                let (notes, section_issue) =
+                    match record_note_inputs_with_sections(
+                        intent,
+                        note_hits,
+                        &HashMap::new(),
+                        None,
+                    ) {
+                        Ok(notes) => (notes, None),
+                        Err(issue) => (record_note_inputs(intent), Some(issue)),
+                    };
                 let request = records::RecordCreateRequest {
                     config,
                     record_type: &record_type.id,
@@ -481,7 +491,7 @@ pub(crate) fn resolve_record_intents_with_catalog(
                             missing: plan.missing,
                             invalid: plan.invalid,
                             warnings: Vec::new(),
-                            plan_issue: None,
+                            plan_issue: section_issue,
                             near_values,
                             duplicate_target_stem: None,
                             links: links.clone(),
@@ -526,10 +536,8 @@ pub(crate) fn resolve_record_intents_with_catalog(
                             missing: field_plan.missing,
                             invalid: field_plan.invalid,
                             warnings: Vec::new(),
-                            plan_issue: Some(plan_issue(
-                                error,
-                                intent,
-                                record_type,
+                            plan_issue: Some(section_issue.unwrap_or_else(
+                                || plan_issue(error, intent, record_type),
                             )),
                             near_values,
                             duplicate_target_stem,
@@ -589,6 +597,21 @@ pub(crate) fn resolve_record_intents_with_catalog(
                         continue;
                     }
                 };
+                let note_hits = if ref_issue.is_none() {
+                    ref_hits.as_slice()
+                } else {
+                    &[]
+                };
+                let (notes, section_issue) =
+                    match record_note_inputs_with_sections(
+                        intent,
+                        note_hits,
+                        &HashMap::new(),
+                        Some(&resolved.original),
+                    ) {
+                        Ok(notes) => (notes, None),
+                        Err(issue) => (record_note_inputs(intent), Some(issue)),
+                    };
                 match records::plan_update(records::PlanUpdateRequest {
                     target: &resolved.target,
                     original: &resolved.original,
@@ -624,7 +647,7 @@ pub(crate) fn resolve_record_intents_with_catalog(
                             missing: plan.missing,
                             invalid: plan.invalid,
                             warnings: plan.warnings,
-                            plan_issue: None,
+                            plan_issue: section_issue,
                             near_values,
                             duplicate_target_stem: None,
                             links: links.clone(),
@@ -659,11 +682,13 @@ pub(crate) fn resolve_record_intents_with_catalog(
                             missing: Vec::new(),
                             invalid: Vec::new(),
                             warnings: Vec::new(),
-                            plan_issue: Some(RecordParseIssue {
-                                code: "record_invalid_value",
-                                message: error.to_string(),
-                                range: range.map(|(start, end)| start..end),
-                            }),
+                            plan_issue: Some(section_issue.unwrap_or_else(
+                                || RecordParseIssue {
+                                    code: "record_invalid_value",
+                                    message: error.to_string(),
+                                    range: range.map(|(start, end)| start..end),
+                                },
+                            )),
                             near_values,
                             duplicate_target_stem: None,
                             links: links.clone(),
@@ -688,6 +713,132 @@ fn overlay_ref_issue(
     };
     if entry.index == index && entry.plan_issue.is_none() {
         entry.plan_issue = issue;
+    }
+}
+
+pub(crate) fn record_note_inputs_with_sections(
+    intent: &RecordNoteIntent,
+    hits: &[RecordRefHit],
+    clip_rows: &HashMap<usize, Vec<String>>,
+    existing_markdown: Option<&str>,
+) -> Result<Vec<RecordNoteInput>, RecordParseIssue> {
+    let headings = existing_markdown
+        .map(super::capture_language::notebook::notebook_sections)
+        .unwrap_or_default();
+    let mut resolved = intent.clone();
+    for group in &mut resolved.notes {
+        let Some(section) = group.section.clone() else {
+            continue;
+        };
+        let matches_selector = if let Some(selector) = &group.section_selector {
+            let key =
+                super::capture_project_note::normalize_project_section_title(
+                    &if selector.exact {
+                        section.to_string()
+                    } else {
+                        section.replace('-', " ")
+                    },
+                );
+            headings
+                .iter()
+                .filter(|heading| {
+                    super::capture_project_note::normalize_project_section_title(
+                        &heading.title,
+                    ) == key
+                })
+                .collect::<Vec<_>>()
+        } else {
+            let key =
+                super::capture_project_note::normalize_project_section_title(
+                    &section,
+                );
+            headings
+                .iter()
+                .filter(|heading| {
+                    super::capture_project_note::normalize_project_section_title(
+                        &heading.title,
+                    ) == key
+                })
+                .collect::<Vec<_>>()
+        };
+        if matches_selector.len() > 1 {
+            let lines = matches_selector
+                .iter()
+                .map(|heading| (heading.line_index + 1).to_string())
+                .collect::<Vec<_>>()
+                .join(" and ");
+            let title = matches_selector[0].title.as_str();
+            let range = group.section_range.map(|(start, end)| start..end);
+            return Err(RecordParseIssue {
+                code: "record_section_ambiguous",
+                message: format!(
+                    "{} has {} sections titled “{title}” (lines {lines}); rename one, then capture again",
+                    record_target_label(intent),
+                    matches_selector.len(),
+                ),
+                range,
+            });
+        }
+        if let Some(heading) = matches_selector.first() {
+            group.section = Some(heading.title.clone());
+            continue;
+        }
+        let Some(selector) = &group.section_selector else {
+            continue;
+        };
+        if !selector.exact {
+            let places = headings
+                .iter()
+                .map(|heading| {
+                    super::capture_language::place::PlaceCandidate::from_heading(
+                        &heading.title,
+                        heading.line_index,
+                    )
+                })
+                .collect::<Vec<_>>();
+            if let Some(near) =
+                super::capture_language::place::find_key_near_duplicate(
+                    &places, &section,
+                )
+            {
+                let created = super::capture_language::place::format_notebook_section_create_title(&section);
+                let suggestion =
+                    if super::capture_language::place::is_place_slug(&near.slug)
+                    {
+                        format!("#{}", near.slug)
+                    } else {
+                        format!("#\"{}\"", near.title.replace('"', "\\\""))
+                    };
+                return Err(RecordParseIssue {
+                    code: "record_section_near_miss",
+                    message: format!(
+                        "did you mean `{suggestion}`? write `#\"{created}\"` to create {created}"
+                    ),
+                    range: group
+                        .section_range
+                        .map(|(start, end)| start..end),
+                });
+            }
+            group.section = Some(
+                super::capture_language::place::format_notebook_section_create_title(
+                    &section,
+                ),
+            );
+        }
+    }
+    Ok(record_note_inputs_expanded(&resolved, clip_rows, hits))
+}
+
+fn record_target_label(intent: &RecordNoteIntent) -> String {
+    match intent.action {
+        super::capture_language::record::RecordAction::Create => {
+            format!("{}/{}.md", intent.dir, intent.title)
+        }
+        super::capture_language::record::RecordAction::Update => format!(
+            "{}/{}.md",
+            intent.dir,
+            intent.update_stem.as_deref().unwrap_or_default()
+        ),
     }
 }
 

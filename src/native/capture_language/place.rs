@@ -492,21 +492,24 @@ pub(crate) fn find_key_near_duplicate<'a>(
     let needle_spaced = place_key(&slug.replace('-', " "));
     let mut candidates: Vec<&PlaceCandidate> = Vec::new();
     for item in items {
-        if item.key.starts_with(&needle_key)
-            && item.key.len() > needle_key.len()
+        // Callers may supply a display title (H2s) or an already folded
+        // drawer key. Normalize both to keep the near-miss rule case-folded.
+        let item_key = place_key(&item.key);
+        if item_key.starts_with(&needle_key)
+            && item_key.len() > needle_key.len()
         {
             candidates.push(item);
             continue;
         }
-        if item.key.starts_with(&needle_spaced)
-            && item.key.len() > needle_spaced.len()
+        if item_key.starts_with(&needle_spaced)
+            && item_key.len() > needle_spaced.len()
         {
             candidates.push(item);
             continue;
         }
         if crate::native::note_tasks::bounded_levenshtein(
             &needle_key,
-            &item.key,
+            &item_key,
             1,
         )
         .is_some()
@@ -516,7 +519,7 @@ pub(crate) fn find_key_near_duplicate<'a>(
         }
         if crate::native::note_tasks::bounded_levenshtein(
             &needle_spaced,
-            &item.key,
+            &item_key,
             1,
         )
         .is_some()

@@ -290,6 +290,7 @@ fn wikilink_field_result(
         | CompletionContext::PomodoroMergeDest
         | CompletionContext::WorkLog
         | CompletionContext::NotebookSectionBullet
+        | CompletionContext::RecordSection
         | CompletionContext::WikilinkTask
         | CompletionContext::RecordTarget
         | CompletionContext::RecordRef
@@ -1138,6 +1139,7 @@ fn build_result_inner(
         | CompletionContext::RecordTarget
         | CompletionContext::RecordRef
         | CompletionContext::RecordTag
+        | CompletionContext::RecordSection
         | CompletionContext::RecordField
         | CompletionContext::RecordValue => {
             unreachable!("marker field context")

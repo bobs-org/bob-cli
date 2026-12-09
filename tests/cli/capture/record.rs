@@ -221,6 +221,227 @@ fn capture_record_dry_run_and_commit_share_markdown() {
 }
 
 #[test]
+fn plain_notes_after_bold_record_sections_are_stamped_under_notes() {
+    let (_temp, vault, config) = complete_fixture();
+    let create = concat!(
+        "Source Ramen @eat/\n",
+        "- status:: to_try\n",
+        "- category:: Ramen\n",
+        "- **Source**\n",
+        "  - menu\n",
+        "- Plain visit note"
+    );
+    let dry = capture(&vault, &config, &["--dry-run", "-f", "json", create])
+        .output()
+        .expect("dry-run create with section and plain note");
+    assert_success(&dry);
+    let dry_json = json_output(&dry);
+    let dry_markdown = dry_json["note_files"][0]["markdown"]
+        .as_str()
+        .expect("planned markdown");
+    assert!(
+        dry_markdown
+            .contains("## Notes\n\n- *2026-10-07 13:40* — Plain visit note"),
+        "plain note follows the bold group into stamped Notes: {dry_markdown}"
+    );
+    assert!(
+        dry_markdown.contains("## Source\n\n- menu"),
+        "nested section note remains under its H2: {dry_markdown}"
+    );
+    let committed = capture(&vault, &config, &["-f", "json", create])
+        .output()
+        .expect("commit create with section and plain note");
+    assert_success(&committed);
+    assert_eq!(
+        json_output(&committed)["note_files"][0]["markdown"],
+        dry_json["note_files"][0]["markdown"]
+    );
+
+    write_ninja(&vault);
+    let update =
+        "@eat/ninja_sushi\n- **Source**\n  - menu\n- Plain update note";
+    let dry = capture(&vault, &config, &["--dry-run", "-f", "json", update])
+        .output()
+        .expect("dry-run update with section and plain note");
+    assert_success(&dry);
+    let dry_json = json_output(&dry);
+    let dry_markdown = dry_json["note_files"][0]["markdown"]
+        .as_str()
+        .expect("updated markdown");
+    assert!(
+        dry_markdown.contains("- *2026-10-07 13:40* — Plain update note"),
+        "plain update note is stamped: {dry_markdown}"
+    );
+    assert!(
+        dry_markdown.contains("## Source\n\n- menu"),
+        "section update lands under its H2: {dry_markdown}"
+    );
+    let committed = capture(&vault, &config, &["-f", "json", update])
+        .output()
+        .expect("commit update with section and plain note");
+    assert_success(&committed);
+    assert_eq!(
+        json_output(&committed)["note_files"][0]["markdown"],
+        dry_json["note_files"][0]["markdown"]
+    );
+}
+
+#[test]
+fn record_section_bullets_route_create_and_update_sections() {
+    let (_temp, vault, config) = complete_fixture();
+    let create = concat!(
+        "Source Ramen @eat/\n",
+        "- status:: to_try\n",
+        "- category:: Ramen\n",
+        "- #Evidence\n",
+        "  - Cited the original menu"
+    );
+    let dry = capture(&vault, &config, &["--dry-run", "-f", "json", create])
+        .output()
+        .expect("dry-run create with a record section selector");
+    assert_success(&dry);
+    let dry_json = json_output(&dry);
+    let dry_markdown = dry_json["note_files"][0]["markdown"]
+        .as_str()
+        .expect("planned markdown");
+    assert!(
+        dry_markdown.contains("## Evidence\n\n- Cited the original menu"),
+        "the section selector creates a dated H2 group: {dry_markdown}"
+    );
+    let committed = capture(&vault, &config, &["-f", "json", create])
+        .output()
+        .expect("commit create with a record section selector");
+    assert_success(&committed);
+    assert_eq!(
+        json_output(&committed)["note_files"][0]["markdown"],
+        dry_json["note_files"][0]["markdown"]
+    );
+
+    let existing = write_ninja(&vault);
+    let original = fs::read_to_string(&existing).expect("read existing record");
+    let original = original.replace(
+        "## Notes\n- 2025-01-02: First visit.\n",
+        "## Evidence\n- Existing evidence.\n\n## Notes\n- 2025-01-02: First visit.\n",
+    );
+    fs::write(&existing, original).expect("add an existing evidence section");
+    let update = "@eat/ninja_sushi\n- #evidence\n  - Followed the paper trail";
+    let dry = capture(&vault, &config, &["--dry-run", "-f", "json", update])
+        .output()
+        .expect("dry-run update into an existing record section");
+    assert_success(&dry);
+    let dry_json = json_output(&dry);
+    let dry_markdown = dry_json["note_files"][0]["markdown"]
+        .as_str()
+        .expect("updated markdown");
+    assert!(
+        dry_markdown.contains(
+            "## Evidence\n- Existing evidence.\n- Followed the paper trail"
+        ),
+        "the selector reuses the matching H2: {dry_markdown}"
+    );
+    assert_eq!(dry_markdown.matches("## Evidence").count(), 1);
+    let committed = capture(&vault, &config, &["-f", "json", update])
+        .output()
+        .expect("commit update into an existing record section");
+    assert_success(&committed);
+    assert_eq!(
+        json_output(&committed)["note_files"][0]["markdown"],
+        dry_json["note_files"][0]["markdown"]
+    );
+}
+
+#[test]
+fn capture_parse_reports_record_section_spans_and_needs() {
+    let (_temp, vault, config) = complete_fixture();
+    write_ninja(&vault);
+    let complete = "@eat/ninja_sushi\n- #Evidence\n  - cite";
+    let output = capture_parse(&vault, &config, complete);
+    assert_success(&output);
+    let json = json_output(&output);
+    let section = json["spans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|span| span["kind"] == "record_section")
+        .expect("record section selector span");
+    let start = section["start"].as_u64().unwrap() as usize;
+    let end = section["end"].as_u64().unwrap() as usize;
+    assert_eq!(&complete[start..end], "#Evidence");
+
+    let incomplete = "@eat/ninja_sushi\n- #\n  - cite";
+    let output = capture_parse(&vault, &config, incomplete);
+    assert_success(&output);
+    let json = json_output(&output);
+    assert!(
+        json["needs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|need| need == "record_section"),
+        "missing selector is an explicit need: {json}"
+    );
+}
+
+#[test]
+fn record_section_selectors_refuse_near_and_ambiguous_h2s() {
+    let (_temp, vault, config) = complete_fixture();
+    let path = write_ninja(&vault);
+    let original = fs::read_to_string(&path).expect("read existing record");
+    fs::write(
+        &path,
+        original.replace(
+            "## Notes\n- 2025-01-02: First visit.\n",
+            "## Evidence\n- Existing evidence.\n\n## Notes\n- 2025-01-02: First visit.\n",
+        ),
+    )
+    .expect("add the target section");
+
+    let near = capture(
+        &vault,
+        &config,
+        &[
+            "--dry-run",
+            "-f",
+            "json",
+            "@eat/ninja_sushi\n- #Evidenc\n  - cite",
+        ],
+    )
+    .output()
+    .expect("near section selector");
+    assert_ne!(
+        near.status.code(),
+        Some(0),
+        "near selector was accepted: {}",
+        stdout(&near)
+    );
+    assert_eq!(json_output(&near)["code"], "record_section_near_miss");
+
+    let original = fs::read_to_string(&path).expect("read existing record");
+    fs::write(
+        &path,
+        original.replace(
+            "## Notes\n- 2025-01-02: First visit.\n",
+            "## evidence\n- Duplicate heading.\n\n## Notes\n- 2025-01-02: First visit.\n",
+        ),
+    )
+    .expect("add a duplicate normalized H2");
+    let ambiguous = capture(
+        &vault,
+        &config,
+        &[
+            "--dry-run",
+            "-f",
+            "json",
+            "@eat/ninja_sushi\n- #Evidence\n  - cite",
+        ],
+    )
+    .output()
+    .expect("ambiguous section selector");
+    assert_ne!(ambiguous.status.code(), Some(0));
+    assert_eq!(json_output(&ambiguous)["code"], "record_section_ambiguous");
+}
+
+#[test]
 fn capture_create_stages_the_existing_neighbour_with_the_new_record() {
     let (_temp, vault, config) = complete_fixture();
     let neighbor = write_ninja(&vault);
@@ -1320,7 +1541,7 @@ fn capture_parse_reports_record_note_wire() {
     let json: serde_json::Value =
         serde_json::from_str(stdout(&output).trim()).expect("parse JSON");
     assert_eq!(json["schema_version"], 1);
-    assert_eq!(json["grammar"], 46);
+    assert_eq!(json["grammar"], 47);
     assert_eq!(json["mode"], "record_note");
     assert_eq!(json["record"]["assist_version"], 1);
     assert_eq!(json["route"], "eat");
@@ -1349,7 +1570,7 @@ fn capture_parse_reports_existing_record_values_and_update_ranges() {
     let output = capture_parse(&vault, &config, draft);
     assert_success(&output);
     let json = json_output(&output);
-    assert_eq!(json["grammar"], 46);
+    assert_eq!(json["grammar"], 47);
     assert_eq!(json["mode"], "record_update");
     assert_eq!(json["body"], "Went back, still great");
     assert_eq!(json["needs"], serde_json::json!([]));
@@ -2755,7 +2976,7 @@ fn capture_record_ref_expands_plus_stem_and_shares_bytes() {
     let parsed = capture_parse(&vault, &config, draft);
     assert_success(&parsed);
     let parse_json = json_output(&parsed);
-    assert_eq!(parse_json["grammar"], 46);
+    assert_eq!(parse_json["grammar"], 47);
     let spans = parse_json["spans"].as_array().expect("spans");
     let record_ref = spans
         .iter()

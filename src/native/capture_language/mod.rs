@@ -117,7 +117,10 @@ mod type_marker;
 /// local route slots. The editor reports `route_scope` with a route need;
 /// strict capture refuses an unresolved scope rather than creating that
 /// literal route.
-pub(crate) const GRAMMAR_REVISION: u32 = 46;
+/// Revision 47 claims first-level `- #selector` record section groups,
+/// reports their selector spans and needs, and resolves or creates the
+/// matching record H2; `/` aliases the section menu at that bullet start.
+pub(crate) const GRAMMAR_REVISION: u32 = 47;
 
 #[cfg(test)]
 mod tests;
@@ -306,6 +309,7 @@ pub(crate) use self::record::album_task_home_invalid_message;
 pub(crate) use self::record::candidate_collection_routes;
 pub(crate) use self::record::candidate_dirs;
 pub(crate) use self::record::is_addressable_update_stem;
+pub(crate) use self::record::record_section_target_at;
 pub(crate) use self::record::AlbumRouteMeta;
 pub(crate) use self::record::PerRouteDecision;
 pub(crate) use self::record::RecordNoteIntent;

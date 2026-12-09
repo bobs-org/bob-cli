@@ -1179,6 +1179,7 @@ pub(crate) fn shell_completion(
         | CompletionContext::RecordTarget
         | CompletionContext::RecordRef
         | CompletionContext::RecordTag
+        | CompletionContext::RecordSection
         | CompletionContext::RecordField
         | CompletionContext::RecordValue => return Ok(None),
     }

@@ -2001,12 +2001,16 @@ fn expand_hash_alias(
     {
         return None;
     }
-    // A mid-line `/` on record note text stays literal, because no `#` menu
-    // worth aliasing opens there any more. First-level `- /` keeps today's
-    // behavior until record-section-bullets (the record probe returns `None`
-    // for bullet-start selectors).
+    // A mid-line `/` on record note text stays literal. The first-level
+    // `- /` spelling is the record section menu alias and may pass this
+    // guard, but no other record-owned marker does.
     if super::record_ref::record_completion_at(raw_text, start, policies.record)
         .is_some()
+        && !super::record_ref::record_section_slash_alias_at(
+            raw_text,
+            cursor,
+            policies.record,
+        )
     {
         return None;
     }
@@ -2049,6 +2053,21 @@ fn expand_hash_alias(
     }
     let mut candidate = raw_text.to_string();
     candidate.replace_range(start..cursor, "#");
+    if super::record_ref::record_section_completion_at(
+        &candidate,
+        cursor,
+        policies.record,
+    )
+    .is_some_and(|section| cursor.checked_sub(1) == Some(section.replacement.0))
+    {
+        return Some(finish_sigil_alias(
+            raw_text,
+            &candidate,
+            start,
+            cursor,
+            hash_alias_stamp(raw_text, start, cursor),
+        ));
+    }
     if let Some(field) = crate::native::capture_links::completion_field_at(
         &candidate,
         cursor,

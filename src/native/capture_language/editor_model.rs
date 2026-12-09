@@ -127,6 +127,8 @@ pub(crate) enum SpanKind {
     ReqMarker,
     /// A `+stem` record-ref token in record note text or a create title.
     RecordRef,
+    /// A first-level `- #Section` record H2 selector.
+    RecordSection,
 }
 
 impl SpanKind {
@@ -225,6 +227,7 @@ impl SpanKind {
             Self::MergeInSource => "merge_in_source",
             Self::ReqMarker => "req_marker",
             Self::RecordRef => "record_ref",
+            Self::RecordSection => "record_section",
         }
     }
 
@@ -418,6 +421,8 @@ pub(crate) enum Need {
     RecordField,
     /// A record field with no value: fill it or drop the bullet.
     RecordValue,
+    /// A record section bullet has an open `#` selector.
+    RecordSection,
     /// A notebook route needs a note body.
     NotebookNote,
     /// A bare-plus parent-task selector has not been accepted yet.
@@ -474,6 +479,7 @@ impl Need {
             Self::RecordTitle => "record_title",
             Self::RecordField => "record_field",
             Self::RecordValue => "record_value",
+            Self::RecordSection => "record_section",
             Self::NotebookNote => "notebook_note",
             Self::TaskParent => "task_parent",
             Self::PomodoroCloseTask => "pomodoro_close_task",

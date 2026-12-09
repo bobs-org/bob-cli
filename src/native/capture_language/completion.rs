@@ -49,6 +49,9 @@ pub(crate) enum CompletionContext {
     /// `@nb` list or a `@parent^id@ %n` item). The replacement covers only
     /// the selector text after `#`; the `#` stays in the draft.
     NotebookSectionBullet,
+    /// A first-level `- #Section` bullet on a claimed record item. The
+    /// replacement covers only the selector text after `#`.
+    RecordSection,
     ActiveTask,
     TaskLink,
     /// A whole-draft `/query` Go To search over the `:` task catalog.

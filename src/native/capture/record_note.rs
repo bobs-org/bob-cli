@@ -8,8 +8,9 @@ use crate::native::albums::{parse_album_declaration, write as album_write};
 use crate::native::capture_language::record::RecordNoteIntent;
 use crate::native::capture_language::record_ref::RecordRefLink;
 use crate::native::capture_record::{
-    collision_message, field_inputs_from_intent, record_note_inputs_expanded,
-    record_value_json, resolve_intent_refs, CaptureRecordContext,
+    collision_message, field_inputs_from_intent,
+    record_note_inputs_with_sections, record_value_json, resolve_intent_refs,
+    CaptureRecordContext,
 };
 use crate::native::records::{
     self, FieldKind, PlanUpdateRequest, RecordCatalog, RecordCreatePlan,
@@ -118,6 +119,7 @@ fn plan_record_create_item(
         catalog,
         &clip_rows,
         current_stem.as_deref(),
+        None,
     )?;
     let reserved_paths = reserved_paths(planner, &request.bob_dir);
     let timezone = crate::native::day_timezone().ok().flatten();
@@ -458,6 +460,7 @@ fn plan_record_update_item(
         catalog,
         &clip_rows,
         intent.update_stem.as_deref(),
+        Some(&original),
     )?;
     let plan = match records::plan_update(PlanUpdateRequest {
         target: &target,
@@ -569,13 +572,21 @@ fn expanded_notes_or_refuse(
     catalog: &mut RecordCatalog,
     clip_rows: &HashMap<usize, Vec<String>>,
     current_stem: Option<&str>,
+    existing_markdown: Option<&str>,
 ) -> Result<(Vec<records::RecordNoteInput>, Vec<RecordRefLink>), CaptureError> {
     let (hits, links, issue) =
         resolve_intent_refs(intent, catalog, current_stem);
     if let Some(issue) = issue {
         return Err(CaptureError::usage_code(issue.message, issue.code));
     }
-    Ok((record_note_inputs_expanded(intent, clip_rows, &hits), links))
+    let notes = record_note_inputs_with_sections(
+        intent,
+        &hits,
+        clip_rows,
+        existing_markdown,
+    )
+    .map_err(|issue| CaptureError::usage_code(issue.message, issue.code))?;
+    Ok((notes, links))
 }
 
 #[derive(Clone)]

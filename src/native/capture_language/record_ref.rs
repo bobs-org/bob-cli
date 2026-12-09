@@ -12,8 +12,8 @@ use super::editor_model::{
 };
 use super::model::AuthoredDepth;
 use super::record::{
-    is_addressable_update_stem, RecordAction, RecordClaim, RecordNoteIntent,
-    RecordNoteLine,
+    classify_record_item, is_addressable_update_stem, RecordAction,
+    RecordClaim, RecordNoteIntent, RecordNoteLine,
 };
 use crate::native::albums::index::alias_text;
 use crate::native::capture_links::is_protected_markup_range;
@@ -519,6 +519,12 @@ pub(crate) fn first_resolution_refusal(
 /// (task-type, `/`, `=` relations, task-parent) never open there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RecordCompletionClaim {
+    Section {
+        query: String,
+        replacement: (usize, usize),
+        continuation: bool,
+        exact: bool,
+    },
     Ref {
         query: String,
         replacement: (usize, usize),
@@ -537,6 +543,17 @@ pub(crate) fn record_completion_at(
 ) -> Option<RecordCompletionClaim> {
     let policy = policy?;
     if cursor > raw_text.len() || !raw_text.is_char_boundary(cursor) {
+        return None;
+    }
+    if let Some(field) =
+        super::completion::completion_field_at(raw_text, cursor)
+        && field.context == super::completion::CompletionContext::Directive
+        && !super::record::in_record_field_value(
+            raw_text,
+            field.replacement.0,
+            cursor,
+        )
+    {
         return None;
     }
     let draft = super::draft::split_capture_draft(raw_text);
@@ -559,6 +576,24 @@ pub(crate) fn record_completion_at(
             intent
         }
         super::record::RecordClaim::Refused { code, span, .. } => {
+            if matches!(
+                code,
+                "record_section_required"
+                    | "empty_section_bullet"
+                    | "section_bullet_text"
+            ) {
+                if let Some(section) =
+                    record_section_completion_at(raw_text, cursor, Some(policy))
+                {
+                    return Some(RecordCompletionClaim::Section {
+                        query: section.query,
+                        replacement: section.replacement,
+                        continuation: section.continuation,
+                        exact: section.exact,
+                    });
+                }
+                return Some(RecordCompletionClaim::NoMenu);
+            }
             // A `#TYPE` marker refusal on a claimed record item still owns
             // the caret for completion: mid-line `#` offers `#hide` (or an
             // empty `record_tag`), and every other marker is an empty
@@ -584,10 +619,21 @@ pub(crate) fn record_completion_at(
             return None;
         }
     };
-    // First-level bullet-start `#`/`/` keeps today's drawer probe until
-    // record-section-bullets replaces it. Never claim it here.
+    // First-level bullet-start `#` belongs to the record section menu.
+    // A slash is the rewrite alias and is an empty record-owned success
+    // until the rewrite swaps it to `#`.
     if bullet_start_hash_or_slash_at(raw_text, cursor) {
-        return None;
+        if let Some(section) =
+            record_section_completion_at(raw_text, cursor, Some(policy))
+        {
+            return Some(RecordCompletionClaim::Section {
+                query: section.query,
+                replacement: section.replacement,
+                continuation: section.continuation,
+                exact: section.exact,
+            });
+        }
+        return Some(RecordCompletionClaim::NoMenu);
     }
     // Create titles and field values open nothing.
     if let Some(range) = intent.title_range
@@ -645,6 +691,141 @@ pub(crate) fn record_completion_at(
         return Some(RecordCompletionClaim::NoMenu);
     }
     None
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecordSectionCompletion {
+    pub(crate) query: String,
+    pub(crate) replacement: (usize, usize),
+    pub(crate) continuation: bool,
+    pub(crate) exact: bool,
+}
+
+pub(crate) fn record_section_completion_at(
+    raw_text: &str,
+    cursor: usize,
+    policy: Option<&super::record::RecordRoutePolicy>,
+) -> Option<RecordSectionCompletion> {
+    use super::section_bullet::{scan_leading, SectionBulletHit};
+
+    let policy = policy?;
+    let draft = super::draft::split_capture_draft(raw_text);
+    let (item, line_index, line) = draft.items.iter().find_map(|item| {
+        item.lines
+            .iter()
+            .enumerate()
+            .find(|(_, line)| {
+                cursor >= line.raw.start && cursor <= line.raw.end
+            })
+            .map(|(line_index, line)| (item, line_index, line.raw))
+    })?;
+    let is_record_section_claim = match classify_record_item(item, Some(policy))
+    {
+        Some(RecordClaim::Note(_)) => true,
+        Some(RecordClaim::Refused { code, .. }) => matches!(
+            code,
+            "record_section_required"
+                | "empty_section_bullet"
+                | "section_bullet_text"
+        ),
+        None => false,
+    };
+    if line_index == 0 || !is_record_section_claim {
+        return None;
+    }
+    let AuthoredLineClass::Item(authored) =
+        classify_authored_line_capped(line, TWO_LEVEL_CAP)
+    else {
+        return None;
+    };
+    if authored.depth != AuthoredDepth::FIRST {
+        return None;
+    }
+    let hit = scan_leading(authored.body, authored.body_start)?;
+    let (span, exact) = match &hit {
+        SectionBulletHit::Complete { span, exact, .. } => {
+            (span.clone(), *exact)
+        }
+        SectionBulletHit::Incomplete { span } => (
+            span.clone(),
+            raw_text
+                .get(span.start + 1..)
+                .is_some_and(|rest| rest.starts_with(['"', '\u{201c}'])),
+        ),
+        SectionBulletHit::Escaped { .. } => return None,
+    };
+    if cursor <= span.start || cursor > span.end {
+        return None;
+    }
+    let after_hash = span.start + 1;
+    let raw_query = raw_text.get(after_hash..cursor)?;
+    let query = raw_query
+        .strip_prefix('"')
+        .or_else(|| raw_query.strip_prefix('\u{201c}'))
+        .unwrap_or(raw_query)
+        .trim_end_matches(['"', '\u{201d}'])
+        .replace("\\\"", "\"")
+        .replace("\\\\", "\\");
+    let next_is_nested = item.lines.get(line_index + 1).is_some_and(|next| {
+        matches!(
+            classify_authored_line_capped(next.raw, TWO_LEVEL_CAP),
+            AuthoredLineClass::Item(next_line)
+                if next_line.depth == AuthoredDepth::NESTED
+        )
+    });
+    Some(RecordSectionCompletion {
+        query,
+        replacement: (span.start, span.end),
+        continuation: span.end == line.end && !next_is_nested,
+        exact,
+    })
+}
+
+/// True when `/` is the alias key for a leading record section bullet at
+/// this caret. Rewrite uses it to let the hash alias proceed while other
+/// record-owned markers remain literal.
+pub(crate) fn record_section_slash_alias_at(
+    raw_text: &str,
+    cursor: usize,
+    policy: Option<&super::record::RecordRoutePolicy>,
+) -> bool {
+    let Some(policy) = policy else {
+        return false;
+    };
+    let draft = super::draft::split_capture_draft(raw_text);
+    let Some((item, line_index, line)) = draft.items.iter().find_map(|item| {
+        item.lines
+            .iter()
+            .enumerate()
+            .find(|(_, line)| {
+                cursor >= line.raw.start && cursor <= line.raw.end
+            })
+            .map(|(line_index, line)| (item, line_index, line.raw))
+    }) else {
+        return false;
+    };
+    if line_index == 0
+        || !matches!(
+            classify_record_item(item, Some(policy)),
+            Some(RecordClaim::Note(_))
+                | Some(RecordClaim::Refused {
+                    code: "empty_section_bullet"
+                        | "record_section_required"
+                        | "section_bullet_text",
+                    ..
+                })
+        )
+    {
+        return false;
+    }
+    let AuthoredLineClass::Item(authored) =
+        classify_authored_line_capped(line, TWO_LEVEL_CAP)
+    else {
+        return false;
+    };
+    authored.depth == AuthoredDepth::FIRST
+        && authored.body.starts_with('/')
+        && cursor == authored.body_start + 1
 }
 
 fn bullet_start_hash_or_slash_at(raw_text: &str, cursor: usize) -> bool {

@@ -1625,6 +1625,69 @@ fn record_ref_bare_plus_opens_with_none_selected_and_no_picker() {
 }
 
 #[test]
+fn record_section_bullet_menu_uses_only_the_current_record_h2s() {
+    let vault = RecordVault::new("bob-cli-complete-record-section");
+    vault.write_note("nagi", "Ramen", "\"Clark\"");
+    write_file(
+        &vault.path().join("eat/nagi.md"),
+        concat!(
+            "---\nparent: \"[[eat]]\"\ntype: \"[[record]]\"\n",
+            "title: Nagi\nstatus: liked\ncategory: Ramen\nlocation: Clark\n",
+            "---\n# Nagi\n\n## Evidence\n\n- Existing\n\n",
+            "## Next Steps\n\n- Return\n\n## Notes\n"
+        ),
+    );
+    let raw = "@eat/nagi\n- #Evi";
+    let value = vault.complete(raw, raw.len());
+    assert_eq!(
+        value.context,
+        Some(CompletionContext::RecordSection),
+        "{value:?}"
+    );
+    assert_eq!(
+        value.replacement,
+        Replacement {
+            start: raw.find("#Evi").unwrap(),
+            end: raw.len(),
+        }
+    );
+    assert!(value.picker.is_none(), "{value:?}");
+    assert!(value.auto_apply.is_none(), "{value:?}");
+    let Candidates::Section(rows) = &value.candidates else {
+        panic!("expected record section rows: {value:?}");
+    };
+    let evidence = rows
+        .iter()
+        .filter_map(SectionMenuRow::as_section)
+        .find(|row| row.title == "Evidence")
+        .expect("current record H2");
+    assert_eq!(evidence.kind, Some("record_section"));
+    assert_eq!(evidence.replacement, "**Evidence**\n  - ");
+    assert!(evidence.cursor_after.is_some());
+    assert!(rows
+        .iter()
+        .filter_map(SectionMenuRow::as_section)
+        .any(|row| row.title == "Evi" && row.creates));
+    assert!(!rows
+        .iter()
+        .filter_map(SectionMenuRow::as_section)
+        .any(|row| row.title == "Next Steps"));
+
+    let hide = "@eat/nagi\n- #hi";
+    let value = vault.complete(hide, hide.len());
+    assert_eq!(value.context, Some(CompletionContext::RecordSection));
+    let Candidates::Section(rows) = &value.candidates else {
+        panic!("expected section menu with utility row: {value:?}");
+    };
+    let hide = rows
+        .iter()
+        .filter_map(SectionMenuRow::as_section)
+        .find(|row| row.kind == Some("record_tag"))
+        .expect("#hide utility row");
+    assert_eq!(hide.replacement, "#hide\n  - ");
+}
+
+#[test]
 fn list_field_with_parents_stays_flat_without_detail() {
     let vault = outline_vault(
         "bob-cli-complete-record-outline-list",

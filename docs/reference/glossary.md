@@ -279,7 +279,7 @@ that still says what a closed cabinet holds, any attention chip or stamp,
 and a keycap) over a body that opens in place. Cabinets stack in one fixed
 order, with the **Properties** cabinet always last and numbered `0`. Above it
 come content cabinets (Areas, Projects, Notebooks, Albums, and Prose on an
-[Area Card](#area-card) or [Project Card](#project-card); Records and Tracks on a [Track Card](#track-card); Prose on a prose
+[Area Card](#area-card) or [Project Card](#project-card); Outline and Tracks on a [Track Card](#track-card); Prose on a prose
 card; Outline on a prose card; Branches on the [Root Card](#root-card); Areas on the
 Root Card when `root.md` stores the `[!areas]` catalog), then configuration
 cabinets (Schema on an album card, Setup on the [Bank Card](#bank-card)). The Prose cabinet lists
@@ -373,13 +373,18 @@ key. The aliases:
   wherever Depends On opens (`Buy milk @foo:bar .` → `Buy milk @foo:bar &`;
   `Buy milk .` stays `@`).
 - `,` → `+` wherever the Parent Task picker would open (`@cash,` → `@cash+`); glued to a
-  complete `@route+id` target, it inserts ` +` for the next pick.
+  complete `@route+id` target, it inserts ` +` for the next pick. On record note text
+  `,` never yields `parent_task`: after whitespace it becomes `+` with id `record_ref`
+  where the record probe claims `record_ref` at the swapped position. Glued commas
+  (`hello,`, `+stem,`) stay literal, `@album,` is unchanged, and the `record_ref` list
+  carries no `,` continuation alias.
 - `/` → `#` wherever a `#` menu would open (task type, section, Pomodoro name,
   wikilink heading, and the rest), except at an empty task-item start. A first-level
   notebook section bullet can still use `/` where the section menu opens. Glued to a
   word or after another `/`, it stays literal; `/` also stays literal where it is
   already field text (`=/`, `[[folder/`) and right after an album route (`@eat/` is
-  the record route; type `#` for the section menu). As a whole draft, `/` opens Go To
+  the record route; type `#` for the section menu). A mid-line `/` on record note text
+  stays literal. As a whole draft, `/` opens Go To
   Tasks and `//` opens Go To Notes; those are picker actions, not sigil aliases.
 - `\` → `#` at an empty item start wherever a bare `#` opens the task-type
   picker (type leads). Only spaces or tabs may follow it on that
@@ -389,7 +394,8 @@ key. The aliases:
   word, or after another `\`.
 - `-` or `.` → `~` inside an `x=` past token (`x=2-` → `x=2~`, `x=build1.` → `x=build1~`); a spaced `-` or `.` keeps its other meaning.
 - `=` → `~` after a space or tab where the Links To relation picker would open, while
-  `~=` / `~~=` flip to `~~` / `~` ([Relation Equals Alias And Flips](../develop/decisions.md#relation-equals-alias-and-flips)).
+  `~=` / `~~=` flip to `~~` / `~` ([Relation Equals Alias And Flips](../develop/decisions.md#relation-equals-alias-and-flips)). On
+  record note text `=` never aliases `~`.
 - `x` / `s` → `!` / `*` (complete / park) when the lowercase letter ends a close
   selection: `xx` → `x!`, `+2 xs` → `+2 x*`, `2xx` → `2x!`, `@r:id=xx` → `@r:id=x!`.
 - `.` → `*` as the first token of a first-level Work Log bullet under `x` / `x=`
@@ -1317,8 +1323,12 @@ stored. Capture can create or update one with `@album/` or `@album/<stem>`;
 `bob records new|update` writes the same record-note format and `bob records check`
 validates it. On record note text, `+stem` names a sibling record in the same album
 and expands to a [Record Link](#record-link) (`[[<album>/<stem>|<Title>]]`); see
-[On A Record Note, `+` Names A Sibling Record](../develop/decisions.md#record-plus-names-a-sibling). Record notes are not notebooks,
-references, or tasks. See `docs/records.md`.
+[On A Record Note, `+` Names A Sibling Record](../develop/decisions.md#record-plus-names-a-sibling). Capture also accepts first-level
+`- #Section` or `- #"Exact title"` groups with nested notes, resolving them to a
+matching H2 or creating one; the hidden-note root `- #hide` stays distinct from a
+quoted H2 named `hide`. See
+[Record Section Bullets Select Record H2s](../develop/decisions.md#record-section-bullets-select-record-h2s). Record notes are not
+notebooks, references, or tasks. See `docs/records.md`.
 
 ### Ref Card {#ref-card}
 
@@ -1702,8 +1712,11 @@ In a capture draft, a `#` right after a first-level bullet's `- ` completes to t
 drawer title (`- #future-work` becomes `- **Future Work**`), and a first-level bold-title
 bullet with nested notes is a drawer bullet, merging into an existing drawer under a
 note-less `@route+id`. On a direct notebook-body route, `- #Section` instead selects
-a notebook section for its nested notes; it is not a drawer. See
-[Capture Bullets Mirror The Task Block](../develop/decisions.md#capture-bullets-mirror-the-task-block) and
+a notebook section for its nested notes; it is not a drawer. On a record item, a
+first-level `- #Section` with nested notes selects or creates that record's matching
+H2; `- #hide` remains a hidden-note root, while `- #"hide"` can select an H2 named
+`hide`. See [Capture Bullets Mirror The Task Block](../develop/decisions.md#capture-bullets-mirror-the-task-block),
+[Record Section Bullets Select Record H2s](../develop/decisions.md#record-section-bullets-select-record-h2s), and
 [Drawers Keep Their Real Names](../develop/decisions.md#drawers-keep-their-names). ALL-CAPS alone no longer marks a drawer.
 Obsidian and Bob Mac Capture draw a drawer header as an outline tray plus its verbatim
 semibold title; plugins off, it reads as a bold header.
@@ -1934,9 +1947,9 @@ the Add description ghost only when the Schema Card can edit it. See
 ancestor crumbs back to the parent track, and an empty track teaches how to fill it.
 One provenance slot reads Generated, or says truthfully that the
 page needs a refresh, is refreshing, could not refresh, or was edited by hand
-(with Restore). Records (nesting a section per subtrack on a chapter), Tracks,
-and read-only Properties cabinets stack above the field-walk rail at the
-card's floor. `=` opens the album Schema Card at this track's own choice (its
+(with Restore). Tracks, Outline (sections and records only, with per-record
+note counts), and read-only Properties cabinets stack above the field-walk
+rail at the card's floor. `=` opens the album Schema Card at this track's own choice (its
 field in view); `＋ <noun>`
 copies a capture draft seeded with this choice. For a nested choice, ancestor
 crumbs lead to parent tracks, and the walk rail's `↑` opens its parent while

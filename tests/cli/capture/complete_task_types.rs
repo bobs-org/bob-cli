@@ -791,6 +791,7 @@ fn record_tags_do_not_expand_task_type_leads() {
     );
     let record = complete_end(temp.path(), &vault, &config, "@eat/nagi #f");
     assert_no_leads(&record);
+    assert_eq!(record["context"], "record_tag", "{record}");
     assert!(
         record["candidates"].as_array().is_some_and(Vec::is_empty),
         "record tags do not open the task-type menu: {record}"

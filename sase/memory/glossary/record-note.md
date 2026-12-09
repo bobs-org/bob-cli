@@ -11,5 +11,9 @@ stored. Capture can create or update one with `@album/` or `@album/<stem>`;
 `bob records new|update` writes the same record-note format and `bob records check`
 validates it. On record note text, `+stem` names a sibling record in the same album
 and expands to a [[record-link]] (`[[<album>/<stem>|<Title>]]`); see
-[[decisions:record-plus-names-a-sibling]]. Record notes are not notebooks,
-references, or tasks. See `docs/records.md`.
+[[decisions:record-plus-names-a-sibling]]. Capture also accepts first-level
+`- #Section` or `- #"Exact title"` groups with nested notes, resolving them to a
+matching H2 or creating one; the hidden-note root `- #hide` stays distinct from a
+quoted H2 named `hide`. See
+[[decisions:record-section-bullets-select-record-h2s]]. Record notes are not
+notebooks, references, or tasks. See `docs/records.md`.

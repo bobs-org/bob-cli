@@ -419,7 +419,8 @@ fn plan_capture_batch_inner(
             .iter()
             .any(|item| is_prose_guarded_task_kind(&item.parsed.kind));
         if has_prose_task
-            && let Some(error) = prose_task_home_refusal(&request.bob_dir, route)
+            && let Some(error) =
+                prose_task_home_refusal(&request.bob_dir, route)
         {
             return Err(error);
         }
@@ -3407,7 +3408,8 @@ fn plan_capture_item_inner(
             return Err(error);
         }
         if is_prose_guarded_task_kind(&parsed_item.parsed.kind)
-            && let Some(error) = prose_task_home_refusal(&request.bob_dir, route)
+            && let Some(error) =
+                prose_task_home_refusal(&request.bob_dir, route)
         {
             return Err(error);
         }

@@ -919,6 +919,7 @@ pub(super) fn context_label(context: CompletionContext) -> &'static str {
         CompletionContext::Task => "task",
         CompletionContext::Drawer => "drawer",
         CompletionContext::NotebookSectionBullet => "notebook_section_bullet",
+        CompletionContext::RecordSection => "record_section",
         CompletionContext::ActiveTask => "active_task",
         CompletionContext::TaskLink => "task_link",
         CompletionContext::TaskGoto => "task_goto",

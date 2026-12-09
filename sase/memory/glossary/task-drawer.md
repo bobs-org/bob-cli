@@ -33,8 +33,11 @@ In a capture draft, a `#` right after a first-level bullet's `- ` completes to t
 drawer title (`- #future-work` becomes `- **Future Work**`), and a first-level bold-title
 bullet with nested notes is a drawer bullet, merging into an existing drawer under a
 note-less `@route+id`. On a direct notebook-body route, `- #Section` instead selects
-a notebook section for its nested notes; it is not a drawer. See
-[[decisions:capture-bullets-mirror-the-task-block]] and
+a notebook section for its nested notes; it is not a drawer. On a record item, a
+first-level `- #Section` with nested notes selects or creates that record's matching
+H2; `- #hide` remains a hidden-note root, while `- #"hide"` can select an H2 named
+`hide`. See [[decisions:capture-bullets-mirror-the-task-block]],
+[[decisions:record-section-bullets-select-record-h2s]], and
 [[decisions:drawers-keep-their-names]]. ALL-CAPS alone no longer marks a drawer.
 Obsidian and Bob Mac Capture draw a drawer header as an outline tray plus its verbatim
 semibold title; plugins off, it reads as a bold header.

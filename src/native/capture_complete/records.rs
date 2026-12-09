@@ -15,7 +15,7 @@ use super::model::{
     CaptureCompleteResult, CompleteError, RecordCompletionMeta,
     RecordEditAction, RecordFieldCandidate, RecordRefCandidate, RecordRefGroup,
     RecordTagCandidate, RecordTargetCandidate, RecordTargetField,
-    RecordValueCandidate, Replacement,
+    RecordValueCandidate, Replacement, SectionCandidate, SectionMenuRow,
 };
 use crate::native::capture_language::{
     self, candidate_collection_routes, candidate_dirs, CompletionContext,
@@ -271,6 +271,24 @@ impl<'a> Session<'a> {
                     set_files_opened(self.catalog.files_opened());
                     return Ok(Some(result));
                 }
+                Some(capture_language::RecordCompletionClaim::Section {
+                    query,
+                    replacement,
+                    continuation,
+                    exact,
+                }) => {
+                    let result = self.record_section_menu(
+                        &intent.dir,
+                        intent.action,
+                        intent.update_stem.as_deref(),
+                        query,
+                        replacement,
+                        continuation,
+                        exact,
+                    );
+                    set_files_opened(self.catalog.files_opened());
+                    return Ok(Some(result));
+                }
                 Some(capture_language::RecordCompletionClaim::Tag {
                     query,
                     replacement,
@@ -311,6 +329,27 @@ impl<'a> Session<'a> {
                     CaptureCompleteResult::empty(self.request.cursor);
                 result.query = Some(String::new());
                 Some(result)
+            }
+            Some(capture_language::RecordCompletionClaim::Section {
+                query,
+                replacement,
+                continuation,
+                exact,
+            }) => {
+                let target = capture_language::record_section_target_at(
+                    self.request.raw_text,
+                    self.request.cursor,
+                    Some(&self.policy),
+                )?;
+                Some(self.record_section_menu(
+                    &target.dir,
+                    target.action,
+                    target.update_stem.as_deref(),
+                    query,
+                    replacement,
+                    continuation,
+                    exact,
+                ))
             }
             Some(capture_language::RecordCompletionClaim::Tag {
                 query,
@@ -484,6 +523,172 @@ impl<'a> Session<'a> {
             assist_version: Some(RECORD_ASSIST_VERSION),
             edit: None,
         });
+        result
+    }
+
+    fn record_section_menu(
+        &mut self,
+        dir: &str,
+        action: capture_language::record::RecordAction,
+        update_stem: Option<&str>,
+        query: String,
+        replace: (usize, usize),
+        continuation: bool,
+        exact: bool,
+    ) -> CaptureCompleteResult {
+        let Some(record_type) =
+            self.policy.usable_record_type_for_route(dir).cloned()
+        else {
+            return CaptureCompleteResult::empty(self.request.cursor);
+        };
+
+        let mut warnings = Vec::new();
+        let mut record_title = None;
+        let mut headings = Vec::new();
+        if action == capture_language::record::RecordAction::Update {
+            let config = crate::native::records::RecordsConfig {
+                types: vec![record_type.clone()],
+            };
+            let stem = update_stem.unwrap_or_default();
+            match records::resolve_update_target(
+                &config,
+                &mut self.catalog,
+                &record_type.id,
+                stem,
+            ) {
+                Ok(target) => {
+                    record_title = Some(target.title.clone());
+                    match std::fs::read_to_string(
+                        self.request.bob_dir.join(&target.path),
+                    ) {
+                        Ok(contents) => {
+                            headings =
+                                capture_language::notebook::notebook_sections(
+                                    &contents,
+                                );
+                        }
+                        Err(error) => warnings.push(format!(
+                            "record {} unavailable: {error}",
+                            target.path.display()
+                        )),
+                    }
+                }
+                Err(error) => warnings.push(error.message),
+            }
+        }
+
+        let query_lower = query.to_lowercase();
+        let matches_query = |title: &str| {
+            query_lower.is_empty()
+                || title.to_lowercase().contains(&query_lower)
+        };
+        let mut rows = Vec::new();
+        for heading in headings.iter().filter(|heading| {
+            !heading.title.eq_ignore_ascii_case("Notes")
+                && matches_query(&heading.title)
+        }) {
+            rows.push(record_section_row(
+                &heading.title,
+                "record_section",
+                false,
+                replace.0,
+                continuation,
+            ));
+        }
+        if matches_query("Notes") {
+            rows.push(record_section_row(
+                "Notes",
+                "record_section",
+                false,
+                replace.0,
+                continuation,
+            ));
+        }
+        let exact_existing = headings.iter().any(|heading| {
+            crate::native::capture_project_note::normalize_project_section_title(
+                &heading.title,
+            ) == crate::native::capture_project_note::normalize_project_section_title(
+                &if exact {
+                    query.clone()
+                } else {
+                    query.replace('-', " ")
+                },
+            )
+        });
+        let notes_match =
+            crate::native::capture_project_note::normalize_project_section_title(
+                &if exact {
+                    query.clone()
+                } else {
+                    query.replace('-', " ")
+                },
+            ) == "notes";
+        let hide_query = "hide".starts_with(&query_lower);
+        if !query.trim().is_empty()
+            && !exact_existing
+            && !notes_match
+            && !hide_query
+        {
+            let title = if exact {
+                query.clone()
+            } else {
+                crate::native::capture_language::place::format_notebook_section_create_title(
+                    &query,
+                )
+            };
+            if !title.trim().is_empty() {
+                rows.push(record_section_row(
+                    &title,
+                    "record_section",
+                    true,
+                    replace.0,
+                    continuation,
+                ));
+            }
+        }
+        if hide_query {
+            let mut row = record_section_row(
+                "#hide",
+                "record_tag",
+                false,
+                replace.0,
+                continuation,
+            );
+            if let SectionMenuRow::Section(candidate) = &mut row {
+                candidate.replacement = if continuation {
+                    "#hide\n  - ".to_string()
+                } else {
+                    "#hide".to_string()
+                };
+                candidate.cursor_after =
+                    Some(replace.0 + candidate.replacement.len());
+            }
+            rows.push(row);
+        }
+
+        let mut result = CaptureCompleteResult::empty(self.request.cursor);
+        result.context = Some(CompletionContext::RecordSection);
+        result.replacement = Replacement {
+            start: replace.0,
+            end: replace.1,
+        };
+        result.query = Some(query);
+        result.candidates = Candidates::Section(rows);
+        result.record = Some(RecordCompletionMeta {
+            record_type: record_type.id,
+            dir: record_type.dir,
+            label: record_type.label,
+            emoji: record_type.emoji,
+            field: None,
+            field_description: None,
+            title: record_title,
+            current: None,
+            assist_version: Some(RECORD_ASSIST_VERSION),
+            edit: None,
+        });
+        result.warnings = warnings;
+        result.auto_apply = None;
+        result.picker = None;
         result
     }
 
@@ -1152,6 +1357,25 @@ impl<'a> Session<'a> {
         let _ = item;
         result
     }
+}
+
+fn record_section_row(
+    title: &str,
+    kind: &'static str,
+    creates: bool,
+    replacement_start: usize,
+    continuation: bool,
+) -> SectionMenuRow {
+    let mut replacement = format!("**{title}**");
+    if continuation {
+        replacement.push_str("\n  - ");
+    }
+    let cursor_after = replacement_start + replacement.len();
+    let mut row = SectionCandidate::plain(replacement, title.to_string(), 2);
+    row.kind = Some(kind);
+    row.creates = creates;
+    row.cursor_after = Some(cursor_after);
+    SectionMenuRow::Section(row)
 }
 
 struct FieldKeyProbe {

@@ -225,8 +225,11 @@ command also best-effort reads the configured vault's theme catalog and adds \
 theme refs; if the catalog is unavailable, parsing still succeeds without \
 those refs. It never writes to the vault or reads the clipboard, and takes no \
 --bob-dir. A '%c' directive still succeeds without reading the clipboard.\n\n\
-Success JSON reports `grammar: 46` for the capture-language revision while \
-`schema_version` stays 1. Whole-draft `/` opens Go To Tasks, and `//` opens Go To Notes; \
+Success JSON reports `grammar: 47` for the capture-language revision while \
+`schema_version` stays 1. A first-level record `- #selector` with nested \
+bullets selects or creates that record's matching H2 and reports a \
+`record_section` span; `- #hide` remains a hidden-note root. Whole-draft `/` \
+opens Go To Tasks, and `//` opens Go To Notes; \
 backslash queries are ordinary capture text. At an empty task-item start, `.` types `@` and \
 `\\` types `#`; `/` is not an item-start alias. An admitted requirement bullet's checkbox (`[ ] ` \
 under a task or requirement) reports a `req_marker` span with its \
@@ -5605,7 +5608,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 46);
+        assert_eq!(value["grammar"], 47);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -5675,7 +5678,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 46);
+        assert_eq!(value["grammar"], 47);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -6534,7 +6537,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 46);
+        assert_eq!(value["grammar"], 47);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

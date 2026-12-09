@@ -507,21 +507,26 @@ fn fields_parse_notes_stay_notes() {
 #[test]
 fn sections_group_and_nested_notes_attach() {
     let parsed = strict(
-        "@eat/ Ramen\n- **Visit Notes**\n- Great broth\n  - extra noodles\n- location:: Clark",
+        "@eat/ Ramen\n- **Visit Notes**\n  - Great broth\n- plain note\n- location:: Clark",
     )
     .expect("sections");
     let CaptureKind::RecordNote { intent } = &parsed.kind else {
         panic!("not a record note");
     };
-    assert_eq!(intent.notes.len(), 1, "one section group");
+    assert_eq!(
+        intent.notes.len(),
+        2,
+        "section and plain groups stay distinct"
+    );
     assert_eq!(
         intent.notes[0].section.as_deref(),
         Some("Visit Notes"),
         "section header groups"
     );
     assert_eq!(intent.notes[0].lines[0].text, "Great broth");
-    assert_eq!(intent.notes[0].lines[0].children.len(), 1);
-    assert_eq!(intent.notes[0].lines[0].children[0].text, "extra noodles");
+    assert!(intent.notes[0].lines[0].children.is_empty());
+    assert!(intent.notes[1].section.is_none());
+    assert_eq!(intent.notes[1].lines[0].text, "plain note");
     assert_eq!(intent.fields.len(), 1);
     assert_eq!(intent.fields[0].key, "location");
 }
@@ -549,6 +554,97 @@ fn record_sections_require_bold_and_empty_bold_headers_refuse() {
     )
     .expect_err("empty record sections are not created");
     assert_eq!(empty.code, Some("empty_drawer_bullet"));
+}
+
+#[test]
+fn record_section_bullets_parse_and_preserve_hide_as_a_note_root() {
+    let parsed = strict(
+        "@eat/ Ramen\n- #Evidence\n  - cite +beta\n- #hide\n  - private",
+    )
+    .expect("record sections");
+    let CaptureKind::RecordNote { intent } = &parsed.kind else {
+        panic!("not a record note");
+    };
+    assert_eq!(intent.notes.len(), 2);
+    assert_eq!(intent.notes[0].section.as_deref(), Some("Evidence"));
+    assert_eq!(
+        intent.notes[0]
+            .section_selector
+            .as_ref()
+            .map(|selector| selector.exact),
+        Some(false)
+    );
+    assert_eq!(intent.notes[0].lines[0].text, "cite +beta");
+    assert_eq!(intent.notes[1].section, None, "#hide is not a section");
+    assert_eq!(intent.notes[1].lines[0].text, "#hide");
+    assert_eq!(intent.notes[1].lines[0].children[0].text, "private");
+
+    let exact = strict("@eat/ Ramen\n- #\"hide\"\n  - visible title").unwrap();
+    let CaptureKind::RecordNote { intent } = exact.kind else {
+        panic!("not a record note");
+    };
+    assert_eq!(intent.notes[0].section.as_deref(), Some("hide"));
+    assert_eq!(
+        intent.notes[0]
+            .section_selector
+            .as_ref()
+            .map(|selector| selector.exact),
+        Some(true)
+    );
+}
+
+#[test]
+fn record_section_bullets_refuse_text_and_empty_selectors() {
+    for (raw, expected) in [
+        (
+            "@eat/ Ramen\n- #Evidence extra\n  - note",
+            "section_bullet_text",
+        ),
+        ("@eat/ Ramen\n- #Evidence", "empty_section_bullet"),
+        ("@eat/ Ramen\n- #\n  - note", "record_section_required"),
+    ] {
+        let error = parse_capture_draft_with_options_coded(
+            raw,
+            None,
+            None,
+            &strict_options(Some(&configured_policy())),
+        )
+        .expect_err("invalid section bullet refuses");
+        assert_eq!(error.code, Some(expected), "{raw}: {error:?}");
+    }
+}
+
+#[test]
+fn record_section_selectors_report_editor_span_and_need() {
+    let policy = configured_policy();
+    let incomplete = "@eat/ Ramen\n- #\n  - note";
+    let parsed =
+        parse_for_editor_with(incomplete, &editor_options(Some(&policy)));
+    assert_eq!(parsed.items[0].needs, vec![Need::RecordSection]);
+    let section = parsed.items[0]
+        .spans
+        .iter()
+        .find(|span| span.kind == SpanKind::RecordSection)
+        .expect("incomplete record section span");
+    assert_eq!(
+        &incomplete[section.start..section.end],
+        "#",
+        "the editor span covers the selector"
+    );
+
+    let complete = "@eat/ Ramen\n- #Evidence\n  - note";
+    let parsed =
+        parse_for_editor_with(complete, &editor_options(Some(&policy)));
+    let section = parsed.items[0]
+        .spans
+        .iter()
+        .find(|span| span.kind == SpanKind::RecordSection)
+        .expect("complete record section span");
+    assert_eq!(
+        &complete[section.start..section.end],
+        "#Evidence",
+        "the editor span covers the selector"
+    );
 }
 
 #[test]
@@ -741,7 +837,7 @@ fn editor_spans_cover_route_stem_and_fields() {
 
 #[test]
 fn editor_record_groups_expose_bold_container_spans() {
-    let raw = "@eat/ Ramen\n- **Café Notes**\n- broth was rich";
+    let raw = "@eat/ Ramen\n- **Café Notes**\n  - broth was rich\n- plain note";
     let item = editor_parse(raw);
     let marker_spans: Vec<_> = item
         .spans

@@ -1166,6 +1166,14 @@ put. `capture-parse` and `bob capture --dry-run` show the same planned
 Markdown that commit writes. For a healthy album, `Blaze @eat` refuses with
 `album_holds_no_tasks` and teaches `@eat/`.
 
+First-level `- #section` and `- #"Exact title"` bullets with nested notes
+write a `##` group, reusing a normalized matching H2 or creating it when
+absent. Quoted titles are preserved verbatim. A childless selector, trailing
+text, an unquoted near-match, or duplicate normalized H2s are refused. The
+exact `- #hide` remains a hidden-note root; use `- #"hide"` or a bold group
+to address an H2 named `hide`. After a bold group, a later plain first-level
+bullet is an ordinary note under `## Notes` and receives its dated-note stamp.
+
 On a record note bullet, nested note, or an update's parent-line text, `+stem`
 expands to a same-album wikilink `[[<album>/<stem>|<Title>]]` when the stem
 matches exactly one existing record. A create title, unknown stem, self stem,

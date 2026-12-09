@@ -3661,6 +3661,18 @@ fn record_note_equals_and_slash_stay_literal() {
         // Mid-line `/` on record note text stays literal.
         assert_eq!(rewrite.rule, None, "{raw:?}: {rewrite:?}");
     }
+    let raw = "@eat/nagi\n- /";
+    let rewrite = rewrite_draft_with(raw, Some(raw.len()), policies);
+    assert_eq!(
+        rewrite.rule,
+        Some(RewriteRule::ExpandSigilAlias),
+        "{rewrite:?}"
+    );
+    assert_eq!(rewrite.text, "@eat/nagi\n- #");
+    assert_eq!(
+        rewrite.alias.as_ref().map(|stamp| stamp.id),
+        Some(AliasId::HashMenu)
+    );
     // Task items are unchanged: `=` still aliases `~` where the relation
     // picker opens.
     let raw = "Fix trip =";
