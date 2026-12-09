@@ -446,15 +446,21 @@ are never touched. Unnumbered pages are never escaped.
 Do not link into generated headings: numbers are page-local and a re-sync can
 renumber them. Link to the source record or the album instead.
 
-Enable numbering manually after every host upgrades:
+Enable numbering from the Schema Card after every host upgrades:
 
 1. Confirm the plugin phases are deployed (`bob plugins sync` ran).
 2. Confirm athena, apollo, and mac each report `album_track_numbers_v1` in
    `bob albums list -f json` capabilities.
-3. Add `numbered: true` under `record.fields.section` in the `sase_blog_zettel`
-   album note.
-4. Preview with `bob albums sync -d`. Expect only the `section` field's pages to
-   change, all as `stale` rewrites and none `edited`. Then run the guarded
+3. Open the `sase_blog_zettel` Schema Card (`=`), select the `section` field,
+   and press `n` (or tick **Number track sections** in its field stage). The
+   card dry-runs the `field.set` op first: review the listed track pages,
+   including any pages it reports holding because they were edited by hand,
+   then save. Section numbers follow title order unless the field also groups
+   the walk.
+4. As a fallback, add `numbered: true` under `record.fields.section` in the
+   `sase_blog_zettel` album note in YAML, then preview with
+   `bob albums sync -d`. Expect only the `section` field's pages to change,
+   all as `stale` rewrites and none `edited`. Then run the guarded
    `bob albums sync`.
 
 ### Tidying album titles
