@@ -435,24 +435,37 @@ those p95 comparisons for this phase.
 
 ### Controlled acceptance A/B (2026-12-09)
 
-Release builds on `Kellys-MacBook-Pro.local` (MacBookPro17,1, macOS 26.5):
-baseline `c511f18fba2d723b5d4188bb0c4620da10c5db15` versus feature
-`36daa4eb89d560375480bf315ffd255072ce1927`, using clean Bob vault snapshot
-`21f6b690d94998756a17c54665218f7871922805`. The benchmark ran AB then BA
-batches with 30 measured runs per lane/binary in each batch, 10 warmups per
-lane/binary in each batch, and a private per-binary cache seeded from the host
+The controlled run used release builds on `Kellys-MacBook-Pro.local`
+(MacBookPro17,1, macOS 26.5), baseline source
+`c511f18fba2d723b5d4188bb0c4620da10c5db15`, feature source
+`36daa4eb89d560375480bf315ffd255072ce1927`, and clean Bob vault snapshot
+`47b5a60038d24ec55ac1fda249e149b4795d4057`. It ran AB then BA batches with
+30 measured runs per lane and binary in each batch, 10 warmups per lane and
+binary in each batch, and private per-binary caches seeded from the host
 cache. Both binaries used the same clean git-cloned vault snapshot. Results
-combine both batches (`n=60` per binary/lane); p95 uses nearest-rank.
+combine both batches (`n=60` per binary and lane); p95 uses nearest-rank.
 
-| Lane | Baseline p50 / p95 (ms) | Feature p50 / p95 (ms) | p95 change | stdout bytes | Conclusion |
-| --- | ---: | ---: | ---: | ---: | --- |
-| `dry-run-plain` | 10.549 / 11.502 | 10.748 / 11.757 | +2.2% | 954 → 985 (+31) | Below 20%; no blocking regression |
-| `dry-run-typed` | 29.203 / 32.114 | 29.489 / 34.646 | +7.9% | 1354 → 1385 (+31) | Below 20%; no blocking regression |
-| `dry-run-routed` | 11.534 / 12.486 | 11.717 / 12.568 | +0.7% | 940 → 971 (+31) | Below 20%; no blocking regression |
+The first all-lane run measured plain at +17.8%, typed at −17.1%, and routed
+at +37.2%. The routed miss was present in both batches and blocked acceptance.
+The focused routed rerun used the same baseline and vault snapshot, applying
+`copy-text-lazy-prepare.patch` (SHA-256
+`acb1c284c6fbd7900099c00aff5db89d3138ab1e09b3579d803bc1e29bedb638`) to
+feature source `36daa4eb89d560375480bf315ffd255072ce1927`. That patch is the
+change in landed commit `8e3b943a` and defers copy-text preparation unless
+`-y` is set.
 
-All three dry-run lanes remain below the feature's greater-than-20% p95
-landing bar. The additional 31 stdout bytes are the constant
-`"copy_text":{"supported":true}` field; no config read occurs on preview.
+| Lane | Feature source used | Baseline p50 / p95 (ms) | Feature p50 / p95 (ms) | p95 change | stdout bytes | Conclusion |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| `dry-run-plain` | `36daa4eb89d560375480bf315ffd255072ce1927` | 14.955 / 23.541 | 19.080 / 27.733 | +17.8% | 954 → 985 (+31) | Below the 20% regression gate |
+| `dry-run-typed` | `36daa4eb89d560375480bf315ffd255072ce1927` | 43.434 / 69.766 | 46.247 / 57.857 | −17.1% | 1354 → 1385 (+31) | Improved p95; passes the gate |
+| `dry-run-routed` | `36daa4eb89d560375480bf315ffd255072ce1927` + patch above | 11.935 / 12.974 | 12.037 / 12.902 | −0.6% | 932 → 963 (+31) | Patched rerun passes; AB/BA p95 also stay within 20% |
+
+The unpatched routed measurements were 17.901 / 22.886 ms baseline and
+23.437 / 31.396 ms feature (p50 / p95), with +37.2% p95. The patched routed
+rerun's AB/BA p95 values were 13.025 / 12.765 ms baseline and 12.902 / 13.351
+ms feature. The final results put all three lanes below the 20% p95 regression
+gate. Each lane's output grew by 31 bytes for the constant
+`"copy_text":{"supported":true}` field.
 
 ## Related
 
