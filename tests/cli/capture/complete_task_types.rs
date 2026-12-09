@@ -734,7 +734,7 @@ fn lead_stays_off_notebook_routes() {
 }
 
 #[test]
-fn lead_stays_off_record_routes() {
+fn record_tags_do_not_expand_task_type_leads() {
     let temp = TempDir::new("bob-cli-complete-task-types-lead-record");
     let (vault, config) = leads_fixture(temp.path());
     write_file(
@@ -792,12 +792,8 @@ fn lead_stays_off_record_routes() {
     let record = complete_end(temp.path(), &vault, &config, "@eat/nagi #f");
     assert_no_leads(&record);
     assert!(
-        record["candidates"]
-            .as_array()
-            .expect("candidate array")
-            .iter()
-            .any(|candidate| candidate["name"] == "FIX"),
-        "record menu still offers types, just lead-free: {record}"
+        record["candidates"].as_array().is_some_and(Vec::is_empty),
+        "record tags do not open the task-type menu: {record}"
     );
 }
 

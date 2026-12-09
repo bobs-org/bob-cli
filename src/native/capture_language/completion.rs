@@ -143,7 +143,7 @@ pub(crate) struct CompletionField {
 /// owns which tokens claim the edge; this only exposes the token's typed
 /// letter as a completion query while keeping replacement offsets in the
 /// submitted draft.
-fn directive_completion_field_at(
+pub(crate) fn directive_completion_field_at(
     item: &CaptureItem<'_>,
     cursor: usize,
 ) -> Option<CompletionField> {

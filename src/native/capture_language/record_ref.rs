@@ -547,7 +547,17 @@ pub(crate) fn record_completion_at(
     })?;
     let claim = super::record::classify_record_item(item, Some(policy))?;
     let intent = match claim {
-        super::record::RecordClaim::Note(intent) => intent,
+        super::record::RecordClaim::Note(intent) => {
+            // Record text owns record refs and tags, but a recognized `%`
+            // directive still has its own completion menu (for example,
+            // line-owned `%c` on a record note).
+            if super::completion::directive_completion_field_at(item, cursor)
+                .is_some()
+            {
+                return None;
+            }
+            intent
+        }
         super::record::RecordClaim::Refused { code, span, .. } => {
             // A `#TYPE` marker refusal on a claimed record item still owns
             // the caret for completion: mid-line `#` offers `#hide` (or an
