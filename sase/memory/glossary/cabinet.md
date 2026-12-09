@@ -23,7 +23,13 @@ one the header carries a missing-summary attention chip counting them. It stands
 The Root Card's Branches cabinet lists every direct child of `root.md` that
 LIFE and TIME do not show, each with its summary or a `＋ Add summary` ghost;
 a missing-summary attention chip counts children that lack one. It stands in
-for no callout and hides nothing. Empty catalogs get none. A cabinet starts
+for no callout and hides nothing. The Links cabinet on a [[record-card]] lists
+same-album outgoing and incoming record links derived from the shared Record
+Link index; it stands in for no callout and hides nothing. Warm hosts with no
+visible, hidden, or broken rows mount nothing, while hidden-only and
+broken-only results still mount; a never-warm cold host mounts nothing and a
+previously warm mount keeps its rows during a cold window with a quiet
+updating stamp. Empty catalogs get none. A cabinet starts
 closed unless Bob's `cabinets:` config opens it for that card type, either
 outright or when its header count is within `open_up_to`. A count rule decides
 the first paint in a session, and the choice then holds for that session.

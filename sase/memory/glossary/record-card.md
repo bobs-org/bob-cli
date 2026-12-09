@@ -15,7 +15,11 @@ or walk line hide at render time, and a Live Preview cursor reveals the raw line
 The foot carries the created stamp; the `-0` Properties drawer and `+`
 Property Editor inventory every key, including identity, legacy, and unrelated
 values. In Live Preview Vim normal mode, `-` arms the cabinet pick; `-1`
-toggles Records, and `--` steps the stack. Bare `_` is Vim's first-non-blank
+toggles Links on a linked record, and `--` steps the stack. A record without
+Links keeps the details fold as its one rung. The derived Links cabinet above
+Properties lists same-album outgoing and incoming record links; warm-empty
+mounts nothing while hidden-only and broken-only results still mount. The `n`
+footer reads `Walk N/M` (`Walk ⟳` while syncing). Bare `_` is Vim's first-non-blank
 motion.
 Without whole ownership, existing album-schema row hiding remains when
 eligible; failed mounts and denied contexts restore native rendering. The

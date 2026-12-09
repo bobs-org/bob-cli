@@ -289,7 +289,13 @@ one the header carries a missing-summary attention chip counting them. It stands
 The Root Card's Branches cabinet lists every direct child of `root.md` that
 LIFE and TIME do not show, each with its summary or a `＋ Add summary` ghost;
 a missing-summary attention chip counts children that lack one. It stands in
-for no callout and hides nothing. Empty catalogs get none. A cabinet starts
+for no callout and hides nothing. The Links cabinet on a [Record Card](#record-card) lists
+same-album outgoing and incoming record links derived from the shared Record
+Link index; it stands in for no callout and hides nothing. Warm hosts with no
+visible, hidden, or broken rows mount nothing, while hidden-only and
+broken-only results still mount; a never-warm cold host mounts nothing and a
+previously warm mount keeps its rows during a cold window with a quiet
+updating stamp. Empty catalogs get none. A cabinet starts
 closed unless Bob's `cabinets:` config opens it for that card type, either
 outright or when its header count is within `open_up_to`. A count rule decides
 the first paint in a session, and the choice then holds for that session.
@@ -1276,7 +1282,11 @@ or walk line hide at render time, and a Live Preview cursor reveals the raw line
 The foot carries the created stamp; the `-0` Properties drawer and `+`
 Property Editor inventory every key, including identity, legacy, and unrelated
 values. In Live Preview Vim normal mode, `-` arms the cabinet pick; `-1`
-toggles Records, and `--` steps the stack. Bare `_` is Vim's first-non-blank
+toggles Links on a linked record, and `--` steps the stack. A record without
+Links keeps the details fold as its one rung. The derived Links cabinet above
+Properties lists same-album outgoing and incoming record links; warm-empty
+mounts nothing while hidden-only and broken-only results still mount. The `n`
+footer reads `Walk N/M` (`Walk ⟳` while syncing). Bare `_` is Vim's first-non-blank
 motion.
 Without whole ownership, existing album-schema row hiding remains when
 eligible; failed mounts and denied contexts restore native rendering. The
