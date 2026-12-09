@@ -34,6 +34,7 @@ pub(super) fn create_audiobook_route(
     let tables = tables_settings()?;
     let ref_type =
         default_ref_type_for_kind("audiobook", options.ref_type.as_deref())?;
+    super::check_book_birth_ref_type(&ref_type, options)?;
     let name = options
         .name
         .as_deref()
@@ -135,7 +136,8 @@ pub(super) fn create_audiobook_route(
             &marker,
             options,
             &legacy,
-        );
+            &ref_type,
+        )?;
         return Ok(());
     }
 
@@ -199,6 +201,7 @@ pub(super) fn create_audiobook_route(
         &target_plan,
         options.keep_intake_reason.as_deref(),
         source_pointer.as_deref(),
+        options.book_birth.as_ref(),
     )?;
     print_adapter_warnings(&styler, &rendered);
     Ok(())
@@ -397,25 +400,53 @@ fn print_dry_run(
     marker: &str,
     options: &CreateOptions,
     legacy: &[sources_mod::RecordedSource],
-) {
+    ref_type: &str,
+) -> Result<()> {
     let snapshot = dossier.audible_snapshot();
     let candidate = (options.ref_type.as_deref().is_none()
         || options.ref_type.as_deref() == Some("books"))
     .then(|| std::str::from_utf8(&snapshot).ok())
     .flatten()
     .and_then(crate::native::books::sources::audible::from_json);
-    let selection = crate::native::books::select_source(
-        &crate::native::books::BookBirthRequest::Automatic,
-        crate::native::books::BookSourceKind::Audible,
-        candidate.as_ref(),
-        None,
-    )
-    .ok();
-    let outline = selection
-        .as_ref()
-        .and_then(crate::native::books::BookBirthSelection::preview_outline);
-    if super::emit_json_dry_run(options, outline) {
-        return;
+    // A books dry run previews the shared full birth plan. An external
+    // target never births, so it keeps the legacy outline-only preview.
+    let birth = if ref_type == "books"
+        && !matches!(plan.workflow, TargetWorkflow::External)
+    {
+        Some(super::super::book_birth::preview_book_birth_for_create(
+            config,
+            &plan.stem,
+            options.book_birth.as_ref(),
+            crate::native::books::BookSourceKind::Audible,
+            candidate.as_ref(),
+            None,
+            &options.parent,
+            &options.status,
+        )?)
+    } else {
+        None
+    };
+    let outline = match &birth {
+        Some(preview) => preview.selection.preview_outline().cloned(),
+        None => {
+            let selection = crate::native::books::select_source(
+                &crate::native::books::BookBirthRequest::Automatic,
+                crate::native::books::BookSourceKind::Audible,
+                candidate.as_ref(),
+                None,
+            )
+            .ok();
+            selection
+                .as_ref()
+                .and_then(
+                    crate::native::books::BookBirthSelection::preview_outline,
+                )
+                .cloned()
+        }
+    };
+    let birth_json = birth.as_ref().map(super::book_birth_json);
+    if super::emit_json_dry_run(options, outline.as_ref(), birth_json) {
+        return Ok(());
     }
     println!(
         "{} would create Highlights-ready book dossier PDF",
@@ -460,8 +491,12 @@ fn print_dry_run(
         plan,
         options.keep_intake_reason.as_deref(),
     );
-    super::print_human_chapter_outline(outline);
+    match &birth {
+        Some(preview) => super::print_human_book_birth(preview),
+        None => super::print_human_chapter_outline(outline.as_ref()),
+    }
     println!("writes: none");
+    Ok(())
 }
 
 fn print_facts(dossier: &Dossier, origins: bool) {

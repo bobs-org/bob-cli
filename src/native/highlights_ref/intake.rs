@@ -293,6 +293,17 @@ fn file_unit(
                 why: why.to_string(),
             }
         } else {
+            // A kept install is already queued in xlib: an explicit
+            // birth choice must survive the source file going away, so
+            // the intent is recorded before reporting the keep. A failed
+            // intent write must not report a safely queued create.
+            if let Err(error) = persist_queued_book_birth(
+                config,
+                unit_pdf_for_pending(&unit),
+                request.book_birth.as_ref(),
+            ) {
+                return IntakeOutcome::Incomplete { error };
+            }
             IntakeOutcome::Kept {
                 why: why.to_string(),
             }

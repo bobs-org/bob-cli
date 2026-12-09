@@ -825,6 +825,9 @@ pub(super) fn capture_article(
         &plan,
         options.keep_intake_reason.as_deref(),
         source_pointer.as_deref(),
+        // The web-article engine never births books: create refuses the
+        // book flags on the article route before reaching this engine.
+        None,
     )
     .map_err(ClipError::from)?;
     print_warnings(&styler, &response.warnings);

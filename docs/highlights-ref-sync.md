@@ -1100,6 +1100,33 @@ before and after its maintenance commands. Every sync rewrites the
 one-off sync self-heals to the library-relative path on the next scan after
 intake.
 
+### Book project births
+
+A missing `books` note births a settled `book_<id>.md` project instead of
+the classic reading-task insert: one `^prj` owner, a chained `#chapter`
+lane, a `## Chapters` catalog and `![[book_<id>#^prj]]` embed on the
+reference, the parent's Projects catalog entry, and a content-addressed
+`chapters.json` bundle, all in one scoped ingest commit. `-W`
+(`--whole-book`) keeps the classic insert. Birth resolves the explicit
+`-c`/`-W` choice first, then a host-local pending record left by a queued
+create (`-k`, lock-busy, or another queue reason), then automatic source
+selection. The pending record is keyed by vault identity, reference type
+and stem, and installed-PDF digest; it survives failed and held intake
+and is removed only after a verified birth. A different file at the same
+target never inherits an explicit choice, and an existing reference is
+never promoted merely because a record exists.
+
+Birth refuses before any write on an invalid parent, a terminal or
+non-parent destination, an occupied project path, a damaged parent
+catalog, a stale preimage, or a failed store write, leaving no new book
+state. A uniquely matching orphan `^prj` is adopted and completed
+without resetting existing chapters, dates, marks, or notes; a second
+owner stays a classic `^ref-*` reading. A completed birth is byte-stable
+on rescan, and repeat scans never promote classic, legacy, or finished
+books. With no confident chapter source the birth files an empty project
+with one recovery warning. Failed writes restore uncontended postimages
+where possible, so a retry creates no duplicate owner.
+
 ### Intake-only scan
 
 `bob ref scan -i` (`--intake-only`) drains the local `xlib/` queue. A create

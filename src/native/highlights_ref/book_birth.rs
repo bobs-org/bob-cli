@@ -522,6 +522,147 @@ pub(super) fn book_birth_preview_id() -> &'static str {
     "prj"
 }
 
+/// Read-only dry-run preview of the full birth plan for `bob ref create`.
+/// Mirrors the overlay's checks (project occupancy, parent presence, and
+/// parent catalog health) without writing the vault, queue intent, or the
+/// chapter store, so preview failures match write failures. `None` plan
+/// means whole-book mode: the classic reading task, no chapter project.
+pub(super) struct BookBirthPreview {
+    pub selection: BookBirthSelection,
+    pub plan: Option<BookBirthPlan>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn preview_book_birth_for_create(
+    config: &Config,
+    stem: &str,
+    request: Option<&BookBirthRequest>,
+    kind: BookSourceKind,
+    audible: Option<&crate::native::books::BookOutline>,
+    pdf: Option<&crate::native::books::BookOutline>,
+    parent_route: &str,
+    status: &str,
+) -> Result<BookBirthPreview> {
+    let request = request.cloned().unwrap_or(BookBirthRequest::Automatic);
+    request.validate().map_err(CommandError::new)?;
+    let selection = select_source(&request, kind, audible, pdf)
+        .map_err(CommandError::new)?;
+    if matches!(selection, BookBirthSelection::WholeBook) {
+        return Ok(BookBirthPreview {
+            selection,
+            plan: None,
+        });
+    }
+    let effective = selection.effective_outline().ok_or_else(|| {
+        CommandError::new("book birth is missing an effective outline")
+    })?;
+    let (chapters_pointer, _) =
+        plan_chapters_store(stem, &effective).map_err(CommandError::new)?;
+    let created = bob_env::current_datetime();
+    let created_date = created.date().format("%Y-%m-%d").to_string();
+    let created_timestamp =
+        crate::native::capture_project_note::format_created_timestamp(
+            created,
+            bob_env::configured_timezone(),
+        );
+    let terminal = matches!(status, STATUS_READ | STATUS_ABANDONED);
+    let ancestor_blocked = ancestor_is_blocked(&config.bob_dir, parent_route);
+    let reading = reading_type();
+    let input = BookBirthPlanInput {
+        reference_stem: stem,
+        status,
+        parent_route,
+        reading_type: &reading,
+        created_date: &created_date,
+        created_timestamp: &created_timestamp,
+        ancestor_blocked,
+        terminal,
+        effective_outline: &effective,
+        source_chapters_pointer: Some(chapters_pointer.as_str()),
+    };
+    let mut birth_plan = plan_book_birth(&input).map_err(CommandError::new)?;
+
+    // Mirror the overlay's occupancy check: an unrelated occupant refuses
+    // with the same message, while a project that already owns the stem
+    // previews the adoption instead of a duplicate birth.
+    let project_rel = birth_plan.project_path.clone();
+    let project_abs = config.bob_dir.join(&project_rel);
+    match fs::read(&project_abs) {
+        Ok(bytes) => {
+            let existing = String::from_utf8_lossy(&bytes).into_owned();
+            if project_owns_stem(&existing, stem) {
+                birth_plan.project_contents = existing;
+            } else {
+                return Err(CommandError::new(format!(
+                    "cannot create a book project at {}: the path is already occupied",
+                    birth_plan.project_basename
+                )));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(CommandError::new(format!(
+                "read {}: {error}",
+                project_abs.display()
+            )));
+        }
+    }
+
+    // Mirror the overlay's parent load and catalog staging over a
+    // read-only snapshot: a missing parent or damaged catalog fails the
+    // preview exactly where a write would fail.
+    let snapshot = VaultSnapshot::load_read_only(&config.bob_dir);
+    let mut notes = BTreeMap::new();
+    for (path, file) in &snapshot.files {
+        if let Some(contents) = &file.contents {
+            notes.insert(path.clone(), contents.clone());
+        }
+    }
+    let parent_rel = PathBuf::from(format!("{parent_route}.md"));
+    if !notes.contains_key(&parent_rel) {
+        match fs::read_to_string(config.bob_dir.join(&parent_rel)) {
+            Ok(contents) => {
+                notes.insert(parent_rel.clone(), contents);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(CommandError::new(format!(
+                    "book birth parent {parent_route}.md is missing"
+                )));
+            }
+            Err(error) => {
+                return Err(CommandError::new(format!(
+                    "read {parent_route}.md: {error}"
+                )));
+            }
+        }
+    }
+    let index = NoteIndex::from_paths(notes.keys().cloned());
+    let today: NaiveDate = created.date();
+    match plan_parent_catalog_for_birth(
+        &notes,
+        &index,
+        today,
+        parent_route,
+        &birth_plan.project_path,
+        &birth_plan.project_contents,
+    ) {
+        Ok(stage) => {
+            if let Some(stage) = &stage {
+                let host = stage.host.to_string_lossy().replace('\\', "/");
+                birth_plan.write_set.push(host);
+                birth_plan.write_set.sort();
+                birth_plan.write_set.dedup();
+            }
+            birth_plan.parent_catalog = stage;
+        }
+        Err(error) => return Err(CommandError::new(error)),
+    }
+    Ok(BookBirthPreview {
+        selection,
+        plan: Some(birth_plan),
+    })
+}
+
 fn resolve_book_request(
     config: &Config,
     _pdf: &Path,

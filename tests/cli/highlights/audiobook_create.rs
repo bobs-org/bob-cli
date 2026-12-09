@@ -168,19 +168,38 @@ fn dry_run_reports_book_facts_and_default_books_target() {
         .iter()
         .any(|url| url.contains("/content/")));
     assert!(
-        report.contains("Chapter outline: 17 chapters · source audible"),
+        report.contains(&format!("book birth: book_{STEM}.md (17 chapters)")),
+        "{report}"
+    );
+    assert!(
+        report.contains(&format!("project: book_{STEM}.md")),
         "{report}"
     );
     assert!(report.contains("^ch-intro"), "{report}");
     assert!(report.contains("^ch-01"), "{report}");
     assert!(report.contains("Appendix"), "{report}");
-    let outline_at = report
-        .find("Chapter outline:")
-        .expect("chapter outline section");
+    assert!(
+        report.contains(&format!("ref parent: parent: \"[[book_{STEM}]]\"")),
+        "{report}"
+    );
+    assert!(
+        report.contains(&format!("ref embed: ![[book_{STEM}#^prj]]")),
+        "{report}"
+    );
+    assert!(
+        report.contains("source_chapters: .bob/ref-sources/books/"),
+        "{report}"
+    );
+    assert!(report.contains("## Chapters"), "{report}");
+    assert!(
+        report.contains("parent catalog: sase.md (staged)"),
+        "{report}"
+    );
+    let birth_at = report.find("book birth:").expect("birth plan section");
     let writes_at = report.find("writes: none").expect("writes: none");
     assert!(
-        outline_at < writes_at,
-        "Chapter outline must precede writes: none:\n{report}"
+        birth_at < writes_at,
+        "birth plan must precede writes: none:\n{report}"
     );
 }
 
@@ -210,6 +229,22 @@ fn json_dry_run_includes_additive_outline() {
     assert_eq!(entries[1]["block_id"], "ch-intro");
     assert_eq!(entries[19]["title"], "Apendix");
     assert_eq!(entries[19]["display_title"], "Appendix");
+    assert_eq!(parsed["book_birth"]["mode"], "project");
+    assert_eq!(parsed["book_birth"]["project"], format!("book_{STEM}.md"));
+    let birth_chapters = parsed["book_birth"]["chapters"]
+        .as_array()
+        .expect("birth chapters");
+    assert_eq!(birth_chapters.len(), 17);
+    assert_eq!(birth_chapters[0]["block_id"], "ch-intro");
+    assert!(
+        parsed["book_birth"]["source_chapters"]
+            .as_str()
+            .expect("source pointer")
+            .starts_with(".bob/ref-sources/books/"),
+        "{}",
+        parsed["book_birth"]
+    );
+    assert_eq!(parsed["book_birth"]["parent_catalog"], "sase.md");
     assert!(
         !book.vault.join("xlib").exists(),
         "json dry run writes none"
@@ -383,10 +418,22 @@ fn chapter_failure_is_one_warning_and_fails_open() {
         stdout(&output)
     );
     let warnings = warning_lines(&output);
-    assert_eq!(warnings.len(), 1, "{}", format_output(&output));
+    assert_eq!(warnings.len(), 2, "{}", format_output(&output));
     assert!(
         warnings[0].contains("chapters unavailable: HTTP 503"),
         "{warnings:?}"
+    );
+    // The chapterless birth still previews its fail-open plan with the
+    // single recovery warning.
+    assert!(
+        warnings[1].contains("no confident chapter source"),
+        "{warnings:?}"
+    );
+    assert!(
+        stdout(&output)
+            .contains(&format!("book birth: book_{STEM}.md (0 chapters)")),
+        "{}",
+        format_output(&output)
     );
     assert!(!book.adapter.called());
 }

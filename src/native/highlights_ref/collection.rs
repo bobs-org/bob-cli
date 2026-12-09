@@ -283,6 +283,15 @@ fn validate_early_flags(matches: &ArgMatches) -> Result<(), CommandError> {
     if let Some(date) = matches.get_one::<String>("published") {
         clip_url::validate_published(date)?;
     }
+    // Collections merge web articles; they are never a book-birth route.
+    if matches.get_one::<OsString>("chapters").is_some()
+        || matches.get_flag("whole-book")
+    {
+        return Err(CommandError::new(
+            "-c/--chapters and -W/--whole-book do not apply to multi-URL collections; capture a book from a single local PDF, Markdown file, vault note, PDF/arXiv URL, or Audible link",
+        )
+        .with_exit_code(2));
+    }
     Ok(())
 }
 
@@ -559,6 +568,7 @@ fn plan_reread_collection(
         explicit_status: None,
         capture: super::recapture::CaptureOutcome::Reread(preflight),
         keep_intake: matches.get_flag("keep-intake"),
+        book_birth: None,
     };
     Ok(PreparedCollection {
         urls: urls.to_vec(),
@@ -652,6 +662,7 @@ fn plan_overwrite_collection(
         title: matches.get_one::<String>("title").cloned(),
         capture: super::recapture::CaptureOutcome::Overwrite(selection),
         keep_intake: matches.get_flag("keep-intake"),
+        book_birth: None,
     };
     let selected = options
         .overwrite()
@@ -923,6 +934,7 @@ fn options_without_parent_for_attach(
         explicit_status: None,
         capture: super::recapture::CaptureOutcome::Fresh,
         keep_intake: matches.get_flag("keep-intake"),
+        book_birth: None,
     })
 }
 
@@ -987,6 +999,7 @@ fn options_from_matches(
         explicit_status: None,
         capture: super::recapture::CaptureOutcome::Fresh,
         keep_intake: matches.get_flag("keep-intake"),
+        book_birth: None,
     })
 }
 
@@ -1980,6 +1993,9 @@ fn print_success(
         plan,
         options.keep_intake_reason.as_deref(),
         source_pointer.as_deref(),
+        // Collections refuse the book flags in run_preflight, so this is
+        // always None; threaded for uniformity with the other routes.
+        options.book_birth.as_ref(),
     )?;
     print_part_warnings(styler, parts);
     print_warnings(styler, &compose.warnings);

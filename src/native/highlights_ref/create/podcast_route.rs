@@ -42,6 +42,7 @@ pub(super) fn create_podcast_route(
     let tables = tables_settings()?;
     let ref_type =
         default_ref_type_for_kind("podcast", options.ref_type.as_deref())?;
+    super::refuse_unsupported_book_birth("podcast", options)?;
     let name = options
         .name
         .as_deref()
@@ -227,6 +228,7 @@ pub(super) fn create_podcast_route(
         &target_plan,
         options.keep_intake_reason.as_deref(),
         source_pointer.as_deref(),
+        options.book_birth.as_ref(),
     )?;
     print_adapter_warnings(&styler, &rendered);
     Ok(())

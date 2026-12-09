@@ -111,12 +111,35 @@ fn pdf_books_dry_run_prints_chapter_outline() {
     assert_success(&output);
     let report = stdout(&output);
     assert!(
-        report.contains("Chapter outline: 4 chapters · source pdf_outline"),
+        report.contains("book birth: book_book.md (4 chapters)"),
         "{report}"
     );
+    assert!(report.contains("project: book_book.md"), "{report}");
     assert!(report.contains("^ch-intro"), "{report}");
     assert!(report.contains("^ch-01"), "{report}");
-    assert!(report.contains("writes: none"), "{report}");
+    assert!(
+        report.contains("ref parent: parent: \"[[book_book]]\""),
+        "{report}"
+    );
+    assert!(
+        report.contains("ref embed: ![[book_book#^prj]]"),
+        "{report}"
+    );
+    assert!(
+        report.contains("source_chapters: .bob/ref-sources/books/"),
+        "{report}"
+    );
+    assert!(report.contains("## Chapters"), "{report}");
+    assert!(
+        report.contains("parent catalog: sase.md (staged)"),
+        "{report}"
+    );
+    let birth_at = report.find("book birth:").expect("birth plan section");
+    let writes_at = report.find("writes: none").expect("writes: none");
+    assert!(
+        birth_at < writes_at,
+        "birth plan must precede writes: none:\n{report}"
+    );
     assert!(!vault.join("xlib").exists(), "dry run writes nothing");
 }
 
@@ -149,4 +172,37 @@ fn pdf_books_json_dry_run_includes_outline() {
         .filter(|entry| entry["role"] == "chapter")
         .count();
     assert_eq!(story, 4);
+    assert_eq!(parsed["book_birth"]["mode"], "project");
+    assert_eq!(parsed["book_birth"]["project"], "book_book.md");
+    let birth_chapters = parsed["book_birth"]["chapters"]
+        .as_array()
+        .expect("birth chapters");
+    assert_eq!(birth_chapters.len(), 4);
+    assert_eq!(birth_chapters[0]["block_id"], "ch-intro");
+    assert!(
+        birth_chapters[1]["depends_on"]
+            .as_str()
+            .expect("depends on")
+            .contains("ch-intro"),
+        "{}",
+        birth_chapters[1]
+    );
+    assert!(
+        parsed["book_birth"]["source_chapters"]
+            .as_str()
+            .expect("source pointer")
+            .starts_with(".bob/ref-sources/books/book--"),
+        "{}",
+        parsed["book_birth"]
+    );
+    assert_eq!(parsed["book_birth"]["parent_catalog"], "sase.md");
+    assert!(
+        parsed["book_birth"]["write_set"]
+            .as_array()
+            .expect("write set")
+            .iter()
+            .any(|entry| entry == "book_book.md"),
+        "{}",
+        parsed["book_birth"]
+    );
 }

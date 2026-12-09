@@ -568,9 +568,11 @@ TeX Live package name.
 `--dry-run` plans the import and skips installing the final PDF and audio.
 `-j, --json` requires `--dry-run` and prints the plan as JSON (`ok`,
 `dry_run`, `writes: "none"`). Audible books and `-t books` PDFs add an
-`outline` object (classified chapters, block ids, lengths). The human
-dry-run prints a **Chapter outline** section immediately before
-`writes: none`.
+`outline` object (classified chapters, block ids, lengths) and a
+`book_birth` object (the full birth plan: project contents, chapter tasks
+and edges, reference embed/catalog/source pointer, parent catalog change,
+warnings, write set). The human dry-run prints the birth plan immediately
+before `writes: none` instead of the plain **Chapter outline** section.
 
 What it still does depends on the target:
 
@@ -1180,6 +1182,57 @@ chapter checkboxes, or progress bars; write an `audio:` key holding a URL;
 call the third-party Audnexus service; or honor `-L`/`--listen` on an
 Audible link (that flag is refused). Listening remains reading: use the
 ordinary reading task and Pomodoro flow.
+
+## Book births
+
+A newly filed `books` reference normally births a settled
+`book_<id>.md` project: one `#task #prj #ref` owner ending in `^prj`,
+a flat chain of `#task #chapter` tasks (each after the first depending
+only on the previous chapter), a `parent: "[[book_<id>]]"` reference
+with a `![[book_<id>#^prj]]` embed and a bob-owned `## Chapters`
+`[!chapters]` catalog, and an immutable `chapters.json` source bundle.
+The project's parent is the selected area or project, `task_type` follows
+the configured reading type, and the parent's Projects catalog gains the
+new project in the same scoped commit.
+
+`-c, --chapters FILE` files an authored outline (one chapter per line;
+`-` reads stdin once and cannot share the run with `-H -`), and
+`-W, --whole-book` files the book as one classic reading task instead
+(no book project). The two flags conflict. Both ride the local PDF,
+Markdown, vault-note, PDF/ArXiv URL, and Audible routes when the final
+effective ref type is `books` (`-t books` or the Audible default),
+including explicit type overrides; other types refuse, as do the article,
+podcast, collection, and meeting routes, `-f overwrite`, exact `-o`
+output, and `--listen` attach to an already-captured reading. An
+overwrite promotion of a birth belongs to a later phase: expose nothing
+there today, and the flags refuse rather than silently ride along.
+Authored lists follow the same confidence rule as detected outlines:
+number at least three chapters (`Chapter One`, `2. The Middle`) or the
+birth files the fail-open empty project; unnumbered front and back
+matter still becomes chapter tasks once the list is confident.
+
+Without the flags, birth prefers first-party Audible chapters, then the
+source PDF outline, and otherwise files an empty project — no placeholder
+task, unhidden `^prj` — with exactly one recovery warning naming
+`bob ref create … -c FILE -f overwrite`. A dry run previews the full
+birth plan and previews the same collision and parent refusals a write
+would report; dry runs leave the vault, queue intent, and chapter store
+untouched. `-k` and busy-lock retries keep an explicit `-c`/`-W` choice
+in a versioned host-local record after the source file or process is
+gone, and a later `bob ref scan` drains it under the same identity;
+`-f` rereads carry the flags to the new `<stem>__vN` reading.
+
+The effective outline persists write-once at
+`.bob/ref-sources/books/<stem>--<hash12>/chapters.json` (schema v1,
+serialized deterministically before hashing; `hash12` is the first 12
+hex digits of SHA-256 of the file bytes). Identical bytes are reused,
+different bytes at the same address refuse, and the address joins the
+same scoped ingest commit as the project, reference, parent, and PDF
+under the existing JSON allowlist. The reference note carries the
+content pointer as derived read-only `source_chapters:` metadata.
+Markdown and vault-note routes discover automatic chapters at intake
+from the rendered PDF, so their dry runs preview the fail-open shape
+unless `-c` names chapters.
 
 ## Dedupe
 

@@ -71,6 +71,10 @@ pub(super) struct OverwriteRequest {
     /// live meeting recap as managed: it stays off `ref_history/`, and the
     /// executor applies this replacement from the checked preimage.
     pub(super) meeting_recap: Option<String>,
+    /// Explicit book-birth choice carried for the overwrite preflight
+    /// interface. Birth promotion belongs to a later phase, so any
+    /// overwrite path refuses a present request instead of ignoring it.
+    pub(super) book_birth: Option<crate::native::books::BookBirthRequest>,
 }
 
 /// A path and its observed preimage. `sha256: None` means it was absent.
