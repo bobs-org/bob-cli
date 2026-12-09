@@ -750,8 +750,9 @@ fn expand_sigil_alias(
         return expand_close_outcome_alias(raw_text, start, cursor);
     }
     if alias == "=" {
-        return expand_relation_flip_alias(raw_text, start, cursor)
-            .or_else(|| expand_relation_equals_alias(raw_text, start, cursor));
+        return expand_relation_flip_alias(raw_text, start, cursor).or_else(
+            || expand_relation_equals_alias(raw_text, start, cursor, policies),
+        );
     }
     if alias == "\\" {
         return expand_item_start_hash_alias(raw_text, start, cursor, "\\")
@@ -764,7 +765,9 @@ fn expand_sigil_alias(
         let token = tokenize_with_spans(raw_text)
             .into_iter()
             .find(|token| token.end == cursor)?;
-        return expand_parent_task_comma_alias(raw_text, start, cursor, token);
+        return expand_parent_task_comma_alias(
+            raw_text, start, cursor, token, policies,
+        );
     }
     if alias == "." {
         // Record field values are opaque: a spaced `.` inside a first-level
@@ -1441,12 +1444,18 @@ fn expand_dot_work_log_star_alias(
 
 /// Typing `=` after whitespace aliases `~` only where a bare relation sigil
 /// would open the Links To picker. Line and bullet starts, code spans, and
-/// wikilink fields stay literal.
+/// wikilink fields stay literal. On record note text `=` never aliases `~`.
 fn expand_relation_equals_alias(
     raw_text: &str,
     start: usize,
     cursor: usize,
+    policies: RewritePolicies<'_>,
 ) -> Option<DraftRewrite> {
+    if super::record_ref::record_completion_at(raw_text, start, policies.record)
+        .is_some()
+    {
+        return None;
+    }
     if !relation_alias_position_ok(raw_text, start) {
         return None;
     }
@@ -1675,6 +1684,7 @@ fn expand_parent_task_comma_alias(
     start: usize,
     cursor: usize,
     token: Token<'_>,
+    policies: RewritePolicies<'_>,
 ) -> Option<DraftRewrite> {
     if token.end != cursor {
         return None;
@@ -1687,11 +1697,37 @@ fn expand_parent_task_comma_alias(
         return expand_merge_in_source_comma_alias(raw_text, start, cursor);
     }
 
+    // On record note text `,` never yields `parent_task`: after whitespace it
+    // becomes `+` with the `record_ref` id where the record probe claims
+    // `record_ref` at the swapped position, and every other comma (glued
+    // `hello,`, `+stem,`, `@album,`) stays literal.
+    let mut swapped = raw_text.to_string();
+    swapped.replace_range(start..cursor, "+");
+    if let Some(super::record_ref::RecordCompletionClaim::Ref { .. }) =
+        super::record_ref::record_completion_at(
+            &swapped,
+            cursor,
+            policies.record,
+        )
+    {
+        return Some(finish_sigil_alias(
+            raw_text,
+            &swapped,
+            start,
+            cursor,
+            AliasStamp::new(AliasId::RecordRef, ",", '+')
+                .at("on a record note"),
+        ));
+    }
+    if super::record_ref::record_completion_at(raw_text, start, policies.record)
+        .is_some()
+    {
+        return None;
+    }
+
     // In-place forms are accepted only when replacing the comma with `+`
     // opens the ordinary note-scoped task picker or a whole-token parent
     // picker. This keeps commas in prose, names, and close/start lists literal.
-    let mut swapped = raw_text.to_string();
-    swapped.replace_range(start..cursor, "+");
     if let Some(field) =
         super::completion::completion_field_at(&swapped, cursor)
     {
@@ -1962,6 +1998,15 @@ fn expand_hash_alias(
         && policies
             .record
             .is_some_and(|policy| policy.is_album_route(&route))
+    {
+        return None;
+    }
+    // A mid-line `/` on record note text stays literal, because no `#` menu
+    // worth aliasing opens there any more. First-level `- /` keeps today's
+    // behavior until record-section-bullets (the record probe returns `None`
+    // for bullet-start selectors).
+    if super::record_ref::record_completion_at(raw_text, start, policies.record)
+        .is_some()
     {
         return None;
     }

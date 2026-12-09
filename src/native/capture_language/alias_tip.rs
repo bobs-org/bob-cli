@@ -59,6 +59,8 @@ alias_ids! {
     MoveBulletColon => "move_bullet_colon",
     /// `,` -> `+` where the Parent Task picker opens.
     ParentTask => "parent_task",
+    /// `,` -> `+` where the record_ref picker opens.
+    RecordRef => "record_ref",
     /// `=` -> `~` where the Links To picker opens.
     Relation => "relation",
     /// `.` -> `&` where the Depends On picker opens.
@@ -97,6 +99,7 @@ impl AliasId {
             | Self::MoveBulletCaret
             | Self::MoveBulletColon
             | Self::ParentTask
+            | Self::RecordRef
             | Self::Relation
             | Self::Dependency
             | Self::BlockedTask => true,

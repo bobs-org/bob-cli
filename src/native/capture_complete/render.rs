@@ -559,6 +559,28 @@ pub(super) fn candidate_lines(
                 (item.replacement.clone(), details.join(" · "))
             })
             .collect(),
+        Candidates::RecordRef(items) => items
+            .iter()
+            .map(|item| {
+                let mut details = vec![item.title.clone()];
+                if let Some(status) = item.status.as_deref() {
+                    details.push(status.to_string());
+                }
+                if let Some(detail) = item.detail.as_deref() {
+                    details.push(detail.to_string());
+                }
+                if item.already_linked {
+                    details.push("linked".to_string());
+                }
+                details
+                    .push(format!("{} · {}", item.group.label, item.group.key));
+                (item.replacement.clone(), details.join(" · "))
+            })
+            .collect(),
+        Candidates::RecordTag(items) => items
+            .iter()
+            .map(|item| (item.replacement.clone(), item.title.clone()))
+            .collect(),
         Candidates::RecordField(items) => items
             .iter()
             .map(|item| {
@@ -921,6 +943,8 @@ pub(super) fn context_label(context: CompletionContext) -> &'static str {
         CompletionContext::RecordField => "record_field",
         CompletionContext::RecordValue => "record_value",
         CompletionContext::RecordTarget => "record_target",
+        CompletionContext::RecordRef => "record_ref",
+        CompletionContext::RecordTag => "record_tag",
     }
 }
 

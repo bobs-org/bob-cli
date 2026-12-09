@@ -292,6 +292,8 @@ fn wikilink_field_result(
         | CompletionContext::NotebookSectionBullet
         | CompletionContext::WikilinkTask
         | CompletionContext::RecordTarget
+        | CompletionContext::RecordRef
+        | CompletionContext::RecordTag
         | CompletionContext::RecordField
         | CompletionContext::RecordValue => {
             unreachable!("link field context")
@@ -1130,6 +1132,8 @@ fn build_result_inner(
         | CompletionContext::WikilinkBlock
         | CompletionContext::WikilinkTask
         | CompletionContext::RecordTarget
+        | CompletionContext::RecordRef
+        | CompletionContext::RecordTag
         | CompletionContext::RecordField
         | CompletionContext::RecordValue => {
             unreachable!("marker field context")
@@ -1751,6 +1755,14 @@ fn initial_selection(
     // An empty drawer query (`@route+id#`) opens with nothing selected,
     // even though the `#` is glued to the ID.
     if matches!(result.context, Some(CompletionContext::Drawer)) {
+        return Some("none");
+    }
+    // A bare `+` on record note text opens the record_ref list with nothing
+    // selected, so an accept never submits on the same Return.
+    if matches!(result.context, Some(CompletionContext::RecordRef)) {
+        return Some("none");
+    }
+    if matches!(result.context, Some(CompletionContext::RecordTag)) {
         return Some("none");
     }
     let marker =

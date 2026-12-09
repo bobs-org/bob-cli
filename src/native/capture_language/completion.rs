@@ -105,6 +105,13 @@ pub(crate) enum CompletionContext {
     RecordValue,
     /// An existing Record Note target after a configured `@dir/` route.
     RecordTarget,
+    /// A `+stem` record ref in record note text. The query runs from just
+    /// after `+` to the cursor and the replacement covers the whole token,
+    /// so refetching at `replacement.start` returns the unfiltered list.
+    RecordRef,
+    /// A mid-line `#` in record note text. Only the `#hide` utility row
+    /// ever appears here; every other query is an empty success.
+    RecordTag,
 }
 
 /// The active marker component at one cursor position, ready for a

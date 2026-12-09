@@ -13,8 +13,9 @@ use super::engine::CompleteRequest;
 use super::model::{
     CandidateContinuation, Candidates, CaptureCompleteDiagnostic,
     CaptureCompleteResult, CompleteError, RecordCompletionMeta,
-    RecordEditAction, RecordFieldCandidate, RecordTargetCandidate,
-    RecordTargetField, RecordValueCandidate, Replacement,
+    RecordEditAction, RecordFieldCandidate, RecordRefCandidate, RecordRefGroup,
+    RecordTagCandidate, RecordTargetCandidate, RecordTargetField,
+    RecordValueCandidate, Replacement,
 };
 use crate::native::capture_language::{
     self, candidate_collection_routes, candidate_dirs, CompletionContext,
@@ -162,7 +163,11 @@ impl<'a> Session<'a> {
         self.parsed.diagnostics.iter().find(|diagnostic| {
             let is_route_error = diagnostic.code == "album_schema_invalid"
                 || diagnostic.code
-                    == capture_language::RECORD_DISCOVERY_INCOMPLETE_CODE;
+                    == capture_language::RECORD_DISCOVERY_INCOMPLETE_CODE
+                || diagnostic.code == "record_type_as_folder"
+                || diagnostic.code == "record_folder_not_record"
+                || diagnostic.code == "record_tracks_route"
+                || diagnostic.code == "record_stem";
             if !is_route_error {
                 return false;
             }
@@ -203,6 +208,10 @@ impl<'a> Session<'a> {
                 set_files_opened(self.catalog.files_opened());
                 return Ok(Some(result));
             }
+            if let Some(result) = self.record_probe_menu() {
+                set_files_opened(self.catalog.files_opened());
+                return Ok(Some(result));
+            }
             set_files_opened(self.catalog.files_opened());
             return Ok(None);
         };
@@ -210,6 +219,10 @@ impl<'a> Session<'a> {
         let intent = intent.cloned();
         if intent.is_none() {
             if let Some(result) = self.route_diagnostic_result() {
+                set_files_opened(self.catalog.files_opened());
+                return Ok(Some(result));
+            }
+            if let Some(result) = self.record_probe_menu() {
                 set_files_opened(self.catalog.files_opened());
                 return Ok(Some(result));
             }
@@ -241,8 +254,121 @@ impl<'a> Session<'a> {
             set_files_opened(self.catalog.files_opened());
             return Ok(Some(result));
         }
+        if let Some(intent) = intent.as_ref() {
+            match capture_language::record_completion_at(
+                self.request.raw_text,
+                self.request.cursor,
+                Some(&self.policy),
+            ) {
+                None => {}
+                Some(capture_language::RecordCompletionClaim::Ref {
+                    query,
+                    replacement,
+                }) => {
+                    let result =
+                        self.record_ref_menu(intent, query, replacement);
+                    set_files_opened(self.catalog.files_opened());
+                    return Ok(Some(result));
+                }
+                Some(capture_language::RecordCompletionClaim::Tag {
+                    query,
+                    replacement,
+                }) => {
+                    let result =
+                        self.record_tag_menu(intent, query, replacement);
+                    set_files_opened(self.catalog.files_opened());
+                    return Ok(Some(result));
+                }
+                Some(capture_language::RecordCompletionClaim::NoMenu) => {
+                    if let Some(result) = self.route_diagnostic_result() {
+                        set_files_opened(self.catalog.files_opened());
+                        return Ok(Some(result));
+                    }
+                    let mut result =
+                        CaptureCompleteResult::empty(self.request.cursor);
+                    result.query = Some(String::new());
+                    set_files_opened(self.catalog.files_opened());
+                    return Ok(Some(result));
+                }
+            }
+        }
         set_files_opened(self.catalog.files_opened());
         Ok(None)
+    }
+
+    fn record_probe_menu(&mut self) -> Option<CaptureCompleteResult> {
+        match capture_language::record_completion_at(
+            self.request.raw_text,
+            self.request.cursor,
+            Some(&self.policy),
+        ) {
+            None => None,
+            Some(capture_language::RecordCompletionClaim::Ref { .. }) => {
+                // `Ref` always has a `Note` intent in the healthy path above;
+                // a refused `+` still suppresses the task picker here.
+                let mut result =
+                    CaptureCompleteResult::empty(self.request.cursor);
+                result.query = Some(String::new());
+                Some(result)
+            }
+            Some(capture_language::RecordCompletionClaim::Tag {
+                query,
+                replacement,
+            }) => {
+                let dir = record_dir_for_cursor(
+                    self.request.raw_text,
+                    self.request.cursor,
+                    &self.policy,
+                )?;
+                let record_type =
+                    self.policy.usable_record_type_for_route(&dir).cloned()?;
+                let mut result =
+                    CaptureCompleteResult::empty(self.request.cursor);
+                result.context = Some(CompletionContext::RecordTag);
+                result.replacement = Replacement {
+                    start: replacement.0,
+                    end: replacement.1,
+                };
+                result.query = Some(query.clone());
+                let query_lower = query.to_lowercase();
+                let candidates = if "hide".starts_with(&query_lower)
+                    && query_lower != "hide"
+                    && !query.is_empty()
+                {
+                    let cursor_after = replacement.0 + "#hide".len();
+                    vec![RecordTagCandidate {
+                        replacement: "#hide".to_string(),
+                        title: "Hidden note".to_string(),
+                        cursor_after,
+                    }]
+                } else {
+                    Vec::new()
+                };
+                result.candidates = Candidates::RecordTag(candidates);
+                result.record = Some(RecordCompletionMeta {
+                    record_type: record_type.id,
+                    dir: record_type.dir,
+                    label: record_type.label,
+                    emoji: record_type.emoji,
+                    field: None,
+                    field_description: None,
+                    title: None,
+                    current: None,
+                    assist_version: Some(RECORD_ASSIST_VERSION),
+                    edit: None,
+                });
+                Some(result)
+            }
+            Some(capture_language::RecordCompletionClaim::NoMenu) => {
+                if let Some(result) = self.route_diagnostic_result() {
+                    return Some(result);
+                }
+                let mut result =
+                    CaptureCompleteResult::empty(self.request.cursor);
+                result.query = Some(String::new());
+                Some(result)
+            }
+        }
     }
 
     fn target_menu(
@@ -357,6 +483,258 @@ impl<'a> Session<'a> {
             assist_version: Some(RECORD_ASSIST_VERSION),
             edit: None,
         });
+        result
+    }
+
+    fn record_ref_menu(
+        &mut self,
+        intent: &RecordNoteIntent,
+        query: String,
+        replace: (usize, usize),
+    ) -> CaptureCompleteResult {
+        let Some(record_type) = self
+            .policy
+            .usable_record_type_for_route(&intent.dir)
+            .cloned()
+        else {
+            return CaptureCompleteResult::empty(self.request.cursor);
+        };
+        let config = crate::native::records::RecordsConfig {
+            types: vec![record_type.clone()],
+        };
+        let folder = self.catalog.folder(&intent.dir).clone();
+        let notes = folder.notes().to_vec();
+        let current_stem: Option<String> = match intent.action {
+            crate::native::capture_language::record::RecordAction::Update => {
+                intent.update_stem.clone()
+            }
+            crate::native::capture_language::record::RecordAction::Create => {
+                None
+            }
+        };
+        let current_group_key = current_stem.as_ref().and_then(|stem| {
+            match folder.lookup_stem(stem) {
+                crate::native::records::catalog::StemLookup::Exact(note) => {
+                    record_ref_group_for(&record_type, note)
+                        .map(|group| group.key)
+                }
+                _ => None,
+            }
+        });
+        let current_body_lower = current_stem.as_ref().and_then(|stem| {
+            let note = match folder.lookup_stem(stem) {
+                crate::native::records::catalog::StemLookup::Exact(note) => {
+                    note
+                }
+                _ => return None,
+            };
+            let path = self.catalog.vault_root().join(&note.relative_path);
+            std::fs::read_to_string(path)
+                .ok()
+                .map(|text| text.to_lowercase())
+        });
+        let walk_order = record_ref_walk_order(&record_type, &notes);
+        let mut ranked: Vec<(
+            u8,
+            bool,
+            usize,
+            String,
+            String,
+            RecordRefCandidate,
+        )> = Vec::new();
+        for note in &notes {
+            let Ok(target) = records::resolve_update_target(
+                &config,
+                &mut self.catalog,
+                &record_type.id,
+                &note.stem,
+            ) else {
+                continue;
+            };
+            if !super::super::capture_language::is_addressable_update_stem(
+                &target.stem,
+            ) {
+                continue;
+            }
+            if let Some(current) = current_stem.as_deref()
+                && current.eq_ignore_ascii_case(&target.stem)
+            {
+                continue;
+            }
+            let title = note.title.clone().unwrap_or_else(|| note.stem.clone());
+            let Some(tier) =
+                record_ref_match_tier(&query, &target.stem, &title)
+            else {
+                continue;
+            };
+            let status = record_type
+                .field("status")
+                .and_then(|field| indexed_field_display(field, note));
+            let fields = record_type
+                .fields
+                .iter()
+                .filter(|field| field.suggest)
+                .take(2)
+                .filter_map(|field| {
+                    indexed_field_display(field, note).map(|value| {
+                        RecordTargetField {
+                            key: field.key.clone(),
+                            label: field.label.clone(),
+                            value,
+                        }
+                    })
+                })
+                .collect::<Vec<_>>();
+            let group = record_ref_group_for(&record_type, note).unwrap_or(
+                RecordRefGroup {
+                    key: "all".to_string(),
+                    label: "All".to_string(),
+                },
+            );
+            let detail = record_type
+                .fields
+                .iter()
+                .find(|field| {
+                    field.suggest && matches!(field.kind, FieldKind::Text)
+                })
+                .and_then(|field| indexed_field_display(field, note));
+            let already_linked =
+                current_body_lower.as_ref().is_some_and(|body| {
+                    let needle = format!(
+                        "[[{}/{}",
+                        record_type.dir.to_lowercase(),
+                        target.stem.to_lowercase()
+                    );
+                    body.contains(&needle)
+                });
+            let replacement = format!("+{}", target.stem);
+            let cursor_after = replace.0 + replacement.len();
+            let same_group = current_group_key
+                .as_ref()
+                .is_some_and(|current| current == &group.key);
+            // Empty query lists the current record's group first, then walk
+            // order. Typed queries rank in tiers, with same-group ties
+            // first, then walk order.
+            let walk_index = walk_order
+                .iter()
+                .position(|stem| stem.eq_ignore_ascii_case(&target.stem))
+                .unwrap_or(usize::MAX);
+            ranked.push((
+                tier,
+                !same_group,
+                walk_index,
+                title.to_lowercase(),
+                target.stem.to_lowercase(),
+                RecordRefCandidate {
+                    replacement,
+                    stem: target.stem,
+                    title,
+                    status,
+                    fields,
+                    group,
+                    detail,
+                    already_linked,
+                    cursor_after,
+                    continuation: CandidateContinuation {
+                        cursor: cursor_after,
+                        next_missing_field: false,
+                    },
+                },
+            ));
+        }
+        ranked.sort_by(|left, right| {
+            left.0
+                .cmp(&right.0)
+                .then_with(|| left.1.cmp(&right.1))
+                .then_with(|| left.2.cmp(&right.2))
+                .then_with(|| left.3.cmp(&right.3))
+                .then_with(|| left.4.cmp(&right.4))
+        });
+        let mut result = CaptureCompleteResult::empty(self.request.cursor);
+        result.context = Some(CompletionContext::RecordRef);
+        result.replacement = Replacement {
+            start: replace.0,
+            end: replace.1,
+        };
+        result.query = Some(query);
+        result.candidates = Candidates::RecordRef(
+            ranked.into_iter().map(|row| row.5).collect(),
+        );
+        result.record = Some(RecordCompletionMeta {
+            record_type: record_type.id,
+            dir: record_type.dir.clone(),
+            label: format!(
+                "Link a {} · {}",
+                record_type.dir, record_type.label
+            ),
+            emoji: record_type.emoji,
+            field: None,
+            field_description: None,
+            title: None,
+            current: current_stem,
+            assist_version: Some(RECORD_ASSIST_VERSION),
+            edit: None,
+        });
+        // Never auto-apply and never emit a parent_task picker descriptor or
+        // a `,` continuation alias: record_ref rows live in the completion
+        // list (A9).
+        result.auto_apply = None;
+        result.picker = None;
+        result
+    }
+
+    fn record_tag_menu(
+        &mut self,
+        intent: &RecordNoteIntent,
+        query: String,
+        replace: (usize, usize),
+    ) -> CaptureCompleteResult {
+        let Some(record_type) = self
+            .policy
+            .usable_record_type_for_route(&intent.dir)
+            .cloned()
+        else {
+            return CaptureCompleteResult::empty(self.request.cursor);
+        };
+        let mut result = CaptureCompleteResult::empty(self.request.cursor);
+        result.context = Some(CompletionContext::RecordTag);
+        result.replacement = Replacement {
+            start: replace.0,
+            end: replace.1,
+        };
+        result.query = Some(query.clone());
+        // No task_type claim and no unique-prefix expansion. While the query
+        // prefixes `hide` but is not yet exactly `hide`, return one `#hide`
+        // utility row; otherwise return an empty success.
+        let query_lower = query.to_lowercase();
+        let candidates = if "hide".starts_with(&query_lower)
+            && query_lower != "hide"
+            && !query.is_empty()
+        {
+            let cursor_after = replace.0 + "#hide".len();
+            vec![RecordTagCandidate {
+                replacement: "#hide".to_string(),
+                title: "Hidden note".to_string(),
+                cursor_after,
+            }]
+        } else {
+            Vec::new()
+        };
+        result.candidates = Candidates::RecordTag(candidates);
+        result.record = Some(RecordCompletionMeta {
+            record_type: record_type.id,
+            dir: record_type.dir,
+            label: record_type.label,
+            emoji: record_type.emoji,
+            field: None,
+            field_description: None,
+            title: None,
+            current: None,
+            assist_version: Some(RECORD_ASSIST_VERSION),
+            edit: None,
+        });
+        result.auto_apply = None;
+        result.picker = None;
         result
     }
 
@@ -1643,6 +2021,162 @@ fn near_diagnostics(
             proposed: Some(hint.proposed.clone()),
         })
         .collect()
+}
+
+fn record_dir_for_cursor(
+    raw_text: &str,
+    cursor: usize,
+    policy: &RecordRoutePolicy,
+) -> Option<String> {
+    let draft = capture_language::split_capture_draft(raw_text);
+    let item = draft.items.iter().find(|item| {
+        item.lines
+            .iter()
+            .any(|line| cursor >= line.raw.start && cursor <= line.raw.end)
+    })?;
+    let parent = item.lines.first()?;
+    let text = parent.raw.text;
+    // Find an `@dir` route token in the parent line and keep it when the
+    // policy names a usable record album.
+    for token in text.split_whitespace() {
+        let token = token.trim_matches(|ch| matches!(ch, ',' | '.' | ';'));
+        let Some(rest) = token.strip_prefix('@') else {
+            continue;
+        };
+        let dir = rest.split('/').next().unwrap_or("").to_string();
+        if dir.is_empty() {
+            continue;
+        }
+        if policy.is_usable_record_route(&dir) {
+            return Some(dir);
+        }
+    }
+    None
+}
+
+fn record_ref_match_tier(query: &str, stem: &str, title: &str) -> Option<u8> {
+    if query.is_empty() {
+        return Some(0);
+    }
+    let query_lower = query.to_lowercase();
+    let stem_lower = stem.to_lowercase();
+    let title_lower = title.to_lowercase();
+    let slug =
+        crate::native::capture_language::selector_slug(title).to_lowercase();
+    let query_slug =
+        crate::native::capture_language::selector_slug(query).to_lowercase();
+    if query_lower == stem_lower
+        || query_lower == title_lower
+        || (!query_slug.is_empty() && query_slug == slug)
+    {
+        return Some(0);
+    }
+    let mut title_words = title_lower
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty());
+    if stem_lower.starts_with(&query_lower)
+        || title_lower.starts_with(&query_lower)
+        || (!query_slug.is_empty() && slug.starts_with(&query_slug))
+        || title_words.any(|word| word.starts_with(&query_lower))
+    {
+        return Some(1);
+    }
+    let alias = crate::native::albums::index::alias_text(title).to_lowercase();
+    if !query_lower.is_empty() && alias.starts_with(&query_lower) {
+        return Some(2);
+    }
+    if is_subsequence(&query_lower, &stem_lower)
+        || is_subsequence(&query_lower, &title_lower)
+    {
+        return Some(3);
+    }
+    None
+}
+
+fn is_subsequence(needle: &str, haystack: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let mut needle_chars = needle.chars();
+    let mut current = needle_chars.next();
+    for ch in haystack.chars() {
+        if Some(ch) == current {
+            current = needle_chars.next();
+            if current.is_none() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn record_ref_group_for(
+    record_type: &RecordType,
+    note: &IndexedRecord,
+) -> Option<RecordRefGroup> {
+    let field =
+        crate::native::albums::grouping::group_field(&record_type.fields)?;
+    let grouping_record =
+        crate::native::albums::grouping::GroupingRecord::from_indexed(note);
+    let Some(value) =
+        crate::native::albums::grouping::group_value(field, &grouping_record)
+    else {
+        return Some(RecordRefGroup {
+            key: "__needs__".to_string(),
+            label: "Needs".to_string(),
+        });
+    };
+    let label = match &field.kind {
+        FieldKind::Choices(choices) => choices
+            .iter()
+            .find(|choice| choice.value == value)
+            .map(|choice| choice.label.clone())
+            .unwrap_or_else(|| value.clone()),
+        _ => value.clone(),
+    };
+    Some(RecordRefGroup { key: value, label })
+}
+
+fn record_ref_walk_order(
+    record_type: &RecordType,
+    notes: &[IndexedRecord],
+) -> Vec<String> {
+    let field =
+        crate::native::albums::grouping::group_field(&record_type.fields);
+    let mut ordered: Vec<(usize, String, String, String)> = Vec::new();
+    for note in notes {
+        let group_order = field
+            .as_ref()
+            .and_then(|field| match &field.kind {
+                FieldKind::Choices(choices) => {
+                    let grouping = crate::native::albums::grouping::GroupingRecord::from_indexed(
+                        note,
+                    );
+                    crate::native::albums::grouping::group_value(
+                        field, &grouping,
+                    )
+                    .and_then(|value| {
+                        choices.iter().position(|choice| choice.value == value)
+                    })
+                }
+                _ => None,
+            })
+            .unwrap_or(usize::MAX);
+        let title = note.title.clone().unwrap_or_else(|| note.stem.clone());
+        ordered.push((
+            group_order,
+            title.to_lowercase(),
+            note.stem.to_lowercase(),
+            note.stem.clone(),
+        ));
+    }
+    ordered.sort_by(|left, right| {
+        left.0
+            .cmp(&right.0)
+            .then_with(|| left.1.cmp(&right.1))
+            .then_with(|| left.2.cmp(&right.2))
+    });
+    ordered.into_iter().map(|row| row.3).collect()
 }
 
 fn empty_entry(intent: &RecordNoteIntent) -> RecordParseEntry {

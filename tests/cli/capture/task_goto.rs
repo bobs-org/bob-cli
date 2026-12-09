@@ -334,7 +334,7 @@ fn capture_parse_goto_query_reports_incomplete_task_goto() {
             serde_json::from_str(stdout(&output).trim())
                 .expect("capture-parse JSON");
         assert_eq!(json["ok"], true);
-        assert_eq!(json["grammar"], 44);
+        assert_eq!(json["grammar"], 45);
         assert_eq!(json["mode"], "incomplete");
         assert_eq!(json["needs"], serde_json::json!(["task_goto"]));
         assert_eq!(json["body"], "");
@@ -428,7 +428,7 @@ fn capture_complete_goto_query_reports_task_goto_without_query() {
             serde_json::from_str(stdout(&output).trim())
                 .expect("capture-complete JSON");
         assert_eq!(json["ok"], true);
-        assert_eq!(json["grammar"], 44);
+        assert_eq!(json["grammar"], 45);
         assert_eq!(json["context"], "task_goto");
         assert_eq!(
             json["replacement"],

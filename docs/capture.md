@@ -7757,6 +7757,29 @@ canonical `@dir/stem` and continues through the ordinary missing-field
 request; authored parent text and bullets remain in place. Explicit-new
 `@dir/^stem` routes do not open this menu.
 
+With the caret on `+stem` in record note text, `record_ref` offers sibling
+records from the same album folder before `task_parent` ever runs. The
+current record is never offered. Rows reuse the `record_target` shape plus
+`group {key,label}` from `walk_by`, `detail` from the first suggested text
+field, and an `already_linked` badge (still selectable, computed from the
+current record body on updates). Accept inserts the compact `+stem` with the
+caret right after the stem and no trailing space; commit expands it to the
+titled wikilink. An empty query lists the current record's group first, then
+walk order; typed queries rank exact stem or title-slug, then stem or
+title-word prefix, then alias prefix, then subsequence, with same-group ties
+first, then walk order. A bare `+` opens with `initial_selection: "none"`;
+`record_ref` never auto-applies, emits no `parent_task` picker, and carries
+no `,` continuation alias.
+
+With the caret on a mid-line `#` in record note text, `record_tag` offers
+only the `#hide` utility row while the query prefixes `hide` without being
+exactly `hide`; every other query is an empty success with no task-type rows
+and no unique-prefix expansion. Create titles and field values open nothing.
+A first-level `- #` keeps the drawer menu until record sections land. A caret
+anywhere else in a claimed record item is an empty success and never falls
+through to `task_parent`, `task_type`, or the drawer probe; a broken album
+route returns the album diagnostic instead.
+
 Update field rows and named-value responses use the target note's snapshot.
 Field candidates may include a `current` display, and value responses include
 `record.current` for the selected field. Existing values do not count as
@@ -8191,7 +8214,7 @@ merge hand-off offer rows, omitted when empty) and `repaired_files[]`;
 ordinary items omit the empty fields. Merge-only offers get their own Pull-In
 copy (`Link “T” in place of “S”` / `Link “T” in place of N merged tasks`), and
 the CLI's dependent rows print titles from `consequences`.
-`capture-parse` and `capture-complete` report grammar revision 44. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
+`capture-parse` and `capture-complete` report grammar revision 45. Grammar 45 claims `record_ref` for `+` on record note text before `task_parent`, gives `,` its own `record_ref` alias id, and stops the task-type, `/`, and `=` relation menus from opening on record note text. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
 refuses an operator-only first-line body after an existing-task link start,
 teaching a glued later-start `+` for a single `++[N]` operator. Grammar 18
 treats trailing `+` after a bare start name as later-start timing (`=fix2+`,
@@ -10709,7 +10732,10 @@ destination, and wikilink heading. It never aliases at a line start; an
 item-start `\` handles the task-type menu as described above. A continuation line,
 a slash before existing title text, a doubled slash, or a position where
 `#` would not open a menu stays literal. A slash glued to a single-`@` album
-route stays literal (`@eat/` keeps the record route). A slash in a field
+route stays literal (`@eat/` keeps the record route). A mid-line `/` on
+record note text stays literal, because no `#` menu worth aliasing opens
+there any more; a first-level `- /` keeps today's behavior until record
+sections land. A slash in a field
 (Go To, the `=/` split, wikilink note paths, section and Pomodoro names) also
 stays literal. The notebook-section and album-route checks are the same two
 bounded vault reads described above. Whole-draft `/query` and `//query` are
@@ -10747,7 +10773,12 @@ glued to a complete `@route:id` / `@route^id` switches the separator instead.
 For example, `@cash,` becomes `@cash+`, `Buy milk ,` becomes `Buy milk +`, and
 `@cash+goog-exit,` becomes `@cash+goog-exit +`. Bob's completion grammar
 decides eligibility, so commas in prose and other picker contexts stay
-literal. The caret stays just past the inserted sigil or plus.
+literal. The caret stays just past the inserted sigil or plus. On record note
+text `,` never yields `parent_task`: after whitespace it becomes `+` with the
+`record_ref` alias id (`on a record note`) where the record probe claims
+`record_ref` at the swapped position. Glued commas (`hello,`, `+stem,`) stay
+literal, `@album,` is unchanged, the `record_ref` list carries no `,`
+continuation alias, and the tip reads "link a record".
 
 Typing `-` or `.` inside an `x=` past token aliases `~` where the swapped text
 opens the `pomodoro_past_segment` picker: `x=-` becomes `x=~`, `x=2-`
@@ -10784,7 +10815,8 @@ only: `bob capture` and `bob capture-parse` keep the literal text.
 Typing `=` after a space or tab aliases `~` only where a bare `~` would open
 the Links To relation picker. It stays literal at a line or bullet-body start,
 glued to a word, inside an unclosed backtick span, or inside a wikilink. For
-example, `Fix it =` becomes `Fix it ~`, while `Fix it -` stays literal.
+example, `Fix it =` becomes `Fix it ~`, while `Fix it -` stays literal. On
+record note text `=` never aliases `~`.
 
 Typing `=` after a bare `~` flips it to `~~` (Linked From), and `~~=` flips it
 back to `~` only where the result opens an empty Links To target. The past-session

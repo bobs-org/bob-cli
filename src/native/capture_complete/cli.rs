@@ -319,8 +319,8 @@ own `%`, `#`, `@`, `~`, URLs, and `((` before task pickers. A local \
 Record parse objects and record completion metadata advertise \
 `assist_version: 1` when this named-field contract is present.\n\n\
 Every success response reports \
-`grammar: 44` while `schema_version` stays 1; an empty bare `#` or `%` \
-query, an empty `=*` merge source, or an empty drawer query after `@route+id#`, adds \
+`grammar: 45` while `schema_version` stays 1; an empty bare `#` or `%` \
+query, an empty `=*` merge source, an empty drawer query after `@route+id#`, or a bare `+` on record note text, adds \
 `initial_selection: \"none\"`. \
 A solo leading `:` token \
 completes `task_link`: every linkable open task (Ready, Blocked, Next, In \

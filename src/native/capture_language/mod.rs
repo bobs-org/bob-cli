@@ -110,7 +110,10 @@ mod type_marker;
 /// `/` never aliases at a line start.
 /// Revision 44 admits `+stem` record refs in record note text; previously
 /// a `+` token there was `record_marker_unsupported`.
-pub(crate) const GRAMMAR_REVISION: u32 = 44;
+/// Revision 45 claims `record_ref` for `+` on record note text before
+/// `task_parent`, gives `,` its own `record_ref` alias id, and stops the
+/// task-type, `/`, and `=` relation menus from opening on record note text.
+pub(crate) const GRAMMAR_REVISION: u32 = 45;
 
 #[cfg(test)]
 mod tests;
@@ -307,6 +310,8 @@ pub(crate) use self::record::BANK_HOLDS_NO_TASKS_CODE;
 pub(crate) use self::record::RECORD_ASSIST_VERSION;
 pub(crate) use self::record::RECORD_DISCOVERY_INCOMPLETE_CODE;
 pub(crate) use self::record::ROOT_HOLDS_NO_TASKS_CODE;
+pub(crate) use self::record_ref::record_completion_at;
+pub(crate) use self::record_ref::RecordCompletionClaim;
 pub(crate) use self::rewrite::bullet_sigil_may_need_notebook_policy;
 pub(crate) use self::rewrite::drawer_marker_may_need_notebook_policy;
 pub(crate) use self::rewrite::req_marker_may_need_notebook_policy;

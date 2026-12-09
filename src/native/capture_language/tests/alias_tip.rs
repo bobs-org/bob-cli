@@ -45,9 +45,61 @@ fn every_alias_id_has_a_stamped_forward_fixture() {
         assert_eq!(assert_alias_applied(raw, &rewrite), *id, "{raw:?}");
         seen.insert(id.code());
     }
+    // `record_ref` needs a record policy, so its forward fixture runs with
+    // an album policy instead of the default no-policy rewrite, and its tip
+    // is proved with the same policy (the default no-policy tip would prove
+    // `parent_task` instead).
+    {
+        let policy = test_record_policy();
+        let policies = RewritePolicies {
+            notebook: None,
+            record: Some(&policy),
+        };
+        let raw = "@eat/nagi\n- note ,";
+        let rewrite = rewrite_draft_with(raw, Some(raw.len()), policies);
+        assert_eq!(
+            rewrite.rule,
+            Some(RewriteRule::ExpandSigilAlias),
+            "{raw:?}"
+        );
+        let stamp = rewrite.alias.as_ref().expect("record_ref stamp");
+        assert_eq!(stamp.id, AliasId::RecordRef, "{raw:?}");
+        let cursor = rewrite.cursor.expect("record_ref cursor");
+        let tip = sigil_alias_tip_with(&rewrite.text, cursor, policies)
+            .expect("record_ref tip");
+        assert_eq!(tip.id, AliasId::RecordRef, "{raw:?}");
+        assert_eq!(tip.sigil, '+', "{raw:?}");
+        assert!(tip.keys.contains(&",".to_string()), "{raw:?}: {tip:?}");
+        assert_eq!(tip.range, (cursor - 1, cursor), "{raw:?}");
+        seen.insert(AliasId::RecordRef.code());
+    }
     for id in AliasId::ALL {
         assert!(seen.contains(id.code()), "no forward fixture for {id:?}");
     }
+}
+
+fn test_record_policy() -> RecordRoutePolicy {
+    RecordRoutePolicy::absent().insert_route(
+        "eat".to_owned(),
+        PerRouteDecision::AlbumValid {
+            record_type: crate::native::records::schema::RecordType {
+                id: "restaurant".to_string(),
+                dir: "eat".to_string(),
+                label: "Restaurant".to_string(),
+                emoji: None,
+                parent: None,
+                dated_notes: false,
+                fields: Vec::new(),
+                legacy: Vec::new(),
+            },
+            album: AlbumRouteMeta {
+                stem: "eat".to_string(),
+                title: "Eat".to_string(),
+                owner: None,
+                breadcrumb: Vec::new(),
+            },
+        },
+    )
 }
 
 #[test]
@@ -84,6 +136,7 @@ fn the_tipped_classification_matches_the_v1_lessons() {
             "move_bullet_caret",
             "move_bullet_colon",
             "parent_task",
+            "record_ref",
             "relation",
             "dependency",
             "blocked_task",

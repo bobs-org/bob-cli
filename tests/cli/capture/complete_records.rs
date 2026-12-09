@@ -182,7 +182,7 @@ fn capture_complete_record_route_offers_new_restaurant() {
     assert_success(&output);
     let json = json_output(&output);
     assert_eq!(json["ok"], true);
-    assert_eq!(json["grammar"], 44);
+    assert_eq!(json["grammar"], 45);
     assert_eq!(json["context"], "route");
     let eat = json["candidates"]
         .as_array()
@@ -695,4 +695,74 @@ fn update_completion_title_is_stored_not_parent_note() {
     assert_success(&output);
     let json = json_output(&output);
     assert_eq!(json["record"]["title"], "Nagi", "stored title: {json}");
+}
+
+#[test]
+fn record_ref_plus_opens_before_task_parent() {
+    let (_temp, vault, config) = fixture();
+    let draft = "@eat/nagi\n- complements +";
+    let output = complete(&vault, &config, draft.len(), draft, &[]);
+    assert_success(&output);
+    let json = json_output(&output);
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["grammar"], 45);
+    assert_eq!(json["context"], "record_ref", "{json}");
+    assert_eq!(json["query"], "");
+    assert_eq!(json["initial_selection"], "none");
+    assert!(json["picker"].is_null(), "{json}");
+    assert!(json["auto_apply"].is_null(), "{json}");
+    let rows = json["candidates"].as_array().expect("candidates");
+    assert!(!rows.is_empty(), "{json}");
+    for row in rows {
+        assert!(row["replacement"].as_str().unwrap().starts_with('+'), "{row}");
+        assert!(!row["replacement"].as_str().unwrap().contains(' '), "{row}");
+    }
+    assert!(
+        rows.iter().all(|row| row["stem"] != "nagi"),
+        "current excluded: {json}"
+    );
+}
+
+#[test]
+fn record_ref_typed_query_ranks_exact_first() {
+    let (_temp, vault, config) = fixture();
+    let draft = "@eat/nagi\n- see +west_1";
+    let output = complete(&vault, &config, draft.len(), draft, &[]);
+    assert_success(&output);
+    let json = json_output(&output);
+    assert_eq!(json["context"], "record_ref", "{json}");
+    let rows = json["candidates"].as_array().expect("candidates");
+    assert!(!rows.is_empty());
+    assert_eq!(rows[0]["stem"], "west_1", "{json}");
+}
+
+#[test]
+fn record_tag_hide_row_and_no_task_type() {
+    let (_temp, vault, config) = fixture();
+    let draft = "@eat/nagi\n- note #hi";
+    let output = complete(&vault, &config, draft.len(), draft, &[]);
+    assert_success(&output);
+    let json = json_output(&output);
+    assert_eq!(json["context"], "record_tag", "{json}");
+    let rows = json["candidates"].as_array().expect("candidates");
+    assert_eq!(rows.len(), 1, "{json}");
+    assert_eq!(rows[0]["replacement"], "#hide");
+}
+
+#[test]
+fn record_note_gap_is_empty_and_stale_safe() {
+    let (_temp, vault, config) = fixture();
+    let draft = "@eat/nagi\n- just a note";
+    let output = complete(&vault, &config, draft.len(), draft, &[]);
+    assert_success(&output);
+    let json = json_output(&output);
+    // Empty success on plain note text: no picker, no auto-apply, never a
+    // task menu. The empty result carries no stale-unsafe continuation.
+    assert!(json["picker"].is_null(), "{json}");
+    assert!(json["auto_apply"].is_null(), "{json}");
+    assert!(
+        json["context"].is_null()
+            || json["context"] == "record_tag",
+        "{json}"
+    );
 }

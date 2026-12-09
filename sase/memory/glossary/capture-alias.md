@@ -28,13 +28,18 @@ key. The aliases:
   wherever Depends On opens (`Buy milk @foo:bar .` → `Buy milk @foo:bar &`;
   `Buy milk .` stays `@`).
 - `,` → `+` wherever the Parent Task picker would open (`@cash,` → `@cash+`); glued to a
-  complete `@route+id` target, it inserts ` +` for the next pick.
+  complete `@route+id` target, it inserts ` +` for the next pick. On record note text
+  `,` never yields `parent_task`: after whitespace it becomes `+` with id `record_ref`
+  where the record probe claims `record_ref` at the swapped position. Glued commas
+  (`hello,`, `+stem,`) stay literal, `@album,` is unchanged, and the `record_ref` list
+  carries no `,` continuation alias.
 - `/` → `#` wherever a `#` menu would open (task type, section, Pomodoro name,
   wikilink heading, and the rest), except at an empty task-item start. A first-level
   notebook section bullet can still use `/` where the section menu opens. Glued to a
   word or after another `/`, it stays literal; `/` also stays literal where it is
   already field text (`=/`, `[[folder/`) and right after an album route (`@eat/` is
-  the record route; type `#` for the section menu). As a whole draft, `/` opens Go To
+  the record route; type `#` for the section menu). A mid-line `/` on record note text
+  stays literal. As a whole draft, `/` opens Go To
   Tasks and `//` opens Go To Notes; those are picker actions, not sigil aliases.
 - `\` → `#` at an empty item start wherever a bare `#` opens the task-type
   picker (type leads). Only spaces or tabs may follow it on that
@@ -44,7 +49,8 @@ key. The aliases:
   word, or after another `\`.
 - `-` or `.` → `~` inside an `x=` past token (`x=2-` → `x=2~`, `x=build1.` → `x=build1~`); a spaced `-` or `.` keeps its other meaning.
 - `=` → `~` after a space or tab where the Links To relation picker would open, while
-  `~=` / `~~=` flip to `~~` / `~` ([[decisions:relation-equals-alias-and-flips]]).
+  `~=` / `~~=` flip to `~~` / `~` ([[decisions:relation-equals-alias-and-flips]]). On
+  record note text `=` never aliases `~`.
 - `x` / `s` → `!` / `*` (complete / park) when the lowercase letter ends a close
   selection: `xx` → `x!`, `+2 xs` → `+2 x*`, `2xx` → `2x!`, `@r:id=xx` → `@r:id=x!`.
 - `.` → `*` as the first token of a first-level Work Log bullet under `x` / `x=`

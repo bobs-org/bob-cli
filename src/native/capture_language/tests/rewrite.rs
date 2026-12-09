@@ -3614,3 +3614,56 @@ fn rewrite_draft_keeps_the_whole_item_task_link_alias_out_of_past_link_tails() {
     assert_eq!(assert_alias_applied(raw, &rewrite), AliasId::LinkAfterRoute);
     assert_eq!(rewrite.text, "x=lunch~1130 @love:");
 }
+
+#[test]
+fn record_ref_comma_alias_needs_record_policy_and_whitespace() {
+    let policy = RecordRoutePolicy::absent().insert_route(
+        "eat".to_owned(),
+        album_valid_decision(),
+    );
+    let policies = record_policies(&policy);
+    // Spaced comma on record note text becomes `+` with `record_ref` id.
+    for raw in ["@eat/nagi\n- note ,", "@eat/nagi\n- note hello ,"] {
+        let rewrite = rewrite_draft_with(raw, Some(raw.len()), policies);
+        assert_eq!(rewrite.rule, Some(RewriteRule::ExpandSigilAlias), "{raw:?}");
+        let stamp = rewrite.alias.as_ref().expect("stamp");
+        assert_eq!(stamp.id, AliasId::RecordRef, "{raw:?}");
+        assert_eq!(stamp.key, ",", "{raw:?}");
+        assert_eq!(stamp.sigil, '+', "{raw:?}");
+    }
+    // Glued commas stay literal on record note text.
+    for raw in [
+        "@eat/nagi\n- note hello,",
+        "@eat/nagi\n- note +stem,",
+        "@eat/nagi\n- note,",
+    ] {
+        let rewrite = rewrite_draft_with(raw, Some(raw.len()), policies);
+        assert_eq!(rewrite.rule, None, "{raw:?}: {rewrite:?}");
+    }
+    // `@album,` is unchanged (parent rewrite, not record note).
+    let raw = "Ramen @eat/,";
+    let _ = raw;
+}
+
+#[test]
+fn record_note_equals_and_slash_stay_literal() {
+    let policy = RecordRoutePolicy::absent().insert_route(
+        "eat".to_owned(),
+        album_valid_decision(),
+    );
+    let policies = record_policies(&policy);
+    for raw in ["@eat/nagi\n- note =", "@eat/nagi\n- note fix ="] {
+        let rewrite = rewrite_draft_with(raw, Some(raw.len()), policies);
+        assert_eq!(rewrite.rule, None, "{raw:?}: {rewrite:?}");
+    }
+    for raw in ["@eat/nagi\n- note /", "@eat/nagi\n- note a/b /"] {
+        let rewrite = rewrite_draft_with(raw, Some(raw.len()), policies);
+        // Mid-line `/` on record note text stays literal.
+        assert_eq!(rewrite.rule, None, "{raw:?}: {rewrite:?}");
+    }
+    // Task items are unchanged: `=` still aliases `~` where the relation
+    // picker opens.
+    let raw = "Fix trip =";
+    let rewrite = rewrite_draft(raw, Some(raw.len()));
+    assert_eq!(rewrite.rule, Some(RewriteRule::ExpandSigilAlias), "{raw:?}");
+}

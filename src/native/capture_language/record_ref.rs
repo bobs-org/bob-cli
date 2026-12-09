@@ -4,9 +4,13 @@
 //! completion, and rewrite all reuse the same token stream. Resolution
 //! consumes one album [`FolderIndex`] snapshot per transaction.
 
+use super::draft::{
+    classify_authored_line_capped, AuthoredLineClass, TWO_LEVEL_CAP,
+};
 use super::editor_model::{
     Diagnostic, DiagnosticRewrite, Severity, Span, SpanKind,
 };
+use super::model::AuthoredDepth;
 use super::record::{
     is_addressable_update_stem, RecordAction, RecordClaim, RecordNoteIntent,
     RecordNoteLine,
@@ -502,6 +506,310 @@ pub(crate) fn first_resolution_refusal(
     hits: &[RecordRefHit],
 ) -> Option<Diagnostic> {
     hits.iter().find_map(hit_diagnostic)
+}
+
+/// Record-aware lexical claim for completion and rewrite (no vault I/O).
+///
+/// Returns `None` when the caret is not on a claimed record item, so other
+/// completion claims run as usual. Returns `Some` for any caret inside a
+/// claimed record item (except a first-level bullet-start `#`/`/`, which
+/// stays with the drawer probe until record-section-bullets): `Ref` for a
+/// `+` ref token, `Tag` for a mid-line `#` token, and `NoMenu` for anything
+/// else in record note text, titles, and field values so the wrong menus
+/// (task-type, `/`, `=` relations, task-parent) never open there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RecordCompletionClaim {
+    Ref {
+        query: String,
+        replacement: (usize, usize),
+    },
+    Tag {
+        query: String,
+        replacement: (usize, usize),
+    },
+    NoMenu,
+}
+
+pub(crate) fn record_completion_at(
+    raw_text: &str,
+    cursor: usize,
+    policy: Option<&super::record::RecordRoutePolicy>,
+) -> Option<RecordCompletionClaim> {
+    let policy = policy?;
+    if cursor > raw_text.len() || !raw_text.is_char_boundary(cursor) {
+        return None;
+    }
+    let draft = super::draft::split_capture_draft(raw_text);
+    let item = draft.items.iter().find(|item| {
+        item.lines
+            .iter()
+            .any(|line| cursor >= line.raw.start && cursor <= line.raw.end)
+    })?;
+    let claim = super::record::classify_record_item(item, Some(policy))?;
+    let intent = match claim {
+        super::record::RecordClaim::Note(intent) => intent,
+        super::record::RecordClaim::Refused { code, span, .. } => {
+            // A `#TYPE` marker refusal on a claimed record item still owns
+            // the caret for completion: mid-line `#` offers `#hide` (or an
+            // empty `record_tag`), and every other marker is an empty
+            // success so the wrong menus never open. Route errors stay with
+            // the album diagnostic path (`None` here).
+            if code == super::record::RECORD_MARKER_UNSUPPORTED_CODE {
+                if let Some((start, end)) = span
+                    && start <= cursor
+                    && cursor <= end
+                    && raw_text.get(start..start + 1) == Some("#")
+                {
+                    let query = raw_text
+                        .get(start + 1..cursor)
+                        .unwrap_or("")
+                        .to_string();
+                    return Some(RecordCompletionClaim::Tag {
+                        query,
+                        replacement: (start, end),
+                    });
+                }
+                return Some(RecordCompletionClaim::NoMenu);
+            }
+            return None;
+        }
+    };
+    // First-level bullet-start `#`/`/` keeps today's drawer probe until
+    // record-section-bullets replaces it. Never claim it here.
+    if bullet_start_hash_or_slash_at(raw_text, cursor) {
+        return None;
+    }
+    // Create titles and field values open nothing.
+    if let Some(range) = intent.title_range
+        && matches!(intent.action, super::record::RecordAction::Create)
+        && range.0 <= cursor
+        && cursor <= range.1
+    {
+        return Some(RecordCompletionClaim::NoMenu);
+    }
+    for input in &intent.fields {
+        let colon_end = input.key_range.1 + 2;
+        let in_value = cursor >= colon_end.min(input.value_range.0)
+            && cursor <= input.value_range.1.max(colon_end);
+        if in_value {
+            return Some(RecordCompletionClaim::NoMenu);
+        }
+    }
+    // `+` ref tokens (including in-title/unsupported/cross-album spellings,
+    // which are empty successes so the wrong menus never open).
+    let tokens = scan_record_refs(raw_text, &regions_for_intent(&intent));
+    if let Some(token) = tokens
+        .iter()
+        .find(|token| token.range.0 <= cursor && cursor <= token.range.1)
+    {
+        match token.kind {
+            RecordRefLexKind::Ref => {
+                let query = raw_text
+                    .get(token.range.0 + 1..cursor)
+                    .unwrap_or("")
+                    .to_string();
+                return Some(RecordCompletionClaim::Ref {
+                    query,
+                    replacement: token.range,
+                });
+            }
+            _ => return Some(RecordCompletionClaim::NoMenu),
+        }
+    }
+    // A bare `+` (no stem yet) still opens the `record_ref` list with an
+    // empty query, so an accept never submits on the same Return.
+    if let Some((query, replacement)) = bare_plus_at(raw_text, cursor, &intent)
+    {
+        return Some(RecordCompletionClaim::Ref { query, replacement });
+    }
+    // Mid-line `#` tokens in note text (bullet-start already exempted).
+    if let Some((query, replacement)) = hash_token_at(raw_text, cursor, &intent)
+    {
+        return Some(RecordCompletionClaim::Tag { query, replacement });
+    }
+    // Anything else inside a claimed record item never falls through to the
+    // task menus: note text gaps, create titles, and field bullets are all
+    // empty successes. The route, field-key, and value menus already
+    // claimed their positions before this probe runs.
+    if item.start <= cursor && cursor <= item.end {
+        return Some(RecordCompletionClaim::NoMenu);
+    }
+    None
+}
+
+fn bullet_start_hash_or_slash_at(raw_text: &str, cursor: usize) -> bool {
+    let draft = super::draft::split_capture_draft(raw_text);
+    let Some((_item, line_index, line)) = draft.items.iter().find_map(|item| {
+        item.lines
+            .iter()
+            .enumerate()
+            .find(|(_, line)| {
+                cursor >= line.raw.start && cursor <= line.raw.end
+            })
+            .map(|(line_index, line)| (item, line_index, line.raw))
+    }) else {
+        return false;
+    };
+    if line_index == 0 {
+        return false;
+    }
+    let authored = match classify_authored_line_capped(line, TWO_LEVEL_CAP) {
+        AuthoredLineClass::Item(authored) => authored,
+        _ => return false,
+    };
+    if authored.depth != AuthoredDepth::FIRST {
+        return false;
+    }
+    let body = authored.body;
+    let Some(first) = body.chars().next() else {
+        return false;
+    };
+    if first != '#' && first != '/' {
+        return false;
+    }
+    let body_start = authored.body_start;
+    // The `#`/`/` itself is outside the record probe: the caret anywhere on
+    // the leading selector (sigil through its word) stays with the drawer.
+    let mut end = body_start + first.len_utf8();
+    for (relative, ch) in body[first.len_utf8()..].char_indices() {
+        if ch.is_alphanumeric()
+            || ch == '_'
+            || ch == '-'
+            || ch == '"'
+            || ch == '\u{201c}'
+        {
+            end = body_start + first.len_utf8() + relative + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    body_start <= cursor && cursor <= end.max(body_start + 1)
+}
+
+fn bare_plus_at(
+    raw_text: &str,
+    cursor: usize,
+    intent: &super::record::RecordNoteIntent,
+) -> Option<(String, (usize, usize))> {
+    if cursor == 0 {
+        return None;
+    }
+    let plus_at = cursor.checked_sub(1)?;
+    if raw_text.get(plus_at..cursor) != Some("+") {
+        return None;
+    }
+    let regions = regions_for_intent(intent)
+        .into_iter()
+        .filter(|region| {
+            matches!(region.placement, RecordRefPlacement::NoteText)
+        })
+        .collect::<Vec<_>>();
+    for region in &regions {
+        if plus_at < region.base || plus_at >= region.base + region.text.len() {
+            continue;
+        }
+        let relative = plus_at - region.base;
+        let text = &region.text;
+        if !text.is_char_boundary(relative)
+            || !text.is_char_boundary(relative + 1)
+        {
+            continue;
+        }
+        if escaped_plus_at(text, relative) || !is_left_boundary(text, relative)
+        {
+            continue;
+        }
+        if is_protected(raw_text, text, region.base, relative, relative + 1) {
+            continue;
+        }
+        // A `+` followed by a stem char is part of a `+stem` token, which the
+        // token scan above already claimed. Only a bare `+` (end of text,
+        // whitespace, or punctuation) opens the empty list here.
+        if let Some(next) = text[relative + 1..].chars().next()
+            && is_stem_char(next)
+        {
+            continue;
+        }
+        return Some((String::new(), (plus_at, cursor)));
+    }
+    None
+}
+
+fn hash_token_at(
+    raw_text: &str,
+    cursor: usize,
+    intent: &super::record::RecordNoteIntent,
+) -> Option<(String, (usize, usize))> {
+    let regions = regions_for_intent(intent)
+        .into_iter()
+        .filter(|region| {
+            matches!(region.placement, RecordRefPlacement::NoteText)
+        })
+        .collect::<Vec<_>>();
+    for region in &regions {
+        let text = &region.text;
+        let mut index = 0usize;
+        while index < text.len() {
+            let Some(ch) = text[index..].chars().next() else {
+                break;
+            };
+            let ch_len = ch.len_utf8();
+            if ch != '#' {
+                index += ch_len;
+                continue;
+            }
+            if escaped_hash_at(text, index)
+                || !is_hash_left_boundary(text, index)
+            {
+                index += ch_len;
+                continue;
+            }
+            let abs_hash = region.base + index;
+            if is_protected_markup_range(raw_text, abs_hash, abs_hash + ch_len)
+            {
+                index += ch_len;
+                continue;
+            }
+            let mut stem_end = index + ch_len;
+            for (relative, next) in text[index + ch_len..].char_indices() {
+                if next.is_alphanumeric() || next == '_' || next == '-' {
+                    stem_end = index + ch_len + relative + next.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            let abs_start = region.base + index;
+            let abs_end = region.base + stem_end;
+            if abs_start <= cursor && cursor <= abs_end {
+                let query = raw_text
+                    .get(abs_start + 1..cursor)
+                    .unwrap_or("")
+                    .to_string();
+                return Some((query, (abs_start, abs_end)));
+            }
+            index = stem_end.max(index + ch_len);
+        }
+    }
+    None
+}
+
+fn escaped_hash_at(text: &str, hash_at: usize) -> bool {
+    let mut slashes = 0usize;
+    let mut cursor = hash_at;
+    while cursor > 0 && text.as_bytes()[cursor - 1] == b'\\' {
+        slashes += 1;
+        cursor -= 1;
+    }
+    slashes % 2 == 1
+}
+
+fn is_hash_left_boundary(text: &str, hash_at: usize) -> bool {
+    if hash_at == 0 {
+        return true;
+    }
+    text[..hash_at].chars().next_back().is_none_or(|previous| {
+        previous.is_whitespace() || matches!(previous, '(' | '[' | '{')
+    })
 }
 
 pub(crate) fn hit_diagnostic(hit: &RecordRefHit) -> Option<Diagnostic> {

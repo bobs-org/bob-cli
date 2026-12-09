@@ -1177,6 +1177,8 @@ pub(crate) fn shell_completion(
         | CompletionContext::WikilinkTask
         | CompletionContext::WorkLog
         | CompletionContext::RecordTarget
+        | CompletionContext::RecordRef
+        | CompletionContext::RecordTag
         | CompletionContext::RecordField
         | CompletionContext::RecordValue => return Ok(None),
     }

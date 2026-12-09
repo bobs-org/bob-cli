@@ -1211,11 +1211,44 @@ pub(super) struct PomodoroNameCandidate {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct RecordRefGroup {
+    pub(super) key: String,
+    pub(super) label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct RecordRefCandidate {
+    pub(super) replacement: String,
+    pub(super) stem: String,
+    pub(super) title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) status: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) fields: Vec<RecordTargetField>,
+    pub(super) group: RecordRefGroup,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) detail: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub(super) already_linked: bool,
+    pub(super) cursor_after: usize,
+    pub(super) continuation: CandidateContinuation,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct RecordTagCandidate {
+    pub(super) replacement: String,
+    pub(super) title: String,
+    pub(super) cursor_after: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub(super) enum Candidates {
     Route(Vec<RouteCandidate>),
     Section(Vec<SectionMenuRow>),
     RecordTarget(Vec<RecordTargetCandidate>),
+    RecordRef(Vec<RecordRefCandidate>),
+    RecordTag(Vec<RecordTagCandidate>),
     RecordField(Vec<RecordFieldCandidate>),
     RecordValue(Vec<RecordValueCandidate>),
     Task(Vec<TaskCandidate>),
@@ -1305,6 +1338,8 @@ impl Candidates {
             Self::Route(items) => items.len(),
             Self::Section(items) => items.len(),
             Self::RecordTarget(items) => items.len(),
+            Self::RecordRef(items) => items.len(),
+            Self::RecordTag(items) => items.len(),
             Self::RecordField(items) => items.len(),
             Self::RecordValue(items) => items.len(),
             Self::Task(items) => items.len(),
