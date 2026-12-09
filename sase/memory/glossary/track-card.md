@@ -17,9 +17,9 @@ the Add description ghost only when the Schema Card can edit it. See
 ancestor crumbs back to the parent track, and an empty track teaches how to fill it.
 One provenance slot reads Generated, or says truthfully that the
 page needs a refresh, is refreshing, could not refresh, or was edited by hand
-(with Restore). Records (nesting a section per subtrack on a chapter), Tracks,
-and read-only Properties cabinets stack above the field-walk rail at the
-card's floor. `=` opens the album Schema Card at this track's own choice (its
+(with Restore). Tracks, Outline (sections and records only, with per-record
+note counts), and read-only Properties cabinets stack above the field-walk
+rail at the card's floor. `=` opens the album Schema Card at this track's own choice (its
 field in view); `＋ <noun>`
 copies a capture draft seeded with this choice. For a nested choice, ancestor
 crumbs lead to parent tracks, and the walk rail's `↑` opens its parent while
