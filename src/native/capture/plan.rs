@@ -419,12 +419,10 @@ fn plan_capture_batch_inner(
         let has_prose_task = parsed_items
             .iter()
             .any(|item| is_prose_guarded_task_kind(&item.parsed.kind));
-        if has_prose_task {
-            if let Some(error) =
-                prose_task_home_refusal(&request.bob_dir, route)
-            {
-                return Err(error);
-            }
+        if has_prose_task
+            && let Some(error) = prose_task_home_refusal(&request.bob_dir, route)
+        {
+            return Err(error);
         }
     }
     if let Some(global) = parsed_draft.global.as_ref() {
@@ -451,12 +449,11 @@ fn plan_capture_batch_inner(
             item.parsed.route.is_none()
                 && is_prose_guarded_task_kind(&item.parsed.kind)
         });
-        if inherits_prose_task {
-            if let Some(error) =
+        if inherits_prose_task
+            && let Some(error) =
                 prose_task_home_refusal(&request.bob_dir, &global.route)
-            {
-                return Err(error);
-            }
+        {
+            return Err(error);
         }
     }
     let gmail_context = parsed_items
@@ -3410,12 +3407,10 @@ fn plan_capture_item_inner(
         if let Some(error) = root_task_home_refusal(route) {
             return Err(error);
         }
-        if is_prose_guarded_task_kind(&parsed_item.parsed.kind) {
-            if let Some(error) =
-                prose_task_home_refusal(&request.bob_dir, route)
-            {
-                return Err(error);
-            }
+        if is_prose_guarded_task_kind(&parsed_item.parsed.kind)
+            && let Some(error) = prose_task_home_refusal(&request.bob_dir, route)
+        {
+            return Err(error);
         }
     }
     if matches!(
