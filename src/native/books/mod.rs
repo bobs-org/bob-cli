@@ -10,6 +10,9 @@ pub(crate) mod outline;
 // The guarded execution phase consumes these production adapters.
 #[allow(dead_code)]
 pub(crate) mod pending;
+// The execute phase consumes the birth plan; unit tests cover it here.
+#[allow(dead_code)]
+pub(crate) mod plan;
 pub(crate) mod request;
 pub(crate) mod schema;
 pub(crate) mod sources;

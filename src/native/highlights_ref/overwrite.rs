@@ -1293,6 +1293,11 @@ fn body_has_authored_prose(
 ) -> Result<bool, CommandError> {
     let normalize = |body: &str| -> Result<String, CommandError> {
         let mut normalized = note::replace_managed_region(body, "")?;
+        // Catalog-only content is never authored prose: neutralize the
+        // bob-owned `## Chapters` span on both sides before comparing.
+        normalized = crate::native::books::plan::strip_book_chapters_for_prose(
+            &normalized,
+        );
         let mut lines =
             normalized.lines().map(str::to_string).collect::<Vec<_>>();
         let audio_line = audio_path
@@ -2215,6 +2220,24 @@ mod tests {
         assert!(!body_has_authored_prose(&old, generated, None).unwrap());
         let authored = old.replace("# Paper", "# Paper\n\nMy notes");
         assert!(body_has_authored_prose(&authored, generated, None).unwrap());
+    }
+
+    #[test]
+    fn prose_comparison_ignores_the_owned_chapters_catalog() {
+        let generated = "\n# Book\n\n- [ ] #task #ref [[lib/books/book.pdf]] #hide ^ref\n\n## Highlights\n\n<!-- highlights:begin -->\n\n<!-- highlights:end -->\n\n## Chapters\n\n> [!chapters]+ Chapters\n> - [[#^ch-01|Chapter 1]]\n";
+        let catalog_only = generated.to_string();
+        assert!(
+            !body_has_authored_prose(&catalog_only, generated, None).unwrap()
+        );
+        let authored = catalog_only.replace("# Book", "# Book\n\nMy synthesis");
+        assert!(body_has_authored_prose(&authored, generated, None).unwrap());
+        // An authored same-name heading without the callout signature
+        // still counts as prose; fenced managed-looking examples do too.
+        let same_name = generated.replace(
+            "## Chapters\n\n> [!chapters]+ Chapters",
+            "## Chapters\n\nMy hand-written reading log.",
+        );
+        assert!(body_has_authored_prose(&same_name, generated, None).unwrap());
     }
 
     #[test]

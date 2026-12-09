@@ -13,6 +13,7 @@ fn test_metadata(audio: Option<&str>) -> PipelineMetadata {
         audio: audio.map(str::to_string),
         birth_lineage: None,
         source_markdown: None,
+        source_chapters: None,
     }
 }
 

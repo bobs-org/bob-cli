@@ -246,6 +246,55 @@ pub(crate) fn plan_catalogs(
     CatalogPlan { hosts: plans }
 }
 
+/// Why a parent catalog cannot be staged for a new child project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ParentCatalogFailure {
+    /// The parent has no plannable host (missing or not an area/project).
+    Missing,
+    /// The parent's generated catalog is damaged; carries the `at line`
+    /// suffix detail when the diagnosis names a line.
+    Damaged { line: Option<usize>, detail: String },
+}
+
+/// Shared pure parent-catalog planner for a new child project.
+///
+/// Both capture (`+` project notes) and book birth (`book_<id>.md`) pass a
+/// note overlay that already contains the new child's bytes and take the
+/// same host edit back, so birth can never settle while capture would
+/// refuse the same parent. Returns the host plan with its installing edit,
+/// or `None` when the host is already current. Refuses damaged hosts
+/// before any write; callers stage the postimage under their own locks.
+pub(crate) fn plan_parent_catalog_for_child(
+    notes: &BTreeMap<PathBuf, String>,
+    index: &NoteIndex,
+    today: NaiveDate,
+    parent_route: &str,
+) -> Result<Option<HostCatalogPlan>, ParentCatalogFailure> {
+    let plan = plan_catalogs(notes, index, today);
+    let parent_relative = PathBuf::from(format!("{parent_route}.md"));
+    let Some(host) = plan.host(&parent_relative) else {
+        return Err(ParentCatalogFailure::Missing);
+    };
+    if host.state == CatalogState::Damaged {
+        let issue = host
+            .issues
+            .iter()
+            .find(|issue| issue.code == "projects_catalog_damaged");
+        let line = issue.and_then(|issue| issue.line);
+        let detail = issue
+            .map(|issue| issue.message.as_str())
+            .unwrap_or("the generated projects catalog is damaged");
+        return Err(ParentCatalogFailure::Damaged {
+            line,
+            detail: detail.to_string(),
+        });
+    }
+    if host.edit.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(host.clone()))
+}
+
 /// Plan one host's catalog region from unsorted child rows.
 ///
 /// Legacy marker removal composes with the region write in one postimage;

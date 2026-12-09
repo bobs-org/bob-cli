@@ -2628,6 +2628,7 @@ mod tests {
                 audio: None,
                 birth_lineage: None,
                 source_markdown: None,
+                source_chapters: None,
             },
             rendered_body: String::new(),
             stable_rendered_note: String::new(),

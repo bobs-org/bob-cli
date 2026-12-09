@@ -423,6 +423,19 @@ pub(crate) fn split_note_body(body: &str) -> NoteParts {
             {
                 drop[found.line_index] = true;
             }
+            // The bob-owned `## Chapters` catalog is generated content,
+            // not author prose: exclude exactly its span while authored
+            // same-name headings (no `[!chapters]` signature) and fenced
+            // examples survive verbatim.
+            if let Some((start, end)) =
+                crate::native::books::plan::book_chapters_span(body)
+            {
+                for index in start..=end.min(lines.len().saturating_sub(1)) {
+                    if outside_region(index) {
+                        drop[index] = true;
+                    }
+                }
+            }
             for (index, line) in lines.iter().enumerate() {
                 if outside_region(index) && is_audio_embed_line(line) {
                     drop[index] = true;

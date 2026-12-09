@@ -346,6 +346,7 @@ Body
             audio: None,
             birth_lineage: None,
             source_markdown: None,
+            source_chapters: None,
         },
         &note.body,
     );
@@ -388,6 +389,7 @@ fn new_note_render_emits_exactly_one_created_line() {
             audio: None,
             birth_lineage: None,
             source_markdown: None,
+            source_chapters: None,
         },
         "# Example\n",
     );
@@ -438,6 +440,7 @@ Manual body.
             audio: None,
             birth_lineage: None,
             source_markdown: None,
+            source_chapters: None,
         },
         &note.body,
     );

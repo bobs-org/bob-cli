@@ -103,32 +103,39 @@ fn stage_parent_projects_catalog(
         }
     }
     let index = overlay.index();
-    let plan = crate::native::projects::plan_catalogs(&notes, &index, today);
-    let parent_relative = PathBuf::from(format!("{parent_route}.md"));
-    let Some(host) = plan.host(&parent_relative) else {
-        return Err(CaptureError::io(format!(
-            "cannot create a project note under {parent_route}.md: the parent Projects catalog could not be planned"
-        )));
+    // Shared with book birth (`book_<id>.md`): the same pure planner
+    // refuses the same damaged parents for both producers.
+    let host = match crate::native::projects::plan_parent_catalog_for_child(
+        &notes,
+        &index,
+        today,
+        parent_route,
+    ) {
+        Ok(host) => host,
+        Err(crate::native::projects::ParentCatalogFailure::Missing) => {
+            return Err(CaptureError::io(format!(
+                "cannot create a project note under {parent_route}.md: the parent Projects catalog could not be planned"
+            )));
+        }
+        Err(crate::native::projects::ParentCatalogFailure::Damaged {
+            line,
+            detail,
+        }) => {
+            let line_bit = line
+                .map(|line| format!(" at line {line}"))
+                .unwrap_or_default();
+            return Err(CaptureError::io_code(
+                format!(
+                    "cannot create a project note under {parent_route}.md: the Projects catalog is damaged{line_bit} ({detail})"
+                ),
+                "projects_catalog_damaged",
+            ));
+        }
     };
-    if host.state == CatalogState::Damaged {
-        let issue = host
-            .issues
-            .iter()
-            .find(|issue| issue.code == "projects_catalog_damaged");
-        let line_bit = issue
-            .and_then(|issue| issue.line)
-            .map(|line| format!(" at line {line}"))
-            .unwrap_or_default();
-        let detail = issue
-            .map(|issue| issue.message.as_str())
-            .unwrap_or("the generated projects catalog is damaged");
-        return Err(CaptureError::io_code(
-            format!(
-                "cannot create a project note under {parent_route}.md: the Projects catalog is damaged{line_bit} ({detail})"
-            ),
-            "projects_catalog_damaged",
-        ));
-    }
+    let parent_relative = PathBuf::from(format!("{parent_route}.md"));
+    let Some(host) = host else {
+        return Ok(None);
+    };
     let Some(edit) = host.edit.as_ref() else {
         return Ok(None);
     };

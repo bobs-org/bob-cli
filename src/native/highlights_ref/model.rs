@@ -340,6 +340,12 @@ pub(super) struct PipelineMetadata {
     /// new; repeat syncs preserve the authored line verbatim and never
     /// re-derive it, so this stays `None` there.
     pub(super) source_markdown: Option<String>,
+    /// Derived read-only `source_chapters:` pointer to the write-once
+    /// `chapters.json` bundle for a settled book birth (phase
+    /// book_project_birth `shape`). Rendered once when the book note is
+    /// new; ordinary sync preserves the authored line verbatim, so repeat
+    /// plans keep this `None` there.
+    pub(super) source_chapters: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1354,6 +1360,16 @@ impl ParsedNote {
         if let Some(pointer) = &metadata.source_markdown {
             lines.push(format!(
                 "{FIELD_SOURCE_MARKDOWN}: {}",
+                MarkerValue::String(pointer.clone()).as_frontmatter_value()
+            ));
+        }
+        // Derived read-only `source_chapters:` pointer to the write-once
+        // chapters.json bundle. New book notes render it once; ordinary
+        // sync preserves the authored line verbatim via preservation
+        // below (it is not a removed key).
+        if let Some(pointer) = &metadata.source_chapters {
+            lines.push(format!(
+                "{FIELD_SOURCE_CHAPTERS}: {}",
                 MarkerValue::String(pointer.clone()).as_frontmatter_value()
             ));
         }

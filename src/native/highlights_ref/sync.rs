@@ -458,6 +458,7 @@ fn carry_birth_only_metadata(
 ) {
     metadata.birth_lineage = stable.birth_lineage.clone();
     metadata.source_markdown = stable.source_markdown.clone();
+    metadata.source_chapters = stable.source_chapters.clone();
 }
 
 pub(super) fn plan_pdf_sync(

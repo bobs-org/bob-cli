@@ -484,7 +484,9 @@ fn bob_dir_from_matches(matches: &ArgMatches) -> PathBuf {
 pub(crate) mod catalog;
 mod catalog_rows;
 mod gesture;
-pub(crate) use catalog::{plan_catalogs, CatalogState};
+pub(crate) use catalog::{
+    plan_parent_catalog_for_child, CatalogState, ParentCatalogFailure,
+};
 pub(crate) use catalog_rows::{
     glyph_prefix_len, parse_catalog, parse_row, CatalogRead, CatalogRowState,
     BLOCKED_GLYPH, CANCELED_GLYPH, DONE_GLYPH, SCHEDULED_GLYPH, WARNING_GLYPH,

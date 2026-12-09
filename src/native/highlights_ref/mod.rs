@@ -188,6 +188,7 @@ const FIELD_NOTE_TYPE: &str = "type";
 const FIELD_REF_TYPE: &str = "ref_type";
 const FIELD_AUDIO: &str = "audio";
 pub(crate) const FIELD_SOURCE_MARKDOWN: &str = "source_markdown";
+pub(crate) const FIELD_SOURCE_CHAPTERS: &str = "source_chapters";
 const NOTE_TYPE_VALUE: &str = "[[ref]]";
 const STATUS_READY: &str = "ready";
 const STATUS_NEXT: &str = "next";

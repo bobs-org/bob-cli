@@ -198,6 +198,12 @@ impl RoleContext {
                         "The reference importer or reread lineage maintains this field.",
                     );
                 }
+                "source_chapters" => {
+                    return owned_derived(
+                        "book birth",
+                        "Derived read-only chapters.json pointer; the book birth plan maintains it.",
+                    );
+                }
                 "source_note" | "source_block" | "source_blocks"
                 | "source_id" | "source_path" | "source_line_start"
                 | "source_line_end" => {

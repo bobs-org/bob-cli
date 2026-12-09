@@ -56,6 +56,9 @@ pub(super) fn pipeline_metadata(
         // The sync plan derives the `source_markdown` pointer only for
         // new notes; repeat plans preserve the authored line.
         source_markdown: None,
+        // The book birth plan derives `source_chapters` only for new
+        // book notes; repeat plans preserve the authored line.
+        source_chapters: None,
     })
 }
 
