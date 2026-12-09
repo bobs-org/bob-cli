@@ -182,7 +182,7 @@ fn capture_complete_record_route_offers_new_restaurant() {
     assert_success(&output);
     let json = json_output(&output);
     assert_eq!(json["ok"], true);
-    assert_eq!(json["grammar"], 45);
+    assert_eq!(json["grammar"], 46);
     assert_eq!(json["context"], "route");
     let eat = json["candidates"]
         .as_array()
@@ -722,7 +722,7 @@ fn record_ref_plus_opens_before_task_parent() {
     assert_success(&output);
     let json = json_output(&output);
     assert_eq!(json["ok"], true);
-    assert_eq!(json["grammar"], 45);
+    assert_eq!(json["grammar"], 46);
     assert_eq!(json["context"], "record_ref", "{json}");
     assert_eq!(json["query"], "");
     assert_eq!(json["initial_selection"], "none");

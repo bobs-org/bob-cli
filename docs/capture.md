@@ -22,6 +22,7 @@ workflow guide.
   - [Global destination declaration](#global-destination-declaration)
   - [Scheduling and priority](#scheduling-and-priority)
   - [Typing tasks with `#<type>`](#typing-tasks-with-type)
+  - [Route scopes](#route-scopes)
   - [Multi-item capture](#multi-item-capture)
   - [Bulk templates](#bulk-templates)
     - [Saved templates](#saved-templates)
@@ -105,6 +106,7 @@ anything is written, and any failure rolls the whole batch back.
 | `URL %l @route` or `@route URL %l` | Queue the reference with companion audio under that explicit parent |
 | Bare URL with `-r route` | Queue the reference under that route (source `explicit`) |
 | `@@route` | Draft-wide destination, anywhere in the draft, for otherwise-unrouted items (notes when the route is a notebook); also routes default (routeless) refs (source `global`) |
+| `@<digit><query>` | With `capture.route_scopes`, a route-menu scope at an item's leading or trailing edge; remains unresolved until a scoped route is picked |
 | `%t` | Mark the draft's first item as a [template](#bulk-templates): expand one capture item per row below it; captures exactly like the expansion |
 | `@route` with task text | Write a task to `<route>.md` (default route is `mac_inbox`) |
 | `Title @dir/` or `@dir/ Title` | Create a Record Note in an album folder (see [Record notes](#record-notes)) |
@@ -890,6 +892,40 @@ Pomodoro-link position), the marker sets the task's type before landing.
 A destination with type components gains that type if missing. A container
 (a name with no type components) keeps its name and the task's type, with a
 warning. A MEET type destination changes a different effective type to MEET.
+
+### Route scopes
+
+Configure `capture.route_scopes` to reserve single digits for note-kind route
+menus. The kinds are `album`, `notebook`, and `prose`; integer YAML keys and
+quoted digit keys have the same meaning. For example:
+
+```yaml
+capture:
+  route_scopes:
+    1: album
+    2: notebook
+    3: prose
+  route_scope_expand: unique
+```
+
+At an item's leading or trailing route slot, `@<digit><query>` is a scope only
+when that digit is configured and the next character is not a digit. The
+capture parser reports an unresolved scope with `needs: ["route"]`; choose a
+route from its scoped menu before submitting. `bob capture` and `--dry-run`
+refuse an unresolved scope with `route_scope_unresolved` before writing any
+note. The error names the kind and digit and tells you to pick from that menu.
+
+Digits and other route forms keep their ordinary meaning outside that rule:
+`@10`, `@10:00`, and `@2024` are ordinary tokens; `x@2` is not a route slot;
+`@@1` is a global destination; and `@route:id` remains a task link. Unconfigured
+digits are not reserved. Pasted `.1z` stays literal; when typed at an empty
+item start, `.` first aliases to `@`, so the following `1z` uses the same
+scope grammar. To route a literal digit-leading note from the CLI, use
+`--route`, for example `bob capture --route 1sa 'Make zettel'`.
+
+`capture.route_scope_expand` accepts `off` or `unique` and defaults to `off`.
+The unique setting opts into Bob-proved rule-B expansion among scoped route
+rows; see [capture completion](#bob-capture-complete).
 
 ### Multi-item capture
 
@@ -8225,7 +8261,7 @@ merge hand-off offer rows, omitted when empty) and `repaired_files[]`;
 ordinary items omit the empty fields. Merge-only offers get their own Pull-In
 copy (`Link “T” in place of “S”` / `Link “T” in place of N merged tasks`), and
 the CLI's dependent rows print titles from `consequences`.
-`capture-parse` and `capture-complete` report grammar revision 45. Grammar 45 claims `record_ref` for `+` on record note text before `task_parent`, gives `,` its own `record_ref` alias id, and stops the task-type, `/`, and `=` relation menus from opening on record note text. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
+`capture-parse` and `capture-complete` report grammar revision 46. Grammar 46 recognizes configured single-digit route scopes at ordinary local route slots, reports `route_scope` spans needing a route, and refuses unresolved scopes before capture writes. Grammar 45 claims `record_ref` for `+` on record note text before `task_parent`, gives `,` its own `record_ref` alias id, and stops the task-type, `/`, and `=` relation menus from opening on record note text. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
 refuses an operator-only first-line body after an existing-task link start,
 teaching a glued later-start `+` for a single `++[N]` operator. Grammar 18
 treats trailing `+` after a bare start name as later-start timing (`=fix2+`,

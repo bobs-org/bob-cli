@@ -6,6 +6,25 @@ use std::num::NonZeroUsize;
 use super::record::RecordNoteIntent;
 use crate::native::url_routing::{RefIntent, UrlRoutingPolicy};
 
+/// The note kind selected by one configured capture route scope digit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RouteScopeKind {
+    Album,
+    Notebook,
+    Prose,
+}
+
+impl RouteScopeKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Album => "album",
+            Self::Notebook => "notebook",
+            Self::Prose => "prose",
+        }
+    }
+
+}
+
 /// Grammar-level parse options shared by `bob capture` and
 /// `capture-parse`. `url_routing: None` turns reference claiming off (for
 /// `-R`, a config opt-out, or tests); production capture passes the loaded
@@ -43,6 +62,10 @@ pub(crate) struct CaptureParseOptions<'a> {
     /// Configured priority-level count for selective `$` retirement.
     /// `None` refuses every digits-only `$` token conservatively.
     pub(crate) priority_level_count: Option<u32>,
+    /// Configured `@<digit>` route scopes. `None` preserves the established
+    /// route grammar byte-for-byte.
+    pub(crate) route_scopes:
+        Option<&'a std::collections::BTreeMap<char, RouteScopeKind>>,
 }
 
 impl<'a> CaptureParseOptions<'a> {
@@ -61,6 +84,7 @@ impl<'a> CaptureParseOptions<'a> {
             forced_task: None,
             forced_drawer: None,
             priority_level_count: None,
+            route_scopes: None,
         }
     }
 
@@ -108,6 +132,10 @@ pub(crate) struct EditorParseOptions<'a> {
     /// Configured priority-level count for selective `$` retirement.
     /// `None` refuses every digits-only `$` token conservatively.
     pub(crate) priority_level_count: Option<u32>,
+    /// Configured `@<digit>` route scopes. `None` preserves the established
+    /// route grammar byte-for-byte.
+    pub(crate) route_scopes:
+        Option<&'a std::collections::BTreeMap<char, RouteScopeKind>>,
 }
 
 impl<'a> EditorParseOptions<'a> {
@@ -121,6 +149,7 @@ impl<'a> EditorParseOptions<'a> {
             known_drawer_keys: None,
             global_route: None,
             priority_level_count: None,
+            route_scopes: None,
         }
     }
 }

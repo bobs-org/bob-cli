@@ -1,6 +1,7 @@
 //! Draft splitting, authored-line classification, and global declarations.
 
 use super::editor_parse::*;
+use super::editor_model::SpanKind;
 use super::item::*;
 use super::line::*;
 use super::markers::*;
@@ -127,6 +128,95 @@ pub(crate) fn split_capture_draft_no_lists(raw: &str) -> CaptureDraft<'_> {
         declarations,
         items: split_items_from_item_lines(&item_lines, raw, false),
     }
+}
+
+/// A configured route-scope token in an ordinary local route slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RouteScopeToken<'a> {
+    pub(crate) token: &'a str,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) key: char,
+    pub(crate) kind: RouteScopeKind,
+}
+
+/// Find configured scope tokens only at the first or last token of an
+/// item's parent line. Quoted, escaped, glued, global, and suffixed forms
+/// therefore retain their existing grammar.
+pub(crate) fn route_scope_tokens_for_item<'a>(
+    item: &CaptureItem<'a>,
+    scopes: &std::collections::BTreeMap<char, RouteScopeKind>,
+) -> Vec<RouteScopeToken<'a>> {
+    // Restrict scopes to slots the existing grammar already resolves as a
+    // local route. This keeps claimed forms such as transfers, records, and
+    // project-note items on their established parser paths.
+    let ordinary = super::editor_parse::parse_editor_item_top_inner(
+        item,
+        &EditorParseOptions::routing_off(),
+    );
+    if !matches!(
+        ordinary.item.mode,
+        EditorMode::Task
+            | EditorMode::Bullet
+            | EditorMode::Incomplete
+            | EditorMode::NotePull
+    ) {
+        return Vec::new();
+    }
+
+    let Some(parent) = item.lines.first().map(|line| line.raw) else {
+        return Vec::new();
+    };
+    let tokens = tokenize_with_spans(parent.text);
+    let Some(first) = tokens.first() else {
+        return Vec::new();
+    };
+    let last = tokens.last().expect("non-empty token list");
+    let mut result = Vec::new();
+    for token in [Some(first), Some(last)].into_iter().flatten() {
+        if result.iter().any(|found: &RouteScopeToken<'_>| {
+            found.start == parent.start + token.start
+        }) {
+            continue;
+        }
+        let Some(route) = token.text.strip_prefix('@') else {
+            continue;
+        };
+        if route.starts_with('@') {
+            continue;
+        }
+        let mut chars = route.chars();
+        let Some(key) = chars.next().filter(|key| matches!(key, '1'..='9'))
+        else {
+            continue;
+        };
+        let rest = chars.as_str();
+        if rest.chars().next().is_some_and(|ch| ch.is_ascii_digit())
+            || !is_route_token(route)
+        {
+            continue;
+        }
+        let Some(kind) = scopes.get(&key).copied() else {
+            continue;
+        };
+        let start = parent.start + token.start;
+        let end = parent.start + token.end;
+        if !ordinary.item.spans.iter().any(|span| {
+            span.kind == SpanKind::Route
+                && span.start == start
+                && span.end == end
+        }) {
+            continue;
+        }
+        result.push(RouteScopeToken {
+            token: token.text,
+            start,
+            end,
+            key,
+            kind,
+        });
+    }
+    result
 }
 
 /// Split blank-line-separated item lines into [`CaptureItem`]s. A parent
@@ -1453,6 +1543,21 @@ fn parse_ordinary_draft(
         }
         .into());
     }
+    if options.recognize_lists
+        && !options.explicit_destination
+        && forced_route.is_none()
+        && forced_section.is_none()
+        && let Some(scopes) = options.route_scopes
+    {
+        for item in &draft.items {
+            if let Some(scope) = route_scope_tokens_for_item(item, scopes).first()
+            {
+                let mut error = route_scope_refusal(scope);
+                error.item = Some(item.index + 1);
+                return Err(error);
+            }
+        }
+    }
     let draft_global = peek_draft_global(&draft)?;
     let options = options
         .with_global(draft_global.is_some())
@@ -1652,6 +1757,22 @@ fn parse_ordinary_draft(
         warnings,
         template: None,
     })
+}
+
+fn route_scope_refusal(scope: &RouteScopeToken<'_>) -> CaptureItemParseError {
+    let (article, kind, target) = match scope.kind {
+        RouteScopeKind::Album => ("an", "album", "album"),
+        RouteScopeKind::Notebook => ("a", "notebook", "notebook"),
+        RouteScopeKind::Prose => ("a", "prose", "prose note"),
+    };
+    CaptureItemParseError::coded_at(
+        "route_scope_unresolved",
+        format!(
+            "`{}` is {article} {kind} scope: pick {target} from the `@{}` menu",
+            scope.token, scope.key
+        ),
+        Some((scope.start, scope.end)),
+    )
 }
 
 fn capture_item_error_at(
@@ -2545,6 +2666,21 @@ fn parse_single_template_instance(
     // Template rows are never split by headers.
     let draft_items =
         split_items_from_item_lines(&lines, &instance.text, false);
+    if instance_options.recognize_lists
+        && !instance_options.explicit_destination
+        && forced_route.is_none()
+        && forced_section.is_none()
+        && let Some(scopes) = instance_options.route_scopes
+    {
+        for item in &draft_items {
+            if let Some(scope) = route_scope_tokens_for_item(item, scopes).first()
+            {
+                let mut error = route_scope_refusal(scope);
+                error.item = Some(instance.row);
+                return Err(error.into());
+            }
+        }
+    }
     if draft_items
         .first()
         .and_then(|item| item.lines.first())

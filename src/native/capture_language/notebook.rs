@@ -4111,6 +4111,7 @@ mod tests {
             known_drawer_keys: None,
             global_route: None,
             priority_level_count: None,
+            route_scopes: None,
         };
         let parsed = super::super::parse_for_editor_with(
             "@dev_tools#git Run `#task`\n  - keep this detail verbatim",
@@ -4159,6 +4160,7 @@ mod tests {
             known_drawer_keys: None,
             global_route: None,
             priority_level_count: None,
+            route_scopes: None,
         };
         let parsed =
             super::super::parse_for_editor_with("X @dev^x#tail", &options);

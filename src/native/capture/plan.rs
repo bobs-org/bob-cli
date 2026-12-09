@@ -289,6 +289,12 @@ fn plan_capture_batch_inner(
     // facts, and drop clears so a later resolve on this thread cannot
     // reuse them. Staged overlays stay in the planner/vaults.
     let _request_scope = super::request_context::RequestScope::enter();
+    let route_scope_config_path = config_path
+        .map(Path::to_path_buf)
+        .unwrap_or_else(config::config_path);
+    let route_scope_config = config::load_route_scopes_config(
+        &route_scope_config_path,
+    );
     // A forced `-r` route is an allowed explicit ref parent; every other
     // forced destination or clip flag keeps the item a task.
     // Forced `--route/--section/--task/--task-ref/--drawer` modes keep
@@ -345,8 +351,9 @@ fn plan_capture_batch_inner(
         forced_drawer: request.forced_drawer.as_deref(),
         priority_level_count:
             crate::native::config::loaded_priority_level_count(),
+        route_scopes: Some(&route_scope_config.scopes),
     };
-    let parsed_draft = if let Some(items) = typed_items {
+    let mut parsed_draft = if let Some(items) = typed_items {
         capture_language::ParsedCaptureDraft {
             global: None,
             items,
@@ -361,6 +368,9 @@ fn plan_capture_batch_inner(
             &options,
         )?
     };
+    parsed_draft
+        .warnings
+        .extend(route_scope_config.warnings.iter().cloned());
     if parsed_draft.template.is_some() && request.forced_clip.is_some() {
         return Err(CaptureError::usage_code(
             "a template can't capture the clipboard: `%c` would repeat once per row",

@@ -45,6 +45,8 @@ pub(super) fn candidates(
     let freshness_error =
         freshness_result.as_ref().err().map(ToString::to_string);
     let freshness = freshness_result.ok();
+    let route_scope_config =
+        config::load_route_scopes_config(&config::config_path());
     let options = capture_language::EditorParseOptions {
         url_routing: reference_policy.as_ref(),
         has_global_destination: false,
@@ -55,6 +57,7 @@ pub(super) fn candidates(
         priority_level_count: priority
             .as_ref()
             .map(|property| property.level_count() as u32),
+        route_scopes: Some(&route_scope_config.scopes),
     };
     let item_index = item.map_or(0, |item| item.index);
     let resolved_item =
@@ -116,6 +119,8 @@ pub(super) fn snooze_refusal(
             bob_dir, raw_text,
         );
     let priority = config::load_priority_property(&config::config_path()).ok();
+    let route_scope_config =
+        config::load_route_scopes_config(&config::config_path());
     let options = capture_language::EditorParseOptions {
         url_routing: reference_policy.as_ref(),
         has_global_destination: false,
@@ -126,6 +131,7 @@ pub(super) fn snooze_refusal(
         priority_level_count: priority
             .as_ref()
             .map(|property| property.level_count() as u32),
+        route_scopes: Some(&route_scope_config.scopes),
     };
     let item_index = item.map_or(0, |item| item.index);
     let resolved_item =

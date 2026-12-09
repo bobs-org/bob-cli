@@ -186,6 +186,7 @@ pub(crate) fn build_block_id_field_with_notebooks(
                     known_drawer_keys: None,
                     global_route: None,
                     priority_level_count: None,
+                    route_scopes: None,
                 },
             )
             .map(|item| item.body)

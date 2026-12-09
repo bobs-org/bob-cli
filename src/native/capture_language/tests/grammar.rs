@@ -11,6 +11,99 @@ use super::super::move_bullet::move_bullet_checkbox_error;
 use super::super::project_tasks::*;
 use super::super::tokens::*;
 use super::*;
+use std::collections::BTreeMap;
+
+#[test]
+fn configured_route_scope_is_an_editor_route_need_and_strict_refusal() {
+    let scopes = BTreeMap::from([('1', RouteScopeKind::Album)]);
+    let editor_options = EditorParseOptions {
+        route_scopes: Some(&scopes),
+        ..EditorParseOptions::routing_off()
+    };
+    let parsed = parse_for_editor_with("@1sa Build zettel", &editor_options);
+    let item = &parsed.items[0];
+    assert_eq!(item.mode, EditorMode::Incomplete);
+    assert_eq!(item.needs, vec![Need::Route]);
+    let span = item
+        .spans
+        .iter()
+        .find(|span| span.kind == SpanKind::RouteScope)
+        .expect("route-scope span");
+    assert_eq!((span.start, span.end), (0, 4));
+    assert_eq!(span.key.as_deref(), Some("1"));
+    assert_eq!(span.title.as_deref(), Some("album"));
+
+    let strict_options = CaptureParseOptions {
+        route_scopes: Some(&scopes),
+        ..CaptureParseOptions::routing_off()
+    };
+    let error = parse_capture_draft_with_options_coded(
+        "@1sa Build zettel",
+        None,
+        None,
+        &strict_options,
+    )
+    .expect_err("unresolved route scopes cannot execute");
+    assert_eq!(error.code, Some("route_scope_unresolved"));
+    assert!(error.message.contains("album scope"));
+    assert!(error.message.contains("`@1` menu"));
+    assert_eq!(error.span, Some((0, 4)));
+}
+
+#[test]
+fn route_scopes_only_claim_configured_single_digit_edge_routes() {
+    let scopes = BTreeMap::from([
+        ('1', RouteScopeKind::Album),
+        ('2', RouteScopeKind::Notebook),
+        ('3', RouteScopeKind::Prose),
+    ]);
+    let options = EditorParseOptions {
+        route_scopes: Some(&scopes),
+        ..EditorParseOptions::routing_off()
+    };
+    for raw in ["@1sa Build zettel", "Build zettel @1sa"] {
+        let parsed = parse_for_editor_with(raw, &options);
+        assert!(
+            parsed.spans.iter().any(|span| span.kind == SpanKind::RouteScope),
+            "{raw}: {:?}",
+            parsed.spans
+        );
+    }
+    for raw in [
+        "@10 Build something",
+        "@10:00",
+        "@2024 Build something",
+        "x@2",
+        "@@1sa Build something",
+        "Build @4foo",
+        "Build @1sa:task-id",
+        "Build .1z",
+        "prefix @1sa middle",
+    ] {
+        let parsed = parse_for_editor_with(raw, &options);
+        assert!(
+            parsed.spans.iter().all(|span| span.kind != SpanKind::RouteScope),
+            "{raw}: {:?}",
+            parsed.spans
+        );
+    }
+}
+
+#[test]
+fn unset_route_scopes_preserve_the_existing_editor_parse() {
+    let raw = "@1sa Build zettel";
+    let absent = parse_for_editor(raw);
+    let empty_scopes = BTreeMap::new();
+    let configured_but_empty = parse_for_editor_with(
+        raw,
+        &EditorParseOptions {
+            route_scopes: Some(&empty_scopes),
+            ..EditorParseOptions::routing_off()
+        },
+    );
+    assert_eq!(absent, configured_but_empty);
+    assert_eq!(absent.items[0].route.as_deref(), Some("1sa"));
+}
 
 #[test]
 fn distinct_directives_on_parent_and_child_lines_do_not_collide() {

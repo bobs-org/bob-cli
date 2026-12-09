@@ -76,6 +76,7 @@ mod parse_relation;
 mod parse_reqs;
 mod parse_snooze;
 mod parse_template;
+mod route_scopes;
 mod plan_budget;
 mod pomodoro_adjust;
 mod pomodoro_chain;

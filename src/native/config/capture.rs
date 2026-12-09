@@ -3,7 +3,9 @@
 use std::{collections::BTreeMap, path::Path};
 
 use crate::native::{
-    capture_language::{parse_for_editor, EditorMode, SpanKind},
+    capture_language::{
+        parse_for_editor, EditorMode, RouteScopeKind, SpanKind,
+    },
     clock_tags,
     plan_budget::normalize_component,
 };
@@ -81,6 +83,15 @@ pub(crate) struct TypeLeadsConfig {
     pub(crate) warnings: Vec<String>,
 }
 
+/// Independently loaded digit-to-kind route scopes and their optional
+/// unique-expansion setting.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct RouteScopesConfig {
+    pub(crate) scopes: BTreeMap<char, RouteScopeKind>,
+    pub(crate) expand_unique: bool,
+    pub(crate) warnings: Vec<String>,
+}
+
 /// Independently loaded `capture.copy_template`. A missing or null value
 /// is unset. A bad value never changes how sibling capture keys load, and
 /// is reported only when `bob capture -y` asks for the template.
@@ -94,6 +105,8 @@ pub(crate) enum CopyTemplateConfig {
 
 const TYPE_LEAD_WARNING_LIMIT: usize = 24;
 const TYPE_LEAD_WARNING_CHARS: usize = 180;
+const ROUTE_SCOPE_WARNING_LIMIT: usize = 24;
+const ROUTE_SCOPE_WARNING_CHARS: usize = 180;
 
 impl Default for ClipboardHistoryConfig {
     fn default() -> Self {
@@ -232,6 +245,155 @@ pub(crate) fn load_type_leads_config(path: &Path) -> TypeLeadsConfig {
         }
     };
     parse_type_leads_config(&text)
+}
+
+/// Read `capture.route_scopes` and `capture.route_scope_expand`
+/// independently. Invalid entries are warned and skipped without changing
+/// other capture settings.
+pub(crate) fn load_route_scopes_config(path: &Path) -> RouteScopesConfig {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return RouteScopesConfig::default();
+        }
+        Err(error) => {
+            let mut config = RouteScopesConfig::default();
+            push_route_scope_warning(
+                &mut config.warnings,
+                format!("capture.route_scopes: could not read config: {error}"),
+            );
+            return config;
+        }
+    };
+    parse_route_scopes_config(&text)
+}
+
+fn parse_route_scopes_config(text: &str) -> RouteScopesConfig {
+    let Ok(root) = serde_yaml::from_str::<serde_yaml::Value>(text) else {
+        return RouteScopesConfig::default();
+    };
+    let capture_key = serde_yaml::Value::String("capture".into());
+    let Some(capture) = root
+        .as_mapping()
+        .and_then(|root| root.get(&capture_key))
+        .and_then(serde_yaml::Value::as_mapping)
+    else {
+        return RouteScopesConfig::default();
+    };
+
+    let mut config = RouteScopesConfig::default();
+    let scopes_key = serde_yaml::Value::String("route_scopes".into());
+    if let Some(raw_scopes) = capture.get(&scopes_key)
+        && !raw_scopes.is_null()
+    {
+        let Some(raw_scopes) = raw_scopes.as_mapping() else {
+            push_route_scope_warning(
+                &mut config.warnings,
+                "capture.route_scopes must be a mapping; ignoring all scopes"
+                    .into(),
+            );
+            return parse_route_scope_expansion(capture, config);
+        };
+        let mut entries = BTreeMap::<char, Vec<(String, RouteScopeKind)>>::new();
+        for (raw_key, raw_kind) in raw_scopes {
+            let shown = render_scalar(raw_key);
+            let key_text = match raw_key {
+                serde_yaml::Value::String(value) => value.clone(),
+                serde_yaml::Value::Number(value) => value.to_string(),
+                _ => String::new(),
+            };
+            let mut chars = key_text.chars();
+            let Some(key) = chars.next().filter(|key| matches!(key, '1'..='9'))
+            else {
+                push_route_scope_warning(
+                    &mut config.warnings,
+                    format!(
+                        "capture.route_scopes.<{shown}> must be one digit from 1 to 9; skipping"
+                    ),
+                );
+                continue;
+            };
+            if chars.next().is_some() {
+                push_route_scope_warning(
+                    &mut config.warnings,
+                    format!(
+                        "capture.route_scopes.<{shown}> must be one digit from 1 to 9; skipping"
+                    ),
+                );
+                continue;
+            }
+            let kind = match raw_kind.as_str() {
+                Some("album") => RouteScopeKind::Album,
+                Some("notebook") => RouteScopeKind::Notebook,
+                Some("prose") => RouteScopeKind::Prose,
+                _ => {
+                    push_route_scope_warning(
+                        &mut config.warnings,
+                        format!(
+                            "capture.route_scopes.{key} must be album, notebook, or prose; skipping"
+                        ),
+                    );
+                    continue;
+                }
+            };
+            entries.entry(key).or_default().push((shown, kind));
+        }
+        for (key, rows) in entries {
+            if rows.len() != 1 {
+                let keys = rows
+                    .iter()
+                    .map(|(shown, _)| format!("capture.route_scopes.<{shown}>"))
+                    .collect::<Vec<_>>()
+                    .join(" and ");
+                push_route_scope_warning(
+                    &mut config.warnings,
+                    format!("{keys} resolve to the same digit {key}; skipping all"),
+                );
+                continue;
+            }
+            config.scopes.insert(key, rows[0].1);
+        }
+    }
+    parse_route_scope_expansion(capture, config)
+}
+
+fn parse_route_scope_expansion(
+    capture: &serde_yaml::Mapping,
+    mut config: RouteScopesConfig,
+) -> RouteScopesConfig {
+    let key = serde_yaml::Value::String("route_scope_expand".into());
+    let Some(value) = capture.get(&key) else {
+        return config;
+    };
+    if value.is_null() || value.as_str() == Some("off") {
+        return config;
+    }
+    if value.as_str() == Some("unique") {
+        config.expand_unique = true;
+    } else {
+        push_route_scope_warning(
+            &mut config.warnings,
+            "capture.route_scope_expand must be off or unique; ignoring expansion"
+                .into(),
+        );
+    }
+    config
+}
+
+fn push_route_scope_warning(warnings: &mut Vec<String>, warning: String) {
+    if warnings.len() >= ROUTE_SCOPE_WARNING_LIMIT {
+        return;
+    }
+    let mut chars = warning.chars();
+    let bounded = chars
+        .by_ref()
+        .take(ROUTE_SCOPE_WARNING_CHARS)
+        .collect::<String>();
+    warnings.push(if chars.next().is_some() {
+        format!("{bounded}…")
+    } else {
+        bounded
+    });
 }
 
 /// Read `capture.copy_template` without allowing its errors to affect any
@@ -621,6 +783,10 @@ mod tests {
         parse_type_leads_config(text)
     }
 
+    fn parse_route_scopes(text: &str) -> RouteScopesConfig {
+        parse_route_scopes_config(text)
+    }
+
     #[test]
     fn missing_capture_block_uses_default() {
         assert_eq!(
@@ -869,6 +1035,63 @@ mod tests {
             warning.contains("capture.type_leads.<42>")
                 && warning.contains("string type name")
         }));
+    }
+
+    #[test]
+    fn route_scopes_accept_integer_and_quoted_digit_keys() {
+        let config = parse_route_scopes(
+            "capture:\n  route_scopes:\n    1: album\n    \"2\": notebook\n    3: prose\n  route_scope_expand: unique\n",
+        );
+        assert_eq!(config.scopes.get(&'1'), Some(&RouteScopeKind::Album));
+        assert_eq!(config.scopes.get(&'2'), Some(&RouteScopeKind::Notebook));
+        assert_eq!(config.scopes.get(&'3'), Some(&RouteScopeKind::Prose));
+        assert!(config.expand_unique);
+        assert!(config.warnings.is_empty());
+    }
+
+    #[test]
+    fn route_scope_config_warns_and_skips_bad_entries_independently() {
+        let config = parse_route_scopes(
+            "capture:\n  route_scopes:\n    1: album\n    0: album\n    10: prose\n    2: task\n    3: [notebook]\n  route_scope_expand: sometimes\n  max_saved_templates: 9\n",
+        );
+        assert_eq!(config.scopes.get(&'1'), Some(&RouteScopeKind::Album));
+        assert_eq!(config.scopes.len(), 1);
+        assert!(!config.expand_unique);
+        assert_eq!(config.warnings.len(), 5);
+        assert!(config
+            .warnings
+            .iter()
+            .all(|warning| warning.contains("capture.route")));
+    }
+
+    #[test]
+    fn duplicate_equivalent_scope_keys_skip_both_entries() {
+        let config = parse_route_scopes(
+            "capture:\n  route_scopes:\n    1: album\n    \"1\": prose\n",
+        );
+        assert!(config.scopes.is_empty());
+        assert_eq!(config.warnings.len(), 1);
+        assert!(config.warnings[0].contains("same digit 1"));
+    }
+
+    #[test]
+    fn route_scope_settings_are_independent_and_unset_is_off() {
+        for text in [
+            "properties: []\n",
+            "capture:\n",
+            "capture:\n  route_scopes: null\n  route_scope_expand: null\n",
+        ] {
+            let config = parse_route_scopes(text);
+            assert!(config.scopes.is_empty(), "{text:?}");
+            assert!(!config.expand_unique, "{text:?}");
+            assert!(config.warnings.is_empty(), "{text:?}");
+        }
+        let config = parse_route_scopes(
+            "capture:\n  route_scopes: [bad]\n  route_scope_expand: unique\n",
+        );
+        assert!(config.scopes.is_empty());
+        assert!(config.expand_unique);
+        assert_eq!(config.warnings.len(), 1);
     }
 
     #[test]

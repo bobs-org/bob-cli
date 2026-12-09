@@ -7,6 +7,8 @@ use serde::Serialize;
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SpanKind {
     Route,
+    /// A configured `@<digit><query>` scope awaiting a route-menu choice.
+    RouteScope,
     Section,
     TaskBlockIdRoute,
     TaskBlockId,
@@ -131,6 +133,7 @@ impl SpanKind {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Route => "route",
+            Self::RouteScope => "route_scope",
             Self::Section => "section",
             Self::TaskBlockIdRoute => "task_block_id_route",
             Self::TaskBlockId => "task_block_id",

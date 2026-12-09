@@ -158,8 +158,8 @@ fn assert_code(raw: &str, code: &str) {
 }
 
 #[test]
-fn grammar_revision_is_forty_four() {
-    assert_eq!(GRAMMAR_REVISION, 45);
+fn grammar_revision_is_forty_six() {
+    assert_eq!(GRAMMAR_REVISION, 46);
 }
 
 #[test]
@@ -631,6 +631,7 @@ fn above_range_dollar_amounts_stay_prose_on_notebook_notes() {
     let policy = policy();
     let options = CaptureParseOptions {
         priority_level_count: Some(4),
+        route_scopes: None,
         ..strict_options(Some(&policy))
     };
     let parsed =
@@ -646,6 +647,7 @@ fn above_range_dollar_amounts_stay_prose_on_notebook_notes() {
         "Keep $50 @dev",
         &EditorParseOptions {
             priority_level_count: Some(4),
+            route_scopes: None,
             ..editor_options(Some(&policy))
         },
     )

@@ -2463,6 +2463,42 @@ fn parse_editor_item_top<'a>(
     item: &CaptureItem<'a>,
     options: &EditorParseOptions<'_>,
 ) -> EditorItemOutcome<'a> {
+    let mut outcome = parse_editor_item_top_inner(item, options);
+    if let Some(scopes) = options.route_scopes {
+        for scope in super::draft::route_scope_tokens_for_item(item, scopes) {
+            let parsed = &mut outcome.item;
+            parsed.spans.retain(|span| {
+                !(span.start == scope.start && span.end == scope.end)
+            });
+            parsed.spans.push(Span {
+                start: scope.start,
+                end: scope.end,
+                kind: SpanKind::RouteScope,
+                project_note: None,
+                title: Some(scope.kind.as_str().to_string()),
+                key: Some(scope.key.to_string()),
+                section_action: None,
+            });
+            parsed.spans.sort_by_key(|span| (span.start, span.end));
+            parsed.route = None;
+            parsed.section = None;
+            parsed.block_id = None;
+            parsed.list = None;
+            parsed.mode = EditorMode::Incomplete;
+            parsed.has_local_destination = false;
+            parsed.local_destination_markers.clear();
+            if !parsed.needs.contains(&Need::Route) {
+                parsed.needs.insert(0, Need::Route);
+            }
+        }
+    }
+    outcome
+}
+
+pub(super) fn parse_editor_item_top_inner<'a>(
+    item: &CaptureItem<'a>,
+    options: &EditorParseOptions<'_>,
+) -> EditorItemOutcome<'a> {
     if let Some(caret_goto) = parse_editor_caret_goto_item(item) {
         return caret_goto;
     }

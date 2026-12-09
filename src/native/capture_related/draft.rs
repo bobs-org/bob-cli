@@ -43,6 +43,9 @@ pub(super) fn draft_related(
             &request.bob_dir,
             &request.draft,
         );
+    let route_scope_config = crate::native::config::load_route_scopes_config(
+        &crate::native::config::config_path(),
+    );
     let options = EditorParseOptions {
         url_routing: policy.as_ref(),
         has_global_destination: false,
@@ -51,6 +54,7 @@ pub(super) fn draft_related(
         known_drawer_keys: None,
         global_route: None,
         priority_level_count: None,
+        route_scopes: Some(&route_scope_config.scopes),
     };
     let parsed =
         capture_language::parse_for_editor_with(&request.draft, &options);

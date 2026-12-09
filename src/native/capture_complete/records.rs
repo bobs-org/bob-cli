@@ -128,6 +128,7 @@ impl<'a> Session<'a> {
                 known_drawer_keys: None,
                 global_route: None,
                 priority_level_count: None,
+                route_scopes: None,
             },
         );
         Self {

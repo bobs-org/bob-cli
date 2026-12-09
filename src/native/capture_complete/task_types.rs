@@ -397,6 +397,7 @@ fn attach_leads(
         known_drawer_keys: None,
         global_route: None,
         priority_level_count: None,
+        route_scopes: None,
     };
     for candidate in candidates.iter_mut() {
         if candidate.refused.is_some() {

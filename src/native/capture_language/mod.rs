@@ -113,7 +113,11 @@ mod type_marker;
 /// Revision 45 claims `record_ref` for `+` on record note text before
 /// `task_parent`, gives `,` its own `record_ref` alias id, and stops the
 /// task-type, `/`, and `=` relation menus from opening on record note text.
-pub(crate) const GRAMMAR_REVISION: u32 = 45;
+/// Revision 46 admits configured `@<digit><query>` route scopes in ordinary
+/// local route slots. The editor reports `route_scope` with a route need;
+/// strict capture refuses an unresolved scope rather than creating that
+/// literal route.
+pub(crate) const GRAMMAR_REVISION: u32 = 46;
 
 #[cfg(test)]
 mod tests;
@@ -250,6 +254,7 @@ pub(crate) use self::model::CloseLogOrigin;
 pub(crate) use self::model::CloseSize;
 pub(crate) use self::model::DrawerSelector;
 pub(crate) use self::model::EditorParseOptions;
+pub(crate) use self::model::RouteScopeKind;
 pub(crate) use self::model::FanoutContext;
 pub(crate) use self::model::ListContext;
 pub(crate) use self::model::ListKind;

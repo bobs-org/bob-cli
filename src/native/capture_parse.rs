@@ -58,6 +58,7 @@ pub(crate) fn parse_template_protocol(text: &str) -> TemplateProtocolParse {
         known_drawer_keys: None,
         global_route: None,
         priority_level_count: None,
+        route_scopes: None,
     };
     let parsed = CaptureParseResult::new(draft, &options);
     let route = parsed.items.first().and_then(|item| item.route.clone());
@@ -137,6 +138,9 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
     // unchanged: routing turns off and the URL stays a task.
     let no_ref = matches.get_flag("no-ref");
     let policy = load_parse_routing(no_ref);
+    let route_scopes = crate::native::config::load_route_scopes_config(
+        &crate::native::config::config_path(),
+    );
     // One memoized record route policy per invocation; ordinary drafts
     // skip config and filesystem reads via lexical preflight.
     let record_policy = super::capture_record::record_policy_for_draft(
@@ -159,6 +163,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         global_route: None,
         priority_level_count:
             crate::native::config::loaded_priority_level_count(),
+        route_scopes: Some(&route_scopes.scopes),
     };
     let mut result =
         CaptureParseResult::with_bob_dir(raw_text, &options, Some(&bob_dir));
@@ -175,6 +180,9 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         }
     }
     for warning in load_close_policy().warnings {
+        eprintln!("{COMMAND_NAME}: {warning}");
+    }
+    for warning in route_scopes.warnings {
         eprintln!("{COMMAND_NAME}: {warning}");
     }
     print_success(&result, output_format);
@@ -217,7 +225,7 @@ command also best-effort reads the configured vault's theme catalog and adds \
 theme refs; if the catalog is unavailable, parsing still succeeds without \
 those refs. It never writes to the vault or reads the clipboard, and takes no \
 --bob-dir. A '%c' directive still succeeds without reading the clipboard.\n\n\
-Success JSON reports `grammar: 45` for the capture-language revision while \
+Success JSON reports `grammar: 46` for the capture-language revision while \
 `schema_version` stays 1. Whole-draft `/` opens Go To Tasks, and `//` opens Go To Notes; \
 backslash queries are ordinary capture text. At an empty task-item start, `.` types `@` and \
 `\\` types `#`; `/` is not an item-start alias. An admitted requirement bullet's checkbox (`[ ] ` \
@@ -226,6 +234,9 @@ requirement `depth`; refused positions report `req_in_drawer`, \
 `req_parent`, `req_state`, or `req_depth` on the bullet's line, and \
 `sub_bullet_depths` can exceed 2 beneath requirements. Gmail URLs add `gmail_url` spans with offline \
 `gmail: {verdict, date_hint?}`, decoded thread `key`, and saved-label `title`. \
+Configured `capture.route_scopes` digits report a `route_scope` span with the \
+digit in `key` and the kind in `title`, plus `needs: [\"route\"]`; submitting \
+an unresolved scope refuses with `route_scope_unresolved`. \
 No Gmail calls are made.\n\n\
 A lone task-list header `@route` with no section, bullets, or other text \
 reports mode `note_pull`; `@route` with bullets remains a task list, and a \
@@ -4910,6 +4921,7 @@ record:
             known_drawer_keys: None,
             global_route: None,
             priority_level_count: None,
+            route_scopes: None,
         };
         CaptureParseResult::new(input.to_string(), &options)
     }
@@ -5109,6 +5121,7 @@ record:
             known_drawer_keys: None,
             global_route: None,
             priority_level_count: None,
+            route_scopes: None,
         };
         let parsed = CaptureParseResult::new(input.to_string(), &options);
         let value = serde_json::to_value(parsed).unwrap();
@@ -5150,6 +5163,7 @@ record:
             known_drawer_keys: None,
             global_route: None,
             priority_level_count: None,
+            route_scopes: None,
         };
         let parsed = CaptureParseResult::new(input.to_string(), &options);
         serde_json::to_value(parsed).unwrap()
@@ -5591,7 +5605,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 45);
+        assert_eq!(value["grammar"], 46);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -5628,6 +5642,7 @@ record:
             known_drawer_keys: None,
             global_route: None,
             priority_level_count: None,
+            route_scopes: None,
         };
         let result = CaptureParseResult::new(raw.to_string(), &options);
         let value = serde_json::to_value(&result).unwrap();
@@ -5660,7 +5675,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 45);
+        assert_eq!(value["grammar"], 46);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -6519,7 +6534,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 45);
+        assert_eq!(value["grammar"], 46);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

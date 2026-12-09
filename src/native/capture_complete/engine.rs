@@ -357,6 +357,9 @@ fn build_result_inner(
         &crate::native::config::config_path(),
     )
     .ok();
+    let route_scope_config = crate::native::config::load_route_scopes_config(
+        &crate::native::config::config_path(),
+    );
     let url_routing = highlights_config
         .as_ref()
         .map(crate::native::url_routing::UrlRoutingPolicy::from_highlights);
@@ -369,6 +372,7 @@ fn build_result_inner(
         global_route: None,
         priority_level_count:
             crate::native::config::loaded_priority_level_count(),
+        route_scopes: Some(&route_scope_config.scopes),
     };
     let current_route = capture_language::editor_item_at_with(
         raw_text,
