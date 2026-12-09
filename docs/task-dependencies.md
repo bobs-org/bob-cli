@@ -621,7 +621,6 @@ last-blocker badge, and `frees N` summaries (§14.9).
 | Gesture | Behaviour |
 | --- | --- |
 | Ctrl+Shift+Alt+B or Task Card ⇧B | Opens the reverse Blocks stage on the source task; see §15 for entries, guards, previews, writes, and outcomes. |
-| `!` / `N!` | Only toggles transclusion. Refused on a Depends-On line, with a notice pointing to Ctrl+Shift+P. |
 | Ctrl+Enter on a link on the line | Closes or reopens the **target** only: root-only, no strike, no re-embed, no tree close. Dependents recover immediately. |
 | Cycler strike/restore when a target closes or reopens elsewhere | Skips Depends-On lines. |
 | Alt+] / Alt+[ on the line | Cycles the target of the link under the cursor. Never reformats the bullet. |
@@ -635,7 +634,7 @@ last-blocker badge, and `frees N` summaries (§14.9).
 | "Rewrite dependency navigation links" command, `migrate-dependency-bullets.mjs` | Deleted. They emit embeds. |
 
 Gestures on a BLOCKS line — including the generated-line notice,
-refused `!` / Ctrl+Shift+Enter, and Ctrl+Shift+P acting on the owning
+refused Ctrl+Shift+Enter, and Ctrl+Shift+P acting on the owning
 task — are in §14.8.
 
 ## 9. Plugin api v3 (navigation-hotkeys)
@@ -1017,14 +1016,14 @@ tests.
 | MC2 | the same with a Depends-On line | same (fixes the latent miscount) |
 | MC3 | `🧱 **BLOCKS:** ![[#^d]]` under T; T closes by capture `x` or Ctrl+Enter | D is never closed (tree close skips both lines) |
 | MC4 | T closes or reopens elsewhere | cycler strike/restore never touches a BLOCKS line |
-| MC5 | `!`, Ctrl+Shift+Enter on a BLOCKS line | refused with the generated-line notice |
+| MC5 | Ctrl+Shift+Enter on a BLOCKS line | refused with the generated-line notice |
 | MC7 | section titles, Schedule / Cancel / Work / Rotten Log, and legacy Sub-projects recognisers | never claim a BLOCKS line; the BLOCKS parser never claims theirs |
 | MC8 | `bob projects sync` on `^prj` with Depends-On, BLOCKS, and a legacy Sub-projects row | sync retires the legacy row into the separate catalog; it writes no marker child |
 | MC9 | `bob task archive` of a closed T with a frozen `[[#^d]]` | link qualified to `[[note#^d]]` |
 | MC10 | a task under an open Pomodoro entry has LINKS / LINKED FROM lines | no Task Link effects: promotion, consumption, successor anchor, plan budget, completable sighting, close / cleanup (Rust and JS) |
 | MC11 | `🪢 **LINKS:** ![[#^t]]` under S; S closes via capture `x` or Ctrl+Enter | T never closed (tree close skips relation lines) |
 | MC12 | T closes or reopens elsewhere | strike / restore never touches relation lines |
-| MC13 | `!` / Ctrl+Shift+Enter on either line | refused with the [task-relations.md](task-relations.md#9-gestures-on-relation-lines) §9 notices |
+| MC13 | Ctrl+Shift+Enter on either line | refused with the [task-relations.md](task-relations.md#9-gestures-on-relation-lines) §9 notices |
 | MC14 | Ctrl+Enter / Alt+] on a link in either line | acts on the linked task root-only, without reformatting the bullet |
 | MC15 | section-title, Schedule / Cancel / Work / Rotten Log, legacy Sub-projects, Depends-On, and BLOCKS recognisers | never claim relation lines; relation parsers never claim theirs |
 | MC16 | `bob projects sync`; nav project conversion | catalog is separate from relation lines; sync retires the legacy Sub-projects row, and conversion keeps LINKS with its task and drops LINKED FROM |
@@ -1036,7 +1035,7 @@ tests.
 | MC22 | a task nested under an open Pomodoro entry has a MOVED line | no Task Link: no promotion, consumption, successor anchor, plan-budget link, completable sighting, or close / cleanup target (Rust and JS) |
 | MC23 | `🧱 **MOVED:** [[#^d]] → [[#^t]]` under S; S closes by capture `x` or Ctrl+Enter | D is never closed (tree close skips it) |
 | MC24 | S closes or reopens elsewhere | cycler strike/restore never touches a MOVED line |
-| MC25 | `!`, Ctrl+Shift+Enter on a MOVED line | refused with `🧱 MOVED is a record of a closing label · it changes no dependencies` |
+| MC25 | Ctrl+Shift+Enter on a MOVED line | refused with `🧱 MOVED is a record of a closing label · it changes no dependencies` |
 | MC26 | section titles, Schedule / Cancel / Work / Rotten Log, legacy Sub-projects, Depends-On, BLOCKS, and LINKS/LINKED FROM recognisers | never claim a MOVED line; the MOVED parser never claims theirs |
 | MC27 | `bob task archive` of a closed S with a frozen `🧱 **MOVED:** [[#^d]] → [[#^t]]` | both links qualified like any managed line |
 | MC28 | Ctrl+Enter / Alt+] on a link in a MOVED line | acts on the linked task root-only, without reformatting the bullet |
@@ -5457,7 +5456,7 @@ JS twin and pinned by the same vectors.
 | Ctrl+Shift+P on a BLOCKS line | Opens the owning task's Blocks stage directly, without the Task Card. |
 | Ctrl+Shift+Alt+B on a Depends-On or BLOCKS line | Opens the owning task's Blocks stage directly, never the link under the cursor. |
 | Hand edit (typing, deleting an entry, deleting the line) | Never an edge change. Once per burst, nav shows “🧱 BLOCKS is generated from DEPENDS ON lines · edit it with Ctrl+Shift+Alt+B”. Reconcile restores the line. |
-| `!` / `N!`, Ctrl+Shift+Enter | Refused with the same notice. |
+| Ctrl+Shift+Enter | Refused with the same notice. |
 | Ctrl+Enter on a link | Closes or reopens the linked dependent: root-only, with no strike, no re-embed, and no tree close (as §8 for Depends-On links). |
 | Alt+] / Alt+[ on the line | Cycles the dependent under the cursor; never reformats the bullet. |
 | Ctrl+Shift+P on a Depends-On line, palette Edit task dependencies | Acts on the owning task (its Task Card or Depends on stage), never on the chip under the cursor. |
@@ -5782,7 +5781,7 @@ controls):
 
 | Gesture | Behaviour |
 | --- | --- |
-| `!` / `N!`, Ctrl+Shift+Enter | Refused with `🧱 MOVED is a record of a closing label · it changes no dependencies`. |
+| Ctrl+Shift+Enter | Refused with `🧱 MOVED is a record of a closing label · it changes no dependencies`. |
 | Ctrl+Enter on a link | Closes or reopens the linked task: root-only, with no strike, no re-embed, and no tree close. |
 | Alt+] / Alt+[ on the line | Cycles the linked task under the cursor; never reformats the bullet. |
 | Hand edit | Never an edge change. Reconcile leaves the line alone. |

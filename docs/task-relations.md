@@ -403,7 +403,7 @@ Writes stamp nothing.
 | --- | --- | --- |
 | Ctrl+Shift+P | Opens the owner's Links stage | Opens the owner's Linked-from stage |
 | Ctrl+Shift+L / Ctrl+Shift+Alt+L | Act on the owning task, never the chip under the cursor | Same |
-| `!` / `N!`, Ctrl+Shift+Enter | Refused: `🪢 LINKS entries are relations, not Task Links · edit them with Ctrl+Shift+L` | Refused with the generated-line notice |
+| Ctrl+Shift+Enter | Refused: `🪢 LINKS entries are relations, not Task Links · edit them with Ctrl+Shift+L` | Refused with the generated-line notice |
 | Ctrl+Enter / Alt+] / Alt+[ on a link | Acts on the linked task root-only (no strike, re-embed, tree close, or reformat), as on dependency lines | Same |
 | Hand edit | Mirrored when the cursor leaves the line | `🪢 LINKED FROM is generated from other tasks' LINKS lines and text · change it with Ctrl+Shift+Alt+L` once per burst |
 | Ctrl+D on the Task Card row | Links to: removes every outgoing link and its mirror entries | Linked from: refused with the generated-line notice |
@@ -3094,7 +3094,7 @@ S's BLOCKS line is removed by the move itself and only MOVED remains.
   Sub-projects, Schedule, Work, Rotten, and Cancel Log parsers.
   Their parsers never claim it. Tree close and strike/restore never
   touch it. Mentions rule [M2](#192-what-counts-m1m8) exempts its
-  links. `!` or Ctrl+Shift+Enter on it is refused with
+  links. Ctrl+Shift+Enter on it is refused with
   `🧱 MOVED is a record of a closing label · it changes no dependencies`.
   Ctrl+Enter or Alt+] on one of its links acts root-only.
 - **Invariant 5:** deleting every MOVED line changes no blocking,
@@ -3134,7 +3134,7 @@ the count.
 | Mobile refusal | `⛓ moving dependents needs the desktop app` |
 | Rename warning | `“{label}” is a cancel label that moves dependents in config.yml — update relations.cancel_labels` (complete variant analogous) |
 | Mac submit-hint suffix | `· move {k} dependent(s)` |
-| `!` / Ctrl+Shift+Enter on a MOVED line | `🧱 MOVED is a record of a closing label · it changes no dependencies` |
+| Ctrl+Shift+Enter on a MOVED line | `🧱 MOVED is a record of a closing label · it changes no dependencies` |
 | Links-to with more than one target and a moving label | `⛓ moving dependents needs one target · relate them one at a time` |
 | Missing ledger `api.taskRelate` | `Update Bob Ledger Tools to move dependents` |
 | bob without `task relate` | `Update bob to move dependents` |
