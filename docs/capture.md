@@ -100,7 +100,7 @@ anything is written, and any failure rolls the whole batch back.
 
 | Marker | Meaning |
 | --- | --- |
-| Bare public URL | Queue a reference job under `mac_inbox` when the URL routing policy admits it; `-R, --no-ref` keeps it a task |
+| Bare public URL | Refuse the whole batch with `ref_parent_required`; name a parent (`URL @route`, `@@route`, `-r route`, or typed `@mac_inbox`) or pass `-R, --no-ref` to keep it a task |
 | `URL @route` or `@route URL` | Queue the reference under that route (aliases resolve; source `explicit`) |
 | `URL %l` | Queue the reference with companion audio requested (`ref.listen` true; same parent selection as a bare URL: default, `@@route` global, or `-r` forced) |
 | `URL %l @route` or `@route URL %l` | Queue the reference with companion audio under that explicit parent |
@@ -1813,17 +1813,24 @@ See [Link emails to tasks](guides/link-emails-to-tasks.md) for setup and recover
 ### Saving links to your reading queue
 
 A capture item that is nothing but one bare public link becomes a reference
-item (`kind: "ref"`) instead of an inbox task. `bob capture
-'https://example.com/essay'` saves a background job under `mac_inbox`. Add
-exactly one ordinary leading or trailing `@route` (`URL @sase` or
-`@sase URL`), a bare URL under a plain `@@sase` declaration, or a bare URL
-with `-r sase` to file it under that route instead: aliases resolve to the
-canonical route (so `URL @bob-cli` files under `bob`). The body holds only
-the URL; the input token and its canonical parent stay distinct, and the
-parent source is `explicit`, `global`, or `default`. A new link prints
+item (`kind: "ref"`) instead of an inbox task. A bare URL with a default
+parent refuses the whole batch with `ref_parent_required` before anything is
+written: `bob capture 'https://example.com/essay'` exits 2 with
+`example.com/essay would become a reference, which needs a home`. Name a
+parent with exactly one ordinary leading or trailing `@route`
+(`URL @sase` or `@sase URL`), a bare URL under a plain `@@sase` declaration,
+a bare URL with `-r sase`, or a typed `@mac_inbox` to file it later:
+aliases resolve to the canonical route (so `URL @bob-cli` files under
+`bob`). The body holds only the URL; the input token and its canonical parent
+stay distinct, and the parent source is `explicit`, `global`, or `default`
+(`default` only survives on no-op verdicts). A new link prints
 `queued example.com/essay → sase` with the detail
-`new to your library · reading task lands in sase.md` (or `→ mac_inbox` with
-`file it later` for the default inbox). That line means the job was saved.
+`new to your library · reading task lands in sase.md`. That line means the
+job was saved. The refusal is exit 2 with `code: ref_parent_required` and a
+`ref_parent_required.items` array in draft order (`item`, `url`, `display`,
+`verdict`, `line`, `insert_at`); splicing ` @<route>` at an `insert_at`
+offset files that item, in descending offset order for batches, and
+`insert_at` is null for template rows.
 The reading queue in `bob ref list` is the reference note. The background job
 files it when it runs; a queued clip appears after the host's intake drain
 (`bob ref scan -i`). Quote the URL when the shell would treat `#` as a
@@ -1831,10 +1838,11 @@ comment.
 
 Append `%l` immediately after the URL (the next
 whitespace-delimited token on the same line, one or more spaces/tabs) to
-request companion audio: `https://example.blog.com/somepost %l` clips like
-`bob ref create <URL> -P <resolved-parent> -L`. `URL %l @sase` and
-`@sase URL %l` combine listen with an explicit parent; `URL %l` alone uses the
-default, `@@route` global, or `-r` forced parent. Do not attach the marker
+request companion audio: `https://example.blog.com/somepost %l @sase` clips like
+`bob ref create <URL> -P sase -L`. `URL %l @sase` and
+`@sase URL %l` combine listen with an explicit parent; a bare `URL %l`
+refuses like a bare URL, while `@@route` global, `-r` forced, or typed
+`@mac_inbox` parents queue. Do not attach the marker
 to the URL, or put it in a query, fragment, encoded `%25`/`%40`, or userinfo —
 those bytes stay part of the URL. One optional `<...>` wrapper around the URL
 is still accepted. Exact `URL %l` is a [directive](#directives) like `%c`; `--clip URL` and `-R 'URL %c'` keep the clipboard/task path. A non-URL
@@ -8787,8 +8795,8 @@ Useful options:
   comma list of row numbers and keys; a leading `:` also links the row;
   repeatable. See [Choosing parent tasks in](#choosing-parent-tasks-in)
 - `-n, --no-clip`: never read the clipboard, even when `%c` is written; a dry run reports `clip.status: not_read`, and a real capture refuses
-- `-R, --no-ref`: keep bare links as inbox tasks instead of queueing a
-  background reference job
+- `-R, --no-ref`: keep bare links as inbox tasks instead of refusing them
+  for a missing parent
 - `-p, --pull-in PICKS`: select successor offers to link (`all`, `none`,
   or a comma list of offer numbers and/or keys; see
   [task-dependencies.md §12.14](task-dependencies.md#1214-cli-selection)).
@@ -8885,6 +8893,7 @@ single object with `ok: false` and an `error` string. Template framing and
 refusal errors include their stable `template_*` code. `code` also appears on
 `pull_in_choice_required`, `offer_jump_stale`,
 `inbox_route_choice_required`, `inbox_route_stale`, `inbox_route_refused`,
+`ref_parent_required`,
 move-choice refusal codes, `mail_close_confirmation_required`,
 `mail_close_confirmation_mismatch`, `copy_template_unset`,
 `copy_template_invalid`, `copy_needs_task`, and `copy_needs_block_id`.

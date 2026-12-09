@@ -21,30 +21,42 @@ Capture submits the same draft through `bob capture`.
 
 ## 1. Preview and queue a supported URL
 
+A bare URL refuses until it names a parent:
+
 ```bash
 bob capture --dry-run 'https://example.com/article'
 ```
 
 ```text { .no-copy title="Output" }
-[dry-run] ok would queue  example.com/article → mac_inbox
-  new to your library · reading task lands in mac_inbox.md · file it later
+bob capture: example.com/article would become a reference, which needs a home — add `@<area-or-project>`, type `@mac_inbox` to file it later, or use `-R` to keep it a plain task
+```
+
+Name the parent, then preview and submit:
+
+```bash
+bob capture --dry-run 'https://example.com/article @workshop'
+```
+
+```text { .no-copy title="Output" }
+[dry-run] ok would queue  example.com/article → workshop
+  new to your library · reading task lands in workshop.md
 ```
 
 Confirm the headline says `would queue` and names a parent. Then submit:
 
 ```bash
-bob capture 'https://example.com/article'
+bob capture 'https://example.com/article @workshop'
 ```
 
 ```text { .no-copy title="Output" }
-✓ queued  example.com/article → mac_inbox
-  new to your library · reading task lands in mac_inbox.md · file it later
+✓ queued  example.com/article → workshop
+  new to your library · reading task lands in workshop.md
 ```
 
 `queued … → reading queue` names the job. It is not yet a row in
 `bob ref list`. Quote the URL when the shell would treat `#` as a comment.
-Add `@workshop` (or `-r workshop`) to file the reading task under that
-route. `-R` / `--no-ref` keeps the URL as an ordinary task.
+`-r workshop` files the same way, and a typed `@mac_inbox` files it later.
+`-R` / `--no-ref` keeps the URL as an ordinary task.
 
 On a Mac, paste the same URL into the capture panel, confirm the preview
 says it would queue, and submit.

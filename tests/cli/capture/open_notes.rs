@@ -422,10 +422,10 @@ fn project_note_json(
 #[test]
 fn open_notes_queued_link_is_empty() {
     let (_temp, vault, day) = open_vault("bob-cli-open-notes-queued");
-    let dry =
-        capture_json_once(&vault, &day, &["https://example.com/post"], true);
-    let real =
-        capture_json_once(&vault, &day, &["https://example.com/post"], false);
+    write_file(&vault.join("sase.md"), "---\ntype: [[area]]\n---\n");
+    let routed = "https://example.com/post @sase";
+    let dry = capture_json_once(&vault, &day, &[routed], true);
+    let real = capture_json_once(&vault, &day, &[routed], false);
     assert_eq!(dry["kind"], "ref");
     assert_eq!(dry["placement"], "queued");
     assert_eq!(open_notes(&dry).len(), 0, "{dry}");

@@ -678,13 +678,12 @@ fn template_url_listen_marker_is_not_clipboard_capture() {
         .arg("{0} %t\n\n\"https://example.com/one %l\"\n")
         .output()
         .expect("run URL listen template");
-    assert_success(&output);
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
     let value = json(&output);
-    assert_eq!(value["kind"], "ref");
-    assert_eq!(value["ref"]["listen"], true);
-    assert_eq!(
-        value["template_row"],
-        serde_json::json!({"row": 1, "line": 3})
+    assert_eq!(value["code"], "ref_parent_required", "{value}");
+    assert!(
+        value["ref_parent_required"]["items"][0]["insert_at"].is_null(),
+        "template rows refuse with null insert_at: {value}"
     );
 
     let unquoted = capture(&temp, &vault)

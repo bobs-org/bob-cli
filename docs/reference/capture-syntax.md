@@ -313,17 +313,15 @@ Contract: [Routing inbox tasks out](../capture.md#routing-inbox-tasks-out).
 
 ### Bare public URL {#bare-public-url}
 
-When the URL routing policy admits it, a bare public URL queues a background
-reference job under `mac_inbox`. Confirmation says reading queue; the
-job files the note later. `-R, --no-ref` keeps it a task.
+A bare URL that would queue refuses the batch with `ref_parent_required`.
+Name a parent (`URL @route`, `@@route`, `-r`, `@mac_inbox`) or pass `-R`.
 
 ```bash
 bob capture --dry-run 'https://example.com/article'
 ```
 
 ```text { .no-copy title="Output" }
-[dry-run] ok would queue  example.com/article → mac_inbox
-  new to your library · reading task lands in mac_inbox.md · file it later
+bob capture: example.com/article would become a reference, which needs a home — add `@<area-or-project>`, type `@mac_inbox` to file it later, or use `-R` to keep it a plain task
 ```
 
 ```bash
@@ -348,16 +346,15 @@ bob capture --dry-run 'https://example.com/article @work'
 
 ```text { .no-copy title="Output" }
 [dry-run] ok would queue  example.com/article → work
-  new to your library · reading task lands in work.md · file it later
+  new to your library · reading task lands in work.md
 ```
 
 Contract: [Saving links to your reading queue](../capture.md#saving-links-to-your-reading-queue).
 
 ### `URL %l` {#url-listen}
 
-Queue the reference with companion audio (`ref.listen` true). Parent
-selection matches a bare URL: default, `@@route` global, or `-r`.
-`URL %l @route` / `@route URL %l` sets an explicit parent.
+Queue the reference with companion audio (`ref.listen` true). A bare
+`URL %l` refuses; name a parent as above.
 
 ```bash
 bob capture --dry-run 'https://example.com/article %l @work'

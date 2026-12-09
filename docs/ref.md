@@ -47,7 +47,7 @@ frontmatter.
 | Fix a reference's file name | `bob ref rename <REF> <NAME> -d`, then without `-d` | Move the note, PDF, and companions, update links, and make the reference id follow its stem while keeping the reading task |
 | File meeting notes | `bob ref meet -i notes.md <EVENT>` | List meetings or file notes as a `meetings` reference; see [Meeting notes](meeting-notes.md) |
 | Import a URL, local PDF, or Markdown file now | `bob ref create <TARGET> -P <parent>` | File the PDF, note, and reading task inline; Audible book links become `books` dossiers; use `-k` to queue it in `xlib/` |
-| Save a bare public link quickly | `bob capture '<URL>'` | Queue a background job when the routing policy admits the URL; the job files the note when it runs, and a queued clip appears in `ref list` after the host's intake drain (`bob ref scan -i`) |
+| Save a bare public link quickly | `bob capture '<URL> @<route>'` | Name a parent when the routing policy admits the URL; the job files the note when it runs, and a queued clip appears in `ref list` after the host's intake drain (`bob ref scan -i`). A bare URL refuses with `ref_parent_required` |
 | Inspect or process background imports | `bob ref jobs`, `bob ref jobs run` | List jobs, or fetch pending links; see [ref jobs](ref-jobs.md) |
 | Drain queued PDFs | `bob ref scan -i` (`--intake-only`) | File only the PDFs and late audio queued in `xlib/` (pull, note, reading task, one commit each, push); exits 1 while anything stays queued |
 | Repair references or sync annotations | `bob ref scan --dry-run`, then `bob ref scan` | Preview, then process queued PDFs and sync notes/annotations |
@@ -75,7 +75,7 @@ PDF or Markdown file stays local: Markdown returns before pandoc runs. A PDF
 URL is downloaded, and an arXiv target downloads both the metadata and the
 PDF, before the dry-run report. A web article, including `--html`, launches
 the browser and loads the page, then skips image localization and the PDF
-write. For an offline link preview, use `bob capture --dry-run '<URL>'`.
+write. For an offline link preview, use `bob capture --dry-run '<URL> @<route>'`.
 
 The reading queue is derived from notes under `ref/`. A pending capture job or
 an intake PDF under `xlib/` does not appear in `ref list` until a scan creates
@@ -1389,8 +1389,9 @@ the same envelope with `command: "ref today"` and the error codes in
 
 Bare public links captured with `bob capture`, shared to Google Keep
 and pulled with `bob gkeep pull`, or previewed with `bob capture-parse`
-are classified as references instead of inbox tasks. Capture saves a
-background job and prints `→ reading queue` before any note exists.
+are classified as references instead of inbox tasks. A routed capture saves a
+background job and prints `→ reading queue` before any note exists; a bare
+URL with a default parent refuses with `ref_parent_required`.
 Keep clips an intake PDF during `pull`. `bob ref scan` writes the note
 that `bob ref list` shows. `capture-parse` only classifies. The
 classifier, policy, and offline verdict below are shared by every entry
@@ -1431,7 +1432,7 @@ Policy lives under `highlights.url_routing` in `~/.config/bob/config.yml`
 ```yaml
 highlights:
   url_routing:
-    capture: true # bare-URL capture items queue a background reference job
+    capture: true # routed bare-URL capture items queue a background reference job
     gkeep: true # URL-only Keep notes are clipped during bob gkeep pull
     exclude_hosts: # replaces the defaults; each entry matches the host and its subdomains
       [google.com, googleplex.com, youtube.com, youtu.be, github.com, x.com, twitter.com]

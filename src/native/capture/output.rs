@@ -85,6 +85,21 @@ pub(super) struct RefFallbackJson {
     pub(super) task_line: String,
 }
 
+/// One refusing item in a `ref_parent_required` payload, in draft order.
+/// `item` is the 1-based item number, `line` the item's first source
+/// line, and `insert_at` the UTF-8 byte offset of the end of that item's
+/// head line (null for template rows). Splicing ` @<route>` there makes
+/// the item's parent source explicit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct RefParentRequiredItem {
+    pub(super) item: usize,
+    pub(super) url: String,
+    pub(super) display: String,
+    pub(super) verdict: String,
+    pub(super) line: usize,
+    pub(super) insert_at: Option<usize>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct PomodoroCloseTimingJson {
     pub(super) start: String,
@@ -8956,6 +8971,57 @@ impl CaptureError {
             kind: CaptureErrorKind::Io,
             message: lines.join("\n"),
             code: Some("offer_close_refused".to_string()),
+            extra: Some(extra),
+            human_unblocked: Vec::new(),
+            human_keep_moving_folds: Vec::new(),
+            human_relation_groups: Vec::new(),
+            human_relation_held: Vec::new(),
+            human_relation_check: None,
+            human_note_pull_rows: Vec::new(),
+            human_note_pull_groups: Vec::new(),
+            typed: None,
+        }
+    }
+
+    /// Queued references without a named parent: a usage error (exit 2)
+    /// carrying `ref_parent_required` with every refusing item in draft
+    /// order. Nothing is written, no job is staged, and no worker
+    /// launches. Splicing ` @<route>` at an item's `insert_at` makes its
+    /// parent source explicit; `insert_at` is null for template rows.
+    pub(super) fn ref_parent_required(
+        items: Vec<RefParentRequiredItem>,
+    ) -> Self {
+        let message = if items.len() == 1 {
+            let display = items[0].display.as_str();
+            format!(
+                "{display} would become a reference, which needs a home — add `@<area-or-project>`, type `@mac_inbox` to file it later, or use `-R` to keep it a plain task"
+            )
+        } else {
+            let mut lines = vec![format!(
+                "{} references need homes — `@@<route>` on its own line files them all:",
+                items.len()
+            )];
+            for item in &items {
+                lines.push(format!(
+                    "  item {}: {} (line {})",
+                    item.item, item.display, item.line
+                ));
+            }
+            lines.push(
+                "add `@<area-or-project>` per item, type `@mac_inbox` to file it later, or use `-R` to keep them plain tasks"
+                    .to_string(),
+            );
+            lines.join("\n")
+        };
+        let mut extra = serde_json::Map::new();
+        extra.insert(
+            "ref_parent_required".to_string(),
+            serde_json::json!({ "items": items }),
+        );
+        Self {
+            kind: CaptureErrorKind::Usage,
+            message,
+            code: Some("ref_parent_required".to_string()),
             extra: Some(extra),
             human_unblocked: Vec::new(),
             human_keep_moving_folds: Vec::new(),

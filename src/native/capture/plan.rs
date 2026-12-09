@@ -551,6 +551,11 @@ fn plan_capture_batch_inner(
         CaptureTaskThemeContext::new(&request.bob_dir, today, now, config_path);
     let mut all_project_moves: Vec<ProjectMoveLanding> = Vec::new();
     let mut ref_assignments = assign_ref_verdicts(request, &parsed_items);
+    if let Some(error) =
+        ref_parent_required_refusal(request, &parsed_items, &ref_assignments)
+    {
+        return Err(error);
+    }
     let mut staged_jobs = Vec::new();
     // Per-item day text for keep-moving group invalidation (KM21); empty
     // until some item reports a keep-moving offer.
@@ -2307,6 +2312,69 @@ struct RefAssignment {
     message: Option<String>,
 }
 
+/// Queueable library verdicts: the item would stage a new ref job.
+/// Every other verdict (`in_library`, `in_intake`, `clipping`,
+/// `duplicate`) queues nothing and never refuses.
+fn is_ref_queueable_verdict(verdict: &str) -> bool {
+    matches!(verdict, "not_found" | "legacy" | "unknown")
+}
+
+/// End of an item's head line in the raw draft: the UTF-8 byte offset
+/// just before its line terminator, so splicing ` @<route>` there makes
+/// the item's parent source explicit.
+fn ref_head_line_end(raw_text: &str, start: usize) -> usize {
+    let start = start.min(raw_text.len());
+    let bytes = raw_text.as_bytes();
+    let mut end = start;
+    while end < bytes.len() && bytes[end] != b'\n' && bytes[end] != b'\r' {
+        end += 1;
+    }
+    end
+}
+
+/// Whole-batch `ref_parent_required` refusal: every parsed item with a
+/// default ref parent source whose verdict would queue refuses together,
+/// in draft order. Returns `None` when no item refuses, so callers keep
+/// their existing no-op and explicit-route paths.
+fn ref_parent_required_refusal(
+    request: &CaptureRequest,
+    parsed_items: &[ParsedCaptureItem],
+    assignments: &HashMap<usize, RefAssignment>,
+) -> Option<CaptureError> {
+    let mut items = Vec::new();
+    for parsed_item in parsed_items {
+        if parsed_item.ref_source
+            != Some(crate::native::capture_language::RefParentSource::Default)
+        {
+            continue;
+        }
+        let Some(assignment) = assignments.get(&parsed_item.index) else {
+            continue;
+        };
+        if !is_ref_queueable_verdict(assignment.verdict) {
+            continue;
+        }
+        let insert_at = if parsed_item.template_row.is_some() {
+            None
+        } else {
+            Some(ref_head_line_end(&request.raw_text, parsed_item.start))
+        };
+        items.push(RefParentRequiredItem {
+            item: parsed_item.index + 1,
+            url: assignment.intent.original.clone(),
+            display: assignment.intent.display.clone(),
+            verdict: assignment.verdict.to_string(),
+            line: parsed_item.line_start,
+            insert_at,
+        });
+    }
+    if items.is_empty() {
+        None
+    } else {
+        Some(CaptureError::ref_parent_required(items))
+    }
+}
+
 /// Offline verdicts for every reference item in the draft, keyed by
 /// item index. Library verdicts and the spool's pending keys are each
 /// read once per batch. A `clipping` spool hit and a `duplicate`
@@ -2803,8 +2871,7 @@ fn plan_ref_item(
     today: NaiveDate,
 ) -> Result<(PlannedCaptureItem, Option<ref_jobs::NewJob>), CaptureError> {
     let intent = assignment.intent;
-    let queued =
-        matches!(assignment.verdict, "not_found" | "legacy" | "unknown");
+    let queued = is_ref_queueable_verdict(assignment.verdict);
     let (relative_target, target) = match assignment.verdict {
         "in_library" | "in_intake" => match assignment.path.clone() {
             Some(relative) => (

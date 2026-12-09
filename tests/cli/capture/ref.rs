@@ -140,58 +140,84 @@ fn listen_command() -> &'static str {
 }
 
 #[test]
-fn capture_lone_url_queues_a_ref_job() {
+fn capture_lone_url_refuses_without_a_parent() {
     let temp = TempDir::new("bob-cli-capture-ref-lone");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
 
-    let output = capture(&temp, &vault, &["-f", "json", ARTICLE_URL])
+    // A bare queued URL refuses the whole batch with the fixed payload.
+    for dry in [true, false] {
+        let mut args = vec!["-f", "json"];
+        if dry {
+            args.push("-d");
+        }
+        args.push(ARTICLE_URL);
+        let before: Vec<String> = fs::read_dir(&vault)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.path().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let output = capture(&temp, &vault, &args)
+            .output()
+            .expect("run lone-URL capture");
+        assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+        let json = parse_json(&output);
+        assert_eq!(json["ok"], false, "{json}");
+        assert_eq!(json["code"], "ref_parent_required", "{json}");
+        assert!(
+            json["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("example.com/post would become a reference"),
+            "{json}"
+        );
+        let items = json["ref_parent_required"]["items"]
+            .as_array()
+            .expect("refusing items");
+        assert_eq!(items.len(), 1, "{json}");
+        assert_eq!(items[0]["item"], 1, "{json}");
+        assert_eq!(items[0]["url"], ARTICLE_URL, "{json}");
+        assert_eq!(items[0]["display"], "example.com/post", "{json}");
+        assert_eq!(items[0]["verdict"], "not_found", "{json}");
+        assert_eq!(items[0]["line"], 1, "{json}");
+        assert_eq!(items[0]["insert_at"], ARTICLE_URL.len(), "{json}");
+        // No job staged and the vault is byte-identical.
+        assert!(pending_files(&temp).is_empty(), "{json}");
+        let after: Vec<String> = fs::read_dir(&vault)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.path().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(before, after, "vault must stay byte-identical");
+        assert!(!vault.join("mac_inbox.md").exists(), "no inbox write");
+    }
+
+    // Splicing ` @<route>` at the reported offset queues the same batch.
+    write_file(&vault.join("sase.md"), "---\ntype: [[area]]\n---\n");
+    let output = capture(&temp, &vault, &["-d", "-f", "json", ARTICLE_URL])
         .output()
-        .expect("run lone-URL capture");
+        .expect("run refusing capture for splice");
+    let json = parse_json(&output);
+    let insert_at = json["ref_parent_required"]["items"][0]["insert_at"]
+        .as_u64()
+        .expect("insert_at offset") as usize;
+    let mut fixed = ARTICLE_URL.to_string();
+    fixed.insert_str(insert_at, " @sase");
+    let output = capture(&temp, &vault, &["-d", "-f", "json", fixed.as_str()])
+        .output()
+        .expect("run spliced capture");
     assert_success(&output);
     let json = parse_json(&output);
-    assert_eq!(json["ok"], true);
-    assert_eq!(json["dry_run"], false);
-    assert_eq!(json["routed"], false);
-    assert!(json["route"].is_null(), "{json}");
-    assert_eq!(json["route_label"], "");
-    assert_eq!(json["relative_target"], "");
-    assert_eq!(json["target"], "");
-    assert_eq!(json["text"], ARTICLE_URL);
-    assert_eq!(json["task_line"], "");
-    assert_eq!(json["kind"], "ref");
-    assert_eq!(json["created"], "2026-10-07");
-    assert!(json["scheduled"].is_null(), "{json}");
-    assert_eq!(json["placement"], "queued");
-    assert!(json.get("ref").is_some(), "{json}");
-    let reference = &json["ref"];
-    assert_eq!(reference["url"], ARTICLE_URL);
-    assert_eq!(reference["cleaned_url"], ARTICLE_URL);
-    assert_eq!(reference["dedupe_key"], ARTICLE_URL);
-    assert_eq!(reference["display"], "example.com/post");
-    assert_eq!(reference["route_hint"], "article");
-    assert_eq!(reference["library"]["verdict"], "not_found");
-    for key in ["path", "title", "reading_state", "message"] {
-        assert!(
-            reference["library"].get(key).is_some()
-                && reference["library"][key].is_null(),
-            "not_found library carries {key} as null: {json}"
-        );
-    }
-    assert_eq!(reference["job"]["state"], "pending");
-    assert!(!reference["job"]["id"]
-        .as_str()
-        .unwrap_or_default()
-        .is_empty());
-    assert_eq!(reference["fallback"]["relative_target"], "mac_inbox.md");
-    assert_eq!(reference["fallback"]["task_line"], TASK_LINE);
-
-    // One spool file, named for the reported job id, and no vault write.
-    let jobs = pending_files(&temp);
-    assert_eq!(jobs.len(), 1, "{json}");
-    let name = jobs[0].file_stem().expect("job stem").to_string_lossy();
-    assert_eq!(name, reference["job"]["id"].as_str().unwrap_or_default());
-    assert!(!vault.join("mac_inbox.md").exists(), "no inbox write");
+    assert_eq!(json["kind"], "ref", "{json}");
+    assert_eq!(json["placement"], "queued", "{json}");
+    assert_eq!(json["ref"]["parent"]["route"], "sase", "{json}");
+    assert_eq!(json["ref"]["parent"]["source"], "explicit", "{json}");
 }
 
 #[test]
@@ -199,8 +225,10 @@ fn capture_dry_run_matches_real_apart_from_dry_run_and_job() {
     let temp = TempDir::new("bob-cli-capture-ref-dry");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
+    write_file(&vault.join("sase.md"), "---\ntype: [[area]]\n---\n");
 
-    let dry = capture(&temp, &vault, &["-d", "-f", "json", ARTICLE_URL])
+    let routed = format!("{ARTICLE_URL} @sase");
+    let dry = capture(&temp, &vault, &["-d", "-f", "json", routed.as_str()])
         .output()
         .expect("run dry-run capture");
     assert_success(&dry);
@@ -210,7 +238,7 @@ fn capture_dry_run_matches_real_apart_from_dry_run_and_job() {
     // The dry run staged nothing: the state tree stays absent.
     assert!(!state_dir(&temp).join("bob-cli").exists());
 
-    let real = capture(&temp, &vault, &["-f", "json", ARTICLE_URL])
+    let real = capture(&temp, &vault, &["-f", "json", routed.as_str()])
         .output()
         .expect("run real capture");
     assert_success(&real);
@@ -243,8 +271,13 @@ fn capture_dry_run_and_parse_never_touch_the_network_or_spool() {
         .env("BOB_WEB_CLIP_ADAPTER", &sentinel)
         .output()
         .expect("run dry-run capture");
-    assert_success(&dry);
-    assert!(!marker.exists(), "dry run must stay offline");
+    assert_eq!(dry.status.code(), Some(2), "{}", format_output(&dry));
+    assert_eq!(parse_json(&dry)["code"], "ref_parent_required");
+    assert!(!marker.exists(), "refusal must stay offline");
+    assert!(
+        !state_dir(&temp).join("bob-cli").exists(),
+        "no spool on refusal"
+    );
 
     let parsed = bob_command()
         .arg("capture-parse")
@@ -262,7 +295,7 @@ fn capture_dry_run_and_parse_never_touch_the_network_or_spool() {
 }
 
 #[test]
-fn capture_bracketed_url_queues_without_brackets() {
+fn capture_bracketed_url_refuses_without_a_parent() {
     let temp = TempDir::new("bob-cli-capture-ref-brackets");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
@@ -274,16 +307,16 @@ fn capture_bracketed_url_queues_without_brackets() {
     )
     .output()
     .expect("run bracketed-URL capture");
-    assert_success(&output);
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
     let json = parse_json(&output);
-    assert_eq!(json["kind"], "ref");
-    assert_eq!(json["text"], ARTICLE_URL);
-    assert_eq!(json["ref"]["url"], ARTICLE_URL);
-    // The fallback is exactly what routing-off capture would write.
-    assert_eq!(
-        json["ref"]["fallback"]["task_line"],
-        "- [ ] #task <https://example.com/post> [created::2026-10-07]"
-    );
+    assert_eq!(json["code"], "ref_parent_required", "{json}");
+    let items = json["ref_parent_required"]["items"]
+        .as_array()
+        .expect("items");
+    assert_eq!(items.len(), 1, "{json}");
+    assert_eq!(items[0]["url"], ARTICLE_URL, "{json}");
+    assert_eq!(items[0]["display"], "example.com/post", "{json}");
+    assert!(pending_files(&temp).is_empty(), "{json}");
 }
 
 #[test]
@@ -449,7 +482,15 @@ fn capture_spotify_episode_queues_a_podcast_ref_and_shows_stay_tasks() {
     let shared =
         "https://open.spotify.com/intl-de/episode/4UgVFWty2I8hGAgSvT7pjC?si=wMZ6dnubS8ib7JhCQ-6vLQ&t=95";
 
+    // A bare episode refuses; the routed form keeps the podcast hint.
     let output = capture(&temp, &vault, &["-d", "-f", "json", shared])
+        .output()
+        .expect("run bare episode capture");
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    assert_eq!(parse_json(&output)["code"], "ref_parent_required");
+    write_file(&vault.join("sase.md"), "---\ntype: [[area]]\n---\n");
+    let routed = format!("{shared} @sase");
+    let output = capture(&temp, &vault, &["-d", "-f", "json", routed.as_str()])
         .output()
         .expect("run episode capture");
     assert_success(&output);
@@ -508,7 +549,14 @@ fn capture_audible_book_dry_run_shows_audiobook_route_hint() {
     let output =
         capture(&temp, &vault, &["-d", "-f", "json", AUDIBLE_CANONICAL])
             .output()
-            .expect("run book capture");
+            .expect("run bare book capture");
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    assert_eq!(parse_json(&output)["code"], "ref_parent_required");
+    write_file(&vault.join("sase.md"), "---\ntype: [[area]]\n---\n");
+    let routed = format!("{AUDIBLE_CANONICAL} @sase");
+    let output = capture(&temp, &vault, &["-d", "-f", "json", routed.as_str()])
+        .output()
+        .expect("run book capture");
     assert_success(&output);
     let json = parse_json(&output);
     assert_eq!(json["kind"], "ref", "{json}");
@@ -525,8 +573,20 @@ fn capture_audible_percent_listen_is_a_hint_and_plans_without_listen() {
     let temp = TempDir::new("bob-cli-capture-ref-audible-listen");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
+    write_file(&vault.join("sase.md"), "---\ntype: [[area]]\n---\n");
     let hint = "Audible books are already audio · %l ignored · listen in the Audible app";
-    let draft = format!("{AUDIBLE_CANONICAL} %l");
+    let bare = format!("{AUDIBLE_CANONICAL} %l");
+    let bare_out = capture(&temp, &vault, &["-d", "-f", "json", &bare])
+        .output()
+        .expect("bare percent-listen refuses");
+    assert_eq!(
+        bare_out.status.code(),
+        Some(2),
+        "{}",
+        format_output(&bare_out)
+    );
+    assert_eq!(parse_json(&bare_out)["code"], "ref_parent_required");
+    let draft = format!("{AUDIBLE_CANONICAL} %l @sase");
 
     let output = capture(&temp, &vault, &["-d", "-f", "json", &draft])
         .output()
@@ -570,11 +630,23 @@ fn capture_spotify_percent_listen_is_a_hint_and_plans_without_listen() {
     let temp = TempDir::new("bob-cli-capture-ref-spotify-listen");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
+    write_file(&vault.join("sase.md"), "---\ntype: [[area]]\n---\n");
     let canonical = "https://open.spotify.com/episode/4UgVFWty2I8hGAgSvT7pjC";
     let hint = format!(
         "Spotify episodes are already audio · %l ignored · to bind your own audio run: bob ref create {canonical} --audio FILE"
     );
-    let draft = format!("{canonical} %l");
+    let bare = format!("{canonical} %l");
+    let bare_out = capture(&temp, &vault, &["-d", "-f", "json", &bare])
+        .output()
+        .expect("bare percent-listen refuses");
+    assert_eq!(
+        bare_out.status.code(),
+        Some(2),
+        "{}",
+        format_output(&bare_out)
+    );
+    assert_eq!(parse_json(&bare_out)["code"], "ref_parent_required");
+    let draft = format!("{canonical} %l @sase");
 
     let output = capture(&temp, &vault, &["-d", "-f", "json", &draft])
         .output()
@@ -654,60 +726,85 @@ fn capture_config_off_and_invalid_config_keep_tasks() {
 }
 
 #[test]
-fn capture_url_list_queues_one_item_per_line() {
+fn capture_url_list_refuses_without_parents() {
     let temp = TempDir::new("bob-cli-capture-ref-list");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
+    write_file(&vault.join("sase.md"), "---\ntype: [[area]]\n---\n");
 
     let mut command = capture(&temp, &vault, &["-f", "json"]);
     let output = run_with_stdin(
         &mut command,
         "https://example.com/1\nhttps://example.com/2",
     );
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    let json = parse_json(&output);
+    assert_eq!(json["code"], "ref_parent_required", "{json}");
+    let items = json["ref_parent_required"]["items"]
+        .as_array()
+        .expect("items");
+    assert_eq!(items.len(), 2, "{json}");
+    assert_eq!(items[0]["item"], 1, "{json}");
+    assert_eq!(items[1]["item"], 2, "{json}");
+    assert_eq!(items[0]["insert_at"], 21, "{json}");
+    assert_eq!(items[1]["insert_at"], 43, "{json}");
+    assert!(pending_files(&temp).is_empty(), "{json}");
+    assert!(!vault.join("mac_inbox.md").exists(), "no write on refusal");
+
+    // A draft-wide `@@route` files every refusing item.
+    let mut command = capture(&temp, &vault, &["-d", "-f", "json"]);
+    let output = run_with_stdin(
+        &mut command,
+        "@@sase\nhttps://example.com/1\nhttps://example.com/2",
+    );
     assert_success(&output);
     let json = parse_json(&output);
-    let items = [&json, &json["captures"][0]];
-    assert_eq!(json["captures"].as_array().expect("array").len(), 2);
-    for item in items {
-        assert_eq!(item["kind"], "ref");
-        assert_eq!(item["placement"], "queued");
+    let captures = json["captures"].as_array().expect("captures");
+    assert_eq!(captures.len(), 2, "{json}");
+    for item in captures {
+        assert_eq!(item["kind"], "ref", "{json}");
+        assert_eq!(item["placement"], "queued", "{json}");
+        assert_eq!(item["ref"]["parent"]["source"], "global", "{json}");
     }
-    assert_eq!(pending_files(&temp).len(), 2);
 }
 
 #[test]
-fn capture_mixed_list_and_draft_plan_each_item() {
+fn capture_mixed_list_and_draft_refuse_as_a_whole() {
     let temp = TempDir::new("bob-cli-capture-ref-mixed");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
 
-    // A list with an excluded host mixes a task with a reference item.
+    // A list with an excluded host still refuses the queued link: the
+    // whole batch refuses even though the first item stays a task.
     let mut command = capture(&temp, &vault, &["-d", "-f", "json"]);
     let output = run_with_stdin(
         &mut command,
         "https://github.com/org/repo\nhttps://example.com/1",
     );
-    assert_success(&output);
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
     let json = parse_json(&output);
-    let captures = json["captures"].as_array().expect("captures array");
-    assert_eq!(captures.len(), 2);
-    assert_eq!(captures[0]["kind"], "task");
-    assert_eq!(captures[1]["kind"], "ref");
+    assert_eq!(json["code"], "ref_parent_required", "{json}");
+    assert_eq!(
+        json["ref_parent_required"]["items"]
+            .as_array()
+            .expect("items")
+            .len(),
+        1,
+        "{json}"
+    );
+    assert!(pending_files(&temp).is_empty(), "{json}");
 
-    // A mixed task-and-URL draft writes the task and queues the link.
+    // A mixed task-and-URL draft refuses as a whole: nothing is written.
     let mut command = capture(&temp, &vault, &["-f", "json"]);
     let output =
         run_with_stdin(&mut command, "buy milk\n\nhttps://example.com/2");
-    assert_success(&output);
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
     let json = parse_json(&output);
-    let captures = json["captures"].as_array().expect("captures array");
-    assert_eq!(captures.len(), 2);
-    assert_eq!(captures[0]["kind"], "task");
-    assert_eq!(captures[1]["kind"], "ref");
-    assert_eq!(pending_files(&temp).len(), 1);
-    assert_eq!(
-        fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
-        "- [ ] #task buy milk [created::2026-10-07]\n"
+    assert_eq!(json["code"], "ref_parent_required", "{json}");
+    assert!(pending_files(&temp).is_empty(), "{json}");
+    assert!(
+        !vault.join("mac_inbox.md").exists(),
+        "mixed refusal writes nothing"
     );
 }
 
@@ -783,11 +880,28 @@ fn capture_library_hits_are_unchanged() {
     assert_eq!(json["ref"]["library"]["verdict"], "in_intake");
     assert_eq!(json["relative_target"], "xlib/blogs/queued.pdf");
 
-    // Legacy-only: a fresh copy is queued.
+    // Legacy-only with a default parent refuses like any queued verdict.
+    // The routed form still queues a fresh copy.
     let output =
         capture(&temp, &vault, &["-f", "json", "https://example.com/legacy"])
             .output()
-            .expect("run legacy capture");
+            .expect("run bare legacy capture");
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    let json = parse_json(&output);
+    assert_eq!(json["code"], "ref_parent_required", "{json}");
+    assert_eq!(
+        json["ref_parent_required"]["items"][0]["verdict"], "legacy",
+        "{json}"
+    );
+    assert!(pending_files(&temp).is_empty(), "{json}");
+    write_file(&vault.join("sase.md"), "---\ntype: [[area]]\n---\n");
+    let output = capture(
+        &temp,
+        &vault,
+        &["-f", "json", "https://example.com/legacy @sase"],
+    )
+    .output()
+    .expect("run routed legacy capture");
     assert_success(&output);
     let json = parse_json(&output);
     assert_eq!(json["placement"], "queued");
@@ -863,25 +977,54 @@ fn capture_repeat_in_draft_is_duplicate() {
     let temp = TempDir::new("bob-cli-capture-ref-duplicate");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
+    write_file(&vault.join("sase.md"), "---\ntype: [[area]]\n---\n");
 
+    // A bare repeat refuses on the first item; the duplicate never repairs it.
     let mut command = capture(&temp, &vault, &["-f", "json"]);
     let output = run_with_stdin(
         &mut command,
         "https://example.com/a\n\nhttps://example.com/a",
     );
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    let json = parse_json(&output);
+    assert_eq!(json["code"], "ref_parent_required", "{json}");
+    let items = json["ref_parent_required"]["items"]
+        .as_array()
+        .expect("items");
+    assert_eq!(items.len(), 1, "{json}");
+    assert_eq!(items[0]["item"], 1, "{json}");
+    assert!(pending_files(&temp).is_empty(), "{json}");
+
+    // Bare-then-routed refuses (item 1 listed); routed-then-bare passes.
+    let mut command = capture(&temp, &vault, &["-d", "-f", "json"]);
+    let output = run_with_stdin(
+        &mut command,
+        "https://example.com/b\n\nhttps://example.com/b @sase",
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    assert_eq!(parse_json(&output)["code"], "ref_parent_required");
+
+    let mut command = capture(&temp, &vault, &["-f", "json"]);
+    let output = run_with_stdin(
+        &mut command,
+        "https://example.com/c @sase\n\nhttps://example.com/c",
+    );
     assert_success(&output);
     let json = parse_json(&output);
     let captures = json["captures"].as_array().expect("captures array");
-    assert_eq!(captures.len(), 2);
-    assert_eq!(captures[0]["placement"], "queued");
-    assert_eq!(captures[0]["ref"]["library"]["verdict"], "not_found");
-    assert_eq!(captures[1]["placement"], "unchanged");
-    assert_eq!(captures[1]["ref"]["library"]["verdict"], "duplicate");
+    assert_eq!(captures.len(), 2, "{json}");
+    assert_eq!(captures[0]["placement"], "queued", "{json}");
+    assert_eq!(captures[0]["ref"]["parent"]["source"], "explicit", "{json}");
+    assert_eq!(captures[1]["placement"], "unchanged", "{json}");
+    assert_eq!(
+        captures[1]["ref"]["library"]["verdict"], "duplicate",
+        "{json}"
+    );
     assert_eq!(
         captures[1]["ref"]["library"]["message"],
         "same link as item 1"
     );
-    // One job for the pair.
+    // One job for the routed pair.
     assert_eq!(pending_files(&temp).len(), 1);
 }
 
@@ -912,44 +1055,53 @@ fn capture_human_wording_for_every_case() {
     )
     .expect("seed clipping job");
 
-    let human = |args: &[&str]| -> String {
+    let human_success = |args: &[&str]| -> String {
         let output = capture(&temp, &vault, args)
             .output()
             .expect("run human capture");
         assert_success(&output);
         stdout(&output)
     };
+    let human_refusal = |args: &[&str]| -> String {
+        let output = capture(&temp, &vault, args)
+            .output()
+            .expect("run human refusal");
+        assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+        stderr(&output)
+    };
 
-    assert_eq!(
-        human(&["-d", ARTICLE_URL]),
-        "[dry-run] ok would queue  example.com/post → mac_inbox\n  new to your library · reading task lands in mac_inbox.md · file it later\n"
+    assert!(
+        human_refusal(&["-d", ARTICLE_URL]).contains(
+            "example.com/post would become a reference, which needs a home"
+        ),
+        "bare dry-run refuses"
+    );
+    assert!(
+        human_refusal(&[ARTICLE_URL]).contains(
+            "example.com/post would become a reference, which needs a home"
+        ),
+        "bare real-run refuses"
     );
     assert_eq!(
-        human(&[ARTICLE_URL]),
-        "✓ queued  example.com/post → mac_inbox\n  clipping in the background · reading task lands in mac_inbox.md · file it later\n"
-    );
-    assert_eq!(
-        human(&["-d", "https://example.com/captured"]),
+        human_success(&["-d", "https://example.com/captured"]),
         "[dry-run] ok already in library  ref/papers/captured.md\n  Captured Post · queued\n"
     );
     assert_eq!(
-        human(&["-d", "https://example.com/queued"]),
+        human_success(&["-d", "https://example.com/queued"]),
         "[dry-run] ok already queued  xlib/blogs/queued.pdf\n  waiting for bob ref scan\n"
     );
-    assert_eq!(
-        human(&["-d", "https://example.com/legacy"]),
-        "[dry-run] ok would queue  example.com/legacy → mac_inbox\n  in your library as a legacy note (ref/blogs/legacy.md) · a fresh copy will be clipped\n"
+    assert!(
+        human_refusal(&["-d", "https://example.com/legacy"]).contains(
+            "example.com/legacy would become a reference, which needs a home"
+        ),
+        "bare legacy refuses"
     );
     assert_eq!(
-        human(&["https://example.com/legacy"]),
-        "✓ queued  example.com/legacy → mac_inbox\n  in your library as a legacy note (ref/blogs/legacy.md) · a fresh copy will be clipped\n"
-    );
-    assert_eq!(
-        human(&["-d", "https://example.com/clipping"]),
+        human_success(&["-d", "https://example.com/clipping"]),
         "[dry-run] ok already clipping  example.com/clipping\n  a pending ref job has this link · bob ref jobs\n"
     );
     assert_eq!(
-        human(&["https://example.com/clipping"]),
+        human_success(&["https://example.com/clipping"]),
         "✓ already clipping  example.com/clipping\n  a pending ref job has this link · bob ref jobs\n"
     );
 
@@ -963,15 +1115,11 @@ fn capture_human_wording_for_every_case() {
             &mut command,
             "https://example.com/dup\n\nhttps://example.com/dup",
         );
-        assert_success(&output);
-        let report = stdout(&output);
+        assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+        let report = stderr(&output);
         assert!(
-            report.contains("duplicate") && report.contains("example.com/dup"),
-            "duplicate headline:\n{report}"
-        );
-        assert!(
-            report.contains("same link as item 1"),
-            "duplicate detail:\n{report}"
+            report.contains("example.com/dup would become a reference"),
+            "bare duplicate pair refuses on item 1:\n{report}"
         );
     }
     let mut command = capture(&temp, &vault, &["-f", "json"]);
@@ -979,18 +1127,12 @@ fn capture_human_wording_for_every_case() {
         &mut command,
         "https://example.com/dup\n\nhttps://example.com/dup",
     );
-    assert_success(&output);
-    let json = parse_json(&output);
-    let captures = json["captures"].as_array().expect("captures array");
-    assert_eq!(captures[1]["ref"]["library"]["verdict"], "duplicate");
-    assert_eq!(
-        captures[1]["ref"]["library"]["message"],
-        "same link as item 1"
-    );
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    assert_eq!(parse_json(&output)["code"], "ref_parent_required");
 }
 
 #[test]
-fn capture_unknown_library_queues_with_message() {
+fn capture_unknown_library_refuses_without_a_parent() {
     let temp = TempDir::new("bob-cli-capture-ref-unknown");
     let vault = temp.path().join("vault");
     fs::create_dir_all(vault.join("ref")).expect("create ref dir");
@@ -1050,23 +1192,33 @@ fn capture_unknown_library_queues_with_message() {
 
     for (dry, mode, url, json_out, human_out) in &outputs {
         if let Some(json_out) = json_out {
-            assert_success(json_out);
+            assert_eq!(
+                json_out.status.code(),
+                Some(2),
+                "{}",
+                format_output(json_out)
+            );
             let json = parse_json(json_out);
-            assert_eq!(json["ref"]["library"]["verdict"], "unknown", "{json}");
-            let message = json["ref"]["library"]["message"]
-                .as_str()
-                .unwrap_or_default();
-            assert!(!message.is_empty(), "unknown carries a reason: {json}");
-        }
-        if let Some(human_out) = human_out {
-            assert_success(human_out);
-            let report = stdout(human_out);
-            assert!(
-                report.contains("library check unavailable:")
-                    && report.contains("the clip still dedupes"),
-                "unknown human wording (dry={dry}, mode={mode}, url={url}):\n{report}"
+            assert_eq!(json["code"], "ref_parent_required", "{json}");
+            assert_eq!(
+                json["ref_parent_required"]["items"][0]["verdict"], "unknown",
+                "{json}"
             );
         }
+        if let Some(human_out) = human_out {
+            assert_eq!(
+                human_out.status.code(),
+                Some(2),
+                "{}",
+                format_output(human_out)
+            );
+            let report = stderr(human_out);
+            assert!(
+                report.contains("would become a reference"),
+                "bare unknown refuses (dry={dry}, mode={mode}, url={url}):\n{report}"
+            );
+        }
+        let _ = (dry, mode, url);
     }
 }
 
@@ -1083,8 +1235,10 @@ fn capture_staged_write_failure_removes_jobs() {
     }
 
     let mut command = capture(&temp, &vault, &["-f", "json"]);
-    let output =
-        run_with_stdin(&mut command, "buy milk\n\nhttps://example.com/post");
+    let output = run_with_stdin(
+        &mut command,
+        "buy milk\n\nhttps://example.com/post @mac_inbox",
+    );
     assert_eq!(output.status.code(), Some(1));
     let json = parse_json(&output);
     assert!(
@@ -1112,7 +1266,8 @@ fn capture_end_to_end_clips_through_the_worker() {
     let fake = FakeClip::new(&temp, "fake");
     let curl = write_article_curl(temp.path());
 
-    let output = capture(&temp, &vault, &[ARTICLE_URL])
+    let routed = format!("{ARTICLE_URL} @mac_inbox");
+    let output = capture(&temp, &vault, &[routed.as_str()])
         .env("BOB_HIGHLIGHTS_CURL", &curl)
         .env("BOB_WEB_CLIP_ADAPTER", &fake.path)
         .output()
@@ -1149,7 +1304,7 @@ fn percent_listen_reference_runs_existing_worker_and_installs_audio() {
     let fake = FakeClip::new(&temp, "fake");
     let curl = write_article_curl(temp.path());
     let (listen_log, listen_path) = setup_fake_listen_sase(&temp);
-    let url = format!("{ARTICLE_URL} %l");
+    let url = format!("{ARTICLE_URL} %l @mac_inbox");
 
     let output = capture(&temp, &vault, &["-f", "json", url.as_str()])
         .env("BOB_HIGHLIGHTS_CURL", &curl)
@@ -1201,7 +1356,7 @@ fn failed_percent_listen_worker_keeps_listen_retry_guidance() {
     let output = capture(
         &temp,
         &vault,
-        &["-f", "json", "https://example.com/post %l"],
+        &["-f", "json", "https://example.com/post %l @mac_inbox"],
     )
     .env("BOB_HIGHLIGHTS_CURL", &curl)
     .env("BOB_WEB_CLIP_ADAPTER", &fake.path)
@@ -1249,7 +1404,8 @@ fn capture_end_to_end_falls_back_on_blocked() {
     fake.respond(&failure_response("blocked", "Bot wall", "try later"));
     let curl = write_article_curl(temp.path());
 
-    let output = capture(&temp, &vault, &[ARTICLE_URL])
+    let routed = format!("{ARTICLE_URL} @mac_inbox");
+    let output = capture(&temp, &vault, &[routed.as_str()])
         .env("BOB_HIGHLIGHTS_CURL", &curl)
         .env("BOB_WEB_CLIP_ADAPTER", &fake.path)
         .output()
@@ -1318,7 +1474,8 @@ fn capture_with_kick_returns_before_the_clip_finishes() {
     let curl = write_article_curl(temp.path());
 
     let started = Instant::now();
-    let output = capture(&temp, &vault, &["-f", "json", ARTICLE_URL])
+    let routed = format!("{ARTICLE_URL} @mac_inbox");
+    let output = capture(&temp, &vault, &["-f", "json", routed.as_str()])
         .env_remove("BOB_REF_JOBS_KICK")
         .env("BOB_HIGHLIGHTS_CURL", &curl)
         .env("BOB_WEB_CLIP_ADAPTER", &slow)
@@ -1411,7 +1568,22 @@ fn percent_listen_reference_never_reads_clipboard_and_queues_listen_job() {
             shell_single_quote(path_str(&marker))
         ),
     );
-    let draft = format!("{ARXIV_PDF_URL} %l");
+    // A bare `%l` reference refuses; the typed hatch queues with listen.
+    let bare = format!("{ARXIV_PDF_URL} %l");
+    let bare_out = capture(&temp, &vault, &["-d", "-f", "json", bare.as_str()])
+        .env("BOB_CLIPBOARD_CMD", &clipboard)
+        .env("BOB_REF_JOBS_KICK", "off")
+        .output()
+        .expect("bare percent-listen refuses");
+    assert_eq!(
+        bare_out.status.code(),
+        Some(2),
+        "{}",
+        format_output(&bare_out)
+    );
+    assert_eq!(parse_json(&bare_out)["code"], "ref_parent_required");
+    assert!(!marker.exists(), "refusal must not read clipboard");
+    let draft = format!("{ARXIV_PDF_URL} %l @mac_inbox");
 
     let parsed = bob_command()
         .arg("capture-parse")
@@ -1434,7 +1606,7 @@ fn percent_listen_reference_never_reads_clipboard_and_queues_listen_job() {
     }));
     assert!(!marker.exists(), "parse must not read clipboard");
 
-    let mixed = format!("{draft}\n\n{ARTICLE_URL}");
+    let mixed = format!("{draft}\n\n{ARTICLE_URL} @mac_inbox");
     let parsed = bob_command()
         .arg("capture-parse")
         .arg("-f")
@@ -1607,14 +1779,26 @@ fn capture_ref_parent_selection_reports_canonical_routes_and_hints() {
     assert_eq!(json["ref"]["parent"]["route"], "sase");
     assert_eq!(json["ref"]["parent"]["source"], "explicit");
 
-    // Default uses the inbox.
+    // A bare URL refuses instead of defaulting to the inbox.
     let output = capture(&temp, &vault, &["-d", "-f", "json", ARTICLE_URL])
         .output()
         .expect("run default capture");
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    let json = parse_json(&output);
+    assert_eq!(json["code"], "ref_parent_required", "{json}");
+    assert_eq!(json["ref_parent_required"]["items"][0]["url"], ARTICLE_URL);
+    // The typed inbox hatch still queues explicitly.
+    let output = capture(
+        &temp,
+        &vault,
+        &["-d", "-f", "json", ARTICLE_URL, "@mac_inbox"],
+    )
+    .output()
+    .expect("run typed inbox capture");
     assert_success(&output);
     let json = parse_json(&output);
     assert_eq!(json["ref"]["parent"]["route"], "mac_inbox");
-    assert_eq!(json["ref"]["parent"]["source"], "default");
+    assert_eq!(json["ref"]["parent"]["source"], "explicit");
 
     // Unknown routes fail with hints and queue nothing.
     let output =
@@ -1654,4 +1838,68 @@ fn capture_ref_parent_selection_reports_canonical_routes_and_hints() {
         .as_str()
         .unwrap_or_default()
         .contains(ARTICLE_URL));
+}
+
+#[test]
+fn capture_ref_parent_required_covers_edges() {
+    let temp = TempDir::new("bob-cli-capture-ref-edges");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+    write_file(&vault.join("sase.md"), "---\ntype: [[area]]\n---\n");
+    write_file(
+        &vault.join("ref/papers/known.md"),
+        "---\ntitle: Known Post\nstatus: ready\nsource_url: https://example.com/known\nsource_pdf: lib/papers/known.pdf\n---\n\n- [ ] ^ref\n",
+    );
+
+    // `-R` keeps a bare URL an inbox task, never a refusal.
+    let output =
+        capture(&temp, &vault, &["-d", "-f", "json", "-R", ARTICLE_URL])
+            .output()
+            .expect("run no-ref capture");
+    assert_success(&output);
+    let json = parse_json(&output);
+    assert_eq!(json["kind"], "task", "{json}");
+    assert!(json.get("ref").is_none(), "{json}");
+
+    // An explicit-route typo on an unchanged item still errors with the
+    // resolver hint, not the refusal.
+    let output = capture(
+        &temp,
+        &vault,
+        &["-d", "-f", "json", "https://example.com/known @nope"],
+    )
+    .output()
+    .expect("run typo capture");
+    assert!(!output.status.success());
+    let body = format_output(&output);
+    assert!(body.contains("no area or project named 'nope'"), "{body}");
+    assert!(pending_files(&temp).is_empty(), "no job on resolver error");
+
+    // Template-row URLs refuse with `insert_at: null`.
+    let draft = "https://example.com/{0} %t\n\nfoo\nbar\n";
+    let output = capture(&temp, &vault, &["-d", "-f", "json", draft])
+        .output()
+        .expect("run template refusal");
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    let json = parse_json(&output);
+    assert_eq!(json["code"], "ref_parent_required", "{json}");
+    let items = json["ref_parent_required"]["items"]
+        .as_array()
+        .expect("items");
+    assert_eq!(items.len(), 2, "{json}");
+    assert!(
+        items.iter().all(|item| item["insert_at"].is_null()),
+        "{json}"
+    );
+
+    // `%l` on a bare URL follows the same rule, routed or refused together.
+    let output = capture(
+        &temp,
+        &vault,
+        &["-d", "-f", "json", "https://example.com/x %l"],
+    )
+    .output()
+    .expect("run bare listen refusal");
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    assert_eq!(parse_json(&output)["code"], "ref_parent_required");
 }
