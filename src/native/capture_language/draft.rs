@@ -1,7 +1,7 @@
 //! Draft splitting, authored-line classification, and global declarations.
 
 use super::editor_parse::*;
-use super::editor_model::SpanKind;
+use super::editor_model::{EditorMode, SpanKind};
 use super::item::*;
 use super::line::*;
 use super::markers::*;
