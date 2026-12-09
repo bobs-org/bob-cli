@@ -19,6 +19,7 @@ pub(crate) mod albums;
 pub(crate) mod areas;
 pub(crate) mod attachments;
 pub(crate) mod bank;
+pub(crate) mod books;
 mod capture;
 mod capture_active_tasks;
 mod capture_block_ids;

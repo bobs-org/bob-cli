@@ -19,38 +19,11 @@ use serde_json::Value;
 
 use super::super::fetch::{fetch_url_capped, FetchError};
 use super::{content_url, JSON_MAX_BYTES};
+use crate::native::books::{classify_role, ClassifyHints};
 use crate::native::config::AudibleChapters;
 use crate::native::highlights_ref::podcast::clean_line;
 
-/// A chapter's role in the dossier table.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ChapterRole {
-    /// Opening credits and front excerpts, printed muted.
-    Front,
-    /// A part divider, printed as a small-caps rule.
-    Part,
-    /// An ordinary chapter, counted in chapter counts.
-    Chapter,
-    /// End credits and publisher excerpts or previews, printed muted.
-    Back,
-}
-
-impl ChapterRole {
-    /// The stable identifier: `front`, `part`, `chapter`, or `back`.
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Front => "front",
-            Self::Part => "part",
-            Self::Chapter => "chapter",
-            Self::Back => "back",
-        }
-    }
-
-    /// Whether the dossier counts this row as a chapter.
-    pub(crate) fn is_story(self) -> bool {
-        matches!(self, Self::Chapter)
-    }
-}
+pub(crate) use crate::native::books::ChapterRole;
 
 /// One flattened chapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,7 +111,15 @@ fn parse_chapters(body: &str) -> Option<Vec<AudioChapter>> {
             Some(AudioChapter {
                 start_ms: raw.start_ms,
                 length_ms: raw.length_ms,
-                role: classify(&title, raw.nested, raw.length_ms, index, total),
+                role: classify_role(
+                    &title,
+                    ClassifyHints {
+                        nested: raw.nested,
+                        length_ms: Some(raw.length_ms),
+                        index,
+                        total,
+                    },
+                ),
                 title,
             })
         })
@@ -188,70 +169,6 @@ fn flatten_entry(entry: &Value, flat: &mut Vec<RawChapter>) {
             nested: false,
         }),
     }
-}
-
-/// Classify a flattened entry: nested parents and short `Part …`
-/// dividers are parts; credits and excerpts/previews go front or
-/// back; everything else is a story chapter.
-fn classify(
-    title: &str,
-    nested: bool,
-    length_ms: u64,
-    index: usize,
-    total: usize,
-) -> ChapterRole {
-    if nested {
-        return ChapterRole::Part;
-    }
-    let folded = title.to_ascii_lowercase();
-    if folded == "opening credits" || folded.starts_with("opening credits ") {
-        return ChapterRole::Front;
-    }
-    if folded == "end credits" || folded.starts_with("end credits ") {
-        return ChapterRole::Back;
-    }
-    if is_part_divider(&folded, length_ms) {
-        return ChapterRole::Part;
-    }
-    if is_excerpt(&folded) {
-        // Front excerpts open the book; publisher excerpts and
-        // previews close it.
-        if index < total / 2 {
-            return ChapterRole::Front;
-        }
-        return ChapterRole::Back;
-    }
-    ChapterRole::Chapter
-}
-
-/// A short `Part …` divider (`Part I: …`, `Part One`), never a
-/// full-length chapter that happens to start with "part".
-fn is_part_divider(folded: &str, length_ms: u64) -> bool {
-    const PART_WORDS: &[&str] = &[
-        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
-        "ten",
-    ];
-    let Some(rest) = folded.strip_prefix("part ") else {
-        return false;
-    };
-    let first = rest
-        .split_whitespace()
-        .next()
-        .unwrap_or_default()
-        .trim_matches(|c: char| !c.is_alphanumeric());
-    let numbered = first.is_empty()
-        || first
-            .chars()
-            .all(|c| c.is_ascii_digit() || "ivxlc".contains(c))
-        || PART_WORDS.contains(&first);
-    numbered && length_ms < 60_000
-}
-
-/// A free excerpt, preview, or sample chapter.
-fn is_excerpt(folded: &str) -> bool {
-    folded.contains("excerpt")
-        || folded.contains("preview")
-        || folded.contains("sample")
 }
 
 #[cfg(test)]

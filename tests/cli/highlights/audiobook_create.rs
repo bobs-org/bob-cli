@@ -167,6 +167,53 @@ fn dry_run_reports_book_facts_and_default_books_target() {
         .requests()
         .iter()
         .any(|url| url.contains("/content/")));
+    assert!(
+        report.contains("Chapter outline: 17 chapters · source audible"),
+        "{report}"
+    );
+    assert!(report.contains("^ch-intro"), "{report}");
+    assert!(report.contains("^ch-01"), "{report}");
+    assert!(report.contains("Appendix"), "{report}");
+    let outline_at = report
+        .find("Chapter outline:")
+        .expect("chapter outline section");
+    let writes_at = report.find("writes: none").expect("writes: none");
+    assert!(
+        outline_at < writes_at,
+        "Chapter outline must precede writes: none:\n{report}"
+    );
+}
+
+#[test]
+fn json_dry_run_includes_additive_outline() {
+    let book = fixture("bob-cli-audiobook-json-dry-run", false);
+    let output = book.run(&[CANONICAL, "-P", "sase", "-d", "-j"]);
+    assert_success(&output);
+    let report = stdout(&output);
+    let parsed: serde_json::Value =
+        serde_json::from_str(&report).expect("json dry-run");
+    assert_eq!(parsed["ok"], true);
+    assert_eq!(parsed["dry_run"], true);
+    assert_eq!(parsed["writes"], "none");
+    assert_eq!(parsed["outline"]["source"], "audible");
+    assert_eq!(parsed["outline"]["confident"], true);
+    assert_eq!(parsed["outline"]["version"], 1);
+    let entries = parsed["outline"]["entries"]
+        .as_array()
+        .expect("outline entries");
+    assert_eq!(entries.len(), 22);
+    let story = entries
+        .iter()
+        .filter(|entry| entry["role"] == "chapter")
+        .count();
+    assert_eq!(story, 17);
+    assert_eq!(entries[1]["block_id"], "ch-intro");
+    assert_eq!(entries[19]["title"], "Apendix");
+    assert_eq!(entries[19]["display_title"], "Appendix");
+    assert!(
+        !book.vault.join("xlib").exists(),
+        "json dry run writes none"
+    );
 }
 
 #[test]

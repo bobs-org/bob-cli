@@ -256,6 +256,7 @@ pub(super) struct CreateOptions {
     pub(super) force: Option<super::force::ForceMode>,
     pub(super) html: Option<OsString>,
     pub(super) include_id: bool,
+    pub(super) json: bool,
     pub(super) keep_intake_reason: Option<String>,
     pub(super) listen: bool,
     pub(super) name: Option<String>,
@@ -546,6 +547,14 @@ pub(crate) fn command() -> ClapCommand {
                 .short('i')
                 .action(ArgAction::SetTrue)
                 .help("Embed the output filename stem as the marker id (URL targets always embed it)"),
+        )
+        .arg(
+            Arg::new("json")
+                .long("json")
+                .short('j')
+                .action(ArgAction::SetTrue)
+                .requires("dry-run")
+                .help("Print the dry-run as JSON (requires --dry-run); books routes include an additive outline object"),
         )
         .arg(
             Arg::new("keep-intake")
@@ -902,6 +911,7 @@ fn run_create(matches: &ArgMatches, raw: &[OsString]) -> i32 {
         force,
         html: matches.get_one::<OsString>("html").cloned(),
         include_id: matches.get_flag("include-id"),
+        json: matches.get_flag("json"),
         keep_intake_reason,
         listen: matches.get_flag("listen"),
         name: matches.get_one::<String>("name").cloned(),
@@ -4936,7 +4946,9 @@ fn create_local_pdf_route(
     };
     let styler = Styler::detect();
     if options.dry_run {
-        if let Some((command, flow)) = &listen_flow {
+        if !options.json
+            && let Some((command, flow)) = &listen_flow
+        {
             let unstamped = scratch.path().join(format!("{final_stem}.pdf"));
             println!(
                 "{}",
@@ -4963,6 +4975,7 @@ fn create_local_pdf_route(
             audio.as_ref(),
             options,
             &[],
+            Some(canonical.as_path()),
         );
         return Ok(());
     }
@@ -5291,7 +5304,9 @@ fn create_pdf_url_route(
     };
     let styler = Styler::detect();
     if options.dry_run {
-        if let Some((command, flow)) = &listen_flow {
+        if !options.json
+            && let Some((command, flow)) = &listen_flow
+        {
             println!(
                 "{}",
                 super::listen::would_run_line(
@@ -5317,6 +5332,7 @@ fn create_pdf_url_route(
             audio.as_ref(),
             options,
             &sources_mod::legacy_hits(recorded, &url.dedupe_key),
+            Some(downloaded.as_path()),
         );
         return Ok(());
     }
@@ -5723,7 +5739,9 @@ fn create_arxiv_route(
     };
     let styler = Styler::detect();
     if options.dry_run {
-        if let Some((command, flow)) = &listen_flow {
+        if !options.json
+            && let Some((command, flow)) = &listen_flow
+        {
             println!(
                 "{}",
                 super::listen::would_run_line(
@@ -5755,6 +5773,7 @@ fn create_arxiv_route(
             audio.as_ref(),
             options,
             &legacy,
+            Some(dest.as_path()),
         );
         return Ok(());
     }
@@ -5867,6 +5886,56 @@ pub(super) fn plan_pdf_audio(
     companion_mod::plan_reused_companion(target_plan, extra_beside)
 }
 
+/// Print JSON dry-run, replacing human output. Returns true when the
+/// caller should skip the rest of the human dry-run (JSON already
+/// includes `writes: none`).
+pub(super) fn emit_json_dry_run(
+    options: &CreateOptions,
+    outline: Option<&crate::native::books::BookOutline>,
+) -> bool {
+    if !options.json {
+        return false;
+    }
+    let mut value = serde_json::json!({
+        "ok": true,
+        "dry_run": true,
+        "writes": "none",
+    });
+    if let Some(outline) = outline {
+        value["outline"] = crate::native::books::dry_run_outline_json(outline);
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&value)
+            .unwrap_or_else(|_| { "{\"ok\":false}".to_string() })
+    );
+    true
+}
+
+pub(super) fn print_human_chapter_outline(
+    outline: Option<&crate::native::books::BookOutline>,
+) {
+    let Some(outline) = outline else {
+        return;
+    };
+    crate::native::books::print_human_outline(outline);
+    if !outline.confident {
+        eprintln!("warning: no confident chapter source");
+    }
+}
+
+fn book_outline_for_pdf(
+    options: &CreateOptions,
+    pdf_path: Option<&Path>,
+) -> Option<crate::native::books::BookOutline> {
+    if options.ref_type.as_deref() != Some("books") {
+        return None;
+    }
+    Some(crate::native::books::sources::pdf_toc::from_pdf_path(
+        pdf_path?,
+    ))
+}
+
 fn print_pdf_dry_run(
     config: &Config,
     styler: &Styler,
@@ -5879,7 +5948,12 @@ fn print_pdf_dry_run(
     audio: Option<&AudioCopyPlan>,
     options: &CreateOptions,
     legacy: &[sources_mod::RecordedSource],
+    pdf_path: Option<&Path>,
 ) {
+    let outline = book_outline_for_pdf(options, pdf_path);
+    if emit_json_dry_run(options, outline.as_ref()) {
+        return;
+    }
     let _ = config;
     println!(
         "{} would create Highlights-ready PDF",
@@ -5943,6 +6017,7 @@ fn print_pdf_dry_run(
         target_plan,
         options.keep_intake_reason.as_deref(),
     );
+    print_human_chapter_outline(outline.as_ref());
     println!("writes: none");
 }
 
@@ -6941,6 +7016,7 @@ mod tests {
             force: None,
             html: None,
             include_id: false,
+            json: false,
             keep_intake_reason: None,
             listen: false,
             name: None,

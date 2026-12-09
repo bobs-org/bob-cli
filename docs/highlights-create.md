@@ -566,6 +566,12 @@ the [CTAN needspace entry](https://ctan.org/pkg/needspace) confirms its
 TeX Live package name.
 
 `--dry-run` plans the import and skips installing the final PDF and audio.
+`-j, --json` requires `--dry-run` and prints the plan as JSON (`ok`,
+`dry_run`, `writes: "none"`). Audible books and `-t books` PDFs add an
+`outline` object (classified chapters, block ids, lengths). The human
+dry-run prints a **Chapter outline** section immediately before
+`writes: none`.
+
 What it still does depends on the target:
 
 | Target | During `--dry-run` |

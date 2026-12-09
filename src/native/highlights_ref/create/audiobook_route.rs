@@ -398,6 +398,13 @@ fn print_dry_run(
     options: &CreateOptions,
     legacy: &[sources_mod::RecordedSource],
 ) {
+    let snapshot = dossier.audible_snapshot();
+    let outline = std::str::from_utf8(&snapshot)
+        .ok()
+        .and_then(crate::native::books::sources::audible::from_json);
+    if super::emit_json_dry_run(options, outline.as_ref()) {
+        return;
+    }
     println!(
         "{} would create Highlights-ready book dossier PDF",
         styler.success_prefix(true)
@@ -441,6 +448,7 @@ fn print_dry_run(
         plan,
         options.keep_intake_reason.as_deref(),
     );
+    super::print_human_chapter_outline(outline.as_ref());
     println!("writes: none");
 }
 

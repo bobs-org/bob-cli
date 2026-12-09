@@ -4,19 +4,54 @@ use std::collections::BTreeMap;
 
 use lopdf::{Document, Object, ObjectId};
 
-fn resolve_object(document: &Document, object: &Object) -> Option<Object> {
+pub(crate) fn resolve_object(
+    document: &Document,
+    object: &Object,
+) -> Option<Object> {
     match object {
         Object::Reference(id) => document.get_object(*id).ok().cloned(),
         other => Some(other.clone()),
     }
 }
 
-fn dictionary(
+pub(crate) fn dictionary(
     document: &Document,
     object: &Object,
 ) -> Option<lopdf::Dictionary> {
     match resolve_object(document, object)? {
         Object::Dictionary(dictionary) => Some(dictionary),
+        _ => None,
+    }
+}
+
+pub(crate) fn page_id_numbers(document: &Document) -> BTreeMap<ObjectId, u32> {
+    document
+        .get_pages()
+        .into_iter()
+        .map(|(number, id)| (id, number))
+        .collect()
+}
+
+/// Resolve a destination array, dictionary, or reference to a 1-based
+/// physical page. Named destinations are looked up by the caller.
+pub(crate) fn destination_page(
+    document: &Document,
+    page_numbers: &BTreeMap<ObjectId, u32>,
+    value: &Object,
+) -> Option<u32> {
+    match resolve_object(document, value)? {
+        Object::Array(items) => items
+            .first()
+            .and_then(|page| page.as_reference().ok())
+            .and_then(|id| page_numbers.get(&id).copied()),
+        Object::Dictionary(dictionary) => {
+            let destination = dictionary.get(b"D").ok()?;
+            destination_page(
+                document,
+                page_numbers,
+                &resolve_object(document, destination)?,
+            )
+        }
         _ => None,
     }
 }
@@ -29,33 +64,7 @@ fn dictionary(
 /// read too, and wins on duplicates.
 pub(crate) fn named_dest_pages(document: &Document) -> BTreeMap<String, u32> {
     let mut dests = BTreeMap::new();
-    let page_numbers: BTreeMap<ObjectId, u32> = document
-        .get_pages()
-        .into_iter()
-        .map(|(number, id)| (id, number))
-        .collect();
-
-    fn destination_page(
-        document: &Document,
-        page_numbers: &BTreeMap<ObjectId, u32>,
-        value: &Object,
-    ) -> Option<u32> {
-        match resolve_object(document, value)? {
-            Object::Array(items) => items
-                .first()
-                .and_then(|page| page.as_reference().ok())
-                .and_then(|id| page_numbers.get(&id).copied()),
-            Object::Dictionary(dictionary) => {
-                let destination = dictionary.get(b"D").ok()?;
-                destination_page(
-                    document,
-                    page_numbers,
-                    &resolve_object(document, destination)?,
-                )
-            }
-            _ => None,
-        }
-    }
+    let page_numbers = page_id_numbers(document);
 
     fn collect_tree(
         document: &Document,

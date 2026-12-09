@@ -958,6 +958,7 @@ fn highlights_create_help_lists_options_alphabetically() {
             "-f, --force",
             "-H, --html",
             "-i, --include-id",
+            "-j, --json",
             "-k, --keep-intake",
             "-L, --listen",
             "-l, --lib-dir",

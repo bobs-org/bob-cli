@@ -82,7 +82,7 @@ mod note;
 // the following snapshot phases wire these crate-visible seams into projection.
 #[allow(dead_code)]
 pub(crate) mod note_snapshot;
-mod pdf_dests;
+pub(crate) mod pdf_dests;
 pub(crate) mod pdf_links;
 mod pdf_meta;
 mod pdf_target;
