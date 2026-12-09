@@ -26,6 +26,6 @@ crumbs lead to parent tracks, and the walk rail's `↑` opens its parent while
 `[n` / `]n` stay among siblings.
 Identity paints local-first; the album report only patches state and context.
 Painting never writes the vault or spawns bob; anything uncertain shows the
-stored header and native Properties. Not the track page itself, the Album
-Card's Tracks cabinet, an [[album-card]], or a [[record-card]]. See
+stored header and native Properties. Not the track page itself, an [[album-card]],
+or a [[record-card]]. See
 `docs/reference/plugins/track-card.md`.

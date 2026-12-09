@@ -279,8 +279,7 @@ that still says what a closed cabinet holds, any attention chip or stamp,
 and a keycap) over a body that opens in place. Cabinets stack in one fixed
 order, with the **Properties** cabinet always last and numbered `0`. Above it
 come content cabinets (Areas, Projects, Notebooks, Albums, and Prose on an
-[Area Card](#area-card) or [Project Card](#project-card); Records and Tracks on an [Album Card](#album-card); Records and
-Tracks on a [Track Card](#track-card); Prose on a prose
+[Area Card](#area-card) or [Project Card](#project-card); Records and Tracks on a [Track Card](#track-card); Prose on a prose
 card; Outline on a prose card; Branches on the [Root Card](#root-card); Areas on the
 Root Card when `root.md` stores the `[!areas]` catalog), then configuration
 cabinets (Schema on an album card, Setup on the [Bank Card](#bank-card)). The Prose cabinet lists
@@ -1934,8 +1933,8 @@ crumbs lead to parent tracks, and the walk rail's `↑` opens its parent while
 `[n` / `]n` stay among siblings.
 Identity paints local-first; the album report only patches state and context.
 Painting never writes the vault or spawns bob; anything uncertain shows the
-stored header and native Properties. Not the track page itself, the Album
-Card's Tracks cabinet, an [Album Card](#album-card), or a [Record Card](#record-card). See
+stored header and native Properties. Not the track page itself, an [Album Card](#album-card),
+or a [Record Card](#record-card). See
 `docs/reference/plugins/track-card.md`.
 
 ### Walker Footer {#walker-footer}

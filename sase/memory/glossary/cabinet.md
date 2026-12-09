@@ -13,8 +13,7 @@ that still says what a closed cabinet holds, any attention chip or stamp,
 and a keycap) over a body that opens in place. Cabinets stack in one fixed
 order, with the **Properties** cabinet always last and numbered `0`. Above it
 come content cabinets (Areas, Projects, Notebooks, Albums, and Prose on an
-[[area-card]] or [[project-card]]; Records and Tracks on an [[album-card]]; Records and
-Tracks on a [[track-card]]; Prose on a prose
+[[area-card]] or [[project-card]]; Records and Tracks on a [[track-card]]; Prose on a prose
 card; Outline on a prose card; Branches on the [[root-card]]; Areas on the
 Root Card when `root.md` stores the `[!areas]` catalog), then configuration
 cabinets (Schema on an album card, Setup on the [[bank-card]]). The Prose cabinet lists
