@@ -114,6 +114,7 @@ fn record_new_count_label(
 pub(super) fn annotate_record_route_continuations(
     candidates: &mut Candidates,
     replacement_start: usize,
+    item_leading: bool,
 ) {
     let Candidates::Route(rows) = candidates else {
         return;
@@ -122,10 +123,13 @@ pub(super) fn annotate_record_route_continuations(
         if row.kind != super::model::RouteCandidateKind::Record {
             continue;
         }
+        if item_leading {
+            row.replacement.clone_from(&row.route);
+        }
         let cursor = replacement_start + row.replacement.len();
         row.continuation = Some(CandidateContinuation {
             cursor,
-            next_missing_field: true,
+            next_missing_field: !item_leading,
         });
     }
 }

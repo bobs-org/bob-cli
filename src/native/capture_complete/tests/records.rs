@@ -208,7 +208,7 @@ fn route_menu_offers_eat_with_new_label_and_continuation() {
         .find(|route| route.route == "eat/")
         .unwrap_or_else(|| panic!("missing eat route: {routes:?}"));
     assert_eq!(eat.kind, RouteCandidateKind::Record);
-    assert_eq!(eat.replacement, "eat/ ");
+    assert_eq!(eat.replacement, "eat/");
     assert_eq!(eat.emoji.as_deref(), Some("🍽️"));
     assert_eq!(eat.record_type.as_deref(), Some("restaurant"));
     assert!(eat.count.is_some_and(|count| count >= 2), "{eat:?}");
@@ -217,10 +217,102 @@ fn route_menu_offers_eat_with_new_label_and_continuation() {
         format!("🍽️ New restaurant · {}", eat.count.unwrap())
     );
     let continuation = eat.continuation.as_ref().expect("continuation");
-    assert!(continuation.next_missing_field);
+    assert!(!continuation.next_missing_field);
     assert_eq!(
         continuation.cursor,
         value.replacement.start + eat.replacement.len()
+    );
+    let body = routes
+        .iter()
+        .find(|route| route.route == "body")
+        .expect("body route");
+    assert_eq!(body.replacement, "body");
+    assert!(body.continuation.is_none());
+}
+
+#[test]
+fn title_first_record_route_keeps_guided_continuation() {
+    let vault = RecordVault::new("bob-cli-complete-record-route-title-first");
+    vault.write_note("nagi", "Ramen", "Clark");
+    let raw = "Ramen Nagi @";
+    let value = vault.complete(raw, raw.len());
+    let Candidates::Route(routes) = &value.candidates else {
+        panic!("expected route candidates");
+    };
+    let eat = routes
+        .iter()
+        .find(|route| route.route == "eat/")
+        .expect("eat route");
+    assert_eq!(eat.replacement, "eat/ ");
+    let continuation = eat.continuation.as_ref().expect("continuation");
+    assert!(continuation.next_missing_field);
+    assert_eq!(continuation.cursor, value.replacement.start + "eat/ ".len());
+}
+
+#[test]
+fn item_leading_record_route_before_title_has_no_double_space() {
+    let vault = RecordVault::new("bob-cli-complete-record-route-before-title");
+    vault.write_note("nagi", "Ramen", "Clark");
+    let raw = "@e Ramen";
+    let value = vault.complete(raw, 2);
+    let Candidates::Route(routes) = &value.candidates else {
+        panic!("expected route candidates");
+    };
+    let eat = routes
+        .iter()
+        .find(|route| route.route == "eat/")
+        .expect("eat route");
+    assert_eq!(eat.replacement, "eat/");
+    let expanded = format!(
+        "{}{}{}",
+        &raw[..value.replacement.start],
+        eat.replacement,
+        &raw[value.replacement.end..]
+    );
+    assert_eq!(expanded, "@eat/ Ramen");
+}
+
+#[test]
+fn later_batch_item_record_route_is_item_leading() {
+    let vault = RecordVault::new("bob-cli-complete-record-route-batch");
+    vault.write_note("nagi", "Ramen", "Clark");
+    let raw = "Buy milk\n\n@";
+    let value = vault.complete(raw, raw.len());
+    let Candidates::Route(routes) = &value.candidates else {
+        panic!("expected route candidates");
+    };
+    let eat = routes
+        .iter()
+        .find(|route| route.route == "eat/")
+        .expect("eat route");
+    assert_eq!(eat.replacement, "eat/");
+    assert!(
+        !eat.continuation
+            .as_ref()
+            .expect("continuation")
+            .next_missing_field
+    );
+}
+
+#[test]
+fn glued_marker_keeps_record_route_guided_continuation() {
+    let vault = RecordVault::new("bob-cli-complete-record-route-glued");
+    vault.write_note("nagi", "Ramen", "Clark");
+    let raw = "@e#Ideas";
+    let value = vault.complete(raw, 2);
+    let Candidates::Route(routes) = &value.candidates else {
+        panic!("expected route candidates");
+    };
+    let eat = routes
+        .iter()
+        .find(|route| route.route == "eat/")
+        .expect("eat route");
+    assert_eq!(eat.replacement, "eat/ ");
+    assert!(
+        eat.continuation
+            .as_ref()
+            .expect("continuation")
+            .next_missing_field
     );
 }
 

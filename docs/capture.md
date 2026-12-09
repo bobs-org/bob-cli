@@ -7572,8 +7572,8 @@ dependency, directive, type, task-ID, or ordinary task-bullet parsing.
 Route-first (`@eat/ Ramen Nagi`) and title-first (`Ramen Nagi @eat/`) are
 the same claim. A bare `@eat/` needs a title (`record_title`); it is never
 a task-list header or a note pull. In Bob Mac Capture, typing `/` after an
-album route keeps `@eat/`, and a draft that is only `@eat/` lists the
-album's records. In Bob Mac Capture, `.` at an empty item start types `@`, so
+album route keeps `@eat/`, and an item that starts with `@eat/` lists the
+album's records, whether typed or accepted from the route menu. In Bob Mac Capture, `.` at an empty item start types `@`, so
 `.eat/` starts the route without Shift. `%t` expands across record rows. A local
 record route wins over a draft-wide `@@route`; sibling tasks still inherit
 that declaration.
@@ -7718,10 +7718,10 @@ live in [JSON outputs](reference/json-outputs.md#record-notes).
 
 `bob capture-complete` walks a claimed record item through its required
 fields. A local `@` route menu offers the collection as
-`🍽️ New restaurant · 92` (emoji, lowercased label, indexed count). Accept
-inserts `@eat/ ` with a trailing space and a candidate
-`continuation: {cursor, next_missing_field: true}` that asks for the first
-missing required field of that item. `-n/--next-missing-field` is the same
+`🍽️ New restaurant · 92` (emoji, lowercased label, indexed count). At an
+item start, accept inserts `@eat/` and asks for ordinary completion (the
+`record_target` list). After a title, such as `Ramen Nagi @eat`, it inserts
+`@eat/ ` and asks for the first missing required field. `-n/--next-missing-field` is the same
 request at an explicit cursor: satisfied defaults count as present; an
 explicit empty required field stays missing; a complete record, non-record
 item, or separator returns empty success. `-F/--record-field KEY` is

@@ -191,14 +191,31 @@ fn capture_complete_record_route_offers_new_restaurant() {
         .find(|row| row["route"] == "eat/")
         .expect("eat/");
     assert_eq!(eat["kind"], "record");
-    assert_eq!(eat["replacement"], "eat/ ");
+    assert_eq!(eat["replacement"], "eat/");
     assert_eq!(eat["type"], "restaurant");
     assert_eq!(eat["emoji"], "🍽️");
-    assert_eq!(eat["continuation"]["next_missing_field"], true);
+    assert_eq!(eat["continuation"]["next_missing_field"], false);
     assert!(eat["label"]
         .as_str()
         .unwrap()
         .starts_with("🍽️ New restaurant · "));
+}
+
+#[test]
+fn capture_complete_title_first_record_route_keeps_guided_continuation() {
+    let (_temp, vault, config) = fixture();
+    let draft = "Ramen Nagi @";
+    let output = complete(&vault, &config, draft.len(), draft, &[]);
+    assert_success(&output);
+    let json = json_output(&output);
+    let eat = json["candidates"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .find(|row| row["route"] == "eat/")
+        .expect("eat/");
+    assert_eq!(eat["replacement"], "eat/ ");
+    assert_eq!(eat["continuation"]["next_missing_field"], true);
 }
 
 #[test]

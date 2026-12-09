@@ -311,8 +311,9 @@ Bob-authored replacement range/text and ordinary value-completion \
 continuation (never next-missing). Satisfied \
 defaults count as present; an explicit empty required field stays missing. \
 Accepting a field name lands in `key:: ` and requests ordinary value \
-completion; accepting a route, create row, or value requests the next \
-missing field when any remain. Candidate `continuation` is that follow-up \
+completion; an item-leading record route requests ordinary completion with \
+the caret after `/`, while a title-bearing route, create row, or value \
+requests the next missing field when any remain. Candidate `continuation` is that follow-up \
 request and is separate from picker `continuation`. Typed record values \
 own `%`, `#`, `@`, `~`, URLs, and `((` before task pickers. A local \
 `@eat#` section menu prepends a `record_create` row on an empty query. \

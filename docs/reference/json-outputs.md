@@ -153,8 +153,8 @@ bob capture-complete -F visited -c 16 -f json -- 'Ramen Nagi @eat/'
 {"ok":true,"schema_version":1,"grammar":45,"cursor":16,"context":"record_value","record":{"type":"restaurant","dir":"eat","label":"Restaurant","field":"visited","assist_version":1,"edit":{"replacement_range":{"start":16,"end":16},"replacement":"\n- visited:: ","cursor_after":29,"continuation":{"cursor":29,"next_missing_field":false}}},"candidates":[{"replacement":"\n- visited:: today","value":"today","display":"today","kind":"date","cursor_after":34}]}
 ```
 
-`@` inserts `eat/ ` (`kind: "record"`). Empty `@eat#` expands `replacement`
-to the token and prepends `kind: "record_create"`:
+`@` inserts `eat/` item-first (`continuation.next_missing_field:false`) or
+`eat/ ` title-first (`true`). `@eat#` adds a `record_create` row:
 
 ```bash
 bob capture-complete -c 5 -f json -- '@eat#'

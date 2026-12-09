@@ -1168,9 +1168,19 @@ fn build_result_inner(
         end: field.replacement.1,
     };
     if field.context == CompletionContext::Route {
+        let item_leading = editor_item.as_ref().is_some_and(|item| {
+            let after_replacement =
+                raw_text.as_bytes().get(field.replacement.1);
+            field.replacement.0 == item.start + 1
+                && (field.replacement.1 == raw_text.len()
+                    || after_replacement.is_some_and(|byte| {
+                        *byte == b'\n' || byte.is_ascii_whitespace()
+                    }))
+        });
         super::candidates::annotate_record_route_continuations(
             &mut candidates,
             replacement.start,
+            item_leading,
         );
     }
     if field.context == CompletionContext::Section
