@@ -724,6 +724,14 @@ this same recovery through Task Status Cycler's versioned
 `api.recoverBlockedDependents` entry point; when that API is missing or fails,
 the cancel still lands and this command recovers the dependent later.
 
+Ctrl+Enter on a Blocked `[?]` `#task` closes it to Done in one gesture, matching
+bob-cli `RootPolicy::Explicit` and capture `!`. That covers a future-scheduled
+or dependency-blocked root, a `#prj_is_blocked` resident, and a Blocked `^prj`.
+Dependents recover through the same immediate pass as any other Ctrl+Enter
+close; closing `^prj` recovers project-only residents. The future `scheduled`
+date stays on the closed line and no Schedule Log retirement is written. Task
+Link, transclusion, and Pomodoro CloseLink paths still refuse Blocked targets.
+
 Hand-unblocking with the Task Status Cycler plugin's option-bracket cycle
 (`<option+]>`/`<option+[>` on a `[?]` task, to Ready or Cancelled) retires the
 future schedule that caused the Blocked marker, which is what keeps this
