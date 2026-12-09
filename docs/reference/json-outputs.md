@@ -45,7 +45,7 @@ Template save/delete/clear mutate the shelf. Moving labels expose `moves_depende
 | --- | --- | --- | --- | --- |
 | `bob clipboard` | `-f json` | Read-only selection and provider diagnostics; `would_succeed`, ages, or refusal `code` and message. Clipboard text is omitted | `schema_version: 1` | [Capture](../capture.md#clipboard) |
 | `bob capture` | `-f json` | Item previews, block changes, `copy_text`, optional `clip_sha256` and `gap_note` | Unversioned (`ok`, no `schema_version`) | [Capture JSON](../capture.md#input-stdin-and-json-output), [Gap Notes](../gap-notes.md#capture), [capture snooze](#capture-snooze), [task requirements](../task-requirements.md#5-authoring), [Mail-close results](#mail-close-results) |
-| `bob capture-parse` | `-f json` | Modes, spans, diagnostics, and needs (`grammar: 47`); additive `snooze` full-token span, requirement markers, notebook flag, `goto`, and `newline_edits` | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
+| `bob capture-parse` | `-f json` | Modes, spans, needs, diagnostics; `grammar: 47`; scoped parses add `route_scope` spans (`key`, `title`) and `route` need. | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
 | `bob capture-complete` | `-f json` | `grammar: 47`, contexts, candidates, ranges, effects, and editor title leads; `-O` adds `omitted_closed_tasks` for dependency, relation, and task-link pickers | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
 | `bob capture-pomodoro-name` | `-f json` | Name write (or `-d` plan) for one open Pomodoro, plus optional `warnings` | `schema_version: 1` | [Capture](../capture.md) |
 | `bob capture-pomodoros` | `-f json` | Ledger, warnings, `max_task_link_count`, optional `start_token`; `--tasks` adds agendas and `day_span`, including `start_now` during today's open gap | `schema_version: 1` | [Discovery](../capture.md#discovery-commands), [Gap Time](../gap-time.md), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
@@ -61,12 +61,6 @@ Template save/delete/clear mutate the shelf. Moving labels expose `moves_depende
 | `bob capture-templates show` | `-f json` | One saved definition | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 | `bob capture-templates delete` | `-f json` | Removed entries plus remaining count | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 | `bob capture-templates clear` | `-f json` | Cleared count | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
-
-With `capture.route_scopes` configured, `capture-parse` reports a
-`route_scope` span with `key` set to the digit and `title` set to its kind
-(`album`, `notebook`, or `prose`), and the item needs `route`. `bob capture`
-and `--dry-run` return the stable `route_scope_unresolved` error until the
-picker replaces the scope token.
 
 New blocks expose `preview_rows[]` (`text`, `depth`, `role`): joining `text` with
 newlines reconstructs bytes. Existing-block edits use `task_blocks`,

@@ -92,9 +92,10 @@ See [priority and schedule rolls](../plan.md#config) and
 | `capture.clipboard_history` | `auto`, `alfred`, `clipy`, `command`, or `off` | `auto` | Provider for `%c<N>` (N ≥ 2): `auto` tries Alfred then Clipy on macOS; named managers are macOS-only; `command` uses `capture.clipboard_history_command`; `off` refuses counted reads while `%c` works. |
 | `capture.clipboard_history_command` | Non-empty list of non-empty strings | Unset | Argv for `command`; Bob appends the count and expects a newest-first JSON list. Ignored otherwise. |
 | `capture.type_leads` | Mapping: type name → one-line lead or `null` | Unset | Editor-only title text; trimmed, parser-validated, ≤64 chars. See [typing tasks](../capture.md#typing-tasks-with-type). |
-| `capture.route_scopes` | Mapping: digit `1`–`9` → `album`, `notebook`, or `prose` | Unset | Enables `@<digit><query>` route scopes at item edges; integer and quoted digit keys are equivalent. |
-| `capture.route_scope_expand` | `off` or `unique` | `off` | `unique` enables rule-B unique expansion for scoped routes; see [route scopes](../capture.md#route-scopes). |
 | `capture.copy_template` | Copy-card template string | Unset | Text for `bob capture -y`. See [Copying new tasks' text](../capture.md#copying-new-tasks-text-with-copy-text). |
+
+See [route scopes](../capture.md#route-scopes) for `capture.route_scopes` and
+`capture.route_scope_expand`.
 
 See [capture templates](../capture.md#saved-templates). Use [`bob clipboard`](cli/clipboard.md)
 to diagnose the active history provider.
