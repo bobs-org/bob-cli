@@ -11,6 +11,8 @@
 pub(crate) mod cli;
 pub(crate) mod contract;
 pub(crate) mod document;
+#[cfg(test)]
+mod editor_coverage;
 pub(crate) mod emit;
 pub(crate) mod fingerprint;
 #[cfg(test)]

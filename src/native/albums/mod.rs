@@ -48,6 +48,42 @@ use crate::native::{
 const SUMMARY_LIMIT: usize = 140;
 const RESERVED_ALBUM_STEMS: &[&str] = &["done", "ref"];
 
+macro_rules! define_album_frontmatter_keys {
+    ($($variant:ident => $key:literal,)+) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum AlbumFrontmatterKey {
+            $($variant,)+
+        }
+
+        impl AlbumFrontmatterKey {
+            fn as_str(self) -> &'static str {
+                let key = match self {
+                    $(Self::$variant => $key,)+
+                };
+                debug_assert!(ALBUM_FRONTMATTER_KEYS.contains(&key));
+                key
+            }
+        }
+
+        /// Album-specific top-level keys consumed by the album declaration reader.
+        pub(crate) const ALBUM_FRONTMATTER_KEYS: &[&str] = &[$($key,)+];
+    };
+}
+
+define_album_frontmatter_keys! {
+    Parent => "parent",
+    Emoji => "emoji",
+    Created => "created",
+    IndexBy => "index_by",
+    WalkBy => "walk_by",
+    IndexGroupBy => "index_group_by",
+    Summary => "summary",
+    Title => "title",
+    Record => "record",
+    IndexFacets => "index_facets",
+    Tracks => "tracks",
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AlbumIssueSeverity {
     Error,
@@ -209,16 +245,16 @@ pub(crate) fn parse_album_declaration(
         ));
     }
 
-    let parent = top_level_string(&frontmatter, "parent");
-    let emoji = top_level_string(&frontmatter, "emoji");
-    let created = top_level_string(&frontmatter, "created");
-    let index_by = top_level_string(&frontmatter, "index_by");
+    let parent = top_level_string(&frontmatter, AlbumFrontmatterKey::Parent);
+    let emoji = top_level_string(&frontmatter, AlbumFrontmatterKey::Emoji);
+    let created = top_level_string(&frontmatter, AlbumFrontmatterKey::Created);
+    let index_by = top_level_string(&frontmatter, AlbumFrontmatterKey::IndexBy);
     let (walk_by_key, walk_by_line) =
-        frontmatter_selector(&frontmatter, "walk_by");
+        frontmatter_selector(&frontmatter, AlbumFrontmatterKey::WalkBy);
     let walk_by_authored = !matches!(walk_by_key, FrontmatterSelector::Absent);
     let walk_by_raw = walk_by_key.valid_name();
     let (index_group_key, index_group_line) =
-        frontmatter_selector(&frontmatter, "index_group_by");
+        frontmatter_selector(&frontmatter, AlbumFrontmatterKey::IndexGroupBy);
     let index_group_raw = index_group_key.valid_name();
     let summary = decode_summary(&frontmatter);
     let (title_key, title_line) = frontmatter_title(&frontmatter);
@@ -320,7 +356,11 @@ pub(crate) fn parse_album_declaration(
         )
     };
 
-    if frontmatter_top_level_value(&frontmatter, "index_by").is_some()
+    if frontmatter_top_level_value(
+        &frontmatter,
+        AlbumFrontmatterKey::IndexBy.as_str(),
+    )
+    .is_some()
         && index_by.is_none()
     {
         findings.push(finding(
@@ -353,22 +393,24 @@ pub(crate) fn parse_album_declaration(
             "index_group_by must be a non-empty field name".to_owned(),
         ));
     }
-    let mut index_facets =
-        match parse_top_level_list(&frontmatter, "index_facets") {
-            Ok(Some(facets)) => facets,
-            Ok(None) => Vec::new(),
-            Err(message) => {
-                findings.push(finding(
-                    "album_schema_invalid",
-                    AlbumIssueSeverity::Error,
-                    &path,
-                    line_by_path.get("index_facets").copied(),
-                    Some("index_facets".to_owned()),
-                    message,
-                ));
-                Vec::new()
-            }
-        };
+    let mut index_facets = match parse_top_level_list(
+        &frontmatter,
+        AlbumFrontmatterKey::IndexFacets,
+    ) {
+        Ok(Some(facets)) => facets,
+        Ok(None) => Vec::new(),
+        Err(message) => {
+            findings.push(finding(
+                "album_schema_invalid",
+                AlbumIssueSeverity::Error,
+                &path,
+                line_by_path.get("index_facets").copied(),
+                Some("index_facets".to_owned()),
+                message,
+            ));
+            Vec::new()
+        }
+    };
     if index_facets.len() > 3 {
         findings.push(finding(
             "album_schema_invalid",
@@ -503,8 +545,9 @@ fn parse_tracks_selection(
     record_type: Option<&RecordType>,
     findings: &mut Vec<AlbumFinding>,
 ) -> (TrackSelection, bool) {
+    let key = AlbumFrontmatterKey::Tracks.as_str();
     let Some(start) = frontmatter.lines.iter().position(|line| {
-        line.strip_prefix("tracks")
+        line.strip_prefix(key)
             .is_some_and(|rest| rest.starts_with(':'))
     }) else {
         return (TrackSelection::Default, false);
@@ -518,9 +561,9 @@ fn parse_tracks_selection(
         end += 1;
     }
     let yaml = frontmatter.lines[start..end].join("\n");
-    let key_line = line_by_path.get("tracks").copied().or(Some(start + 2));
+    let key_line = line_by_path.get(key).copied().or(Some(start + 2));
     let value = match serde_yaml::from_str::<Value>(&yaml) {
-        Ok(Value::Mapping(mapping)) => mapping_get(&mapping, "tracks").cloned(),
+        Ok(Value::Mapping(mapping)) => mapping_get(&mapping, key).cloned(),
         _ => None,
     };
     match value {
@@ -1017,16 +1060,16 @@ pub(crate) fn confined_album_route(route: &str) -> Option<String> {
 
 fn top_level_string(
     frontmatter: &Frontmatter<'_>,
-    key: &str,
+    key: AlbumFrontmatterKey,
 ) -> Option<String> {
-    let raw = frontmatter_top_level_value(frontmatter, key)?.trim();
+    let raw = frontmatter_top_level_value(frontmatter, key.as_str())?.trim();
     if raw.is_empty() {
         return None;
     }
     let value = trim_yaml_scalar(raw).trim();
     if value.is_empty()
         || (value.starts_with(['[', '{', '|', '>'])
-            && !(key == "parent" && value.starts_with("[[")))
+            && !(key == AlbumFrontmatterKey::Parent && value.starts_with("[[")))
     {
         None
     } else {
@@ -1042,8 +1085,9 @@ fn top_level_string(
 fn frontmatter_title(
     frontmatter: &Frontmatter<'_>,
 ) -> (FrontmatterTitle, Option<usize>) {
+    let key = AlbumFrontmatterKey::Title.as_str();
     let Some(start) = frontmatter.lines.iter().position(|line| {
-        line.strip_prefix("title")
+        line.strip_prefix(key)
             .is_some_and(|rest| rest.starts_with(':'))
     }) else {
         return (FrontmatterTitle::Absent, None);
@@ -1058,7 +1102,7 @@ fn frontmatter_title(
     }
     let yaml = frontmatter.lines[start..end].join("\n");
     let value = match serde_yaml::from_str::<Value>(&yaml) {
-        Ok(Value::Mapping(mapping)) => mapping_get(&mapping, "title").cloned(),
+        Ok(Value::Mapping(mapping)) => mapping_get(&mapping, key).cloned(),
         _ => None,
     };
     let state = match value {
@@ -1108,8 +1152,9 @@ struct SelectorCodes {
 /// this repair local to the selector keys (`walk_by`, `index_group_by`).
 fn frontmatter_selector(
     frontmatter: &Frontmatter<'_>,
-    key: &str,
+    key: AlbumFrontmatterKey,
 ) -> (FrontmatterSelector, Option<usize>) {
+    let key = key.as_str();
     let Some(start) = frontmatter.lines.iter().position(|line| {
         line.strip_prefix(key)
             .is_some_and(|rest| rest.starts_with(':'))
@@ -1191,14 +1236,16 @@ fn effective_selector(
 }
 
 fn decode_summary(frontmatter: &Frontmatter<'_>) -> Option<String> {
+    let key = AlbumFrontmatterKey::Summary.as_str();
     let index = frontmatter.lines.iter().position(|line| {
         !line.starts_with([' ', '\t'])
             && line
-                .strip_prefix("summary")
+                .strip_prefix(key)
                 .is_some_and(|rest| rest.starts_with(':'))
     })?;
     let raw = frontmatter.lines[index]
-        .strip_prefix("summary:")
+        .strip_prefix(key)
+        .and_then(|rest| rest.strip_prefix(':'))
         .unwrap_or("")
         .trim();
     if raw.starts_with(['|', '>']) {
@@ -1229,13 +1276,14 @@ fn summary_findings(
     summary: Option<&str>,
     frontmatter: &Frontmatter<'_>,
 ) -> Vec<(&'static str, String, Option<usize>)> {
+    let key = AlbumFrontmatterKey::Summary.as_str();
     let line = frontmatter
         .lines
         .iter()
         .position(|entry| {
             !entry.starts_with([' ', '\t'])
                 && entry
-                    .strip_prefix("summary")
+                    .strip_prefix(key)
                     .is_some_and(|rest| rest.starts_with(':'))
         })
         .map(|index| index + 2);
@@ -1268,8 +1316,9 @@ fn summary_findings(
 
 fn parse_top_level_list(
     frontmatter: &Frontmatter<'_>,
-    key: &str,
+    key: AlbumFrontmatterKey,
 ) -> Result<Option<Vec<String>>, String> {
+    let key = key.as_str();
     let Some(index) = frontmatter.lines.iter().position(|line| {
         !line.starts_with([' ', '\t'])
             && line
@@ -1355,10 +1404,11 @@ struct RecordSection {
 }
 
 fn record_section(frontmatter: &Frontmatter<'_>) -> Option<RecordSection> {
+    let key = AlbumFrontmatterKey::Record.as_str();
     let start = frontmatter.lines.iter().position(|line| {
         !line.starts_with([' ', '\t'])
             && line
-                .strip_prefix("record")
+                .strip_prefix(key)
                 .is_some_and(|rest| rest.starts_with(':'))
     })?;
     let mut end = start + 1;

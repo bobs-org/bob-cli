@@ -261,7 +261,9 @@ impl RoleContext {
         {
             return card("intentions");
         }
-        if self.note_kind == NoteKind::Album && key == "record" {
+        if self.note_kind == NoteKind::Album
+            && matches!(key, "record" | "walk_by")
+        {
             return card("album");
         }
         if self.note_kind == NoteKind::Bank && key == "bank" {
@@ -865,6 +867,9 @@ mod tests {
         assert_eq!(album.classify("parent").role, Some(Role::Identity));
         assert_eq!(album.classify("title").role, Some(Role::Identity));
         assert_eq!(album.classify("record").owner.as_deref(), Some("album"));
+        assert_eq!(album.classify("walk_by").role, Some(Role::Card));
+        assert_eq!(album.classify("walk_by").owner.as_deref(), Some("album"));
+        assert_eq!(album.classify("walk_by").editor.as_deref(), Some("="));
     }
 
     #[test]

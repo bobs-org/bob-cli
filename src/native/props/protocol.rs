@@ -10,6 +10,17 @@ use serde_json::Value as JsonValue;
 use super::{document::PropertyKind, PropsError};
 
 pub(crate) const SCHEMA_VERSION: u32 = 1;
+/// Operation names accepted by the `bob props update` envelope.
+pub(crate) const PROPS_UPDATE_OP_NAMES: &[&str] = &[
+    "setting.set",
+    "setting.clear",
+    "prop.set",
+    "prop.unset",
+    "prop.rename",
+    "prop.move",
+    "prop.set_yaml",
+    "prop.restore",
+];
 
 /// Parsed envelope: the semantic fingerprint expectation plus ordered ops.
 #[derive(Debug, Clone, PartialEq)]
@@ -321,20 +332,25 @@ fn parse_op(raw: &JsonValue, index: usize) -> Result<Op, PropsError> {
     let op_name = op_value.as_str().ok_or_else(|| {
         op_error("envelope_wrong_type", index, "op must be a string")
     })?;
+    if !PROPS_UPDATE_OP_NAMES.contains(&op_name) {
+        return Err(op_error(
+            "envelope_unknown_op",
+            index,
+            format!("unknown op {op_name:?}"),
+        )
+        .with_hint("expected one of prop.set, prop.unset, prop.rename, prop.move, prop.set_yaml, prop.restore, setting.set, setting.clear"));
+    }
     match op_name {
-        "setting.set" | "setting.clear" => parse_setting(mapping, index, op_name == "setting.set"),
+        "setting.set" | "setting.clear" => {
+            parse_setting(mapping, index, op_name == "setting.set")
+        }
         "prop.set" => parse_set(mapping, index),
         "prop.unset" => parse_unset(mapping, index),
         "prop.rename" => parse_rename(mapping, index),
         "prop.move" => parse_move(mapping, index),
         "prop.set_yaml" => parse_set_yaml(mapping, index),
         "prop.restore" => parse_restore(mapping, index),
-        _ => Err(op_error(
-            "envelope_unknown_op",
-            index,
-            format!("unknown op {op_name:?}"),
-        )
-        .with_hint("expected one of prop.set, prop.unset, prop.rename, prop.move, prop.set_yaml, prop.restore, setting.set, setting.clear")),
+        _ => unreachable!("all accepted props update ops are matched above"),
     }
 }
 

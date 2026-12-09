@@ -10,6 +10,20 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value as JsonValue;
 
+/// Operation names accepted by the album update envelope.
+pub(crate) const ALBUM_UPDATE_OP_NAMES: &[&str] = &[
+    "album.set",
+    "walk_by.set",
+    "field.add",
+    "field.set",
+    "field.move",
+    "field.remove",
+    "choice.add",
+    "choice.set",
+    "choice.move",
+    "choice.remove",
+];
+
 pub(crate) const SCHEMA_VERSION: u32 = 1;
 
 /// Structured protocol failure. Semantic refusals (used removals,
@@ -531,6 +545,14 @@ fn parse_op(raw: &JsonValue, index: usize) -> Result<Op, ProtocolError> {
     let op_name = op_value.as_str().ok_or_else(|| {
         ProtocolError::op("envelope_wrong_type", index, "op must be a string")
     })?;
+    if !ALBUM_UPDATE_OP_NAMES.contains(&op_name) {
+        return Err(ProtocolError::op_hint(
+            "envelope_unknown_op",
+            index,
+            format!("unknown op {op_name:?}"),
+            "expected one of album.set, walk_by.set, field.add, field.set, field.move, field.remove, choice.add, choice.set, choice.move, choice.remove",
+        ));
+    }
     match op_name {
         "album.set" => parse_album_set(mapping, index),
         "walk_by.set" => parse_walk_by_set(mapping, index),
@@ -542,12 +564,7 @@ fn parse_op(raw: &JsonValue, index: usize) -> Result<Op, ProtocolError> {
         "choice.set" => parse_choice_set(mapping, index),
         "choice.move" => parse_choice_move(mapping, index),
         "choice.remove" => parse_choice_remove(mapping, index),
-        _ => Err(ProtocolError::op_hint(
-            "envelope_unknown_op",
-            index,
-            format!("unknown op {op_name:?}"),
-            "expected one of album.set, walk_by.set, field.add, field.set, field.move, field.remove, choice.add, choice.set, choice.move, choice.remove",
-        )),
+        _ => unreachable!("all accepted album update ops are matched above"),
     }
 }
 

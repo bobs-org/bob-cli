@@ -19,11 +19,13 @@ const ALBUM_RESERVED_RECORD_IDS: &[&str] = &[
     "project", "area", "ref", "day", "done", "mail", "article", "prose",
     "type", "notebook", "album", "record", "track",
 ];
-const ALBUM_RECORD_KEYS: &[&str] =
+pub(crate) const ALBUM_RECORD_KEYS: &[&str] =
     &["noun", "label", "plural", "dated_notes", "fields", "legacy"];
 pub(crate) const IDENTITY_FIELD_NAMES: &[&str] =
     &["parent", "type", "title", "created"];
 const RESERVED_FIELD_NAMES: &[&str] = IDENTITY_FIELD_NAMES;
+// Config-level record types are not authored on a property-card species, so
+// RECORD_KEYS deliberately stays outside the editor-coverage families.
 const RECORD_KEYS: &[&str] = &[
     "dir",
     "label",
@@ -33,7 +35,7 @@ const RECORD_KEYS: &[&str] = &[
     "fields",
     "legacy",
 ];
-const FIELD_KEYS: &[&str] = &[
+pub(crate) const FIELD_KEYS: &[&str] = &[
     "required",
     "values",
     "list",
@@ -45,6 +47,9 @@ const FIELD_KEYS: &[&str] = &[
     "max",
     "numbered",
 ];
+/// Authored attributes accepted inside a mapping-form choice entry.
+pub(crate) const CHOICE_ENTRY_KEYS: &[&str] =
+    &["label", "parent", "description"];
 /// Soft aim and hard warning threshold for choice and field descriptions.
 pub(crate) const DESCRIPTION_AIM: usize = 100;
 pub(crate) const DESCRIPTION_LIMIT: usize = 140;
@@ -1583,7 +1588,7 @@ fn parse_field_kind(
                     ),
                 ));
             };
-            if !matches!(key, "label" | "parent" | "description") {
+            if !CHOICE_ENTRY_KEYS.contains(&key) {
                 return Err(source.diagnostic(
                     RecordDiagnosticCode::InvalidChoice,
                     format!(
