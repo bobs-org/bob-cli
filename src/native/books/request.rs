@@ -18,6 +18,8 @@ pub(crate) enum BookBirthRequest {
 }
 
 impl BookBirthRequest {
+    /// Parsed from `-c/--chapters` in the CLI phase; execute consumes the
+    /// resulting [`Self::Authored`] value from pending intent.
     #[allow(dead_code)] // Used by the authored-outline CLI input path.
     pub(crate) fn authored(text: &str) -> Result<Self, String> {
         let outline = parse_authored(text)?;
@@ -76,7 +78,6 @@ impl BookBirthSelection {
     /// Effective outline persisted for a normal book birth. A missing source
     /// is represented explicitly, and low-confidence candidates keep source
     /// provenance but do not retain task addresses.
-    #[allow(dead_code)] // Consumed by the BookBirthPlan phase.
     pub(crate) fn effective_outline(&self) -> Option<BookOutline> {
         match self {
             Self::WholeBook => None,

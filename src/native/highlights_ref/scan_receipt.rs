@@ -61,7 +61,7 @@ impl<'a> WriteScanReceipt<'a> {
     pub(super) fn write_error(&self, error: &CommandError) -> String {
         let line = render_scan_error_envelope(
             self.config,
-            self.options,
+            self.options.clone(),
             "write",
             self.scope.clone(),
             self.completed_moves(),

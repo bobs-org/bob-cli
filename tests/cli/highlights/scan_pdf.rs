@@ -596,11 +596,12 @@ fn scoped_scan_reports_parent_reverts_only_for_selected_pdf() {
     write_file(
         &selected_note,
         &born_selected
-            .replace("parent: \"[[obsidian]]\"", "parent: \"[[sase]]\""),
+            .replace("parent: \"[[book_moved]]\"", "parent: \"[[sase]]\""),
     );
     write_file(
         &other_note,
-        &born_other.replace("parent: \"[[obsidian]]\"", "parent: \"[[sase]]\""),
+        &born_other
+            .replace("parent: \"[[book_other]]\"", "parent: \"[[sase]]\""),
     );
 
     let dry = run_ref_scan(
@@ -618,7 +619,7 @@ fn scoped_scan_reports_parent_reverts_only_for_selected_pdf() {
         serde_json::json!([{
             "note": "ref/books/moved.md",
             "frontmatter_parent": "sase",
-            "residence": "obsidian",
+            "residence": "book_moved",
             "honor": "bob ref reparent moved sase",
         }])
     );
@@ -638,7 +639,7 @@ fn scoped_scan_reports_parent_reverts_only_for_selected_pdf() {
     let rewritten =
         fs::read_to_string(&selected_note).expect("rewritten selected");
     assert!(
-        rewritten.contains("parent: \"[[obsidian]]\""),
+        rewritten.contains("parent: \"[[book_moved]]\""),
         "selected PDF must execute its revert: {rewritten}"
     );
     let other_after = fs::read_to_string(&other_note).expect("other after");

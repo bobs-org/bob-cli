@@ -1436,6 +1436,7 @@ fn apply_and_verify(
             write_pdf: false,
             prefer: None,
             ignore_unannotated_sidecar: false,
+            book_birth: None,
         },
     )?;
     ensure_sync_writes_are_scoped(config, &sync_plan, manifest)?;
@@ -1469,6 +1470,7 @@ fn apply_and_verify(
             write_pdf: false,
             prefer: None,
             ignore_unannotated_sidecar: false,
+            book_birth: None,
         },
     )?;
     if verification.stable_note_action != "none"
@@ -3087,6 +3089,7 @@ mod tests {
                 write_pdf: false,
                 prefer: None,
                 ignore_unannotated_sidecar: false,
+                book_birth: None,
             },
         )
         .unwrap_or_else(|error| panic!("file reference via sync: {error}"));
@@ -3862,6 +3865,7 @@ mod tests {
                 write_pdf: false,
                 prefer: None,
                 ignore_unannotated_sidecar: false,
+                book_birth: None,
             },
         )
         .expect("sync presenter save before retry");
@@ -4780,6 +4784,7 @@ mod tests {
                 write_pdf: false,
                 prefer: None,
                 ignore_unannotated_sidecar: false,
+                book_birth: None,
             },
         )
         .unwrap_or_else(|error| panic!("sync identity sidecar: {error}"));

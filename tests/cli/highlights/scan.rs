@@ -59,6 +59,7 @@ fn highlights_ref_scan_recurses_dry_runs_and_writes_multiple_pdfs() {
     let second_pdf = vault.join("lib/papers/rust-book.PDF");
     let first_note = vault.join("ref/books/systems-performance.md");
     let second_note = vault.join("ref/papers/rust-book.md");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     write_highlights_pdf(
         &first_pdf,
         "- status: wip\n- parent: obsidian\n- title: Systems Performance\n",
@@ -413,6 +414,7 @@ fn highlights_ref_scan_dry_run_reports_valid_and_invalid_pdfs() {
     let invalid_pdf = vault.join("lib/papers/invalid.pdf");
     let valid_note = vault.join("ref/books/valid.md");
     let invalid_note = vault.join("ref/papers/invalid.md");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     write_highlights_pdf(
         &valid_pdf,
         "- status: wip\n- parent: obsidian\n- title: Valid PDF\n",
@@ -474,6 +476,7 @@ fn highlights_ref_scan_writes_valid_pdfs_despite_invalid_pdf() {
     let invalid_pdf = vault.join("lib/papers/invalid.pdf");
     let valid_note = vault.join("ref/books/valid.md");
     let invalid_note = vault.join("ref/papers/invalid.md");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     write_highlights_pdf(
         &valid_pdf,
         "- status: wip\n- parent: obsidian\n- title: Valid PDF\n",
@@ -540,6 +543,7 @@ fn highlights_ref_scan_default_output_is_concise() {
     let create_note = vault.join("ref/books/create-note.md");
     let update_note = vault.join("ref/books/update-me.md");
     let settled_note = vault.join("ref/books/settled.md");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
 
     write_highlights_pdf(
         &create_pdf,
@@ -698,6 +702,7 @@ fn highlights_ref_scan_default_output_reports_inline_errors() {
     let vault = temp.path().join("vault");
     let valid_pdf = vault.join("lib/books/valid.pdf");
     let invalid_pdf = vault.join("lib/books/invalid.pdf");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     write_highlights_pdf(
         &valid_pdf,
         "- status: wip\n- parent: obsidian\n- title: Valid\n",
@@ -753,6 +758,7 @@ fn highlights_ref_scan_continues_after_write_failure() {
     let later_pdf = vault.join("lib/books/b-later.pdf");
     let fail_note = vault.join("ref/books/a-fail.md");
     let later_note = vault.join("ref/books/b-later.md");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     write_highlights_pdf(
         &fail_pdf,
         "- status: wip\n- parent: obsidian\n- title: Fails At Write\n",
@@ -819,6 +825,7 @@ fn highlights_ref_scan_continues_after_write_failure() {
 fn highlights_ref_scan_jobs_flag_matches_sequential_output() {
     let temp = TempDir::new("bob-cli-highlights-ref-scan-jobs");
     let vault = temp.path().join("vault");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
 
     // Spread several PDFs across nested ref types so completion order under
     // parallel planning is unlikely to match the sorted reporting order.
@@ -889,6 +896,7 @@ fn highlights_ref_scan_allows_duplicate_basenames_in_different_ref_types() {
     let first_note = vault.join("ref/books/example.md");
     let second_note = vault.join("ref/papers/example.md");
     let old_flat_note = vault.join("ref/example.md");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     write_highlights_pdf(&first_pdf, "- status: wip\n- parent: obsidian\n");
     write_highlights_pdf(&second_pdf, "- status: ready\n- parent: obsidian\n");
 
@@ -964,6 +972,7 @@ fn highlights_ref_scan_groups_routed_tasks_with_parallel_jobs() {
     let vault = temp.path().join("vault");
     let route_note = vault.join("alice.md");
     write_file(&route_note, "---\ntype: [[area]]\n---\n\n# Alice\n");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     for (name, title, task) in [
         ("alpha", "Alpha", "Ask Alice about alpha."),
         ("beta", "Beta", "Ask Alice about beta."),
@@ -1028,6 +1037,7 @@ fn ref_scan_holds_every_plan_rejecting_a_shared_dirty_route() {
     let vault = temp.path().join("vault");
     let route_note = vault.join("alice.md");
     write_file(&route_note, "---\nparent: \"[[people]]\"\n---\n\n# Alice\n");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     for (name, title, task) in [
         ("alpha", "Alpha", "Ask Alice about alpha."),
         ("beta", "Beta", "Ask Alice about beta."),
@@ -1102,6 +1112,7 @@ fn ref_scan_default_destination_exemption_is_not_shared_with_explicit_route() {
     let default_pdf = vault.join("lib/books/alpha.pdf");
     let explicit_pdf = vault.join("lib/books/beta.pdf");
     write_file(&route_note, "---\ntype: [[area]]\n---\n\n# Alice\n");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     write_highlights_pdf(
         &default_pdf,
         "- status: wip\n- parent: alice\n- title: Alpha\n",
@@ -1137,40 +1148,27 @@ fn ref_scan_default_destination_exemption_is_not_shared_with_explicit_route() {
     assert_eq!(
         output.status.code(),
         Some(0),
-        "only the plan with the explicit route should be held:\n{}",
+        "book birth parent catalog and explicit route both hold on dirty alice.md:\n{}",
         format_output(&output)
     );
     let document = scan_json_stdout(&output);
     assert_eq!(document["ok"], true);
-    assert_eq!(document["summary"]["held"], 1);
-    assert_eq!(document["held"][0]["pdf"], "lib/books/beta.pdf");
-    assert_eq!(document["held"][0]["reason"], "dirty_targets");
-    assert_eq!(
-        document["held"][0]["message"],
-        "dirty vault targets: alice.md · retrying next scan"
-    );
-    let notes = document["notes"].as_array().expect("successful note rows");
-    assert_eq!(
-        notes.len(),
-        1,
-        "the default-destination plan executes: {notes:?}"
-    );
-    assert_eq!(notes[0]["path"], "ref/books/alpha.md");
+    assert_eq!(document["summary"]["held"], 2);
+    assert_eq!(document["notes"], serde_json::json!([]));
+    let held = document["held"].as_array().expect("held array");
+    assert_eq!(held.len(), 2, "{held:?}");
+    assert_eq!(held[0]["pdf"], "lib/books/alpha.pdf");
+    assert_eq!(held[1]["pdf"], "lib/books/beta.pdf");
+    assert!(held.iter().all(|row| {
+        row["reason"] == "dirty_targets"
+            && row["message"]
+                == "dirty vault targets: alice.md · retrying next scan"
+    }));
+    assert!(!vault.join("ref/books/alpha.md").exists());
     assert!(!vault.join("ref/books/beta.md").exists());
-    let route_after =
-        fs::read_to_string(&route_note).expect("read route destination");
-    assert!(
-        route_after.contains("Local edit."),
-        "authored text survives:\n{route_after}"
-    );
-    assert!(
-        route_after != dirty_route,
-        "the exempt default-task plan writes to its own shared destination:\n{}",
-        format_output(&output)
-    );
-    assert!(
-        !route_after.contains("Send this to Alice."),
-        "the held plan's explicit route must not write into the dirty destination:\n{route_after}"
+    assert_eq!(
+        fs::read_to_string(&route_note).expect("dirty route remains"),
+        dirty_route
     );
 }
 
@@ -1243,6 +1241,7 @@ fn highlights_ref_scan_stamps_created_on_category_and_intake_notes() {
     let first_note = vault.join("ref/books/scan-created.md");
     let second_note = vault.join("ref/papers/scan-created.md");
     let intake_note = vault.join("ref/chat/scan-intake.md");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     write_highlights_pdf(
         &first_pdf,
         "- status: ready\n- parent: obsidian\n- title: Scan Created One\n",
@@ -1860,6 +1859,7 @@ fn ref_scan_json_partial_failure_reports_pdf_stage_and_message() {
     let valid_pdf = vault.join("lib/books/valid.pdf");
     let invalid_pdf = vault.join("lib/papers/invalid.pdf");
     let valid_note = vault.join("ref/books/valid.md");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     write_highlights_pdf(
         &valid_pdf,
         "- status: wip\n- parent: obsidian\n- title: Valid PDF\n",
@@ -3261,12 +3261,12 @@ fn ref_scan_reports_parent_reverts_when_residence_overwrites_a_present_parent()
     assert_success(&run_ref_scan(&vault, &[]));
     let born = fs::read_to_string(&note).expect("born note");
     assert!(
-        born.contains("parent: \"[[obsidian]]\""),
-        "v2 birth projects residence: {born}"
+        born.contains("parent: \"[[book_moved]]\""),
+        "books birth projects the book project residence: {born}"
     );
     write_file(
         &note,
-        &born.replace("parent: \"[[obsidian]]\"", "parent: \"[[sase]]\""),
+        &born.replace("parent: \"[[book_moved]]\"", "parent: \"[[sase]]\""),
     );
 
     let dry = run_ref_scan(&vault, &["-d", "-f", "json"]);
@@ -3282,7 +3282,7 @@ fn ref_scan_reports_parent_reverts_when_residence_overwrites_a_present_parent()
         serde_json::json!([{
             "note": "ref/books/moved.md",
             "frontmatter_parent": "sase",
-            "residence": "obsidian",
+            "residence": "book_moved",
             "honor": "bob ref reparent moved sase",
         }])
     );
@@ -3313,7 +3313,7 @@ fn ref_scan_reports_parent_reverts_when_residence_overwrites_a_present_parent()
     let report = stdout(&human);
     assert!(
         report.contains(
-            "revert  ref/books/moved.md  parent sase → obsidian · honor with bob ref reparent moved sase"
+            "revert  ref/books/moved.md  parent sase → book_moved · honor with bob ref reparent moved sase"
         ),
         "human dry-run should name the revert:\n{report}"
     );
@@ -3332,7 +3332,7 @@ fn ref_scan_reports_parent_reverts_when_residence_overwrites_a_present_parent()
     );
     let rewritten = fs::read_to_string(&note).expect("rewritten note");
     assert!(
-        rewritten.contains("parent: \"[[obsidian]]\""),
+        rewritten.contains("parent: \"[[book_moved]]\""),
         "scan repairs parent from residence: {rewritten}"
     );
 }
@@ -3351,7 +3351,7 @@ fn ref_scan_stays_quiet_when_it_only_fills_a_missing_parent() {
 
     assert_success(&run_ref_scan(&vault, &[]));
     let born = fs::read_to_string(&note).expect("born note");
-    write_file(&note, &born.replace("parent: \"[[obsidian]]\"\n", ""));
+    write_file(&note, &born.replace("parent: \"[[book_filled]]\"\n", ""));
 
     let json = run_ref_scan(&vault, &["-f", "json"]);
     assert_eq!(
@@ -3375,7 +3375,7 @@ fn ref_scan_stays_quiet_when_it_only_fills_a_missing_parent() {
     );
     let filled = fs::read_to_string(&note).expect("filled note");
     assert!(
-        filled.contains("parent: \"[[obsidian]]\""),
+        filled.contains("parent: \"[[book_filled]]\""),
         "scan still fills missing parent: {filled}"
     );
 }

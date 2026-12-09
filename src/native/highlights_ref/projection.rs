@@ -74,7 +74,7 @@ pub(super) fn skip_stale_restore_without_write_opt_in(
     stale_restore: bool,
     frontmatter_contributed: bool,
     marker_normalized: bool,
-    options: SyncOptions,
+    options: &SyncOptions,
 ) -> bool {
     stale_restore
         && !frontmatter_contributed

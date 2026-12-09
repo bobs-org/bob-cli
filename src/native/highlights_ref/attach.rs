@@ -410,6 +410,7 @@ pub(super) fn run_attach(
             progress: Some(&progress),
             event_root_edit: None,
             occurrence_guard: None,
+            book_birth: None,
         },
     );
     match outcome {

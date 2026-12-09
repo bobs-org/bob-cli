@@ -282,6 +282,7 @@ pub(super) fn plan_has_actual_work(plan: &PdfSyncPlan) -> bool {
     if let Some(reading) = plan.reading_task_plan.as_ref() {
         match reading.action {
             ReadingTaskAction::Insert { .. }
+            | ReadingTaskAction::BookBirth { .. }
             | ReadingTaskAction::LineEdit { .. } => return true,
             ReadingTaskAction::NoWrite => {}
         }
@@ -1050,7 +1051,7 @@ pub(super) fn prepare_from_inputs(
 ) -> Result<PreparedFullScan> {
     let attempt = prepare_from_inputs_once(
         config,
-        options,
+        options.clone(),
         jobs,
         intake,
         invocation_date,
@@ -1094,7 +1095,7 @@ fn prepare_from_inputs_once(
     if let ScanScope::Pdfs(selected) = &scope {
         return prepare_scoped_from_inputs_once(
             config,
-            options,
+            options.clone(),
             jobs,
             selected.clone(),
             invocation_date,
@@ -1108,7 +1109,11 @@ fn prepare_from_inputs_once(
     let pre_lib = collect_lib_membership(config)?;
     let pre_xlib = collect_xlib_membership(config)?;
     let pdfs = planned_pdfs_from_membership(
-        config, options, &intake, &pre_lib, &pre_xlib,
+        config,
+        options.clone(),
+        &intake,
+        &pre_lib,
+        &pre_xlib,
     )?;
     // Prospective output check for the combined intake/library set before
     // any planning: two queued PDFs (or a queued and an existing PDF) that
@@ -1147,7 +1152,8 @@ fn prepare_from_inputs_once(
     pre_evidence.candidates = candidates_by_pdf(config, &pdfs, &ctx);
     pre_evidence.index_rest_fingerprint = index_rest_fingerprint(&ctx);
     let invocation_date = ctx.invocation_date.clone();
-    let mut plan_outcomes = plan_pdfs(config, &pdfs, options, jobs, &ctx);
+    let mut plan_outcomes =
+        plan_pdfs(config, &pdfs, options.clone(), jobs, &ctx);
     let mut drafts_candidates: BTreeMap<PathBuf, Vec<AnnotationTaskCandidate>> =
         BTreeMap::new();
     let mut drafts_rendered: BTreeMap<PathBuf, (String, String, &'static str)> =
@@ -1335,7 +1341,8 @@ fn prepare_scoped_from_inputs_once(
     pre_evidence.candidates = candidates_by_pdf(config, &pdfs, &ctx);
     pre_evidence.index_rest_fingerprint = index_rest_fingerprint(&ctx);
     let invocation_date = ctx.invocation_date.clone();
-    let mut plan_outcomes = plan_pdfs(config, &pdfs, options, jobs, &ctx);
+    let mut plan_outcomes =
+        plan_pdfs(config, &pdfs, options.clone(), jobs, &ctx);
     let mut drafts_candidates: BTreeMap<PathBuf, Vec<AnnotationTaskCandidate>> =
         BTreeMap::new();
     let mut drafts_rendered: BTreeMap<PathBuf, (String, String, &'static str)> =
@@ -1541,20 +1548,31 @@ pub(super) fn settle_prepared_scan(
                 return Err(destination_asset_changed_error(&reason));
             }
             ScanChange::Rebuild { reason } => {
-                prepared =
-                    full_rebuild_prepared(prepared, options, jobs, &reason)?;
+                prepared = full_rebuild_prepared(
+                    prepared,
+                    options.clone(),
+                    jobs,
+                    &reason,
+                )?;
                 change = classify_prepared_scan(&prepared)?;
             }
             ScanChange::Refresh { pdfs, reason } => {
                 if prepared.refresh_budget.refreshes_remaining == 0 {
                     prepared = full_rebuild_prepared(
-                        prepared, options, jobs, &reason,
+                        prepared,
+                        options.clone(),
+                        jobs,
+                        &reason,
                     )?;
                     change = classify_prepared_scan(&prepared)?;
                     continue;
                 }
-                let (updated, next_change) =
-                    refresh_prepared_once(prepared, &pdfs, options, jobs)?;
+                let (updated, next_change) = refresh_prepared_once(
+                    prepared,
+                    &pdfs,
+                    options.clone(),
+                    jobs,
+                )?;
                 prepared = updated;
                 change = next_change;
             }
@@ -1594,7 +1612,7 @@ pub(super) fn refresh_prepared_once(
     } else {
         planned_pdfs_from_membership(
             &prepared.config,
-            options,
+            options.clone(),
             &prepared.intake,
             &pre.lib_pdfs,
             &pre.xlib_members,
@@ -1650,7 +1668,7 @@ pub(super) fn refresh_prepared_once(
     let replacements = if selected.is_empty() {
         Vec::new()
     } else {
-        plan_pdfs(&prepared.config, &selected, options, jobs, &ctx)
+        plan_pdfs(&prepared.config, &selected, options.clone(), jobs, &ctx)
     };
     for outcome in &replacements {
         if let ScanPlanOutcome::Planned(plan) = outcome {
@@ -1714,7 +1732,7 @@ pub(super) fn refresh_prepared_once(
     } else {
         planned_pdfs_from_membership(
             &prepared.config,
-            options,
+            options.clone(),
             &prepared.intake,
             &post.lib_pdfs,
             &post.xlib_members,
@@ -1826,7 +1844,7 @@ pub(super) fn prepare_full_scan_with_retry_date(
     let invocation_date = pin_invocation_date(invocation_date);
     let prepared = prepare_full_scan(
         config,
-        options,
+        options.clone(),
         jobs,
         Some(invocation_date),
         ScanRefreshBudget::default(),
@@ -2185,6 +2203,39 @@ fn capture_scan_evidence(
                                     .join(format!("{destination_route}.md")),
                                 &plan.pdf,
                             )?;
+                        }
+                        ReadingTaskAction::BookBirth {
+                            project_route,
+                            parent_route,
+                        } => {
+                            track_owned(
+                                &mut file_states,
+                                &mut owners,
+                                config
+                                    .bob_dir
+                                    .join(format!("{project_route}.md")),
+                                &plan.pdf,
+                            )?;
+                            track_owned(
+                                &mut file_states,
+                                &mut owners,
+                                config
+                                    .bob_dir
+                                    .join(format!("{parent_route}.md")),
+                                &plan.pdf,
+                            )?;
+                            if let Some(pointer) =
+                                plan.book_birth.as_ref().and_then(|birth| {
+                                    birth.chapters_pointer.as_ref()
+                                })
+                            {
+                                track_owned(
+                                    &mut file_states,
+                                    &mut owners,
+                                    config.bob_dir.join(pointer),
+                                    &plan.pdf,
+                                )?;
+                            }
                         }
                         ReadingTaskAction::LineEdit { .. } => {
                             if let Some(located) = plan.reading_located.as_ref()
@@ -2663,6 +2714,7 @@ mod tests {
             status_normalization: StatusNormalization::default(),
             observations: PlanDependencyObservations::default(),
             meeting_birth: None,
+            book_birth: None,
         }
     }
 
@@ -3168,6 +3220,7 @@ mod tests {
                 write_pdf: false,
                 prefer: None,
                 ignore_unannotated_sidecar: false,
+                book_birth: None,
             },
             1,
             None,
@@ -3299,6 +3352,7 @@ mod tests {
                 write_pdf: false,
                 prefer: None,
                 ignore_unannotated_sidecar: false,
+                book_birth: None,
             },
             &[],
             &members,

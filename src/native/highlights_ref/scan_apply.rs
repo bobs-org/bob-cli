@@ -97,7 +97,7 @@ pub(super) fn apply_full_scan(
     validate_library_layout(config).map_err(ApplyError::prelock)?;
     refuse_nested_writing_scan(options.dry_run).map_err(ApplyError::prelock)?;
 
-    recover_pending_overwrite(config, options, &scope)?;
+    recover_pending_overwrite(config, options.clone(), &scope)?;
 
     let scoped = scope.is_scoped();
     let hook = if scoped {
@@ -113,9 +113,13 @@ pub(super) fn apply_full_scan(
             .map_err(ApplyError::prelock)?;
     }
 
-    let prepared =
-        prepare_full_scan_with_retry(config, options, jobs, scope.clone())
-            .map_err(ApplyError::prelock)?;
+    let prepared = prepare_full_scan_with_retry(
+        config,
+        options.clone(),
+        jobs,
+        scope.clone(),
+    )
+    .map_err(ApplyError::prelock)?;
     scan_test::pause("after_prepare");
 
     if options.dry_run {
@@ -268,7 +272,7 @@ fn lock_validate_intake_and_execute(
         if let Err(error) = validate_library_layout(config) {
             return Err(finish_locked_error(
                 config,
-                options,
+                options.clone(),
                 &prepared.scope.clone(),
                 error,
                 Vec::new(),
@@ -281,7 +285,7 @@ fn lock_validate_intake_and_execute(
             Err(error) => {
                 return Err(finish_locked_error(
                     config,
-                    options,
+                    options.clone(),
                     &prepared.scope.clone(),
                     error,
                     prepared.intake.clone(),
@@ -305,13 +309,13 @@ fn lock_validate_intake_and_execute(
                             // A later execution overwrites this with the
                             // complete result; an abandoned retry never
                             // publishes on its own.
-                            emit_recovery_receipt(config, options);
+                            emit_recovery_receipt(config, options.clone());
                         }
                     }
                     Err(error) => {
                         return Err(finish_locked_error(
                             config,
-                            options,
+                            options.clone(),
                             &prepared.scope.clone(),
                             error,
                             prepared.intake.clone(),
@@ -325,7 +329,7 @@ fn lock_validate_intake_and_execute(
                 // one-rebuild allowance instead of granting a fresh budget.
                 prepared = match full_rebuild_prepared(
                     prepared,
-                    options,
+                    options.clone(),
                     jobs,
                     "overwrite recovery invalidated the prepared scan",
                 ) {
@@ -351,7 +355,7 @@ fn lock_validate_intake_and_execute(
             Err(error) => {
                 return Err(finish_locked_error(
                     config,
-                    options,
+                    options.clone(),
                     &prepared.scope.clone(),
                     error,
                     prepared.intake.clone(),
@@ -365,7 +369,7 @@ fn lock_validate_intake_and_execute(
                 // a rebuild would collide at write. Fail closed.
                 return Err(finish_locked_error(
                     config,
-                    options,
+                    options.clone(),
                     &prepared.scope.clone(),
                     destination_asset_changed_error(&reason),
                     prepared.intake.clone(),
@@ -384,7 +388,7 @@ fn lock_validate_intake_and_execute(
                 prepared = match settle_prepared_scan(
                     prepared,
                     ScanChange::Refresh { pdfs, reason },
-                    options,
+                    options.clone(),
                     jobs,
                 ) {
                     Ok(converged) => converged,
@@ -402,7 +406,7 @@ fn lock_validate_intake_and_execute(
                 prepared = match settle_prepared_scan(
                     prepared,
                     ScanChange::Rebuild { reason },
-                    options,
+                    options.clone(),
                     jobs,
                 ) {
                     Ok(converged) => converged,
@@ -427,7 +431,7 @@ fn lock_validate_intake_and_execute(
                 Err(error) => {
                     return Err(finish_locked_error(
                         config,
-                        options,
+                        options.clone(),
                         &prepared.scope.clone(),
                         error,
                         prepared.intake.clone(),
@@ -444,7 +448,7 @@ fn lock_validate_intake_and_execute(
             // ends the invocation with inputs_changed.
             prepared = match full_rebuild_prepared(
                 prepared,
-                options,
+                options.clone(),
                 jobs,
                 "intake membership changed",
             ) {
@@ -478,7 +482,7 @@ fn lock_validate_intake_and_execute(
             if let Err(error) = collision {
                 return Err(finish_locked_error(
                     config,
-                    options,
+                    options.clone(),
                     &prepared.scope.clone(),
                     error,
                     intake.clone(),
@@ -492,7 +496,7 @@ fn lock_validate_intake_and_execute(
         if let Err(error) = result {
             return Err(finish_locked_error(
                 config,
-                options,
+                options.clone(),
                 &prepared.scope.clone(),
                 error,
                 intake,
@@ -503,12 +507,15 @@ fn lock_validate_intake_and_execute(
         prepared.intake = intake.clone();
         scan_test::pause("after_intake_move");
 
-        if let Err(error) =
-            integrate_intake_plans(&mut prepared, &intake, options, jobs)
-        {
+        if let Err(error) = integrate_intake_plans(
+            &mut prepared,
+            &intake,
+            options.clone(),
+            jobs,
+        ) {
             return Err(finish_locked_error(
                 config,
-                options,
+                options.clone(),
                 &prepared.scope.clone(),
                 error,
                 intake.clone(),
@@ -534,7 +541,7 @@ fn lock_validate_intake_and_execute(
             if let Err(error) = scoped_collision {
                 return Err(finish_locked_error(
                     config,
-                    options,
+                    options.clone(),
                     &prepared.scope.clone(),
                     error,
                     intake.clone(),
@@ -557,7 +564,7 @@ fn lock_validate_intake_and_execute(
             {
                 return Err(finish_locked_error(
                     config,
-                    options,
+                    options.clone(),
                     &prepared.scope.clone(),
                     error,
                     intake.clone(),
@@ -569,13 +576,18 @@ fn lock_validate_intake_and_execute(
 
         let scope_for_error = prepared.scope.clone();
         let executed = match execute_prepared_plans(
-            config, options, attended, no_hooks, hook, prepared,
+            config,
+            options.clone(),
+            attended,
+            no_hooks,
+            hook,
+            prepared,
         ) {
             Ok(applied) => applied,
             Err(error) => {
                 return Err(finish_locked_error(
                     config,
-                    options,
+                    options.clone(),
                     &scope_for_error,
                     error,
                     intake.clone(),

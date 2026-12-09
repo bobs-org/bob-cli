@@ -501,30 +501,31 @@ fn skip_stale_restore_without_write_opt_in_is_restore_alone() {
         write_pdf: false,
         prefer: None,
         ignore_unannotated_sidecar: false,
+        book_birth: None,
     };
     assert!(skip_stale_restore_without_write_opt_in(
-        true, false, false, scan
+        true, false, false, &scan
     ));
     assert!(!skip_stale_restore_without_write_opt_in(
-        true, true, false, scan
+        true, true, false, &scan
     ));
     assert!(!skip_stale_restore_without_write_opt_in(
-        true, false, true, scan
+        true, false, true, &scan
     ));
     assert!(!skip_stale_restore_without_write_opt_in(
         true,
         false,
         false,
-        SyncOptions {
+        &SyncOptions {
             write_pdf: true,
-            ..scan
+            ..scan.clone()
         }
     ));
     assert!(!skip_stale_restore_without_write_opt_in(
         true,
         false,
         false,
-        SyncOptions {
+        &SyncOptions {
             dry_run: true,
             ..scan
         }

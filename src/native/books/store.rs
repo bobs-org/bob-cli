@@ -28,6 +28,20 @@ pub(crate) struct ChapterStoreWrite {
     pub(crate) reused: bool,
 }
 
+/// Pointer and bytes for the immutable effective outline, without writing.
+/// Execution calls [`write_chapters_store`] with the same stem and outline.
+pub(crate) fn plan_chapters_store(
+    stem: &str,
+    outline: &BookOutline,
+) -> Result<(String, Vec<u8>), String> {
+    validate_stem(stem)?;
+    let bytes = serialize_effective_chapters(outline)?;
+    let digest = sha256_hex(&bytes);
+    let hash12 = &digest[..12];
+    let pointer = format!("{STORE_ROOT}/{stem}--{hash12}/chapters.json");
+    Ok((pointer, bytes))
+}
+
 /// Write or reuse the immutable effective outline for a finalized reference
 /// stem. The returned `bytes` are the exact content-addressed postimage.
 pub(crate) fn write_chapters_store(
@@ -320,6 +334,19 @@ mod tests {
             })
             .collect();
         BookOutline::new(OutlineSource::PdfOutline, entries)
+    }
+
+    #[test]
+    fn plan_chapters_store_matches_the_write_pointer() {
+        let vault = tempfile::tempdir().expect("vault");
+        let outline = outline(2);
+        let (pointer, bytes) =
+            plan_chapters_store("four_thousand_weeks", &outline).expect("plan");
+        let written =
+            write_chapters_store(vault.path(), "four_thousand_weeks", &outline)
+                .expect("write");
+        assert_eq!(pointer, written.pointer);
+        assert_eq!(bytes, written.bytes);
     }
 
     #[test]

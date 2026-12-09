@@ -486,6 +486,7 @@ pub(super) fn finish_create_intake(
             progress: Some(&progress),
             event_root_edit: None,
             occurrence_guard: None,
+            book_birth: None,
         },
     );
     super::intake::print_outcome(config, plan, outcome)

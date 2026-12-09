@@ -196,7 +196,7 @@ fn v2_explicit_route_links_cross_note_to_the_residence() {
     let pos = route_contents.find(&routed).expect("routed position");
     let after = &route_contents[pos + routed.len()..];
     assert!(
-        after.contains("inspired by [[obsidian#^ref-alpha]]"),
+        after.contains("inspired by [[book_alpha#^prj]]"),
         "explicit route must link cross-note to the residence:\n{route_contents}"
     );
 }

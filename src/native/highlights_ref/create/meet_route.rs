@@ -192,6 +192,7 @@ pub(in crate::native::highlights_ref) fn file_meeting(
             progress: Some(&progress),
             event_root_edit: root_edit.clone(),
             occurrence_guard,
+            book_birth: None,
         },
     );
     warnings.extend(progress_warnings.into_inner());

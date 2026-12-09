@@ -393,6 +393,7 @@ fn is_in_sync_with(
             write_pdf: false,
             prefer: None,
             ignore_unannotated_sidecar,
+            book_birth: None,
         },
         &ctx,
     ) else {

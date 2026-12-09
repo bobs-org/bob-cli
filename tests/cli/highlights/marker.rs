@@ -9,6 +9,7 @@ fn highlights_ref_short_options_are_accepted() {
     let temp = TempDir::new("bob-cli-highlights-ref-short-options");
     let vault = temp.path().join("vault");
     let pdf = vault.join("lib/books/example.pdf");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     write_highlights_pdf(&pdf, "- status: wip\n- parent: obsidian\n");
 
     let output = bob_command()

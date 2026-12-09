@@ -1,4 +1,5 @@
 //! Authored `-c FILE` outline grammar.
+#![allow(dead_code)] // CLI `-c/--chapters` (bob-cli-wa.2.1.4) is the producer.
 //!
 //! One chapter per line; `# Title` starts a part; an optional
 //! ` | p. 27` or ` | 18:48` locator. `-` reads stdin (the caller

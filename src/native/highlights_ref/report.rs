@@ -211,6 +211,9 @@ pub(super) fn reading_plan_report_lines(plan: &PdfSyncPlan) -> Vec<String> {
             }
             vec![line]
         }
+        ReadingTaskAction::BookBirth { project_route, .. } => {
+            vec![format!("reading_task: book-birth {project_route}.md ^prj")]
+        }
         ReadingTaskAction::LineEdit { target_mark } => {
             vec![format!(
                 "reading_task: line-edit {} -> [{target_mark}]",
@@ -350,6 +353,13 @@ impl ReadingRollup {
                 }) => {
                     *by_dest
                         .entry(format!("{destination_route}.md"))
+                        .or_default() += 1;
+                }
+                Some(ReadingTaskAction::BookBirth {
+                    project_route, ..
+                }) => {
+                    *by_dest
+                        .entry(format!("{project_route}.md"))
                         .or_default() += 1;
                 }
                 Some(ReadingTaskAction::LineEdit { .. }) => {

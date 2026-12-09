@@ -510,6 +510,13 @@ pub(super) enum ReadingTaskAction {
     /// Flip the checkbox on the located line (the executor re-reads and
     /// stamps closes; archived lines never take this action).
     LineEdit { target_mark: char },
+    /// Guarded multi-file book project birth: `book_<id>.md` owns `^prj`,
+    /// the parent catalog and chapters.json stage in the same batch, and
+    /// the ref note embeds `![[book_<id>#^prj]]`.
+    BookBirth {
+        project_route: String,
+        parent_route: String,
+    },
 }
 
 /// Where the ref note's embed points after this plan.

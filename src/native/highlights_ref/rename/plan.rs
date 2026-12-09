@@ -954,6 +954,7 @@ fn write_id_marker_with_saved(
             write_pdf: true,
             prefer: None,
             ignore_unannotated_sidecar: false,
+            book_birth: None,
         },
         &context,
     )
@@ -2927,6 +2928,7 @@ mod tests {
                     write_pdf: false,
                     prefer: None,
                     ignore_unannotated_sidecar: false,
+                    book_birth: None,
                 },
             )
             .expect("plan initial sync");

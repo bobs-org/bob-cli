@@ -287,13 +287,32 @@ pub(super) fn scoped_write_path_set(
                     .reading_located
                     .as_ref()
                     .map(|located| config.bob_dir.join(&located.path)),
-                ReadingTaskAction::NoWrite => None,
+                ReadingTaskAction::BookBirth { .. }
+                | ReadingTaskAction::NoWrite => None,
             }
         });
     if let Some(path) = reading_destination {
         write_paths.insert(path.clone());
         if path != plan.note_path && !explicit_paths.contains(&path) {
             veto_exempt_paths.insert(path);
+        }
+    }
+    if let Some(ReadingTaskAction::BookBirth {
+        project_route,
+        parent_route,
+    }) = plan
+        .reading_task_plan
+        .as_ref()
+        .map(|reading| &reading.action)
+    {
+        write_paths.insert(config.bob_dir.join(format!("{project_route}.md")));
+        write_paths.insert(config.bob_dir.join(format!("{parent_route}.md")));
+        if let Some(pointer) = plan
+            .book_birth
+            .as_ref()
+            .and_then(|birth| birth.chapters_pointer.as_ref())
+        {
+            write_paths.insert(config.bob_dir.join(pointer));
         }
     }
 

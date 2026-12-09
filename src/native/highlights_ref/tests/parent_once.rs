@@ -15,6 +15,7 @@ fn note_opts() -> SyncOptions {
         write_pdf: false,
         prefer: None,
         ignore_unannotated_sidecar: false,
+        book_birth: None,
     }
 }
 

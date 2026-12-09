@@ -408,7 +408,7 @@ pub(super) fn scan_library_json(
 
     let applied = match apply_full_scan(
         config,
-        options,
+        options.clone(),
         jobs,
         no_hooks,
         attended,
@@ -1153,6 +1153,7 @@ pub(super) fn scan_intake_only_json(config: &Config, dry_run: bool) -> i32 {
         write_pdf: false,
         prefer: None,
         ignore_unannotated_sidecar: false,
+        book_birth: None,
     };
     let mut progress = |line: &str| eprintln!("{line}");
     let outcome = intake::run_intake_only_tracked(

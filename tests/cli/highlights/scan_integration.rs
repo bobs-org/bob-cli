@@ -82,23 +82,40 @@ fn v2_two_births_share_one_parent_and_settle() {
         .expect("scan two births");
     assert_success(&output);
 
-    for (note, id) in [(&first_note, "ref-alpha"), (&second_note, "ref-beta")] {
-        let contents = fs::read_to_string(note).expect("read born ref note");
-        assert!(
-            contents.contains(&format!("![[obsidian#^{id}]]\n")),
-            "birth should heal the managed embed:\n{contents}"
-        );
-        assert!(
-            !contents.contains("#hide ^ref"),
-            "birth must not write an in-note tracker:\n{contents}"
-        );
-    }
+    let first_contents =
+        fs::read_to_string(&first_note).expect("read born books note");
+    assert!(
+        first_contents.contains("![[book_alpha#^prj]]\n"),
+        "books birth should embed the book project:\n{first_contents}"
+    );
+    assert!(
+        !first_contents.contains("#hide ^ref"),
+        "birth must not write an in-note tracker:\n{first_contents}"
+    );
+    let project = fs::read_to_string(vault.join("book_alpha.md"))
+        .expect("read book project");
+    assert!(
+        project.contains("#task #prj #ref [[alpha]]")
+            && project.contains("^prj"),
+        "{project}"
+    );
+    let second_contents =
+        fs::read_to_string(&second_note).expect("read born papers note");
+    assert!(
+        second_contents.contains("![[obsidian#^ref-beta]]\n"),
+        "papers birth should heal the managed embed:\n{second_contents}"
+    );
+    assert!(
+        !second_contents.contains("#hide ^ref"),
+        "birth must not write an in-note tracker:\n{second_contents}"
+    );
     let parent_contents =
         fs::read_to_string(&parent_note).expect("read shared parent");
     assert!(
-        parent_contents.contains("^ref-alpha")
-            && parent_contents.contains("^ref-beta"),
-        "both births should file into one parent:\n{parent_contents}"
+        parent_contents.contains("book_alpha")
+            && parent_contents.contains("^ref-beta")
+            && !parent_contents.contains("^ref-alpha"),
+        "the books birth catalogs the project; papers still files a reading task:\n{parent_contents}"
     );
     assert!(
         parent_contents.contains("- [ ] Existing parent task ^existing-1\n"),
@@ -697,13 +714,22 @@ fn v2_same_stem_in_two_categories_stays_distinct() {
     let parent_contents =
         fs::read_to_string(&parent_note).expect("read parent");
     assert!(
-        parent_contents.contains("^ref-dup\n")
-            || parent_contents.contains("^ref-dup\r"),
-        "{parent_contents}"
+        parent_contents.contains("[[book_dup]]")
+            && (parent_contents.contains("^ref-dup\n")
+                || parent_contents.contains("^ref-dup\r")),
+        "books catalog and papers reading task stay distinct:\n{parent_contents}"
     );
     assert!(
-        parent_contents.contains("^ref-dup-2"),
-        "the second birth must take a suffixed address:\n{parent_contents}"
+        !parent_contents.contains("^ref-dup-2"),
+        "papers keeps the unsuffixed address when books owns ^prj:\n{parent_contents}"
+    );
+    assert!(
+        first.contains("![[book_dup#^prj]]\n"),
+        "books note embeds the project:\n{first}"
+    );
+    assert!(
+        second.contains("![[obsidian#^ref-dup]]\n"),
+        "papers note embeds the area task:\n{second}"
     );
 }
 
@@ -795,7 +821,9 @@ fn v2_concise_scan_reports_reading_task_creations() {
     assert_success(&output);
     let planned = stdout(&output);
     assert!(
-        planned.contains("reading tasks created · obsidian.md (2)"),
+        planned.contains(
+            "reading tasks created · book_alpha.md (1) · obsidian.md (1)"
+        ),
         "dry-run summary should roll up planned births:\n{planned}"
     );
 
@@ -812,7 +840,7 @@ fn v2_concise_scan_reports_reading_task_creations() {
     assert_success(&output);
     let verbose = stdout(&output);
     assert!(
-        verbose.contains("reading_task: insert obsidian.md ^ref-alpha")
+        verbose.contains("reading_task: book-birth book_alpha.md ^prj")
             && verbose.contains("reading_task: insert obsidian.md ^ref-beta"),
         "verbose dry-run should name each birth destination and ID:\n{verbose}"
     );
@@ -827,7 +855,9 @@ fn v2_concise_scan_reports_reading_task_creations() {
     assert_success(&output);
     let written = stdout(&output);
     assert!(
-        written.contains("📖 2 reading tasks created · obsidian.md (2)"),
+        written.contains(
+            "📖 2 reading tasks created · book_alpha.md (1) · obsidian.md (1)"
+        ),
         "concise scan should report actual births by destination:\n{written}"
     );
     assert!(
@@ -1148,13 +1178,17 @@ fn v2_birth_honors_configured_ref_dir() {
     assert_success(&output);
     let written = stdout(&output);
     assert!(
-        written.contains("📖 1 reading tasks created · obsidian.md (1)"),
+        written.contains("📖 1 reading tasks created · book_custom.md (1)"),
         "custom ref dirs still report the birth:\n{written}"
     );
     let contents = fs::read_to_string(&note).expect("read custom ref note");
     assert!(
-        contents.contains("![[obsidian#^ref-custom]]\n"),
+        contents.contains("![[book_custom#^prj]]\n"),
         "the note should birth under the configured ref dir:\n{contents}"
+    );
+    assert!(
+        vault.join("book_custom.md").is_file(),
+        "book birth still writes the project at the vault root"
     );
 }
 

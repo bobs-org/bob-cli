@@ -311,14 +311,14 @@ fn create_files_books_reference_and_write_once_audible_snapshot() {
         "duration_minutes: 373".to_string(),
         "published: 2021-08-10".to_string(),
         "summary: \"Time Management for Mortals\"".to_string(),
-        "parent: \"[[sase]]\"".to_string(),
+        format!("parent: \"[[book_{STEM}]]\""),
     ] {
         assert!(note.contains(&field), "missing `{field}`:\n{note}");
     }
     assert!(book.vault.join(format!("lib/books/{STEM}.pdf")).is_file());
     let parent =
         fs::read_to_string(book.vault.join("sase.md")).expect("read parent");
-    assert!(parent.contains("^ref-four-thousand-weeks"), "{parent}");
+    assert!(parent.contains(&format!("book_{STEM}")), "{parent}");
 
     let payload = book.adapter.rendered_article();
     assert_eq!(payload["kind"], "audiobook", "{payload}");
@@ -511,7 +511,7 @@ fn overwrite_upgrades_a_markdown_born_audible_reference_in_place() {
     let task_before = fs::read_to_string(book.vault.join("sase.md"))
         .expect("read task parent")
         .lines()
-        .find(|line| line.contains("^ref-four-thousand-weeks"))
+        .find(|line| line.contains(&format!("book_{STEM}")))
         .expect("reading task")
         .to_string();
 
@@ -529,7 +529,7 @@ fn overwrite_upgrades_a_markdown_born_audible_reference_in_place() {
     let note_after = book.note();
     for field in [
         format!("id: {STEM}"),
-        "parent: \"[[sase]]\"".to_string(),
+        format!("parent: \"[[book_{STEM}]]\""),
         format!("source_url: \"{CANONICAL}\""),
         "narrator: \"Oliver Burkeman\"".to_string(),
         "duration_minutes: 373".to_string(),
@@ -544,7 +544,7 @@ fn overwrite_upgrades_a_markdown_born_audible_reference_in_place() {
     let task_after = fs::read_to_string(book.vault.join("sase.md"))
         .expect("read task parent")
         .lines()
-        .find(|line| line.contains("^ref-four-thousand-weeks"))
+        .find(|line| line.contains(&format!("book_{STEM}")))
         .expect("reading task retained")
         .to_string();
     assert_eq!(task_after, task_before);

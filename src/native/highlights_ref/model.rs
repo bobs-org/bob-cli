@@ -28,7 +28,7 @@ pub(super) enum Prefer {
     Frontmatter,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SyncOptions {
     pub(super) dry_run: bool,
     pub(super) write_pdf: bool,
@@ -36,6 +36,9 @@ pub(super) struct SyncOptions {
     /// Overwrite preflight ignores leftover empty sidecars so they can
     /// be removed instead of refusing `not_in_sync`.
     pub(super) ignore_unannotated_sidecar: bool,
+    /// Explicit book-birth request from the current producer. `None`
+    /// reads host-local pending intent, then automatic selection.
+    pub(super) book_birth: Option<crate::native::books::BookBirthRequest>,
 }
 
 /// Scoped-scan selector: full library or only the named library PDFs.
@@ -757,6 +760,7 @@ pub(super) struct PdfSyncPlan {
     pub(super) status_normalization: StatusNormalization,
     pub(super) observations: PlanDependencyObservations,
     pub(super) meeting_birth: Option<super::meeting_birth::MeetingBirth>,
+    pub(super) book_birth: Option<super::book_birth::BookBirth>,
 }
 
 /// A v2 scan that overwrote a present frontmatter parent with residence.

@@ -186,19 +186,20 @@ pub(crate) fn plan_book_birth(
     }
 
     let terminal_mark = input.terminal;
-    let prj_mark = if terminal_mark {
-        status_mark(input.status)
-    } else if input.ancestor_blocked {
+    // The project `^prj` is also the locatable `#ref` owner, so its mark
+    // must match the reference status. A ready-only owner on a wip PDF
+    // looks like a task gesture on the next scan and is not byte-stable.
+    let prj_mark = if input.ancestor_blocked && !terminal_mark {
         '?'
     } else {
-        ' '
+        status_mark(input.status)
     };
     // Zero chapters means an unhidden open owner; any chapter keeps the
     // project's `#hide` so the chapter lane does the offering.
     let hide = if story.is_empty() { "" } else { " #hide" };
     let reading = input.reading_type.trim();
     let project_task_line = format!(
-        "- [{prj_mark}] #task #prj [[{stem}]] [type:: {reading}] [created::{date}]{hide} ^prj",
+        "- [{prj_mark}] #task #prj #ref [[{stem}]] [type:: {reading}] [created::{date}]{hide} ^prj",
         stem = input.reference_stem,
         date = input.created_date,
     );
@@ -677,6 +678,12 @@ mod tests {
                 .contains("No confident chapter source"),
             "{}",
             plan.ref_chapters_region
+        );
+        assert!(
+            plan.project_task_line.contains("#prj")
+                && plan.project_task_line.contains("#ref"),
+            "{}",
+            plan.project_task_line
         );
         assert_eq!(plan.project_basename, "book_four_thousand_weeks.md");
         assert_eq!(

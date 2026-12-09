@@ -177,6 +177,9 @@ pub(super) struct IntakeRequest<'a> {
     pub(super) progress: Option<&'a dyn Fn(&str)>,
     pub(super) event_root_edit: Option<EventRootEdit>,
     pub(super) occurrence_guard: Option<MeetingOccurrenceGuard>,
+    /// Explicit book-birth request. `None` means automatic selection;
+    /// queued non-automatic intent is written before reporting queued.
+    pub(super) book_birth: Option<crate::native::books::BookBirthRequest>,
 }
 
 #[derive(Debug)]
@@ -319,22 +322,28 @@ fn file_unit(
     let session = match IntakeSession::open(config, &mut progress) {
         Ok(session) => session,
         Err(failure) => {
-            return IntakeOutcome::Queued {
+            return queue_intake(
+                config,
+                &unit,
+                &request,
                 path,
-                reason: failure.reason,
-                detail: failure.detail,
-            };
+                failure.reason,
+                failure.detail,
+            );
         }
     };
 
     if !unit.is_library_pdf()
         && let Err(failure) = session.pre_sync()
     {
-        return IntakeOutcome::Queued {
+        return queue_intake(
+            config,
+            &unit,
+            &request,
             path,
-            reason: failure.reason,
-            detail: failure.detail,
-        };
+            failure.reason,
+            failure.detail,
+        );
     }
 
     match session.ingest(
@@ -344,12 +353,15 @@ fn file_unit(
         request.expected_source_pointer,
         request.event_root_edit.as_ref(),
         request.occurrence_guard.as_ref(),
+        request.book_birth.clone(),
     ) {
         Ok(mut ingested) => {
             ingested.sync_status = session.post_sync();
             for path in &ingested.ignored_paths {
                 progress(&ignored_path_warning(path));
             }
+            let _ =
+                super::book_birth::clear_pending_intent(config, &ingested.pdf);
             IntakeOutcome::Ingested {
                 pdf: ingested.pdf,
                 note: ingested.note,
@@ -361,11 +373,14 @@ fn file_unit(
                 sync_status: ingested.sync_status,
             }
         }
-        Err(IngestFailure::Queued(failure)) => IntakeOutcome::Queued {
+        Err(IngestFailure::Queued(failure)) => queue_intake(
+            config,
+            &unit,
+            &request,
             path,
-            reason: failure.reason,
-            detail: failure.detail,
-        },
+            failure.reason,
+            failure.detail,
+        ),
         Err(IngestFailure::Incomplete(error)) => {
             IntakeOutcome::Incomplete { error }
         }
@@ -465,6 +480,7 @@ impl IntakeSession {
         expected_source_pointer: Option<&str>,
         event_root_edit: Option<&EventRootEdit>,
         occurrence_guard: Option<&MeetingOccurrenceGuard>,
+        book_birth: Option<crate::native::books::BookBirthRequest>,
     ) -> std::result::Result<Ingested, IngestFailure> {
         // Locked reread recheck before any move/task/note mutation: when
         // another host filed the whole-bundle name after queue time,
@@ -504,6 +520,7 @@ impl IntakeSession {
                 write_pdf: false,
                 prefer: None,
                 ignore_unannotated_sidecar: false,
+                book_birth,
             },
         ) {
             Ok(plan) => plan,
@@ -603,6 +620,9 @@ impl IntakeSession {
                 path_set.insert(parent.join("code.json"));
             }
         }
+        if let Some(pointer) = plan.stable_metadata.source_chapters.as_deref() {
+            path_set.insert(config.bob_dir.join(pointer));
+        }
         let mut session = MarkerWriteSession::for_explicit_write()
             .map_err(|error| IngestFailure::Incomplete(error.to_string()))?;
         let write = match execute_pdf_sync(
@@ -701,6 +721,7 @@ impl IntakeSession {
         let task = task_destination_and_id(config, &plan, &write);
         let adopted =
             write.reading_created.is_none() && plan.reading_located.is_some();
+        let _ = super::book_birth::clear_pending_intent(config, &pdf);
         Ok(Ingested {
             pdf,
             note,
@@ -743,6 +764,60 @@ pub(super) struct Ingested {
 enum IngestFailure {
     Queued(QueueFailure),
     Incomplete(String),
+}
+
+fn unit_pdf_for_pending(unit: &IntakeUnit) -> &Path {
+    match unit {
+        IntakeUnit::Pdf {
+            source,
+            destination,
+        } => {
+            if destination.is_file() {
+                destination
+            } else {
+                source
+            }
+        }
+        IntakeUnit::LibraryPdf { pdf } => pdf,
+        IntakeUnit::Audio { pdf, .. } => pdf,
+    }
+}
+
+fn persist_queued_book_birth(
+    config: &Config,
+    pdf: &Path,
+    book_birth: Option<&crate::native::books::BookBirthRequest>,
+) -> std::result::Result<(), String> {
+    let Some(request) = book_birth else {
+        return Ok(());
+    };
+    if matches!(request, crate::native::books::BookBirthRequest::Automatic) {
+        return Ok(());
+    }
+    super::book_birth::persist_pending_intent(config, pdf, request)
+        .map_err(|error| error.to_string())
+}
+
+fn queue_intake(
+    config: &Config,
+    unit: &IntakeUnit,
+    request: &IntakeRequest<'_>,
+    path: PathBuf,
+    reason: QueueReason,
+    detail: String,
+) -> IntakeOutcome {
+    match persist_queued_book_birth(
+        config,
+        unit_pdf_for_pending(unit),
+        request.book_birth.as_ref(),
+    ) {
+        Ok(()) => IntakeOutcome::Queued {
+            path,
+            reason,
+            detail,
+        },
+        Err(error) => IntakeOutcome::Incomplete { error },
+    }
 }
 
 fn queue_reason_for_plan_error(error: &CommandError) -> QueueReason {
@@ -1760,6 +1835,7 @@ fn drain_queue(
                 None,
                 None,
                 None,
+                None,
             ) {
                 Ok(ingested) => {
                     for path in &ingested.ignored_paths {
@@ -1827,6 +1903,7 @@ pub(super) fn scan_intake_only(config: &Config, dry_run: bool) -> i32 {
                         write_pdf: false,
                         prefer: None,
                         ignore_unannotated_sidecar: false,
+                        book_birth: None,
                     },
                     mode,
                     None,

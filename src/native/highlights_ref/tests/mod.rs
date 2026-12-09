@@ -167,6 +167,7 @@ fn write_pdf_with_marker(path: &Path, marker: &str, pad: bool) {
 }
 
 mod audio;
+mod book_birth;
 mod continuations;
 mod highlight_identity;
 mod image_notes;

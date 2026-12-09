@@ -1348,6 +1348,7 @@ fn apply_intake(
             progress: request.progress,
             event_root_edit: None,
             occurrence_guard: None,
+            book_birth: None,
         },
     );
     Ok(map_created_intake(

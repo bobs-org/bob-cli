@@ -7,17 +7,11 @@
 //! object.
 
 pub(crate) mod outline;
-// The guarded execution phase consumes these production adapters.
-#[allow(dead_code)]
 pub(crate) mod pending;
-// The execute phase consumes the birth plan; unit tests cover it here.
-#[allow(dead_code)]
 pub(crate) mod plan;
 pub(crate) mod request;
 pub(crate) mod schema;
 pub(crate) mod sources;
-// BookBirthPlan consumes the immutable store in the following phase.
-#[allow(dead_code)]
 pub(crate) mod store;
 
 pub(crate) use outline::{

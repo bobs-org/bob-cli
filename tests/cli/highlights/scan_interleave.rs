@@ -443,6 +443,7 @@ fn no_work_empty_library_and_annotated_assets_ignore_held_locks() {
         lock: temp.path().join("annotated.lock"),
     };
     let pdf = annotated.vault.join("lib/books/figures.pdf");
+    write_area_note(&annotated.vault.join("obsidian.md"), "Obsidian");
     write_textbundle_with_asset(&pdf, "Figures", b"synthetic png bytes");
     assert_success(&run_scan(&annotated, &[]));
     let note = annotated.vault.join("ref/books/figures.md");

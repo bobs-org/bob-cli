@@ -12,8 +12,8 @@ pub(super) fn sync_pdf(
         print_sync_hold_report(&hold);
         return Ok(());
     }
-    let plan = plan_single_pdf_sync(config, pdf, options)?;
-    print_pdf_sync_report("sync", config, &plan, options);
+    let plan = plan_single_pdf_sync(config, pdf, options.clone())?;
+    print_pdf_sync_report("sync", config, &plan, options.clone());
 
     if options.dry_run {
         println!("note_action: {}", plan.stable_note_action);
@@ -92,7 +92,7 @@ pub(super) fn scan_library(
 ) -> Result<()> {
     match apply_full_scan(
         config,
-        options,
+        options.clone(),
         jobs,
         no_hooks,
         attended,
@@ -299,7 +299,9 @@ pub(super) fn plan_pdfs(
     if jobs <= 1 || pdfs.len() <= 1 {
         return pdfs
             .iter()
-            .map(|pdf| plan_pdf_sync_for_scan(config, pdf, options, ctx))
+            .map(|pdf| {
+                plan_pdf_sync_for_scan(config, pdf, options.clone(), ctx)
+            })
             .collect();
     }
 
@@ -309,6 +311,7 @@ pub(super) fn plan_pdfs(
         let handles: Vec<_> = (0..worker_count)
             .map(|_| {
                 let next = &next;
+                let options = &options;
                 scope.spawn(move || {
                     let mut local = Vec::new();
                     loop {
@@ -318,7 +321,12 @@ pub(super) fn plan_pdfs(
                         };
                         local.push((
                             index,
-                            plan_pdf_sync_for_scan(config, pdf, options, ctx),
+                            plan_pdf_sync_for_scan(
+                                config,
+                                pdf,
+                                options.clone(),
+                                ctx,
+                            ),
                         ));
                     }
                     local
@@ -578,7 +586,7 @@ pub(super) fn plan_pdf_sync(
             stale_restore,
             decision.frontmatter_contributed,
             status_normalization.marker.is_some(),
-            options,
+            &options,
         ) {
             marker_write_needed = false;
         } else {
@@ -746,6 +754,7 @@ pub(super) fn plan_pdf_sync(
             ..PlanDependencyObservations::default()
         },
         meeting_birth: None,
+        book_birth: None,
     })
 }
 
@@ -885,7 +894,7 @@ fn plan_pdf_sync_v2(
                 .then(|| reading_from_note_frontmatter(&note_raws))
                 .flatten()
         });
-    let reading_plan = plan_reading_task(ReadingTaskPlanInputs {
+    let mut reading_plan = plan_reading_task(ReadingTaskPlanInputs {
         note_exists: note.exists(),
         ref_note_rel: &ref_note_rel,
         note_body: &note.body,
@@ -900,6 +909,25 @@ fn plan_pdf_sync_v2(
         confirmed_reading,
         resolver: &resolve_in_scan,
     })?;
+    let book_ref_stem = note_path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("ref");
+    let book_ref_type = pdf_path_metadata(config, pdf)?.ref_type;
+    let book_birth = book_birth::overlay_book_birth(
+        config,
+        pdf,
+        &options,
+        &marker_projection,
+        &marker.source_pdf_sha256,
+        book_ref_stem,
+        book_ref_type.as_deref(),
+        note.exists(),
+        resolved_status.as_deref(),
+        &candidates,
+        &resolve_in_scan,
+        &mut reading_plan,
+    )?;
     // Eligibility from the merged projection before the reading-task signal,
     // mirroring the v1 path: an open merged status before the signal keeps
     // the closing run's intake, and an open status after the signal keeps a
@@ -983,10 +1011,14 @@ fn plan_pdf_sync_v2(
         ReadingTaskAction::Insert {
             destination_route, ..
         } => Some(destination_route.clone()),
+        ReadingTaskAction::BookBirth { project_route, .. } => {
+            Some(project_route.clone())
+        }
         _ => None,
     };
     let residence: Option<String> = match &reading_plan.action {
-        ReadingTaskAction::Insert { .. } => birth_route.clone(),
+        ReadingTaskAction::Insert { .. }
+        | ReadingTaskAction::BookBirth { .. } => birth_route.clone(),
         _ => reading_plan.residence.clone().or(birth_route.clone()),
     };
     // Never silently drop `parent` from validation: require the marker hint
@@ -1026,7 +1058,7 @@ fn plan_pdf_sync_v2(
         stale_restore,
         decision.frontmatter_contributed,
         status_normalization.marker.is_some(),
-        options,
+        &options,
     );
     if semantic_needed
         && !options.write_pdf
@@ -1109,6 +1141,14 @@ fn plan_pdf_sync_v2(
     {
         stable_metadata.source_markdown = Some(pointer);
     }
+    if !note.exists()
+        && stable_metadata.source_chapters.is_none()
+        && let Some(pointer) = book_birth
+            .as_ref()
+            .and_then(|birth| birth.chapters_pointer.clone())
+    {
+        stable_metadata.source_chapters = Some(pointer);
+    }
     let highlights_content = rendered_highlights
         .as_ref()
         .map(|rendered| rendered.content.as_str())
@@ -1119,6 +1159,7 @@ fn plan_pdf_sync_v2(
     let insert_reading: Option<ref_tasks_mod::ReadingIdentity> =
         match &reading_plan.action {
             ReadingTaskAction::Insert { reading, .. } => reading.clone(),
+            ReadingTaskAction::BookBirth { .. } => None,
             _ => None,
         };
     let pdf_stem = pdf
@@ -1148,6 +1189,21 @@ fn plan_pdf_sync_v2(
     // Meeting births carry the recap between the embed and Highlights.
     let rendered_body = if !note.exists() {
         match &reading_plan.action {
+            ReadingTaskAction::BookBirth { project_route, .. } => {
+                let title = note_title(pdf, &synced_pf);
+                let chapters = book_birth
+                    .as_ref()
+                    .map(|birth| birth.plan.ref_chapters_region.as_str())
+                    .unwrap_or("");
+                book_birth::book_birth_body(
+                    &title,
+                    project_route,
+                    book_birth::book_birth_preview_id(),
+                    chapters,
+                    highlights_content,
+                    stable_metadata.audio.as_deref(),
+                )
+            }
             ReadingTaskAction::Insert { .. } => {
                 let route = residence.as_deref().unwrap_or("mac_inbox");
                 let title = note_title(pdf, &synced_pf);
@@ -1365,6 +1421,7 @@ fn plan_pdf_sync_v2(
             complete: true,
         },
         meeting_birth,
+        book_birth,
     })
 }
 
@@ -2715,6 +2772,19 @@ fn execute_v2_reading_action(
                 execution: None,
                 residence,
                 embed: embed.or(blank.embed),
+            })
+        }
+        ReadingTaskAction::BookBirth { project_route, .. } => {
+            let Some(birth) = plan.book_birth.as_ref() else {
+                return Err(CommandError::new(
+                    "book birth planned without a book birth payload; rerun",
+                ));
+            };
+            let execution = book_birth::execute_book_birth(config, birth)?;
+            Ok(V2ReadingOutcome {
+                execution: Some(execution),
+                residence: Some(project_route.clone()),
+                embed: Some((project_route.clone(), "prj".to_string())),
             })
         }
         ReadingTaskAction::Insert {

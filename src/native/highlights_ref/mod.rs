@@ -66,6 +66,7 @@ mod intake_status;
 mod io;
 pub(crate) mod reparent;
 pub(crate) use io::rename_no_replace;
+mod book_birth;
 mod listen;
 mod listen_feed;
 mod marker;
@@ -245,7 +246,7 @@ const HIGHLIGHT_TASK_FIELD: &str = "h";
 const LEGACY_HIGHLIGHT_TASK_FIELD: &str = "highlight_task";
 const HIGHLIGHT_TASK_ID_VERSION: &str = "v1";
 const SOURCE_TASK_BLOCK_ID_PREFIX: &str = "ht-";
-const PIPELINE_VERSION: &str = "highlights-ref-mvp-3";
+const PIPELINE_VERSION: &str = "highlights-ref-mvp-4";
 const REMOVED_HIGHLIGHTS_HEADING: &str = "### Removed highlights";
 const TEXTBUNDLE_TEXT_FILES: &[&str] = &["text.md", "text.markdown"];
 
@@ -451,6 +452,7 @@ fn run_scan(matches: &ArgMatches, no_hooks: bool) -> i32 {
         write_pdf: matches.get_flag("write-pdfs"),
         prefer: None,
         ignore_unannotated_sidecar: false,
+        book_birth: None,
     };
     let scope = match resolve_scan_scope(&config, matches) {
         Ok(scope) => scope,
@@ -578,6 +580,7 @@ fn run_sync(matches: &ArgMatches) -> i32 {
         write_pdf: matches.get_flag("write-pdf"),
         prefer: prefer_from_matches(matches),
         ignore_unannotated_sidecar: false,
+        book_birth: None,
     };
 
     report_result(sync_pdf(&config, &pdf, options))

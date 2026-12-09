@@ -124,6 +124,7 @@ Note: Keep a standalone observation after the marker.
 fn highlights_ref_sync_renders_textbundle_image_selections() {
     let temp = TempDir::new("bob-cli-highlights-ref-image-textbundle");
     let vault = temp.path().join("vault");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     let pdf = vault.join("lib/books/figures.pdf");
     let textbundle = pdf.with_extension("textbundle");
     let sidecar = textbundle.join("text.md");
@@ -263,6 +264,7 @@ Comment: Compare this figure with p.14.
 fn highlights_ref_sync_supports_linked_sidecar_style() {
     let temp = TempDir::new("bob-cli-highlights-ref-linked-sidecar");
     let vault = temp.path().join("vault");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     let pdf = vault.join("lib/books/highlights-ref-sync.pdf");
     let sidecar = pdf.with_extension("md");
     let note = vault.join("ref/books/highlights-ref-sync.md");
@@ -365,6 +367,7 @@ Some note...
 fn highlights_ref_sync_beautifies_linked_sidecar_rendering() {
     let temp = TempDir::new("bob-cli-highlights-ref-beautify");
     let vault = temp.path().join("vault");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     let pdf = vault.join("lib/books/beautify.pdf");
     let sidecar = pdf.with_extension("md");
     let note = vault.join("ref/books/beautify.md");
@@ -765,6 +768,7 @@ fn highlights_ref_sync_skips_legacy_highlight_task_property() {
 fn highlights_ref_sync_routes_annotation_tasks_to_existing_root_note() {
     let temp = TempDir::new("bob-cli-highlights-ref-routed-task");
     let vault = temp.path().join("vault");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     let pdf = vault.join("lib/books/task-notes.pdf");
     let sidecar = pdf.with_extension("md");
     let note = vault.join("ref/books/task-notes.md");
@@ -889,6 +893,7 @@ fn highlights_ref_sync_skips_annotation_tasks_for_terminal_statuses() {
             "bob-cli-highlights-ref-terminal-task-{status}"
         ));
         let vault = temp.path().join("vault");
+        write_area_note(&vault.join("obsidian.md"), "Obsidian");
         let pdf = vault.join("lib/books/task-notes.pdf");
         let sidecar = pdf.with_extension("md");
         let note = vault.join("ref/books/task-notes.md");
@@ -1033,6 +1038,7 @@ fn highlights_ref_sync_skips_vault_scan_when_no_annotation_candidates() {
     // would read this file and abort the command, failing this test.
     let temp = TempDir::new("bob-cli-highlights-ref-no-candidate-scan");
     let vault = temp.path().join("vault");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     let pdf = vault.join("lib/books/task-notes.pdf");
     let sidecar = pdf.with_extension("md");
     let note = vault.join("ref/books/task-notes.md");
@@ -1081,6 +1087,7 @@ fn highlights_ref_sync_skips_vault_scan_when_no_annotation_candidates() {
 fn highlights_ref_sync_missing_routed_target_fails_before_writes() {
     let temp = TempDir::new("bob-cli-highlights-ref-missing-route");
     let vault = temp.path().join("vault");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     let pdf = vault.join("lib/books/task-notes.pdf");
     let sidecar = pdf.with_extension("md");
     let note = vault.join("ref/books/task-notes.md");
@@ -1238,6 +1245,7 @@ Manual note without generated markers.
 fn highlights_ref_sync_keeps_created_fixed_across_sidecar_updates() {
     let temp = TempDir::new("bob-cli-highlights-ref-created-sidecar");
     let vault = temp.path().join("vault");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
     let pdf = vault.join("lib/books/created-sidecar.pdf");
     let sidecar = pdf.with_extension("md");
     let note = vault.join("ref/books/created-sidecar.md");

@@ -1883,6 +1883,11 @@ fn url_only_spotify_share_note_files_a_podcasts_reference() {
 #[test]
 fn url_only_audible_share_note_files_a_books_reference() {
     let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-ref-audible");
+    fs::write(
+        env.vault().join("gkeep_inbox.md"),
+        "---\nkey: value\ntype: [[area]]\n---\n- intro bullet one\n- The tasks below are pulled in by the `bob gkeep` command.\n## Tasks",
+    )
+    .expect("gkeep inbox area parent");
     env.init_synced_origin();
     let (curl, root) = write_audible_curl(state.path());
     let (clip, clip_root) = write_clip_adapter(
