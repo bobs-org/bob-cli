@@ -39,9 +39,17 @@ const TRACK_VERSION: u32 = 1;
 
 /// Chrome-stripped record bodies, projected once per sync and offset per
 /// placement so a record can appear on its page and every ancestor chapter.
+/// The cached value also carries the hidden-note root count so the page
+/// tally and the per-record meta line can report it without re-scanning.
 #[derive(Debug, Default)]
 pub(crate) struct TrackBodyCache {
-    bodies: HashMap<String, String>,
+    bodies: HashMap<String, CachedBody>,
+}
+
+#[derive(Debug)]
+struct CachedBody {
+    body: String,
+    hidden: usize,
 }
 
 impl TrackBodyCache {
@@ -49,11 +57,17 @@ impl TrackBodyCache {
         Self::default()
     }
 
-    fn projected(&mut self, path: &str, raw: &str, album_stem: &str) -> &str {
-        self.bodies
-            .entry(path.to_owned())
-            .or_insert_with(|| projected_member_body(raw, album_stem))
-            .as_str()
+    fn projected(
+        &mut self,
+        path: &str,
+        raw: &str,
+        album_stem: &str,
+    ) -> (&str, usize) {
+        let entry = self.bodies.entry(path.to_owned()).or_insert_with(|| {
+            let (body, hidden) = projected_member_body(raw, album_stem);
+            CachedBody { body, hidden }
+        });
+        (entry.body.as_str(), entry.hidden)
     }
 }
 
@@ -184,15 +198,37 @@ pub(crate) fn render_track_with_cache(
     let member_noun = inert_text(&singular.to_lowercase());
     let album_label =
         sanitize_walk_label(&declaration.title, &declaration.stem);
+    let mut hidden_total = 0usize;
+    for member in &membership.members {
+        let raw = member_texts
+            .get(&member.path)
+            .map(String::as_str)
+            .unwrap_or("");
+        let (_, hidden) = cache.projected(&member.path, raw, &declaration.stem);
+        hidden_total += hidden;
+    }
+    let hidden_suffix = if hidden_total > 0 {
+        format!(
+            " · {}",
+            crate::native::highlights_ref::note_snapshot::album::hidden_notes_phrase(
+                hidden_total
+            )
+        )
+    } else {
+        String::new()
+    };
     if let Some(lede) = track_choice_description(
         record_type,
         &membership.field,
         &membership.value,
     ) {
-        out.push_str(&format!("> [!track] {tally} _{}_\n", inert_text(&lede)));
+        out.push_str(&format!(
+            "> [!track] {tally}{hidden_suffix} _{}_\n",
+            inert_text(&lede)
+        ));
         out.push_str(">\n");
     } else {
-        out.push_str(&format!("> [!track] {tally}\n"));
+        out.push_str(&format!("> [!track] {tally}{hidden_suffix}\n"));
     }
     let relation = if field.list { "includes" } else { "is" };
     let nested_clause = if is_parent { " or nested under it" } else { "" };
@@ -623,14 +659,17 @@ impl TrackRenderCtx<'_> {
             .get(&member.path)
             .map(String::as_str)
             .unwrap_or("");
-        let body = {
-            let projected =
+        let (body, hidden) = {
+            let (projected, hidden) =
                 cache.projected(&member.path, raw, &self.declaration.stem);
-            demote_and_neutralize(
-                projected,
-                &self.declaration.stem,
-                &member.stem,
-                depth,
+            (
+                demote_and_neutralize(
+                    projected,
+                    &self.declaration.stem,
+                    &member.stem,
+                    depth,
+                ),
+                hidden,
             )
         };
         let meta = render_member_meta(
@@ -639,6 +678,7 @@ impl TrackRenderCtx<'_> {
             &typed,
             self.field,
             self.track_value,
+            hidden,
         );
         let level = 2 + depth;
         let raw_title = sanitize_walk_label(&member.title, &member.stem);
@@ -688,6 +728,7 @@ fn render_member_meta(
     typed_fields: &[crate::native::albums::projection::AlbumField],
     track_field: &crate::native::records::schema::RecordField,
     track_value: &str,
+    hidden_notes: usize,
 ) -> String {
     let singular = resolved_singular(declaration);
     let record_label = capitalize_first(&singular);
@@ -799,6 +840,13 @@ fn render_member_meta(
             .created
             .map(|date| format!("Added {}", date.format("%Y-%m-%d"))),
     );
+    if hidden_notes > 0 {
+        parts.push(
+            crate::native::highlights_ref::note_snapshot::album::hidden_notes_phrase(
+                hidden_notes,
+            ),
+        );
+    }
     parts.join(" · ")
 }
 
@@ -862,10 +910,13 @@ fn render_featured(
     out.trim_end().to_owned()
 }
 
-fn projected_member_body(raw: &str, album_stem: &str) -> String {
+fn projected_member_body(raw: &str, album_stem: &str) -> (String, usize) {
+    let hidden = crate::native::markdown::hidden_notes::hide_record_notes(raw);
     let tidy =
-        crate::native::records::notes_section::strip_empty_notes_sections(raw)
-            .unwrap_or_else(|| raw.to_owned());
+        crate::native::records::notes_section::strip_empty_notes_sections(
+            &hidden.text,
+        )
+        .unwrap_or_else(|| hidden.text.clone());
     let title = frontmatter_title(&tidy);
     let tidy = title
         .as_deref()
@@ -880,7 +931,7 @@ fn projected_member_body(raw: &str, album_stem: &str) -> String {
         .unwrap_or(tidy);
     let chrome =
         record_chrome(tidy.trim_start_matches('\u{feff}'), album_stem, false);
-    chrome.body_text
+    (chrome.body_text, hidden.hidden)
 }
 
 fn frontmatter_title(raw: &str) -> Option<String> {
@@ -3402,6 +3453,265 @@ mod tests {
             TrackState::Edited
         );
         assert!(classify_orphan(&numbered_rendered));
+    }
+
+    #[test]
+    fn hidden_notes_hide_subtrees_and_count_on_page_and_cards() {
+        let declaration = album(EAT_ALBUM, "eat.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let mixed = record(
+            "eat/mixed.md",
+            "Mixed",
+            vec![("status", scalar("liked")), ("category", scalar("coffee"))],
+            Some("2026-11-23"),
+        );
+        let all_hidden = record(
+            "eat/all_hidden.md",
+            "All Hidden",
+            vec![("status", scalar("liked")), ("category", scalar("coffee"))],
+            Some("2026-11-24"),
+        );
+        // A nested #hide under an already-hidden parent counts once.
+        let mixed_raw = concat!(
+            "---\n",
+            "title: Mixed\n",
+            "---\n",
+            "# Mixed\n",
+            "\n",
+            "## Notes\n",
+            "\n",
+            "- Visible keep\n",
+            "- Rec parent #hide\n",
+            "  - Why: hidden why #hide\n",
+            "  - Where: hidden where\n",
+            "- Another visible\n",
+        );
+        let all_hidden_raw = concat!(
+            "---\n",
+            "title: All Hidden\n",
+            "---\n",
+            "# All Hidden\n",
+            "\n",
+            "## Notes\n",
+            "\n",
+            "- First secret #hide\n",
+            "- Second secret #hide\n",
+            "  - nested child\n",
+        );
+        let (mixed_body, mixed_hidden) =
+            super::projected_member_body(mixed_raw, "eat");
+        assert_eq!(mixed_hidden, 1);
+        assert!(mixed_body.contains("Visible keep"));
+        assert!(mixed_body.contains("Another visible"));
+        assert!(!mixed_body.contains("Rec parent"));
+        assert!(!mixed_body.contains("hidden why"));
+        assert!(!mixed_body.contains("hidden where"));
+        let (hidden_body, hidden_count) =
+            super::projected_member_body(all_hidden_raw, "eat");
+        assert_eq!(hidden_count, 2);
+        assert!(!hidden_body.contains("First secret"));
+        assert!(!hidden_body.contains("Second secret"));
+        assert!(!hidden_body.contains("nested child"));
+        // Hiding emptied the Notes section, so no Notes heading survives
+        // the body cache (demotion would otherwise render ### Notes).
+        assert!(
+            !hidden_body.lines().any(|line| line.trim() == "## Notes"),
+            "all-hidden body keeps a Notes heading:\n{hidden_body}"
+        );
+
+        let liked = membership(
+            "status",
+            "liked",
+            "💚 Liked",
+            &[mixed.clone(), all_hidden.clone()],
+        );
+        let tracks =
+            [liked.clone(), membership("status", "try", "🔖 To try", &[])];
+        let texts = HashMap::from([
+            (mixed.path.clone(), mixed_raw.to_owned()),
+            (all_hidden.path.clone(), all_hidden_raw.to_owned()),
+        ]);
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            &liked,
+            &texts,
+            &tracks,
+            &[mixed, all_hidden],
+        );
+        assert_render_contract(&rendered);
+        // Page tally carries the inclusive total before any lede.
+        assert!(
+            rendered.contains("> [!track] 2 restaurants · 3 hidden notes\n"),
+            "{rendered}"
+        );
+        // Per-record meta appends the count as plain trailing text.
+        assert!(rendered.contains("· 1 hidden note\n"), "{rendered}");
+        assert!(rendered.contains("· 2 hidden notes\n"), "{rendered}");
+        assert!(!rendered.contains("Rec parent"));
+        assert!(!rendered.contains("First secret"));
+        assert!(rendered.contains("Visible keep"));
+        // The all-hidden record keeps no Notes heading after demotion.
+        let hidden_idx =
+            rendered.find("## All Hidden").expect("all-hidden record");
+        let hidden_block = &rendered[hidden_idx..];
+        let hidden_end = hidden_block
+            .find("<!-- bob:track")
+            .map(|index| &hidden_block[..index])
+            .unwrap_or(hidden_block);
+        assert!(
+            !hidden_end.lines().any(|line| line.trim() == "### Notes"),
+            "all-hidden record keeps a Notes heading:\n{hidden_end}"
+        );
+    }
+
+    #[test]
+    fn hidden_notes_parent_tally_sums_subtrack_records() {
+        let declaration = album(NESTED_ALBUM, "eat.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let what_record =
+            record("eat/a.md", "A", vec![("section", scalar("what"))], None);
+        let macros_record =
+            record("eat/b.md", "B", vec![("section", scalar("macros"))], None);
+        let tools_record =
+            record("eat/c.md", "C", vec![("section", scalar("tools"))], None);
+        let what = nested_membership(
+            &declaration,
+            "what",
+            std::slice::from_ref(&what_record),
+            &[
+                what_record.clone(),
+                macros_record.clone(),
+                tools_record.clone(),
+            ],
+        );
+        let macros = nested_membership(
+            &declaration,
+            "macros",
+            std::slice::from_ref(&macros_record),
+            std::slice::from_ref(&macros_record),
+        );
+        let tools = nested_membership(
+            &declaration,
+            "tools",
+            std::slice::from_ref(&tools_record),
+            std::slice::from_ref(&tools_record),
+        );
+        let intro = nested_membership(&declaration, "intro", &[], &[]);
+        let tracks = [intro, what.clone(), macros, tools.clone()];
+        let texts = HashMap::from([
+            (
+                what_record.path.clone(),
+                concat!(
+                    "---\ntitle: A\n---\n# A\n\n## Notes\n\n",
+                    "- Keep A\n- Drop A #hide\n",
+                )
+                .to_owned(),
+            ),
+            (
+                macros_record.path.clone(),
+                concat!(
+                    "---\ntitle: B\n---\n# B\n\n## Notes\n\n",
+                    "- Drop B one #hide\n- Drop B two #hide\n",
+                )
+                .to_owned(),
+            ),
+            (
+                tools_record.path.clone(),
+                "---\ntitle: C\n---\n# C\n\n## Notes\n\nKeep C.\n".to_owned(),
+            ),
+        ]);
+        let rendered = render_track(
+            &declaration,
+            record_type,
+            &what,
+            &texts,
+            &tracks,
+            &[what_record, macros_record, tools_record],
+        );
+        assert_render_contract(&rendered);
+        // Inclusive page total: 1 (own) + 2 (macros subtrack).
+        assert!(rendered.contains(" · 3 hidden notes\n"), "{rendered}");
+        assert!(rendered.contains("· 1 hidden note\n"), "{rendered}");
+        assert!(rendered.contains("· 2 hidden notes\n"), "{rendered}");
+        // Child section captions keep today's bytes: no hidden segment.
+        for line in rendered.lines() {
+            if line.contains("↓ Section") {
+                assert!(
+                    !line.contains("hidden"),
+                    "section caption gained a hidden segment: {line}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hidden_notes_footnote_definition_left_by_a_hidden_ref_stays() {
+        // v1 accepts this orphan: only list-item subtrees hide, so a
+        // footnote definition referenced solely from a hidden note stays
+        // in the stored track body.
+        let raw = concat!(
+            "---\ntitle: Foot\n---\n# Foot\n\n## Notes\n\n",
+            "- Visible keep\n",
+            "- Secret #hide with ref [^orphan]\n",
+            "\n",
+            "[^orphan]: orphan definition.\n",
+        );
+        let (body, hidden) = super::projected_member_body(raw, "eat");
+        assert_eq!(hidden, 1);
+        assert!(!body.contains("Secret"));
+        assert!(body.contains("orphan definition"));
+    }
+
+    #[test]
+    fn track_without_hide_has_no_hidden_segments_and_rerenders_clean() {
+        let declaration = album(EAT_ALBUM, "eat.md");
+        let record_type = declaration.record_type.as_ref().unwrap();
+        let coffee = record(
+            "eat/blue_bottle.md",
+            "Blue Bottle Coffee",
+            vec![("status", scalar("liked")), ("category", scalar("coffee"))],
+            Some("2026-11-23"),
+        );
+        let raw = concat!(
+            "---\ntitle: Blue Bottle Coffee\n---\n",
+            "# Blue Bottle Coffee\n\n## Notes\n\n",
+            "Friendly service and a quiet table.\n",
+        );
+        let passthrough =
+            crate::native::markdown::hidden_notes::hide_record_notes(raw);
+        assert_eq!(passthrough.hidden, 0);
+        assert_eq!(passthrough.text, raw);
+        let liked = membership(
+            "status",
+            "liked",
+            "💚 Liked",
+            std::slice::from_ref(&coffee),
+        );
+        let tracks =
+            [liked.clone(), membership("status", "try", "🔖 To try", &[])];
+        let texts = HashMap::from([(coffee.path.clone(), raw.to_owned())]);
+        let all = [coffee.clone()];
+        let first = render_track(
+            &declaration,
+            record_type,
+            &liked,
+            &texts,
+            &tracks,
+            &all,
+        );
+        assert!(!first.contains("hidden note"), "{first}");
+        assert!(!first.contains("hidden notes"), "{first}");
+        let second = render_track(
+            &declaration,
+            record_type,
+            &liked,
+            &texts,
+            &tracks,
+            &all,
+        );
+        assert_eq!(first, second);
+        assert_eq!(classify_track(Some(&first), &second), TrackState::Current);
     }
 
     #[test]

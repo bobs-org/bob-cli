@@ -240,10 +240,12 @@ parent, and its `↑` climbs to the parent track. Reparenting moves the page and
 its descendants in one transaction; directories they empty are pruned. Moving a
 page breaks hand-written links to it, so link to records or the album instead.
 
-The `[!track]` callout has three lines: a title containing only the record
+The `[!track]` callout has three lines: a title containing the record
 tally; a sentence describing the selected value (`Every <noun> in <album>
 whose <field> is|includes <value>`); and a generated-by sentence directing
-edits to the records. On an empty track, the membership sentence also teaches
+edits to the records. When any printed record hides notes, the title line
+appends `· N hidden notes` after the tally and before any italic lede
+(`> [!track] <tally> · 1 hidden note _<meaning>_`). On an empty track, the membership sentence also teaches
 how to assign or capture the value. When the track field is the album's status
 grouping field, the tally does not repeat that field's breakdown. Otherwise,
 it shows nonempty status groups in declared order. A described choice appends
@@ -255,7 +257,9 @@ the [Track Card](reference/plugins/track-card.md).
 
 Each matching record appears in album walk order under an H2 with its title.
 The meta line links to the source record, then shows non-featured schema
-values in schema order and an Added date when available. The track's own
+values in schema order and an Added date when available. When the record
+hides notes, the meta line appends `· N hidden notes` as plain trailing
+text. The track's own
 value is omitted; other values in the same list field appear as `also …`.
 Choice labels stay plain, links keep aliases, URLs show their host, and
 missing required or invalid values carry a warning. The first eligible
@@ -263,12 +267,15 @@ featured field appears below as a quote: a scalar Text field without
 `suggest`, whose longest value anywhere in the album is at least 80 characters.
 
 The record body follows, with headings nested below the record's H2.
-Bob removes the record walk line, redundant title H1, empty `## Notes`, and
+Bob first hides note bullets tagged `#hide` with their indented subtrees
+(see [Hidden notes](#hidden-notes)), then removes the record walk line,
+redundant title H1, empty `## Notes`, and
 legacy `## Source` dump. H1 and H2 headings become H3; H3 through H5 descend
 one level; H6 becomes a bold paragraph. Setext headings become ATX headings.
 Bob strips block IDs, namespaces footnotes with the record stem, repoints
 same-note wikilinks to the record, and changes `[ ]`, `[x]`, and `[X]`
-bullets to checkbox symbols. Fenced code stays unchanged.
+bullets to checkbox symbols. Fenced code stays unchanged. A footnote
+referenced only from a hidden note leaves its definition behind in v1.
 
 Track bytes use LF endings, one final newline, and a final
 `<!-- bob:track v1 sha256:… -->` trailer. Its SHA-256 is computed over all
@@ -1217,6 +1224,16 @@ Each printed edition card with a count above zero appends `N hidden notes`
 on the meta line, next to `↗`. The masthead and dry-run `omitted:` line lead
 with `N hidden notes (-U restores)`, summed over the records actually
 printed (`-S` can narrow that).
+
+Stored tracks hide the same bullets on every `bob albums sync`: the body
+cache hides tagged notes before it strips empty `## Notes` sections, so an
+all-hidden record loses its Notes heading. Each record's meta line appends
+`N hidden notes` as plain trailing text, and the `[!track]` title line
+appends the page total (`· N hidden notes`) over the page's inclusive
+membership, so a parent page counts subtrack records too. There is no
+`--show-hidden` for sync; read the hidden notes on the record itself or
+with `bob ref create <track> -U`. `TRACK_VERSION` stays 1, so existing pages
+classify stale once and regenerate on the next sync.
 
 ## `bob records`
 
