@@ -68,11 +68,16 @@ fn dry_run_refuses_unresolved_route_scope_without_writing() {
         .expect("capture JSON error");
     assert_eq!(json["code"], "route_scope_unresolved");
     assert!(
-        json["error"].as_str().unwrap_or_default().contains("album scope"),
+        json["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("album scope"),
         "{json}"
     );
     assert_eq!(
-        fs::read_dir(&vault).expect("vault remains readable").count(),
+        fs::read_dir(&vault)
+            .expect("vault remains readable")
+            .count(),
         0,
         "an unresolved scope must not create a note"
     );

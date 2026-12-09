@@ -731,7 +731,10 @@ fn record_ref_plus_opens_before_task_parent() {
     let rows = json["candidates"].as_array().expect("candidates");
     assert!(!rows.is_empty(), "{json}");
     for row in rows {
-        assert!(row["replacement"].as_str().unwrap().starts_with('+'), "{row}");
+        assert!(
+            row["replacement"].as_str().unwrap().starts_with('+'),
+            "{row}"
+        );
         assert!(!row["replacement"].as_str().unwrap().contains(' '), "{row}");
     }
     assert!(
@@ -778,8 +781,7 @@ fn record_note_gap_is_empty_and_stale_safe() {
     assert!(json["picker"].is_null(), "{json}");
     assert!(json["auto_apply"].is_null(), "{json}");
     assert!(
-        json["context"].is_null()
-            || json["context"] == "record_tag",
+        json["context"].is_null() || json["context"] == "record_tag",
         "{json}"
     );
 }

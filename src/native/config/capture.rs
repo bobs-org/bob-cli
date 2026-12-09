@@ -294,7 +294,8 @@ fn parse_route_scopes_config(text: &str) -> RouteScopesConfig {
             );
             return parse_route_scope_expansion(capture, config);
         };
-        let mut entries = BTreeMap::<char, Vec<(String, RouteScopeKind)>>::new();
+        let mut entries =
+            BTreeMap::<char, Vec<(String, RouteScopeKind)>>::new();
         for (raw_key, raw_kind) in raw_scopes {
             let shown = render_scalar(raw_key);
             let key_text = match raw_key {
@@ -347,7 +348,9 @@ fn parse_route_scopes_config(text: &str) -> RouteScopesConfig {
                     .join(" and ");
                 push_route_scope_warning(
                     &mut config.warnings,
-                    format!("{keys} resolve to the same digit {key}; skipping all"),
+                    format!(
+                        "{keys} resolve to the same digit {key}; skipping all"
+                    ),
                 );
                 continue;
             }

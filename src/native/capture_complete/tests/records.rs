@@ -1808,7 +1808,11 @@ fn record_ref_scales_linearly_and_bounds_payload() {
     }
     let raw = "@eat/note_00\n- see +";
     let value = vault.complete(raw, raw.len());
-    assert_eq!(value.context, Some(CompletionContext::RecordRef), "{value:?}");
+    assert_eq!(
+        value.context,
+        Some(CompletionContext::RecordRef),
+        "{value:?}"
+    );
     let Candidates::RecordRef(small) = &value.candidates else {
         panic!("expected record_ref: {value:?}");
     };

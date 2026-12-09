@@ -292,9 +292,8 @@ fn plan_capture_batch_inner(
     let route_scope_config_path = config_path
         .map(Path::to_path_buf)
         .unwrap_or_else(config::config_path);
-    let route_scope_config = config::load_route_scopes_config(
-        &route_scope_config_path,
-    );
+    let route_scope_config =
+        config::load_route_scopes_config(&route_scope_config_path);
     // A forced `-r` route is an allowed explicit ref parent; every other
     // forced destination or clip flag keeps the item a task.
     // Forced `--route/--section/--task/--task-ref/--drawer` modes keep

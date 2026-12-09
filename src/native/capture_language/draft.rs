@@ -1,7 +1,7 @@
 //! Draft splitting, authored-line classification, and global declarations.
 
-use super::editor_parse::*;
 use super::editor_model::{EditorMode, SpanKind};
+use super::editor_parse::*;
 use super::item::*;
 use super::line::*;
 use super::markers::*;
@@ -1550,7 +1550,8 @@ fn parse_ordinary_draft(
         && let Some(scopes) = options.route_scopes
     {
         for item in &draft.items {
-            if let Some(scope) = route_scope_tokens_for_item(item, scopes).first()
+            if let Some(scope) =
+                route_scope_tokens_for_item(item, scopes).first()
             {
                 let mut error = route_scope_refusal(scope);
                 error.item = Some(item.index + 1);
@@ -2673,7 +2674,8 @@ fn parse_single_template_instance(
         && let Some(scopes) = instance_options.route_scopes
     {
         for item in &draft_items {
-            if let Some(scope) = route_scope_tokens_for_item(item, scopes).first()
+            if let Some(scope) =
+                route_scope_tokens_for_item(item, scopes).first()
             {
                 let mut error = route_scope_refusal(scope);
                 error.item = Some(instance.row);

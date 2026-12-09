@@ -32,8 +32,9 @@ pub(crate) use archive::{
 };
 pub(crate) use capture::{
     load_capture_config, load_clipboard_history_config,
-    load_copy_template_config, load_type_leads_config, ClipboardHistorySetting,
-    CopyTemplateConfig, load_route_scopes_config, DEFAULT_MAX_SAVED_TEMPLATES,
+    load_copy_template_config, load_route_scopes_config,
+    load_type_leads_config, ClipboardHistorySetting, CopyTemplateConfig,
+    DEFAULT_MAX_SAVED_TEMPLATES,
 };
 pub(crate) use day_timezone::load_day_timezone;
 pub(crate) use dependencies::load_dependencies_config;

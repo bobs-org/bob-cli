@@ -22,7 +22,6 @@ impl RouteScopeKind {
             Self::Prose => "prose",
         }
     }
-
 }
 
 /// Grammar-level parse options shared by `bob capture` and

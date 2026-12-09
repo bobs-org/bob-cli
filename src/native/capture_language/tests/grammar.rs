@@ -64,7 +64,10 @@ fn route_scopes_only_claim_configured_single_digit_edge_routes() {
     for raw in ["@1sa Build zettel", "Build zettel @1sa"] {
         let parsed = parse_for_editor_with(raw, &options);
         assert!(
-            parsed.spans.iter().any(|span| span.kind == SpanKind::RouteScope),
+            parsed
+                .spans
+                .iter()
+                .any(|span| span.kind == SpanKind::RouteScope),
             "{raw}: {:?}",
             parsed.spans
         );
@@ -82,7 +85,10 @@ fn route_scopes_only_claim_configured_single_digit_edge_routes() {
     ] {
         let parsed = parse_for_editor_with(raw, &options);
         assert!(
-            parsed.spans.iter().all(|span| span.kind != SpanKind::RouteScope),
+            parsed
+                .spans
+                .iter()
+                .all(|span| span.kind != SpanKind::RouteScope),
             "{raw}: {:?}",
             parsed.spans
         );
