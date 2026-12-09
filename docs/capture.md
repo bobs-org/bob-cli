@@ -11971,6 +11971,8 @@ then album record folders (route `dir/`,
 `kind: "record"`). Each group is sorted by route. Notebooks are included
 automatically by this command and route completion; the internal
 `scan_capture_targets` omits them. Eligible note
+rows expose `is_inbox`: true for the five inbox routes and direct area children
+of `inbox`; reference drafts hide these rows only while the `@` query is empty.
 filenames must already be lowercase and may contain only ASCII letters,
 digits, `_`, and `-`. Area and project classification comes from YAML
 frontmatter `type: "[[area]]"` or `type: "[[project]]"`; the equivalent bare
@@ -11984,7 +11986,7 @@ Leftover `records:` config is ignored. Invalid albums hide their own routes;
 incomplete discovery hides all record routes and exits 1. Human output groups
 notebook and record rows under “Notebooks” and “Record folders”. JSON has `ok`, `bob_dir`,
 `count`, and an ordered `targets` array; each target has `route`, `name`,
-`label`, `kind`, `is_default`, `status`, `relative_path`,
+`label`, `kind`, `is_default`, `is_inbox`, `status`, `relative_path`,
 `project_name_aliases` (the note's external names, `[]` when it has none;
 human output shows them as `aka bob-cli`), and optional `parent` (the
 target note's own frontmatter parent route, omitted when absent). `--verbose`

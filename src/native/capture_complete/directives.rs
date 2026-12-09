@@ -1471,7 +1471,7 @@ fn priority_level_detail(
     }
 }
 
-fn bare_url_reference(
+pub(super) fn bare_url_reference(
     raw_text: &str,
     field: &CompletionField,
     item: &EditorItemParse,
@@ -1522,7 +1522,9 @@ fn bare_url_reference(
         let Some(route) = route.strip_prefix('@') else {
             return false;
         };
-        if !capture_language::is_route_token(route) {
+        // An empty route is the bare `@` picker trigger. It still belongs to
+        // the preceding URL item and must receive reference-aware candidates.
+        if !route.is_empty() && !capture_language::is_route_token(route) {
             return false;
         }
     }

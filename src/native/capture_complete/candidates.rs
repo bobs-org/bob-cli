@@ -30,6 +30,7 @@ use crate::native::{
 pub(super) fn route_candidates(
     bob_dir: &Path,
     query: &str,
+    reference_item: bool,
 ) -> Result<Candidates, CompleteError> {
     let report =
         capture_targets::scan_capture_targets_with_notebooks_for_completion(
@@ -39,7 +40,16 @@ pub(super) fn route_candidates(
         return Err(CompleteError::io(report.issue_summary()));
     }
 
-    let ranked = rank_route_targets(report.targets, query);
+    let targets = if reference_item && query.is_empty() {
+        report
+            .targets
+            .into_iter()
+            .filter(|target| !target.is_inbox)
+            .collect()
+    } else {
+        report.targets
+    };
+    let ranked = rank_route_targets(targets, query);
     Ok(Candidates::Route(
         ranked
             .into_iter()

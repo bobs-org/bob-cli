@@ -2712,9 +2712,20 @@ fn shell_quote_listen_url(url: &str) -> String {
     }
 }
 
-fn listen_hint_for_unchanged(cleaned_url: &str, parent_route: &str) -> String {
+fn listen_hint_for_unchanged(
+    cleaned_url: &str,
+    parent_route: &str,
+    source: crate::native::capture_language::RefParentSource,
+) -> String {
+    let parent = if source
+        == crate::native::capture_language::RefParentSource::Default
+    {
+        String::new()
+    } else {
+        format!(" -P {parent_route}")
+    };
     format!(
-        "no new listen job was queued · to attach audio run: bob ref create {} -P {parent_route} -L",
+        "no new listen job was queued · to attach audio run: bob ref create {}{parent} -L",
         shell_quote_listen_url(cleaned_url),
     )
 }
@@ -2816,8 +2827,9 @@ fn plan_ref_item(
             )
         })
     } else {
-        (!queued && listen)
-            .then(|| listen_hint_for_unchanged(&intent.cleaned, &parent_route))
+        (!queued && listen).then(|| {
+            listen_hint_for_unchanged(&intent.cleaned, &parent_route, source)
+        })
     };
     let planned = PlannedCaptureItem {
         result: CaptureItemResult {

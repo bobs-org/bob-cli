@@ -151,7 +151,7 @@ pub(crate) fn shell_completion(
     let mut rows = Vec::new();
     match field.context {
         CompletionContext::Route => {
-            let candidates = route_candidates(bob_dir, "")
+            let candidates = route_candidates(bob_dir, "", false)
                 .map_err(|error| error.message.clone())?;
             let Candidates::Route(items) = candidates else {
                 return Ok(None);

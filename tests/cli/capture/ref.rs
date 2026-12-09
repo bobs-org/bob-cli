@@ -764,11 +764,10 @@ fn capture_library_hits_are_unchanged() {
     assert_eq!(json["placement"], "unchanged");
     assert_eq!(json["ref"]["listen"], true);
     assert!(
-        json["ref"]["listen_hint"]
-            .as_str()
-            .is_some_and(|hint| hint.contains(
-                "bob ref create https://example.com/captured -P mac_inbox -L"
-            )),
+        json["ref"]["listen_hint"].as_str().is_some_and(|hint| {
+            hint.contains("bob ref create https://example.com/captured -L")
+                && !hint.contains("-P mac_inbox")
+        }),
         "known listen request should show the explicit attach command: {json}"
     );
     assert!(pending_files(&temp).is_empty());

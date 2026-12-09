@@ -351,8 +351,15 @@ fn build_result_inner(
         crate::native::capture_notebooks::notebook_policy_for_draft(
             bob_dir, raw_text,
         );
+    let highlights_config = crate::native::config::load_highlights_config(
+        &crate::native::config::config_path(),
+    )
+    .ok();
+    let url_routing = highlights_config
+        .as_ref()
+        .map(crate::native::url_routing::UrlRoutingPolicy::from_highlights);
     let editor_options = capture_language::EditorParseOptions {
-        url_routing: None,
+        url_routing: url_routing.as_ref(),
         has_global_destination: false,
         record_policy: None,
         notebook_policy: Some(&notebook_policy),
@@ -669,7 +676,21 @@ fn build_result_inner(
     let mut auto_today_names = Vec::new();
     let (mut candidates, mut warnings) = match field.context {
         CompletionContext::Route => {
-            (route_candidates(bob_dir, &field.query)?, Vec::new())
+            let reference_item = editor_item.as_ref().is_some_and(|item| {
+                item.mode == capture_language::EditorMode::Ref
+                    || item.spans.iter().any(|span| {
+                        span.kind == capture_language::SpanKind::RefUrl
+                    })
+                    || editor_options.url_routing.is_some_and(|policy| {
+                        super::directives::bare_url_reference(
+                            raw_text, &field, item, policy,
+                        )
+                    })
+            });
+            (
+                route_candidates(bob_dir, &field.query, reference_item)?,
+                Vec::new(),
+            )
         }
         CompletionContext::Section => {
             let route = field.route.as_deref().expect("route resolved");

@@ -217,6 +217,8 @@ pub(crate) struct CaptureTarget {
     pub(crate) label: String,
     pub(crate) kind: CaptureTargetKind,
     pub(crate) is_default: bool,
+    /// Whether this route is one of the vault's inbox destinations.
+    pub(crate) is_inbox: bool,
     pub(crate) status: Option<String>,
     pub(crate) relative_path: String,
     pub(crate) project_name_aliases: Vec<String>,
@@ -369,6 +371,7 @@ fn collect_notebook_targets(
             label: label.clone(),
             kind: CaptureTargetKind::Notebook,
             is_default: false,
+            is_inbox: false,
             status: None,
             relative_path: label,
             project_name_aliases: Vec::new(),
@@ -886,6 +889,7 @@ fn default_inbox_target() -> CaptureTarget {
         label: capture::INBOX_FILE.to_string(),
         kind: CaptureTargetKind::Inbox,
         is_default: true,
+        is_inbox: true,
         status: None,
         relative_path: capture::INBOX_FILE.to_string(),
         project_name_aliases: Vec::new(),
@@ -913,6 +917,7 @@ fn target_from_route(
         label: label.clone(),
         kind,
         is_default: false,
+        is_inbox: false,
         status,
         relative_path: label,
         project_name_aliases,
@@ -955,6 +960,22 @@ fn with_parent(
     mut target: CaptureTarget,
     parent: Option<String>,
 ) -> CaptureTarget {
+    target.is_inbox = match target.kind {
+        CaptureTargetKind::Area => {
+            matches!(
+                target.route.as_str(),
+                "inbox"
+                    | "mac_inbox"
+                    | "gkeep_inbox"
+                    | "gmail_inbox"
+                    | "meet_inbox"
+            ) || parent.as_deref() == Some("inbox")
+        }
+        CaptureTargetKind::Inbox => true,
+        CaptureTargetKind::Project
+        | CaptureTargetKind::Record
+        | CaptureTargetKind::Notebook => false,
+    };
     target.parent = parent;
     target
 }
@@ -1022,6 +1043,7 @@ fn append_record_targets(
             label: record_type.label.clone(),
             kind: CaptureTargetKind::Record,
             is_default: false,
+            is_inbox: false,
             status: None,
             relative_path: route,
             project_name_aliases: Vec::new(),
@@ -1680,6 +1702,9 @@ mod tests {
         assert_eq!(value["targets"][0]["route"], "mac_inbox");
         assert_eq!(value["targets"][0]["kind"], "inbox");
         assert_eq!(value["targets"][0]["is_default"], true);
+        assert_eq!(value["targets"][0]["is_inbox"], true);
+        assert_eq!(value["targets"][1]["is_inbox"], false);
+        assert_eq!(value["targets"][2]["is_inbox"], false);
         assert!(value["targets"][0]["status"].is_null());
         assert_eq!(
             value["targets"][0]["project_name_aliases"],

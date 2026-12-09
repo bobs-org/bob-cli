@@ -81,6 +81,25 @@ fn route_completion_lists_every_target_for_an_empty_query() {
 }
 
 #[test]
+fn reference_route_completion_hides_inboxes_only_for_empty_query() {
+    let temp = TempDir::new("bob-cli-capture-complete-reference-routes");
+    write_file(&temp.path().join("sase.md"), "---\ntype: [[area]]\n---\n");
+
+    let empty = result(temp.path(), "https://example.com/essay @", 27);
+    let Candidates::Route(empty_routes) = &empty.candidates else {
+        panic!("expected route candidates");
+    };
+    assert!(empty_routes.iter().all(|route| route.route != "mac_inbox"));
+    assert!(empty_routes.iter().any(|route| route.route == "sase"));
+
+    let typed = result(temp.path(), "https://example.com/essay @mac", 30);
+    let Candidates::Route(typed_routes) = &typed.candidates else {
+        panic!("expected route candidates");
+    };
+    assert!(typed_routes.iter().any(|route| route.route == "mac_inbox"));
+}
+
+#[test]
 fn route_completion_offers_notebook_rows_after_projects_with_breadcrumb() {
     let temp = TempDir::new("bob-cli-capture-complete-routes-notebook");
     write_file(&temp.path().join("dev.md"), "---\ntype: [[area]]\n---\n");
