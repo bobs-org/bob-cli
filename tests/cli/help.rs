@@ -16,6 +16,20 @@ struct LegacyHelpCase {
 }
 
 #[test]
+fn version_flag_prints_package_version() {
+    // Bob Mac Capture's capture-panel title parses this first line.
+    let output = bob_command()
+        .arg("--version")
+        .output()
+        .expect("run bob --version");
+    assert_success(&output);
+    assert_eq!(
+        stdout(&output),
+        format!("bob {}\n", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+#[test]
 fn cache_extraction_writes_expected_files_and_modes() {
     let temp = TempDir::new("bob-cli-cache");
     let output = bob_command()
