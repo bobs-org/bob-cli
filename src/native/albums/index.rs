@@ -279,7 +279,7 @@ fn record_row(
     row
 }
 
-fn alias_text(title: &str) -> String {
+pub(crate) fn alias_text(title: &str) -> String {
     let stripped: String = title
         .chars()
         .filter(|ch| !ALIAS_DROP.contains(ch))

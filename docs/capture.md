@@ -7625,8 +7625,21 @@ rows replace. A bold section header files its clipboard rows under that
 `## <Section>`. `--clip` behaves like parent-line `%c`. Clipboard checkbox rows
 are escaped so imported content stays inert. On a record note bullet, the exact
 lowercase tag `#hide` stays as note text and is not offered as a task type.
-Other task markers outside field values (`#TYPE`, `%s<N>`, `%p<N>`, `%n`,
-`%l`, `&`, `*`, `~`, `!`, `+`, `:`, session operators, task-ID bullets)
+On a record note bullet, nested note, or an update's parent-line text, `+stem`
+links a sibling record in the same album: capture writes
+`[[<album>/<stem>|<Title>]]` when the stem matches exactly one existing
+record. Digit-leading stems such as `+787_coffee` count. Glued forms (`C++`,
+`a+b`, `Ctrl+C`), numeric tokens (`+1`, `+5`, `+1.5`), a lone `+`, escapes
+(`\+stem`), and `+` inside field values, code, comments, wikilinks, or URLs
+stay prose. A `+stem` in a create title refuses `record_ref_in_title`; an
+unknown, ambiguous, or self stem refuses the whole batch; `+album/stem` refuses
+`record_ref_cross_album`. `capture-parse` reports `record_ref` spans with
+`state` (`resolved`, `unknown`, `self`, `ambiguous`, `in_title`,
+`unsupported`, `cross_album`) and, when resolved, `path` and `title`. Parse
+JSON adds `record.links`; dry-run and commit JSON add `record_note.links` and
+`note_files[].links`. Other
+task markers outside field values (`#TYPE`, `%s<N>`, `%p<N>`, `%n`,
+`%l`, `&`, `*`, `~`, `!`, `:`, session operators, task-ID bullets)
 refuse with `record_marker_unsupported`.
 
 A duplicate create refusal (`record_exists`) offers one `Add to it` rewrite
@@ -8161,7 +8174,7 @@ merge hand-off offer rows, omitted when empty) and `repaired_files[]`;
 ordinary items omit the empty fields. Merge-only offers get their own Pull-In
 copy (`Link “T” in place of “S”` / `Link “T” in place of N merged tasks`), and
 the CLI's dependent rows print titles from `consequences`.
-`capture-parse` and `capture-complete` report grammar revision 43. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
+`capture-parse` and `capture-complete` report grammar revision 44. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
 refuses an operator-only first-line body after an existing-task link start,
 teaching a glued later-start `+` for a single `++[N]` operator. Grammar 18
 treats trailing `+` after a bare start name as later-start timing (`=fix2+`,
@@ -9730,7 +9743,7 @@ bob capture-parse [-f|--format human|json] [-R|--no-ref] [--] [TEXT]...
 
 Reports the authoritative capture grammar's reading of `TEXT` so an editor can
 highlight capture syntax and Obsidian wikilinks while the user is still typing.
-Success JSON includes top-level `grammar: 43` while keeping `schema_version: 1`. Whole-draft `/` is Go To Tasks and `//` is Go To Notes; `\` queries are ordinary capture text.
+Success JSON includes top-level `grammar: 44` while keeping `schema_version: 1`. Whole-draft `/` is Go To Tasks and `//` is Go To Notes; `\` queries are ordinary capture text.
 It shares the tokenizer, terminal-marker extraction, and `@token`
 classification with `bob capture`. Parse consults local metadata but never
 executes the draft; a successful parse does not guarantee a successful
@@ -11422,7 +11435,7 @@ record-value menu shows `label — description` when a choice has a description.
 See [Guided fields](#guided-fields).
 
 Every successful `capture-parse` and `capture-complete` response includes
-top-level `grammar: 43`; `schema_version` remains 1. An empty query opened by a
+top-level `grammar: 44`; `schema_version` remains 1. An empty query opened by a
 bare `#`, `%`, or `%z` adds `initial_selection: "none"`, so clients leave every
 row unselected. The field is omitted for typed queries and other contexts.
 

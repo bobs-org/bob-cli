@@ -173,6 +173,86 @@ fn ordinary_task_draft_loads_no_record_index() {
 }
 
 #[test]
+fn task_draft_with_glued_plus_opens_no_album_files() {
+    let (_temp, vault, config) = album_vault();
+    let batch = plan(&vault, &config, true, "Buy milk C++");
+    assert!(batch.record_folders.is_empty(), "no folder loads");
+    assert_eq!(
+        batch.record_files_opened, 0,
+        "task drafts with glued plus open no album files"
+    );
+}
+
+#[test]
+fn record_ref_reuses_the_album_folder_scan() {
+    let (_temp, vault, config) = album_vault();
+    let without = plan(
+        &vault,
+        &config,
+        true,
+        "Ramen Nagi @eat/\n- status:: liked\n- category:: Ramen\n- location:: Clark",
+    );
+    let with_ref = plan(
+        &vault,
+        &config,
+        true,
+        "Ramen Nagi @eat/\n- status:: liked\n- category:: Ramen\n- location:: Clark\n- complements +ninja_sushi",
+    );
+    assert_eq!(without.record_folders, vec!["eat".to_string()]);
+    assert_eq!(with_ref.record_folders, vec!["eat".to_string()]);
+    assert_eq!(
+        without.record_files_opened, with_ref.record_files_opened,
+        "a +stem ref must not open extra album files"
+    );
+    assert_eq!(
+        with_ref.record_files_opened, 1,
+        "one scan of the eat folder"
+    );
+}
+
+fn write_scaling_records(vault: &std::path::Path, count: usize) {
+    std::fs::remove_file(vault.join("eat/ninja_sushi.md")).ok();
+    for index in 0..count {
+        let stem = format!("item_{index:04}");
+        std::fs::write(
+            vault.join("eat").join(format!("{stem}.md")),
+            format!(
+                "---\nparent: \"[[eat]]\"\ntype: \"[[restaurant]]\"\ntitle: \"Item {index}\"\nstatus: liked\ncategory: Test\nlocation: Here\n---\n\n# Item {index}\n"
+            ),
+        )
+        .expect("scaling record");
+    }
+}
+
+#[test]
+fn record_ref_album_scan_scales_linearly_from_n_to_4n() {
+    let draft = "Ramen Nagi @eat/\n- status:: liked\n- category:: Ramen\n- location:: Clark\n- see +item_0000";
+    let (small_temp, small_vault, small_config) = album_vault();
+    write_scaling_records(&small_vault, 8);
+    let small = plan(&small_vault, &small_config, true, draft);
+    drop(small_temp);
+
+    let (large_temp, large_vault, large_config) = album_vault();
+    write_scaling_records(&large_vault, 32);
+    let large = plan(&large_vault, &large_config, true, draft);
+    drop(large_temp);
+
+    assert_eq!(small.record_folders, vec!["eat".to_string()]);
+    assert_eq!(large.record_folders, vec!["eat".to_string()]);
+    assert_eq!(small.record_files_opened, 8, "N album members open N files");
+    assert_eq!(
+        large.record_files_opened, 32,
+        "4N album members open 4N files"
+    );
+    assert!(
+        large.record_files_opened < small.record_files_opened * 6,
+        "album scan must stay linear: small={} large={}",
+        small.record_files_opened,
+        large.record_files_opened
+    );
+}
+
+#[test]
 fn album_create_reads_only_its_slice_and_stages_one_edit() {
     let (_temp, vault, config) = album_vault();
     let batch = plan(

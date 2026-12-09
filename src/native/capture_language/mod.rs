@@ -40,6 +40,7 @@ pub(crate) mod place;
 mod pomodoro_literal;
 mod project_tasks;
 pub(crate) mod record;
+pub(crate) mod record_ref;
 mod relations;
 pub(crate) mod req_bullets;
 mod rewrite;
@@ -107,7 +108,9 @@ mod type_marker;
 /// `\query` and `\\query` as prose. The item-start alias keys are
 /// rewrite-only: an empty item start's `.` types `@` and `\` types `#`;
 /// `/` never aliases at a line start.
-pub(crate) const GRAMMAR_REVISION: u32 = 43;
+/// Revision 44 admits `+stem` record refs in record note text; previously
+/// a `+` token there was `record_marker_unsupported`.
+pub(crate) const GRAMMAR_REVISION: u32 = 44;
 
 #[cfg(test)]
 mod tests;

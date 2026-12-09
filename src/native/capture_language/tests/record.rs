@@ -315,7 +315,6 @@ fn task_markers_at_both_route_edges_refuse_as_record_modifiers() {
         "*work:abc",
         "~work:abc",
         "!work:abc",
-        "+query",
         ":abc",
         "^abc",
         "=3",
@@ -571,7 +570,6 @@ fn marker_families_refuse_outside_field_values() {
         ("Ramen *work:abc @eat/", "*work:abc"),
         ("Ramen ~work:abc @eat/", "~work:abc"),
         ("Ramen !work:abc @eat/", "!work:abc"),
-        ("Ramen +query @eat/", "+query"),
         ("Ramen :abc @eat/", ":abc"),
         ("Ramen ^abc @eat/", "^abc"),
         ("Ramen =3 @eat/", "=3"),
@@ -934,4 +932,143 @@ fn album_tracks_routes_refuse_with_teaching_message() {
         error.message
     );
     assert!(error.message.contains("@eat/"), "{}", error.message);
+}
+
+#[test]
+fn plus_stem_in_create_title_refuses_record_ref_in_title() {
+    let error = parse_capture_draft_with_options_coded(
+        "Ramen +query @eat/",
+        None,
+        None,
+        &strict_options(Some(&configured_policy())),
+    )
+    .expect_err("create-title ref");
+    assert_eq!(
+        error.code,
+        Some(super::super::record_ref::RECORD_REF_IN_TITLE_CODE)
+    );
+    let editor = editor_parse("Ramen +query @eat/");
+    assert!(editor
+        .spans
+        .iter()
+        .any(|span| span.kind == SpanKind::RecordRef));
+    assert_eq!(
+        editor.diagnostics[0]
+            .rewrite
+            .as_ref()
+            .map(|rewrite| rewrite.replacement.as_str()),
+        Some("\\+query")
+    );
+}
+
+#[test]
+fn plus_non_ref_and_glued_forms_stay_prose_in_titles() {
+    for raw in [
+        "Ramen +1 @eat/",
+        "C++ notes @eat/",
+        "Score A+ @eat/",
+        "Ctrl+C @eat/",
+    ] {
+        let parsed =
+            strict(raw).unwrap_or_else(|error| panic!("{raw}: {error}"));
+        let CaptureKind::RecordNote { intent } = parsed.kind else {
+            panic!("not a record note: {raw}");
+        };
+        assert!(
+            intent.title.contains('+') || intent.title.contains("C++"),
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn plus_stem_on_a_note_bullet_is_a_record_ref_span() {
+    let editor =
+        editor_parse("@eat/ Ramen\n- complements +plan_mode_is_a_gate");
+    assert_eq!(editor.mode, EditorMode::RecordNote);
+    assert!(editor.diagnostics.is_empty(), "{:?}", editor.diagnostics);
+    let span = editor
+        .spans
+        .iter()
+        .find(|span| span.kind == SpanKind::RecordRef)
+        .expect("record_ref span");
+    assert_eq!(span.key.as_deref(), Some("plan_mode_is_a_gate"));
+}
+
+#[test]
+fn plus_unsupported_and_cross_album_refuse() {
+    let unsupported = parse_capture_draft_with_options_coded(
+        "@eat/ Ramen\n- see +beta.v2",
+        None,
+        None,
+        &strict_options(Some(&configured_policy())),
+    )
+    .expect_err("unsupported continuation");
+    assert_eq!(
+        unsupported.code,
+        Some(super::super::record_ref::RECORD_REF_UNSUPPORTED_CODE)
+    );
+    let cross = parse_capture_draft_with_options_coded(
+        "@eat/ Ramen\n- see +podcasts/show",
+        None,
+        None,
+        &strict_options(Some(&configured_policy())),
+    )
+    .expect_err("cross album");
+    assert_eq!(
+        cross.code,
+        Some(super::super::record_ref::RECORD_REF_CROSS_ALBUM_CODE)
+    );
+}
+
+#[test]
+fn plus_in_field_values_stays_opaque() {
+    let parsed = strict("@eat/ Ramen\n- location:: +query alley")
+        .expect("field values stay opaque");
+    let CaptureKind::RecordNote { intent } = parsed.kind else {
+        panic!("not a record note");
+    };
+    assert_eq!(intent.fields[0].value, "+query alley");
+    let editor = editor_parse("@eat/ Ramen\n- location:: +query alley");
+    assert!(editor
+        .spans
+        .iter()
+        .all(|span| span.kind != SpanKind::RecordRef));
+}
+
+#[test]
+fn plus_literals_on_note_bullets_stay_prose() {
+    for raw in [
+        "@eat/ Ramen\n- C++ and a+b and Ctrl+C",
+        "@eat/ Ramen\n- score +1 and +5 and +1.5",
+        "@eat/ Ramen\n- keep \\+query",
+        "@eat/ Ramen\n- `+query` and [[page|+query]]",
+    ] {
+        let editor = editor_parse(raw);
+        assert!(
+            editor
+                .spans
+                .iter()
+                .all(|span| span.kind != SpanKind::RecordRef),
+            "{raw}: {:?}",
+            editor.spans
+        );
+        assert!(
+            editor.diagnostics.is_empty(),
+            "{raw}: {:?}",
+            editor.diagnostics
+        );
+    }
+}
+
+#[test]
+fn plus_stem_on_an_update_parent_line_is_a_record_ref_span() {
+    let editor = editor_parse("@eat/ninja_sushi complements +plan_mode");
+    assert_eq!(editor.mode, EditorMode::RecordUpdate);
+    let span = editor
+        .spans
+        .iter()
+        .find(|span| span.kind == SpanKind::RecordRef)
+        .expect("record_ref span");
+    assert_eq!(span.key.as_deref(), Some("plan_mode"));
 }

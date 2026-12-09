@@ -1320,7 +1320,7 @@ fn capture_parse_reports_record_note_wire() {
     let json: serde_json::Value =
         serde_json::from_str(stdout(&output).trim()).expect("parse JSON");
     assert_eq!(json["schema_version"], 1);
-    assert_eq!(json["grammar"], 43);
+    assert_eq!(json["grammar"], 44);
     assert_eq!(json["mode"], "record_note");
     assert_eq!(json["record"]["assist_version"], 1);
     assert_eq!(json["route"], "eat");
@@ -1349,7 +1349,7 @@ fn capture_parse_reports_existing_record_values_and_update_ranges() {
     let output = capture_parse(&vault, &config, draft);
     assert_success(&output);
     let json = json_output(&output);
-    assert_eq!(json["grammar"], 43);
+    assert_eq!(json["grammar"], 44);
     assert_eq!(json["mode"], "record_update");
     assert_eq!(json["body"], "Went back, still great");
     assert_eq!(json["needs"], serde_json::json!([]));
@@ -2742,5 +2742,321 @@ fn mixed_capture_create_then_group_update_uses_final_overlay() {
             "eat/tracks/status/to_try.md"
         ]),
         "only the catalog and stored track projections need refresh: {sync_json}"
+    );
+}
+
+#[test]
+fn capture_record_ref_expands_plus_stem_and_shares_bytes() {
+    let temp = TempDir::new("bob-cli-capture-record-ref");
+    let config = write_records_config(&temp);
+    let vault = temp.path().join("vault");
+    write_ninja(&vault);
+    let draft = "Ramen Nagi @eat/\n- status:: liked\n- category:: Ramen\n- complements +ninja_sushi";
+    let parsed = capture_parse(&vault, &config, draft);
+    assert_success(&parsed);
+    let parse_json = json_output(&parsed);
+    assert_eq!(parse_json["grammar"], 44);
+    let spans = parse_json["spans"].as_array().expect("spans");
+    let record_ref = spans
+        .iter()
+        .find(|span| span["kind"] == "record_ref")
+        .expect("record_ref span");
+    assert_eq!(record_ref["state"], "resolved");
+    assert_eq!(record_ref["key"], "ninja_sushi");
+    assert_eq!(record_ref["path"], "eat/ninja_sushi.md");
+    assert_eq!(record_ref["title"], "Ninja Sushi");
+    let links = parse_json["record"]["links"].as_array().expect("links");
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0]["stem"], "ninja_sushi");
+    assert_eq!(links[0]["title"], "Ninja Sushi");
+
+    let dry = capture(&vault, &config, &["--dry-run", "-f", "json", draft])
+        .output()
+        .expect("dry-run record ref");
+    assert_success(&dry);
+    let dry_json = json_output(&dry);
+    let markdown = dry_json["note_files"][0]["markdown"]
+        .as_str()
+        .expect("markdown");
+    assert!(
+        markdown.contains("[[eat/ninja_sushi|Ninja Sushi]]"),
+        "{markdown}"
+    );
+    assert_eq!(dry_json["note_files"][0]["links"][0]["stem"], "ninja_sushi");
+    assert_eq!(dry_json["record_note"]["links"][0]["title"], "Ninja Sushi");
+    let human = capture(&vault, &config, &["--dry-run", draft])
+        .output()
+        .expect("human dry-run");
+    assert_success(&human);
+    let stdout = String::from_utf8_lossy(&human.stdout);
+    assert!(stdout.contains("🔗 1 link → Ninja Sushi"), "{stdout}");
+
+    let committed = capture(&vault, &config, &["-f", "json", draft])
+        .output()
+        .expect("commit record ref");
+    assert_success(&committed);
+    let committed_json = json_output(&committed);
+    assert_eq!(
+        committed_json["note_files"][0]["markdown"],
+        dry_json["note_files"][0]["markdown"]
+    );
+}
+
+#[test]
+fn capture_record_ref_unknown_self_and_in_title_refuse() {
+    let temp = TempDir::new("bob-cli-capture-record-ref-refuse");
+    let config = write_records_config(&temp);
+    let vault = temp.path().join("vault");
+    write_ninja(&vault);
+
+    let unknown = capture(
+        &vault,
+        &config,
+        &["-f", "json", "@eat/ninja_sushi\n- see +missing_record"],
+    )
+    .output()
+    .expect("unknown ref");
+    assert_ne!(unknown.status.code().unwrap_or(0), 0);
+    let unknown_json = json_output(&unknown);
+    assert_eq!(unknown_json["code"], "record_ref_unknown");
+    assert!(
+        !vault.join("eat/ninja_sushi.md").metadata().is_ok()
+            || fs::read_to_string(vault.join("eat/ninja_sushi.md")).unwrap()
+                == NINJA,
+        "unknown ref writes nothing"
+    );
+
+    let self_ref = capture(
+        &vault,
+        &config,
+        &["-f", "json", "@eat/ninja_sushi\n- see +ninja_sushi"],
+    )
+    .output()
+    .expect("self ref");
+    assert_ne!(self_ref.status.code().unwrap_or(0), 0);
+    assert_eq!(json_output(&self_ref)["code"], "record_ref_self");
+
+    let in_title =
+        capture(&vault, &config, &["-f", "json", "Ramen +ninja_sushi @eat/"])
+            .output()
+            .expect("in title");
+    assert_ne!(in_title.status.code().unwrap_or(0), 0);
+    assert_eq!(json_output(&in_title)["code"], "record_ref_in_title");
+}
+
+#[test]
+fn capture_record_ref_literals_and_plus_one_stay_prose() {
+    let temp = TempDir::new("bob-cli-capture-record-ref-prose");
+    let config = write_records_config(&temp);
+    let vault = temp.path().join("vault");
+    write_ninja(&vault);
+    let draft =
+        "@eat/ninja_sushi\n- C++ and +1 and a+b and Ctrl+C stay literal";
+    let dry = capture(&vault, &config, &["--dry-run", "-f", "json", draft])
+        .output()
+        .expect("literal plus");
+    assert_success(&dry);
+    let dry_json = json_output(&dry);
+    let markdown = dry_json["note_files"][0]["markdown"]
+        .as_str()
+        .expect("markdown");
+    assert!(
+        markdown.contains("C++ and +1 and a+b and Ctrl+C stay literal"),
+        "{markdown}"
+    );
+    assert!(
+        !markdown.contains("[[eat/ninja"),
+        "literals must not expand: {markdown}"
+    );
+}
+
+#[test]
+fn capture_record_ref_stale_target_refuses_on_commit() {
+    let temp = TempDir::new("bob-cli-capture-record-ref-stale");
+    let config = write_records_config(&temp);
+    let vault = temp.path().join("vault");
+    write_ninja(&vault);
+    let draft = "Ramen Nagi @eat/\n- status:: liked\n- category:: Ramen\n- see +ninja_sushi";
+    let dry = capture(&vault, &config, &["--dry-run", "-f", "json", draft])
+        .output()
+        .expect("dry-run before delete");
+    assert_success(&dry);
+    fs::remove_file(vault.join("eat/ninja_sushi.md")).expect("delete target");
+    let committed = capture(&vault, &config, &["-f", "json", draft])
+        .output()
+        .expect("commit after delete");
+    assert_ne!(committed.status.code().unwrap_or(0), 0);
+    assert_eq!(json_output(&committed)["code"], "record_ref_unknown");
+    assert!(
+        !vault.join("eat/ramen_nagi.md").exists(),
+        "stale ref writes nothing"
+    );
+}
+
+fn write_eat_record(vault: &Path, stem: &str, title: &str) {
+    fs::create_dir_all(vault.join("eat")).expect("eat folder");
+    write_file(
+        &vault.join("eat").join(format!("{stem}.md")),
+        &format!(
+            "---\ntitle: {title}\ntype: \"[[restaurant]]\"\ncreated: 2025-01-01 12:00\nstatus: liked\ncategory: Test\nlocation: Clark\n---\n## Notes\n- seed.\n"
+        ),
+    );
+}
+
+#[test]
+fn capture_record_ref_case_fold_and_digit_leading_resolve() {
+    let temp = TempDir::new("bob-cli-capture-record-ref-fold");
+    let config = write_records_config(&temp);
+    let vault = temp.path().join("vault");
+    write_ninja(&vault);
+    write_eat_record(&vault, "787_coffee", "787 Coffee");
+
+    let folded = capture(
+        &vault,
+        &config,
+        &[
+            "--dry-run",
+            "-f",
+            "json",
+            "Ramen Nagi @eat/\n- status:: liked\n- category:: Ramen\n- complements +NINJA_SUSHI",
+        ],
+    )
+    .output()
+    .expect("case-fold ref");
+    assert_success(&folded);
+    let folded_json = json_output(&folded);
+    let markdown = folded_json["note_files"][0]["markdown"]
+        .as_str()
+        .expect("markdown");
+    assert!(
+        markdown.contains("[[eat/ninja_sushi|Ninja Sushi]]"),
+        "{markdown}"
+    );
+
+    let digit = capture(
+        &vault,
+        &config,
+        &[
+            "--dry-run",
+            "-f",
+            "json",
+            "@eat/ninja_sushi\n- grab +787_coffee",
+        ],
+    )
+    .output()
+    .expect("digit-leading ref");
+    assert_success(&digit);
+    let digit_json = json_output(&digit);
+    let digit_md = digit_json["note_files"][0]["markdown"]
+        .as_str()
+        .expect("markdown");
+    assert!(
+        digit_md.contains("[[eat/787_coffee|787 Coffee]]"),
+        "{digit_md}"
+    );
+}
+
+#[test]
+fn capture_record_ref_ambiguous_and_cross_album_refuse() {
+    let temp = TempDir::new("bob-cli-capture-record-ref-ambiguous");
+    let config = write_records_config(&temp);
+    let vault = temp.path().join("vault");
+    write_ninja(&vault);
+    let eat = vault.join("eat");
+    fs::create_dir_all(&eat).expect("eat");
+    let upper = eat.join("Alpha.md");
+    let lower = eat.join("alpha.md");
+    let created_pair = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&upper)
+        .is_ok()
+        && fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lower)
+            .is_ok();
+    if created_pair {
+        write_file(&upper, "---\ntitle: Alpha\ntype: \"[[restaurant]]\"\nstatus: liked\ncategory: Test\n---\n# Alpha\n");
+        write_file(&lower, "---\ntitle: alpha\ntype: \"[[restaurant]]\"\nstatus: liked\ncategory: Test\n---\n# alpha\n");
+        let ambiguous = capture(
+            &vault,
+            &config,
+            &["-f", "json", "@eat/ninja_sushi\n- see +ALPHA"],
+        )
+        .output()
+        .expect("ambiguous ref");
+        assert_ne!(ambiguous.status.code().unwrap_or(0), 0);
+        assert_eq!(json_output(&ambiguous)["code"], "record_ref_ambiguous");
+        assert_eq!(
+            fs::read_to_string(vault.join("eat/ninja_sushi.md")).unwrap(),
+            NINJA,
+            "ambiguous ref writes nothing"
+        );
+    }
+
+    let cross = capture(
+        &vault,
+        &config,
+        &["-f", "json", "@eat/ninja_sushi\n- see +podcasts/show"],
+    )
+    .output()
+    .expect("cross album");
+    assert_ne!(cross.status.code().unwrap_or(0), 0);
+    assert_eq!(json_output(&cross)["code"], "record_ref_cross_album");
+}
+
+#[test]
+fn capture_record_ref_mixed_bulk_isolates_task_plus_from_record_plus() {
+    let temp = TempDir::new("bob-cli-capture-record-ref-mixed");
+    let config = write_records_config(&temp);
+    let vault = temp.path().join("vault");
+    write_ninja(&vault);
+    let draft = "Buy milk C++\n\nRamen Nagi @eat/\n- status:: liked\n- category:: Ramen\n- complements +ninja_sushi";
+    let dry = capture(&vault, &config, &["--dry-run", "-f", "json", draft])
+        .output()
+        .expect("mixed bulk");
+    assert_success(&dry);
+    let dry_json = json_output(&dry);
+    let captures = dry_json["captures"].as_array().expect("captures");
+    assert_eq!(captures.len(), 2, "{dry_json}");
+    assert_eq!(captures[0]["kind"], "task");
+    assert_eq!(captures[1]["kind"], "record_note");
+    let markdown = dry_json["note_files"][0]["markdown"]
+        .as_str()
+        .expect("markdown");
+    assert!(
+        markdown.contains("[[eat/ninja_sushi|Ninja Sushi]]"),
+        "{markdown}"
+    );
+}
+
+#[test]
+fn capture_record_ref_update_parent_line_expands() {
+    let temp = TempDir::new("bob-cli-capture-record-ref-update-parent");
+    let config = write_records_config(&temp);
+    let vault = temp.path().join("vault");
+    write_ninja(&vault);
+    write_eat_record(&vault, "plan_mode", "Plan Mode");
+    let dry = capture(
+        &vault,
+        &config,
+        &[
+            "--dry-run",
+            "-f",
+            "json",
+            "@eat/ninja_sushi complements +plan_mode",
+        ],
+    )
+    .output()
+    .expect("update parent-line ref");
+    assert_success(&dry);
+    let dry_json = json_output(&dry);
+    let markdown = dry_json["note_files"][0]["markdown"]
+        .as_str()
+        .expect("markdown");
+    assert!(
+        markdown.contains("[[eat/plan_mode|Plan Mode]]"),
+        "{markdown}"
     );
 }

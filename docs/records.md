@@ -1166,9 +1166,14 @@ put. `capture-parse` and `bob capture --dry-run` show the same planned
 Markdown that commit writes. For a healthy album, `Blaze @eat` refuses with
 `album_holds_no_tasks` and teaches `@eat/`.
 
-On a record note bullet, the exact lowercase `#hide` tag is preserved as
-note text for hidden-note projections. It is not a task type; every other
-task marker outside field values remains refused. See [Hidden notes](#hidden-notes).
+On a record note bullet, nested note, or an update's parent-line text, `+stem`
+expands to a same-album wikilink `[[<album>/<stem>|<Title>]]` when the stem
+matches exactly one existing record. A create title, unknown stem, self stem,
+glued continuation (`+beta.v2`), or cross-album `+album/stem` refuses the
+whole batch. Numeric `+1` and glued `C++` stay prose. The exact lowercase
+`#hide` tag is preserved as note text for hidden-note projections. It is not a
+task type; every other task marker outside field values remains refused. See
+[Hidden notes](#hidden-notes).
 
 Capture plans created records' walk lines from the final batch overlay. It
 stages each created record and only the pre-existing neighbours whose lines

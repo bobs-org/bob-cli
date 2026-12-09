@@ -6,9 +6,10 @@ use std::collections::{HashMap, HashSet};
 use super::*;
 use crate::native::albums::{parse_album_declaration, write as album_write};
 use crate::native::capture_language::record::RecordNoteIntent;
+use crate::native::capture_language::record_ref::RecordRefLink;
 use crate::native::capture_record::{
-    collision_message, field_inputs_from_intent, record_value_json,
-    CaptureRecordContext,
+    collision_message, field_inputs_from_intent, record_note_inputs_expanded,
+    record_value_json, resolve_intent_refs, CaptureRecordContext,
 };
 use crate::native::records::{
     self, FieldKind, PlanUpdateRequest, RecordCatalog, RecordCreatePlan,
@@ -109,10 +110,15 @@ fn plan_record_create_item(
     let config = &synthetic;
     let catalog = record_context.catalog_mut();
     let field_inputs = field_inputs_from_intent(&intent);
-    let notes =
-        crate::native::capture_record::record_note_inputs_with_clip_rows(
-            &intent, &clip_rows,
-        );
+    let current_stem = intent.explicit_stem.clone().or_else(|| {
+        crate::native::records::stem::normalize_stem(&intent.title)
+    });
+    let (notes, links) = expanded_notes_or_refuse(
+        &intent,
+        catalog,
+        &clip_rows,
+        current_stem.as_deref(),
+    )?;
     let reserved_paths = reserved_paths(planner, &request.bob_dir);
     let timezone = crate::native::day_timezone().ok().flatten();
     let plan = match records::plan_create_with_identity(
@@ -182,6 +188,7 @@ fn plan_record_create_item(
         body,
         markdown: markdown.clone(),
         lines: Vec::new(),
+        links: links.clone(),
     };
     let summary = RecordNoteSummary {
         action: "create",
@@ -194,6 +201,7 @@ fn plan_record_create_item(
         album: album_json,
         markdown,
         note_file,
+        links,
     };
     let mut result = record_item_result(
         request,
@@ -445,10 +453,12 @@ fn plan_record_update_item(
         }
     };
     let field_inputs = field_inputs_from_intent(&intent);
-    let notes =
-        crate::native::capture_record::record_note_inputs_with_clip_rows(
-            &intent, &clip_rows,
-        );
+    let (notes, links) = expanded_notes_or_refuse(
+        &intent,
+        catalog,
+        &clip_rows,
+        intent.update_stem.as_deref(),
+    )?;
     let plan = match records::plan_update(PlanUpdateRequest {
         target: &target,
         original: &original,
@@ -514,6 +524,7 @@ fn plan_record_update_item(
         body,
         markdown: markdown.clone(),
         lines,
+        links: links.clone(),
     };
     let summary = RecordNoteSummary {
         action: "update",
@@ -526,6 +537,7 @@ fn plan_record_update_item(
         album: album_json,
         markdown,
         note_file,
+        links,
     };
     let mut result = record_item_result(
         request,
@@ -550,6 +562,20 @@ fn plan_record_update_item(
         req_owners: Vec::new(),
         req_closing: None,
     })
+}
+
+fn expanded_notes_or_refuse(
+    intent: &RecordNoteIntent,
+    catalog: &mut RecordCatalog,
+    clip_rows: &HashMap<usize, Vec<String>>,
+    current_stem: Option<&str>,
+) -> Result<(Vec<records::RecordNoteInput>, Vec<RecordRefLink>), CaptureError> {
+    let (hits, links, issue) =
+        resolve_intent_refs(intent, catalog, current_stem);
+    if let Some(issue) = issue {
+        return Err(CaptureError::usage_code(issue.message, issue.code));
+    }
+    Ok((record_note_inputs_expanded(intent, clip_rows, &hits), links))
 }
 
 #[derive(Clone)]

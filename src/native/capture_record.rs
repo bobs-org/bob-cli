@@ -22,6 +22,10 @@ use super::{
 };
 use super::{
     capture_language::record::RecordNoteIntent,
+    capture_language::record_ref::{
+        expand_text, first_resolution_refusal, regions_for_intent,
+        resolve_tokens, scan_record_refs, RecordRefHit, RecordRefLink,
+    },
     records::{
         self, FieldInputState, PlannedRecordProperty, PlannedUpdateProperty,
         RecordCatalog, RecordDiagnostic, RecordFieldInput, RecordNoteInput,
@@ -182,6 +186,10 @@ pub(crate) struct RecordParseEntry {
     pub(crate) near_values: Vec<records::NearValueHint>,
     /// Exact existing or staged target for a safe `record_exists` rewrite.
     pub(crate) duplicate_target_stem: Option<String>,
+    /// Resolved `+stem` links for parse / dry-run / commit JSON.
+    pub(crate) links: Vec<RecordRefLink>,
+    /// Lexer hits including unresolved states, for span stamping.
+    pub(crate) ref_hits: Vec<RecordRefHit>,
 }
 
 /// Build the item-scoped create-to-update fix shared by `record_exists` and
@@ -408,7 +416,21 @@ pub(crate) fn resolve_record_intents_with_catalog(
         };
         let config: &records::RecordsConfig = &synthetic;
         let field_inputs = field_inputs_from_intent(intent);
-        let notes = record_note_inputs(intent);
+        let predicted_stem = match intent.action {
+            super::capture_language::record::RecordAction::Create => {
+                resolved_destination(intent, record_type).0
+            }
+            super::capture_language::record::RecordAction::Update => {
+                intent.update_stem.clone()
+            }
+        };
+        let (ref_hits, links, ref_issue) =
+            resolve_intent_refs(intent, catalog, predicted_stem.as_deref());
+        let notes = if ref_issue.is_none() {
+            record_note_inputs_expanded(intent, &HashMap::new(), &ref_hits)
+        } else {
+            record_note_inputs(intent)
+        };
         let near_values =
             collect_near_value_hints(catalog, record_type, intent);
         match intent.action {
@@ -462,6 +484,8 @@ pub(crate) fn resolve_record_intents_with_catalog(
                             plan_issue: None,
                             near_values,
                             duplicate_target_stem: None,
+                            links: links.clone(),
+                            ref_hits: ref_hits.clone(),
                         });
                     }
                     Err(error) => {
@@ -509,6 +533,8 @@ pub(crate) fn resolve_record_intents_with_catalog(
                             )),
                             near_values,
                             duplicate_target_stem,
+                            links: links.clone(),
+                            ref_hits: ref_hits.clone(),
                         });
                     }
                 }
@@ -552,7 +578,14 @@ pub(crate) fn resolve_record_intents_with_catalog(
                             }),
                             near_values,
                             duplicate_target_stem: None,
+                            links: links.clone(),
+                            ref_hits: ref_hits.clone(),
                         });
+                        overlay_ref_issue(
+                            entries.last_mut(),
+                            *index,
+                            ref_issue,
+                        );
                         continue;
                     }
                 };
@@ -594,6 +627,8 @@ pub(crate) fn resolve_record_intents_with_catalog(
                             plan_issue: None,
                             near_values,
                             duplicate_target_stem: None,
+                            links: links.clone(),
+                            ref_hits: ref_hits.clone(),
                         });
                     }
                     Err(error) => {
@@ -631,13 +666,54 @@ pub(crate) fn resolve_record_intents_with_catalog(
                             }),
                             near_values,
                             duplicate_target_stem: None,
+                            links: links.clone(),
+                            ref_hits: ref_hits.clone(),
                         });
                     }
                 }
             }
         }
+        overlay_ref_issue(entries.last_mut(), *index, ref_issue);
     }
     entries
+}
+
+fn overlay_ref_issue(
+    entry: Option<&mut RecordParseEntry>,
+    index: usize,
+    issue: Option<RecordParseIssue>,
+) {
+    let Some(entry) = entry else {
+        return;
+    };
+    if entry.index == index && entry.plan_issue.is_none() {
+        entry.plan_issue = issue;
+    }
+}
+
+pub(crate) fn resolve_intent_refs(
+    intent: &RecordNoteIntent,
+    catalog: &mut RecordCatalog,
+    current_stem: Option<&str>,
+) -> (
+    Vec<RecordRefHit>,
+    Vec<RecordRefLink>,
+    Option<RecordParseIssue>,
+) {
+    let tokens = scan_record_refs("", &regions_for_intent(intent));
+    if tokens.is_empty() {
+        return (Vec::new(), Vec::new(), None);
+    }
+    let folder = catalog.folder(&intent.dir).clone();
+    let hits = resolve_tokens(&tokens, &folder, current_stem);
+    let issue =
+        first_resolution_refusal(&hits).map(|diagnostic| RecordParseIssue {
+            code: diagnostic.code,
+            message: diagnostic.message,
+            range: diagnostic.range.map(|(start, end)| start..end),
+        });
+    let links = hits.iter().filter_map(RecordRefHit::link).collect();
+    (hits, links, issue)
 }
 
 #[derive(Clone)]
@@ -900,12 +976,23 @@ pub(crate) fn record_note_inputs_with_clip_rows(
     intent: &RecordNoteIntent,
     clip_rows: &HashMap<usize, Vec<String>>,
 ) -> Vec<RecordNoteInput> {
+    record_note_inputs_expanded(intent, clip_rows, &[])
+}
+
+/// Same as [`record_note_inputs_with_clip_rows`], expanding resolved
+/// `+stem` tokens into titled wikilinks.
+pub(crate) fn record_note_inputs_expanded(
+    intent: &RecordNoteIntent,
+    clip_rows: &HashMap<usize, Vec<String>>,
+    hits: &[RecordRefHit],
+) -> Vec<RecordNoteInput> {
     let mut inputs = Vec::new();
     if intent.action == super::capture_language::record::RecordAction::Update
         && !intent.title.is_empty()
     {
+        let base = intent.title_range.map(|(start, _)| start).unwrap_or(0);
         inputs.push(RecordNoteInput {
-            text: intent.title.clone(),
+            text: expand_text(&intent.title, hits, base),
             children: Vec::new(),
             section: false,
         });
@@ -917,9 +1004,9 @@ pub(crate) fn record_note_inputs_with_clip_rows(
         if let Some(section) = group.section.as_deref() {
             let mut children = Vec::new();
             for line in &group.lines {
-                append_section_line(&mut children, line, clip_rows);
+                append_section_line(&mut children, line, clip_rows, hits);
                 for child in &line.children {
-                    append_section_line(&mut children, child, clip_rows);
+                    append_section_line(&mut children, child, clip_rows, hits);
                 }
             }
             if let Some(source) = &group.section_source
@@ -938,13 +1025,13 @@ pub(crate) fn record_note_inputs_with_clip_rows(
                 }
                 let mut children = Vec::new();
                 for child in &line.children {
-                    append_note_child(&mut children, child, clip_rows);
+                    append_note_child(&mut children, child, clip_rows, hits);
                 }
                 if let Some(rows) = clip_rows.get(&line.source.ordinal) {
                     children.extend(rows.iter().cloned());
                 }
                 inputs.push(RecordNoteInput {
-                    text: line.text.clone(),
+                    text: expand_text(&line.text, hits, line.range.0),
                     children,
                     section: false,
                 });
@@ -958,6 +1045,7 @@ fn append_section_line(
     children: &mut Vec<String>,
     line: &super::capture_language::record::RecordNoteLine,
     clip_rows: &HashMap<usize, Vec<String>>,
+    hits: &[RecordRefHit],
 ) {
     if line.slot {
         if let Some(rows) = clip_rows.get(&line.source.ordinal) {
@@ -965,7 +1053,7 @@ fn append_section_line(
         }
         return;
     }
-    let mut rendered = line.text.clone();
+    let mut rendered = expand_text(&line.text, hits, line.range.0);
     if let Some(rows) = clip_rows.get(&line.source.ordinal) {
         for row in rows {
             rendered.push_str("\n  - ");
@@ -979,6 +1067,7 @@ fn append_note_child(
     children: &mut Vec<String>,
     line: &super::capture_language::record::RecordNoteLine,
     clip_rows: &HashMap<usize, Vec<String>>,
+    hits: &[RecordRefHit],
 ) {
     if line.slot {
         if let Some(rows) = clip_rows.get(&line.source.ordinal) {
@@ -986,7 +1075,7 @@ fn append_note_child(
         }
         return;
     }
-    let mut rendered = line.text.clone();
+    let mut rendered = expand_text(&line.text, hits, line.range.0);
     if let Some(rows) = clip_rows.get(&line.source.ordinal) {
         for row in rows {
             rendered.push_str("\n    - ");

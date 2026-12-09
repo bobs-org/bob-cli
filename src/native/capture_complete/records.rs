@@ -1681,5 +1681,7 @@ fn empty_entry(intent: &RecordNoteIntent) -> RecordParseEntry {
         plan_issue: None,
         near_values: Vec::new(),
         duplicate_target_stem: None,
+        links: Vec::new(),
+        ref_hits: Vec::new(),
     }
 }

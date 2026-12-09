@@ -33,11 +33,11 @@ note); Notebook (notebook note); Notebook Card (notebook title card); Off-Clock 
 quarterly note, yearly note, all\_time); Pomodoro; Project Card; Project Note (prj
 note); Project Note Capture (project capture, project-note capture); Project Task (prj
 task); Property Card (card family); Prose Card (prose title card); Prose Note (prose
-note, article note); Record Card (record sheet); Record Note; Ref Card (reference card,
-ref title card); Ref Panel (Bob Refs, refs panel); Reference Note (ref note); Reference
-Task (ref task); Root Card (vault root card); Root Parent; Rotten Log (keep log);
-Schedule Log; Snoozed Task (snooze, snoozed row, later-today task); Stats Dash
-(dash\_stats); Stats Strip (period strip, week strip, quarter strip, year strip);
+note, article note); Record Card (record sheet); Record Link; Record Note; Ref Card
+(reference card, ref title card); Ref Panel (Bob Refs, refs panel); Reference Note (ref
+note); Reference Task (ref task); Root Card (vault root card); Root Parent; Rotten Log
+(keep log); Schedule Log; Snoozed Task (snooze, snoozed row, later-today task); Stats
+Dash (dash\_stats); Stats Strip (period strip, week strip, quarter strip, year strip);
 Successor Offer; Task Decay (decay, decay ladder, decay card, step down); Task
 Dependency Link (task dep link, dep link); Task Drawer (drawer); Task Freshness
 (freshness); Task Link (task block link); Task Mention (mention, text mention); Task

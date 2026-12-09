@@ -123,6 +123,8 @@ pub(crate) enum SpanKind {
     /// An admitted requirement's checkbox: `[`, the mark, `]`, and one
     /// following space or tab. The wire span carries the requirement depth.
     ReqMarker,
+    /// A `+stem` record-ref token in record note text or a create title.
+    RecordRef,
 }
 
 impl SpanKind {
@@ -219,6 +221,7 @@ impl SpanKind {
             Self::MergeInArrow => "merge_in_arrow",
             Self::MergeInSource => "merge_in_source",
             Self::ReqMarker => "req_marker",
+            Self::RecordRef => "record_ref",
         }
     }
 

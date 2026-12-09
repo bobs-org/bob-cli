@@ -85,6 +85,8 @@ pub(crate) fn parse_template_protocol(text: &str) -> TemplateProtocolParse {
             gmail: None,
             depth: span.depth,
             anchor: span.anchor,
+            state: span.state,
+            path: span.path.clone(),
         })
         .collect();
     TemplateProtocolParse { route, spans }
@@ -213,7 +215,7 @@ command also best-effort reads the configured vault's theme catalog and adds \
 theme refs; if the catalog is unavailable, parsing still succeeds without \
 those refs. It never writes to the vault or reads the clipboard, and takes no \
 --bob-dir. A '%c' directive still succeeds without reading the clipboard.\n\n\
-Success JSON reports `grammar: 43` for the capture-language revision while \
+Success JSON reports `grammar: 44` for the capture-language revision while \
 `schema_version` stays 1. Whole-draft `/` opens Go To Tasks, and `//` opens Go To Notes; \
 backslash queries are ordinary capture text. At an empty task-item start, `.` types `@` and \
 `\\` types `#`; `/` is not an item-start alias. An admitted requirement bullet's checkbox (`[ ] ` \
@@ -975,6 +977,8 @@ struct ParseRecord {
     source: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     album: Option<ParseAlbumMeta>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    links: Vec<super::capture_language::record_ref::RecordRefLink>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1203,6 +1207,12 @@ pub(crate) struct CaptureParseSpan {
     /// own anchor for a child-line `%c`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) anchor: Option<capture_language::ClipAnchor>,
+    /// `record_ref` resolution state. Omitted on every other span.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) state: Option<&'static str>,
+    /// Resolved record path on a `record_ref` span.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) path: Option<String>,
 }
 
 fn attach_caret_goto(
@@ -1490,6 +1500,8 @@ impl CaptureParseResult {
         stamp_req_marker_depths(&mut spans, &parse.items);
         stamp_directive_spans(&mut spans, &input);
         stamp_clip_span_anchors(&mut spans, &parse.items);
+        stamp_record_ref_spans(&mut spans, &record_plans);
+        stamp_record_ref_from_diagnostics(&mut spans, &parse.diagnostics);
         fill_span_gaps(
             &mut spans,
             capture_task_wikilinks::wikilink_task_spans(&input),
@@ -1971,6 +1983,7 @@ impl CaptureParseResult {
         });
         stamp_directive_spans(&mut spans, &input);
         stamp_clip_span_anchors(&mut spans, &parsed.items);
+        stamp_record_ref_spans(&mut spans, &mapped_record_entries);
         fill_span_gaps(
             &mut spans,
             capture_task_wikilinks::wikilink_task_spans(&masked),
@@ -2494,6 +2507,8 @@ fn wire_spans(spans: Vec<Span>) -> Vec<CaptureParseSpan> {
             gmail: None,
             depth: None,
             anchor: None,
+            state: None,
+            path: None,
         })
         .collect()
 }
@@ -2540,6 +2555,8 @@ fn fill_span_gaps(spans: &mut Vec<CaptureParseSpan>, candidates: Vec<Span>) {
                     gmail: None,
                     depth: None,
                     anchor: None,
+                    state: None,
+                    path: None,
                 });
             }
             cursor = cursor.max(end);
@@ -2569,6 +2586,8 @@ fn fill_span_gaps(spans: &mut Vec<CaptureParseSpan>, candidates: Vec<Span>) {
                 section_action: None,
                 depth: None,
                 anchor: None,
+                state: None,
+                path: None,
             });
         }
         spans.append(&mut additions);
@@ -2677,6 +2696,8 @@ fn template_spans(
                     gmail: None,
                     depth: None,
                     anchor: None,
+                    state: None,
+                    path: None,
                 });
             }
             cursor = cursor.max(placeholder.range.end);
@@ -2703,6 +2724,8 @@ fn template_spans(
                 section_action: None,
                 depth: None,
                 anchor: None,
+                state: None,
+                path: None,
             });
         }
     }
@@ -2729,6 +2752,8 @@ fn template_spans(
             section_action: None,
             depth: None,
             anchor: None,
+            state: None,
+            path: None,
         });
     }
     result.extend(analysis.placeholders.iter().map(|placeholder| {
@@ -2753,6 +2778,8 @@ fn template_spans(
             section_action: None,
             depth: None,
             anchor: None,
+            state: None,
+            path: None,
         }
     }));
     result.extend(rows.iter().flat_map(|row| {
@@ -2777,6 +2804,8 @@ fn template_spans(
             section_action: None,
             depth: None,
             anchor: None,
+            state: None,
+            path: None,
         })
     }));
     result.sort_by_key(|span| (span.start, span.end));
@@ -3446,6 +3475,7 @@ fn parse_record(
             owner: album.owner.clone(),
             breadcrumb: album.breadcrumb.clone(),
         }),
+        links: entry.links.clone(),
     }
 }
 
@@ -3593,6 +3623,54 @@ fn record_route_warning_diagnostics(
     diagnostics
 }
 
+fn stamp_record_ref_spans(
+    spans: &mut [CaptureParseSpan],
+    entries: &[super::capture_record::RecordParseEntry],
+) {
+    use super::capture_language::SpanKind;
+
+    for span in spans.iter_mut() {
+        if span.kind != SpanKind::RecordRef {
+            continue;
+        }
+        let hit = entries.iter().find_map(|entry| {
+            entry.ref_hits.iter().find(|hit| {
+                hit.token.range.0 == span.start && hit.token.range.1 == span.end
+            })
+        });
+        let Some(hit) = hit else {
+            continue;
+        };
+        span.state = Some(hit.state.as_str());
+        span.path.clone_from(&hit.path);
+        if let Some(title) = hit.title.as_ref() {
+            span.title = Some(title.clone());
+        }
+    }
+}
+
+fn stamp_record_ref_from_diagnostics(
+    spans: &mut [CaptureParseSpan],
+    diagnostics: &[Diagnostic],
+) {
+    use super::capture_language::record_ref::RecordRefState;
+    use super::capture_language::SpanKind;
+
+    for span in spans.iter_mut() {
+        if span.kind != SpanKind::RecordRef || span.state.is_some() {
+            continue;
+        }
+        let state = diagnostics.iter().find_map(|diagnostic| {
+            (diagnostic.range == Some((span.start, span.end)))
+                .then(|| RecordRefState::from_code(diagnostic.code))
+                .flatten()
+        });
+        if let Some(state) = state {
+            span.state = Some(state.as_str());
+        }
+    }
+}
+
 fn record_parse_diagnostics(
     input: &str,
     entries: &[super::capture_record::RecordParseEntry],
@@ -3603,18 +3681,35 @@ fn record_parse_diagnostics(
             && !(issue.code == "record_title"
                 && entry.intent.title.trim().is_empty())
         {
-            let rewrite = (issue.code == "record_exists")
-                .then(|| {
-                    entry.duplicate_target_stem.as_deref().and_then(|stem| {
-                        super::capture_record::create_to_update_rewrite(
-                            input,
-                            &entry.intent,
-                            &entry.record_type.dir,
-                            stem,
-                        )
+            let rewrite = if issue.code == "record_exists" {
+                entry.duplicate_target_stem.as_deref().and_then(|stem| {
+                    super::capture_record::create_to_update_rewrite(
+                        input,
+                        &entry.intent,
+                        &entry.record_type.dir,
+                        stem,
+                    )
+                })
+            } else if issue.code.starts_with("record_ref_") {
+                issue.range.as_ref().and_then(|range| {
+                    input.get(range.start..range.end).map(|raw| {
+                        DiagnosticRewrite {
+                            start: range.start,
+                            end: range.end,
+                            replacement: if let Some(rest) =
+                                raw.strip_prefix('+')
+                            {
+                                format!("\\+{rest}")
+                            } else {
+                                format!("\\{raw}")
+                            },
+                            label: "Keep as text".to_owned(),
+                        }
                     })
                 })
-                .flatten();
+            } else {
+                None
+            };
             diagnostics.push(Diagnostic {
                 severity: Severity::Error,
                 code: issue.code,
@@ -5464,7 +5559,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 43);
+        assert_eq!(value["grammar"], 44);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -5533,7 +5628,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 43);
+        assert_eq!(value["grammar"], 44);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -6392,7 +6487,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 43);
+        assert_eq!(value["grammar"], 44);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

@@ -140,6 +140,7 @@ pub(super) fn plan_notebook_create_item(
         body: seed.clone(),
         markdown: plan.contents.clone(),
         lines: Vec::new(),
+        links: Vec::new(),
     };
     let summary = super::notebook_note::NotebookSummary {
         route: plan.stem.clone(),

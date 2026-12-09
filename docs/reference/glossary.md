@@ -1289,6 +1289,14 @@ Source mode keeps native YAML, and the File Properties sidebar stays native.
 See `docs/reference/plugins/record-card.md` and
 `docs/reference/plugins/property-editor.md`.
 
+### Record Link {#record-link}
+
+A resolved same-album link from one [Record Note](#record-note) to a distinct sibling record in
+that [Album Note](#album-note)'s folder. Capture writes it from `+stem` on record note text as
+`[[<album>/<stem>|<Title>]]`. The album note, `tracks/**`, and nested files are not
+records, so they are not Record Link targets. See `docs/records.md` and
+[On A Record Note, `+` Names A Sibling Record](../develop/decisions.md#record-plus-names-a-sibling).
+
 ### Record Note {#record-note}
 
 A durable item in an [Album Note](#album-note)'s folder, with frontmatter `type: "[[record]]"`
@@ -1298,7 +1306,9 @@ notes. The album's generated index catalogs its record notes. Album sync maintai
 Bob-owned walk line on each record's first body line; the walk follows the album's title order, or with `walk_by` set, the field's choice groups in outline pre-order (declared order when the field has no parents), so `[n` / `]n` finish a group before entering the next and `[N` / `]N` jump between group heads; the position count is rendered live and never
 stored. Capture can create or update one with `@album/` or `@album/<stem>`;
 `bob records new|update` writes the same record-note format and `bob records check`
-validates it. Record notes are not notebooks,
+validates it. On record note text, `+stem` names a sibling record in the same album
+and expands to a [Record Link](#record-link) (`[[<album>/<stem>|<Title>]]`); see
+[On A Record Note, `+` Names A Sibling Record](../develop/decisions.md#record-plus-names-a-sibling). Record notes are not notebooks,
 references, or tasks. See `docs/records.md`.
 
 ### Ref Card {#ref-card}

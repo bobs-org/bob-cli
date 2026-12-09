@@ -1330,6 +1330,9 @@ pub(super) struct NoteFileJson {
     pub(super) markdown: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) lines: Vec<BlockLineJson>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) links:
+        Vec<crate::native::capture_language::record_ref::RecordRefLink>,
 }
 
 /// One schema property on a planned record file.
@@ -1368,6 +1371,9 @@ pub(super) struct RecordNoteSummary {
     pub(super) source: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) album: Option<RecordAlbumJson>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) links:
+        Vec<crate::native::capture_language::record_ref::RecordRefLink>,
     #[serde(skip)]
     pub(super) markdown: String,
     #[serde(skip)]
@@ -8337,6 +8343,13 @@ fn print_human_record_note_success(
         if !record.markdown.ends_with('\n') {
             println!();
         }
+        if let Some(copy) =
+            crate::native::capture_language::record_ref::links_success_copy(
+                &record.links,
+            )
+        {
+            println!("{copy}");
+        }
         return;
     }
     if updating {
@@ -8365,6 +8378,13 @@ fn print_human_record_note_success(
     if record.notes > 0 {
         let word = if record.notes == 1 { "note" } else { "notes" };
         println!("  {}", styler.dim(&format!("{} {word}", record.notes)));
+    }
+    if let Some(copy) =
+        crate::native::capture_language::record_ref::links_success_copy(
+            &record.links,
+        )
+    {
+        println!("  {copy}");
     }
 }
 

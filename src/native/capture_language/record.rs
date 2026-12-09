@@ -1585,7 +1585,7 @@ fn refuse_record_markers(
             return Some(unsupported(marker, Some(range)));
         }
     }
-    None
+    super::record_ref::first_lexer_refusal(source, claim)
 }
 
 /// `#hide` is prose on a record note line, not a task-type marker. Keep the
@@ -1860,10 +1860,8 @@ fn classify_region_token(token: &str) -> Option<String> {
     {
         return marker(token);
     }
-    // `+` task selectors and session adjust/shift operators.
-    if token.starts_with('+') && token.len() > 1 {
-        return marker(token);
-    }
+    // `+stem` record refs are claimed by `record_ref`; non-ref `+`
+    // tokens (`+1`, `C++`, a lone `+`) stay prose.
     // `=` session starts.
     if token.starts_with('=') && token.len() > 1 {
         return marker(token);
@@ -2113,6 +2111,7 @@ fn item_has_keyless_first_level_bullet(item: &CaptureItem<'_>) -> bool {
 pub(crate) fn editor_view_for_claim(
     claim: &RecordClaim,
     has_keyless_bullet: bool,
+    source: &str,
 ) -> RecordEditorView {
     match claim {
         RecordClaim::Note(intent) => {
@@ -2129,6 +2128,7 @@ pub(crate) fn editor_view_for_claim(
                 key: None,
                 section_action: None,
             }];
+            spans.extend(super::record_ref::record_ref_spans(source, intent));
             if let Some((start, end)) = intent.clip_range {
                 spans.push(record_clip_span(start, end));
             }
@@ -2247,12 +2247,8 @@ pub(crate) fn editor_view_for_claim(
                     diagnostics: Vec::new(),
                 };
             }
-            RecordEditorView {
-                mode: EditorMode::RecordNote,
-                body: String::new(),
-                route: None,
-                needs: Vec::new(),
-                spans: if *code == "empty_drawer_bullet" {
+            let (spans, rewrite) = if *code == "empty_drawer_bullet" {
+                (
                     span.map(|(start, end)| {
                         vec![
                             Span {
@@ -2284,17 +2280,27 @@ pub(crate) fn editor_view_for_claim(
                             },
                         ]
                     })
-                    .unwrap_or_default()
-                } else {
-                    Vec::new()
-                },
+                    .unwrap_or_default(),
+                    None,
+                )
+            } else if code.starts_with("record_ref_") {
+                super::record_ref::refusal_editor_bits(source, *span)
+            } else {
+                (Vec::new(), None)
+            };
+            RecordEditorView {
+                mode: EditorMode::RecordNote,
+                body: String::new(),
+                route: None,
+                needs: Vec::new(),
+                spans,
                 clip_sites: Vec::new(),
                 diagnostics: vec![Diagnostic {
                     severity: Severity::Error,
                     code,
                     message: message.clone(),
                     range: *span,
-                    rewrite: None,
+                    rewrite,
                 }],
             }
         }
@@ -2310,5 +2316,5 @@ pub(crate) fn claim_editor_record(
 ) -> Option<RecordEditorView> {
     let claim = classify_record_item(item, options.record_policy)?;
     let has_keyless = item_has_keyless_first_level_bullet(item);
-    Some(editor_view_for_claim(&claim, has_keyless))
+    Some(editor_view_for_claim(&claim, has_keyless, item.source))
 }
