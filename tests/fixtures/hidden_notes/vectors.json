@@ -56,9 +56,9 @@
       "hidden": 0
     },
     {
-      "name": "note nested under a task remains independently hideable",
-      "input": "- [ ] #task Owner\n  - #hide nested note\n    - nested detail\n  - visible task note\n",
-      "output": "- [ ] #task Owner\n  - visible task note\n",
+      "name": "notes nested under a task stay with the task block",
+      "input": "- [ ] #task Owner\n  - #hide nested note\n    - nested detail\n  - visible task note\n- #hide note after the task block\n",
+      "output": "- [ ] #task Owner\n  - #hide nested note\n    - nested detail\n  - visible task note\n",
       "hidden": 1
     },
     {

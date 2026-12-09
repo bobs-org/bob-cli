@@ -601,26 +601,42 @@ fn marker_families_refuse_outside_field_values() {
 
 #[test]
 fn hide_is_accepted_only_as_a_whole_tag_on_record_note_lines() {
-    for raw in [
-        "@eat/ Ramen\n- Good broth #hide",
-        "@eat/ Ramen\n- Good broth\n  - Why: #hide",
-    ] {
-        let parsed =
-            strict(raw).expect("#hide is note text on record note lines");
-        let CaptureKind::RecordNote { intent } = parsed.kind else {
-            panic!("not a record note: {parsed:?}");
-        };
-        assert!(intent.notes[0].lines[0].text.contains("#hide"));
-    }
+    let parsed = strict("@eat/ Ramen\n- Good broth #hide")
+        .expect("#hide is note text on record note lines");
+    let CaptureKind::RecordNote { intent } = parsed.kind else {
+        panic!("not a record note: {parsed:?}");
+    };
+    assert_eq!(intent.notes[0].lines[0].text, "Good broth #hide");
+
+    let nested = strict("@eat/ Ramen\n- Good broth\n  - Why: #hide")
+        .expect("#hide is note text on nested record note lines");
+    let CaptureKind::RecordNote { intent } = nested.kind else {
+        panic!("not a record note: {nested:?}");
+    };
+    assert_eq!(intent.notes[0].lines[0].text, "Good broth");
+    assert_eq!(intent.notes[0].lines[0].children[0].text, "Why: #hide");
 
     for raw in [
         "@eat/ #hide Ramen",
         "@eat/ Ramen\n- Good broth #hidden",
-        "@eat/ Ramen\n- Good broth #hide/x",
         "@eat/ Ramen\n- Good broth #hide-x",
     ] {
         let error = strict(raw).expect_err("other task markers still refuse");
         assert!(error.contains("task marker"), "{raw}: {error}");
+    }
+
+    // A slash-suffixed hash is never a type marker, so `#hide/x` (like
+    // `#health/x`) was already literal note text; it is not the hide tag.
+    for raw in [
+        "@eat/ Ramen\n- Good broth #hide/x",
+        "@eat/ Ramen\n- Good broth #health/x",
+    ] {
+        let parsed =
+            strict(raw).unwrap_or_else(|error| panic!("{raw}: {error}"));
+        let CaptureKind::RecordNote { intent } = parsed.kind else {
+            panic!("not a record note: {parsed:?}");
+        };
+        assert!(intent.notes[0].lines[0].text.ends_with("/x"), "{raw}");
     }
 
     let escaped = strict("@eat/ Ramen\n- Literal \\#hide")
@@ -652,7 +668,7 @@ fn record_hide_note_tags_are_not_task_type_spans_or_completions() {
 
     let update = strict("@eat/ramen_nagi\n- Keep this #hide")
         .expect("record update note accepts #hide");
-    let CaptureKind::RecordNote { intent } = update.kind else {
+    let CaptureKind::RecordUpdate { intent } = update.kind else {
         panic!("not a record update: {update:?}");
     };
     assert_eq!(intent.action, super::super::record::RecordAction::Update);

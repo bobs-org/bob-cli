@@ -113,6 +113,13 @@ pub(crate) fn strip_hidden_notes(raw: &str) -> HiddenNotes {
             index += 1;
             continue;
         };
+        if contains_tag(item.text, TASK_TAG) {
+            // A `#task` line owns its block (task anatomy). Its note bullets
+            // are task notes, where `#hide` keeps its task-side meaning, so
+            // nothing nested under the task hides here.
+            index = subtree_end(&logical_lines, index, item.indentation);
+            continue;
+        }
         if !marker_line_hides_masked(item.text) {
             index += 1;
             continue;
