@@ -512,6 +512,7 @@ fn plan_classic_promotion(
         &stayed_source_ids,
         &id_map,
     );
+
     let dest_skeleton = replace_owner_with_fragment(
         &birth_plan.project_contents,
         &repaired_fragment.contents,
@@ -523,25 +524,7 @@ fn plan_classic_promotion(
     if settled.changed {
         dest_contents = settled.contents;
     }
-    let settled_lines: Vec<&str> =
-        dest_contents.split_inclusive('\n').collect();
-    let owner_line = settled_lines
-        .iter()
-        .position(|line| {
-            let logical = line.trim_end_matches(['\r', '\n']);
-            let trimmed = logical.trim_start();
-            trimmed.contains("#prj") && trimmed.ends_with("^prj")
-        })
-        .ok_or_else(|| {
-            refusal(
-                "parent_mismatch",
-                "settled book project is missing its ^prj owner",
-                Some("retry the overwrite"),
-            )
-        })?;
-    let expected_subtree = settled_lines
-        [owner_line..task_subtree_end(&settled_lines, owner_line)]
-        .concat();
+    let expected_subtree = planned_project_owner_subtree(&dest_contents)?;
 
     let mut originals = notes.clone();
     originals.insert(source_path.clone(), source_contents.clone());
@@ -1025,6 +1008,26 @@ fn replace_owner_with_fragment(
         }
     }
     Ok(out)
+}
+
+fn planned_project_owner_subtree(
+    project_contents: &str,
+) -> Result<String, OverwriteRefusal> {
+    let lines: Vec<&str> = project_contents.split_inclusive('\n').collect();
+    let owner_line = lines.iter().position(|line| {
+        let logical = line.trim_end_matches(['\r', '\n']);
+        let trimmed = logical.trim_start();
+        trimmed.contains("^prj") && trimmed.contains("#prj")
+    });
+    let Some(owner_line) = owner_line else {
+        return Err(refusal(
+            "parent_mismatch",
+            "book project postimage is missing its ^prj owner",
+            Some("retry the overwrite"),
+        ));
+    };
+    let end = task_subtree_end(&lines, owner_line);
+    Ok(lines[owner_line..end].concat())
 }
 
 fn apply_ref_note_overlay(

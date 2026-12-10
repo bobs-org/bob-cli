@@ -205,6 +205,7 @@ fn execute_with_sync_and_session(
             .as_ref()
             .map(|book| book.created_timestamp.clone());
     }
+    stable_request.replacement_title = Some(staged.marker.title.clone());
     let request = &stable_request;
     if initial.annotated.is_some() && !session.coordinates() {
         return Err(CommandError::new(
@@ -265,7 +266,7 @@ fn execute_with_sync_and_session(
     }
     ensure_staged_audio_is_preflighted(request, &locked, &staged)?;
     ensure_staged_store_is_preflighted(request, &locked, &staged)?;
-    stage_book_parent_hint(&locked, &mut staged)?;
+    stage_book_parent_hint(initial, &mut staged)?;
 
     let base_head = reference_mutation::git_head(&config.bob_dir, &child_env)
         .map_err(|error| {
@@ -361,9 +362,30 @@ fn stage_book_parent_hint(
     let marker = marker::read_pdf_marker(&staged.private_pdf)?;
     let projection =
         marker::parse_marker_with_normalization(&marker.contents)?.projection;
-    ensure_marker_matches(&projection, &staged.marker)?;
-
     let parent = book.final_parent_route();
+    let actual_parent = projection
+        .get(FIELD_PARENT)
+        .and_then(MarkerValue::as_string);
+    let matches_staged_parent =
+        match (actual_parent, staged.marker.parent.as_deref()) {
+            (None, None) => true,
+            (Some(actual), Some(expected)) => {
+                normalize_route(actual) == normalize_route(expected)
+            }
+            _ => false,
+        };
+    let matches_final_parent = actual_parent.is_some_and(|actual| {
+        normalize_route(actual) == normalize_route(parent)
+    });
+    if !matches_staged_parent && !matches_final_parent {
+        return Err(CommandError::new(
+            "staged PDF parent does not match the selected or promoted parent",
+        ));
+    }
+    let mut expected = staged.marker.clone();
+    expected.parent = actual_parent.map(str::to_string);
+    ensure_marker_matches(&projection, &expected)?;
+
     let parent_projection =
         super::super::projection::marker_projection_with_parent_hint(
             &projection,
@@ -1269,7 +1291,11 @@ fn validate_staged_metadata(
         .or(initial.parent.as_deref());
     if expected_parent.is_some_and(|parent| {
         staged.marker.parent.as_deref().is_none_or(|staged_parent| {
-            normalize_route(parent) != normalize_route(staged_parent)
+            let staged_route = normalize_route(staged_parent);
+            normalize_route(parent) != staged_route
+                && initial.book.as_ref().is_none_or(|book| {
+                    normalize_route(book.final_parent_route()) != staged_route
+                })
         })
     }) {
         return Err(CommandError::new(
@@ -1677,16 +1703,6 @@ fn apply_and_verify(
             Some(ReadingTaskAction::NoWrite)
         )
     {
-        #[cfg(test)]
-        eprintln!(
-            "overwrite verification debug: note={} action={} marker_write={} reading={:?} located={:?} note_exists={}",
-            verification.note_path.display(),
-            verification.stable_note_action,
-            verification.marker_write_needed,
-            verification.reading_task_plan,
-            verification.reading_located,
-            verification.note.exists(),
-        );
         return Err(CommandError::new(
             "second dry-run single-PDF sync was not a no-op",
         ));
@@ -3711,7 +3727,7 @@ mod tests {
         .expect("daily link");
         fs::write(
             fixture.vault.join("scratch.md"),
-            "# Scratch\n\nMention [[sase#^ref-report]].\n\n```\n[[sase#^ref-report]]\n```\n",
+            "# Scratch\n\nMention [[sase#^ref-report]].\n\n```\nliteral [[sase#^ref-report]]\n```\n",
         )
         .expect("external links");
         git(&fixture.vault, &["add", "-A"]);

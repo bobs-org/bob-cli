@@ -2140,6 +2140,7 @@ fn overwrite_request(
         replacement_audio_path,
         explicit_status: options.explicit_status.clone(),
         explicit_title: options.title.clone(),
+        replacement_title: None,
         dry_run: options.dry_run,
         planned_source_store: None,
         clear_source_markdown: false,

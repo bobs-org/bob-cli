@@ -54,6 +54,8 @@ pub(super) struct OverwriteRequest {
     pub(super) explicit_status: Option<String>,
     /// Optional explicit title. Otherwise the staged source title wins.
     pub(super) explicit_title: Option<String>,
+    /// Staged source title carried into the locked book overlay plan.
+    pub(super) replacement_title: Option<String>,
     /// Dry runs may render an annotated archive preview on any host. Real
     /// annotated execution is gated by macOS file coordination in preflight.
     pub(super) dry_run: bool,
@@ -786,7 +788,11 @@ pub(super) fn prepare(
             config,
             &book::OverlayInput {
                 stem,
-                title: &title,
+                title: request
+                    .replacement_title
+                    .as_deref()
+                    .or(request.explicit_title.as_deref())
+                    .unwrap_or(&title),
                 ref_type: &ref_type,
                 note_path: &row.path,
                 note_contents: &note_contents,
