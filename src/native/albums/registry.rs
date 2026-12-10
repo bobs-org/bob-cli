@@ -17,7 +17,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Read,
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
 };
 
@@ -516,30 +516,17 @@ fn confined_target_resolution(stem: &str, message: &str) -> RouteResolution {
 fn read_frontmatter_head(path: &Path) -> Result<String, std::io::Error> {
     #[cfg(test)]
     FRONTMATTER_HEAD_READS.with(|reads| reads.set(reads.get() + 1));
-    let mut file = fs::File::open(path)?;
+    let mut file = BufReader::new(fs::File::open(path)?);
     let mut head = Vec::new();
     let mut line = Vec::new();
     let mut first_line = true;
-    let mut byte = [0u8; 1];
     loop {
-        if file.read(&mut byte)? == 0 {
-            if !line.is_empty() {
-                if line.last() == Some(&b'\r') {
-                    line.pop();
-                }
-                let opening = first_line;
-                let is_delimiter = line == b"---";
-                head.extend_from_slice(&line);
-                head.push(b'\n');
-                if (opening && !is_delimiter) || (!opening && is_delimiter) {
-                    break;
-                }
-            }
+        line.clear();
+        if file.read_until(b'\n', &mut line)? == 0 {
             break;
         }
-        if byte[0] != b'\n' {
-            line.push(byte[0]);
-            continue;
+        if line.last() == Some(&b'\n') {
+            line.pop();
         }
         if line.last() == Some(&b'\r') {
             line.pop();
@@ -549,7 +536,6 @@ fn read_frontmatter_head(path: &Path) -> Result<String, std::io::Error> {
         let is_delimiter = line == b"---";
         head.extend_from_slice(&line);
         head.push(b'\n');
-        line.clear();
         if (opening && !is_delimiter) || (!opening && is_delimiter) {
             break;
         }
