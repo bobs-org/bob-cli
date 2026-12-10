@@ -7910,11 +7910,14 @@ no `,` continuation alias.
 With the caret on a mid-line `#` in record note text, `record_tag` offers
 only the `#hide` utility row while the query prefixes `hide` without being
 exactly `hide`; every other query is an empty success with no task-type rows
-and no unique-prefix expansion. Create titles and field values open nothing.
-A first-level `- #` keeps the drawer menu until record sections land. A caret
-anywhere else in a claimed record item is an empty success and never falls
-through to `task_parent`, `task_type`, or the drawer probe; a broken album
-route returns the album diagnostic instead.
+and no unique-prefix expansion. Create titles and non-link field values open
+nothing; a link-list value such as `companions:: [[k` keeps its `record_value`
+menu. A first-level `- #` opens the record section menu. In record note text,
+`[[` note, heading, and block wikilinks and `((` Task Wikilinks keep
+completing through their normal editor-assist paths. Other unclaimed positions
+inside a claimed record item are empty successes and never fall through to
+`task_parent`, `task_type`, or the drawer probe; a broken album route returns
+the album diagnostic instead.
 
 Update field rows and named-value responses use the target note's snapshot.
 Field candidates may include a `current` display, and value responses include

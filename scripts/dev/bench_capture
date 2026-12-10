@@ -123,7 +123,9 @@ LANES = (
     CaptureLane("complete-star", "complete", "star"),
     CaptureLane("complete-wikilink-task", "complete", sigil="(("),
     CaptureLane("complete-wikilink-note", "complete", sigil="[["),
+    CaptureLane("complete-wikilink-note-query", "complete", sigil="[[d"),
     CaptureLane("complete-record-ref", "complete", "record_plus"),
+    CaptureLane("complete-record-wikilink-note", "complete", "record_wikilink"),
     CaptureLane("rewrite-alias", "rewrite", "rewrite"),
     CaptureLane("rewrite-record-comma", "rewrite", "record_comma"),
     CaptureLane("dry-run-plain", "dry-run", "plain"),
@@ -180,6 +182,7 @@ class DiscoveredDrafts:
     pomodoro_name: str
     record_comma: str
     record_plus: str
+    record_wikilink: str
 
 
 def percentile(values: Sequence[float], quantile: float) -> float:
@@ -360,6 +363,17 @@ def first_link(rows: Sequence[dict]) -> Optional[Tuple[str, str, str]]:
             if f"+{block_id}" in token or f":{block_id}" in token:
                 return route, block_id, token
         return route, block_id, f"@{route}+{block_id}"
+    return None
+
+
+def first_record_note_route(vault: Path, record_route: str) -> Optional[str]:
+    """Pick an existing note inside a record album for record-note lanes."""
+    album = vault / record_route
+    if not album.is_dir():
+        return None
+    for note in sorted(album.glob("*.md")):
+        if note.is_file() and not note.name.startswith("."):
+            return note.relative_to(vault).with_suffix("").as_posix()
     return None
 
 
@@ -570,7 +584,7 @@ def lane_needs(lane: CaptureLane) -> Tuple[str, ...]:
         return ("route", "block_id")
     if lane.draft_attr == "goto":
         return ("goto",)
-    if lane.draft_attr in ("record_comma", "record_plus"):
+    if lane.draft_attr in ("record_comma", "record_plus", "record_wikilink"):
         return ("record_note",)
     return ()
 
@@ -593,6 +607,7 @@ def discover_drafts(
     field_key = ""
     record_comma = ""
     record_plus = ""
+    record_wikilink = ""
 
     def load_payload(draft: str) -> dict:
         result, _ = complete(
@@ -643,8 +658,11 @@ def discover_drafts(
             "",
         )
         if record_route:
-            record_comma = f"@{record_route}/x\n- note ,"
-            record_plus = f"@{record_route}/x\n- note +"
+            note_route = first_record_note_route(vault, record_route)
+            if note_route:
+                record_comma = f"@{note_route}\n- note ,"
+                record_plus = f"@{note_route}\n- note +"
+                record_wikilink = f"@{note_route}\n- note [[d"
     if "type_name" in needed:
         type_name = first_string(load("#"), "replacement", "key", "name") or ""
         if type_name.startswith("#"):
@@ -685,7 +703,7 @@ def discover_drafts(
     if "field_key" in needed and not field_key:
         missing.append("record route from capture-complete @")
     if "record_note" in needed and not record_comma:
-        missing.append("record album from capture-complete @")
+        missing.append("existing record note in an album from capture-complete @")
     if missing:
         raise BenchError(
             "could not discover vault-specific capture ids ("
@@ -715,6 +733,7 @@ def discover_drafts(
         pomodoro_name=pomodoro_name,
         record_comma=record_comma,
         record_plus=record_plus,
+        record_wikilink=record_wikilink,
     )
 
 
@@ -761,7 +780,8 @@ def build_parser() -> argparse.ArgumentParser:
             "complete-eq, complete-plus, complete-colon, complete-slash, "
             "complete-at, complete-field-key, complete-caret, complete-amp, complete-tilde, "
             "complete-bang, complete-star, complete-wikilink-task, "
-            "complete-wikilink-note, complete-record-ref, rewrite-alias, "
+            "complete-wikilink-note, complete-wikilink-note-query, "
+            "complete-record-ref, complete-record-wikilink-note, rewrite-alias, "
             "rewrite-record-comma, dry-run-plain, "
             "dry-run-routed, dry-run-typed, dry-run-start, dry-run-link, "
             "capture-related, capture-targets, parse-after-commit. "
@@ -769,7 +789,9 @@ def build_parser() -> argparse.ArgumentParser:
             "complete-slash uses `/` or `\\` depending on which still opens "
             "task_goto. complete-star uses 'buy milk *' because a bare `*` is "
             "not completable. complete-record-ref times `+` on a record note "
-            "in the first record album; rewrite-record-comma times the comma "
+            "in the first record album; complete-record-wikilink-note times "
+            "`[[d` on that note for comparison with complete-wikilink-note-query. "
+            "rewrite-record-comma times the comma "
             "alias on that same note. "
             "parse-after-commit deletes only the private copy of the drawer and "
             "relation caches. --cold empties a private per-binary Bob CLI cache "
@@ -904,6 +926,7 @@ def result_object(
             "pomodoro_name": drafts.pomodoro_name,
             "record_comma": drafts.record_comma,
             "record_plus": drafts.record_plus,
+            "record_wikilink": drafts.record_wikilink,
         },
         "lanes": lanes,
     }

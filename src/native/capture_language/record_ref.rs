@@ -514,9 +514,10 @@ pub(crate) fn first_resolution_refusal(
 /// completion claims run as usual. Returns `Some` for any caret inside a
 /// claimed record item (except a first-level bullet-start `#`/`/`, which
 /// stays with the drawer probe until record-section-bullets): `Ref` for a
-/// `+` ref token, `Tag` for a mid-line `#` token, and `NoMenu` for anything
-/// else in record note text, titles, and field values so the wrong menus
-/// (task-type, `/`, `=` relations, task-parent) never open there.
+/// `+` ref token, `Tag` for a mid-line `#` token, `EditorAssist` for an
+/// existing editor-assist field in record note text, and `NoMenu` for
+/// anything else in record note text, titles, and field values so the wrong
+/// menus (task-type, `/`, `=` relations, task-parent) never open there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RecordCompletionClaim {
     Section {
@@ -533,6 +534,10 @@ pub(crate) enum RecordCompletionClaim {
         query: String,
         replacement: (usize, usize),
     },
+    /// An existing non-record editor assist (currently `[[` or `((`)
+    /// owns this caret. The caller must let the normal editor-assist path
+    /// answer instead of returning the record's empty success.
+    EditorAssist,
     NoMenu,
 }
 
@@ -540,6 +545,7 @@ pub(crate) fn record_completion_at(
     raw_text: &str,
     cursor: usize,
     policy: Option<&super::record::RecordRoutePolicy>,
+    editor_assist: bool,
 ) -> Option<RecordCompletionClaim> {
     let policy = policy?;
     if cursor > raw_text.len() || !raw_text.is_char_boundary(cursor) {
@@ -695,6 +701,9 @@ pub(crate) fn record_completion_at(
     if let Some((query, replacement)) = hash_token_at(raw_text, cursor, &intent)
     {
         return Some(RecordCompletionClaim::Tag { query, replacement });
+    }
+    if editor_assist {
+        return Some(RecordCompletionClaim::EditorAssist);
     }
     // Anything else inside a claimed record item never falls through to the
     // task menus: note text gaps, create titles, and field bullets are all

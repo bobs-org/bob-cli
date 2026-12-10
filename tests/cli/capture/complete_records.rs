@@ -115,6 +115,23 @@ fn fixture() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
     (temp, vault, config)
 }
 
+fn record_wikilink_fixture() -> (TempDir, std::path::PathBuf, std::path::PathBuf)
+{
+    let (temp, vault, config) = fixture();
+    write_toggle_task_settings(&vault);
+    write_file(
+        &vault.join("dev.md"),
+        concat!(
+            "# Development\n",
+            "## Guide\n",
+            "- [ ] #task Write guide ^guide\n",
+            "- [ ] #task Plan work\n",
+        ),
+    );
+    write_file(&vault.join("kelly.md"), "# Kelly\n");
+    (temp, vault, config)
+}
+
 fn complete(
     vault: &Path,
     config: &Path,
@@ -805,4 +822,147 @@ fn record_note_gap_is_empty_and_stale_safe() {
         json["context"].is_null() || json["context"] == "record_tag",
         "{json}"
     );
+}
+
+#[test]
+fn record_note_text_keeps_wikilink_completion_for_create_and_update() {
+    let (_temp, vault, config) = record_wikilink_fixture();
+    let drafts = [
+        ("create", "Ramen Nagi @eat/\n- See [[d"),
+        ("update", "@eat/nagi\n- See [[d"),
+    ];
+    for (action, draft) in drafts {
+        let output = complete(&vault, &config, draft.len(), draft, &[]);
+        assert_success(&output);
+        let json = json_output(&output);
+        assert_eq!(json["context"], "wikilink_note", "{action}: {json}");
+        assert!(
+            json["candidates"].as_array().unwrap().iter().any(|row| {
+                row["path"] == "dev.md" && row["replacement"] == "dev]]"
+            }),
+            "{action}: {json}"
+        );
+
+        let heading = format!(
+            "{draft_prefix}\n- See [[dev#",
+            draft_prefix = match action {
+                "create" => "Ramen Nagi @eat/",
+                _ => "@eat/nagi",
+            }
+        );
+        let output = complete(&vault, &config, heading.len(), &heading, &[]);
+        assert_success(&output);
+        let json = json_output(&output);
+        assert_eq!(json["context"], "wikilink_heading", "{action}: {json}");
+        assert!(
+            json["candidates"].as_array().unwrap().iter().any(|row| {
+                row["path"] == "dev.md" && row["heading"] == "Guide"
+            }),
+            "{action}: {json}"
+        );
+
+        let task = format!(
+            "{draft_prefix}\n- See ((",
+            draft_prefix = match action {
+                "create" => "Ramen Nagi @eat/",
+                _ => "@eat/nagi",
+            }
+        );
+        let output =
+            complete(&vault, &config, task.len(), &task, &["--all-tasks"]);
+        assert_success(&output);
+        let json = json_output(&output);
+        assert_eq!(json["context"], "wikilink_task", "{action}: {json}");
+        let rows = json["candidates"].as_array().expect("task rows");
+        assert!(
+            rows.iter().any(|row| {
+                row["text"] == "Write guide"
+                    && row["replacement"] == "[[dev#^guide]]"
+                    && row["requires_block_id"] == false
+            }),
+            "{action}: {json}"
+        );
+        assert!(
+            rows.iter().any(|row| {
+                row["text"] == "Plan work" && row["requires_block_id"] == true
+            }),
+            "{action}: {json}"
+        );
+
+        let plus = format!(
+            "{draft_prefix}\n- See +",
+            draft_prefix = match action {
+                "create" => "Ramen Nagi @eat/",
+                _ => "@eat/nagi",
+            }
+        );
+        let output = complete(&vault, &config, plus.len(), &plus, &[]);
+        assert_success(&output);
+        let json = json_output(&output);
+        assert_eq!(json["context"], "record_ref", "{action}: {json}");
+        assert_eq!(json["initial_selection"], "none", "{action}: {json}");
+
+        let tag = format!(
+            "{draft_prefix}\n- See #hi",
+            draft_prefix = match action {
+                "create" => "Ramen Nagi @eat/",
+                _ => "@eat/nagi",
+            }
+        );
+        let output = complete(&vault, &config, tag.len(), &tag, &[]);
+        assert_success(&output);
+        assert_eq!(json_output(&output)["context"], "record_tag", "{action}");
+
+        let section = format!(
+            "{draft_prefix}\n- #",
+            draft_prefix = match action {
+                "create" => "Ramen Nagi @eat/",
+                _ => "@eat/nagi",
+            }
+        );
+        let output = complete(&vault, &config, section.len(), &section, &[]);
+        assert_success(&output);
+        assert_eq!(
+            json_output(&output)["context"],
+            "record_section",
+            "{action}"
+        );
+
+        let gap = format!(
+            "{draft_prefix}\n- plain note",
+            draft_prefix = match action {
+                "create" => "Ramen Nagi @eat/",
+                _ => "@eat/nagi",
+            }
+        );
+        let output = complete(&vault, &config, gap.len(), &gap, &[]);
+        assert_success(&output);
+        let json = json_output(&output);
+        assert!(json["context"].is_null(), "{action}: {json}");
+        assert!(
+            json["candidates"].as_array().unwrap().is_empty(),
+            "{action}: {json}"
+        );
+
+        let title = "Ramen [[d @eat/";
+        let output = complete(&vault, &config, "Ramen [[d".len(), title, &[]);
+        assert_success(&output);
+        let json = json_output(&output);
+        assert!(json["context"].is_null(), "{action}: {json}");
+        assert!(
+            json["candidates"].as_array().unwrap().is_empty(),
+            "{action}: {json}"
+        );
+
+        let field = format!(
+            "{draft_prefix}\n- companions:: [[k",
+            draft_prefix = match action {
+                "create" => "Ramen Nagi @eat/",
+                _ => "@eat/nagi",
+            }
+        );
+        let output = complete(&vault, &config, field.len(), &field, &[]);
+        assert_success(&output);
+        assert_eq!(json_output(&output)["context"], "record_value", "{action}");
+    }
 }

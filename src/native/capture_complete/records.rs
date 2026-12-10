@@ -201,6 +201,24 @@ impl<'a> Session<'a> {
         Some(result)
     }
 
+    /// Wikilink field lexers live beside completion discovery rather than in
+    /// the capture-language lexer. Pass only their lexical ownership into the
+    /// record claim; candidate lookup remains in the engine's normal path.
+    fn editor_assist_at(&self) -> bool {
+        let raw = self.request.raw_text;
+        let cursor = self.request.cursor;
+        crate::native::capture_links::completion_field_at(
+            raw,
+            cursor,
+            String::new(),
+        )
+        .is_some()
+            || crate::native::capture_task_wikilinks::completion_field_at(
+                raw, cursor, "",
+            )
+            .is_some()
+    }
+
     fn complete(
         &mut self,
     ) -> Result<Option<CaptureCompleteResult>, CompleteError> {
@@ -260,6 +278,7 @@ impl<'a> Session<'a> {
                 self.request.raw_text,
                 self.request.cursor,
                 Some(&self.policy),
+                self.editor_assist_at(),
             ) {
                 None => {}
                 Some(capture_language::RecordCompletionClaim::Ref {
@@ -298,6 +317,10 @@ impl<'a> Session<'a> {
                     set_files_opened(self.catalog.files_opened());
                     return Ok(Some(result));
                 }
+                Some(capture_language::RecordCompletionClaim::EditorAssist) => {
+                    set_files_opened(self.catalog.files_opened());
+                    return Ok(None);
+                }
                 Some(capture_language::RecordCompletionClaim::NoMenu) => {
                     if let Some(result) = self.route_diagnostic_result() {
                         set_files_opened(self.catalog.files_opened());
@@ -320,6 +343,7 @@ impl<'a> Session<'a> {
             self.request.raw_text,
             self.request.cursor,
             Some(&self.policy),
+            self.editor_assist_at(),
         ) {
             None => None,
             Some(capture_language::RecordCompletionClaim::Ref { .. }) => {
@@ -408,6 +432,7 @@ impl<'a> Session<'a> {
                 result.query = Some(String::new());
                 Some(result)
             }
+            Some(capture_language::RecordCompletionClaim::EditorAssist) => None,
         }
     }
 

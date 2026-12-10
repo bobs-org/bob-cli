@@ -224,11 +224,18 @@ class BenchCaptureTests(unittest.TestCase):
         with self.assertRaises(bench_capture.BenchError):
             bench_capture.selected_lanes(["not-a-lane"])
         selected = bench_capture.selected_lanes(
-            ["rewrite-record-comma,complete-record-ref"]
+            [
+                "rewrite-record-comma,complete-record-ref,"
+                "complete-record-wikilink-note"
+            ]
         )
         self.assertEqual(
             [lane.name for lane in selected],
-            ["complete-record-ref", "rewrite-record-comma"],
+            [
+                "complete-record-ref",
+                "complete-record-wikilink-note",
+                "rewrite-record-comma",
+            ],
         )
 
     def test_help_is_available_without_a_vault(self):
@@ -249,6 +256,8 @@ class BenchCaptureTests(unittest.TestCase):
         self.assertRegex(result.stdout, r"complete-field-\s*key")
         self.assertIn("rewrite-record-comma", help_text)
         self.assertRegex(result.stdout, r"complete-record-\s*ref")
+        self.assertIn("complete-record-wikilink-note", help_text)
+        self.assertRegex(result.stdout, r"complete-wikilink-note-\s*query")
         self.assertIn("DATE and BOB_NOW are unset", help_text)
 
     def test_status_change_reports_the_command_that_caused_it(self):
@@ -297,6 +306,8 @@ class BenchCaptureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             vault = self.make_vault(root)
+            (vault / "eat").mkdir()
+            (vault / "eat" / "first.md").write_text("note\n", encoding="utf-8")
             home = root / "home"
             home_cache = home / ".cache" / "bob-cli"
             home_cache.mkdir(parents=True)
@@ -323,7 +334,7 @@ class BenchCaptureTests(unittest.TestCase):
                 },
                 [
                     "--only",
-                    "parse-plain,parse-typed,dry-run-link,complete-plus,complete-slash,complete-star,parse-after-commit,rewrite-record-comma,complete-record-ref",
+                    "parse-plain,parse-typed,dry-run-link,complete-plus,complete-slash,complete-star,parse-after-commit,rewrite-record-comma,complete-record-ref,complete-record-wikilink-note,complete-wikilink-note-query",
                     "--runs",
                     "1",
                     "--warmup",
@@ -352,15 +363,26 @@ class BenchCaptureTests(unittest.TestCase):
             self.assertEqual(payload["drafts"]["typed"], "#focus buy milk")
             self.assertEqual(payload["drafts"]["star"], "buy milk *")
             self.assertEqual(payload["drafts"]["goto"], "/")
-            self.assertEqual(payload["drafts"]["record_comma"], "@eat/x\n- note ,")
-            self.assertEqual(payload["drafts"]["record_plus"], "@eat/x\n- note +")
+            self.assertEqual(payload["drafts"]["record_comma"], "@eat/first\n- note ,")
+            self.assertEqual(payload["drafts"]["record_plus"], "@eat/first\n- note +")
+            self.assertEqual(
+                payload["drafts"]["record_wikilink"], "@eat/first\n- note [[d"
+            )
             self.assertEqual(
                 payload["lanes"]["rewrite-record-comma"][str(binary)]["argv"][-1],
-                "@eat/x\n- note ,",
+                "@eat/first\n- note ,",
             )
             self.assertEqual(
                 payload["lanes"]["complete-record-ref"][str(binary)]["argv"][-1],
-                "@eat/x\n- note +",
+                "@eat/first\n- note +",
+            )
+            self.assertEqual(
+                payload["lanes"]["complete-record-wikilink-note"][str(binary)]["argv"][-1],
+                "@eat/first\n- note [[d",
+            )
+            self.assertEqual(
+                payload["lanes"]["complete-wikilink-note-query"][str(binary)]["argv"][-1],
+                "[[d",
             )
             self.assertEqual(
                 payload["lanes"]["complete-slash"][str(binary)]["argv"][-1],

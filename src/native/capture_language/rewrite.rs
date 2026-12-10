@@ -1472,8 +1472,13 @@ fn expand_relation_equals_alias(
     cursor: usize,
     policies: RewritePolicies<'_>,
 ) -> Option<DraftRewrite> {
-    if super::record_ref::record_completion_at(raw_text, start, policies.record)
-        .is_some()
+    if super::record_ref::record_completion_at(
+        raw_text,
+        start,
+        policies.record,
+        false,
+    )
+    .is_some()
     {
         return None;
     }
@@ -1729,6 +1734,7 @@ fn expand_parent_task_comma_alias(
             &swapped,
             cursor,
             policies.record,
+            false,
         )
     {
         return Some(finish_sigil_alias(
@@ -1740,8 +1746,13 @@ fn expand_parent_task_comma_alias(
                 .at("on a record note"),
         ));
     }
-    if super::record_ref::record_completion_at(raw_text, start, policies.record)
-        .is_some()
+    if super::record_ref::record_completion_at(
+        raw_text,
+        start,
+        policies.record,
+        false,
+    )
+    .is_some()
     {
         return None;
     }
@@ -2025,8 +2036,13 @@ fn expand_hash_alias(
     // A mid-line `/` on record note text stays literal. The first-level
     // `- /` spelling is the record section menu alias and may pass this
     // guard, but no other record-owned marker does.
-    if super::record_ref::record_completion_at(raw_text, start, policies.record)
-        .is_some()
+    if super::record_ref::record_completion_at(
+        raw_text,
+        start,
+        policies.record,
+        false,
+    )
+    .is_some()
         && !super::record_ref::record_section_slash_alias_at(
             raw_text,
             cursor,

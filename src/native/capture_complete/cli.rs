@@ -317,6 +317,9 @@ requests the next missing field when any remain. Candidate `continuation` is tha
 request and is separate from picker `continuation`. Typed record values \
 own `%`, `#`, `@`, `~`, URLs, and `((` before task pickers. A local \
 `@eat#` section menu prepends a `record_create` row on an empty query. \
+On record note text, `[[` note, heading, and block wikilinks and `((` Task \
+Wikilinks keep completing through their normal editor-assist paths; other \
+unclaimed positions inside a claimed record item remain empty successes. \
 Record parse objects and record completion metadata advertise \
 `assist_version: 1` when this named-field contract is present.\n\n\
 Every success response reports \
