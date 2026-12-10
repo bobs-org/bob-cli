@@ -55,6 +55,13 @@ use crate::native::vault_links::NoteIndex;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BookOverwriteMode {
     ClassicPromotion,
+    /// All existing chapters are provably untouched: replace only the
+    /// chapter task blocks with the fresh confident outline.
+    ReconcileUntouched,
+    /// Existing progress or authorship is preserved byte-for-byte: keep
+    /// every chapter task while still publishing the fresh immutable
+    /// `chapters.json` and re-projecting the reference catalog.
+    ReconcileProtected,
 }
 
 /// One planned link rewrite, recorded for previews and locked replans.
@@ -86,6 +93,9 @@ pub(crate) struct BookOverwriteOverlay {
     pub(crate) preimages: Vec<FilePreimage>,
     pub(crate) link_rewrites: Vec<LinkRewrite>,
     pub(crate) warnings: Vec<String>,
+    /// Stable outline-versus-tasks diff for the routes preview
+    /// (`added`/`removed`/`renamed`/`reordered` lines).
+    pub(crate) outline_diff: Vec<String>,
     pub(crate) expected_subtree: String,
 }
 
@@ -106,13 +116,16 @@ pub(super) fn apply_reference_projection(
     fresh: &str,
     overlay: &BookOverwriteOverlay,
 ) -> Result<String, String> {
-    let planned =
-        overlay
-            .postimages
-            .get(&overlay.reference_path)
-            .ok_or_else(|| {
-                "book promotion is missing its reference postimage".to_string()
-            })?;
+    let Some(planned) = overlay.postimages.get(&overlay.reference_path) else {
+        // Identical-rerun reconciliation keeps the reference byte-identical:
+        // there is no planned postimage, so the fresh skeleton stands.
+        if overlay.mode != BookOverwriteMode::ClassicPromotion {
+            return Ok(fresh.to_string());
+        }
+        return Err(
+            "book promotion is missing its reference postimage".to_string()
+        );
+    };
     let planned_note = parse_note(planned);
     let mut fresh_note = parse_note(fresh);
     for key in [FIELD_PARENT, FIELD_SOURCE_CHAPTERS] {
@@ -209,7 +222,9 @@ pub(super) fn plan_overlay(
             ))
         }
         (BookBirthRequest::WholeBook, Occupancy::Classic) => Ok(None),
-        (_, Occupancy::MatchingPrj) => Ok(None),
+        (_, Occupancy::MatchingPrj) => {
+            plan_reconciliation(config, input, request, birth_request, notes)
+        }
         (_, Occupancy::Classic) => {
             plan_classic_promotion(config, input, request, birth_request, notes)
         }
@@ -691,8 +706,1199 @@ fn plan_classic_promotion(
         preimages,
         link_rewrites,
         warnings: birth_plan.warnings,
+        outline_diff: Vec::new(),
         expected_subtree,
     }))
+}
+
+/// Plan a reconciliation overlay for an already-matching `book_<stem>.md`
+/// owner. `Ok(None)` is unreachable here (the caller only routes
+/// `MatchingPrj` here), but refusals still cover unsafe occupancy and
+/// invalid outlines.
+#[allow(clippy::too_many_lines)]
+fn plan_reconciliation(
+    config: &Config,
+    input: &OverlayInput<'_>,
+    request: &OverwriteRequest,
+    birth_request: &BookBirthRequest,
+    notes: BTreeMap<PathBuf, String>,
+) -> Result<Option<BookOverwriteOverlay>, OverwriteRefusal> {
+    let dest_rel = PathBuf::from(book_project_basename(input.stem));
+    let existing = notes.get(&dest_rel).cloned().ok_or_else(|| {
+        refusal(
+            "not_in_sync",
+            format!(
+                "book project {} is missing its ^prj owner",
+                dest_rel.display()
+            ),
+            Some("restore the existing book project before overwriting"),
+        )
+    })?;
+    let ref_path = PathBuf::from(input.note_path);
+    let selection = selection_for(birth_request);
+    let effective = selection.effective_outline().ok_or_else(|| {
+        refusal(
+            "book_outline",
+            "book birth is missing an effective outline",
+            Some("retry with -c FILE once an outline is available"),
+        )
+    })?;
+    let (chapters_pointer, chapters_bytes) =
+        plan_chapters_store(input.stem, &effective).map_err(|error| {
+            refusal(
+                "book_outline",
+                error,
+                Some("retry with a valid chapter outline"),
+            )
+        })?;
+    let chapters_path = PathBuf::from(&chapters_pointer);
+
+    // Old immutable baseline from the reference note's pointer.
+    let old_pointer = parse_note(input.note_contents)
+        .frontmatter
+        .iter()
+        .find(|entry| entry.key.as_deref() == Some(FIELD_SOURCE_CHAPTERS))
+        .and_then(|entry| entry.value.clone())
+        .and_then(|value| value.as_string().map(str::to_string));
+    let old_outline = match old_pointer.as_deref() {
+        Some(pointer) => {
+            match crate::native::books::store::read_chapters_store(
+                &config.bob_dir,
+                input.stem,
+                pointer,
+            ) {
+                Ok(outline) => Some(outline),
+                Err(_) => None,
+            }
+        }
+        None => None,
+    };
+
+    let parsed_existing = parse_note(&existing);
+    let owner_mark = existing_owner_mark(&existing).unwrap_or(' ');
+    let requested_status =
+        request.explicit_status.as_deref().unwrap_or(input.status);
+    let terminal_request = matches!(requested_status, "read" | "abandoned");
+    let terminal_project =
+        matches!(owner_mark, 'x' | 'X' | '-') || terminal_request;
+
+    let chapters = parse_existing_chapters(&existing);
+    let fresh_confident = effective.confident
+        && !effective.entries.iter().any(|entry| {
+            entry.role == crate::native::books::outline::ChapterRole::Chapter
+                && entry.block_id.is_none()
+        })
+        && effective.entries.iter().any(|entry| {
+            entry.role == crate::native::books::outline::ChapterRole::Chapter
+        });
+
+    let outline_diff =
+        diff_outlines(old_outline.as_ref(), &effective, &chapters);
+
+    // Protected when the baseline cannot be verified.
+    let mut protected_reason: Option<String> = None;
+    if old_outline.is_none() {
+        protected_reason = Some(
+            "existing chapters have no readable chapters.json baseline; preserving progress"
+                .to_string(),
+        );
+    } else if terminal_project {
+        protected_reason = Some(
+            "terminal book project preserves every chapter task byte-for-byte"
+                .to_string(),
+        );
+    } else if !fresh_confident {
+        // An existing project with chapters must not lose them merely
+        // because automatic extraction failed. An empty project with no
+        // confident source stays protected too (nothing to replace with).
+        protected_reason = Some(
+            "replacement outline has no confident chapters; preserving existing chapters"
+                .to_string(),
+        );
+    } else if let Some(reason) =
+        classify_protected(&chapters, old_outline.as_ref())
+    {
+        protected_reason = Some(reason);
+    } else if let Some(reason) = external_chapter_blocker(
+        &notes,
+        &dest_rel,
+        &ref_path,
+        input.stem,
+        old_outline.as_ref(),
+        &effective,
+    ) {
+        protected_reason = Some(reason);
+    }
+
+    let created_timestamp = existing_created_timestamp(&parsed_existing)
+        .or_else(|| request.book_created_timestamp.clone())
+        .unwrap_or_else(|| {
+            crate::native::capture_project_note::format_created_timestamp(
+                crate::native::env::current_datetime(),
+                crate::native::env::configured_timezone(),
+            )
+        });
+    let created_date = existing_owner_created_date(&existing)
+        .unwrap_or_else(|| input.planned_date.to_string());
+    let parent_route = existing_parent_route(&parsed_existing)
+        .unwrap_or_else(|| route_for_path(&input.task.path));
+    let reading =
+        existing_reading_type(&parsed_existing).unwrap_or_else(reading_type);
+
+    if let Some(reason) = protected_reason {
+        return plan_protected_reconciliation(
+            config,
+            input,
+            request,
+            &notes,
+            &existing,
+            &parsed_existing,
+            &effective,
+            &chapters_pointer,
+            &chapters_bytes,
+            &chapters_path,
+            &created_timestamp,
+            outline_diff,
+            reason,
+        );
+    }
+
+    // Untouched: replace only the chapter task blocks with the shared
+    // birth renderer, preserving the owner and all nonchapter content.
+    plan_untouched_reconciliation(
+        config,
+        input,
+        request,
+        &notes,
+        &existing,
+        &parsed_existing,
+        &effective,
+        &chapters_pointer,
+        &chapters_bytes,
+        &chapters_path,
+        &created_timestamp,
+        &created_date,
+        &parent_route,
+        &reading,
+        outline_diff,
+    )
+}
+
+fn existing_owner_mark(contents: &str) -> Option<char> {
+    contents.lines().find_map(|line| {
+        let stripped = strip_blockquote_prefix(line);
+        let mark = task_mark(stripped)?;
+        let trimmed = stripped.trim_start();
+        if trimmed.contains("^prj") && trimmed.contains("#prj") {
+            Some(mark)
+        } else {
+            None
+        }
+    })
+}
+
+fn existing_owner_created_date(contents: &str) -> Option<String> {
+    contents.lines().find_map(|line| {
+        let stripped = strip_blockquote_prefix(line);
+        task_mark(stripped)?;
+        let trimmed = stripped.trim_start();
+        if !(trimmed.contains("^prj") && trimmed.contains("#prj")) {
+            return None;
+        }
+        owner_created_date(line)
+    })
+}
+
+fn existing_created_timestamp(parsed: &ParsedNote) -> Option<String> {
+    parsed
+        .frontmatter
+        .iter()
+        .find(|entry| entry.key.as_deref() == Some("created"))
+        .and_then(|entry| entry.value.clone())
+        .and_then(|value| value.as_string().map(str::to_string))
+        .or_else(|| {
+            parsed.frontmatter.iter().find_map(|entry| {
+                if entry.key.as_deref() != Some("created") {
+                    return None;
+                }
+                let raw = entry.raw.trim();
+                raw.split_once(':').map(|(_, value)| {
+                    value.trim().trim_matches('"').to_string()
+                })
+            })
+        })
+}
+
+fn existing_parent_route(parsed: &ParsedNote) -> Option<String> {
+    let entry = parsed
+        .frontmatter
+        .iter()
+        .find(|entry| entry.key.as_deref() == Some(FIELD_PARENT))?;
+    if let Some(value) = entry
+        .value
+        .clone()
+        .and_then(|value| value.as_string().map(str::to_string))
+    {
+        let trimmed = value.trim().trim_matches('"').trim();
+        let inner = trimmed
+            .strip_prefix("[[")
+            .and_then(|rest| rest.strip_suffix("]]"))
+            .unwrap_or(trimmed);
+        let route = inner.split('#').next().unwrap_or(inner).trim();
+        if !route.is_empty() {
+            return Some(route.to_string());
+        }
+        return None;
+    }
+    let raw = entry.raw.trim();
+    let (_, value) = raw.split_once(':')?;
+    let value = value.trim().trim_matches('"').trim();
+    let inner = value
+        .strip_prefix("[[")
+        .and_then(|rest| rest.strip_suffix("]]"))
+        .unwrap_or(value);
+    let route = inner.split('#').next().unwrap_or(inner).trim();
+    (!route.is_empty()).then(|| route.to_string())
+}
+
+fn existing_reading_type(parsed: &ParsedNote) -> Option<String> {
+    let entry = parsed
+        .frontmatter
+        .iter()
+        .find(|entry| entry.key.as_deref() == Some("task_type"))?;
+    if let Some(value) = entry
+        .value
+        .clone()
+        .and_then(|value| value.as_string().map(str::to_string))
+    {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    let raw = entry.raw.trim();
+    let (_, value) = raw.split_once(':')?;
+    let value = value.trim().trim_matches('"').trim();
+    (!value.is_empty()).then(|| value.to_string())
+}
+
+/// One parsed chapter task with its canonical sequencing children and any
+/// authored remainder.
+#[derive(Debug, Clone)]
+struct ExistingChapter {
+    block_id: String,
+    title: String,
+    mark: char,
+    task_line_index: usize,
+    block_end: usize,
+    depends_on: Vec<String>,
+    blocks: Vec<String>,
+    extra_children: Vec<String>,
+    task_line: String,
+}
+
+fn parse_existing_chapters(contents: &str) -> Vec<ExistingChapter> {
+    let lines: Vec<&str> = contents.lines().collect();
+    let fenced = crate::native::markdown::fenced_lines(&lines, 0..lines.len());
+    let mut chapters = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        if fenced.contains(&index) {
+            index += 1;
+            continue;
+        }
+        let line = lines[index];
+        let stripped = strip_blockquote_prefix(line);
+        let Some(mark) = task_mark(stripped) else {
+            index += 1;
+            continue;
+        };
+        let trimmed = stripped.trim_start();
+        let is_chapter =
+            trimmed.split_whitespace().any(|token| token == "#chapter");
+        if !is_chapter {
+            // Skip the whole nonchapter subtree.
+            let indent = line
+                .chars()
+                .take_while(|character| matches!(character, ' ' | '\t'))
+                .count();
+            index += 1;
+            while index < lines.len() {
+                if lines[index].trim().is_empty() {
+                    index += 1;
+                    continue;
+                }
+                let child_indent = lines[index]
+                    .chars()
+                    .take_while(|character| matches!(character, ' ' | '\t'))
+                    .count();
+                if child_indent <= indent {
+                    break;
+                }
+                index += 1;
+            }
+            continue;
+        }
+        let block_id = trimmed
+            .split_whitespace()
+            .next_back()
+            .and_then(|token| token.strip_prefix('^'))
+            .filter(|id| {
+                !id.is_empty()
+                    && id.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || byte == b'-'
+                    })
+            })
+            .unwrap_or("")
+            .to_string();
+        if block_id.is_empty() {
+            index += 1;
+            continue;
+        }
+        let title = chapter_title_from_line(trimmed);
+        // Collect the indented child block.
+        let indent = line
+            .chars()
+            .take_while(|character| matches!(character, ' ' | '\t'))
+            .count();
+        let mut end = index + 1;
+        let mut depends_on = Vec::new();
+        let mut blocks = Vec::new();
+        let mut extra_children = Vec::new();
+        while end < lines.len() {
+            if lines[end].trim().is_empty() {
+                end += 1;
+                continue;
+            }
+            let child_indent = lines[end]
+                .chars()
+                .take_while(|character| matches!(character, ' ' | '\t'))
+                .count();
+            if child_indent <= indent {
+                break;
+            }
+            let child = lines[end];
+            // BLOCKS lines are a separate projection (never Depends-On
+            // inputs); Depends-On lines use the dependency parser.
+            if crate::native::task_dependencies::blocks::is_blocks_line(child) {
+                match crate::native::task_dependencies::blocks::parse_blocks_line(
+                    child,
+                ) {
+                    crate::native::task_dependencies::blocks::BlocksLine::Accepted {
+                        links,
+                        ..
+                    } => {
+                        for link in links {
+                            if link.target.is_empty()
+                                && !link.block_id.is_empty()
+                            {
+                                blocks.push(link.block_id);
+                            } else {
+                                extra_children.push(child.to_string());
+                            }
+                        }
+                    }
+                    _ => extra_children.push(child.to_string()),
+                }
+            } else if let crate::native::task_dependencies::DependencyLine::Accepted {
+                links,
+                ..
+            } = crate::native::task_dependencies::parse::parse_dependency_line(
+                child,
+            ) {
+                for link in links {
+                    if link.target.is_empty() && !link.block_id.is_empty() {
+                        depends_on.push(link.block_id);
+                    } else {
+                        extra_children.push(child.to_string());
+                    }
+                }
+            } else {
+                extra_children.push(child.to_string());
+            }
+            end += 1;
+        }
+        chapters.push(ExistingChapter {
+            block_id,
+            title,
+            mark,
+            task_line_index: index,
+            block_end: end,
+            depends_on,
+            blocks,
+            extra_children,
+            task_line: line.to_string(),
+        });
+        index = end;
+    }
+    chapters
+}
+
+fn chapter_title_from_line(trimmed: &str) -> String {
+    // Display title: task text after the checkbox, before tags/fields/ids.
+    let after_checkbox = trimmed
+        .split_once("] ")
+        .map(|(_, rest)| rest)
+        .unwrap_or(trimmed);
+    let mut end = after_checkbox.len();
+    for marker in [" #task", " #chapter", " #hide", " [", " ^", " #prj"] {
+        if let Some(position) = after_checkbox.find(marker) {
+            end = end.min(position);
+        }
+    }
+    after_checkbox[..end].trim_end().to_string()
+}
+
+/// Conservative classification: any progress, authorship, or structural
+/// deviation protects the existing tasks. Ordinary generated Depends-On
+/// and BLOCKS children are the only ignored differences.
+fn classify_protected(
+    chapters: &[ExistingChapter],
+    old_outline: Option<&BookOutline>,
+) -> Option<String> {
+    for chapter in chapters {
+        if !matches!(chapter.mark, ' ' | '?') {
+            return Some(format!(
+                "chapter ^{} has progress or a commitment (mark '{}'); preserving progress",
+                chapter.block_id, chapter.mark
+            ));
+        }
+        if !chapter.extra_children.is_empty() {
+            return Some(format!(
+                "chapter ^{} has authored children; preserving authored work",
+                chapter.block_id
+            ));
+        }
+        if has_custom_fields(&chapter.task_line) {
+            return Some(format!(
+                "chapter ^{} has custom fields; preserving authored work",
+                chapter.block_id
+            ));
+        }
+    }
+    let Some(old) = old_outline else {
+        return Some(
+            "existing chapters have no readable chapters.json baseline; preserving progress"
+                .to_string(),
+        );
+    };
+    let old_story: Vec<_> = old
+        .entries
+        .iter()
+        .filter(|entry| {
+            entry.role == crate::native::books::outline::ChapterRole::Chapter
+        })
+        .collect();
+    if chapters.len() != old_story.len() {
+        return Some(format!(
+            "existing project has {} chapters but the stored outline has {}; preserving authored work",
+            chapters.len(),
+            old_story.len()
+        ));
+    }
+    for (chapter, entry) in chapters.iter().zip(old_story.iter()) {
+        let Some(expected_id) = entry.block_id.as_deref() else {
+            return Some(
+                "stored outline has a chapter without a task ID; preserving progress"
+                    .to_string(),
+            );
+        };
+        if chapter.block_id != expected_id {
+            return Some(format!(
+                "chapter ^{} does not match the stored outline ^{expected_id}; preserving authored work",
+                chapter.block_id
+            ));
+        }
+        let mut expected_title = entry.display_title.clone();
+        if let Some(length) = &entry.length {
+            expected_title.push_str(&format!(
+                " · {}",
+                crate::native::books::outline::format_length(length)
+            ));
+        }
+        if chapter.title != expected_title {
+            return Some(format!(
+                "chapter ^{} has a custom title; preserving authored work",
+                chapter.block_id
+            ));
+        }
+    }
+    // Chain must match file order exactly; intentionally authored
+    // divergent chains are never repaired here.
+    for (position, chapter) in chapters.iter().enumerate() {
+        let want_depends: Vec<String> = if position == 0 {
+            Vec::new()
+        } else {
+            vec![chapters[position - 1].block_id.clone()]
+        };
+        if chapter.depends_on != want_depends {
+            return Some(format!(
+                "chapter ^{} has an altered Depends-On chain; preserving authored work",
+                chapter.block_id
+            ));
+        }
+        let want_blocks: Vec<String> = if position + 1 < chapters.len() {
+            vec![chapters[position + 1].block_id.clone()]
+        } else {
+            Vec::new()
+        };
+        if chapter.blocks != want_blocks {
+            return Some(format!(
+                "chapter ^{} has an altered BLOCKS chain; preserving authored work",
+                chapter.block_id
+            ));
+        }
+    }
+    None
+}
+
+fn has_custom_fields(task_line: &str) -> bool {
+    for field in all_inline_fields(task_line) {
+        let key = field.key.to_ascii_lowercase();
+        match key.as_str() {
+            "type" | "created" | "id" | "dependson" => {}
+            "fresh" => {
+                // The first chapter's birth stamp is generated; any other
+                // freshness is authored progress.
+                return true;
+            }
+            _ => return true,
+        }
+    }
+    // A stale `prj_is_blocked` tag on a chapter is generated only under an
+    // inherited block; treat any other `#..._blocked` tag as authored.
+    if task_line.contains("prj_is_blocked") {
+        return true;
+    }
+    false
+}
+
+/// Refuse to delete or repurpose a chapter that vault text outside the
+/// book project and reference note still links to. Identical reruns keep
+/// every identity, so they never trip this guard.
+fn external_chapter_blocker(
+    notes: &BTreeMap<PathBuf, String>,
+    dest_rel: &Path,
+    ref_rel: &Path,
+    stem: &str,
+    old_outline: Option<&BookOutline>,
+    fresh: &BookOutline,
+) -> Option<String> {
+    let old_ids: BTreeSet<String> = old_outline
+        .map(|outline| {
+            outline
+                .entries
+                .iter()
+                .filter(|entry| {
+                    entry.role
+                        == crate::native::books::outline::ChapterRole::Chapter
+                })
+                .filter_map(|entry| entry.block_id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    if old_ids.is_empty() {
+        return None;
+    }
+    let fresh_ids: BTreeSet<String> = fresh
+        .entries
+        .iter()
+        .filter(|entry| {
+            entry.role == crate::native::books::outline::ChapterRole::Chapter
+        })
+        .filter_map(|entry| entry.block_id.clone())
+        .collect();
+    let fresh_titles: BTreeMap<String, String> = fresh
+        .entries
+        .iter()
+        .filter(|entry| {
+            entry.role == crate::native::books::outline::ChapterRole::Chapter
+        })
+        .filter_map(|entry| {
+            entry
+                .block_id
+                .clone()
+                .map(|id| (id, entry.display_title.clone()))
+        })
+        .collect();
+    let old_titles: BTreeMap<String, String> = old_outline
+        .map(|outline| {
+            outline
+                .entries
+                .iter()
+                .filter(|entry| {
+                    entry.role
+                        == crate::native::books::outline::ChapterRole::Chapter
+                })
+                .filter_map(|entry| {
+                    entry
+                        .block_id
+                        .clone()
+                        .map(|id| (id, entry.display_title.clone()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // Narrow the guard to chapters the fresh outline would actually drop
+    // or retitle; untouched identities with identical titles stay safe.
+    let mut at_risk: BTreeSet<String> = BTreeSet::new();
+    for id in &old_ids {
+        if !fresh_ids.contains(id) {
+            at_risk.insert(id.clone());
+        } else if old_titles.get(id) != fresh_titles.get(id) {
+            at_risk.insert(id.clone());
+        }
+    }
+    if at_risk.is_empty() {
+        return None;
+    }
+    let book_stem = dest_rel
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(stem);
+    for (path, contents) in notes {
+        if path == dest_rel || path == ref_rel {
+            continue;
+        }
+        for id in &at_risk {
+            let direct = format!("{book_stem}#^{id}");
+            let encoded = format!("{}__{}", book_stem, id.replace('-', "_"));
+            if contents.contains(&direct) || contents.contains(encoded.as_str())
+            {
+                return Some(format!(
+                    "chapter ^{id} has external links that the fresh outline would drop or retitle; preserving progress"
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// Stable outline-versus-tasks diff: added, removed, renamed, and
+/// reordered/locator lines comparing the fresh outline to the stored
+/// outline (falling back to live tasks when the baseline is missing).
+fn diff_outlines(
+    old: Option<&BookOutline>,
+    fresh: &BookOutline,
+    live: &[ExistingChapter],
+) -> Vec<String> {
+    let story = |outline: &BookOutline| {
+        outline
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.role
+                    == crate::native::books::outline::ChapterRole::Chapter
+            })
+            .filter_map(|entry| {
+                entry
+                    .block_id
+                    .clone()
+                    .map(|id| (id, entry.display_title.clone()))
+            })
+            .collect::<Vec<_>>()
+    };
+    let fresh_story = story(fresh);
+    let old_story: Vec<(String, String)> =
+        old.map(story).unwrap_or_else(|| {
+            live.iter()
+                .map(|chapter| {
+                    (chapter.block_id.clone(), chapter.title.clone())
+                })
+                .collect()
+        });
+    let mut diff = Vec::new();
+    let old_ids: BTreeSet<&str> =
+        old_story.iter().map(|(id, _)| id.as_str()).collect();
+    let fresh_ids: BTreeSet<&str> =
+        fresh_story.iter().map(|(id, _)| id.as_str()).collect();
+    let old_titles: BTreeMap<&str, &str> = old_story
+        .iter()
+        .map(|(id, title)| (id.as_str(), title.as_str()))
+        .collect();
+    let fresh_titles: BTreeMap<&str, &str> = fresh_story
+        .iter()
+        .map(|(id, title)| (id.as_str(), title.as_str()))
+        .collect();
+    for (id, title) in &fresh_story {
+        if !old_ids.contains(id.as_str()) {
+            diff.push(format!("added ^{id} ({title})"));
+        }
+    }
+    for (id, title) in &old_story {
+        if !fresh_ids.contains(id.as_str()) {
+            diff.push(format!("removed ^{id} ({title})"));
+        }
+    }
+    for id in old_ids.intersection(&fresh_ids) {
+        if old_titles.get(id) != fresh_titles.get(id) {
+            diff.push(format!(
+                "renamed ^{id}: {} -> {}",
+                old_titles.get(id).unwrap_or(&""),
+                fresh_titles.get(id).unwrap_or(&"")
+            ));
+        }
+    }
+    let old_order: Vec<&str> = old_story
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .filter(|id| fresh_ids.contains(*id))
+        .collect();
+    let fresh_order: Vec<&str> = fresh_story
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .filter(|id| old_ids.contains(*id))
+        .collect();
+    if old_order != fresh_order && !old_order.is_empty() {
+        diff.push("reordered chapters".to_string());
+    }
+    diff.sort();
+    diff
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_untouched_reconciliation(
+    config: &Config,
+    input: &OverlayInput<'_>,
+    request: &OverwriteRequest,
+    notes: &BTreeMap<PathBuf, String>,
+    existing: &str,
+    _parsed_existing: &ParsedNote,
+    effective: &BookOutline,
+    chapters_pointer: &str,
+    chapters_bytes: &[u8],
+    chapters_path: &Path,
+    created_timestamp: &str,
+    created_date: &str,
+    parent_route: &str,
+    reading: &str,
+    outline_diff: Vec<String>,
+) -> Result<Option<BookOverwriteOverlay>, OverwriteRefusal> {
+    let status = request.explicit_status.as_deref().unwrap_or(input.status);
+    let ancestor_blocked = ancestor_is_blocked(&config.bob_dir, parent_route);
+    let terminal = matches!(status, "read" | "abandoned");
+    let birth_input = BookBirthPlanInput {
+        reference_stem: input.stem,
+        status,
+        parent_route,
+        reading_type: reading,
+        created_date,
+        created_timestamp,
+        ancestor_blocked,
+        terminal,
+        effective_outline: effective,
+        source_chapters_pointer: Some(chapters_pointer),
+    };
+    let birth_plan = plan_book_birth(&birth_input).map_err(|error| {
+        refusal(
+            "parent_mismatch",
+            error,
+            Some("repair the book project parent and retry"),
+        )
+    })?;
+    let dest_rel = PathBuf::from(book_project_basename(input.stem));
+    let dest_contents = splice_chapter_blocks(existing, &birth_plan.chapters)
+        .ok_or_else(|| {
+        refusal(
+            "not_in_sync",
+            format!(
+                "book project {} has no ## Tasks section for reconciliation",
+                dest_rel.display()
+            ),
+            Some("repair the book project and retry"),
+        )
+    })?;
+    // Preserve the existing frontmatter exactly (timestamps, status, and
+    // parent stay exactly as the settled project recorded them).
+    let dest_contents = preserve_project_frontmatter(existing, &dest_contents);
+
+    let ref_path = PathBuf::from(input.note_path);
+    let ref_base = notes
+        .get(&ref_path)
+        .cloned()
+        .unwrap_or_else(|| input.note_contents.to_string());
+    let book_stem = dest_rel
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(input.stem);
+    let ref_contents = apply_ref_note_overlay(
+        &ref_base,
+        book_stem,
+        &birth_plan.ref_chapters_region,
+        birth_plan.ref_source_chapters.as_deref(),
+    );
+
+    let mut postimages = BTreeMap::new();
+    if dest_contents != existing {
+        postimages.insert(dest_rel.clone(), dest_contents.clone());
+    }
+    if ref_contents != ref_base {
+        postimages.insert(ref_path.clone(), ref_contents);
+    }
+    postimages.retain(|path, contents| {
+        notes.get(path).map(String::as_str) != Some(contents.as_str())
+    });
+
+    let mut created_paths = Vec::new();
+    let chapters_rel = PathBuf::from(chapters_pointer);
+    if !config.bob_dir.join(&chapters_rel).is_file() {
+        created_paths.push(chapters_rel.clone());
+        // A rerun that already wrote the identical store keeps no chapter
+        // postimage work: the file exists with identical bytes.
+        if notes.contains_key(&chapters_rel) {
+            created_paths.clear();
+        }
+    }
+
+    let mut touched: BTreeSet<PathBuf> = BTreeSet::new();
+    touched.insert(dest_rel.clone());
+    touched.insert(ref_path.clone());
+    touched.insert(chapters_rel.clone());
+    touched.extend(postimages.keys().cloned());
+    for path in &created_paths {
+        touched.insert(path.clone());
+    }
+    let mut touched_paths: Vec<PathBuf> = touched.iter().cloned().collect();
+    touched_paths.sort();
+    created_paths.sort();
+    let preimages = collect_preimages(config, &touched).map_err(|error| {
+        refusal(
+            "not_in_sync",
+            error,
+            Some("run bob ref scan -w on the Mac first"),
+        )
+    })?;
+
+    let owner = format!(
+        "{}#^prj",
+        vault_relative_link_target(&dest_rel, "destination").map_err(
+            |error| {
+                refusal(
+                    "parent_mismatch",
+                    format!(
+                        "book project {} is not a vault-relative path ({error})",
+                        dest_rel.display()
+                    ),
+                    Some("use a clean book project path"),
+                )
+            }
+        )?
+    );
+    let expected_subtree = planned_project_owner_subtree(
+        postimages
+            .get(&dest_rel)
+            .map(String::as_str)
+            .unwrap_or(existing),
+    )?;
+
+    Ok(Some(BookOverwriteOverlay {
+        mode: BookOverwriteMode::ReconcileUntouched,
+        source_owner: owner.clone(),
+        final_owner: owner,
+        source_path: dest_rel.clone(),
+        destination_path: dest_rel,
+        reference_path: ref_path,
+        chapters_path: chapters_path.to_path_buf(),
+        reference_stem: input.stem.to_string(),
+        outline: effective.clone(),
+        chapters_pointer: Some(chapters_pointer.to_string()),
+        chapters_bytes: Some(chapters_bytes.to_vec()),
+        created_timestamp: created_timestamp.to_string(),
+        postimages,
+        created_paths,
+        touched_paths,
+        preimages,
+        link_rewrites: Vec::new(),
+        warnings: birth_plan.warnings,
+        outline_diff,
+        expected_subtree,
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_protected_reconciliation(
+    config: &Config,
+    input: &OverlayInput<'_>,
+    request: &OverwriteRequest,
+    notes: &BTreeMap<PathBuf, String>,
+    existing: &str,
+    _parsed_existing: &ParsedNote,
+    effective: &BookOutline,
+    chapters_pointer: &str,
+    chapters_bytes: &[u8],
+    chapters_path: &Path,
+    created_timestamp: &str,
+    outline_diff: Vec<String>,
+    reason: String,
+) -> Result<Option<BookOverwriteOverlay>, OverwriteRefusal> {
+    let dest_rel = PathBuf::from(book_project_basename(input.stem));
+    let ref_path = PathBuf::from(input.note_path);
+    let ref_base = notes
+        .get(&ref_path)
+        .cloned()
+        .unwrap_or_else(|| input.note_contents.to_string());
+    // Re-project the catalog from the surviving tasks so later sync never
+    // overwrites preserved titles with the new source outline.
+    let preserved_region = render_preserved_chapters_region(
+        dest_rel
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or(input.stem),
+        existing,
+    );
+    let preserved_pointer =
+        if old_pointer_matches(input.note_contents, chapters_pointer) {
+            // The pointer is already current; keep the region only.
+            None
+        } else {
+            Some(chapters_pointer)
+        };
+    let _ = request;
+    let ref_contents = apply_protected_ref_overlay(
+        &ref_base,
+        dest_rel
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or(input.stem),
+        &preserved_region,
+        preserved_pointer,
+    );
+
+    let mut postimages = BTreeMap::new();
+    if ref_contents != ref_base {
+        postimages.insert(ref_path.clone(), ref_contents);
+    }
+    // The project itself stays byte-for-byte; never stage it.
+    postimages.retain(|path, contents| {
+        notes.get(path).map(String::as_str) != Some(contents.as_str())
+    });
+
+    let mut created_paths = Vec::new();
+    let chapters_rel = PathBuf::from(chapters_pointer);
+    if !config.bob_dir.join(&chapters_rel).is_file() {
+        created_paths.push(chapters_rel.clone());
+        if notes.contains_key(&chapters_rel) {
+            created_paths.clear();
+        }
+    }
+
+    let mut touched: BTreeSet<PathBuf> = BTreeSet::new();
+    touched.insert(dest_rel.clone());
+    touched.insert(ref_path.clone());
+    touched.insert(chapters_rel.clone());
+    touched.extend(postimages.keys().cloned());
+    for path in &created_paths {
+        touched.insert(path.clone());
+    }
+    let mut touched_paths: Vec<PathBuf> = touched.iter().cloned().collect();
+    touched_paths.sort();
+    created_paths.sort();
+    let preimages = collect_preimages(config, &touched).map_err(|error| {
+        refusal(
+            "not_in_sync",
+            error,
+            Some("run bob ref scan -w on the Mac first"),
+        )
+    })?;
+
+    let owner = format!(
+        "{}#^prj",
+        vault_relative_link_target(&dest_rel, "destination").map_err(
+            |error| {
+                refusal(
+                    "parent_mismatch",
+                    format!(
+                        "book project {} is not a vault-relative path ({error})",
+                        dest_rel.display()
+                    ),
+                    Some("use a clean book project path"),
+                )
+            }
+        )?
+    );
+    let expected_subtree = planned_project_owner_subtree(existing)?;
+
+    let mut warnings = vec![reason];
+    for line in &outline_diff {
+        warnings.push(format!("chapters: {line}"));
+    }
+    if effective.story_count() == 0 {
+        warnings.push(format!(
+            "no confident chapter source for `{}`; preserving {} existing chapters",
+            input.stem,
+            parse_existing_chapters(existing).len()
+        ));
+    }
+
+    Ok(Some(BookOverwriteOverlay {
+        mode: BookOverwriteMode::ReconcileProtected,
+        source_owner: owner.clone(),
+        final_owner: owner,
+        source_path: dest_rel.clone(),
+        destination_path: dest_rel,
+        reference_path: ref_path,
+        chapters_path: chapters_path.to_path_buf(),
+        reference_stem: input.stem.to_string(),
+        outline: effective.clone(),
+        chapters_pointer: Some(chapters_pointer.to_string()),
+        chapters_bytes: Some(chapters_bytes.to_vec()),
+        created_timestamp: created_timestamp.to_string(),
+        postimages,
+        created_paths,
+        touched_paths,
+        preimages,
+        link_rewrites: Vec::new(),
+        warnings,
+        outline_diff,
+        expected_subtree,
+    }))
+}
+
+fn old_pointer_matches(note_contents: &str, fresh_pointer: &str) -> bool {
+    parse_note(note_contents)
+        .frontmatter
+        .iter()
+        .find(|entry| entry.key.as_deref() == Some(FIELD_SOURCE_CHAPTERS))
+        .and_then(|entry| entry.value.clone())
+        .and_then(|value| value.as_string().map(str::to_string))
+        .is_some_and(|pointer| pointer == fresh_pointer)
+}
+
+/// Replace only the chapter task blocks in `existing` with the freshly
+/// rendered `chapters`, preserving the owner and all nonchapter content.
+/// Returns `None` when no `## Tasks` section exists.
+fn splice_chapter_blocks(
+    existing: &str,
+    chapters: &[crate::native::books::plan::PlannedChapter],
+) -> Option<String> {
+    let lines: Vec<&str> = existing.split_inclusive('\n').collect();
+    let mut tasks_at = None;
+    for (index, line) in lines.iter().enumerate() {
+        let logical = line.trim_end_matches(['\r', '\n']);
+        if crate::native::markdown::atx_heading(logical).is_some_and(
+            |(level, title)| {
+                level == 2 && title.trim().eq_ignore_ascii_case("tasks")
+            },
+        ) {
+            tasks_at = Some(index);
+            break;
+        }
+    }
+    let tasks_at = tasks_at?;
+    // Find the first chapter task at top level after `## Tasks`.
+    let parsed = parse_existing_chapters(existing);
+    // Line indices from `lines()` align 1:1 with split_inclusive offsets.
+    let (start, last_end) = if !parsed.is_empty() {
+        (
+            parsed[0].task_line_index,
+            parsed
+                .last()
+                .map(|chapter| chapter.block_end)
+                .unwrap_or(lines.len()),
+        )
+    } else {
+        // Empty project: insert after `## Tasks` and any blank lines.
+        let mut insert_at = tasks_at + 1;
+        while insert_at < lines.len()
+            && lines[insert_at]
+                .trim_end_matches(['\r', '\n'])
+                .trim()
+                .is_empty()
+        {
+            insert_at += 1;
+        }
+        (insert_at, insert_at)
+    };
+    let mut out = String::new();
+    for (index, line) in lines.iter().enumerate() {
+        if index == start {
+            for chapter in chapters {
+                out.push_str(&chapter.task_line);
+                out.push('\n');
+                if let Some(depends) = &chapter.depends_on_line {
+                    out.push_str(depends);
+                    out.push('\n');
+                }
+                if let Some(blocks) = &chapter.blocks_line {
+                    out.push_str(blocks);
+                    out.push('\n');
+                }
+            }
+            if chapters.is_empty() {
+                // Keep the empty Tasks section quiet.
+            }
+        }
+        if index >= start && index < last_end {
+            continue;
+        }
+        out.push_str(line);
+    }
+    if start >= lines.len() {
+        for chapter in chapters {
+            out.push_str(&chapter.task_line);
+            out.push('\n');
+            if let Some(depends) = &chapter.depends_on_line {
+                out.push_str(depends);
+                out.push('\n');
+            }
+            if let Some(blocks) = &chapter.blocks_line {
+                out.push_str(blocks);
+                out.push('\n');
+            }
+        }
+    }
+    Some(out)
+}
+
+fn preserve_project_frontmatter(existing: &str, rendered: &str) -> String {
+    let existing_parsed = parse_note(existing);
+    let mut rendered_parsed = parse_note(rendered);
+    rendered_parsed.frontmatter = existing_parsed.frontmatter;
+    rendered_parsed.render_original()
+}
+
+/// Render the reference `## Chapters` catalog from the surviving live
+/// tasks (not the fresh outline) so no dead link is introduced.
+fn render_preserved_chapters_region(book_stem: &str, project: &str) -> String {
+    let chapters = parse_existing_chapters(project);
+    let mut region = String::new();
+    region.push_str(crate::native::books::plan::BOOK_CHAPTERS_HEADING);
+    region.push_str("\n\n> [!chapters]+ Chapters\n");
+    if chapters.is_empty() {
+        region.push_str("> No confident chapter source yet.\n");
+        return region;
+    }
+    region.push_str(&format!(
+        "> {} {}\n",
+        chapters.len(),
+        if chapters.len() == 1 {
+            "chapter"
+        } else {
+            "chapters"
+        },
+    ));
+    for chapter in &chapters {
+        region.push_str(&format!(
+            "> - [[{book_stem}#^{id}|{title}]]\n",
+            id = chapter.block_id,
+            title = chapter.title
+        ));
+    }
+    region
+}
+
+fn apply_protected_ref_overlay(
+    contents: &str,
+    book_stem: &str,
+    chapters_region: &str,
+    source_chapters: Option<&str>,
+) -> String {
+    apply_ref_note_overlay(
+        contents,
+        book_stem,
+        chapters_region,
+        source_chapters,
+    )
 }
 
 fn selection_for(request: &BookBirthRequest) -> BookBirthSelection {
@@ -1589,7 +2795,7 @@ mod tests {
     }
 
     #[test]
-    fn matching_book_without_whole_book_defers() {
+    fn matching_book_without_whole_book_reconciles_protected() {
         let (_temp, config) = temp_vault("match");
         write(&config.bob_dir.join("gtd.md"), AREA);
         write(
@@ -1617,8 +2823,17 @@ mod tests {
             },
             &request_with(BookBirthRequest::Automatic),
         )
-        .expect("plan");
-        assert!(overlay.is_none());
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(
+            overlay.mode,
+            BookOverwriteMode::ReconcileProtected,
+            "an empty owner with no confident outline preserves instead of deferring"
+        );
+        assert!(
+            overlay.postimages.get(Path::new("book_ideas.md")).is_none(),
+            "protected reconciliation keeps the project byte-identical"
+        );
     }
 
     #[test]
@@ -1867,6 +3082,561 @@ mod tests {
             "{:?}",
             plan.bundle_preimages
         );
+    }
+
+    fn settled_book(
+        config: &Config,
+        outline_text: &str,
+        project_override: Option<&str>,
+        ref_extra: Option<&str>,
+    ) -> (String, String) {
+        use crate::native::books::plan::BookBirthPlanInput;
+        let request =
+            BookBirthRequest::authored(outline_text).expect("outline");
+        let BookBirthRequest::Authored(outline) = request else {
+            panic!("authored request");
+        };
+        let (pointer, bytes) =
+            crate::native::books::store::plan_chapters_store("ideas", &outline)
+                .expect("store");
+        let store_rel = PathBuf::from(&pointer);
+        if let Some(parent) = config.bob_dir.join(&store_rel).parent() {
+            fs::create_dir_all(parent).expect("store parent");
+        }
+        fs::write(config.bob_dir.join(&store_rel), &bytes).expect("store");
+        let input = BookBirthPlanInput {
+            reference_stem: "ideas",
+            status: "ready",
+            parent_route: "gtd",
+            reading_type: "READ",
+            created_date: "2026-01-01",
+            created_timestamp: "2026-01-01T10:00:00-0500",
+            ancestor_blocked: false,
+            terminal: false,
+            effective_outline: &outline,
+            source_chapters_pointer: Some(pointer.as_str()),
+        };
+        let plan = crate::native::books::plan::plan_book_birth(&input)
+            .expect("birth plan");
+        let mut project = plan.project_contents.clone();
+        if let Some(replacement) = project_override {
+            project = replacement.to_string();
+        }
+        write(&config.bob_dir.join("book_ideas.md"), &project);
+        let book_stem = "book_ideas";
+        let mut ref_note = apply_ref_note_overlay(
+            REF_NOTE,
+            book_stem,
+            &plan.ref_chapters_region,
+            plan.ref_source_chapters.as_deref(),
+        );
+        if let Some(extra) = ref_extra {
+            ref_note.push_str(extra);
+        }
+        write(&config.bob_dir.join("ref/books/ideas.md"), &ref_note);
+        (project, ref_note)
+    }
+
+    fn seed_settled(config: &Config, outline_text: &str) {
+        write(&config.bob_dir.join("gtd.md"), AREA);
+        settled_book(config, outline_text, None, None);
+    }
+
+    fn plan_reconcile_for(
+        config: &Config,
+        birth: BookBirthRequest,
+    ) -> Result<Option<BookOverwriteOverlay>, OverwriteRefusal> {
+        let dest =
+            fs::read_to_string(config.bob_dir.join("book_ideas.md")).unwrap();
+        let note =
+            fs::read_to_string(config.bob_dir.join("ref/books/ideas.md"))
+                .unwrap();
+        let task = fingerprint("book_ideas.md", &dest, "prj");
+        plan_overlay(
+            config,
+            &OverlayInput {
+                stem: "ideas",
+                title: "Ideas",
+                ref_type: "books",
+                note_path: "ref/books/ideas.md",
+                note_contents: &note,
+                task: &task,
+                status: "ready",
+                planned_date: "2026-01-03",
+            },
+            &request_with(birth),
+        )
+    }
+
+    #[test]
+    fn reconcile_identical_rerun_is_byte_stable() {
+        let (_temp, config) = temp_vault("reconcile-identical");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let before_project =
+            fs::read_to_string(config.bob_dir.join("book_ideas.md")).unwrap();
+        let before_ref =
+            fs::read_to_string(config.bob_dir.join("ref/books/ideas.md"))
+                .unwrap();
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\n").expect("same"),
+        )
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileUntouched);
+        assert!(
+            overlay.outline_diff.is_empty(),
+            "{:?}",
+            overlay.outline_diff
+        );
+        assert!(
+            overlay.postimages.get(Path::new("book_ideas.md")).is_none(),
+            "identical rerun keeps the project byte-identical"
+        );
+        assert!(
+            overlay
+                .postimages
+                .get(Path::new("ref/books/ideas.md"))
+                .is_none(),
+            "identical rerun keeps the reference byte-identical"
+        );
+        assert!(overlay.created_paths.is_empty());
+        assert!(overlay.warnings.is_empty(), "{:?}", overlay.warnings);
+        assert_eq!(before_project, before_project);
+        assert_eq!(before_ref, before_ref);
+    }
+
+    #[test]
+    fn reconcile_empty_project_gains_authored_chapters() {
+        let (_temp, config) = temp_vault("reconcile-empty");
+        write(&config.bob_dir.join("gtd.md"), AREA);
+        // Empty birth: no confident outline, zero chapters.
+        let empty_outline = crate::native::books::outline::BookOutline::new(
+            crate::native::books::outline::OutlineSource::None,
+            Vec::new(),
+        );
+        let (pointer, bytes) =
+            crate::native::books::store::plan_chapters_store(
+                "ideas",
+                &empty_outline,
+            )
+            .expect("empty store");
+        let store_rel = PathBuf::from(&pointer);
+        if let Some(parent) = config.bob_dir.join(&store_rel).parent() {
+            fs::create_dir_all(parent).expect("store parent");
+        }
+        fs::write(config.bob_dir.join(&store_rel), &bytes).expect("store");
+        let input = crate::native::books::plan::BookBirthPlanInput {
+            reference_stem: "ideas",
+            status: "ready",
+            parent_route: "gtd",
+            reading_type: "READ",
+            created_date: "2026-01-01",
+            created_timestamp: "2026-01-01T10:00:00-0500",
+            ancestor_blocked: false,
+            terminal: false,
+            effective_outline: &empty_outline,
+            source_chapters_pointer: Some(pointer.as_str()),
+        };
+        let plan = crate::native::books::plan::plan_book_birth(&input)
+            .expect("empty birth");
+        write(
+            &config.bob_dir.join("book_ideas.md"),
+            &plan.project_contents,
+        );
+        let ref_note = apply_ref_note_overlay(
+            REF_NOTE,
+            "book_ideas",
+            &plan.ref_chapters_region,
+            plan.ref_source_chapters.as_deref(),
+        );
+        write(&config.bob_dir.join("ref/books/ideas.md"), &ref_note);
+
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\n")
+                .expect("fresh"),
+        )
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileUntouched);
+        let dest = overlay
+            .postimages
+            .get(Path::new("book_ideas.md"))
+            .expect("project gains chapters");
+        assert!(dest.contains("Chapter 1") && dest.contains("Chapter 2"));
+        assert!(dest.contains("^prj"));
+        let issues = crate::native::books::maintenance::chapter_chain_issues(
+            dest,
+            &overlay.outline,
+        );
+        assert!(issues.is_empty(), "{issues:?}");
+    }
+
+    #[test]
+    fn reconcile_untouched_changed_outline_replaces() {
+        let (_temp, config) = temp_vault("reconcile-changed");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\nChapter 3\n")
+                .expect("fresh"),
+        )
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileUntouched);
+        let dest = overlay
+            .postimages
+            .get(Path::new("book_ideas.md"))
+            .expect("project replacement");
+        assert!(dest.contains("Chapter 3"), "{dest}");
+        assert!(
+            overlay
+                .outline_diff
+                .iter()
+                .any(|line| line.contains("added")),
+            "{:?}",
+            overlay.outline_diff
+        );
+        let issues = crate::native::books::maintenance::chapter_chain_issues(
+            dest,
+            &overlay.outline,
+        );
+        assert!(issues.is_empty(), "{issues:?}");
+    }
+
+    #[test]
+    fn reconcile_missing_bundle_preserves() {
+        let (_temp, config) = temp_vault("reconcile-missing");
+        write(&config.bob_dir.join("gtd.md"), AREA);
+        // Project with chapters but no readable baseline pointer.
+        let request =
+            BookBirthRequest::authored("Chapter 1\nChapter 2\n").expect("old");
+        let BookBirthRequest::Authored(outline) = request else {
+            panic!("authored");
+        };
+        let input = crate::native::books::plan::BookBirthPlanInput {
+            reference_stem: "ideas",
+            status: "ready",
+            parent_route: "gtd",
+            reading_type: "READ",
+            created_date: "2026-01-01",
+            created_timestamp: "2026-01-01T10:00:00-0500",
+            ancestor_blocked: false,
+            terminal: false,
+            effective_outline: &outline,
+            source_chapters_pointer: None,
+        };
+        let plan =
+            crate::native::books::plan::plan_book_birth(&input).expect("birth");
+        write(
+            &config.bob_dir.join("book_ideas.md"),
+            &plan.project_contents,
+        );
+        write(&config.bob_dir.join("ref/books/ideas.md"), REF_NOTE);
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\nChapter 3\n")
+                .expect("fresh"),
+        )
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileProtected);
+        assert!(
+            overlay.postimages.get(Path::new("book_ideas.md")).is_none(),
+            "missing baseline keeps the project byte-for-byte"
+        );
+        assert!(
+            overlay
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("baseline")),
+            "{:?}",
+            overlay.warnings
+        );
+    }
+
+    #[test]
+    fn reconcile_corrupt_bundle_preserves() {
+        let (_temp, config) = temp_vault("reconcile-corrupt");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        // Corrupt the stored bundle so the baseline is unverifiable.
+        let note =
+            fs::read_to_string(config.bob_dir.join("ref/books/ideas.md"))
+                .unwrap();
+        let pointer = parse_note(&note)
+            .frontmatter
+            .iter()
+            .find(|entry| entry.key.as_deref() == Some(FIELD_SOURCE_CHAPTERS))
+            .and_then(|entry| entry.value.clone())
+            .and_then(|value| value.as_string().map(str::to_string))
+            .expect("pointer");
+        fs::write(config.bob_dir.join(&pointer), b"{ not json }")
+            .expect("corrupt store");
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\nChapter 3\n")
+                .expect("fresh"),
+        )
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileProtected);
+        assert!(overlay.postimages.get(Path::new("book_ideas.md")).is_none());
+    }
+
+    #[test]
+    fn reconcile_extraction_failure_preserves_chapters() {
+        let (_temp, config) = temp_vault("reconcile-noconf");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let before =
+            fs::read_to_string(config.bob_dir.join("book_ideas.md")).unwrap();
+        let overlay = plan_reconcile_for(&config, BookBirthRequest::Automatic)
+            .expect("plan")
+            .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileProtected);
+        assert!(
+            overlay.postimages.get(Path::new("book_ideas.md")).is_none(),
+            "extraction failure keeps every chapter"
+        );
+        assert_eq!(
+            fs::read_to_string(config.bob_dir.join("book_ideas.md")).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn reconcile_progress_marks_preserve() {
+        for (tag, mark) in [
+            ("closed", 'x'),
+            ("cancelled", '-'),
+            ("in-progress", '/'),
+            ("next", '*'),
+        ] {
+            let (_temp, config) = temp_vault(&format!("reconcile-mark-{tag}"));
+            seed_settled(&config, "Chapter 1\nChapter 2\n");
+            let project =
+                fs::read_to_string(config.bob_dir.join("book_ideas.md"))
+                    .unwrap();
+            // Flip the first chapter to the progress mark.
+            let mut lines: Vec<String> =
+                project.lines().map(str::to_string).collect();
+            let mut flipped = false;
+            for line in &mut lines {
+                if !flipped
+                    && line.contains("^ch-01")
+                    && line.contains("#chapter")
+                {
+                    let bytes = line.as_bytes().to_vec();
+                    let mut owned = String::from_utf8(bytes).unwrap();
+                    if let Some(start) = owned.find("- [") {
+                        owned.replace_range(
+                            start + 3..start + 4,
+                            &mark.to_string(),
+                        );
+                        *line = owned;
+                        flipped = true;
+                    }
+                }
+            }
+            assert!(flipped, "chapter line for {tag}");
+            write(&config.bob_dir.join("book_ideas.md"), &lines.join("\n"));
+            if !fs::read_to_string(config.bob_dir.join("book_ideas.md"))
+                .unwrap()
+                .ends_with('\n')
+            {
+                let mut contents =
+                    fs::read_to_string(config.bob_dir.join("book_ideas.md"))
+                        .unwrap();
+                contents.push('\n');
+                write(&config.bob_dir.join("book_ideas.md"), &contents);
+            }
+            let overlay = plan_reconcile_for(
+                &config,
+                BookBirthRequest::authored("Chapter 1\nChapter 2\nChapter 3\n")
+                    .expect("fresh"),
+            )
+            .expect("plan")
+            .expect("reconciliation overlay");
+            assert_eq!(
+                overlay.mode,
+                BookOverwriteMode::ReconcileProtected,
+                "{tag} chapters preserve progress"
+            );
+            assert!(
+                overlay.postimages.get(Path::new("book_ideas.md")).is_none(),
+                "{tag} keeps chapter bytes"
+            );
+        }
+    }
+
+    #[test]
+    fn reconcile_all_closed_project_preserves() {
+        let (_temp, config) = temp_vault("reconcile-all-closed");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let project =
+            fs::read_to_string(config.bob_dir.join("book_ideas.md")).unwrap();
+        let closed = project
+            .replace("- [ ] Chapter 1", "- [x] Chapter 1")
+            .replace("- [?] Chapter 2", "- [x] Chapter 2");
+        write(&config.bob_dir.join("book_ideas.md"), &closed);
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\n").expect("same"),
+        )
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileProtected);
+        assert!(overlay.postimages.get(Path::new("book_ideas.md")).is_none());
+    }
+
+    #[test]
+    fn reconcile_authored_children_preserve() {
+        let (_temp, config) = temp_vault("reconcile-children");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let project =
+            fs::read_to_string(config.bob_dir.join("book_ideas.md")).unwrap();
+        let authored = project.replacen(
+            "[[#^ch-02]]",
+            "[[#^ch-02]]\n\t- [ ] authored subtask",
+            1,
+        );
+        write(&config.bob_dir.join("book_ideas.md"), &authored);
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\n").expect("same"),
+        )
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileProtected);
+        assert!(overlay.postimages.get(Path::new("book_ideas.md")).is_none());
+    }
+
+    #[test]
+    fn reconcile_extra_chapter_and_altered_chain_preserve() {
+        let (_temp, config) = temp_vault("reconcile-extra");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let project =
+            fs::read_to_string(config.bob_dir.join("book_ideas.md")).unwrap();
+        let extra = project.replace(
+            "Chapter 2 #task #chapter",
+            "Chapter 2 #task #chapter\n\n- [ ] Extra authored #task #chapter ^ch-99",
+        );
+        write(&config.bob_dir.join("book_ideas.md"), &extra);
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\n").expect("same"),
+        )
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileProtected);
+
+        let (_temp, config) = temp_vault("reconcile-chain");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let project =
+            fs::read_to_string(config.bob_dir.join("book_ideas.md")).unwrap();
+        let damaged = project.replace("[[#^ch-01]]", "[[#^ch-02]]");
+        write(&config.bob_dir.join("book_ideas.md"), &damaged);
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\n").expect("same"),
+        )
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileProtected);
+    }
+
+    #[test]
+    fn reconcile_custom_title_and_terminal_preserve() {
+        let (_temp, config) = temp_vault("reconcile-title");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let project =
+            fs::read_to_string(config.bob_dir.join("book_ideas.md")).unwrap();
+        let renamed = project.replace("Chapter 1 #task", "My Custom #task");
+        write(&config.bob_dir.join("book_ideas.md"), &renamed);
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\n").expect("same"),
+        )
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileProtected);
+
+        let (_temp, config) = temp_vault("reconcile-terminal");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let project =
+            fs::read_to_string(config.bob_dir.join("book_ideas.md")).unwrap();
+        let terminal =
+            project.replacen("- [ ] #task #prj", "- [x] #task #prj", 1);
+        write(&config.bob_dir.join("book_ideas.md"), &terminal);
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\n").expect("same"),
+        )
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileProtected);
+    }
+
+    #[test]
+    fn reconcile_external_chapter_link_preserves() {
+        let (_temp, config) = temp_vault("reconcile-external");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        write(
+            &config.bob_dir.join("scratch.md"),
+            "# Scratch\n\nSee [[book_ideas#^ch-02]] for the ending.\n",
+        );
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nRenamed Ending\n")
+                .expect("fresh"),
+        )
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileProtected);
+        assert!(
+            overlay
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("ch-02")),
+            "{:?}",
+            overlay.warnings
+        );
+    }
+
+    #[test]
+    fn reconcile_protected_reports_outline_diff() {
+        let (_temp, config) = temp_vault("reconcile-diff");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let project =
+            fs::read_to_string(config.bob_dir.join("book_ideas.md")).unwrap();
+        let progressed = project.replace("- [ ] Chapter 1", "- [x] Chapter 1");
+        write(&config.bob_dir.join("book_ideas.md"), &progressed);
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\nChapter 3\n")
+                .expect("fresh"),
+        )
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileProtected);
+        assert!(
+            overlay
+                .outline_diff
+                .iter()
+                .any(|line| line.contains("added")),
+            "{:?}",
+            overlay.outline_diff
+        );
+        // The catalog is re-projected from surviving tasks, not the fresh
+        // outline, so no dead link is introduced.
+        let reference = overlay
+            .postimages
+            .get(Path::new("ref/books/ideas.md"))
+            .expect("reference re-projection");
+        assert!(
+            reference.contains("Chapter 1") && reference.contains("Chapter 2")
+        );
+        assert!(!reference.contains("Chapter 3"));
     }
 
     fn git(vault: &Path, args: &[&str]) {

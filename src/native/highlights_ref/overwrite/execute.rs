@@ -2269,11 +2269,17 @@ fn publish_book_project(
     postimages: &mut BTreeMap<String, String>,
 ) -> Result<(), CommandError> {
     let relative = reference_mutation::vault_path(&book.destination_path);
-    let contents = postimages.remove(&relative).ok_or_else(|| {
-        CommandError::new(format!(
-            "book promotion is missing its project postimage: {relative}"
-        ))
-    })?;
+    let Some(contents) = postimages.remove(&relative) else {
+        // Reconciliation keeps an unchanged project byte-identical: there
+        // is no project postimage to publish. Classic promotion must always
+        // stage its new project.
+        if book.mode == super::book::BookOverwriteMode::ClassicPromotion {
+            return Err(CommandError::new(format!(
+                "book promotion is missing its project postimage: {relative}"
+            )));
+        }
+        return Ok(());
+    };
     write_expected_bytes(config, plan, &relative, contents.as_bytes())
 }
 
@@ -2283,6 +2289,11 @@ fn publish_book_parent(
     book: &super::book::BookOverwriteOverlay,
     postimages: &mut BTreeMap<String, String>,
 ) -> Result<(), CommandError> {
+    // Reconciliation never cuts a parent task: the owner already lives in
+    // the book project, so there is no parent postimage to publish.
+    if book.mode != super::book::BookOverwriteMode::ClassicPromotion {
+        return Ok(());
+    }
     if book.source_path == book.reference_path {
         return Ok(());
     }
@@ -2901,15 +2912,15 @@ fn verify_book_promotion(
             "promoted reference embed does not target the new project owner",
         ));
     }
-    let planned_reference =
-        book.postimages.get(&book.reference_path).ok_or_else(|| {
-            CommandError::new(
-                "book promotion is missing its reference postimage",
-            )
-        })?;
-    if chapter_region(&reference) != chapter_region(planned_reference) {
+    if let Some(planned_reference) = book.postimages.get(&book.reference_path) {
+        if chapter_region(&reference) != chapter_region(planned_reference) {
+            return Err(CommandError::new(
+                "promoted reference chapter catalog differs from the planned catalog",
+            ));
+        }
+    } else if book.mode == super::book::BookOverwriteMode::ClassicPromotion {
         return Err(CommandError::new(
-            "promoted reference chapter catalog differs from the planned catalog",
+            "book promotion is missing its reference postimage",
         ));
     }
 
@@ -4394,7 +4405,19 @@ mod tests {
         .unwrap_or_else(|refusal| {
             panic!("replan promoted book: {}", refusal.message)
         });
-        assert!(plan.book.is_none(), "rerun adopts the existing ^prj owner");
+        let book = plan
+            .book
+            .as_ref()
+            .expect("rerun reconciles the existing ^prj owner");
+        assert!(
+            matches!(
+                book.mode,
+                super::super::book::BookOverwriteMode::ReconcileUntouched
+                    | super::super::book::BookOverwriteMode::ReconcileProtected
+            ),
+            "rerun adopts the existing ^prj owner, got {:?}",
+            book.mode
+        );
         assert_eq!(
             fs::read_dir(&fixture.vault)
                 .expect("vault root")
