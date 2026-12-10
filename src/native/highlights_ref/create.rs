@@ -2665,16 +2665,12 @@ fn overwrite_markdown(
         Some(&frozen_source),
     )?;
     if plan.ref_type == "books" {
-        let outline =
-            crate::native::books::sources::pdf_toc::from_pdf_path(&render_path);
-        let markdown_outline =
-            crate::native::books::sources::markdown::from_markdown(&markdown);
-        let (kind, candidate) = crate::native::books::pdf_or_markdown_candidate(
-            Some(&outline),
-            Some(&markdown_outline),
-        );
-        request.book_selection =
-            Some(overwrite_book_selection(options, kind, None, candidate)?);
+        // Freeze the preview's chapter identities: Markdown/vault-note
+        // dry runs classify headings without running pandoc, so the locked
+        // execution must not replace those tasks with a different
+        // rendered-PDF outline. Only the creation timestamp is frozen here;
+        // locator enrichment from the rendered PDF is not claimed, so the
+        // preview never promises different tasks than execution.
         if let Some(overlay) = &plan.book {
             request.book_created_timestamp =
                 Some(overlay.created_timestamp.clone());
@@ -2965,18 +2961,9 @@ fn overwrite_vault_note(
         )
     };
     if plan.ref_type == "books" {
-        let outline =
-            crate::native::books::sources::pdf_toc::from_pdf_path(&render_path);
-        let markdown_outline =
-            crate::native::books::sources::markdown::from_markdown(
-                &store_bytes_owned,
-            );
-        let (kind, candidate) = crate::native::books::pdf_or_markdown_candidate(
-            Some(&outline),
-            Some(&markdown_outline),
-        );
-        request.book_selection =
-            Some(overwrite_book_selection(options, kind, None, candidate)?);
+        // Freeze the preview's chapter identities for vault-note snapshots
+        // as well: the dry run never renders a PDF, so execution keeps the
+        // heading-derived tasks and only freezes the creation timestamp.
         if let Some(overlay) = &plan.book {
             request.book_created_timestamp =
                 Some(overlay.created_timestamp.clone());

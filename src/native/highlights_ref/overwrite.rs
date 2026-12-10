@@ -802,6 +802,7 @@ pub(super) fn prepare(
                     .as_deref()
                     .or(request.explicit_title.as_deref())
                     .unwrap_or(&title),
+                existing_title: &title,
                 ref_type: &ref_type,
                 note_path: &row.path,
                 note_contents: &note_contents,

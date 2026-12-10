@@ -254,10 +254,16 @@ fn execute_with_sync_and_session(
     let locked =
         super::prepare(config, &selected, request, &initial.planned_date)
             .map_err(|refusal| refusal.command_error())?;
+    // The title, outline selection, and creation timestamp were frozen
+    // into the staged request before the locked pre-sync; compare the full
+    // relevant overlay so a newly linked chapter that changes
+    // reconciliation mode (without changing bundle preimages) still
+    // refuses with `preimage_changed` and publishes no overwrite.
     if locked.bundle_sha256 != initial.bundle_sha256
         || locked.task != initial.task
         || locked.note_path != initial.note_path
         || locked.pdf_path != initial.pdf_path
+        || !same_locked_preflight(initial, &locked)
     {
         return Err(CommandError::new(
             "overwrite target changed while the replacement was rendering; no files were written",
@@ -2650,7 +2656,7 @@ fn replace_inline_tracker(
     Ok(rendered)
 }
 
-fn rewrite_task_subtree(
+pub(super) fn rewrite_task_subtree(
     subtree: &str,
     note_path: &str,
     pdf_path: &str,
@@ -2701,7 +2707,7 @@ fn rewrite_task_subtree(
     Ok(result)
 }
 
-fn rewrite_task_alias(
+pub(super) fn rewrite_task_alias(
     line: &str,
     note_path: &str,
     pdf_path: &str,

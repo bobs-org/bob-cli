@@ -5,7 +5,7 @@
 //! plan and executor result into the user-facing dry-run and success
 //! lines those routes share.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::super::{
     marker, CommandError, MarkerValue, FIELD_CAPTURED, FIELD_ID, FIELD_PARENT,
@@ -95,22 +95,35 @@ fn print_book_dry_run(
     };
     println!("book overwrite: {mode}");
     println!("owner: {} -> {}", overlay.source_owner, overlay.final_owner);
-    println!(
-        "project: {} ({})",
-        overlay.destination_path.display(),
+    // Distinguish created/changed files from unchanged inputs and reused
+    // stores using the overlay's actual postimages: a path in
+    // `created_paths` is new, a path in `postimages` is changed, otherwise
+    // the input is unchanged (protected projects) or the store is reused.
+    let project_action =
         if overlay.created_paths.contains(&overlay.destination_path) {
             "create"
-        } else {
+        } else if overlay.postimages.contains_key(&overlay.destination_path) {
             "update"
-        }
+        } else {
+            "unchanged"
+        };
+    println!(
+        "project: {} ({project_action})",
+        overlay.destination_path.display(),
     );
     if overlay.mode == super::book::BookOverwriteMode::ClassicPromotion {
         println!("parent/catalog: {} (update)", overlay.source_path.display());
     } else {
         println!("parent/catalog: unchanged");
     }
+    let reference_action =
+        if overlay.postimages.contains_key(&overlay.reference_path) {
+            "update"
+        } else {
+            "unchanged"
+        };
     println!(
-        "reference/catalog: {} (update)",
+        "reference/catalog: {} ({reference_action})",
         overlay.reference_path.display()
     );
     println!(
@@ -127,12 +140,28 @@ fn print_book_dry_run(
         None => println!("active chapter source: none"),
     }
     println!("writes:");
-    for path in &overlay.touched_paths {
+    let mut writes: Vec<(&PathBuf, &str)> = Vec::new();
+    for path in overlay.postimages.keys() {
+        // The chapter store bytes ride outside `postimages`; its creation
+        // is reported via `created_paths` below.
+        if path == &overlay.chapters_path {
+            continue;
+        }
         let action = if overlay.created_paths.contains(path) {
             "create"
         } else {
             "update"
         };
+        writes.push((path, action));
+    }
+    for path in &overlay.created_paths {
+        if overlay.postimages.contains_key(path) {
+            continue;
+        }
+        writes.push((path, "create"));
+    }
+    writes.sort_by(|left, right| left.0.cmp(right.0));
+    for (path, action) in writes {
         println!("  {action} {}", path.display());
     }
     if !overlay.read_paths.is_empty() {
@@ -212,7 +241,7 @@ fn print_book_dry_run_json(
             "chapters_store_path": overlay.chapters_path,
             "reference_chapters_store": overlay.reference_chapters_pointer,
             "created_paths": overlay.created_paths,
-            "updated_paths": overlay.touched_paths,
+            "updated_paths": overlay.postimages.keys().cloned().collect::<Vec<_>>(),
             "read_paths": overlay.read_paths,
             "link_changes": overlay.link_rewrites.iter().map(|rewrite| serde_json::json!({
                 "path": rewrite.path,

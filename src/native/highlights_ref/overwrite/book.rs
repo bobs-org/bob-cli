@@ -72,6 +72,72 @@ pub(crate) struct LinkRewrite {
     pub(crate) new_target: String,
 }
 
+/// Where the classic transplant's consumer links start and end.
+struct RewriteSources<'a> {
+    source_path: &'a Path,
+    /// The source parent with the moved subtree already cut, so links that
+    /// travel inside the transplant are not listed as consumers.
+    parent_after_cut: &'a str,
+    /// The new project: its carried links move with the transplant.
+    dest_path: &'a Path,
+    source_target: &'a str,
+}
+
+/// Preview records from the canonical link repair, one moved identity at a
+/// time: every changed consumer file that links to a moved block, with its
+/// before/after target, plus derived dependency-token rewrites. Fenced and
+/// inline code are never consumers, so literal examples are never listed.
+fn build_link_rewrites(
+    originals: &BTreeMap<PathBuf, String>,
+    postimages: &BTreeMap<PathBuf, String>,
+    sources: &RewriteSources<'_>,
+    note_index: &NoteIndex,
+    moved_targets: &MovedBlockTargets,
+) -> Vec<LinkRewrite> {
+    let mut rewrites: BTreeSet<(PathBuf, String, String)> = BTreeSet::new();
+    for path in postimages.keys() {
+        if path == sources.dest_path {
+            continue;
+        }
+        let base = if path == sources.source_path {
+            sources.parent_after_cut
+        } else if let Some(original) = originals.get(path) {
+            original.as_str()
+        } else {
+            continue;
+        };
+        for (key, target) in moved_targets {
+            let single =
+                MovedBlockTargets::from([(key.clone(), target.clone())]);
+            let probed = collect_done::repair_links_in_note_with(
+                base, path, note_index, &single, true,
+            );
+            if probed.link_count > 0 {
+                rewrites.insert((
+                    path.clone(),
+                    format!("{}#^{}", sources.source_target, key.1),
+                    format!("{}#^{}", target.archive_target, target.block_id),
+                ));
+            }
+            if probed.dependency_metadata_count > 0 {
+                rewrites.insert((
+                    path.clone(),
+                    target.old_dependency_id.clone(),
+                    target.new_dependency_id.clone(),
+                ));
+            }
+        }
+    }
+    rewrites
+        .into_iter()
+        .map(|(path, old_target, new_target)| LinkRewrite {
+            path,
+            old_target,
+            new_target,
+        })
+        .collect()
+}
+
 /// Read-only promotion overlay carried on [`super::OverwritePreflight`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BookOverwriteOverlay {
@@ -178,7 +244,12 @@ pub(super) fn apply_reference_projection(
 /// Inputs the overlay planner needs from overwrite preflight.
 pub(super) struct OverlayInput<'a> {
     pub(super) stem: &'a str,
+    /// Title the planned reference will carry (replacement, explicit, or
+    /// unchanged existing title).
     pub(super) title: &'a str,
+    /// Title the live reference carries before overwrite. A difference from
+    /// `title` is a real title change for ordinary alias semantics.
+    pub(super) existing_title: &'a str,
     pub(super) ref_type: &'a str,
     pub(super) note_path: &'a str,
     pub(super) note_contents: &'a str,
@@ -671,19 +742,21 @@ fn plan_classic_promotion(
         touched.insert(path.clone());
     }
 
-    let mut link_rewrites = Vec::new();
-    for (old_id, new_id) in &id_map {
-        link_rewrites.push(LinkRewrite {
-            path: source_path.clone(),
-            old_target: format!("{source_target}#^{old_id}"),
-            new_target: format!("{dest_target}#^{new_id}"),
-        });
-    }
-    link_rewrites.sort_by(|left, right| {
-        left.path
-            .cmp(&right.path)
-            .then_with(|| left.old_target.cmp(&right.old_target))
-    });
+    // Preview records come from the canonical repair of each changed file,
+    // so they name the consumer file and its before/after target. The owner
+    // mapping itself is reported separately as `source_owner`/`final_owner`.
+    let link_rewrites = build_link_rewrites(
+        &originals,
+        &postimages,
+        &RewriteSources {
+            source_path: &source_path,
+            parent_after_cut: &parent_after_cut,
+            dest_path: &dest_path,
+            source_target: &source_target,
+        },
+        &note_index,
+        &moved_targets,
+    );
 
     let mut touched_paths: Vec<PathBuf> = touched.iter().cloned().collect();
     touched_paths.sort();
@@ -807,6 +880,12 @@ fn plan_reconciliation(
 
     let outline_diff =
         diff_outlines(old_outline.as_ref(), &effective, &chapters);
+    // Canonical baseline for authored-change detection: the live project
+    // owner date and reading type shape generated chapter lines.
+    let baseline_created = existing_owner_created_date(&existing)
+        .unwrap_or_else(|| input.planned_date.to_string());
+    let baseline_reading =
+        existing_reading_type(&parsed_existing).unwrap_or_else(reading_type);
 
     // Protected when the baseline cannot be verified.
     let mut protected_reason: Option<String> = None;
@@ -829,14 +908,21 @@ fn plan_reconciliation(
                 .to_string(),
         );
     } else if let Some(reason) =
-        classify_protected(&chapters, old_outline.as_ref())
+        unproven_chapter_tasks(&existing, chapters.len())
     {
+        protected_reason = Some(reason);
+    } else if let Some(reason) = classify_protected(
+        &chapters,
+        old_outline.as_ref(),
+        &baseline_reading,
+        &baseline_created,
+        &dest_rel,
+    ) {
         protected_reason = Some(reason);
     } else if let Some(reason) = external_chapter_blocker(
         &notes,
         &dest_rel,
         &ref_path,
-        input.stem,
         old_outline.as_ref(),
         &effective,
     ) {
@@ -1155,6 +1241,29 @@ fn parse_existing_chapters(contents: &str) -> Vec<ExistingChapter> {
     chapters
 }
 
+/// Every `#chapter` task must be a proven chapter span. One without a
+/// readable block identity, or nested where the chapter reader cannot own
+/// it, makes an untouched replacement unprovable.
+fn unproven_chapter_tasks(contents: &str, proven: usize) -> Option<String> {
+    let lines: Vec<&str> = contents.lines().collect();
+    let fenced = crate::native::markdown::fenced_lines(&lines, 0..lines.len());
+    let tagged = lines
+        .iter()
+        .enumerate()
+        .filter(|(index, line)| {
+            let stripped = strip_blockquote_prefix(line);
+            !fenced.contains(index)
+                && task_mark(stripped).is_some()
+                && stripped.split_whitespace().any(|token| token == "#chapter")
+        })
+        .count();
+    (tagged != proven).then(|| {
+        format!(
+            "{tagged} #chapter tasks but only {proven} have a provable chapter identity; preserving authored work"
+        )
+    })
+}
+
 fn chapter_title_from_line(trimmed: &str) -> String {
     // Display title: task text after the checkbox, before tags/fields/ids.
     let after_checkbox = trimmed
@@ -1176,8 +1285,11 @@ fn chapter_title_from_line(trimmed: &str) -> String {
 fn classify_protected(
     chapters: &[ExistingChapter],
     old_outline: Option<&BookOutline>,
+    expected_reading: &str,
+    expected_created: &str,
+    project_path: &Path,
 ) -> Option<String> {
-    for chapter in chapters {
+    for (index, chapter) in chapters.iter().enumerate() {
         if !matches!(chapter.mark, ' ' | '?') {
             return Some(format!(
                 "chapter ^{} has progress or a commitment (mark '{}'); preserving progress",
@@ -1190,9 +1302,45 @@ fn classify_protected(
                 chapter.block_id
             ));
         }
-        if has_custom_fields(&chapter.task_line) {
+        let is_first = index == 0;
+        let is_last = index + 1 >= chapters.len();
+        let expected_id = if is_last {
+            None
+        } else {
+            crate::native::task_dependencies::dependency_id(
+                project_path,
+                &chapter.block_id,
+            )
+            .ok()
+        };
+        let expected_prev = if is_first {
+            None
+        } else {
+            crate::native::task_dependencies::dependency_id(
+                project_path,
+                &chapters[index - 1].block_id,
+            )
+            .ok()
+        };
+        if has_custom_fields(
+            &chapter.task_line,
+            expected_reading,
+            if is_first {
+                Some(expected_created)
+            } else {
+                None
+            },
+            expected_id.as_deref(),
+            expected_prev.as_deref(),
+        ) {
             return Some(format!(
                 "chapter ^{} has custom fields; preserving authored work",
+                chapter.block_id
+            ));
+        }
+        if has_authored_tags(&chapter.task_line) {
+            return Some(format!(
+                "chapter ^{} has authored tags; preserving authored work",
                 chapter.block_id
             ));
         }
@@ -1273,18 +1421,73 @@ fn classify_protected(
     None
 }
 
-fn has_custom_fields(task_line: &str) -> bool {
+fn has_custom_fields(
+    task_line: &str,
+    expected_reading: &str,
+    expected_created: Option<&str>,
+    expected_id: Option<&str>,
+    expected_depends_on: Option<&str>,
+) -> bool {
+    let mut seen_type = false;
+    let mut seen_created = false;
+    let mut seen_id = false;
+    let mut seen_depends = false;
     for field in all_inline_fields(task_line) {
         let key = field.key.to_ascii_lowercase();
         match key.as_str() {
-            "type" | "created" | "id" | "dependson" => {}
+            "type" => {
+                seen_type = true;
+                if field.value.trim() != expected_reading {
+                    return true;
+                }
+            }
+            "created" => {
+                seen_created = true;
+                match expected_created {
+                    Some(want) if field.value.trim() == want => {}
+                    _ => return true,
+                }
+            }
+            "id" => {
+                seen_id = true;
+                match expected_id {
+                    Some(want) if field.value.trim() == want => {}
+                    _ => return true,
+                }
+            }
+            "dependson" => {
+                seen_depends = true;
+                // Generated chapters project exactly their predecessor; an
+                // extra or different inline dependency is authored.
+                match expected_depends_on {
+                    Some(want) if field.value.trim() == want => {}
+                    _ => return true,
+                }
+            }
             "fresh" => {
-                // The first chapter's birth stamp is generated; any other
+                // Chapters carry `[created::]`, never `[fresh::]`; any
                 // freshness is authored progress.
                 return true;
             }
             _ => return true,
         }
+    }
+    // Generated chapters always carry `[type::]`; a missing type is an
+    // authored removal. First chapters carry `[created::]`; later chapters
+    // carry none. Non-last chapters carry `[id::]`; the last carries none.
+    if !seen_type {
+        return true;
+    }
+    if expected_created.is_some() != seen_created {
+        return true;
+    }
+    if expected_id.is_some() != seen_id {
+        return true;
+    }
+    if expected_depends_on.is_some() != seen_depends {
+        // Inline dependsOn mirrors the child Depends-On line; require the
+        // same presence so an authored inline removal protects.
+        return true;
     }
     // A stale `prj_is_blocked` tag on a chapter is generated only under an
     // inherited block; treat any other `#..._blocked` tag as authored.
@@ -1294,14 +1497,36 @@ fn has_custom_fields(task_line: &str) -> bool {
     false
 }
 
-/// Refuse to delete or repurpose a chapter that vault text outside the
-/// book project and reference note still links to. Identical reruns keep
-/// every identity, so they never trip this guard.
+/// Any `#tag` beyond the generated `#task`/`#chapter` pair is authored.
+/// `#hide` on a chapter, custom types, and topical tags all protect.
+fn has_authored_tags(task_line: &str) -> bool {
+    for token in task_line.split_whitespace() {
+        if !token.starts_with('#') {
+            continue;
+        }
+        // Strip trailing punctuation that can cling to tags in prose.
+        let tag = token
+            .trim_end_matches([',', '.', ';', ':', '!', '?', ')', ']', '"']);
+        let lower = tag.to_ascii_lowercase();
+        if matches!(lower.as_str(), "#task" | "#chapter") {
+            continue;
+        }
+        // `^block` ids are not tags; block-id parsing already handled them.
+        if tag.starts_with("#^") {
+            continue;
+        }
+        return true;
+    }
+    false
+}
+
+/// Refuse to delete or repurpose a chapter that live vault text still links
+/// to, including authored prose in the book project or reference note.
+/// Identical reruns keep every identity, so they never trip this guard.
 fn external_chapter_blocker(
     notes: &BTreeMap<PathBuf, String>,
     dest_rel: &Path,
     ref_rel: &Path,
-    stem: &str,
     old_outline: Option<&BookOutline>,
     fresh: &BookOutline,
 ) -> Option<String> {
@@ -1373,31 +1598,230 @@ fn external_chapter_blocker(
     if at_risk.is_empty() {
         return None;
     }
-    let book_stem = dest_rel
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or(stem);
+    // Probe live consumers with the canonical link-repair grammar that
+    // promotion and task moves use: wikilinks and embeds (aliased, `.md`,
+    // relative, or same-note), Markdown links (relative or percent-encoded),
+    // and derived `[dependsOn::]`/`[id::]` tokens. Fenced code, inline code,
+    // and frontmatter are never consumers. Only spans the rewrite safely
+    // regenerates are masked: the project's chapter blocks and the
+    // reference's generated `## Chapters` catalog; authored prose elsewhere
+    // in either note still protects.
+    let mut probe = MovedBlockTargets::new();
+    for id in &at_risk {
+        let Ok(dependency) =
+            crate::native::task_dependencies::dependency_id(dest_rel, id)
+        else {
+            return Some(format!(
+                "chapter ^{id} has no canonical dependency identity; preserving progress"
+            ));
+        };
+        probe.insert(
+            (dest_rel.to_path_buf(), id.clone()),
+            MovedBlockTarget {
+                archive_target: CONSUMER_PROBE.to_string(),
+                block_id: id.clone(),
+                old_dependency_id: dependency,
+                new_dependency_id: format!("{CONSUMER_PROBE}__{id}"),
+            },
+        );
+    }
+    let index = NoteIndex::from_paths(notes.keys().cloned());
     for (path, contents) in notes {
-        if path == dest_rel || path == ref_rel {
+        // Every supported link or dependency form spells the block ID.
+        if !at_risk.iter().any(|id| contents.contains(id.as_str())) {
             continue;
         }
-        for id in &at_risk {
-            let direct = format!("{book_stem}#^{id}");
-            let encoded = format!("{}__{}", book_stem, id.replace('-', "_"));
-            if contents.contains(&direct) || contents.contains(encoded.as_str())
-            {
-                return Some(format!(
-                    "chapter ^{id} has external links that the fresh outline would drop or retitle; preserving progress"
-                ));
-            }
+        let live = canonicalize_relative_links(
+            &mask_regenerated_spans(path, contents, dest_rel, ref_rel),
+            path,
+        );
+        let probed = collect_done::repair_links_in_note_with(
+            &live, path, &index, &probe, true,
+        );
+        if probed.link_count == 0 && probed.dependency_metadata_count == 0 {
+            continue;
         }
+        // Name the consumed chapter: re-probe one identity at a time, which
+        // only runs once a note is already known to consume one.
+        let id = probe
+            .iter()
+            .find(|(key, target)| {
+                let single = MovedBlockTargets::from([(
+                    (*key).clone(),
+                    (*target).clone(),
+                )]);
+                let hit = collect_done::repair_links_in_note_with(
+                    &live, path, &index, &single, true,
+                );
+                hit.link_count > 0 || hit.dependency_metadata_count > 0
+            })
+            .map_or("?", |((_, id), _)| id.as_str());
+        return Some(format!(
+            "chapter ^{id} is linked from {} and the fresh outline would drop or retitle it; preserving progress",
+            path.display()
+        ));
     }
     None
 }
 
+/// Rewrite relative (`./`, `../`) and percent-encoded link targets into the
+/// vault-relative spelling the canonical repair grammar resolves, so the
+/// consumer probe also sees Obsidian's relative-path and encoded link
+/// formats. Only the probe reads this text; it never reaches a postimage.
+/// Targets that escape the vault or do not decode as UTF-8 stay verbatim.
+fn canonicalize_relative_links(contents: &str, current: &Path) -> String {
+    let folder = current.parent().unwrap_or(Path::new(""));
+    let mut out = String::with_capacity(contents.len());
+    for line in contents.split_inclusive('\n') {
+        out.push_str(&canonicalize_line_links(line, folder));
+    }
+    out
+}
+
+fn canonicalize_line_links(line: &str, folder: &Path) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut cursor = 0;
+    loop {
+        let wiki = line[cursor..].find("[[").map(|at| (at + cursor, "]]"));
+        let markdown = line[cursor..].find("](").map(|at| (at + cursor, ")"));
+        let Some((open, close)) = [wiki, markdown]
+            .into_iter()
+            .flatten()
+            .min_by_key(|(at, _)| *at)
+        else {
+            break;
+        };
+        let target_start = open + 2;
+        let Some(length) = line[target_start..].find(close) else {
+            break;
+        };
+        let target_end = target_start + length;
+        out.push_str(&line[cursor..target_start]);
+        let inner = &line[target_start..target_end];
+        // A wikilink alias rides after the target unchanged.
+        let target = if close == "]]" {
+            inner.split('|').next().unwrap_or(inner)
+        } else {
+            inner
+        };
+        match canonical_link_target(target, folder) {
+            Some(canonical) => {
+                out.push_str(&canonical);
+                out.push_str(&inner[target.len()..]);
+            }
+            None => out.push_str(inner),
+        }
+        cursor = target_end;
+    }
+    out.push_str(&line[cursor..]);
+    out
+}
+
+fn canonical_link_target(target: &str, folder: &Path) -> Option<String> {
+    if !(target.contains('%')
+        || target.starts_with("./")
+        || target.starts_with("../"))
+    {
+        return None;
+    }
+    let decoded = percent_decode_utf8(target)?;
+    let (path, fragment) = decoded.split_once('#')?;
+    if path.is_empty() {
+        return Some(format!("#{fragment}"));
+    }
+    if !(path.starts_with("./") || path.starts_with("../")) {
+        return Some(decoded.clone());
+    }
+    let mut resolved: Vec<String> = folder
+        .components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(part) => {
+                Some(part.to_string_lossy().into_owned())
+            }
+            _ => None,
+        })
+        .collect();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                resolved.pop()?;
+            }
+            part => resolved.push(part.to_string()),
+        }
+    }
+    Some(format!("{}#{fragment}", resolved.join("/")))
+}
+
+fn percent_decode_utf8(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let high = (*bytes.get(index + 1)? as char).to_digit(16)?;
+            let low = (*bytes.get(index + 2)? as char).to_digit(16)?;
+            out.push(u8::try_from(high * 16 + low).ok()?);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Sentinel target for [`external_chapter_blocker`]'s read-only probe; it
+/// never reaches a postimage.
+const CONSUMER_PROBE: &str = "__bob_book_overwrite_probe__";
+
+/// Blank the spans an untouched replacement regenerates (chapter task
+/// blocks in the project, the generated `## Chapters` catalog in the
+/// reference) so links inside them are not mistaken for live consumers.
+/// Line structure and endings are kept.
+fn mask_regenerated_spans(
+    path: &Path,
+    contents: &str,
+    dest_rel: &Path,
+    ref_rel: &Path,
+) -> String {
+    let mut masked: BTreeSet<usize> = BTreeSet::new();
+    if path == dest_rel {
+        for chapter in parse_existing_chapters(contents) {
+            masked.extend(chapter.task_line_index..chapter.block_end);
+        }
+    } else if path == ref_rel {
+        let (front_lines, body) = super::super::split_frontmatter(contents)
+            .map_or((0, contents.to_string()), |(front, body)| {
+                (front.len() + 2, body)
+            });
+        if let Some((start, end)) =
+            crate::native::books::plan::book_chapters_span(&body)
+        {
+            masked.extend(front_lines + start..=front_lines + end);
+        }
+    }
+    if masked.is_empty() {
+        return contents.to_string();
+    }
+    contents
+        .split_inclusive('\n')
+        .enumerate()
+        .map(|(index, line)| {
+            if masked.contains(&index) {
+                let logical = line.trim_end_matches(['\r', '\n']);
+                &line[logical.len()..]
+            } else {
+                line
+            }
+        })
+        .collect()
+}
+
 /// Stable outline-versus-tasks diff: added, removed, renamed, and
 /// reordered/locator lines comparing the fresh outline to the stored
-/// outline (falling back to live tasks when the baseline is missing).
+/// outline (falling back to live tasks when the baseline is missing, and
+/// preferring surviving tasks when the stored baseline diverges from them).
 fn diff_outlines(
     old: Option<&BookOutline>,
     fresh: &BookOutline,
@@ -1412,41 +1836,81 @@ fn diff_outlines(
                     == crate::native::books::outline::ChapterRole::Chapter
             })
             .filter_map(|entry| {
-                entry
-                    .block_id
-                    .clone()
-                    .map(|id| (id, entry.display_title.clone()))
+                entry.block_id.clone().map(|id| {
+                    (
+                        id,
+                        entry.display_title.clone(),
+                        locator_label(entry.locator.as_ref()),
+                    )
+                })
             })
             .collect::<Vec<_>>()
     };
     let fresh_story = story(fresh);
-    let old_story: Vec<(String, String)> =
-        old.map(story).unwrap_or_else(|| {
-            live.iter()
-                .map(|chapter| {
-                    (chapter.block_id.clone(), chapter.title.clone())
-                })
-                .collect()
-        });
+    let stored_story: Option<Vec<(String, String, String)>> = old.map(story);
+    let live_story: Vec<(String, String, String)> = live
+        .iter()
+        .map(|chapter| {
+            (
+                chapter.block_id.clone(),
+                chapter.title.clone(),
+                "task".to_string(),
+            )
+        })
+        .collect();
+    // When the stored baseline diverges from surviving tasks (authored
+    // renames, added/removed chapters), the live tasks are the honest
+    // baseline for a protected preview.
+    let old_story: Vec<(String, String, String)> = match stored_story {
+        Some(stored)
+            if stored
+                .iter()
+                .map(|(id, title, _)| (id, title))
+                .eq(live_story.iter().map(|(id, title, _)| (id, title))) =>
+        {
+            stored
+        }
+        Some(stored) if live.is_empty() => stored,
+        Some(stored) => {
+            let stored_ids: BTreeSet<&str> =
+                stored.iter().map(|(id, _, _)| id.as_str()).collect();
+            let live_ids: BTreeSet<&str> =
+                live_story.iter().map(|(id, _, _)| id.as_str()).collect();
+            if stored_ids == live_ids {
+                stored
+            } else {
+                live_story.clone()
+            }
+        }
+        None => live_story.clone(),
+    };
     let mut diff = Vec::new();
     let old_ids: BTreeSet<&str> =
-        old_story.iter().map(|(id, _)| id.as_str()).collect();
+        old_story.iter().map(|(id, _, _)| id.as_str()).collect();
     let fresh_ids: BTreeSet<&str> =
-        fresh_story.iter().map(|(id, _)| id.as_str()).collect();
+        fresh_story.iter().map(|(id, _, _)| id.as_str()).collect();
     let old_titles: BTreeMap<&str, &str> = old_story
         .iter()
-        .map(|(id, title)| (id.as_str(), title.as_str()))
+        .map(|(id, title, _)| (id.as_str(), title.as_str()))
         .collect();
     let fresh_titles: BTreeMap<&str, &str> = fresh_story
         .iter()
-        .map(|(id, title)| (id.as_str(), title.as_str()))
+        .map(|(id, title, _)| (id.as_str(), title.as_str()))
         .collect();
-    for (id, title) in &fresh_story {
+    let old_locators: BTreeMap<&str, &str> = old_story
+        .iter()
+        .map(|(id, _, locator)| (id.as_str(), locator.as_str()))
+        .collect();
+    let fresh_locators: BTreeMap<&str, &str> = fresh_story
+        .iter()
+        .map(|(id, _, locator)| (id.as_str(), locator.as_str()))
+        .collect();
+    for (id, title, _) in &fresh_story {
         if !old_ids.contains(id.as_str()) {
             diff.push(format!("added ^{id} ({title})"));
         }
     }
-    for (id, title) in &old_story {
+    for (id, title, _) in &old_story {
         if !fresh_ids.contains(id.as_str()) {
             diff.push(format!("removed ^{id} ({title})"));
         }
@@ -1459,22 +1923,61 @@ fn diff_outlines(
                 fresh_titles.get(id).unwrap_or(&"")
             ));
         }
+        // Live tasks carry no locator, so only a stored baseline can show a
+        // locator change.
+        if old_locators
+            .get(id)
+            .is_some_and(|locator| *locator != "task")
+            && old_locators.get(id) != fresh_locators.get(id)
+        {
+            diff.push(format!(
+                "relocated ^{id}: {} -> {}",
+                old_locators.get(id).unwrap_or(&"task"),
+                fresh_locators.get(id).unwrap_or(&"task"),
+            ));
+        }
     }
     let old_order: Vec<&str> = old_story
         .iter()
-        .map(|(id, _)| id.as_str())
+        .map(|(id, _, _)| id.as_str())
         .filter(|id| fresh_ids.contains(*id))
         .collect();
     let fresh_order: Vec<&str> = fresh_story
         .iter()
-        .map(|(id, _)| id.as_str())
+        .map(|(id, _, _)| id.as_str())
         .filter(|id| old_ids.contains(*id))
         .collect();
     if old_order != fresh_order && !old_order.is_empty() {
         diff.push("reordered chapters".to_string());
+        // Name the moved chapters so a preview promises the same order the
+        // execution will write.
+        for id in old_ids.intersection(&fresh_ids) {
+            let old_pos = old_order.iter().position(|item| item == id);
+            let fresh_pos = fresh_order.iter().position(|item| item == id);
+            if old_pos != fresh_pos {
+                diff.push(format!("moved ^{id}"));
+            }
+        }
     }
     diff.sort();
     diff
+}
+
+fn locator_label(
+    locator: Option<&crate::native::books::outline::Locator>,
+) -> String {
+    match locator {
+        None => "none".to_string(),
+        Some(crate::native::books::outline::Locator::AudioMs { value }) => {
+            format!("audio:{value}ms")
+        }
+        Some(crate::native::books::outline::Locator::PdfPage { value }) => {
+            format!("pdf:{value}")
+        }
+        Some(crate::native::books::outline::Locator::Authored { value }) => {
+            format!("authored:{value}")
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1532,6 +2035,10 @@ fn plan_untouched_reconciliation(
     // Preserve the existing frontmatter exactly (timestamps, status, and
     // parent stay exactly as the settled project recorded them).
     let dest_contents = preserve_project_frontmatter(existing, &dest_contents);
+    // Explicit `-s` and real title changes use ordinary overwrite
+    // semantics on the owner only; finishing never implicitly closes or
+    // reopens chapters.
+    let dest_contents = apply_owner_edits(&dest_contents, request, input);
 
     let ref_path = PathBuf::from(input.note_path);
     let ref_base = notes
@@ -1675,7 +2182,6 @@ fn plan_protected_reconciliation(
     // through surviving tasks so later syncs cannot introduce dead links or
     // overwrite protected task titles.
     let reference_pointer = Some(chapters_pointer.to_string());
-    let _ = request;
     let ref_contents = apply_protected_ref_overlay(
         &ref_base,
         dest_rel
@@ -1687,11 +2193,18 @@ fn plan_protected_reconciliation(
         false,
     );
 
+    // Owner edits (explicit `-s`, real title change) are the one allowed
+    // project mutation in a protected reconciliation; chapter bytes stay
+    // byte-for-byte.
+    let edited_project = apply_owner_edits(existing, request, input);
     let mut postimages = BTreeMap::new();
     if ref_contents != ref_base {
         postimages.insert(ref_path.clone(), ref_contents);
     }
-    // The project itself stays byte-for-byte; never stage it.
+    if edited_project != existing {
+        postimages.insert(dest_rel.clone(), edited_project.clone());
+    }
+    // The project itself otherwise stays byte-for-byte; never stage it.
     postimages.retain(|path, contents| {
         notes.get(path).map(String::as_str) != Some(contents.as_str())
     });
@@ -1739,7 +2252,12 @@ fn plan_protected_reconciliation(
             }
         )?
     );
-    let expected_subtree = planned_project_owner_subtree(existing)?;
+    let expected_subtree = planned_project_owner_subtree(
+        postimages
+            .get(&dest_rel)
+            .map(String::as_str)
+            .unwrap_or(&edited_project),
+    )?;
 
     let mut warnings = vec![reason];
     for line in &outline_diff {
@@ -1800,18 +2318,29 @@ fn splice_chapter_blocks(
         }
     }
     let tasks_at = tasks_at?;
+    let newline = if existing.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let emit_chapter =
+        |out: &mut String,
+         chapter: &crate::native::books::plan::PlannedChapter| {
+            out.push_str(&chapter.task_line);
+            out.push_str(newline);
+            if let Some(depends) = &chapter.depends_on_line {
+                out.push_str(depends);
+                out.push_str(newline);
+            }
+            if let Some(blocks) = &chapter.blocks_line {
+                out.push_str(blocks);
+                out.push_str(newline);
+            }
+        };
     // Find the first chapter task at top level after `## Tasks`.
     let parsed = parse_existing_chapters(existing);
     // Line indices from `lines()` align 1:1 with split_inclusive offsets.
-    let (start, last_end) = if !parsed.is_empty() {
-        (
-            parsed[0].task_line_index,
-            parsed
-                .last()
-                .map(|chapter| chapter.block_end)
-                .unwrap_or(lines.len()),
-        )
-    } else {
+    if parsed.is_empty() {
         // Empty project: insert after `## Tasks` and any blank lines.
         let mut insert_at = tasks_at + 1;
         while insert_at < lines.len()
@@ -1822,47 +2351,196 @@ fn splice_chapter_blocks(
         {
             insert_at += 1;
         }
-        (insert_at, insert_at)
-    };
-    let mut out = String::new();
-    for (index, line) in lines.iter().enumerate() {
-        if index == start {
-            for chapter in chapters {
-                out.push_str(&chapter.task_line);
-                out.push('\n');
-                if let Some(depends) = &chapter.depends_on_line {
-                    out.push_str(depends);
-                    out.push('\n');
-                }
-                if let Some(blocks) = &chapter.blocks_line {
-                    out.push_str(blocks);
-                    out.push('\n');
+        let mut out = String::new();
+        for (index, line) in lines.iter().enumerate() {
+            if index == insert_at {
+                for chapter in chapters {
+                    emit_chapter(&mut out, chapter);
                 }
             }
-            if chapters.is_empty() {
-                // Keep the empty Tasks section quiet.
+            out.push_str(line);
+        }
+        if insert_at >= lines.len() {
+            for chapter in chapters {
+                emit_chapter(&mut out, chapter);
             }
         }
-        if index >= start && index < last_end {
+        return Some(ensure_owner_hide(&out, !chapters.is_empty()));
+    }
+    // Replace each proven chapter span individually so intervening prose,
+    // ordinary tasks, headings, and surrounding bytes survive. Fresh extras
+    // (added chapters) are appended at the last span; removed chapters
+    // simply leave their span empty while gaps stay in place.
+    // A parsed chapter block also absorbs the blank lines before the next
+    // sibling; those separators are authored layout, so each replaced span
+    // ends at its last non-blank line.
+    let spans: Vec<(usize, usize)> = parsed
+        .iter()
+        .map(|chapter| {
+            let mut end = chapter.block_end;
+            while end > chapter.task_line_index + 1
+                && lines[end - 1].trim().is_empty()
+            {
+                end -= 1;
+            }
+            (chapter.task_line_index, end)
+        })
+        .collect();
+    let mut span_starts: BTreeMap<usize, usize> = BTreeMap::new();
+    for (span_index, (start, _)) in spans.iter().enumerate() {
+        span_starts.insert(*start, span_index);
+    }
+    let mut out = String::new();
+    for (index, line) in lines.iter().enumerate() {
+        if let Some(&span_index) = span_starts.get(&index) {
+            // Emit the matching fresh chapter, or extras at the last span.
+            if span_index < chapters.len() {
+                emit_chapter(&mut out, &chapters[span_index]);
+                if span_index == spans.len() - 1 {
+                    for extra in chapters.iter().skip(spans.len()) {
+                        emit_chapter(&mut out, extra);
+                    }
+                }
+            } else if span_index == spans.len() - 1 {
+                for extra in chapters.iter().skip(spans.len()) {
+                    emit_chapter(&mut out, extra);
+                }
+            }
+            // Skip only this chapter's own block; gaps fall through below.
+            let (_, end) = spans[span_index];
+            // Advance by continuing: the loop will skip lines until `end`
+            // via the `skipped` set below.
+            let _ = end;
+            continue;
+        }
+        // Skip lines strictly inside a chapter span (not at its start).
+        let mut inside = false;
+        for (start, end) in &spans {
+            if index > *start && index < *end {
+                inside = true;
+                break;
+            }
+        }
+        if inside {
             continue;
         }
         out.push_str(line);
     }
-    if start >= lines.len() {
-        for chapter in chapters {
-            out.push_str(&chapter.task_line);
-            out.push('\n');
-            if let Some(depends) = &chapter.depends_on_line {
-                out.push_str(depends);
-                out.push('\n');
-            }
-            if let Some(blocks) = &chapter.blocks_line {
-                out.push_str(blocks);
-                out.push('\n');
+    // Handle a fresh outline longer than the old spans when the old project
+    // had no parseable spans (unreachable here) or trailing content: the
+    // extras were already emitted at the last span above.
+    Some(ensure_owner_hide(&out, !chapters.is_empty()))
+}
+
+/// Apply the owner edits ordinary overwrite makes to a reading task,
+/// separately from protected chapter bytes: an explicit `-s` sets the owner
+/// mark (stamping a close date when it finishes or abandons the book), and
+/// a real title change rewrites the alias of owner links that target the
+/// reference note while keeping a ` (vN)` suffix. Without an explicit status
+/// the owner keeps its mark and history, an unchanged title keeps any custom
+/// alias byte-identical, and finishing never implicitly closes or reopens
+/// chapters.
+fn apply_owner_edits(
+    contents: &str,
+    request: &OverwriteRequest,
+    input: &OverlayInput<'_>,
+) -> String {
+    let explicit_mark = request
+        .explicit_status
+        .as_deref()
+        .and_then(|status| super::execute::status_to_mark(status).ok());
+    let title_changed = input.title != input.existing_title;
+    if explicit_mark.is_none() && !title_changed {
+        return contents.to_string();
+    }
+    let mut out = String::with_capacity(contents.len());
+    let mut edited_owner = false;
+    for line in contents.split_inclusive('\n') {
+        let logical = line.trim_end_matches(['\r', '\n']);
+        if edited_owner || !is_project_owner_line(logical) {
+            out.push_str(line);
+            continue;
+        }
+        edited_owner = true;
+        let mut edited = logical.to_string();
+        if title_changed {
+            edited = super::execute::rewrite_task_alias(
+                &edited,
+                input.note_path,
+                input.note_path,
+                input.title,
+            )
+            .0;
+        }
+        if let Some(mark) = explicit_mark
+            && let Ok(updated) = super::execute::rewrite_task_subtree(
+                &edited,
+                input.note_path,
+                input.note_path,
+                input.title,
+                mark,
+                true,
+                false,
+            )
+        {
+            edited = updated;
+        }
+        out.push_str(&edited);
+        out.push_str(&line[logical.len()..]);
+    }
+    out
+}
+
+fn is_project_owner_line(logical: &str) -> bool {
+    let trimmed = logical.trim_start();
+    trimmed.contains("^prj")
+        && trimmed.contains("#prj")
+        && task_mark(strip_blockquote_prefix(logical)).is_some()
+}
+
+/// Ensure the project owner carries `#hide` when chapters exist so an
+/// empty-to-chapter fill settles and later reconcile/sync are no-ops.
+/// Preserves the owner's mark, fields, and history; only adds the tag.
+fn ensure_owner_hide(contents: &str, hide_needed: bool) -> String {
+    if !hide_needed {
+        return contents.to_string();
+    }
+    let lines: Vec<&str> = contents.split_inclusive('\n').collect();
+    let mut out = String::new();
+    let mut done = false;
+    for line in lines {
+        if !done {
+            let logical = line.trim_end_matches(['\r', '\n']);
+            let ending = &line[logical.len()..];
+            let trimmed = logical.trim_start();
+            if trimmed.contains("^prj") && trimmed.contains("#prj") {
+                if !trimmed.split_whitespace().any(|token| token == "#hide") {
+                    // Insert before the trailing block id to keep `^prj` last.
+                    let indent_len = line
+                        .chars()
+                        .take_while(|c| matches!(c, ' ' | '\t'))
+                        .count();
+                    let indent = &line[..indent_len];
+                    let rest = &logical[indent_len..];
+                    if let Some(pos) = rest.rfind("^prj") {
+                        let (before, after) = rest.split_at(pos);
+                        let before = before.trim_end();
+                        out.push_str(indent);
+                        out.push_str(before);
+                        out.push_str(" #hide ");
+                        out.push_str(after);
+                        out.push_str(ending);
+                        done = true;
+                        continue;
+                    }
+                } else {
+                    done = true;
+                }
             }
         }
+        out.push_str(line);
     }
-    Some(out)
+    out
 }
 
 fn preserve_project_frontmatter(existing: &str, rendered: &str) -> String {
@@ -2600,6 +3278,7 @@ mod tests {
             &OverlayInput {
                 stem: "ideas",
                 title: "Ideas",
+                existing_title: "Ideas",
                 ref_type: "books",
                 note_path: "ref/books/ideas.md",
                 note_contents: &note,
@@ -2782,6 +3461,7 @@ mod tests {
             &OverlayInput {
                 stem: "ideas",
                 title: "Ideas",
+                existing_title: "Ideas",
                 ref_type: "books",
                 note_path: "ref/books/ideas.md",
                 note_contents: &note,
@@ -2820,6 +3500,7 @@ mod tests {
             &OverlayInput {
                 stem: "ideas",
                 title: "Ideas",
+                existing_title: "Ideas",
                 ref_type: "books",
                 note_path: "ref/books/ideas.md",
                 note_contents: &note,
@@ -2906,6 +3587,7 @@ mod tests {
             &OverlayInput {
                 stem: "ideas",
                 title: "Ideas",
+                existing_title: "Ideas",
                 ref_type: "books",
                 note_path: "ref/books/ideas.md",
                 note_contents: &note,
@@ -3164,6 +3846,7 @@ mod tests {
             &OverlayInput {
                 stem: "ideas",
                 title: "Ideas",
+                existing_title: "Ideas",
                 ref_type: "books",
                 note_path: "ref/books/ideas.md",
                 note_contents: &note,
@@ -3674,6 +4357,497 @@ mod tests {
         assert_eq!(
             projected_pointer.as_deref(),
             overlay.chapters_pointer.as_deref()
+        );
+    }
+
+    #[test]
+    fn splice_preserves_interleaved_tasks_prose_and_settles_hide() {
+        let (_temp, config) = temp_vault("splice-gaps");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        // Interleave an ordinary task with notes and prose between chapters.
+        let project_path = config.bob_dir.join("book_ideas.md");
+        let before = fs::read_to_string(&project_path).unwrap();
+        let with_gaps = before.replacen(
+            "- [?] Chapter 2",
+            "- [ ] unrelated follow-up ^other\n\t- note on unrelated\n\nProse between chapters.\n\n- [?] Chapter 2",
+            1,
+        );
+        write(&project_path, &with_gaps);
+        // Empty-to-chapter must also settle `#hide`: strip it and verify the
+        // fill restores it for a no-op reconcile/sync.
+        let unhidden = with_gaps.replacen(" #hide", "", 1);
+        write(&project_path, &unhidden);
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\nChapter 3\n")
+                .expect("fresh"),
+        )
+        .expect("plan")
+        .expect("overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileUntouched);
+        let dest = overlay
+            .postimages
+            .get(Path::new("book_ideas.md"))
+            .expect("untouched replacement stages the project");
+        assert!(
+            dest.contains("unrelated follow-up")
+                && dest.contains("- note on unrelated")
+                && dest.contains("Prose between chapters."),
+            "intervening bytes survive replacement: {dest}"
+        );
+        assert!(
+            dest.contains("#hide") && dest.contains("^prj"),
+            "empty fill settles owner #hide: {dest}"
+        );
+        assert!(
+            dest.contains("Chapter 3"),
+            "added chapter lands while gaps survive: {dest}"
+        );
+    }
+
+    #[test]
+    fn splice_replaces_only_chapter_spans_and_keeps_separators() {
+        use crate::native::books::plan::PlannedChapter;
+        use crate::native::task_dependencies::blocks::format_blocks_line;
+        let blocks =
+            |next: &str| format_blocks_line("\t", &[format!("[[#^{next}]]")]);
+        let depends = |prev: &str| {
+            format_dependency_line("\t", &[format!("[[#^{prev}]]")])
+        };
+        let existing = format!(
+            "---\nstatus: wip\n---\n\n- [ ] #task #prj #ref [[ideas]] #hide ^prj\n\n## Tasks\n\n\
+             - [ ] Old one #task #chapter ^ch-01\n{}\n\n\
+             Prose between chapters.\n\n\
+             - [?] Old two #task #chapter ^ch-02\n{}\n\n\
+             ## Notes\n\n- kept note\n",
+            blocks("ch-02"),
+            depends("ch-01"),
+        );
+        let planned = |id: &str,
+                       title: &str,
+                       dep: Option<String>,
+                       next: Option<String>| {
+            PlannedChapter {
+                block_id: id.to_string(),
+                title: title.to_string(),
+                task_line: format!("- [ ] {title} #task #chapter ^{id}"),
+                depends_on_line: dep,
+                blocks_line: next,
+            }
+        };
+        let fresh = [
+            planned("ch-01", "New one", None, Some(blocks("ch-02"))),
+            planned("ch-02", "New two", Some(depends("ch-01")), None),
+        ];
+        let spliced =
+            splice_chapter_blocks(&existing, &fresh).expect("tasks section");
+        let expected = existing
+            .replace("- [ ] Old one", "- [ ] New one")
+            .replace("- [?] Old two", "- [ ] New two");
+        assert_eq!(spliced, expected);
+    }
+
+    #[test]
+    fn custom_type_tag_and_malformed_identity_protect() {
+        let (_temp, config) = temp_vault("protect-fields");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let project_path = config.bob_dir.join("book_ideas.md");
+        let before = fs::read_to_string(&project_path).unwrap();
+        // Authored type change: READ -> STUDY must protect, not overwrite.
+        let typed = before.replace("[type:: READ]", "[type:: STUDY]");
+        write(&project_path, &typed);
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\n").expect("same"),
+        )
+        .expect("plan")
+        .expect("overlay");
+        assert_eq!(
+            overlay.mode,
+            BookOverwriteMode::ReconcileProtected,
+            "authored type change protects"
+        );
+        assert!(
+            overlay.postimages.get(Path::new("book_ideas.md")).is_none(),
+            "protected chapter bytes stay byte-for-byte"
+        );
+
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let before = fs::read_to_string(&project_path).unwrap();
+        let tagged = before.replacen("#chapter", "#chapter #deep-read", 1);
+        write(&project_path, &tagged);
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\n").expect("same"),
+        )
+        .expect("plan")
+        .expect("overlay");
+        assert_eq!(
+            overlay.mode,
+            BookOverwriteMode::ReconcileProtected,
+            "additional tags protect"
+        );
+
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let before = fs::read_to_string(&project_path).unwrap();
+        // Malformed identity: strip the block id so the chapter is no longer
+        // a proven span; the safety proof must choose protection.
+        let malformed = before.replacen("^ch-01", "^", 1);
+        write(&project_path, &malformed);
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\n").expect("same"),
+        )
+        .expect("plan")
+        .expect("overlay");
+        assert_eq!(
+            overlay.mode,
+            BookOverwriteMode::ReconcileProtected,
+            "malformed identity protects"
+        );
+    }
+
+    /// Seed a settled two-chapter book plus one consumer note, then plan an
+    /// overwrite that retitles `^ch-02`.
+    fn plan_retitle_with_consumer(
+        label: &str,
+        consumer_path: &str,
+        consumer: &str,
+    ) -> BookOverwriteOverlay {
+        let (_temp, config) = temp_vault(&format!("links-{label}"));
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        if consumer_path == "book_ideas.md" {
+            let project_path = config.bob_dir.join(consumer_path);
+            let before = fs::read_to_string(&project_path).expect("project");
+            let with_link = before.replacen(
+                "## Tasks",
+                &format!("## Tasks\n\n{consumer}\n"),
+                1,
+            );
+            write(&project_path, &with_link);
+        } else if consumer_path == "ref/books/ideas.md" {
+            let reference = config.bob_dir.join(consumer_path);
+            let before = fs::read_to_string(&reference).expect("reference");
+            write(&reference, &format!("{before}\n{consumer}\n"));
+        } else {
+            write(
+                &config.bob_dir.join(consumer_path),
+                &format!("# Scratch\n\n{consumer}\n"),
+            );
+        }
+        plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nRenamed Ending\n")
+                .expect("fresh"),
+        )
+        .expect("plan")
+        .expect("overlay")
+    }
+
+    #[test]
+    fn inbound_link_forms_protect_and_fenced_examples_do_not() {
+        for (label, consumer_path, consumer) in [
+            ("wikilink", "scratch.md", "See [[book_ideas#^ch-02]]."),
+            (
+                "aliased",
+                "scratch.md",
+                "See [[book_ideas#^ch-02|the end]].",
+            ),
+            ("embed", "scratch.md", "![[book_ideas#^ch-02]]"),
+            ("md-suffix", "scratch.md", "See [[book_ideas.md#^ch-02]]."),
+            (
+                "subfolder",
+                "notes/scratch.md",
+                "See [[book_ideas#^ch-02]].",
+            ),
+            (
+                "relative",
+                "notes/scratch.md",
+                "See [[../book_ideas#^ch-02|the end]].",
+            ),
+            ("markdown", "scratch.md", "See [end](book_ideas.md#^ch-02)."),
+            (
+                "relative-md",
+                "notes/scratch.md",
+                "See [end](../book_ideas.md#^ch-02).",
+            ),
+            (
+                "encoded-md",
+                "scratch.md",
+                "See [end](book_ideas.md#%5Ech-02).",
+            ),
+            (
+                "dependency",
+                "scratch.md",
+                "- [ ] follow up #task [dependsOn:: book_ideas__ch-02]",
+            ),
+            (
+                "same-note",
+                "book_ideas.md",
+                "See [[#^ch-02]] for the ending.",
+            ),
+            (
+                "reference-prose",
+                "ref/books/ideas.md",
+                "Highlight about [[book_ideas#^ch-02]].",
+            ),
+        ] {
+            let overlay =
+                plan_retitle_with_consumer(label, consumer_path, consumer);
+            assert_eq!(
+                overlay.mode,
+                BookOverwriteMode::ReconcileProtected,
+                "{label} consumer protects a retitle"
+            );
+            assert!(
+                overlay
+                    .warnings
+                    .iter()
+                    .any(|warning| warning.contains("chapter ^ch-02 is linked")),
+                "{label} warning names the chapter: {:?}",
+                overlay.warnings
+            );
+        }
+        // Literal examples are never live consumers, and the reference's own
+        // generated catalog is regenerated rather than protected.
+        for (label, consumer) in [
+            ("fenced", "```\n[[book_ideas#^ch-02]]\n```"),
+            ("inline-code", "Type `[[book_ideas#^ch-02]]` to link."),
+        ] {
+            let overlay =
+                plan_retitle_with_consumer(label, "scratch.md", consumer);
+            assert_eq!(
+                overlay.mode,
+                BookOverwriteMode::ReconcileUntouched,
+                "{label} example is not a live consumer"
+            );
+        }
+    }
+
+    #[test]
+    fn classic_promotion_carries_owner_children_verbatim() {
+        let (_temp, config) = temp_vault("anatomy");
+        // Until promotion maps anatomy one level out, the owner carries its
+        // requirement (with its note), loose note, and subtask verbatim.
+        let parent = gtd_parent(
+            "\n\t- [ ] outer requirement ^req-1\n\t\t- note on requirement\n\t- loose note\n\t- [ ] subtask #task ^sub\n",
+            "",
+        );
+        seed_classic(&config, &parent);
+        let overlay = plan_for(&config, authored())
+            .expect("plan")
+            .expect("classic overlay");
+        let dest = overlay
+            .postimages
+            .get(Path::new("book_ideas.md"))
+            .expect("dest postimage");
+        assert!(
+            dest.contains("outer requirement")
+                && dest.contains("note on requirement"),
+            "requirements survive with their notes: {dest}"
+        );
+        assert!(
+            dest.contains("\t- loose note\n")
+                && dest.contains("\t- [ ] subtask #task ^sub"),
+            "loose notes and subtasks survive: {dest}"
+        );
+        // Link repair still renames consumers vault-wide.
+        let daily = overlay
+            .postimages
+            .get(Path::new("2026-01-03.md"))
+            .expect("daily postimage");
+        assert!(
+            daily.contains("[[book_ideas#^prj]]"),
+            "daily Task Link follows the promotion: {daily}"
+        );
+    }
+
+    fn plan_owner_edit(
+        config: &Config,
+        explicit_status: Option<&str>,
+        title: &str,
+    ) -> BookOverwriteOverlay {
+        let dest = fs::read_to_string(config.bob_dir.join("book_ideas.md"))
+            .expect("project");
+        let task = fingerprint("book_ideas.md", &dest, "prj");
+        let note =
+            fs::read_to_string(config.bob_dir.join("ref/books/ideas.md"))
+                .expect("reference");
+        let mut request = request_with(
+            BookBirthRequest::authored("Chapter 1\nChapter 2\n").expect("same"),
+        );
+        request.explicit_status = explicit_status.map(str::to_string);
+        plan_overlay(
+            config,
+            &OverlayInput {
+                stem: "ideas",
+                title,
+                existing_title: "Ideas",
+                ref_type: "books",
+                note_path: "ref/books/ideas.md",
+                note_contents: &note,
+                task: &task,
+                status: "ready",
+                planned_date: "2026-01-03",
+            },
+            &request,
+        )
+        .expect("plan")
+        .expect("overlay")
+    }
+
+    fn chapter_bytes(project: &str) -> String {
+        project
+            .split_once("## Tasks")
+            .map(|(_, tasks)| tasks.to_string())
+            .expect("tasks section")
+    }
+
+    #[test]
+    fn explicit_owner_status_and_title_edit_without_touching_chapters() {
+        let (_temp, config) = temp_vault("owner-edits");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let project_path = config.bob_dir.join("book_ideas.md");
+        let born = fs::read_to_string(&project_path).expect("project");
+
+        // Explicit `-s read` finishes the owner, protects the chapters, and
+        // never closes them.
+        let overlay = plan_owner_edit(&config, Some("read"), "Ideas");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileProtected);
+        let finished = overlay
+            .postimages
+            .get(Path::new("book_ideas.md"))
+            .expect("explicit owner edit stages the project");
+        let owner = finished
+            .lines()
+            .find(|line| line.ends_with("^prj"))
+            .expect("owner line");
+        // Ordinary overwrite's close stamp targets `^ref` reading lines, so
+        // the `^prj` owner changes only its mark.
+        assert_eq!(
+            owner,
+            "- [x] #task #prj #ref [[ideas]] [type:: READ] [created::2026-01-01] #hide ^prj",
+            "explicit status finishes the owner"
+        );
+        assert_eq!(chapter_bytes(finished), chapter_bytes(&born));
+        assert_eq!(
+            overlay.expected_subtree.lines().next(),
+            Some(owner),
+            "verification expects the edited owner"
+        );
+
+        // A born owner links the bare stem, so a real title change has no
+        // reference alias to rewrite and leaves the project untouched.
+        let overlay = plan_owner_edit(&config, None, "Ideas Revised");
+        assert!(
+            !overlay.postimages.contains_key(Path::new("book_ideas.md")),
+            "bare owner link keeps its bytes"
+        );
+
+        // A promoted owner's reference alias follows a real title change
+        // (keeping a version suffix); chapters stay byte-for-byte.
+        let promoted = born.replacen(
+            "[[ideas]]",
+            "Read [[ref/books/ideas|Ideas (v2)]]!",
+            1,
+        );
+        write(&project_path, &promoted);
+        let overlay = plan_owner_edit(&config, None, "Ideas Revised");
+        let retitled = overlay
+            .postimages
+            .get(Path::new("book_ideas.md"))
+            .expect("title change stages the project");
+        assert!(
+            retitled.contains("[[ref/books/ideas|Ideas Revised (v2)]]"),
+            "alias follows the new title: {retitled}"
+        );
+        assert!(
+            retitled.lines().any(
+                |line| line.starts_with("- [ ] ") && line.ends_with("^prj")
+            ),
+            "no explicit status keeps the owner mark: {retitled}"
+        );
+        assert_eq!(chapter_bytes(retitled), chapter_bytes(&promoted));
+
+        // An unchanged title keeps a custom alias byte-identical.
+        let custom = promoted.replacen("Ideas (v2)", "My shelf copy", 1);
+        write(&project_path, &custom);
+        let overlay = plan_owner_edit(&config, None, "Ideas");
+        assert!(
+            !overlay.postimages.contains_key(Path::new("book_ideas.md")),
+            "unchanged title keeps the custom alias"
+        );
+    }
+
+    #[test]
+    fn reparented_book_keeps_new_parent_and_historical_store() {
+        let (_temp, config) = temp_vault("reparent");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        // Reparent the promoted book to a new area; reconciliation must
+        // preserve the new parent and retain the historical store pointer.
+        write(&config.bob_dir.join("other.md"), AREA);
+        let project_path = config.bob_dir.join("book_ideas.md");
+        let before = fs::read_to_string(&project_path).unwrap();
+        let reparented =
+            before.replacen("parent: \"[[gtd]]\"", "parent: \"[[other]]\"", 1);
+        write(&project_path, &reparented);
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\n").expect("same"),
+        )
+        .expect("plan")
+        .expect("overlay");
+        // Identical rerun stays byte-stable; the new parent is preserved by
+        // the existing frontmatter, and no parallel recognition is added.
+        assert!(
+            overlay.postimages.get(Path::new("book_ideas.md")).is_none(),
+            "reparented identical rerun stays byte-stable"
+        );
+        // Progressed reparented book stays protected but keeps its store
+        // history for later sync.
+        let progressed =
+            reparented.replacen("- [ ] Chapter 1", "- [x] Chapter 1", 1);
+        write(&project_path, &progressed);
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\nChapter 3\n")
+                .expect("fresh"),
+        )
+        .expect("plan")
+        .expect("overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileProtected);
+        assert!(
+            !overlay.read_paths.is_empty(),
+            "historical store stays readable: {:?}",
+            overlay.read_paths
+        );
+    }
+
+    #[test]
+    fn outline_diff_reports_locator_and_reorder() {
+        let (_temp, config) = temp_vault("outline-diff");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 2\nChapter 1\n").expect("swap"),
+        )
+        .expect("plan")
+        .expect("overlay");
+        assert!(
+            overlay
+                .outline_diff
+                .iter()
+                .any(|line| line.contains("reordered")),
+            "reorder is explicit: {:?}",
+            overlay.outline_diff
+        );
+        assert!(
+            overlay
+                .outline_diff
+                .iter()
+                .any(|line| line.contains("moved")),
+            "moved chapters are named: {:?}",
+            overlay.outline_diff
         );
     }
 
