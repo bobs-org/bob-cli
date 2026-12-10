@@ -469,6 +469,41 @@ ms feature. The final results put all three lanes below the 20% p95 regression
 gate. Each lane's output grew by 31 bytes for the constant
 `"copy_text":{"supported":true}` field.
 
+### Record-note comma rewrite (2026-12-10)
+
+The first five-run Athena release A/B at `9f3c0f2c` reported
+`rewrite-record-comma` p95 of 5.711 ms before the album-policy read and
+9.406 ms after it. `complete-record-ref` p95 was 12.701 ms before and
+13.549 ms after (+6.7%). The commit body and phase note retained only p95,
+so those runs' p50 values are unavailable. With five measured samples,
+nearest-rank p95 is rank `ceil(0.95 × 5) = 5`, so p95 equals the maximum
+sample; this small run is diagnostic rather than a stable acceptance result.
+
+The valid 30-run `4aeec603` release baseline for `rewrite-record-comma`
+was p50 5.146 ms and p95 5.425 ms (five warmups, Athena, warm private
+per-binary cache). Its 20% ceiling is 6.510 ms.
+
+The final A/B ran on Athena (`x86_64` Linux, Rust 1.95.0), source
+`c9d70c05`, after `CARGO_TARGET_DIR=target/current-release cargo build
+--release`. `BOB_DIR=/home/bryan/bob`, DATE and BOB_NOW unset, warm private
+per-binary cache, 30 measured runs and 5 warmups. The same-run control was
+`target/bob-before`; the candidate was
+`target/current-release/release/bob`.
+
+| Lane | Binary | p50 (ms) | p95 (ms) | max (ms) | stdout bytes | rows | Peak RSS |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `rewrite-record-comma` | `target/bob-before` | 5.260 | 5.751 | 5.859 | 290 | 0 | 15.8 MiB |
+| `rewrite-record-comma` | release candidate | 5.934 | 6.318 | 6.499 | 289 | 0 | 18.7 MiB |
+| `complete-record-ref` | `target/bob-before` | 10.953 | 11.777 | 12.275 | 7618 | 29 | 23.4 MiB |
+| `complete-record-ref` | release candidate | 8.417 | 9.026 | 9.466 | 7618 | 29 | 23.7 MiB |
+
+For 30 samples, nearest-rank p95 is the 29th sorted sample. The final
+rewrite p95 is 6.318 ms, 16.5% above the accepted 5.425 ms baseline and
+0.192 ms below the 6.510 ms ceiling: **the 20% gate passes**. In this
+same-run A/B, the control binary measured 5.260 / 5.751 ms p50 / p95;
+the accepted `4aeec603` baseline above remains the specified verdict
+denominator.
+
 ## Related
 
 - [Vault fact cache](vault-cache.md)
