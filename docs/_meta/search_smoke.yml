@@ -10,7 +10,7 @@
   location: /reference/capture-syntax/#url-at-route
 - query: "URL %l"
   location: /reference/capture-syntax/#url-listen
-- query: "URL %l @route"
+- query: "URL %l @work"
   location: /reference/capture-syntax/#url-listen
 - query: "-r"
   location: /reference/capture-syntax/#cli-route
