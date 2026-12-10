@@ -16,6 +16,26 @@ pub(crate) fn is_reserved_type_name(name: &str) -> bool {
         .any(|tag| key == tag.trim_start_matches('#'))
 }
 
+/// Whether a type selector prefix can start one of Bob's reserved clock tags.
+/// Shared by type-accelerator validation and capture auto-apply so the two
+/// surfaces keep the same reserved-prefix boundary.
+pub(crate) fn is_reserved_prefix(prefix: &str) -> bool {
+    let slug = crate::native::capture_language::selector_slug(prefix);
+    let key = crate::native::plan_budget::normalize_component(prefix);
+    [OFF_TAG, ON_TAG]
+        .into_iter()
+        .chain(DEPRECATED_OFF_TAGS.iter().copied())
+        .any(|tag| {
+            let name = tag.trim_start_matches('#');
+            (!slug.is_empty()
+                && crate::native::capture_language::selector_slug(name)
+                    .starts_with(&slug))
+                || (!key.is_empty()
+                    && crate::native::plan_budget::normalize_component(name)
+                        .starts_with(&key))
+        })
+}
+
 /// Match a capture-edge token using the same case and right punctuation
 /// boundary rules as Obsidian clock tags. `start` points at the `#`.
 pub(crate) fn capture_edge_tag_end(text: &str, start: usize) -> Option<usize> {

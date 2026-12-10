@@ -1153,6 +1153,24 @@ fn config_reference(
             Some("edit the chezmoi config to add NEW first"),
         ));
     }
+    let type_accelerators = config::load_type_accelerators_config(&config_path);
+    if type_accelerators
+        .accelerators
+        .get(old_key)
+        .is_some_and(|accelerator| accelerator.letter.is_some())
+        && !type_accelerators
+            .accelerators
+            .get(new_key)
+            .is_some_and(|accelerator| accelerator.letter.is_some())
+    {
+        return Some(RenameFailure::new(
+            "config_reference",
+            format!(
+                "{old_raw} has a type accelerator; add capture.type_accelerators.{new_raw} first"
+            ),
+            Some("edit the chezmoi config to add NEW first"),
+        ));
+    }
     let sources = config::load_theme_sources();
     if let Some(themes) = &sources.themes {
         let old_configured = themes.contains(old_key);

@@ -807,7 +807,7 @@ longer an item-edge item directive).
 
 ## Capture Expands Unique Type Prefixes {#capture-expands-unique-type-prefixes}
 
-**Status:** Superseded in part by [Capture Type Expansion Types the Lead](#capture-type-expansion-types-the-lead)
+**Status:** Superseded in part by [Capture Type Expansion Types the Lead](#capture-type-expansion-types-the-lead), [A Configured Type Accelerator Claims One Letter](#type-accelerators-claim-one-letter)
 
 Bob may auto-apply only a visible, parser-safe unique prefix of one configured type; the Mac applies that proposal after one typed character.
 
@@ -843,7 +843,9 @@ the expansion target.
 
 Superseded in part: the lead clause (marker-only expansion, Tab-for-lead,
 Return grace, and the rejected expand-with-lead) is retired by
-[Capture Type Expansion Types the Lead](#capture-type-expansion-types-the-lead).
+[Capture Type Expansion Types the Lead](#capture-type-expansion-types-the-lead). The prefix-only target
+clause and shortest-prefix `accelerator` clause are retired by
+[A Configured Type Accelerator Claims One Letter](#type-accelerators-claim-one-letter).
 
 Existing Pomodoro-name selection keeps its established prefix fallback when
 no `auto_apply` proposal applies. This decision does not require an exact
@@ -5925,6 +5927,45 @@ prefers bounded `]N`.
 Tools 1.175.1, Bob Navigation Hotkeys 2.107.18; tree-walk acceptance GO).
 
 Links [Link Walk](../reference/glossary.md#link-walk) (the walk this rule governs).
+
+## A Configured Type Accelerator Claims One Letter {#type-accelerators-claim-one-letter}
+
+**Status:** Accepted
+
+A configured type accelerator claims its one-letter capture query for that type and reports the letter to clients for display.
+
+**Applies to.** bob-cli, Bob Mac Capture, and the Bob vault.
+
+**Claim.** `capture.type_accelerators` maps a configured type to one letter of
+its name. In `task_type`, `pomodoro_start_name`, and `pomodoro_past_name`, that
+letter expands the type, beating competing prefixes and Today-name blockers,
+under every other existing completion gate. A claimed letter never
+prefix-expands another type. Rows report the letter as `accelerator`. Capture
+grammar and write paths stay exact-name. The Mac renders Bob's letter.
+
+**Why.** CLEAN alongside CHORE would cost CHORE its one-key `#c`. Bryan asked
+for `c` → CHORE and `l` → CLEAN. Rejected alternatives:
+
+- **Keep ARCH.** The requested CLEAN type would not exist.
+- **Put the letter in `types:` values.** Strict vocabulary validation would
+  drop the whole type list on older builds.
+- **Add a Mac-side key map.** The Mac is a [Bob Mac Capture Is A Thin Client Of bob](#mac-capture-is-a-thin-client)
+  and Bob owns the target.
+- **Resolve letters at submit time.** That would change capture grammar and
+  write behavior.
+- **Use letters outside the type name.** They would not be reachable through
+  menu matching and there would be no letter to underline.
+
+**Cost.** Typing a full name whose first letter another type claims (such as
+`=clean`) expands the claimant; use its accelerator or ⌘Z to restore the
+literal. A claimed letter is no longer anyone else's prefix.
+
+**Reopens when.** Bryan wants different claimed-letter precedence, eligible
+contexts, or client rendering.
+
+**Evidence.** Vault task `^rename-arch` in `~/bob/bob.md`;
+`plan:202612/rename_arch_to_clean.md`; TEST/ARCH research finding 4; the
+implementing commit.
 
 ## Unblocked Tasks Are Offered, Never Auto-Linked {#unblocked-tasks-are-offered}
 

@@ -65,7 +65,14 @@ pub(super) fn compose(
     start: bool,
     literal: bool,
     next_up_line: Option<usize>,
+    accelerators: Option<&crate::native::config::TypeAcceleratorsConfig>,
 ) -> Vec<PomodoroNameCandidate> {
+    let accelerator_key =
+        catalog
+            .zip(accelerators)
+            .and_then(|(catalog, accelerators)| {
+                active_accelerator_key(catalog, accelerators, query)
+            });
     let today = if start {
         today_start_rows(scan, "", next_up_line)
     } else {
@@ -115,17 +122,30 @@ pub(super) fn compose(
     let mut substring = Vec::new();
     if let Some(catalog) = catalog {
         let empty_cap = if catalog.has_configured() { 12 } else { 5 };
-        for record in catalog
-            .rank_for_menu(query, &exclusions)
+        let mut ranked = catalog.rank_for_menu(query, &exclusions);
+        if let Some(accelerator_key) = accelerator_key.as_deref() {
+            ranked.sort_by_key(|record| {
+                normalize_component(&record.name) != accelerator_key
+            });
+        }
+        for record in ranked
             .into_iter()
-            .filter(|record| match_rank(&record.name, query, literal).is_some())
+            .filter(|record| {
+                let name_key = normalize_component(&record.name);
+                match_rank(&record.name, query, literal).is_some()
+                    || accelerator_key.as_deref() == Some(name_key.as_str())
+            })
             .take(if query.is_empty() { empty_cap } else { 12 })
         {
             let mut row = creation_candidate(scan, record.name.clone());
             row.origin = Some("history");
             row.last_used = record.last_used.map(|date| date.to_string());
             row.days_used = record.days_used;
-            if match_rank(&record.name, query, literal) == Some(2) {
+            let accelerator_match = accelerator_key.as_deref()
+                == Some(normalize_component(&record.name).as_str());
+            if match_rank(&record.name, query, literal) == Some(2)
+                && !accelerator_match
+            {
                 substring.push(row);
             } else {
                 prefix.push(row);
@@ -212,8 +232,17 @@ pub(super) fn compose_task_aware(
     suggestion: &ThemeSuggestion,
     choice: MenuChoice,
     next_up_line: Option<usize>,
+    accelerators: Option<&crate::native::config::TypeAcceleratorsConfig>,
 ) -> Vec<PomodoroNameCandidate> {
-    let mut rows = compose(scan, query, catalog, start, literal, next_up_line);
+    let mut rows = compose(
+        scan,
+        query,
+        catalog,
+        start,
+        literal,
+        next_up_line,
+        accelerators,
+    );
     let selected_line = match choice {
         MenuChoice::Entry(index) => {
             scan.entries.get(index).map(|entry| entry.line)
@@ -302,4 +331,28 @@ pub(super) fn compose_task_aware(
     create.suggestion_label = Some(suggestion.label.clone());
     rows.insert(0, create);
     rows
+}
+
+fn active_accelerator_key(
+    catalog: &Catalog,
+    accelerators: &crate::native::config::TypeAcceleratorsConfig,
+    query: &str,
+) -> Option<String> {
+    if query.len() != 1 || !query.as_bytes()[0].is_ascii_alphabetic() {
+        return None;
+    }
+    let letter = query.as_bytes()[0].to_ascii_lowercase() as char;
+    catalog
+        .configured_themes()?
+        .iter()
+        .find(|theme| {
+            !catalog.is_hidden(&theme.key)
+                && accelerators
+                    .accelerators
+                    .get(&normalize_component(&theme.key))
+                    .is_some_and(|accelerator| {
+                        accelerator.letter == Some(letter)
+                    })
+        })
+        .map(|theme| normalize_component(&theme.key))
 }

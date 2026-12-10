@@ -1,7 +1,9 @@
 ---
 metadata:
   status: superseded-in-part
-  superseded_by: "decisions:capture-type-expansion-types-the-lead"
+  superseded_by:
+    - decisions:capture-type-expansion-types-the-lead
+    - decisions:type-accelerators-claim-one-letter
   requested: project
   aliases:
     - configured type prefix expansion
@@ -46,7 +48,9 @@ the expansion target.
 
 Superseded in part: the lead clause (marker-only expansion, Tab-for-lead,
 Return grace, and the rejected expand-with-lead) is retired by
-[[decisions:capture-type-expansion-types-the-lead]].
+[[decisions:capture-type-expansion-types-the-lead]]. The prefix-only target
+clause and shortest-prefix `accelerator` clause are retired by
+[[decisions:type-accelerators-claim-one-letter]].
 
 Existing Pomodoro-name selection keeps its established prefix fallback when
 no `auto_apply` proposal applies. This decision does not require an exact

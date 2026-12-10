@@ -39,6 +39,7 @@ struct TypeRow {
     last_used: Option<String>,
     days_used: Option<u32>,
     hidden: bool,
+    accelerator: Option<char>,
 }
 
 pub(super) fn build(
@@ -47,8 +48,17 @@ pub(super) fn build(
     field: &crate::native::capture_language::CompletionField,
     editor_item: Option<&EditorItemParse>,
 ) -> Result<TaskTypeContext, CompleteError> {
-    let leads = config::load_type_leads_config(&config::config_path());
-    build_inner(bob_dir, raw_text, field, editor_item, false, Some(&leads))
+    let (leads, accelerators) =
+        config::load_type_capture_configs(&config::config_path());
+    build_inner(
+        bob_dir,
+        raw_text,
+        field,
+        editor_item,
+        false,
+        Some(&leads),
+        Some(&accelerators),
+    )
 }
 
 pub(super) fn build_for_shell(
@@ -59,7 +69,7 @@ pub(super) fn build_for_shell(
 ) -> Result<TaskTypeContext, CompleteError> {
     // Shell completion never carries leads: it passes no config, so every
     // row serializes exactly as before.
-    build_inner(bob_dir, raw_text, field, editor_item, true, None)
+    build_inner(bob_dir, raw_text, field, editor_item, true, None, None)
 }
 
 fn build_inner(
@@ -69,6 +79,7 @@ fn build_inner(
     editor_item: Option<&EditorItemParse>,
     include_all_visible: bool,
     leads: Option<&TypeLeadsConfig>,
+    accelerators: Option<&config::TypeAcceleratorsConfig>,
 ) -> Result<TaskTypeContext, CompleteError> {
     let today = env::current_datetime().date();
     let mut extra_keys = BTreeSet::new();
@@ -87,6 +98,10 @@ fn build_inner(
         .cloned()
         .map(bounded_warning)
         .collect::<Vec<_>>();
+    if let Some(accelerators) = accelerators {
+        warnings
+            .extend(accelerators.warnings.iter().cloned().map(bounded_warning));
+    }
 
     let existing = editor_item
         .and_then(|item| item.dependency_target.as_ref())
@@ -219,10 +234,18 @@ fn build_inner(
     )
     .is_some_and(|marker| marker.leading);
 
-    let rows = rows_in_empty_order(&catalog, &field.query);
+    let rows = rows_in_empty_order(&catalog, &field.query, accelerators);
     let mut matched = Vec::<(u8, usize, TypeRow)>::new();
     for (order, row) in rows.into_iter().enumerate() {
-        let rank = match_rank(&row.name, &row.key, &field.query);
+        let rank = if row.accelerator.is_some_and(|letter| {
+            field.query.len() == 1
+                && field.query.as_bytes()[0].to_ascii_lowercase() as char
+                    == letter
+        }) {
+            Some(1)
+        } else {
+            match_rank(&row.name, &row.key, &field.query)
+        };
         if field.query.is_empty() {
             matched.push((0, order, row));
         } else if let Some(rank) = rank
@@ -324,7 +347,9 @@ fn build_inner(
         fallback: None,
         create: false,
     });
-    let configured_types = super::auto_apply::configured_types(&catalog);
+    let configured_types = accelerators.and_then(|accelerators| {
+        super::auto_apply::configured_types(&catalog, accelerators)
+    });
     Ok(TaskTypeContext {
         candidates,
         configured_types,
@@ -535,7 +560,11 @@ fn probe_lead(
     })
 }
 
-fn rows_in_empty_order(catalog: &Catalog, query: &str) -> Vec<TypeRow> {
+fn rows_in_empty_order(
+    catalog: &Catalog,
+    query: &str,
+    accelerators: Option<&config::TypeAcceleratorsConfig>,
+) -> Vec<TypeRow> {
     let mut rows = if let Some(configured) = catalog.configured_themes() {
         configured
             .iter()
@@ -550,6 +579,14 @@ fn rows_in_empty_order(catalog: &Catalog, query: &str) -> Vec<TypeRow> {
                     .get(&entry.key)
                     .map(|record| record.days_used),
                 hidden: catalog.is_hidden(&entry.key),
+                accelerator: accelerators
+                    .and_then(|config| {
+                        config
+                            .accelerators
+                            .get(&normalize_component(&entry.key))
+                    })
+                    .and_then(|entry| entry.letter)
+                    .filter(|_| !catalog.is_hidden(&entry.key)),
             })
             .collect::<Vec<_>>()
     } else {
@@ -566,6 +603,7 @@ fn rows_in_empty_order(catalog: &Catalog, query: &str) -> Vec<TypeRow> {
                     last_used: record.last_used.map(|date| date.to_string()),
                     days_used: record.days_used,
                     hidden,
+                    accelerator: None,
                 }
             })
             .collect()

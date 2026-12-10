@@ -866,6 +866,12 @@ while the lead is untouched. In the `#` menu, Backspace or ⌘Z right after an
 untouched lead removes it, and accepting with ⌃↩/⌘↩ skips the lead and keeps
 today's "needs a task" refusal.
 
+Type accelerators: configure a one-letter key drawn from each type's name in
+`capture.type_accelerators`. For example, `CHORE: c` and `CLEAN: l` make `#c`
+expand to CHORE and `#l` expand to CLEAN, even though both names start with C.
+The same keys work in `=` and `x=` menus. Accelerator letters must be unique;
+ordinary multi-letter prefixes such as `#ch` and `#cl` keep working.
+
 Retyping an existing task stages the `[type::]` field edit before the
 gesture runs, so a bare link places by the new type. The live Task Link is
 then relocated so it keeps agreeing with the new type (D8): Ensure Next
@@ -11647,23 +11653,29 @@ when the nonempty query before the caret is one unquoted, unescaped component,
 uniquely prefixes exactly one configured type (hidden types count as
 competitors but cannot be selected), and the visible candidate's existing
 replacement changes the draft while preserving its parsed item mode and
-adding no diagnostic. In `task_type`, prefixes that could begin a reserved
-clock tag (`#off`, `#on`, and legacy off-clock tags) are blocked. In the two
-Pomodoro-name contexts, a different selectable Today name that begins with
-the prefix blocks it; running-session utilities and rows that require a name
-are not blockers. The target must be present in the current response, so
-truncated Recent rows are never invented.
+adding no diagnostic. A configured `capture.type_accelerators` letter claims
+that one-letter query for its active type, beating competing prefixes and,
+for Pomodoro names, a different selectable Today name that begins with the
+same letter. Hidden types never claim a letter. A claimed letter never
+prefix-expands another type; ordinary multi-letter prefixes continue to work.
+Without a claim, `task_type` prefixes that could begin a reserved clock tag
+(`#off`, `#on`, and legacy off-clock tags) are blocked. Without a claim, a
+different selectable Today name that begins with a Pomodoro-name prefix blocks
+it; running-session utilities and rows that require a name are not blockers.
+The target must be present in the current response, so truncated Recent rows
+are never invented.
 
 The additive `auto_apply` object contains `index` (the candidate row to accept),
 `peel: {text, cursor_after}` (the original replacement text with the character
 before the caret removed, plus its absolute UTF-8 caret offset), and
 `overtype`. `overtype` is `null` for `task_type`; for a Pomodoro name it is the
-remaining configured selector slug after the typed prefix. A candidate may
-carry `accelerator`, the shortest slug prefix that passes the same uniqueness,
-visibility, clock-tag, Today-name, replacement, and parser checks. Both fields
-are omitted when no proposal applies; `schema_version` and capture grammar
-stay unchanged. When the selected `task_type` row also carries `lead`, Bob
-returns both on that row; Bob Mac Capture applies the marker and lead as
+remaining selector slug after the typed prefix, or `null` when the accelerator
+is not a leading prefix. A candidate may carry `accelerator`, either its safe
+configured one-letter key or the shortest slug prefix that passes the same
+uniqueness, visibility, clock-tag, Today-name, replacement, and parser checks.
+Both fields are omitted when no proposal applies; `schema_version` and capture
+grammar stay unchanged. When the selected `task_type` row also carries `lead`,
+Bob returns both on that row; Bob Mac Capture applies the marker and lead as
 separate undoable edits.
 
 For example, when `FIX` and `FIXUP` are configured, `@dev #fix` remains a

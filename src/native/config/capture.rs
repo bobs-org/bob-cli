@@ -1,10 +1,10 @@
-//! Saved-template shelf capacity, editor type leads, and copy template
-//! (`capture:` block).
+//! Saved-template shelf capacity, editor type leads and accelerators, and
+//! copy template (`capture:` block).
 use std::{collections::BTreeMap, path::Path};
 
 use crate::native::{
     capture_language::{
-        parse_for_editor, EditorMode, RouteScopeKind, SpanKind,
+        parse_for_editor, selector_slug, EditorMode, RouteScopeKind, SpanKind,
     },
     clock_tags,
     plan_budget::normalize_component,
@@ -83,6 +83,22 @@ pub(crate) struct TypeLeadsConfig {
     pub(crate) warnings: Vec<String>,
 }
 
+/// A configured one-letter menu key for a task type. `None` explicitly
+/// clears an accelerator inherited from an earlier config layer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TypeAccelerator {
+    pub(crate) name: String,
+    pub(crate) letter: Option<char>,
+}
+
+/// Independently loaded `capture.type_accelerators` entries and bounded
+/// warnings.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct TypeAcceleratorsConfig {
+    pub(crate) accelerators: BTreeMap<String, TypeAccelerator>,
+    pub(crate) warnings: Vec<String>,
+}
+
 /// Independently loaded digit-to-kind route scopes and their optional
 /// unique-expansion setting.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -105,6 +121,8 @@ pub(crate) enum CopyTemplateConfig {
 
 const TYPE_LEAD_WARNING_LIMIT: usize = 24;
 const TYPE_LEAD_WARNING_CHARS: usize = 180;
+const TYPE_ACCELERATOR_WARNING_LIMIT: usize = TYPE_LEAD_WARNING_LIMIT;
+const TYPE_ACCELERATOR_WARNING_CHARS: usize = TYPE_LEAD_WARNING_CHARS;
 const ROUTE_SCOPE_WARNING_LIMIT: usize = 24;
 const ROUTE_SCOPE_WARNING_CHARS: usize = 180;
 
@@ -245,6 +263,64 @@ pub(crate) fn load_type_leads_config(path: &Path) -> TypeLeadsConfig {
         }
     };
     parse_type_leads_config(&text)
+}
+
+/// Read type leads and accelerators from one config-file read for a
+/// `capture-complete` request.
+pub(crate) fn load_type_capture_configs(
+    path: &Path,
+) -> (TypeLeadsConfig, TypeAcceleratorsConfig) {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return (
+                TypeLeadsConfig::default(),
+                TypeAcceleratorsConfig::default(),
+            );
+        }
+        Err(error) => {
+            let mut leads = TypeLeadsConfig::default();
+            push_type_lead_warning(
+                &mut leads.warnings,
+                format!("capture.type_leads: could not read config: {error}"),
+            );
+            let mut accelerators = TypeAcceleratorsConfig::default();
+            push_type_accelerator_warning(
+                &mut accelerators.warnings,
+                format!(
+                    "capture.type_accelerators: could not read config: {error}"
+                ),
+            );
+            return (leads, accelerators);
+        }
+    };
+    (
+        parse_type_leads_config(&text),
+        parse_type_accelerators_config(&text),
+    )
+}
+
+/// Read `capture.type_accelerators` independently of sibling capture keys.
+pub(crate) fn load_type_accelerators_config(
+    path: &Path,
+) -> TypeAcceleratorsConfig {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return TypeAcceleratorsConfig::default();
+        }
+        Err(error) => {
+            let mut config = TypeAcceleratorsConfig::default();
+            push_type_accelerator_warning(
+                &mut config.warnings,
+                format!(
+                    "capture.type_accelerators: could not read config: {error}"
+                ),
+            );
+            return config;
+        }
+    };
+    parse_type_accelerators_config(&text)
 }
 
 /// Read `capture.route_scopes` and `capture.route_scope_expand`
@@ -617,6 +693,179 @@ fn parse_type_leads_config(text: &str) -> TypeLeadsConfig {
     config
 }
 
+fn parse_type_accelerators_config(text: &str) -> TypeAcceleratorsConfig {
+    let Ok(root) = serde_yaml::from_str::<serde_yaml::Value>(text) else {
+        return TypeAcceleratorsConfig::default();
+    };
+    let Some(root) = root.as_mapping() else {
+        return TypeAcceleratorsConfig::default();
+    };
+    let capture_key = serde_yaml::Value::String("capture".to_string());
+    let Some(capture) = root
+        .get(&capture_key)
+        .and_then(serde_yaml::Value::as_mapping)
+    else {
+        return TypeAcceleratorsConfig::default();
+    };
+    let accelerators_key =
+        serde_yaml::Value::String("type_accelerators".to_string());
+    let Some(raw_accelerators) = capture.get(&accelerators_key) else {
+        return TypeAcceleratorsConfig::default();
+    };
+    if raw_accelerators.is_null() {
+        return TypeAcceleratorsConfig::default();
+    }
+
+    let mut config = TypeAcceleratorsConfig::default();
+    let serde_yaml::Value::Mapping(raw_accelerators) = raw_accelerators else {
+        push_type_accelerator_warning(
+            &mut config.warnings,
+            "capture.type_accelerators must be a mapping; ignoring all accelerators"
+                .into(),
+        );
+        return config;
+    };
+
+    let mut entries = Vec::new();
+    let mut names_by_key: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (raw_name, raw_letter) in raw_accelerators {
+        let serde_yaml::Value::String(name) = raw_name else {
+            let shown = render_scalar(raw_name);
+            push_type_accelerator_warning(
+                &mut config.warnings,
+                format!(
+                    "capture.type_accelerators.<{shown}> must use a string type name; skipping"
+                ),
+            );
+            continue;
+        };
+        let key = normalize_component(name);
+        if key.is_empty() {
+            push_type_accelerator_warning(
+                &mut config.warnings,
+                format!(
+                    "capture.type_accelerators.{name} must normalize to a non-empty type name; skipping"
+                ),
+            );
+            continue;
+        }
+        if clock_tags::is_reserved_type_name(name) {
+            push_type_accelerator_warning(
+                &mut config.warnings,
+                format!(
+                    "capture.type_accelerators.{name} is reserved for clock tags; skipping"
+                ),
+            );
+            continue;
+        }
+        names_by_key
+            .entry(key.clone())
+            .or_default()
+            .push(name.clone());
+        entries.push((key, name.clone(), raw_letter));
+    }
+
+    let mut duplicated_names = BTreeMap::new();
+    for (key, names) in names_by_key {
+        if names.len() > 1 {
+            let labels = names
+                .iter()
+                .map(|name| format!("capture.type_accelerators.{name}"))
+                .collect::<Vec<_>>()
+                .join(" and ");
+            push_type_accelerator_warning(
+                &mut config.warnings,
+                format!(
+                    "{labels} normalize to the same type key {key:?}; skipping all"
+                ),
+            );
+            duplicated_names.insert(key, ());
+        }
+    }
+
+    let mut valid_entries = Vec::new();
+    let mut letters_by_key: BTreeMap<char, Vec<String>> = BTreeMap::new();
+    for (key, name, raw_letter) in entries {
+        if duplicated_names.contains_key(&key) {
+            continue;
+        }
+        if raw_letter.is_null() {
+            valid_entries.push((key, name, None));
+            continue;
+        }
+        let serde_yaml::Value::String(raw_letter) = raw_letter else {
+            push_type_accelerator_warning(
+                &mut config.warnings,
+                format!(
+                    "capture.type_accelerators.{name} must be one ASCII letter or null; skipping"
+                ),
+            );
+            continue;
+        };
+        let bytes = raw_letter.as_bytes();
+        if bytes.len() != 1 || !bytes[0].is_ascii_alphabetic() {
+            push_type_accelerator_warning(
+                &mut config.warnings,
+                format!(
+                    "capture.type_accelerators.{name} must be one ASCII letter or null; skipping"
+                ),
+            );
+            continue;
+        }
+        let letter = (bytes[0] as char).to_ascii_lowercase();
+        let slug = selector_slug(&name).to_ascii_lowercase();
+        if !slug.contains(letter) {
+            push_type_accelerator_warning(
+                &mut config.warnings,
+                format!(
+                    "capture.type_accelerators.{name} letter {letter:?} must occur in the type name; skipping"
+                ),
+            );
+            continue;
+        }
+        if clock_tags::is_reserved_prefix(&letter.to_string()) {
+            push_type_accelerator_warning(
+                &mut config.warnings,
+                format!(
+                    "capture.type_accelerators.{name} letter {letter:?} can start a reserved clock tag; skipping"
+                ),
+            );
+            continue;
+        }
+        letters_by_key.entry(letter).or_default().push(name.clone());
+        valid_entries.push((key, name, Some(letter)));
+    }
+
+    let mut duplicated_letters = BTreeMap::new();
+    for (letter, names) in letters_by_key {
+        if names.len() > 1 {
+            let labels = names
+                .iter()
+                .map(|name| format!("capture.type_accelerators.{name}"))
+                .collect::<Vec<_>>()
+                .join(" and ");
+            push_type_accelerator_warning(
+                &mut config.warnings,
+                format!(
+                    "{labels} claim the same letter {letter:?}; skipping all"
+                ),
+            );
+            duplicated_letters.insert(letter, ());
+        }
+    }
+
+    for (key, name, letter) in valid_entries {
+        if letter.is_some_and(|letter| duplicated_letters.contains_key(&letter))
+        {
+            continue;
+        }
+        config
+            .accelerators
+            .insert(key, TypeAccelerator { name, letter });
+    }
+    config
+}
+
 fn is_plain_title_lead(text: &str) -> bool {
     [
         (format!("#bob-lead-probe {text}"), text.to_string()),
@@ -654,6 +903,23 @@ fn push_type_lead_warning(warnings: &mut Vec<String>, warning: String) {
     } else {
         bounded
     });
+}
+
+fn push_type_accelerator_warning(warnings: &mut Vec<String>, warning: String) {
+    if warnings.len() >= TYPE_ACCELERATOR_WARNING_LIMIT {
+        return;
+    }
+    let bounded = warning
+        .chars()
+        .take(TYPE_ACCELERATOR_WARNING_CHARS)
+        .collect::<String>();
+    warnings.push(
+        if warning.chars().count() > TYPE_ACCELERATOR_WARNING_CHARS {
+            format!("{bounded}…")
+        } else {
+            bounded
+        },
+    );
 }
 
 fn parse_clipboard_history_config(
@@ -784,6 +1050,10 @@ mod tests {
 
     fn parse_leads(text: &str) -> TypeLeadsConfig {
         parse_type_leads_config(text)
+    }
+
+    fn parse_accelerators(text: &str) -> TypeAcceleratorsConfig {
+        parse_type_accelerators_config(text)
     }
 
     fn parse_route_scopes(text: &str) -> RouteScopesConfig {
@@ -1038,6 +1308,77 @@ mod tests {
             warning.contains("capture.type_leads.<42>")
                 && warning.contains("string type name")
         }));
+    }
+
+    #[test]
+    fn type_accelerators_accept_valid_letters_and_null() {
+        let config = parse_accelerators(
+            "capture:\n  type_accelerators:\n    CHORE: C\n    CLEAN: l\n    FIX: null\n",
+        );
+        assert_eq!(config.accelerators.len(), 3);
+        assert_eq!(config.accelerators["chore"].letter, Some('c'));
+        assert_eq!(config.accelerators["clean"].letter, Some('l'));
+        assert_eq!(config.accelerators["fix"].letter, None);
+        assert!(config.warnings.is_empty());
+    }
+
+    #[test]
+    fn type_accelerators_reject_invalid_values_names_and_reserved_letters() {
+        let config = parse_accelerators(
+            "capture:\n  type_accelerators:\n    NUMBER: 7\n    TWO: ab\n    DIGIT: '4'\n    WRONG: z\n    JOURNAL: o\n    OFF: f\n    42: x\n",
+        );
+        assert!(config.accelerators.is_empty());
+        for name in ["NUMBER", "TWO", "DIGIT", "WRONG", "JOURNAL", "OFF"] {
+            assert!(
+                config.warnings.iter().any(|warning| {
+                    warning
+                        .contains(&format!("capture.type_accelerators.{name}"))
+                }),
+                "missing warning for {name}: {:?}",
+                config.warnings
+            );
+        }
+        assert!(config.warnings.iter().any(|warning| {
+            warning.contains("capture.type_accelerators.<42>")
+        }));
+        assert!(config.warnings.iter().any(|warning| {
+            warning.contains("JOURNAL") && warning.contains("clock tag")
+        }));
+    }
+
+    #[test]
+    fn type_accelerators_skip_duplicate_letters_and_normalized_names() {
+        let config = parse_accelerators(
+            "capture:\n  type_accelerators:\n    CHORE: c\n    CLEAN: C\n    FIX: f\n    fix: x\n",
+        );
+        assert!(config.accelerators.is_empty());
+        assert!(config.warnings.iter().any(|warning| {
+            warning.contains("CHORE")
+                && warning.contains("CLEAN")
+                && warning.contains("same letter")
+        }));
+        assert!(config.warnings.iter().any(|warning| {
+            warning.contains("FIX")
+                && warning.contains("fix")
+                && warning.contains("same type key")
+        }));
+    }
+
+    #[test]
+    fn type_accelerator_warnings_are_bounded() {
+        let entries = (0..40)
+            .map(|index| format!("    TYPE{index}: not-a-letter"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let config = parse_accelerators(&format!(
+            "capture:\n  type_accelerators:\n{entries}\n"
+        ));
+        assert_eq!(config.warnings.len(), TYPE_ACCELERATOR_WARNING_LIMIT);
+        assert!(config
+            .warnings
+            .iter()
+            .all(|warning| warning.chars().count()
+                <= TYPE_ACCELERATOR_WARNING_CHARS));
     }
 
     #[test]

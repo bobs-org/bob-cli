@@ -39,8 +39,9 @@ pub(super) fn pomodoro_candidates(
     start: bool,
     literal: bool,
 ) -> Result<(Candidates, Vec<String>), CompleteError> {
-    let data =
-        pomodoro_candidates_inner(bob_dir, query, start, literal, None, false)?;
+    let data = pomodoro_candidates_inner(
+        bob_dir, query, start, literal, None, false, None,
+    )?;
     Ok((data.candidates, data.warnings))
 }
 
@@ -51,7 +52,17 @@ pub(super) fn pomodoro_candidates_for_auto_apply(
     literal: bool,
     past: bool,
 ) -> Result<PomodoroCandidateData, CompleteError> {
-    pomodoro_candidates_inner(bob_dir, query, start, literal, None, past)
+    let accelerators =
+        config::load_type_accelerators_config(&config::config_path());
+    pomodoro_candidates_inner(
+        bob_dir,
+        query,
+        start,
+        literal,
+        None,
+        past,
+        Some(&accelerators),
+    )
 }
 
 pub(super) fn pomodoro_past_candidates(
@@ -59,8 +70,9 @@ pub(super) fn pomodoro_past_candidates(
     query: &str,
     literal: bool,
 ) -> Result<(Candidates, Vec<String>), CompleteError> {
-    let data =
-        pomodoro_candidates_inner(bob_dir, query, true, literal, None, true)?;
+    let data = pomodoro_candidates_inner(
+        bob_dir, query, true, literal, None, true, None,
+    )?;
     Ok((data.candidates, data.warnings))
 }
 
@@ -416,6 +428,7 @@ pub(super) fn pomodoro_name_candidates_for_task(
         literal,
         Some((route, if new_task { None } else { block_id })),
         false,
+        None,
     )?;
     Ok((data.candidates, data.warnings, data.suggestion))
 }
@@ -435,6 +448,7 @@ fn pomodoro_candidates_inner(
     literal: bool,
     task_target: Option<(&str, Option<&str>)>,
     past: bool,
+    accelerators: Option<&config::TypeAcceleratorsConfig>,
 ) -> Result<PomodoroCandidateData, CompleteError> {
     // Resolve Bob's date once: DATE may be a subprocess and timezone
     // configuration is read on each call.
@@ -449,6 +463,10 @@ fn pomodoro_candidates_inner(
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| canonical.clone());
     let (scan, contents, mut warnings) = read_daily(&day_file)?;
+    if let Some(accelerators) = accelerators {
+        warnings
+            .extend(accelerators.warnings.iter().cloned().map(bounded_warning));
+    }
     let hint = plan_creation_hint(&scan);
     let keys = scan
         .entries
@@ -515,6 +533,7 @@ fn pomodoro_candidates_inner(
             &suggestion,
             choice,
             next_up_line,
+            accelerators,
         );
         let output_choice = if matches!(choice, MenuChoice::Create)
             && !query.is_empty()
@@ -537,6 +556,7 @@ fn pomodoro_candidates_inner(
                 start,
                 literal,
                 next_up_line,
+                accelerators,
             ),
             None,
         )
@@ -562,9 +582,11 @@ fn pomodoro_candidates_inner(
         });
     }
     let today_names = super::auto_apply::today_names(&scan, next_up_line);
-    let configured_types = catalog
-        .as_ref()
-        .and_then(super::auto_apply::configured_types);
+    let configured_types = catalog.as_ref().and_then(|catalog| {
+        accelerators.and_then(|accelerators| {
+            super::auto_apply::configured_types(catalog, accelerators)
+        })
+    });
     Ok(PomodoroCandidateData {
         candidates: Candidates::PomodoroName(candidates),
         warnings,
@@ -751,6 +773,7 @@ fn candidates_at(
             start,
             false,
             next_up_line,
+            None,
         )),
         warnings,
     ))
@@ -818,7 +841,7 @@ pub(super) fn pomodoro_start_name_candidates_from_scan(
     scan: &capture_pomodoros::PomodoroScan,
     query: &str,
 ) -> Vec<PomodoroNameCandidate> {
-    theme_menu::compose(scan, query, None, true, false, None)
+    theme_menu::compose(scan, query, None, true, false, None, None)
 }
 
 fn entry_key(entry: &PomodoroEntry) -> String {
@@ -1032,7 +1055,7 @@ pub(super) fn pomodoro_name_candidates_from_scan(
     scan: &capture_pomodoros::PomodoroScan,
     query: &str,
 ) -> Vec<PomodoroNameCandidate> {
-    theme_menu::compose(scan, query, None, false, false, None)
+    theme_menu::compose(scan, query, None, false, false, None, None)
 }
 
 pub(super) fn creation_candidate(

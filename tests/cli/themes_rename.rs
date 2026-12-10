@@ -421,6 +421,29 @@ fn themes_rename_refusals_are_json_on_nonzero_exit() {
     );
     assert_eq!(value["hint"], "edit the chezmoi config to add NEW first");
 
+    let type_accelerator_config = cache.join("type-accelerator.yml");
+    write_file(
+        &type_accelerator_config,
+        "capture:\n  type_accelerators:\n    FIXES: f\n",
+    );
+    let mut command = rename_command(&vault, &cache);
+    command
+        .env("BOB_CONFIG_FILE", &type_accelerator_config)
+        .args(["themes", "rename", "FIXES", "REPAIRS", "-d", "-f", "json"]);
+    let output = command
+        .output()
+        .expect("type-accelerator config-reference JSON");
+    let value: Value = serde_json::from_str(stdout(&output).trim())
+        .expect("type-accelerator config-reference JSON parses");
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["code"], "config_reference");
+    assert_eq!(
+        value["message"],
+        "FIXES has a type accelerator; add capture.type_accelerators.REPAIRS first"
+    );
+    assert_eq!(value["hint"], "edit the chezmoi config to add NEW first");
+
     // dirty_paths offline
     let dirty_path = vault.join("2026/20261020.md");
     let dirty = fs::read_to_string(&dirty_path).unwrap() + "\ndirty\n";

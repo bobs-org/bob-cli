@@ -173,6 +173,102 @@ fn configured_unique_prefix_exposes_auto_apply_and_peel() {
 }
 
 #[test]
+fn configured_accelerators_claim_type_letters_and_preserve_prefixes() {
+    let temp = TempDir::new("bob-cli-complete-task-type-accelerators");
+    let (vault, config) = fixture(temp.path(), false);
+    write_file(
+        &config,
+        concat!(
+            "types:\n",
+            "  BUILD: yellow\n",
+            "  CHORE: blue\n",
+            "  CLEAN: orange\n",
+            "  FIX: red\n",
+            "capture:\n",
+            "  type_leads:\n",
+            "    CHORE: Buy\n",
+            "  type_accelerators:\n",
+            "    CHORE: c\n",
+            "    CLEAN: l\n",
+        ),
+    );
+
+    let chore = complete_end(temp.path(), &vault, &config, "#c");
+    let chore_index = chore["auto_apply"]["index"]
+        .as_u64()
+        .expect("CHORE accelerator auto_apply") as usize;
+    let chore_row = &chore["candidates"][chore_index];
+    assert_eq!(chore_row["name"], "CHORE", "{chore}");
+    assert_eq!(chore_row["accelerator"], "c", "{chore}");
+    assert_eq!(chore_row["lead"]["text"], "Buy", "{chore}");
+
+    let clean = complete_end(temp.path(), &vault, &config, "#l");
+    let clean_index = clean["auto_apply"]["index"]
+        .as_u64()
+        .expect("CLEAN accelerator auto_apply") as usize;
+    assert_eq!(clean["candidates"][clean_index]["name"], "CLEAN", "{clean}");
+    assert_eq!(clean["candidates"][clean_index]["accelerator"], "l");
+
+    for (draft, expected) in [("#ch", "CHORE"), ("#cl", "CLEAN")] {
+        let result = complete_end(temp.path(), &vault, &config, draft);
+        let index =
+            result["auto_apply"]["index"].as_u64().unwrap_or_else(|| {
+                panic!("{draft} should remain a prefix: {result}")
+            }) as usize;
+        assert_eq!(result["candidates"][index]["name"], expected, "{result}");
+    }
+
+    let empty = complete_end(temp.path(), &vault, &config, "#");
+    assert_eq!(row(&empty, "CHORE")["accelerator"], "c");
+    assert_eq!(row(&empty, "CLEAN")["accelerator"], "l");
+    assert_eq!(row(&empty, "BUILD")["accelerator"], "b");
+}
+
+#[test]
+fn unconfigured_or_hidden_accelerators_do_not_claim_queries() {
+    let temp = TempDir::new("bob-cli-complete-task-type-accelerator-gates");
+    let (vault, config) = fixture(temp.path(), false);
+    let base = concat!(
+        "types:\n",
+        "  BUILD: yellow\n",
+        "  CHORE: blue\n",
+        "  CLEAN: orange\n",
+        "  FIX: red\n",
+    );
+    write_file(&config, base);
+    let no_accelerators = complete_end(temp.path(), &vault, &config, "#c");
+    assert!(no_accelerators.get("auto_apply").is_none());
+    assert_eq!(row(&no_accelerators, "CHORE")["accelerator"], "ch");
+
+    write_file(
+        &config,
+        concat!(
+            "types:\n",
+            "  BUILD: yellow\n",
+            "  CHORE: blue\n",
+            "  CLEAN: orange\n",
+            "  FIX: red\n",
+            "capture:\n",
+            "  type_accelerators:\n",
+            "    CHORE: c\n",
+            "    CLEAN: l\n",
+        ),
+    );
+    write_file(
+        &vault.join(".bob/themes/test.jsonl"),
+        "{\"v\":1,\"ts\":\"2026-10-30T07:00:00Z\",\"host\":\"test\",\"kind\":\"theme.hide\",\"key\":\"clean\",\"name\":\"CLEAN\",\"via\":\"test\"}\n",
+    );
+    let hidden = complete_end(temp.path(), &vault, &config, "#l");
+    assert!(hidden.get("auto_apply").is_none(), "{hidden}");
+    assert!(hidden["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|candidate| candidate["name"] == "CLEAN")
+        .all(|candidate| candidate.get("accelerator").is_none()));
+}
+
+#[test]
 fn unique_type_expansion_rows_keep_their_configured_leads() {
     let temp = TempDir::new("bob-cli-complete-task-types-auto-apply-leads");
     let (vault, config) = leads_fixture(temp.path());

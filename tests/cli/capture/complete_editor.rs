@@ -1379,6 +1379,70 @@ fn configured_unique_prefix_expands_start_and_past_names_after_today_blocker() {
 }
 
 #[test]
+fn configured_type_accelerators_claim_start_and_past_names() {
+    let temp = TempDir::new("bob-cli-capture-complete-type-accelerators");
+    let vault = temp.path().join("vault");
+    let day_file = vault.join("2026/20261102.md");
+    let config = temp.path().join("config.yml");
+    write_file(&day_file, "## Pomodoros\n- [ ] () — CLEAN\n");
+    write_file(
+        &config,
+        concat!(
+            "types:\n",
+            "  BUILD: yellow\n",
+            "  CHORE: blue\n",
+            "  CLEAN: orange\n",
+            "  FIX: red\n",
+            "capture:\n",
+            "  type_accelerators:\n",
+            "    CHORE: c\n",
+            "    CLEAN: l\n",
+        ),
+    );
+
+    let complete = |draft: &str| {
+        let output = bob_command()
+            .arg("capture-complete")
+            .arg("-b")
+            .arg(&vault)
+            .arg("-c")
+            .arg(draft.len().to_string())
+            .arg("-f")
+            .arg("json")
+            .arg("--")
+            .arg(draft)
+            .env("BOB_NOW", "2026-11-02 10:00:00")
+            .env("BOB_DAY_FILE", &day_file)
+            .env("BOB_CONFIG_FILE", &config)
+            .env("XDG_CACHE_HOME", temp.path().join("cache"))
+            .output()
+            .expect("run accelerator name completion");
+        assert_success(&output);
+        serde_json::from_str::<serde_json::Value>(stdout(&output).trim())
+            .expect("completion JSON")
+    };
+
+    for (draft, expected, overtype) in [
+        ("=c", "CHORE", serde_json::json!("hore")),
+        ("=l", "CLEAN", serde_json::Value::Null),
+        ("x=l", "CLEAN", serde_json::Value::Null),
+    ] {
+        let result = complete(draft);
+        let index = result["auto_apply"]["index"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("{draft} should expand: {result}"))
+            as usize;
+        assert_eq!(result["candidates"][index]["name"], expected, "{result}");
+        assert_eq!(
+            result["candidates"][index]["accelerator"],
+            if expected == "CHORE" { "c" } else { "l" },
+            "{result}"
+        );
+        assert_eq!(result["auto_apply"]["overtype"], overtype, "{result}");
+    }
+}
+
+#[test]
 fn capture_complete_start_name_marks_meet_next_up_during_the_event() {
     let temp = TempDir::new("bob-cli-capture-complete-meet-next-up");
     let vault = temp.path().join("vault");

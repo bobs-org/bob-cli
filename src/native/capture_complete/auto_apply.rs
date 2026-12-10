@@ -19,6 +19,7 @@ pub(super) struct ConfiguredType {
     pub(super) name: String,
     pub(super) key: String,
     pub(super) hidden: bool,
+    pub(super) accelerator: Option<char>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +30,7 @@ pub(super) struct TodayName {
 
 pub(super) fn configured_types(
     catalog: &Catalog,
+    accelerators: &crate::native::config::TypeAcceleratorsConfig,
 ) -> Option<Vec<ConfiguredType>> {
     catalog.configured_themes().map(|types| {
         types
@@ -37,6 +39,14 @@ pub(super) fn configured_types(
                 name: theme.name.clone(),
                 key: normalize_component(&theme.key),
                 hidden: catalog.is_hidden(&theme.key),
+                accelerator: (!catalog.is_hidden(&theme.key))
+                    .then(|| {
+                        accelerators
+                            .accelerators
+                            .get(&normalize_component(&theme.key))
+                            .and_then(|entry| entry.letter)
+                    })
+                    .flatten(),
             })
             .collect()
     })
@@ -104,22 +114,34 @@ pub(super) fn decorate(
                 {
                     continue;
                 }
-                let Some(prefix) =
-                    shortest_prefix(target, configured, &[], context)
-                else {
-                    continue;
-                };
-                if !reserved_clock_prefix(&prefix)
-                    && accelerator_is_safe(
-                        raw_text,
-                        field,
-                        context,
-                        target,
-                        &prefix,
-                        &row.replacement,
-                        editor_options,
-                    )
-                {
+                let prefix = target
+                    .accelerator
+                    .map(|letter| letter.to_string())
+                    .filter(|letter| {
+                        accelerator_is_safe(
+                            raw_text,
+                            field,
+                            context,
+                            target,
+                            letter,
+                            &row.replacement,
+                            editor_options,
+                        )
+                    })
+                    .or_else(|| {
+                        shortest_prefix(target, configured, &[], context)
+                    });
+                if let Some(prefix) = prefix.filter(|prefix| {
+                    !crate::native::clock_tags::is_reserved_prefix(prefix)
+                }) && accelerator_is_safe(
+                    raw_text,
+                    field,
+                    context,
+                    target,
+                    &prefix,
+                    &row.replacement,
+                    editor_options,
+                ) {
                     row.accelerator = Some(prefix);
                 }
             }
@@ -148,20 +170,34 @@ pub(super) fn decorate(
                 {
                     continue;
                 }
-                let Some(prefix) =
-                    shortest_prefix(target, configured, today, context)
-                else {
-                    continue;
-                };
-                if accelerator_is_safe(
-                    raw_text,
-                    field,
-                    context,
-                    target,
-                    &prefix,
-                    &row.replacement,
-                    editor_options,
-                ) {
+                let prefix = target
+                    .accelerator
+                    .map(|letter| letter.to_string())
+                    .filter(|letter| {
+                        accelerator_is_safe(
+                            raw_text,
+                            field,
+                            context,
+                            target,
+                            letter,
+                            &row.replacement,
+                            editor_options,
+                        )
+                    })
+                    .or_else(|| {
+                        shortest_prefix(target, configured, today, context)
+                    });
+                if let Some(prefix) = prefix
+                    && accelerator_is_safe(
+                        raw_text,
+                        field,
+                        context,
+                        target,
+                        &prefix,
+                        &row.replacement,
+                        editor_options,
+                    )
+                {
                     row.accelerator = Some(prefix);
                 }
             }
@@ -172,13 +208,16 @@ pub(super) fn decorate(
     if !expandable_query(raw_text, cursor, field) {
         return None;
     }
-    let target = unique_type(configured, &field.query)?;
-    if context == CompletionContext::TaskType
-        && reserved_clock_prefix(&field.query)
+    let claimed = accelerator_target(configured, &field.query);
+    let target = claimed.or_else(|| unique_type(configured, &field.query))?;
+    if claimed.is_none()
+        && context == CompletionContext::TaskType
+        && crate::native::clock_tags::is_reserved_prefix(&field.query)
     {
         return None;
     }
-    if is_pomodoro_context(context)
+    if claimed.is_none()
+        && is_pomodoro_context(context)
         && today.iter().any(|today_name| {
             today_name.key != target.key
                 && name_has_prefix(
@@ -313,7 +352,8 @@ fn shortest_prefix(
         if unique_type(configured, &prefix)
             .is_some_and(|unique| unique.key == target.key)
             && (context != CompletionContext::TaskType
-                || !reserved_clock_prefix(&prefix))
+                || !crate::native::clock_tags::is_reserved_prefix(&prefix))
+            && !claimed_by_other(configured, target, &prefix)
             && (!is_pomodoro_context(context)
                 || !today.iter().any(|today_name| {
                     today_name.key != target.key
@@ -328,6 +368,35 @@ fn shortest_prefix(
         }
     }
     None
+}
+
+fn accelerator_target<'a>(
+    configured: &'a [ConfiguredType],
+    query: &str,
+) -> Option<&'a ConfiguredType> {
+    if query.len() != 1 || !query.as_bytes()[0].is_ascii_alphabetic() {
+        return None;
+    }
+    let letter = query.as_bytes()[0].to_ascii_lowercase() as char;
+    configured.iter().find(|candidate| {
+        !candidate.hidden && candidate.accelerator == Some(letter)
+    })
+}
+
+fn claimed_by_other(
+    configured: &[ConfiguredType],
+    target: &ConfiguredType,
+    prefix: &str,
+) -> bool {
+    if prefix.len() != 1 {
+        return false;
+    }
+    let letter = prefix.as_bytes()[0].to_ascii_lowercase() as char;
+    configured.iter().any(|candidate| {
+        !candidate.hidden
+            && candidate.key != target.key
+            && candidate.accelerator == Some(letter)
+    })
 }
 
 fn unique_type<'a>(
@@ -357,27 +426,6 @@ fn name_has_prefix(name: &str, key: &str, query: &str) -> bool {
     (!query_slug.is_empty() && selector_slug(name).starts_with(&query_slug))
         || (!query_key.is_empty()
             && normalize_component(key).starts_with(&query_key))
-}
-
-fn reserved_clock_prefix(query: &str) -> bool {
-    let query_slug = selector_slug(query);
-    let query_key = normalize_component(query);
-    [
-        crate::native::clock_tags::OFF_TAG,
-        crate::native::clock_tags::ON_TAG,
-    ]
-    .into_iter()
-    .chain(
-        crate::native::clock_tags::DEPRECATED_OFF_TAGS
-            .iter()
-            .copied(),
-    )
-    .any(|tag| {
-        let name = tag.trim_start_matches('#');
-        (!query_slug.is_empty() && selector_slug(name).starts_with(&query_slug))
-            || (!query_key.is_empty()
-                && normalize_component(name).starts_with(&query_key))
-    })
 }
 
 fn expandable_field(

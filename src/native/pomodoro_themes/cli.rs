@@ -235,6 +235,8 @@ struct ListTheme {
     today: Option<TodayPresence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     lead: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    accelerator: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -299,20 +301,42 @@ fn list_themes(request: &ListRequest) -> Result<ListReport, ListError> {
     })?;
     catalog.areas = std::mem::take(&mut defaults.areas);
     let type_leads = config::load_type_leads_config(&config::config_path());
+    let type_accelerators =
+        config::load_type_accelerators_config(&config::config_path());
     let mut report = build_report(request, &catalog);
     for theme in &mut report.themes {
         theme.lead = type_leads
             .leads
             .get(&theme.key)
             .map(|lead| lead.text.clone());
+        theme.accelerator = (theme.configured == Some(true) && !theme.hidden)
+            .then(|| {
+                type_accelerators
+                    .accelerators
+                    .get(&theme.key)
+                    .and_then(|entry| entry.letter)
+                    .map(|letter| letter.to_string())
+            })
+            .flatten();
     }
     report.warnings.extend(type_leads.warnings);
+    report.warnings.extend(type_accelerators.warnings);
     if let Some(configured) = catalog.configured_themes() {
         for (key, lead) in &type_leads.leads {
             if !configured.iter().any(|theme| theme.key == *key) {
                 report.warnings.push(format!(
                     "capture.type_leads.{} is not in the configured types vocabulary; it will not show",
                     lead.name
+                ));
+            }
+        }
+        for (key, accelerator) in &type_accelerators.accelerators {
+            if accelerator.letter.is_some()
+                && !configured.iter().any(|theme| theme.key == *key)
+            {
+                report.warnings.push(format!(
+                    "capture.type_accelerators.{} is not in the configured types vocabulary; it will not apply",
+                    accelerator.name
                 ));
             }
         }
@@ -469,6 +493,7 @@ fn never_used_configured(
                 entries: 0,
                 today: None,
                 lead: None,
+                accelerator: None,
             }
         })
         .collect()
@@ -513,6 +538,7 @@ fn list_theme(catalog: &Catalog, record: &ThemeRecord) -> ListTheme {
         entries: record.entries,
         today: record.today,
         lead: None,
+        accelerator: None,
     }
 }
 
@@ -675,6 +701,9 @@ fn human_meta(theme: &ListTheme) -> String {
     }
     if let Some(lead) = &theme.lead {
         parts.push(format!("lead {lead:?}"));
+    }
+    if let Some(accelerator) = &theme.accelerator {
+        parts.push(format!("accelerator {accelerator}"));
     }
     parts.join(" · ")
 }

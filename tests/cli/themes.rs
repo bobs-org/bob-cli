@@ -279,7 +279,7 @@ fn themes_surface_valid_type_leads_and_report_invalid_or_stale_entries() {
     write_theme_vault(&vault);
     write_file(
         &config,
-        "types:\n  FIX: red\n  JOB: blue\ncapture:\n  type_leads:\n    FIX: '  Fix  '\n    BAD: '@home'\n    GHOST: Ghost\n",
+        "types:\n  FIX: red\n  JOB: blue\ncapture:\n  type_leads:\n    FIX: '  Fix  '\n    BAD: '@home'\n    GHOST: Ghost\n  type_accelerators:\n    FIX: f\n    BAD: q\n    GHOST: g\n",
     );
 
     let output = themes_command(&vault, &cache)
@@ -296,11 +296,13 @@ fn themes_surface_valid_type_leads_and_report_invalid_or_stale_entries() {
         .find(|theme| theme["key"] == "fix")
         .expect("FIX theme");
     assert_eq!(fix["lead"], "Fix");
+    assert_eq!(fix["accelerator"], "f");
     let job = themes
         .iter()
         .find(|theme| theme["key"] == "job")
         .expect("JOB theme");
     assert!(job.get("lead").is_none());
+    assert!(job.get("accelerator").is_none());
     let warnings = value["warnings"].as_array().expect("warnings");
     assert!(warnings.iter().any(|warning| {
         warning.as_str().unwrap().contains("capture.type_leads.BAD")
@@ -310,6 +312,18 @@ fn themes_surface_valid_type_leads_and_report_invalid_or_stale_entries() {
             .as_str()
             .unwrap()
             .contains("capture.type_leads.GHOST")
+    }));
+    assert!(warnings.iter().any(|warning| {
+        warning
+            .as_str()
+            .unwrap()
+            .contains("capture.type_accelerators.BAD")
+    }));
+    assert!(warnings.iter().any(|warning| {
+        warning
+            .as_str()
+            .unwrap()
+            .contains("capture.type_accelerators.GHOST")
     }));
 
     let human = themes_command(&vault, &cache)
@@ -323,9 +337,19 @@ fn themes_surface_valid_type_leads_and_report_invalid_or_stale_entries() {
         "human row lead:\n{}",
         stdout(&human)
     );
+    assert!(
+        stdout(&human).contains("accelerator f"),
+        "human row accelerator:\n{}",
+        stdout(&human)
+    );
     let stderr = String::from_utf8_lossy(&human.stderr);
     assert!(stderr.contains("capture.type_leads.BAD"), "{stderr}");
     assert!(stderr.contains("capture.type_leads.GHOST"), "{stderr}");
+    assert!(stderr.contains("capture.type_accelerators.BAD"), "{stderr}");
+    assert!(
+        stderr.contains("capture.type_accelerators.GHOST"),
+        "{stderr}"
+    );
 }
 
 #[test]

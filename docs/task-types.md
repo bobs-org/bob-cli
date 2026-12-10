@@ -788,6 +788,8 @@ canonical keys, and leaves closed tasks, `done/`, and repair lines
 alone.
 When the old type has a `capture.type_leads` entry, rename also requires a
 lead for the new type first so the config does not lose that editor behavior.
+When the old type has a configured `capture.type_accelerators` letter, rename
+also requires a letter for the new type first so the menu key remains claimed.
 
 ### List hints: unknown defaults
 
@@ -1121,6 +1123,9 @@ reclassifies past periods.
 The optional `themes[].lead` field appears only when that type has a valid
 `capture.type_leads` entry. It reports the editor title text; it does not
 change task-type identity or catalog history.
+The optional `themes[].accelerator` field appears only for an active configured
+type with a valid `capture.type_accelerators` letter. It reports the one-letter
+menu key that claims that type in capture completion.
 
 `theme_hue_collision` pairs are unpinned, non-exempt types that share a hue
 and met on at least 2 of the last 30 days. The type with fewer `days_used`

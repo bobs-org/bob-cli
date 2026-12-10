@@ -162,9 +162,10 @@ place.
       `%c` is a slot the clip lines replace, and lines that write nothing refuse alike
       on every surface.
 29. **Capture Expands Unique Type Prefixes** (`capture-expands-unique-type-prefixes`)
-    - _[partly superseded by `decisions:capture-type-expansion-types-the-lead`]_ Bob may
-      auto-apply only a visible, parser-safe unique prefix of one configured type; the
-      Mac applies that proposal after one typed character.
+    - _[partly superseded by `decisions:capture-type-expansion-types-the-lead`,
+      `decisions:type-accelerators-claim-one-letter`]_ Bob may auto-apply only a
+      visible, parser-safe unique prefix of one configured type; the Mac applies that
+      proposal after one typed character.
 30. **Capture Keystrokes Have Latency Budgets**
     (`capture-keystrokes-have-latency-budgets`) - Every capture-panel keystroke lane has
     a frozen Mac p95 budget; nothing per keystroke scales with the vault or with tasks
@@ -516,20 +517,23 @@ place.
      derived same-type sibling rings that wrap, with project lanes and occupied parents
      toured in outline order; nothing is written, authored nav lines win, and the rail
      is the card's floor.
-115. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
+115. **Type Accelerators Claim One Letter** (`type-accelerators-claim-one-letter`)
+     - A configured type accelerator claims its one-letter capture query for that type
+       and reports the letter to clients for display.
+116. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
      - Every would-be successor link from a managed Done gesture is offered for explicit
        selection; recovery remains automatic.
-116. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
+117. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
      - _[partly superseded by `decisions:unblocked-tasks-are-offered`,
        `decisions:gmail-reply-wait-is-a-tagged-hold`]_ Every automatic Blocked-to-Ready
        recovery records [unblocked:: today] unless a WRITE skip applies, so the task is
        TICKLER in the next morning review; a keep on that row leaves the streak
        unchanged.
-117. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
+118. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
      - _[superseded by `decisions:off-clock-pomodoros-count-apart`]_ A timed ledger row
        without [t::] is an untracked session; writers decide trackedness when they write
        a span and readers only look at the row.
-118. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
+119. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
      - The untyped, parentless, taskless root.md hub is identified by its exact path,
        with one Root Card owner, and @root refuses tasks.
 
