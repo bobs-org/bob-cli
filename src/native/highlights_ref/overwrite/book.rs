@@ -71,9 +71,15 @@ pub(crate) struct BookOverwriteOverlay {
     pub(crate) mode: BookOverwriteMode,
     pub(crate) source_owner: String,
     pub(crate) final_owner: String,
+    pub(crate) source_path: PathBuf,
+    pub(crate) destination_path: PathBuf,
+    pub(crate) reference_path: PathBuf,
+    pub(crate) chapters_path: PathBuf,
+    pub(crate) reference_stem: String,
     pub(crate) outline: BookOutline,
     pub(crate) chapters_pointer: Option<String>,
     pub(crate) chapters_bytes: Option<Vec<u8>>,
+    pub(crate) created_timestamp: String,
     pub(crate) postimages: BTreeMap<PathBuf, String>,
     pub(crate) created_paths: Vec<PathBuf>,
     pub(crate) touched_paths: Vec<PathBuf>,
@@ -81,6 +87,72 @@ pub(crate) struct BookOverwriteOverlay {
     pub(crate) link_rewrites: Vec<LinkRewrite>,
     pub(crate) warnings: Vec<String>,
     pub(crate) expected_subtree: String,
+}
+
+impl BookOverwriteOverlay {
+    /// Route written to the promoted reading's final residence projection.
+    pub(crate) fn final_parent_route(&self) -> &str {
+        self.final_owner
+            .split_once("#^")
+            .map_or(self.final_owner.as_str(), |(path, _)| path)
+    }
+}
+
+/// Carry the planned book residence onto overwrite's freshly rendered
+/// reference note. The capture skeleton owns the new highlights body and
+/// metadata; the promotion overlay owns only the reference parent,
+/// source-chapter pointer, managed project embed, and chapter catalog.
+pub(super) fn apply_reference_projection(
+    fresh: &str,
+    overlay: &BookOverwriteOverlay,
+) -> Result<String, String> {
+    let planned =
+        overlay
+            .postimages
+            .get(&overlay.reference_path)
+            .ok_or_else(|| {
+                "book promotion is missing its reference postimage".to_string()
+            })?;
+    let planned_note = parse_note(planned);
+    let mut fresh_note = parse_note(fresh);
+    for key in [FIELD_PARENT, FIELD_SOURCE_CHAPTERS] {
+        let Some(entry) = planned_note
+            .frontmatter
+            .iter()
+            .find(|entry| entry.key.as_deref() == Some(key))
+            .cloned()
+        else {
+            continue;
+        };
+        if let Some(existing) = fresh_note
+            .frontmatter
+            .iter_mut()
+            .find(|existing| existing.key.as_deref() == Some(key))
+        {
+            *existing = entry;
+        } else {
+            fresh_note.frontmatter.push(entry);
+        }
+    }
+
+    let (_, planned_body) = super::super::split_frontmatter(planned)
+        .unwrap_or_else(|| (Vec::new(), planned.clone()));
+    let chapters_region =
+        crate::native::books::plan::book_chapters_span(&planned_body)
+            .map(|(start, end)| {
+                planned_body
+                    .split_inclusive('\n')
+                    .skip(start)
+                    .take(end - start + 1)
+                    .collect::<String>()
+            })
+            .unwrap_or_default();
+    fresh_note.body = apply_ref_body_overlay(
+        &fresh_note.body,
+        overlay.final_parent_route(),
+        &chapters_region,
+    );
+    Ok(fresh_note.render_original())
 }
 
 /// Inputs the overlay planner needs from overwrite preflight.
@@ -92,6 +164,7 @@ pub(super) struct OverlayInput<'a> {
     pub(super) note_contents: &'a str,
     pub(super) task: &'a TaskFingerprint,
     pub(super) status: &'a str,
+    pub(super) planned_date: &'a str,
 }
 
 /// Plan a classic-promotion overlay, or `Ok(None)` when overwrite should
@@ -249,15 +322,50 @@ fn plan_classic_promotion(
                 Some("retry with a valid chapter outline"),
             )
         })?;
+    let chapters_path = PathBuf::from(&chapters_pointer);
+    let chapters_absolute = config.bob_dir.join(&chapters_path);
+    match fs::read(&chapters_absolute) {
+        Ok(existing) if existing != chapters_bytes => {
+            return Err(refusal(
+                "parent_mismatch",
+                format!(
+                    "chapter store {} already contains different bytes",
+                    chapters_path.display()
+                ),
+                Some("preserve the existing immutable outline and retry with a new source"),
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(refusal(
+                "not_in_sync",
+                format!(
+                    "could not inspect chapter store {}: {error}",
+                    chapters_path.display()
+                ),
+                Some("check vault file access and retry"),
+            ));
+        }
+    }
 
-    let created = bob_env::current_datetime();
+    let planned_day = NaiveDate::parse_from_str(input.planned_date, "%Y-%m-%d")
+        .map_err(|error| {
+            refusal(
+                "book_outline",
+                format!("invalid planned overwrite date: {error}"),
+                Some("retry the overwrite with a valid capture date"),
+            )
+        })?;
     let created_date = owner_created_date(&input.task.line)
-        .unwrap_or_else(|| created.date().format("%Y-%m-%d").to_string());
+        .unwrap_or_else(|| input.planned_date.to_string());
     let created_timestamp =
-        crate::native::capture_project_note::format_created_timestamp(
-            created,
-            bob_env::configured_timezone(),
-        );
+        request.book_created_timestamp.clone().unwrap_or_else(|| {
+            crate::native::capture_project_note::format_created_timestamp(
+                bob_env::current_datetime(),
+                bob_env::configured_timezone(),
+            )
+        });
     let status = request.explicit_status.as_deref().unwrap_or(input.status);
     let terminal = matches!(status, "read" | "abandoned");
     let ancestor_blocked = ancestor_is_blocked(&config.bob_dir, &parent.route);
@@ -471,7 +579,7 @@ fn plan_classic_promotion(
     catalog_notes.insert(parent_rel.clone(), parent_repaired.clone());
     catalog_notes.insert(dest_path.clone(), dest_contents.clone());
     let catalog_index = NoteIndex::from_paths(catalog_notes.keys().cloned());
-    let today: NaiveDate = created.date();
+    let today = planned_day;
     match plan_parent_catalog_for_birth(
         &catalog_notes,
         &catalog_index,
@@ -568,9 +676,15 @@ fn plan_classic_promotion(
         mode: BookOverwriteMode::ClassicPromotion,
         source_owner,
         final_owner,
+        source_path,
+        destination_path: dest_path,
+        reference_path: PathBuf::from(input.note_path),
+        chapters_path,
+        reference_stem: input.stem.to_string(),
         outline: effective,
         chapters_pointer: Some(chapters_pointer),
         chapters_bytes: Some(chapters_bytes),
+        created_timestamp,
         postimages,
         created_paths,
         touched_paths,
@@ -1259,6 +1373,7 @@ mod tests {
                 note_contents: &note,
                 task: &task,
                 status: "ready",
+                planned_date: "2026-01-03",
             },
             &request,
         )
@@ -1428,6 +1543,7 @@ mod tests {
                 note_contents: &note,
                 task: &task,
                 status: "ready",
+                planned_date: "2026-01-03",
             },
             &request_with(BookBirthRequest::WholeBook),
         )
@@ -1465,6 +1581,7 @@ mod tests {
                 note_contents: &note,
                 task: &task,
                 status: "ready",
+                planned_date: "2026-01-03",
             },
             &request_with(BookBirthRequest::Automatic),
         )
@@ -1541,6 +1658,7 @@ mod tests {
                 note_contents: &note,
                 task: &task,
                 status: "read",
+                planned_date: "2026-01-03",
             },
             &request_with(authored()),
         )

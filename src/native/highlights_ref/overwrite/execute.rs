@@ -50,6 +50,10 @@ enum OverwriteFailpoint {
     AfterNote,
     AfterTaskEdit,
     AfterSyncWrite,
+    AfterBookProject,
+    AfterBookParent,
+    AfterBookRepairs,
+    AfterBookStore,
     ForcedVerificationFailure,
     BeforeCommit,
     CommitReportedAsError,
@@ -190,10 +194,18 @@ fn execute_with_sync_and_session(
     config: &Config,
     initial: &OverwritePreflight,
     request: &OverwriteRequest,
-    staged: StagedOverwrite,
+    mut staged: StagedOverwrite,
     mut vault_sync: impl FnMut(bool) -> Result<(), String>,
     session: super::super::marker_write::MarkerWriteSession,
 ) -> Result<OverwriteResult, CommandError> {
+    let mut stable_request = request.clone();
+    if stable_request.book_created_timestamp.is_none() {
+        stable_request.book_created_timestamp = initial
+            .book
+            .as_ref()
+            .map(|book| book.created_timestamp.clone());
+    }
+    let request = &stable_request;
     if initial.annotated.is_some() && !session.coordinates() {
         return Err(CommandError::new(
             "annotated overwrite requires a coordinated macOS file write; no overwrite was written; close it in Highlights and retry",
@@ -253,6 +265,7 @@ fn execute_with_sync_and_session(
     }
     ensure_staged_audio_is_preflighted(request, &locked, &staged)?;
     ensure_staged_store_is_preflighted(request, &locked, &staged)?;
+    stage_book_parent_hint(&locked, &mut staged)?;
 
     let base_head = reference_mutation::git_head(&config.bob_dir, &child_env)
         .map_err(|error| {
@@ -335,6 +348,39 @@ fn execute_with_sync_and_session(
     Ok(result)
 }
 
+/// Refresh the staged PDF's residence hint when a classic book task moves
+/// onto its new project. The PDF is still private here, before its hash is
+/// recorded in transaction intent or it is published to the vault.
+fn stage_book_parent_hint(
+    plan: &OverwritePreflight,
+    staged: &mut StagedOverwrite,
+) -> Result<(), CommandError> {
+    let Some(book) = &plan.book else {
+        return Ok(());
+    };
+    let marker = marker::read_pdf_marker(&staged.private_pdf)?;
+    let projection =
+        marker::parse_marker_with_normalization(&marker.contents)?.projection;
+    ensure_marker_matches(&projection, &staged.marker)?;
+
+    let parent = book.final_parent_route();
+    let parent_projection =
+        super::super::projection::marker_projection_with_parent_hint(
+            &projection,
+            parent,
+        );
+    let rendered = marker::render_marker(&parent_projection)?;
+    if rendered != marker.contents {
+        marker::write_pdf_marker(
+            &staged.private_pdf,
+            marker.annotation_id,
+            &rendered,
+        )?;
+    }
+    staged.marker.parent = Some(parent.to_string());
+    Ok(())
+}
+
 fn overwrite_inside_accessor(
     config: &Config,
     locked: &OverwritePreflight,
@@ -349,10 +395,15 @@ fn overwrite_inside_accessor(
     // Coordination asks an open Highlights document to save before
     // the first vault mutation. Re-plan inside the accessor so a
     // presenter save cannot be overwritten as if it were our write.
-    if locked.annotated.is_some()
-        && !matches!(preimages_match(config, locked), Ok(true))
-    {
-        return Err(coordinated_preimage_error(config, locked));
+    if !matches!(preimages_match(config, locked), Ok(true)) {
+        return Err(if locked.annotated.is_some() {
+            coordinated_preimage_error(config, locked)
+        } else {
+            CommandError::new(
+                "an overwrite input changed during file coordination; no files were written; retry the overwrite",
+            )
+            .with_code("preimage_changed")
+        });
     }
     let current =
         super::prepare(config, &locked.member, request, &locked.planned_date)
@@ -376,12 +427,12 @@ fn overwrite_inside_accessor(
         &locked.bundle_preimages,
         &annotated_history_paths(locked),
     )?;
+    let writes = transaction_created_writes(locked, staged)?;
     if locked.annotated.is_some() {
-        intent = intent.with_annotated_moves(
-            annotated_moves(locked, staged)?,
-            annotated_writes(locked, staged)?,
-        );
+        intent = intent
+            .with_annotated_moves(annotated_moves(locked, staged)?, Vec::new());
     }
+    intent.writes = writes;
     if let Err(error) = recovery::save_intent(config, &intent) {
         let rollback = recovery::rollback_transaction(
             config,
@@ -448,7 +499,7 @@ fn overwrite_inside_accessor(
         )
         .with_code("injected_crash"));
     }
-    let (task_mark, recap_warnings) = match applied {
+    let (task_mark, mut recap_warnings) = match applied {
         Ok(applied) => (applied.task_mark, applied.warnings),
         Err(error) => {
             let rollback = recovery::rollback_transaction(
@@ -464,6 +515,9 @@ fn overwrite_inside_accessor(
             .with_human_code("verify_failed"));
         }
     };
+    if let Some(book) = &locked.book {
+        recap_warnings.extend(book.warnings.iter().cloned());
+    }
 
     let paths =
         match manifest_commit_paths(&config.bob_dir, child_env, manifest) {
@@ -581,8 +635,14 @@ fn overwrite_inside_accessor(
         note: locked.note_path.clone(),
         pdf: locked.pdf_path.clone(),
         archive: archive_path(locked).map(str::to_string),
-        task_path: locked.task.path.clone(),
-        task_block_id: locked.task.block_id.clone(),
+        task_path: locked.book.as_ref().map_or_else(
+            || locked.task.path.clone(),
+            |book| reference_mutation::vault_path(&book.destination_path),
+        ),
+        task_block_id: locked.book.as_ref().map_or_else(
+            || locked.task.block_id.clone(),
+            |_| Some("prj".into()),
+        ),
         task_mark,
         task_status: request
             .explicit_status
@@ -637,6 +697,10 @@ fn transaction_manifest(plan: &OverwritePreflight) -> BTreeSet<PathBuf> {
         paths.insert(PathBuf::from(&annotated.bundle.annotated_pdf_path));
         paths.insert(PathBuf::from(&annotated.bundle.assets_path));
         paths.extend(annotated.asset_map.values().cloned());
+    }
+    if let Some(book) = &plan.book {
+        paths.extend(book.touched_paths.iter().cloned());
+        paths.extend(book.created_paths.iter().cloned());
     }
     paths
 }
@@ -759,7 +823,7 @@ fn mutate_older_archive_for_test(
     })
 }
 
-fn annotated_writes(
+fn staged_created_writes(
     plan: &OverwritePreflight,
     staged: &StagedOverwrite,
 ) -> Result<Vec<recovery::PendingWrite>, CommandError> {
@@ -820,6 +884,97 @@ fn annotated_writes(
         }
     }
     Ok(writes)
+}
+
+fn book_created_writes(
+    plan: &OverwritePreflight,
+) -> Result<Vec<recovery::PendingWrite>, CommandError> {
+    let Some(book) = &plan.book else {
+        return Ok(Vec::new());
+    };
+    let mut writes = Vec::new();
+    for path in &book.created_paths {
+        let relative = path.to_string_lossy().replace('\\', "/");
+        let preimage = plan
+            .bundle_preimages
+            .iter()
+            .find(|preimage| preimage.path == relative)
+            .ok_or_else(|| {
+                CommandError::new(format!(
+                    "book promotion creation was not preflighted: {relative}"
+                ))
+            })?;
+        if preimage.sha256.is_some() {
+            continue;
+        }
+        let bytes = if path == &book.destination_path {
+            book.postimages.get(path).map(String::as_bytes).ok_or_else(
+                || {
+                    CommandError::new(format!(
+                        "book promotion is missing project bytes for {relative}"
+                    ))
+                },
+            )?
+        } else if path == &book.chapters_path {
+            book.chapters_bytes.as_deref().ok_or_else(|| {
+                CommandError::new(format!(
+                    "book promotion is missing chapter bytes for {relative}"
+                ))
+            })?
+        } else {
+            return Err(CommandError::new(format!(
+                "book promotion has an unsupported created path: {relative}"
+            )));
+        };
+        writes.push(recovery::PendingWrite {
+            path: relative,
+            sha256: super::sha256(bytes),
+        });
+    }
+    Ok(writes)
+}
+
+fn transaction_created_writes(
+    plan: &OverwritePreflight,
+    staged: &StagedOverwrite,
+) -> Result<Vec<recovery::PendingWrite>, CommandError> {
+    let mut by_path = BTreeMap::new();
+    for write in staged_created_writes(plan, staged)?
+        .into_iter()
+        .chain(book_created_writes(plan)?)
+    {
+        if let Some(existing) =
+            by_path.insert(write.path.clone(), write.sha256.clone())
+            && existing != write.sha256
+        {
+            return Err(CommandError::new(format!(
+                "conflicting ownership hashes for created overwrite path {}",
+                write.path
+            )));
+        }
+    }
+    if let Some(archive) = &plan.frozen_note
+        && plan
+            .bundle_preimages
+            .iter()
+            .find(|preimage| preimage.path == archive.path)
+            .is_some_and(|preimage| preimage.sha256.is_none())
+    {
+        let hash = super::sha256(archive.contents.as_bytes());
+        if let Some(existing) =
+            by_path.insert(archive.path.clone(), hash.clone())
+            && existing != hash
+        {
+            return Err(CommandError::new(format!(
+                "conflicting ownership hashes for created overwrite path {}",
+                archive.path
+            )));
+        }
+    }
+    Ok(by_path
+        .into_iter()
+        .map(|(path, sha256)| recovery::PendingWrite { path, sha256 })
+        .collect())
 }
 
 fn hash_file(path: &Path) -> Result<String, CommandError> {
@@ -1262,31 +1417,49 @@ fn apply_and_verify(
         .transpose()?
         .unwrap_or(plan.task.mark);
     let mut rewritten_files = planned_inbound_writes(plan);
-    let task_subtree_before_gesture = if plan.task.path != plan.note_path {
-        let task_contents = rewritten_files
-            .get(&plan.task.path)
-            .cloned()
-            .unwrap_or_else(|| {
-                String::from_utf8(original_task_file.clone())
-                    .expect("preflighted task Markdown is UTF-8")
-            });
-        task_subtree_from_contents(&task_contents, plan)?
+    if let Some(book) = &plan.book {
+        for (path, contents) in &book.postimages {
+            if path != &book.reference_path {
+                rewritten_files.insert(
+                    reference_mutation::vault_path(path),
+                    contents.clone(),
+                );
+            }
+        }
+    }
+    let expected_subtree = if let Some(book) = &plan.book {
+        book.expected_subtree.clone()
     } else {
-        plan.task.subtree.clone()
+        let task_subtree_before_gesture = if plan.task.path != plan.note_path {
+            let task_contents = rewritten_files
+                .get(&plan.task.path)
+                .cloned()
+                .unwrap_or_else(|| {
+                    String::from_utf8(original_task_file.clone())
+                        .expect("preflighted task Markdown is UTF-8")
+                });
+            task_subtree_from_contents(&task_contents, plan)?
+        } else {
+            plan.task.subtree.clone()
+        };
+        rewrite_task_subtree(
+            &task_subtree_before_gesture,
+            &plan.note_path,
+            &plan.pdf_path,
+            &staged.marker.title,
+            expected_mark,
+            request.explicit_status.is_some(),
+            staged.marker.title != plan.title,
+        )?
     };
-    let expected_subtree = rewrite_task_subtree(
-        &task_subtree_before_gesture,
-        &plan.note_path,
-        &plan.pdf_path,
-        &staged.marker.title,
-        expected_mark,
-        request.explicit_status.is_some(),
-        staged.marker.title != plan.title,
-    )?;
 
     let mut all_paths = BTreeSet::new();
     for path in [&plan.note_path, &plan.pdf_path, &plan.task.path] {
         all_paths.insert(PathBuf::from(path));
+    }
+    if let Some(book) = &plan.book {
+        all_paths.extend(book.touched_paths.iter().cloned());
+        all_paths.extend(book.created_paths.iter().cloned());
     }
     if let Some(audio) = &staged.audio {
         all_paths.insert(PathBuf::from(&audio.destination));
@@ -1364,7 +1537,7 @@ fn apply_and_verify(
         &staged.marker.title,
         current_audio_absolute(config, plan, staged).as_deref(),
     );
-    let body = if plan.task.path == plan.note_path {
+    let body = if plan.book.is_none() && plan.task.path == plan.note_path {
         replace_inline_tracker(&body, &expected_subtree)?
     } else {
         body
@@ -1387,7 +1560,7 @@ fn apply_and_verify(
     } else {
         body
     };
-    let note_contents = fresh_note_contents(
+    let mut note_contents = fresh_note_contents(
         &old_note,
         &body,
         archive_path(plan),
@@ -1399,6 +1572,14 @@ fn apply_and_verify(
             .map(|store| store.planned.pointer.clone()),
         request.clear_source_markdown || staged.source_store.is_some(),
     )?;
+    if let Some(book) = &plan.book {
+        note_contents =
+            super::book::apply_reference_projection(&note_contents, book)
+                .map_err(CommandError::new)?;
+        publish_book_project(config, plan, book, &mut rewritten_files)?;
+        #[cfg(test)]
+        trip(OverwriteFailpoint::AfterBookProject)?;
+    }
     write_expected_bytes(
         config,
         plan,
@@ -1409,7 +1590,7 @@ fn apply_and_verify(
     trip(OverwriteFailpoint::AfterNote)?;
 
     let mut expected_task_file = None;
-    if plan.task.path != plan.note_path {
+    if plan.book.is_none() && plan.task.path != plan.note_path {
         let task_contents =
             rewritten_files.remove(&plan.task.path).unwrap_or_else(|| {
                 String::from_utf8(original_task_file.clone())
@@ -1423,11 +1604,23 @@ fn apply_and_verify(
         expected_task_file = Some(updated.as_bytes().to_vec());
         rewritten_files.insert(plan.task.path.clone(), updated);
     }
+    if let Some(book) = &plan.book {
+        publish_book_parent(config, plan, book, &mut rewritten_files)?;
+        #[cfg(test)]
+        trip(OverwriteFailpoint::AfterBookParent)?;
+    }
     for (relative, contents) in &rewritten_files {
         write_expected_bytes(config, plan, relative, contents.as_bytes())?;
     }
     #[cfg(test)]
     trip(OverwriteFailpoint::AfterTaskEdit)?;
+    if plan.book.is_some() {
+        #[cfg(test)]
+        trip(OverwriteFailpoint::AfterBookRepairs)?;
+        publish_book_chapters_store(config, plan)?;
+        #[cfg(test)]
+        trip(OverwriteFailpoint::AfterBookStore)?;
+    }
 
     let sync_plan = sync::plan_single_pdf_sync(
         config,
@@ -1484,20 +1677,34 @@ fn apply_and_verify(
             Some(ReadingTaskAction::NoWrite)
         )
     {
+        #[cfg(test)]
+        eprintln!(
+            "overwrite verification debug: note={} action={} marker_write={} reading={:?} located={:?} note_exists={}",
+            verification.note_path.display(),
+            verification.stable_note_action,
+            verification.marker_write_needed,
+            verification.reading_task_plan,
+            verification.reading_located,
+            verification.note.exists(),
+        );
         return Err(CommandError::new(
             "second dry-run single-PDF sync was not a no-op",
         ));
     }
 
     verify_identity_and_links(config, plan, &staged.marker, &rewritten_files)?;
-    verify_task_subtree(
-        config,
-        plan,
-        &expected_subtree,
-        expected_mark,
-        &original_task_file,
-        expected_task_file.as_deref(),
-    )?;
+    if plan.book.is_some() {
+        verify_book_promotion(config, plan, expected_mark)?;
+    } else {
+        verify_task_subtree(
+            config,
+            plan,
+            &expected_subtree,
+            expected_mark,
+            &original_task_file,
+            expected_task_file.as_deref(),
+        )?;
+    }
     #[cfg(test)]
     trip(OverwriteFailpoint::ForcedVerificationFailure)?;
     Ok(AppliedOverwrite {
@@ -1516,9 +1723,12 @@ fn apply_final_projection(
         "title".to_string(),
         MarkerValue::String(staged.marker.title.clone()),
     );
-    if let Some(parent) = request
-        .resolved_parent
-        .as_deref()
+    let planned_parent = plan
+        .book
+        .as_ref()
+        .map(super::book::BookOverwriteOverlay::final_parent_route);
+    if let Some(parent) = planned_parent
+        .or(request.resolved_parent.as_deref())
         .or(staged.marker.parent.as_deref())
         .or(plan.parent.as_deref())
     {
@@ -2033,6 +2243,89 @@ fn install_staged_source_store(
     Ok(())
 }
 
+fn publish_book_project(
+    config: &Config,
+    plan: &OverwritePreflight,
+    book: &super::book::BookOverwriteOverlay,
+    postimages: &mut BTreeMap<String, String>,
+) -> Result<(), CommandError> {
+    let relative = reference_mutation::vault_path(&book.destination_path);
+    let contents = postimages.remove(&relative).ok_or_else(|| {
+        CommandError::new(format!(
+            "book promotion is missing its project postimage: {relative}"
+        ))
+    })?;
+    write_expected_bytes(config, plan, &relative, contents.as_bytes())
+}
+
+fn publish_book_parent(
+    config: &Config,
+    plan: &OverwritePreflight,
+    book: &super::book::BookOverwriteOverlay,
+    postimages: &mut BTreeMap<String, String>,
+) -> Result<(), CommandError> {
+    if book.source_path == book.reference_path {
+        return Ok(());
+    }
+    let relative = reference_mutation::vault_path(&book.source_path);
+    let contents = postimages.remove(&relative).ok_or_else(|| {
+        CommandError::new(format!(
+            "book promotion is missing its parent postimage: {relative}"
+        ))
+    })?;
+    write_expected_bytes(config, plan, &relative, contents.as_bytes())
+}
+
+fn publish_book_chapters_store(
+    config: &Config,
+    plan: &OverwritePreflight,
+) -> Result<(), CommandError> {
+    let book = plan.book.as_ref().ok_or_else(|| {
+        CommandError::new("chapter store publication has no book overlay")
+    })?;
+    let relative = reference_mutation::vault_path(&book.chapters_path);
+    let bytes = book.chapters_bytes.as_deref().ok_or_else(|| {
+        CommandError::new("book promotion is missing chapter store bytes")
+    })?;
+    verify_expected_preimage(config, plan, &relative)?;
+    let absolute = config.bob_dir.join(&book.chapters_path);
+    let preimage = plan
+        .bundle_preimages
+        .iter()
+        .find(|preimage| preimage.path == relative)
+        .ok_or_else(|| {
+            CommandError::new(format!(
+                "chapter store was not preflighted: {relative}"
+            ))
+        })?;
+    if preimage.sha256.is_none() {
+        atomic_publish_new_file(&absolute, bytes, "chapter store")?;
+    } else {
+        let existing = fs::read(&absolute).map_err(|error| {
+            CommandError::new(format!(
+                "could not read immutable chapter store {relative}: {error}"
+            ))
+        })?;
+        if existing != bytes {
+            return Err(CommandError::new(format!(
+                "immutable chapter store changed after preflight: {relative}"
+            )));
+        }
+    }
+    let stored = crate::native::books::store::read_chapters_store(
+        &config.bob_dir,
+        &book.reference_stem,
+        &relative,
+    )
+    .map_err(CommandError::new)?;
+    if stored != book.outline {
+        return Err(CommandError::new(format!(
+            "chapter store {relative} does not match the planned outline"
+        )));
+    }
+    Ok(())
+}
+
 fn write_expected_bytes(
     config: &Config,
     plan: &OverwritePreflight,
@@ -2483,6 +2776,167 @@ fn verify_task_subtree(
     Ok(())
 }
 
+fn verify_book_promotion(
+    config: &Config,
+    plan: &OverwritePreflight,
+    expected_mark: char,
+) -> Result<(), CommandError> {
+    let book = plan.book.as_ref().ok_or_else(|| {
+        CommandError::new("book promotion verification has no overlay")
+    })?;
+    for (relative, expected) in &book.postimages {
+        if relative == &book.reference_path {
+            continue;
+        }
+        let actual = fs::read_to_string(config.bob_dir.join(relative))
+            .map_err(|error| {
+                CommandError::new(format!(
+                    "could not verify promoted postimage {}: {error}",
+                    relative.display()
+                ))
+            })?;
+        if actual != *expected {
+            return Err(CommandError::new(format!(
+                "book promotion postimage did not persist exactly in {}",
+                relative.display()
+            )));
+        }
+    }
+
+    let project =
+        fs::read_to_string(config.bob_dir.join(&book.destination_path))
+            .map_err(|error| {
+                CommandError::new(format!(
+                    "could not verify promoted project {}: {error}",
+                    book.destination_path.display()
+                ))
+            })?;
+    let lines = project.split_inclusive('\n').collect::<Vec<_>>();
+    let owner_line = lines
+        .iter()
+        .position(|line| line_has_exact_block_id(line, "prj"))
+        .ok_or_else(|| {
+            CommandError::new("promoted project is missing its ^prj owner")
+        })?;
+    let actual =
+        lines[owner_line..task_subtree_end(&lines, owner_line)].concat();
+    if normalized_subtree(&actual) != normalized_subtree(&book.expected_subtree)
+    {
+        return Err(CommandError::new(
+            "promoted project owner or carried subtree differs from the planned postimage",
+        ));
+    }
+    let owner = ref_tasks::strip_blockquote_prefix(
+        lines[owner_line].trim_end_matches(['\r', '\n']),
+    );
+    if ref_tasks::task_mark(owner) != Some(expected_mark)
+        || !owner.contains("#prj")
+        || !owner.contains("#ref")
+    {
+        return Err(CommandError::new(
+            "promoted project owner has the wrong mark or task identity",
+        ));
+    }
+
+    let reference = fs::read_to_string(
+        config.bob_dir.join(&book.reference_path),
+    )
+    .map_err(|error| {
+        CommandError::new(format!(
+            "could not verify promoted reference {}: {error}",
+            book.reference_path.display()
+        ))
+    })?;
+    let parsed = frontmatter::parse_note(&reference);
+    let value = |key: &str| {
+        parsed
+            .frontmatter
+            .iter()
+            .find(|entry| entry.key.as_deref() == Some(key))
+            .and_then(|entry| entry.value.as_ref())
+            .and_then(MarkerValue::as_string)
+    };
+    if value(super::super::FIELD_PARENT).is_none_or(|parent| {
+        normalize_route(parent) != normalize_route(book.final_parent_route())
+    }) {
+        return Err(CommandError::new(
+            "promoted reference parent does not match its new project residence",
+        ));
+    }
+    if book.chapters_pointer.as_deref().is_some_and(|pointer| {
+        value(super::super::FIELD_SOURCE_CHAPTERS) != Some(pointer)
+    }) {
+        return Err(CommandError::new(
+            "promoted reference has the wrong source_chapters pointer",
+        ));
+    }
+    let embed =
+        ref_tasks::find_managed_embed(&parsed.body).ok_or_else(|| {
+            CommandError::new("promoted reference is missing its project embed")
+        })?;
+    if normalize_route(&embed.target)
+        != normalize_route(book.final_parent_route())
+        || embed.block_id != "prj"
+    {
+        return Err(CommandError::new(
+            "promoted reference embed does not target the new project owner",
+        ));
+    }
+    let planned_reference =
+        book.postimages.get(&book.reference_path).ok_or_else(|| {
+            CommandError::new(
+                "book promotion is missing its reference postimage",
+            )
+        })?;
+    if chapter_region(&reference) != chapter_region(planned_reference) {
+        return Err(CommandError::new(
+            "promoted reference chapter catalog differs from the planned catalog",
+        ));
+    }
+
+    let task_index =
+        ref_tasks::RefTaskIndex::build(&config.bob_dir, &config.ref_dir);
+    let candidates = task_index.candidates(&plan.note_path);
+    if candidates.len() != 1
+        || candidates[0].path
+            != reference_mutation::vault_path(&book.destination_path)
+        || candidates[0].block_id.as_deref() != Some("prj")
+    {
+        return Err(CommandError::new(format!(
+            "expected exactly one promoted reference owner at {}, found {}",
+            book.final_owner,
+            candidates.len()
+        )));
+    }
+
+    let pointer = book.chapters_pointer.as_deref().ok_or_else(|| {
+        CommandError::new("book promotion is missing its chapters pointer")
+    })?;
+    let stored = crate::native::books::store::read_chapters_store(
+        &config.bob_dir,
+        &book.reference_stem,
+        pointer,
+    )
+    .map_err(CommandError::new)?;
+    if stored != book.outline {
+        return Err(CommandError::new(
+            "promoted chapter store differs from its planned outline",
+        ));
+    }
+    Ok(())
+}
+
+fn chapter_region(contents: &str) -> Option<String> {
+    let (_, body) = super::super::split_frontmatter(contents)?;
+    let (start, end) = crate::native::books::plan::book_chapters_span(&body)?;
+    Some(
+        body.split_inclusive('\n')
+            .skip(start)
+            .take(end - start + 1)
+            .collect(),
+    )
+}
+
 fn replace_subtree_in_bytes(
     original: &[u8],
     line_index: usize,
@@ -2590,11 +3044,12 @@ fn verify_identity_and_links(
             .captured
             .as_deref()
             .is_some_and(|captured| row.captured.as_deref() != Some(captured))
-        || marker.parent.as_deref().is_some_and(|parent| {
-            row.parent.as_deref().is_none_or(|actual| {
-                normalize_route(actual) != normalize_route(parent)
+        || plan.book.is_none()
+            && marker.parent.as_deref().is_some_and(|parent| {
+                row.parent.as_deref().is_none_or(|actual| {
+                    normalize_route(actual) != normalize_route(parent)
+                })
             })
-        })
         || row
             .diagnostics
             .iter()
@@ -2634,8 +3089,17 @@ fn verify_identity_and_links(
                 "replacement note is missing its managed reading-task embed",
             )
         })?;
-        if normalize_route(&embed.target) != normalize_route(&plan.task.path)
-            || plan.task.block_id.as_deref() != Some(embed.block_id.as_str())
+        let (expected_path, expected_block) = plan.book.as_ref().map_or_else(
+            || {
+                (
+                    plan.task.path.as_str(),
+                    plan.task.block_id.as_deref().unwrap_or(""),
+                )
+            },
+            |book| (book.final_parent_route(), "prj"),
+        );
+        if normalize_route(&embed.target) != normalize_route(expected_path)
+            || expected_block != embed.block_id
         {
             return Err(CommandError::new(
                 "replacement managed embed does not resolve to the preserved reading task",
@@ -3044,6 +3508,13 @@ mod tests {
     }
 
     fn filed_execute_fixture(tag: &str) -> ExecuteFixture {
+        filed_execute_fixture_for_type(tag, "papers")
+    }
+
+    fn filed_execute_fixture_for_type(
+        tag: &str,
+        ref_type: &str,
+    ) -> ExecuteFixture {
         use std::ffi::OsStr;
         let temp = tempfile::Builder::new()
             .prefix(tag)
@@ -3054,8 +3525,10 @@ mod tests {
         let config_home = temp.path().join("config");
         let home = temp.path().join("home");
         let lock = temp.path().join("bob_sync.lock");
-        fs::create_dir_all(vault.join("lib/papers")).expect("lib");
-        fs::create_dir_all(vault.join("ref/papers")).expect("ref");
+        let lib_type = format!("lib/{ref_type}");
+        let ref_type_dir = format!("ref/{ref_type}");
+        fs::create_dir_all(vault.join(&lib_type)).expect("lib");
+        fs::create_dir_all(vault.join(&ref_type_dir)).expect("ref");
         fs::create_dir_all(vault.join("xlib")).expect("xlib");
         fs::create_dir_all(&state).expect("state");
         fs::create_dir_all(&home).expect("home");
@@ -3065,11 +3538,11 @@ mod tests {
             "---\ntype: \"[[area]]\"\n---\n\n# SASE\n",
         )
         .expect("area");
-        let pdf = vault.join("lib/papers/report.pdf");
+        let pdf = vault.join(&lib_type).join("report.pdf");
         write_marker_pdf(&pdf, READY_MARKER);
         // The old companion exists before filing so the filed note embeds
         // it and the bundle stays in sync.
-        fs::write(vault.join("lib/papers/report.mp3"), "old audio")
+        fs::write(vault.join(&lib_type).join("report.mp3"), "old audio")
             .expect("old audio");
 
         let guard = crate::native::env::TestEnvGuard::set(&[
@@ -3090,7 +3563,9 @@ mod tests {
                 write_pdf: false,
                 prefer: None,
                 ignore_unannotated_sidecar: false,
-                book_birth: None,
+                book_birth: (ref_type == "books").then_some(
+                    crate::native::books::BookBirthRequest::WholeBook,
+                ),
             },
         )
         .unwrap_or_else(|error| panic!("file reference via sync: {error}"));
@@ -3106,11 +3581,11 @@ mod tests {
         // the frozen note, an unannotated tracked `.textbundle` sidecar, and
         // a preserved child under the reading task. All stable for preflight
         // without re-sync.
-        let note_path = vault.join("ref/papers/report.md");
+        let note_path = vault.join(&ref_type_dir).join("report.md");
         let mut note_body = fs::read_to_string(&note_path).expect("filed note");
         note_body.push_str("\nAuthored paragraph that must freeze.\n");
         fs::write(&note_path, &note_body).expect("author prose");
-        let bundle_dir = vault.join("lib/papers/report.textbundle");
+        let bundle_dir = vault.join(&lib_type).join("report.textbundle");
         fs::create_dir_all(&bundle_dir).expect("textbundle");
         fs::write(bundle_dir.join("text.md"), "Report\n======\n\n## Page 1\n")
             .expect("sidecar text");
@@ -3159,8 +3634,7 @@ mod tests {
         let mut request = super::super::OverwriteRequest::default();
         request.explicit_title = Some("A Better Report".to_string());
         request.explicit_status = Some("next".to_string());
-        request.replacement_audio_path =
-            Some("lib/papers/report.m4a".to_string());
+        request.replacement_audio_path = Some(format!("{lib_type}/report.m4a"));
         let plan =
             super::super::prepare(&config, &member, &request, "2026-10-16")
                 .unwrap_or_else(|refusal| {
@@ -3174,7 +3648,8 @@ mod tests {
             "fixture prose must plan a frozen note"
         );
         assert!(
-            plan.audio_path.as_deref() == Some("lib/papers/report.mp3"),
+            plan.audio_path.as_deref()
+                == Some(format!("{lib_type}/report.mp3").as_str()),
             "fixture must discover the old companion: {:?}",
             plan.audio_path
         );
@@ -3187,7 +3662,7 @@ mod tests {
             private_pdf: staged_pdf,
             audio: Some(super::super::super::overwrite::execute::StagedAudio {
                 private_path: private_audio,
-                destination: "lib/papers/report.m4a".to_string(),
+                destination: format!("{lib_type}/report.m4a"),
             }),
             marker: FinalMarkerMetadata {
                 id: "report".into(),
@@ -3198,9 +3673,10 @@ mod tests {
             },
             source_store: None,
         };
-        let note = vault.join("ref/papers/report.md");
-        let sidecar_text = vault.join("lib/papers/report.textbundle/text.md");
-        let old_audio = vault.join("lib/papers/report.mp3");
+        let note = vault.join(&ref_type_dir).join("report.md");
+        let sidecar_text =
+            vault.join(&lib_type).join("report.textbundle/text.md");
+        let old_audio = vault.join(&lib_type).join("report.mp3");
         let task_file = vault.join(plan.task.path.as_str());
         ExecuteFixture {
             old_note: fs::read(&note).expect("note"),
@@ -3224,6 +3700,195 @@ mod tests {
             note,
             pdf,
         }
+    }
+
+    fn book_execute_fixture(tag: &str) -> ExecuteFixture {
+        let mut fixture = filed_execute_fixture_for_type(tag, "books");
+        fs::write(
+            fixture.vault.join("2026-10-16.md"),
+            "# 2026-10-16\n\n- [ ] [[sase#^ref-report]] Report\n",
+        )
+        .expect("daily link");
+        fs::write(
+            fixture.vault.join("scratch.md"),
+            "# Scratch\n\nMention [[sase#^ref-report]].\n\n```\n[[sase#^ref-report]]\n```\n",
+        )
+        .expect("external links");
+        git(&fixture.vault, &["add", "-A"]);
+        git(
+            &fixture.vault,
+            &["commit", "-q", "-m", "prepare book promotion"],
+        );
+
+        let index = crate::native::ref_library::build_index(
+            &crate::native::ref_library::LibraryConfig {
+                bob_dir: fixture.config.bob_dir.clone(),
+                ref_dir: fixture.config.ref_dir.clone(),
+                xlib_dir: fixture.config.xlib_dir.clone(),
+            },
+        )
+        .expect("book index");
+        let outcome = super::super::super::recapture::preflight_for_stem(
+            &fixture.config,
+            &index.rows,
+            "report",
+            None,
+            None,
+            Some(super::super::super::force::ForceMode::Overwrite),
+            "Report",
+            super::super::super::recapture::StemIdentity::Title("Report"),
+        )
+        .expect("select book overwrite");
+        let super::super::super::recapture::CaptureOutcome::Overwrite(
+            selection,
+        ) = outcome
+        else {
+            panic!("expected book overwrite selection, got {outcome:?}");
+        };
+        fixture.request.book_birth = Some(
+            crate::native::books::BookBirthRequest::authored(
+                "Chapter 1\nChapter 2\n",
+            )
+            .expect("authored outline"),
+        );
+        fixture.plan = super::super::prepare(
+            &fixture.config,
+            selection.family.newest(),
+            &fixture.request,
+            "2026-10-16",
+        )
+        .unwrap_or_else(|refusal| {
+            panic!("book prepare refused {}: {}", refusal.code, refusal.message)
+        });
+        assert!(fixture.plan.book.is_some(), "promotion overlay is planned");
+        fixture.old_note = fs::read(&fixture.note).expect("old book note");
+        fixture.old_pdf = fs::read(&fixture.pdf).expect("old book PDF");
+        fixture.old_task_file =
+            fs::read(fixture.vault.join(&fixture.plan.task.path))
+                .expect("old task file");
+        fixture.old_sidecar =
+            fs::read(fixture.vault.join("lib/books/report.textbundle/text.md"))
+                .expect("old sidecar");
+        fixture.old_audio =
+            fs::read(fixture.vault.join("lib/books/report.mp3"))
+                .expect("old audio");
+        fixture.old_head = git(&fixture.vault, &["rev-parse", "HEAD"]);
+        fixture.old_status = git(
+            &fixture.vault,
+            &["status", "--porcelain=v1", "--untracked-files=all"],
+        );
+        fixture
+    }
+
+    fn assert_intact_book_state(fixture: &ExecuteFixture) {
+        assert_eq!(
+            super::super::collect_preimages(
+                &fixture.config,
+                &fixture
+                    .plan
+                    .bundle_preimages
+                    .iter()
+                    .map(|preimage| PathBuf::from(&preimage.path))
+                    .collect(),
+            )
+            .expect("collect post-rollback preimages"),
+            fixture.plan.bundle_preimages,
+            "rollback restores every planned transaction path",
+        );
+        let book = fixture.plan.book.as_ref().expect("book overlay");
+        assert!(
+            !fixture.vault.join(&book.destination_path).exists(),
+            "failed promotion removes its new project"
+        );
+        assert!(
+            !fixture.vault.join(&book.chapters_path).exists(),
+            "failed promotion removes its new chapter store"
+        );
+        assert_eq!(
+            git(&fixture.vault, &["rev-parse", "HEAD"]),
+            fixture.old_head,
+            "failed promotion does not commit",
+        );
+        assert_eq!(
+            git(
+                &fixture.vault,
+                &["status", "--porcelain=v1", "--untracked-files=all"],
+            ),
+            fixture.old_status,
+            "failed promotion restores the worktree and index",
+        );
+        assert!(
+            super::super::recovery::load_intent(&fixture.config)
+                .expect("load intent")
+                .is_none(),
+            "rolled back promotion clears its intent"
+        );
+    }
+
+    fn assert_committed_book_state(
+        fixture: &ExecuteFixture,
+        result: &OverwriteResult,
+    ) {
+        let book = fixture.plan.book.as_ref().expect("book overlay");
+        assert_eq!(result.task_path, "book_report.md");
+        assert_eq!(result.task_block_id.as_deref(), Some("prj"));
+        assert_eq!(result.task_mark, '*');
+        let project =
+            fs::read_to_string(fixture.vault.join(&book.destination_path))
+                .expect("promoted project");
+        assert!(project.contains("Read [[ref/books/report|A Better Report]]!"));
+        assert!(project.contains("#task #prj #ref"));
+        assert!(project.contains("^prj"));
+        assert!(project.contains("#hide"));
+        assert!(project.contains("preserved child"));
+        assert!(project.contains("[created::"));
+
+        let parent = fs::read_to_string(fixture.vault.join("sase.md"))
+            .expect("parent postimage");
+        assert!(!parent.contains("^ref-report"));
+        assert!(parent.contains("book_report"));
+        let note = fs::read_to_string(&fixture.note).expect("reference note");
+        assert!(note.contains("parent: \"[[book_report]]\""));
+        assert!(note.contains("![[book_report#^prj]]"));
+        assert!(note.contains("source_chapters:"));
+        assert!(note.contains("## Chapters"));
+        let scratch = fs::read_to_string(fixture.vault.join("scratch.md"))
+            .expect("repaired links");
+        assert!(scratch.contains("[[book_report#^prj]]"));
+        assert!(scratch.contains("literal [[sase#^ref-report]]"));
+        assert!(fs::read_to_string(fixture.vault.join("2026-10-16.md"))
+            .expect("daily task link")
+            .contains("[[book_report#^prj]]"));
+        let pointer =
+            book.chapters_pointer.as_deref().expect("chapters pointer");
+        let chapter_bytes =
+            book.chapters_bytes.as_deref().expect("chapter bytes");
+        assert_eq!(
+            fs::read(fixture.vault.join(pointer)).expect("chapter store"),
+            chapter_bytes,
+        );
+        assert_eq!(
+            fs::read(fixture.vault.join("lib/books/report.m4a"))
+                .expect("new audio"),
+            fixture.new_audio_bytes,
+        );
+        assert!(!fixture.vault.join("lib/books/report.textbundle").exists());
+        assert!(!fixture.vault.join("lib/books/report.mp3").exists());
+        assert_eq!(
+            git(&fixture.vault, &["rev-parse", "HEAD"]),
+            result.commit_sha,
+        );
+        assert!(
+            git(
+                &fixture.vault,
+                &["status", "--porcelain=v1", "--untracked-files=all"],
+            )
+            .is_empty(),
+            "promotion commits only its complete scoped result"
+        );
+        assert!(super::super::recovery::load_intent(&fixture.config)
+            .expect("load intent")
+            .is_none());
     }
 
     fn assert_intact_old_state(fixture: &ExecuteFixture) {
@@ -3649,6 +4314,189 @@ mod tests {
         assert_committed_new_state(&fixture, &result);
         let subject = git(&fixture.vault, &["log", "-1", "--format=%s"]);
         assert_eq!(subject, "bob ref create: overwrite papers/report");
+    }
+
+    #[test]
+    fn book_promotion_commits_project_repairs_reference_and_chapter_store_together(
+    ) {
+        let fixture = book_execute_fixture("bob-cli-overwrite-book-happy");
+        let result = run_execute(&fixture, |_| Ok(()))
+            .unwrap_or_else(|error| panic!("execute promotion: {error}"));
+        assert_committed_book_state(&fixture, &result);
+
+        let index = crate::native::ref_library::build_index(
+            &crate::native::ref_library::LibraryConfig {
+                bob_dir: fixture.config.bob_dir.clone(),
+                ref_dir: fixture.config.ref_dir.clone(),
+                xlib_dir: fixture.config.xlib_dir.clone(),
+            },
+        )
+        .expect("post-promotion index");
+        let outcome = super::super::super::recapture::preflight_for_stem(
+            &fixture.config,
+            &index.rows,
+            "report",
+            None,
+            None,
+            Some(super::super::super::force::ForceMode::Overwrite),
+            "A Better Report",
+            super::super::super::recapture::StemIdentity::Title(
+                "A Better Report",
+            ),
+        )
+        .expect("reselect promoted book");
+        let super::super::super::recapture::CaptureOutcome::Overwrite(selected) =
+            outcome
+        else {
+            panic!("expected promoted overwrite selection");
+        };
+        let mut rerun = fixture.request.clone();
+        rerun.dry_run = true;
+        let plan = super::super::prepare(
+            &fixture.config,
+            selected.family.newest(),
+            &rerun,
+            "2026-10-16",
+        )
+        .unwrap_or_else(|refusal| {
+            panic!("replan promoted book: {}", refusal.message)
+        });
+        assert!(plan.book.is_none(), "rerun adopts the existing ^prj owner");
+        assert_eq!(
+            fs::read_dir(&fixture.vault)
+                .expect("vault root")
+                .filter_map(Result::ok)
+                .filter(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("book_report")
+                })
+                .count(),
+            1,
+            "rerunning must not create a second book project",
+        );
+    }
+
+    #[test]
+    fn book_failpoints_after_each_publication_restore_all_paths() {
+        const POINTS: &[OverwriteFailpoint] = &[
+            OverwriteFailpoint::AfterBookProject,
+            OverwriteFailpoint::AfterBookParent,
+            OverwriteFailpoint::AfterBookRepairs,
+            OverwriteFailpoint::AfterBookStore,
+            OverwriteFailpoint::BeforeCommit,
+        ];
+        for point in POINTS {
+            let fixture = book_execute_fixture(&format!(
+                "bob-cli-overwrite-book-fp-{point:?}"
+            ));
+            let _armed = arm(*point);
+            let error = run_execute(&fixture, |_| Ok(()))
+                .expect_err(&format!("{point:?} must abort"));
+            assert!(
+                error.to_string().contains("injected failpoint"),
+                "{point:?} unexpected error: {error}"
+            );
+            assert_intact_book_state(&fixture);
+        }
+    }
+
+    #[test]
+    fn book_promotion_retry_recovers_a_crash_after_publication() {
+        let fixture = book_execute_fixture("bob-cli-overwrite-book-retry");
+        {
+            let _armed = arm(OverwriteFailpoint::CrashWithoutRollback);
+            let error = run_execute(&fixture, |_| Ok(()))
+                .expect_err("simulated crash leaves a durable intent");
+            assert_eq!(error.code, Some("injected_crash"));
+        }
+        assert!(
+            super::super::recovery::load_intent(&fixture.config)
+                .expect("load pending intent")
+                .is_some(),
+            "crash recovery has the durable intent"
+        );
+        let result = run_execute(&fixture, |_| Ok(()))
+            .unwrap_or_else(|error| panic!("retry after recovery: {error}"));
+        assert_committed_book_state(&fixture, &result);
+    }
+
+    #[test]
+    fn book_commit_report_failure_keeps_the_proved_promotion() {
+        let fixture =
+            book_execute_fixture("bob-cli-overwrite-book-commit-report");
+        let _armed = arm(OverwriteFailpoint::CommitReportedAsError);
+        let result = run_execute(&fixture, |_| Ok(()))
+            .unwrap_or_else(|error| panic!("commit proof: {error}"));
+        assert_committed_book_state(&fixture, &result);
+    }
+
+    #[test]
+    fn newly_dirty_inbound_book_note_refuses_before_publication() {
+        let fixture = book_execute_fixture("bob-cli-overwrite-book-dirty");
+        let scratch = fixture.vault.join("scratch.md");
+        let before = fs::read(&scratch).expect("scratch preimage");
+        fs::write(&scratch, "# Scratch\n\nnew [[sase#^ref-report]]\n")
+            .expect("dirty inbound note");
+        let error = run_execute(&fixture, |_| Ok(()))
+            .expect_err("a dirty inbound note must refuse");
+        assert!(
+            matches!(error.code, Some("dirty_paths" | "preimage_changed")),
+            "unexpected dirty-path refusal: {error}"
+        );
+        fs::write(&scratch, before).expect("restore scratch fixture");
+        assert_intact_book_state(&fixture);
+    }
+
+    #[test]
+    fn pre_sync_change_to_a_book_input_invalidates_the_plan() {
+        let fixture = book_execute_fixture("bob-cli-overwrite-book-presync");
+        let scratch = fixture.vault.join("scratch.md");
+        let mut presync_head = None;
+        let error = run_execute(&fixture, |pre| {
+            if pre {
+                fs::write(
+                    &scratch,
+                    "# Scratch\n\npre-sync edit [[sase#^ref-report]]\n",
+                )
+                .map_err(|error| error.to_string())?;
+                git(&fixture.vault, &["add", "scratch.md"]);
+                git(
+                    &fixture.vault,
+                    &["commit", "-q", "-m", "late inbound edit"],
+                );
+                presync_head =
+                    Some(git(&fixture.vault, &["rev-parse", "HEAD"]));
+            }
+            Ok(())
+        })
+        .expect_err("a changed pre-sync input must invalidate the plan");
+        assert!(
+            matches!(error.code, Some("preimage_changed" | "dirty_paths")),
+            "unexpected pre-sync refusal: {error}"
+        );
+        assert_eq!(
+            git(&fixture.vault, &["rev-parse", "HEAD"]),
+            presync_head.expect("pre-sync commit"),
+            "only the pre-sync change remains committed",
+        );
+        assert!(
+            !fixture.vault.join("book_report.md").exists(),
+            "invalidated plan publishes no project",
+        );
+        assert!(
+            !fixture
+                .plan
+                .book
+                .as_ref()
+                .and_then(|book| book.chapters_pointer.as_deref())
+                .is_some_and(|pointer| fixture.vault.join(pointer).exists()),
+            "invalidated plan publishes no chapter store",
+        );
+        assert!(super::super::recovery::load_intent(&fixture.config)
+            .expect("load intent")
+            .is_none(),);
     }
 
     #[test]

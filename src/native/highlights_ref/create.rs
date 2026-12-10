@@ -2146,6 +2146,7 @@ fn overwrite_request(
         producer: None,
         meeting_recap: None,
         book_birth: options.book_birth.clone(),
+        book_created_timestamp: None,
     }
 }
 

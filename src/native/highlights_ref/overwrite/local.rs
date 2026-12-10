@@ -82,7 +82,29 @@ pub(in crate::native::highlights_ref) fn print_success_report(
     );
     println!("title: {title}");
     print_archive_line(plan);
-    print_task_line(plan, result.task_mark, &result.task_status, kept_closed);
+    if result.task_path != plan.task.path
+        || result.task_block_id != plan.task.block_id
+    {
+        let block = result.task_block_id.as_deref().unwrap_or("task");
+        if kept_closed {
+            println!(
+                "task: promoted {} ^{block} [{}] {} · pass -s ready to reopen",
+                result.task_path, result.task_mark, result.task_status,
+            );
+        } else {
+            println!(
+                "task: promoted {} ^{block} [{}] {}",
+                result.task_path, result.task_mark, result.task_status,
+            );
+        }
+    } else {
+        print_task_line(
+            plan,
+            result.task_mark,
+            &result.task_status,
+            kept_closed,
+        );
+    }
     if let Some(audio) = replaced_audio {
         println!("audio: replaced {audio}");
     } else if let Some(audio) = &plan.audio_path {

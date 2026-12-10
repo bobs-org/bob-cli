@@ -76,6 +76,9 @@ pub(super) struct OverwriteRequest {
     /// prepare plans a classic-promotion overlay. CLI routes still refuse
     /// these flags until the routes phase enables them.
     pub(super) book_birth: Option<crate::native::books::BookBirthRequest>,
+    /// Stable project creation timestamp captured in the first promotion
+    /// preflight and reused for every locked re-plan.
+    pub(super) book_created_timestamp: Option<String>,
 }
 
 /// A path and its observed preimage. `sha256: None` means it was absent.
@@ -789,6 +792,7 @@ pub(super) fn prepare(
                 note_contents: &note_contents,
                 task: &task,
                 status: &status,
+                planned_date: date,
             },
             request,
         )?
