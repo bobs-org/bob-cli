@@ -623,6 +623,7 @@ fn same_locked_preflight(
         && expected.annotated == current.annotated
         && expected.status == current.status
         && expected.audio_path == current.audio_path
+        && expected.book == current.book
 }
 
 fn transaction_manifest(plan: &OverwritePreflight) -> BTreeSet<PathBuf> {
