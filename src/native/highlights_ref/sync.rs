@@ -1327,6 +1327,7 @@ fn plan_pdf_sync_v2(
         rendered_body =
             crate::native::books::maintenance::project_chapters_catalog(
                 &rendered_body,
+                book_ref_stem,
                 &outline,
             );
     }

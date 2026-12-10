@@ -7,9 +7,10 @@ use crate::native::{markdown, task_dependencies};
 /// Authored text outside the owned catalog span is preserved byte for byte.
 pub(crate) fn project_chapters_catalog(
     body: &str,
+    book_stem: &str,
     outline: &BookOutline,
 ) -> String {
-    let rendered = plan::render_book_chapters_region(outline);
+    let rendered = plan::render_book_chapters_region(book_stem, outline);
     let lines = body.lines().collect::<Vec<_>>();
     let ranges = line_ranges(body);
     let line_ending = if body.contains("\r\n") { "\r\n" } else { "\n" };
@@ -188,7 +189,7 @@ fn read_chapter_tasks(project: &str) -> Vec<ChapterTask> {
             continue;
         }
         if let task_dependencies::DependencyLine::Accepted { links, .. } =
-            task_dependencies::parse_dependency_line(line)
+            task_dependencies::parse::parse_dependency_line(line)
         {
             owner.dependencies.extend(links.into_iter().map(|link| {
                 (link.target.trim().is_empty()).then_some(link.block_id)
@@ -286,18 +287,21 @@ mod tests {
     fn catalog_projection_repairs_and_preserves_authored_prose() {
         let outline = outline(&["ch-01", "ch-02"]);
         let body = "# Book\n\n![[book_book#^prj]]\n\n## Chapters\n\n> [!chapters]+ Chapters\n> old catalog\n\nMy prose.\n\n## Highlights\n\n<!-- highlights:begin -->\n<!-- highlights:end -->\n";
-        let projected = project_chapters_catalog(body, &outline);
+        let projected = project_chapters_catalog(body, "book", &outline);
         assert!(projected.contains("> - [[#^ch-01|Chapter 1]]"));
         assert!(projected.contains("> - [[#^ch-02|Chapter 2]]"));
         assert!(projected.contains("My prose."));
-        assert_eq!(project_chapters_catalog(&projected, &outline), projected);
+        assert_eq!(
+            project_chapters_catalog(&projected, "book", &outline),
+            projected
+        );
     }
 
     #[test]
     fn catalog_projection_inserts_missing_region_before_highlights() {
         let outline = outline(&["ch-01"]);
         let body = "# Book\n\n![[book_book#^prj]]\n\n## Highlights\n";
-        let projected = project_chapters_catalog(body, &outline);
+        let projected = project_chapters_catalog(body, "book", &outline);
         assert!(
             projected.find("## Chapters").unwrap()
                 < projected.find("## Highlights").unwrap()
