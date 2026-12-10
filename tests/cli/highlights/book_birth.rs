@@ -142,6 +142,117 @@ fn scan_births_book_project_under_a_valid_area() {
 }
 
 #[test]
+fn ref_scan_restores_a_missing_or_edited_chapters_catalog() {
+    let (temp, vault) = scan_vault("bob-cli-book-catalog-scan-backstop");
+    write_area(&vault);
+    let pdf = vault.join("lib/books/ideas.pdf");
+    write_highlights_pdf(
+        &pdf,
+        "- status: wip\n- parent: obsidian\n- title: Ideas\n",
+    );
+    let first = scan_command(&temp, &vault)
+        .output()
+        .expect("initial book scan");
+    assert_success(&first);
+
+    let note_path = vault.join("ref/books/ideas.md");
+    let original = fs::read_to_string(&note_path).expect("reference note");
+    let edited = original
+        .replace(
+            "> No confident chapter source yet.",
+            "> stale hand-edited catalog",
+        )
+        .replace("## Highlights", "My reading notes.\n\n## Highlights");
+    write_file(&note_path, &edited);
+
+    let sync = bob_command()
+        .arg("highlights")
+        .arg("sync")
+        .arg(&pdf)
+        .env("BOB_DIR", &vault)
+        .env("BOB_NOW", PINNED_NOW)
+        .output()
+        .expect("catalog upkeep sync");
+    assert_success(&sync);
+    let synced = fs::read_to_string(&note_path).expect("synced note");
+    assert!(
+        synced.contains("> No confident chapter source yet.")
+            && synced.contains("My reading notes."),
+        "highlights sync restores the stored catalog and keeps prose:\n{synced}"
+    );
+
+    let stale_again = synced.replace(
+        "> No confident chapter source yet.",
+        "> stale hand-edited catalog",
+    );
+    write_file(&note_path, &stale_again);
+
+    let second = scan_command(&temp, &vault)
+        .output()
+        .expect("catalog backstop scan");
+    assert_success(&second);
+    let repaired = fs::read_to_string(&note_path).expect("repaired note");
+    assert!(
+        repaired.contains("> No confident chapter source yet."),
+        "scan restores the catalog from chapters.json:\n{repaired}"
+    );
+    assert!(
+        !repaired.contains("stale hand-edited catalog"),
+        "{repaired}"
+    );
+    assert!(repaired.contains("My reading notes."), "{repaired}");
+}
+
+#[test]
+fn doctor_warns_when_project_chapter_tasks_are_outside_the_outline() {
+    let (_temp, vault) = scan_vault("bob-cli-book-catalog-doctor");
+    write_area(&vault);
+    let pdf = vault.join("lib/books/ideas.pdf");
+    write_highlights_pdf(
+        &pdf,
+        "- status: wip\n- parent: obsidian\n- title: Ideas\n",
+    );
+    let scan = bob_command()
+        .arg("highlights")
+        .arg("scan")
+        .env("BOB_DIR", &vault)
+        .env("BOB_NOW", PINNED_NOW)
+        .output()
+        .expect("scan book birth");
+    assert_success(&scan);
+
+    let project_path = vault.join("book_ideas.md");
+    let project = fs::read_to_string(&project_path).expect("book project");
+    write_file(
+        &project_path,
+        &project.replace(
+            "## Tasks\n",
+            "## Tasks\n\n- [ ] Extra chapter #task #chapter ^ch-extra\n",
+        ),
+    );
+    git_in(&vault, ["init", "-q"]);
+    configure_test_git_identity(&vault);
+    git_in(&vault, ["add", "."]);
+    git_in(&vault, ["commit", "-q", "-m", "book fixture"]);
+
+    let doctor = bob_command()
+        .arg("ref")
+        .arg("doctor")
+        .arg("--no-hooks")
+        .env("BOB_DIR", &vault)
+        .output()
+        .expect("doctor book chapter chain");
+    assert_success(&doctor);
+    let report = stdout(&doctor);
+    assert!(
+        report.contains("book chapters: warn (1 damaged")
+            && report.contains("unexpected chapter task ^ch-extra"),
+        "doctor warns about project chapter-chain damage:\n{report}"
+    );
+    assert!(report.contains("result: ok"), "{report}");
+}
+
+#[test]
 fn scan_refuses_an_invalid_book_parent_without_new_state() {
     let (_temp, vault) = scan_vault("bob-cli-book-birth-refuse-parent");
     let pdf = vault.join("lib/books/ideas.pdf");

@@ -6,6 +6,7 @@
 //! run prints the classified outline and an additive JSON `outline`
 //! object.
 
+pub(crate) mod maintenance;
 pub(crate) mod outline;
 pub(crate) mod pending;
 pub(crate) mod plan;

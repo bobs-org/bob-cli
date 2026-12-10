@@ -500,6 +500,7 @@ fn append_library_doctor_rows(config: &Config, warnings: &mut Vec<String>) {
     append_reference_ids_row(&index.rows, warnings);
     append_library_annotations_row(&index.rows, warnings);
     append_ref_sources_row(config, &index.rows, warnings);
+    append_book_chains_row(config, &index.rows, warnings);
 
     let zorg: crate::native::ref_library::ZorgCoverage =
         crate::native::ref_library::count_zorg_records(
@@ -535,6 +536,105 @@ fn append_library_doctor_rows(config: &Config, warnings: &mut Vec<String>) {
             zorg.total,
         ));
     }
+}
+
+/// Report damage to a stored book's project chapter chain. The catalog is a
+/// scan-healed projection; chapter task identities and Depends-On edges are
+/// authored project state and are only diagnosed here.
+fn append_book_chains_row(
+    config: &Config,
+    rows: &[crate::native::ref_library::RefRow],
+    warnings: &mut Vec<String>,
+) {
+    let mut checked = 0usize;
+    let mut problems: Vec<(String, String)> = Vec::new();
+    for row in rows
+        .iter()
+        .filter(|row| row.ref_type.as_deref() == Some("books"))
+    {
+        let note_path = config.bob_dir.join(&row.path);
+        let note = match read_note(&note_path) {
+            Ok(note) => note,
+            Err(error) => {
+                problems.push((row.path.clone(), error.to_string()));
+                continue;
+            }
+        };
+        let Some(pointer_value) = note.frontmatter_value(FIELD_SOURCE_CHAPTERS)
+        else {
+            // Classic and legacy book notes predate the chapter-project
+            // contract and have no stored outline to validate.
+            continue;
+        };
+        let Some(pointer) = pointer_value.as_string() else {
+            problems.push((
+                row.path.clone(),
+                "source_chapters is not a string".to_string(),
+            ));
+            continue;
+        };
+        let stem = Path::new(&row.path)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default();
+        if stem.is_empty() {
+            problems.push((
+                row.path.clone(),
+                "reference note has no usable stem".to_string(),
+            ));
+            continue;
+        }
+        let outline = match crate::native::books::store::read_chapters_store(
+            &config.bob_dir,
+            stem,
+            pointer,
+        ) {
+            Ok(outline) => outline,
+            Err(error) => {
+                problems.push((row.path.clone(), error));
+                continue;
+            }
+        };
+        checked += 1;
+        let project_name =
+            crate::native::books::plan::book_project_basename(stem);
+        let project_path = config.bob_dir.join(&project_name);
+        let project = match fs::read_to_string(&project_path) {
+            Ok(project) => project,
+            Err(error) => {
+                problems.push((
+                    row.path.clone(),
+                    format!("cannot read {project_name}: {error}"),
+                ));
+                continue;
+            }
+        };
+        for issue in crate::native::books::maintenance::chapter_chain_issues(
+            &project, &outline,
+        ) {
+            problems.push((row.path.clone(), issue));
+        }
+    }
+
+    if problems.is_empty() {
+        println!("book chapters: ok ({checked} checked)");
+        return;
+    }
+    let damaged_books = problems
+        .iter()
+        .map(|(path, _)| path)
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    let examples = problems
+        .iter()
+        .take(3)
+        .map(|(path, issue)| format!("{path}: {issue}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    println!(
+        "book chapters: warn ({damaged_books} damaged · {examples} — bob ref scan restores the catalog; repair project Depends-On links)"
+    );
+    warnings.push(format!("{damaged_books} book chapter chains need repair"));
 }
 
 fn append_library_diagnostics_row(

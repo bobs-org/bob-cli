@@ -1,0 +1,321 @@
+//! Upkeep and integrity checks for settled book chapter projections.
+
+use super::{outline::BookOutline, outline::ChapterRole, plan};
+use crate::native::{markdown, task_dependencies};
+
+/// Refresh the bob-owned Chapters catalog from its immutable source outline.
+/// Authored text outside the owned catalog span is preserved byte for byte.
+pub(crate) fn project_chapters_catalog(
+    body: &str,
+    outline: &BookOutline,
+) -> String {
+    let rendered = plan::render_book_chapters_region(outline);
+    let lines = body.lines().collect::<Vec<_>>();
+    let ranges = line_ranges(body);
+    let line_ending = if body.contains("\r\n") { "\r\n" } else { "\n" };
+
+    if let Some((start, end)) = plan::book_chapters_span(body)
+        && let (Some((start_offset, _, _)), Some((_, content_end, _))) =
+            (ranges.get(start), ranges.get(end))
+    {
+        let rendered = rendered.replace('\n', line_ending);
+        let mut projected = String::with_capacity(
+            body.len()
+                + rendered.len().saturating_sub(content_end - start_offset),
+        );
+        projected.push_str(&body[..*start_offset]);
+        projected.push_str(&rendered);
+        projected.push_str(&body[*content_end..]);
+        return projected;
+    }
+
+    // A missing or damaged owned region is restored before Highlights.
+    // Same-name authored headings without Bob's callout signature remain
+    // untouched because `book_chapters_span` does not claim them.
+    let fenced = markdown::fenced_lines(&lines, 0..lines.len());
+    let highlights = lines.iter().enumerate().find_map(|(index, line)| {
+        if fenced.contains(&index) {
+            return None;
+        }
+        matches!(markdown::atx_heading(line), Some((2, title)) if title.eq_ignore_ascii_case("highlights"))
+            .then(|| ranges.get(index).map(|range| range.0))
+            .flatten()
+    });
+    let insertion = highlights.unwrap_or(body.len());
+    let rendered = rendered.replace('\n', line_ending);
+    let mut projected = String::with_capacity(body.len() + rendered.len() + 4);
+    projected.push_str(&body[..insertion]);
+    if !projected.is_empty()
+        && !projected.ends_with("\n\n")
+        && !projected.ends_with("\r\n\r\n")
+    {
+        if projected.ends_with('\n') {
+            projected.push_str(line_ending);
+        } else {
+            projected.push_str(line_ending);
+            projected.push_str(line_ending);
+        }
+    }
+    projected.push_str(&rendered);
+    projected.push_str(line_ending);
+    if insertion < body.len() {
+        projected.push_str(line_ending);
+        projected.push_str(&body[insertion..]);
+    }
+    projected
+}
+
+/// Describe chapter tasks that no longer match the stored outline or its
+/// chapter-to-chapter Depends-On chain. Reading status is deliberately not
+/// checked: skipped and completed chapters remain valid chain residents.
+pub(crate) fn chapter_chain_issues(
+    project: &str,
+    outline: &BookOutline,
+) -> Vec<String> {
+    let expected = outline
+        .entries
+        .iter()
+        .filter(|entry| entry.role == ChapterRole::Chapter)
+        .filter_map(|entry| entry.block_id.as_deref())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    let chapters = read_chapter_tasks(project);
+    let mut issues = Vec::new();
+
+    let mut actual_ids = Vec::with_capacity(chapters.len());
+    for chapter in &chapters {
+        match &chapter.block_id {
+            Some(id) => actual_ids.push(id.clone()),
+            None => issues.push(format!(
+                "chapter task on line {} has no block ID",
+                chapter.line + 1
+            )),
+        }
+    }
+
+    for id in &expected {
+        let count = actual_ids.iter().filter(|actual| *actual == id).count();
+        if count == 0 {
+            issues.push(format!("missing chapter task ^{id}"));
+        } else if count > 1 {
+            issues.push(format!("chapter task ^{id} appears {count} times"));
+        }
+    }
+    for id in &actual_ids {
+        if !expected.contains(id) {
+            issues.push(format!("unexpected chapter task ^{id}"));
+        }
+    }
+    if actual_ids.len() == expected.len() && actual_ids != expected {
+        issues.push("chapter tasks are out of outline order".to_string());
+    }
+
+    let mut first_by_id = std::collections::BTreeMap::new();
+    for chapter in &chapters {
+        if let Some(id) = &chapter.block_id {
+            first_by_id.entry(id.clone()).or_insert(chapter);
+        }
+    }
+    for (index, id) in expected.iter().enumerate() {
+        let Some(chapter) = first_by_id.get(id).copied() else {
+            continue;
+        };
+        let want = index
+            .checked_sub(1)
+            .map(|previous| expected[previous].as_str());
+        let got = &chapter.dependencies;
+        let valid = match want {
+            None => got.is_empty(),
+            Some(previous) => {
+                got.len() == 1 && got[0].as_deref() == Some(previous)
+            }
+        };
+        if !valid {
+            let expected_text = want.map_or_else(
+                || "no prerequisite".to_string(),
+                |previous| format!("Depends-On ^{previous}"),
+            );
+            issues.push(format!(
+                "chapter ^{id} has a damaged Depends-On edge (expected {expected_text})"
+            ));
+        }
+    }
+    issues
+}
+
+#[derive(Debug)]
+struct ChapterTask {
+    line: usize,
+    block_id: Option<String>,
+    dependencies: Vec<Option<String>>,
+}
+
+fn read_chapter_tasks(project: &str) -> Vec<ChapterTask> {
+    let lines = project.lines().collect::<Vec<_>>();
+    let fenced = markdown::fenced_lines(&lines, 0..lines.len());
+    let mut tasks = Vec::<ChapterTask>::new();
+    let mut active_chapter = None;
+    for (index, line) in lines.iter().enumerate() {
+        if fenced.contains(&index) {
+            continue;
+        }
+        if let Some((block_id, is_chapter)) = top_level_task(line) {
+            if is_chapter {
+                tasks.push(ChapterTask {
+                    line: index,
+                    block_id,
+                    dependencies: Vec::new(),
+                });
+                active_chapter = Some(tasks.len() - 1);
+            } else {
+                active_chapter = None;
+            }
+            continue;
+        }
+        if leading_columns(line) == 0 {
+            active_chapter = None;
+            continue;
+        }
+        let Some(owner) = active_chapter.and_then(|owner| tasks.get_mut(owner))
+        else {
+            continue;
+        };
+        let indentation = line
+            .chars()
+            .take_while(|character| matches!(character, ' ' | '\t'))
+            .collect::<String>();
+        if indentation != "\t" && indentation != "    " {
+            continue;
+        }
+        if let task_dependencies::DependencyLine::Accepted { links, .. } =
+            task_dependencies::parse_dependency_line(line)
+        {
+            owner.dependencies.extend(links.into_iter().map(|link| {
+                (link.target.trim().is_empty()).then_some(link.block_id)
+            }));
+        } else if task_dependencies::is_dependency_line(line) {
+            owner.dependencies.push(None);
+        }
+    }
+    tasks
+}
+
+fn top_level_task(line: &str) -> Option<(Option<String>, bool)> {
+    if leading_columns(line) != 0 {
+        return None;
+    }
+    let rest = line
+        .strip_prefix("- [")
+        .or_else(|| line.strip_prefix("* ["))
+        .or_else(|| line.strip_prefix("+ ["))?;
+    let (mark, body) = rest.split_once("] ")?;
+    if mark.chars().count() != 1 {
+        return None;
+    }
+    let is_chapter = body.split_whitespace().any(|token| token == "#chapter");
+    if !is_chapter {
+        return Some((None, false));
+    }
+    let block_id = body
+        .split_whitespace()
+        .next_back()
+        .and_then(|token| token.strip_prefix('^'))
+        .filter(|id| {
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+        .map(str::to_string);
+    Some((block_id, true))
+}
+
+fn leading_columns(line: &str) -> usize {
+    line.chars()
+        .take_while(|character| matches!(character, ' ' | '\t'))
+        .count()
+}
+
+/// `(line start, content end, full end)` offsets, preserving each line's
+/// exact CRLF/LF ending for projection edits.
+fn line_ranges(text: &str) -> Vec<(usize, usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    for segment in text.split_inclusive('\n') {
+        let full_end = start + segment.len();
+        let content_end = if segment.ends_with("\r\n") {
+            full_end - 2
+        } else if segment.ends_with('\n') {
+            full_end - 1
+        } else {
+            full_end
+        };
+        ranges.push((start, content_end, full_end));
+        start = full_end;
+    }
+    ranges
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::books::outline::{
+        BookOutline, ChapterRole, OutlineEntry, OutlineSource,
+    };
+
+    fn outline(ids: &[&str]) -> BookOutline {
+        BookOutline::new(
+            OutlineSource::Authored,
+            ids.iter()
+                .enumerate()
+                .map(|(index, id)| OutlineEntry {
+                    block_id: Some((*id).to_string()),
+                    title: format!("Chapter {}", index + 1),
+                    display_title: format!("Chapter {}", index + 1),
+                    role: ChapterRole::Chapter,
+                    level: 1,
+                    part: None,
+                    locator: None,
+                    length: None,
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn catalog_projection_repairs_and_preserves_authored_prose() {
+        let outline = outline(&["ch-01", "ch-02"]);
+        let body = "# Book\n\n![[book_book#^prj]]\n\n## Chapters\n\n> [!chapters]+ Chapters\n> old catalog\n\nMy prose.\n\n## Highlights\n\n<!-- highlights:begin -->\n<!-- highlights:end -->\n";
+        let projected = project_chapters_catalog(body, &outline);
+        assert!(projected.contains("> - [[#^ch-01|Chapter 1]]"));
+        assert!(projected.contains("> - [[#^ch-02|Chapter 2]]"));
+        assert!(projected.contains("My prose."));
+        assert_eq!(project_chapters_catalog(&projected, &outline), projected);
+    }
+
+    #[test]
+    fn catalog_projection_inserts_missing_region_before_highlights() {
+        let outline = outline(&["ch-01"]);
+        let body = "# Book\n\n![[book_book#^prj]]\n\n## Highlights\n";
+        let projected = project_chapters_catalog(body, &outline);
+        assert!(
+            projected.find("## Chapters").unwrap()
+                < projected.find("## Highlights").unwrap()
+        );
+    }
+
+    #[test]
+    fn doctor_finds_missing_and_damaged_chain_edges() {
+        let outline = outline(&["ch-01", "ch-02"]);
+        let project = "- [/] #task #prj #ref [[book]] ^prj\n\n## Tasks\n\n- [x] Chapter 1 #task #chapter ^ch-01\n- [ ] Chapter 2 #task #chapter ^ch-02\n\t- ⛓️ **DEPENDS ON:** [[#^ch-wrong]]\n";
+        let issues = chapter_chain_issues(project, &outline);
+        assert!(issues.iter().any(|issue| issue.contains("^ch-02")));
+    }
+
+    #[test]
+    fn doctor_accepts_completed_and_skipped_chapters_in_a_valid_chain() {
+        let outline = outline(&["ch-01", "ch-02"]);
+        let project = "- [/] #task #prj #ref [[book]] ^prj\n\n## Tasks\n\n- [x] Chapter 1 #task #chapter ^ch-01\n\t- 🧱 **BLOCKS:** [[#^ch-02]]\n- [-] Chapter 2 #task #chapter ^ch-02\n\t- ⛓️ **DEPENDS ON:** [[#^ch-01]]\n";
+        assert!(chapter_chain_issues(project, &outline).is_empty());
+    }
+}

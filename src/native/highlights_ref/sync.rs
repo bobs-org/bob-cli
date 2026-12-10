@@ -1187,7 +1187,7 @@ fn plan_pdf_sync_v2(
     // tracker); existing notes heal the embed slot and keep highlights
     // rendering; missing/refused notes never invent a target.
     // Meeting births carry the recap between the embed and Highlights.
-    let rendered_body = if !note.exists() {
+    let mut rendered_body = if !note.exists() {
         match &reading_plan.action {
             ReadingTaskAction::BookBirth { project_route, .. } => {
                 let title = note_title(pdf, &synced_pf);
@@ -1309,6 +1309,27 @@ fn plan_pdf_sync_v2(
             &stable_metadata,
         )?
     };
+    // `chapters.json` is write-once source data; the reference note's
+    // Chapters callout is a recoverable projection. Run this on every
+    // ordinary sync (including the backstop `bob ref scan`) so a deleted
+    // or edited callout heals without touching chapter tasks or prose.
+    if note.exists()
+        && let Some(pointer) = note
+            .frontmatter_value(FIELD_SOURCE_CHAPTERS)
+            .and_then(|value| value.as_string().map(str::to_string))
+    {
+        let outline = crate::native::books::store::read_chapters_store(
+            &config.bob_dir,
+            book_ref_stem,
+            &pointer,
+        )
+        .map_err(CommandError::new)?;
+        rendered_body =
+            crate::native::books::maintenance::project_chapters_catalog(
+                &rendered_body,
+                &outline,
+            );
+    }
     let annotation_task_candidates = if annotation_task_intake_allowed {
         annotation_task_candidates(
             config,
