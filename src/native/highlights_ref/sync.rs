@@ -1367,10 +1367,14 @@ fn plan_pdf_sync_v2(
             &pointer,
         )
         .map_err(CommandError::new)?;
+        // The store is keyed by the reference stem, but catalog links target
+        // chapter tasks under the separate book project note (`book_<stem>`).
+        let book_project_stem =
+            crate::native::books::plan::book_project_basename(book_ref_stem);
         rendered_body =
             crate::native::books::maintenance::project_chapters_catalog(
                 &rendered_body,
-                book_ref_stem,
+                &book_project_stem,
                 &outline,
             );
     }
