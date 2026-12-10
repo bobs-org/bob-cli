@@ -46,7 +46,7 @@ Examples:
   bob ref list                                    Show the reading queue
   bob ref list -R finished -S 30d                 Show what was finished in the last 30 days
   bob ref rename <REF> <NAME> -d                  Preview renaming a reference's files
-  bob ref reparent <REF> <PARENT> -d              Preview moving a reference and its reading task
+  bob ref reparent <REF> <PARENT> -d              Preview moving a reference, or a book's project
   bob ref show ea_graph -c                        Read your comments on one reference
   bob ref today <REF> -p reading                  Pull a reference into today's Pomodoro
   bob ref create <URL|PDF|MD> -L                  Capture a reference and narrate it

@@ -514,3 +514,128 @@ fn syntax_errors_use_exit_two_and_json_envelope() {
         assert_eq!(report["error"]["code"], "usage");
     }
 }
+
+fn seed_book_vault(prefix: &str) -> (TempDir, PathBuf) {
+    let temp = TempDir::new(prefix);
+    let vault = temp.path().join("vault");
+    write_area_note(&vault.join("obsidian.md"), "Obsidian");
+    write_area_note(&vault.join("gtd.md"), "GTD");
+    write_area_note(&vault.join("mac_inbox.md"), "Mac Inbox");
+    write_highlights_pdf(
+        &vault.join("lib/books/ideas.pdf"),
+        "- status: wip\n- parent: obsidian\n- title: Ideas\n",
+    );
+    let output = bob_command()
+        .arg("highlights")
+        .arg("scan")
+        .env("BOB_DIR", &vault)
+        .env("BOB_NOW", FIXED_NOW)
+        .output()
+        .expect("scan book birth");
+    assert_success(&output);
+    assert!(
+        vault.join("book_ideas.md").is_file(),
+        "expected book project:\n{}",
+        format_output(&output)
+    );
+    (temp, vault)
+}
+
+#[test]
+fn book_reparent_moves_project_catalogs_and_keeps_ref_parent() {
+    let (_temp, vault) = seed_book_vault("bob-cli-ref-reparent-book");
+    git_commit_all(&vault);
+
+    let preview = json(&vault, &["ideas", "gtd", "--dry-run"]);
+    assert_eq!(preview["references"][0]["outcome"], "moved");
+    assert_eq!(preview["references"][0]["ownership"], "book_project");
+    assert_eq!(preview["references"][0]["from"]["route"], "obsidian");
+    assert_eq!(preview["references"][0]["to"]["route"], "gtd");
+    assert_eq!(preview["references"][0]["task"]["block_id"], "prj");
+    assert_eq!(
+        preview["references"][0]["note"]["parent_after"],
+        "book_ideas"
+    );
+    assert_eq!(
+        preview["references"][0]["note"]["embed_after"],
+        "book_ideas#^prj"
+    );
+
+    let applied = json(&vault, &["ideas", "gtd", "--offline"]);
+    assert_eq!(applied["applied"], true);
+    assert_eq!(applied["references"][0]["ownership"], "book_project");
+    let project =
+        fs::read_to_string(vault.join("book_ideas.md")).expect("project");
+    assert!(project.contains("parent: \"[[gtd]]\""), "{project}");
+    assert!(
+        project.contains("#task #prj #ref") && project.contains("^prj"),
+        "{project}"
+    );
+    let note =
+        fs::read_to_string(vault.join("ref/books/ideas.md")).expect("note");
+    assert!(note.contains("parent: \"[[book_ideas]]\""), "{note}");
+    assert!(note.contains("![[book_ideas#^prj]]"), "{note}");
+    let old_parent =
+        fs::read_to_string(vault.join("obsidian.md")).expect("old parent");
+    assert!(
+        !old_parent.contains("book_ideas"),
+        "old catalog still lists the book:\n{old_parent}"
+    );
+    let new_parent =
+        fs::read_to_string(vault.join("gtd.md")).expect("new parent");
+    assert!(
+        new_parent.contains("book_ideas"),
+        "new catalog missing the book:\n{new_parent}"
+    );
+
+    let move_out = bob_command()
+        .args([
+            "task",
+            "move",
+            "book_ideas:prj",
+            "obsidian",
+            "-d",
+            "-f",
+            "json",
+        ])
+        .env("BOB_DIR", &vault)
+        .env("BOB_NOW", FIXED_NOW)
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("task move prj");
+    assert_ne!(
+        move_out.status.code(),
+        Some(0),
+        "bob task move should still refuse ^prj:\n{}",
+        format_output(&move_out)
+    );
+
+    let again = json(&vault, &["ideas", "gtd", "--offline"]);
+    assert_eq!(again["changed"], false);
+    assert_eq!(again["applied"], false);
+}
+
+#[test]
+fn book_reparent_same_parent_is_unchanged() {
+    let (_temp, vault) = seed_book_vault("bob-cli-ref-reparent-book-same");
+    let preview = json(&vault, &["ideas", "obsidian", "--dry-run"]);
+    assert_eq!(preview["references"][0]["ownership"], "book_project");
+    assert_eq!(preview["references"][0]["outcome"], "unchanged");
+    assert_eq!(preview["changed"], false);
+}
+
+#[test]
+fn book_reparent_refuses_inbox() {
+    let (_temp, vault) = seed_book_vault("bob-cli-ref-reparent-book-inbox");
+    write_file(&vault.join("mac_inbox.md"), "# Inbox\n");
+    let report = error(&vault, &["ideas", "mac_inbox", "--dry-run"]);
+    assert_eq!(report["error"]["code"], "not_a_parent");
+    let message = report["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("book project") && message.contains("mac_inbox"),
+        "{message}"
+    );
+    let project =
+        fs::read_to_string(vault.join("book_ideas.md")).expect("project");
+    assert!(project.contains("parent: \"[[obsidian]]\""), "{project}");
+}

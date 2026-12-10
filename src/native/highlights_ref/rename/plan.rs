@@ -10,6 +10,11 @@ use serde::Serialize;
 
 use super::{super::*, links};
 use crate::native::{
+    books::plan::book_project_basename,
+    collect_done::{
+        block_ids_in_markdown, repair_dependency_metadata, MovedBlockTarget,
+        MovedBlockTargets,
+    },
     highlights_ref::reference_mutation::{
         acquire_mutation_session, committed_despite_error, dirty_touched_paths,
         display_paths, git_head, has_managed_highlights, intake_query,
@@ -26,6 +31,7 @@ use crate::native::{
         show::{load_show_row, resolve_show, ShowFailure, ShowRow},
         LibraryConfig, RefRow,
     },
+    task_dependencies,
 };
 
 const RENAME_COMMAND: &str = "ref rename";
@@ -1789,7 +1795,7 @@ fn prepare(
         rewritten_note = with_id;
         frontmatter.push("id".to_string());
     }
-    let own_note_rewrite = if rewritten_note != note_input {
+    let mut own_note_rewrite = if rewritten_note != note_input {
         if let Some(index) = linked_note {
             link_plan.files[index].contents = rewritten_note;
             None
@@ -1802,6 +1808,12 @@ fn prepare(
     frontmatter.extend(planned_frontmatter);
     frontmatter.sort();
     frontmatter.dedup();
+    repair_book_dependency_ids(
+        config,
+        &bundle,
+        &mut link_plan,
+        &mut own_note_rewrite,
+    )?;
 
     let mut touched_paths = BTreeSet::new();
     for move_info in &bundle.moves {
@@ -1858,9 +1870,15 @@ fn prepare(
             })
             .collect(),
     };
+    let book_from = book_project_basename(&bundle.old_stem);
+    let book_to = book_project_basename(&bundle.new_stem);
     let kept = KeptInfo {
         task: row.task.as_ref().map(|task| KeptTask {
-            path: task.path.clone(),
+            path: if task.path == book_from {
+                book_to.clone()
+            } else {
+                task.path.clone()
+            },
             block_id: task.block_id.clone(),
         }),
     };
@@ -2280,6 +2298,16 @@ fn build_bundle(
         }
     }
 
+    attach_book_project(
+        config,
+        row,
+        old_stem,
+        new_stem,
+        &mut moves,
+        &mut link_map,
+        &mut frontmatter_map,
+    );
+
     Ok(Bundle {
         old_stem: old_stem.to_string(),
         new_stem: new_stem.to_string(),
@@ -2292,6 +2320,134 @@ fn build_bundle(
         frontmatter_map,
         audio_paths,
     })
+}
+
+fn is_books_ref_row(row: &RefRow) -> bool {
+    row.ref_type.as_deref() == Some("books")
+        || row.path.replace('\\', "/").starts_with("ref/books/")
+}
+
+fn attach_book_project(
+    config: &Config,
+    row: &RefRow,
+    old_stem: &str,
+    new_stem: &str,
+    moves: &mut Vec<MoveInfo>,
+    link_map: &mut BTreeMap<PathBuf, PathBuf>,
+    frontmatter_map: &mut Vec<(String, String)>,
+) {
+    if !is_books_ref_row(row) {
+        return;
+    }
+    let book_from = PathBuf::from(book_project_basename(old_stem));
+    let book_to = PathBuf::from(book_project_basename(new_stem));
+    if !config.bob_dir.join(&book_from).is_file() {
+        return;
+    }
+    moves.push(MoveInfo {
+        kind: MoveKind::Note,
+        from: vault_path(&book_from),
+        to: vault_path(&book_to),
+    });
+    link_map.insert(book_from.clone(), book_to.clone());
+    frontmatter_map.push((vault_path(&book_from), vault_path(&book_to)));
+}
+
+fn book_dependency_targets(
+    book_from: &Path,
+    book_to: &Path,
+    contents: &str,
+) -> MovedBlockTargets {
+    let mut targets = MovedBlockTargets::new();
+    for block_id in block_ids_in_markdown(contents) {
+        let Ok(old_dependency_id) =
+            task_dependencies::dependency_id(book_from, &block_id)
+        else {
+            continue;
+        };
+        let Ok(new_dependency_id) =
+            task_dependencies::dependency_id(book_to, &block_id)
+        else {
+            continue;
+        };
+        if old_dependency_id == new_dependency_id {
+            continue;
+        }
+        targets.insert(
+            (book_from.to_path_buf(), block_id.clone()),
+            MovedBlockTarget {
+                archive_target: String::new(),
+                block_id,
+                old_dependency_id,
+                new_dependency_id,
+            },
+        );
+    }
+    targets
+}
+
+fn repair_book_dependency_ids(
+    config: &Config,
+    bundle: &Bundle,
+    link_plan: &mut links::LinkRewritePlan,
+    own_note_rewrite: &mut Option<(PathBuf, String)>,
+) -> std::result::Result<(), RenameFailure> {
+    let book_from = PathBuf::from(book_project_basename(&bundle.old_stem));
+    let book_to = PathBuf::from(book_project_basename(&bundle.new_stem));
+    if !bundle.link_map.contains_key(&book_from) {
+        return Ok(());
+    }
+    let book_contents = link_plan
+        .files
+        .iter()
+        .find(|file| file.path == book_from)
+        .map(|file| file.contents.clone())
+        .or_else(|| {
+            own_note_rewrite.as_ref().and_then(|(path, contents)| {
+                (path == &book_from).then(|| contents.clone())
+            })
+        })
+        .or_else(|| fs::read_to_string(config.bob_dir.join(&book_from)).ok())
+        .ok_or_else(|| {
+            RenameFailure::new(
+                "not_in_sync",
+                format!("could not read {}", book_from.display()),
+                Some("run bob ref scan and retry"),
+            )
+        })?;
+    let targets = book_dependency_targets(&book_from, &book_to, &book_contents);
+    if targets.is_empty() {
+        return Ok(());
+    }
+    for file in &mut link_plan.files {
+        let repaired = repair_dependency_metadata(&file.contents, &targets);
+        if repaired.count > 0 {
+            file.contents = repaired.contents;
+            file.rewritten += repaired.count;
+            link_plan.rewritten += repaired.count;
+        }
+    }
+    if let Some((_, contents)) = own_note_rewrite {
+        let repaired = repair_dependency_metadata(contents, &targets);
+        if repaired.count > 0 {
+            *contents = repaired.contents;
+        }
+    }
+    let book_in_plan =
+        link_plan.files.iter().any(|file| file.path == book_from);
+    if !book_in_plan {
+        let repaired = repair_dependency_metadata(&book_contents, &targets);
+        if repaired.count > 0 {
+            link_plan.rewritten += repaired.count;
+            link_plan.files.push(links::FileRewrite {
+                path: book_from,
+                edits: Vec::new(),
+                rewritten: repaired.count,
+                contents: repaired.contents,
+            });
+        }
+    }
+    Ok(())
 }
 
 fn invalid_name_failure(name: &str) -> RenameFailure {

@@ -378,6 +378,42 @@
         "embed_updated": false,
         "note_after": null
       }
+    },
+    {
+      "id": "RR-22",
+      "name": "a ^prj reading task is book-owned and the residence rule is a no-op",
+      "ref_note": "---\ntitle: Ideas\nparent: \"[[book_ideas]]\"\n---\n# Ideas\n\n![[book_ideas#^prj]]\n",
+      "task_line": "- [ ] #task #prj #ref [[ideas]] [type:: READ] [created::2026-12-01] ^prj",
+      "old_block_id": null,
+      "route": "gtd",
+      "expected": {
+        "outcome": "skipped",
+        "reason": "not_reading_task",
+        "parent_before": null,
+        "parent_after": null,
+        "embed_before": "![[book_ideas#^prj]]",
+        "embed_after": null,
+        "embed_updated": false,
+        "note_after": null
+      }
+    },
+    {
+      "id": "RR-23",
+      "name": "a #chapter resident of a book is not a reading task",
+      "ref_note": "---\ntitle: Ideas\nparent: \"[[book_ideas]]\"\n---\n# Ideas\n\n![[book_ideas#^prj]]\n",
+      "task_line": "- [ ] Chapter 1 #task #chapter [type:: READ] [created::2026-12-01] ^ch-01",
+      "old_block_id": null,
+      "route": "gtd",
+      "expected": {
+        "outcome": "skipped",
+        "reason": "not_reading_task",
+        "parent_before": null,
+        "parent_after": null,
+        "embed_before": "![[book_ideas#^prj]]",
+        "embed_after": null,
+        "embed_updated": false,
+        "note_after": null
+      }
     }
   ]
 }

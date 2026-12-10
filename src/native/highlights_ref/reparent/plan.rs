@@ -14,18 +14,22 @@ use crate::native::{
         parent_candidates, resolve_parent, ParentCandidate, ParentError,
         ParentMatchKind, ResolvedParent,
     },
+    projects::{plan_parent_catalog_for_child, ParentCatalogFailure},
     ref_library::{
         build_index,
         output::ErrorCandidate,
         show::{resolve_show, ShowFailure},
-        LibraryConfig, RefIndex,
+        LibraryConfig, RefIndex, RefRow,
     },
     ref_residence::{
         apply_residence_projection, apply_residence_projection_routes,
         edit_parent_only, ResidenceOutcome,
     },
-    ref_tasks::{find_managed_embed, find_trackers, is_open_mark, Selected},
-    task_dependencies::is_archive_path,
+    ref_tasks::{
+        find_managed_embed, find_trackers, has_ref_token, is_open_mark,
+        LocatedRefTask, Selected,
+    },
+    task_dependencies::{self, is_archive_path},
     task_locator,
     task_move::{
         compute_move_relocation, plan_task_move, IdCollisionPolicy,
@@ -36,6 +40,7 @@ use crate::native::{
     task_status_hooks_write::{
         capture_optional, planned_write, CaptureError, InputKind, WritePlan,
     },
+    vault_links::NoteIndex,
 };
 
 #[derive(Debug, Clone)]
@@ -228,12 +233,13 @@ pub(super) fn build(
             .as_ref()
             .and_then(|task| task.residence.clone())
             .or_else(|| row.parent.clone());
-        let from = from_route.as_deref().and_then(|route| {
+        let mut from = from_route.as_deref().and_then(|route| {
             parent_view_for_route(route, &parents, "task_residence")
         });
         let to = parent_view(&parent);
         let destination = parent_path.clone();
         let parent_before = parent_scalar(&reference_text);
+        let mut note_parent_after = parent.route.clone();
         let mut follow_view = FollowUpView::default();
         let mut task_view = None;
         let mut marker = None;
@@ -258,9 +264,10 @@ pub(super) fn build(
             let source_contents = staged
                 .notes
                 .get(&source_path)
-                .ok_or_else(|| stale_failure(&selected.path))?;
+                .ok_or_else(|| stale_failure(&selected.path))?
+                .clone();
             let from_line =
-                line_number_for_block_id(source_contents, &block_id)
+                line_number_for_block_id(&source_contents, &block_id)
                     .ok_or_else(|| stale_failure(&selected.path))?;
             stay_follow_ups(
                 &mut follow_view,
@@ -276,7 +283,31 @@ pub(super) fn build(
                 ),
             );
 
-            if selected.archived {
+            if is_book_project_reading_task(
+                &row,
+                &selected,
+                &source_contents,
+                &block_id,
+            ) {
+                let book = apply_book_reparent(
+                    &mut staged,
+                    &mut postimages,
+                    &mut repaired_files,
+                    &selected,
+                    &parent,
+                    &parents,
+                    &source_contents,
+                    from_line,
+                    &block_id,
+                    &row.path,
+                )?;
+                ownership = "book_project".to_string();
+                outcome = book.outcome;
+                from = book.from;
+                note_parent_after = book.book_stem.clone();
+                embed_route = book.book_stem;
+                task_view = Some(book.task);
+            } else if selected.archived {
                 ownership = "archived_task".to_string();
                 let archive_plan = super::archive::plan_archive_transplant(
                     &staged,
@@ -542,7 +573,7 @@ pub(super) fn build(
                 .or_default()
                 .insert(row.path.clone());
         }
-        let parent_after = Some(parent.route.clone());
+        let parent_after = Some(note_parent_after);
         let embed_after = managed_embed(&ref_postimage);
         if ownership == "live_task" || ownership == "archived_task" {
             let fallback_id = selected_block_id(&ref_index, &row.path);
@@ -559,6 +590,16 @@ pub(super) fn build(
                     &embed_route,
                 )?;
             }
+        }
+        if ownership == "book_project"
+            && let Some(task) = &task_view
+        {
+            verify_book_projection(
+                &ref_postimage,
+                &row.path,
+                &task.block_id,
+                &embed_route,
+            )?;
         }
         let related_family = ref_index
             .rows
@@ -1291,4 +1332,254 @@ fn output_rank(
     } else {
         1
     }
+}
+
+struct BookReparentOutcome {
+    from: Option<ParentView>,
+    outcome: String,
+    task: TaskView,
+    book_stem: String,
+}
+
+fn is_books_ref(row: &RefRow) -> bool {
+    row.ref_type.as_deref() == Some("books")
+        || row.path.replace('\\', "/").starts_with("ref/books/")
+}
+
+fn first_wikilink_target(line: &str) -> Option<String> {
+    let span = task_dependencies::raw_wikilink_spans(line)
+        .into_iter()
+        .next()?;
+    let inside = line.get(span.open + 2..span.end - 2)?;
+    let target = inside
+        .split('|')
+        .next()
+        .unwrap_or("")
+        .split('#')
+        .next()
+        .unwrap_or("")
+        .trim();
+    if target.is_empty() {
+        None
+    } else {
+        Some(target.to_string())
+    }
+}
+
+fn wikilink_names_ref(target: &str, row_path: &str) -> bool {
+    let path = row_path.replace('\\', "/");
+    let stem = Path::new(&path)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("");
+    let without_md = path.strip_suffix(".md").unwrap_or(&path);
+    target == stem
+        || target == without_md
+        || target.replace('\\', "/") == path
+        || Path::new(target).file_stem().and_then(|stem| stem.to_str())
+            == Some(stem)
+}
+
+fn is_book_project_reading_task(
+    row: &RefRow,
+    selected: &LocatedRefTask,
+    source_contents: &str,
+    block_id: &str,
+) -> bool {
+    if block_id != "prj" || !is_books_ref(row) {
+        return false;
+    }
+    let source = Path::new(&selected.path);
+    if source
+        .parent()
+        .is_some_and(|parent| !parent.as_os_str().is_empty())
+    {
+        return false;
+    }
+    let line = source_contents
+        .lines()
+        .find(|line| trailing_task_block_id(line).as_deref() == Some(block_id));
+    let Some(line) = line else {
+        return false;
+    };
+    has_ref_token(line)
+        && first_wikilink_target(line)
+            .is_some_and(|target| wikilink_names_ref(&target, &row.path))
+}
+
+fn apply_book_reparent(
+    staged: &mut VaultSnapshot,
+    postimages: &mut BTreeMap<PathBuf, String>,
+    repaired_files: &mut BTreeMap<String, BTreeSet<String>>,
+    selected: &LocatedRefTask,
+    dest: &ResolvedParent,
+    parents: &[ParentCandidate],
+    source_contents: &str,
+    from_line: usize,
+    block_id: &str,
+    ref_path: &str,
+) -> Result<BookReparentOutcome, Failure> {
+    if dest.kind_name() == "inbox" {
+        return Err(book_catalog_missing(&dest.route));
+    }
+    let book_path = PathBuf::from(&selected.path);
+    let book_stem = book_path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("")
+        .to_string();
+    let old_parent = parent_scalar(source_contents);
+    let from = old_parent.as_deref().and_then(|route| {
+        parent_view_for_route(route, parents, "book_project")
+    });
+    let mut book_postimage = source_contents.to_string();
+    if old_parent.as_deref() != Some(dest.route.as_str()) {
+        let (updated, _) = edit_parent_only(source_contents, &dest.route)
+            .map_err(|reason| projection_failure(ref_path, reason))?;
+        book_postimage = updated;
+    }
+    staged
+        .notes
+        .insert(book_path.clone(), book_postimage.clone());
+    let today = crate::native::env::current_datetime().date();
+    let mut catalog_changed = false;
+    if let Some(old) = old_parent.as_deref()
+        && old != dest.route
+    {
+        catalog_changed |= stage_parent_catalog(
+            staged,
+            postimages,
+            repaired_files,
+            old,
+            today,
+            ref_path,
+            false,
+        )?;
+    }
+    catalog_changed |= stage_parent_catalog(
+        staged,
+        postimages,
+        repaired_files,
+        &dest.route,
+        today,
+        ref_path,
+        true,
+    )?;
+    let book_changed = book_postimage != source_contents;
+    if book_changed {
+        postimages.insert(book_path, book_postimage);
+        repaired_files
+            .entry(ref_path.to_string())
+            .or_default()
+            .insert(selected.path.clone());
+    }
+    let outcome = if book_changed || catalog_changed {
+        if old_parent.as_deref() == Some(dest.route.as_str()) {
+            "repaired".to_string()
+        } else {
+            "moved".to_string()
+        }
+    } else {
+        "unchanged".to_string()
+    };
+    Ok(BookReparentOutcome {
+        from,
+        outcome,
+        task: TaskView {
+            from: Some(selected.path.clone()),
+            to: Some(book_stem.clone()),
+            block_id: block_id.to_string(),
+            from_line: Some(from_line),
+            to_line: Some(from_line),
+        },
+        book_stem,
+    })
+}
+
+fn stage_parent_catalog(
+    staged: &mut VaultSnapshot,
+    postimages: &mut BTreeMap<PathBuf, String>,
+    repaired_files: &mut BTreeMap<String, BTreeSet<String>>,
+    parent_route: &str,
+    today: chrono::NaiveDate,
+    ref_path: &str,
+    required: bool,
+) -> Result<bool, Failure> {
+    let overlay_index = NoteIndex::from_paths(staged.notes.keys().cloned());
+    match plan_parent_catalog_for_child(
+        &staged.notes,
+        &overlay_index,
+        today,
+        parent_route,
+    ) {
+        Ok(None) => Ok(false),
+        Ok(Some(host)) => {
+            let Some(edit) = host.edit else {
+                return Ok(false);
+            };
+            staged.notes.insert(host.host.clone(), edit.after.clone());
+            postimages.insert(host.host.clone(), edit.after);
+            repaired_files
+                .entry(ref_path.to_string())
+                .or_default()
+                .insert(host.host.display().to_string().replace('\\', "/"));
+            Ok(true)
+        }
+        Err(ParentCatalogFailure::Missing) if !required => Ok(false),
+        Err(ParentCatalogFailure::Missing) => {
+            Err(book_catalog_missing(parent_route))
+        }
+        Err(ParentCatalogFailure::Damaged { detail, .. }) => {
+            Err(Failure::new(
+                "not_a_parent",
+                format!(
+                    "cannot reparent a book project under {parent_route}.md: the Projects catalog is damaged ({detail})"
+                ),
+                Some("repair the parent's ## Projects catalog, then retry"),
+            ))
+        }
+    }
+}
+
+fn book_catalog_missing(parent_route: &str) -> Failure {
+    Failure::new(
+        "not_a_parent",
+        format!(
+            "cannot reparent a book project under {parent_route}.md: the parent Projects catalog could not be planned"
+        ),
+        Some("choose an eligible root area or open project; inbox cannot host a book project"),
+    )
+}
+
+fn verify_book_projection(
+    contents: &str,
+    ref_path: &str,
+    block_id: &str,
+    book_stem: &str,
+) -> Result<(), Failure> {
+    let parent = parent_scalar(contents);
+    if parent.as_deref() != Some(book_stem) {
+        return Err(Failure::new(
+            "projection_verify_failed",
+            format!(
+                "{ref_path} parent does not stay on the book project {book_stem}"
+            ),
+            None::<String>,
+        ));
+    }
+    let embed = managed_embed(contents).ok_or_else(|| {
+        Failure::new(
+            "projection_verify_failed",
+            format!("{ref_path} has no managed reading-task embed"),
+            None::<String>,
+        )
+    })?;
+    if embed != format!("{book_stem}#^{block_id}") {
+        return Err(Failure::new(
+            "projection_verify_failed",
+            format!("{ref_path} embed does not stay {book_stem}#^{block_id}"),
+            None::<String>,
+        ));
+    }
+    Ok(())
 }

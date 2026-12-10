@@ -1019,3 +1019,117 @@ fn family_member_rename_rewrites_later_reading_earlier_link() {
         "no stale link to the old root remains:\n{v2}"
     );
 }
+
+fn seed_book_rename_vault(prefix: &str) -> (TempDir, PathBuf) {
+    let temp = TempDir::new(prefix);
+    let vault = temp.path().join("vault");
+    for directory in ["lib/books", "ref/books", "xlib", "done", "daily"] {
+        fs::create_dir_all(vault.join(directory))
+            .expect("create vault directory");
+    }
+    write_area_note(&vault.join("sase.md"), "SASE");
+    write_highlights_pdf(
+        &vault.join("lib/books/ideas.pdf"),
+        concat!(
+            "- status: wip\n",
+            "- parent: sase\n",
+            "- title: Ideas\n",
+            "- id: ideas\n",
+        ),
+    );
+    let output = bob_command()
+        .args(["highlights", "scan"])
+        .env("BOB_DIR", &vault)
+        .env("BOB_NOW", FIXED_NOW)
+        .output()
+        .expect("scan book birth");
+    assert_success(&output);
+    assert!(
+        vault.join("book_ideas.md").is_file(),
+        "expected book project:\n{}",
+        format_output(&output)
+    );
+    let mut project =
+        fs::read_to_string(vault.join("book_ideas.md")).expect("project");
+    if !project.contains("## Tasks") {
+        project.push_str("\n## Tasks\n");
+    }
+    project.push_str(concat!(
+        "\n- [ ] Chapter 1 #task #chapter [type:: READ] [id:: book_ideas__ch-01] ^ch-01\n",
+        "- [?] Chapter 2 #task #chapter [type:: READ] [id:: book_ideas__ch-02] [dependsOn:: book_ideas__ch-01] ^ch-02\n",
+    ));
+    write_file(&vault.join("book_ideas.md"), &project);
+    (temp, vault)
+}
+
+#[test]
+fn book_rename_moves_the_project_pair_and_rewrites_chapter_ids() {
+    let (_temp, vault) = seed_book_rename_vault("bob-cli-ref-rename-book");
+    git_commit_all(&vault);
+
+    let preview = rename_json(&vault, &["ideas", "weeks"]);
+    assert_eq!(preview["outcome"], "renamed");
+    let moves = preview["moves"]
+        .as_array()
+        .expect("moves")
+        .iter()
+        .map(|item| {
+            (
+                item["kind"].as_str().unwrap_or_default().to_string(),
+                item["from"].as_str().unwrap_or_default().to_string(),
+                item["to"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        moves.iter().any(|item| {
+            item.0 == "note"
+                && item.1 == "book_ideas.md"
+                && item.2 == "book_weeks.md"
+        }),
+        "book project move missing: {moves:?}"
+    );
+    assert_eq!(preview["kept"]["task"]["path"], "book_weeks.md");
+    assert_eq!(preview["kept"]["task"]["block_id"], "prj");
+
+    let output = run_rename(&vault, &["ideas", "weeks", "-o", "-f", "json"]);
+    assert_success(&output);
+    let document: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("parse write JSON");
+    assert_eq!(document["outcome"], "renamed");
+    assert!(!vault.join("book_ideas.md").exists());
+    assert!(vault.join("book_weeks.md").is_file());
+    assert!(!vault.join("ref/books/ideas.md").exists());
+    assert!(vault.join("ref/books/weeks.md").is_file());
+    let project = fs::read_to_string(vault.join("book_weeks.md"))
+        .expect("renamed project");
+    assert!(project.contains("[id:: book_weeks__ch-01]"), "{project}");
+    assert!(project.contains("[id:: book_weeks__ch-02]"), "{project}");
+    assert!(
+        project.contains("[dependsOn:: book_weeks__ch-01]"),
+        "{project}"
+    );
+    assert!(
+        !project.contains("book_ideas__"),
+        "stale chapter ids remain:\n{project}"
+    );
+    let note =
+        fs::read_to_string(vault.join("ref/books/weeks.md")).expect("note");
+    assert!(note.contains("parent: \"[[book_weeks]]\""), "{note}");
+    assert!(note.contains("![[book_weeks#^prj]]"), "{note}");
+    let parent = fs::read_to_string(vault.join("sase.md")).expect("parent");
+    assert!(parent.contains("book_weeks"), "{parent}");
+    assert!(!parent.contains("book_ideas"), "{parent}");
+}
+
+#[test]
+fn book_rename_refuses_when_the_project_destination_is_taken() {
+    let (_temp, vault) =
+        seed_book_rename_vault("bob-cli-ref-rename-book-taken");
+    write_file(&vault.join("book_weeks.md"), "# Occupied\n");
+    git_commit_all(&vault);
+    let report = error_json(&vault, &["ideas", "weeks"], true);
+    assert_eq!(report["error"]["code"], "name_taken");
+    assert!(vault.join("book_ideas.md").is_file());
+    assert!(vault.join("ref/books/ideas.md").is_file());
+}
