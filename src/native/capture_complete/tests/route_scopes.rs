@@ -409,12 +409,100 @@ fn notebook_prefix_expands_with_overtype() {
 }
 
 #[test]
-fn notebook_segment_match_expands_without_overtype() {
+fn notebook_segment_match_overtypes_the_rest_of_its_segment() {
+    // A notebook row has no continuation, so a segment match absorbs the
+    // stem letters after the matched segment prefix, just as a stem
+    // prefix does.
     let vault = ScopeVault::expanding("bob-cli-scope-expand-notebook-seg");
     let value = vault.complete("@2pl", 4);
     let proposal = value.auto_apply.as_ref().expect("auto_apply");
     assert_eq!(expanded(&value).route, "vim_plugins");
-    assert_eq!(proposal.overtype, None);
+    assert!(expanded(&value).continuation.is_none());
+    assert_eq!(proposal.overtype.as_deref(), Some("ugins"));
+}
+
+#[test]
+fn rows_that_continue_into_a_menu_never_overtype() {
+    // Album and prose rows continue into the record or section menu, so
+    // the next letters filter that menu instead, prefix or segment alike.
+    let vault = ScopeVault::expanding("bob-cli-scope-expand-continuing");
+    for raw in ["@1z", "@1sa", "@1sub", "@3s", "@3con"] {
+        let value = vault.complete(raw, raw.len());
+        let proposal = value.auto_apply.as_ref().expect("auto_apply");
+        assert!(expanded(&value).continuation.is_some(), "{raw}");
+        assert_eq!(proposal.overtype, None, "{raw}");
+    }
+}
+
+#[test]
+fn overtype_starts_after_the_leftmost_matching_segment() {
+    use super::super::auto_apply::{decorate_route_scope, RouteScopeExpansion};
+    use crate::native::capture_language::{
+        self, EditorParseOptions, RouteScopeKind,
+    };
+    use std::collections::BTreeMap;
+
+    // A bare-stem project row needs no vault read to prove its route.
+    let vault = ScopeVault::expanding("bob-cli-scope-expand-overtype-seg");
+    let scopes = BTreeMap::from([('6', RouteScopeKind::Project)]);
+    let options = EditorParseOptions {
+        route_scopes: Some(&scopes),
+        ..EditorParseOptions::routing_off()
+    };
+    let overtype = |stem: &str, raw: &str| {
+        let field =
+            capture_language::completion_field_at_with(raw, raw.len(), None)
+                .expect("route field");
+        let row = RouteCandidate {
+            replacement: stem.to_string(),
+            route: stem.to_string(),
+            label: stem.to_string(),
+            kind: RouteCandidateKind::Project,
+            status: None,
+            match_kind: None,
+            emoji: None,
+            count: None,
+            record_type: None,
+            title: None,
+            summary: None,
+            owner: None,
+            breadcrumb: None,
+            role: None,
+            continuation: None,
+            accelerator: None,
+        };
+        let mut candidates = Candidates::Route(vec![row]);
+        let domain = [stem.to_string()];
+        decorate_route_scope(
+            &mut candidates,
+            &RouteScopeExpansion {
+                bob_dir: vault.temp.path(),
+                key: "6",
+                kind: RouteScopeKind::Project,
+                domain: &domain,
+                expand_unique: true,
+            },
+            CompletionContext::Route,
+            raw,
+            raw.len(),
+            &field,
+            None,
+            &options,
+        )
+        .map(|proposal| proposal.overtype)
+    };
+    // `set` begins two segments; the leftmost one is the match.
+    assert_eq!(
+        overtype("sase_set_settings", "@6set"),
+        Some(Some("_settings".to_string()))
+    );
+    // A mixed-case stem keeps its own letters, matched ignoring case.
+    assert_eq!(
+        overtype("Vim-Plugins", "@6plu"),
+        Some(Some("gins".to_string()))
+    );
+    // The last segment typed in full leaves nothing to absorb.
+    assert_eq!(overtype("vim_plugins", "@6plugins"), Some(None));
 }
 
 #[test]

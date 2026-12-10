@@ -16,6 +16,7 @@ mod active_tasks;
 mod blocked_tasks;
 mod directives;
 mod drawers;
+mod home_expand;
 mod home_scopes;
 mod merge_in;
 mod output;

@@ -279,6 +279,10 @@ fn route_scope_config_leaves_type_expansion_byte_identical() {
         "    1: album\n",
         "    2: notebook\n",
         "    3: prose\n",
+        "    4: leaf\n",
+        "    5: root\n",
+        "    6: project\n",
+        "    7: area\n",
         "  route_scope_expand: unique\n",
     ));
     write_file(&scoped, &text);

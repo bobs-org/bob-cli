@@ -418,3 +418,52 @@ fn capture_targets_json_ignores_route_scope_config() {
     };
     assert_eq!(run(Some(&config)), run(None));
 }
+
+#[test]
+fn capture_complete_proposes_home_scope_expansion_with_segment_overtype() {
+    let temp = TempDir::new("bob-cli-home-scope-expand");
+    let vault = home_scope_vault(&temp);
+    let config = temp.path().join("bob-config.yml");
+    write_file(
+        &config,
+        &format!("{HOME_SCOPE_CONFIG}  route_scope_expand: unique\n"),
+    );
+
+    let json = scope_complete(&temp, &vault, &config, "@4mon");
+    assert_eq!(
+        json["auto_apply"],
+        serde_json::json!({
+            "index": 0,
+            "peel": {"text": "4mo", "cursor_after": 4},
+            "overtype": "itor"
+        }),
+        "{json}"
+    );
+    let row = &json["candidates"][0];
+    assert_eq!(row["replacement"], "sase_monitor");
+    assert_eq!(row["match_kind"], "segment");
+    assert_eq!(row["accelerator"], "s");
+    assert!(row.get("continuation").is_none(), "{row}");
+
+    // The accepted stem is an ordinary route: the parse keeps no scope.
+    let parsed = bob_command()
+        .arg("capture-parse")
+        .arg("-f")
+        .arg("json")
+        .env("BOB_CONFIG_FILE", &config)
+        .env("BOB_DIR", &vault)
+        .arg("--")
+        .arg("Fix the race @sase_monitor")
+        .output()
+        .expect("capture-parse");
+    assert_success(&parsed);
+    let parsed: serde_json::Value =
+        serde_json::from_str(stdout(&parsed).trim()).expect("parse JSON");
+    assert_eq!(parsed["route"], "sase_monitor", "{parsed}");
+    assert_eq!(parsed["needs"], serde_json::json!([]), "{parsed}");
+
+    // A bare digit lists the menu with accelerators and never fires.
+    let bare = scope_complete(&temp, &vault, &config, "@6");
+    assert!(bare.get("auto_apply").is_none(), "{bare}");
+    assert_eq!(bare["candidates"].as_array().map(Vec::len), Some(2));
+}

@@ -9,7 +9,9 @@ summary:
   only when it word-boundary matches exactly one stem of the scope's full domain
   and Bob's reparse proves the destination; no lead, notebook-only overtype.
 metadata:
-  status: accepted
+  status: superseded-in-part
+  superseded_by:
+    - decisions:route-scopes-cover-task-homes
   decided: 2026-12-10
 ---
 
@@ -58,6 +60,11 @@ accelerator underline shows the change. Accelerators share one destination
 proof per menu, so a row-specific parse failure can leave a hint whose query
 then shows the menu instead of expanding. The proposal reads the one selected
 album or notebook to build the reparse policy.
+
+Superseded in part: the overtype clause (`overtype` set only on notebook rows
+reached by a stem prefix) is retired by
+[[decisions:route-scopes-cover-task-homes]], which sets it on every scoped row
+without a continuation, for stem-prefix and segment matches alike.
 
 **Reopens when.** Bryan wants titles or summaries to match, fuzzy or
 subsequence matching, expansion without the opt-in setting, or scopes in more

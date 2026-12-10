@@ -439,23 +439,146 @@ fn unconfigured_and_two_digit_forms_stay_unscoped() {
         && row.summary.is_none()));
 }
 
+const EXPAND_CONFIG: &str = "capture:\n  route_scopes:\n    1: album\n    2: notebook\n    3: prose\n    4: leaf\n    5: root\n    6: project\n    7: area\n  route_scope_expand: unique\n";
+
+fn expanding(prefix: &str) -> HomeVault {
+    HomeVault::with_config(prefix, EXPAND_CONFIG)
+}
+
+fn expanded(value: &CaptureCompleteResult) -> Option<&RouteCandidate> {
+    value
+        .auto_apply
+        .as_ref()
+        .map(|proposal| &routes(value)[proposal.index])
+}
+
 #[test]
-fn home_scopes_never_auto_apply_or_carry_accelerators_yet() {
-    let config = format!("{HOME_CONFIG}  route_scope_expand: unique\n");
-    let vault = HomeVault::with_config("bob-cli-home-scope-expand", &config);
+fn home_segment_match_expands_and_overtypes_the_rest_of_the_stem() {
+    let vault = expanding("bob-cli-home-expand-monitor");
+    let raw = "@4mon";
+    let value = vault.complete(raw);
+    let proposal = value.auto_apply.as_ref().expect("auto_apply");
+    let monitor = expanded(&value).expect("row");
+    assert_eq!(monitor.route, "sase_monitor");
+    assert_eq!(monitor.replacement, "sase_monitor");
+    assert_eq!(monitor.match_kind, Some("segment"));
+    assert!(monitor.continuation.is_none());
+    assert_eq!(proposal.peel.text, "4mo");
+    assert_eq!(proposal.peel.cursor_after, 4);
+    // Fast-typed `@4monitor` absorbs `itor` instead of filing into a new
+    // `sase_monitoritor.md`.
+    assert_eq!(proposal.overtype.as_deref(), Some("itor"));
+
+    // A stem-prefix match overtypes the same way, and an inbox row (an
+    // area note with inbox presentation) expands in the area scope.
+    let inbox = vault.complete("@7mac");
+    let proposal = inbox.auto_apply.as_ref().expect("auto_apply");
+    let row = expanded(&inbox).expect("row");
+    assert_eq!(row.route, "mac_inbox");
+    assert_eq!(row.kind, RouteCandidateKind::Inbox);
+    assert_eq!(proposal.overtype.as_deref(), Some("_inbox"));
+
+    // An exact stem leaves nothing to absorb.
+    let cash = vault.complete("@7cash");
+    let proposal = cash.auto_apply.as_ref().expect("auto_apply");
+    assert_eq!(expanded(&cash).expect("row").route, "cash");
+    assert_eq!(proposal.overtype, None);
+}
+
+#[test]
+fn home_expansion_lands_on_the_bare_stem_in_titled_and_typed_items() {
+    let vault = expanding("bob-cli-home-expand-titled");
+    for raw in ["Fix the race @4mon", "#fix Fix the race @4mon"] {
+        let value = vault.complete(raw);
+        let row = expanded(&value).unwrap_or_else(|| panic!("{raw}"));
+        assert_eq!(row.route, "sase_monitor", "{raw}");
+        assert_eq!(
+            value
+                .auto_apply
+                .as_ref()
+                .and_then(|p| p.overtype.as_deref()),
+            Some("itor"),
+            "{raw}"
+        );
+    }
+    // A root note mixes area, inbox, and project rows; a query that reaches
+    // an area and a project stays a menu until it selects one of them.
+    let shared = vault.complete("@5gk");
+    assert!(shared.auto_apply.is_none(), "{shared:?}");
+    let area = vault.complete("@5gkeep_i");
+    assert_eq!(expanded(&area).expect("row").route, "gkeep_inbox");
+    let project = vault.complete("@5gkeep_g");
+    assert_eq!(
+        expanded(&project).expect("row").route,
+        "gkeep_gdocs_inbox_dump"
+    );
+}
+
+#[test]
+fn every_home_accelerator_expands_to_its_own_row() {
+    let vault = expanding("bob-cli-home-expand-accelerators");
     for digit in ["4", "5", "6", "7"] {
         let bare = vault.complete(&format!("@{digit}"));
         assert!(bare.auto_apply.is_none(), "@{digit}: {bare:?}");
         let rows = routes(&bare);
-        assert!(!rows.is_empty(), "@{digit}");
         assert!(
-            rows.iter().all(|row| row.accelerator.is_none()),
+            rows.iter().any(|row| row.accelerator.is_some()),
             "@{digit}: {rows:?}"
         );
         for row in rows {
-            let raw = format!("@{digit}{}", row.route);
+            let Some(accelerator) = row.accelerator.as_deref() else {
+                continue;
+            };
+            assert!(
+                !accelerator.starts_with(|ch: char| ch.is_ascii_digit()),
+                "@{digit} {}: {accelerator}",
+                row.route
+            );
+            let raw = format!("@{digit}{accelerator}");
             let typed = vault.complete(&raw);
-            assert!(typed.auto_apply.is_none(), "{raw}: {typed:?}");
+            assert_eq!(
+                expanded(&typed).map(|row| row.route.as_str()),
+                Some(row.route.as_str()),
+                "{raw}"
+            );
         }
+    }
+}
+
+#[test]
+fn digit_led_segments_never_become_accelerators() {
+    let vault = expanding("bob-cli-home-expand-digits");
+    let root = vault.complete("@5");
+    // `job` is exact for itself and a prefix of `job_2026`: no query
+    // selects it alone. `job_2026` skips its `2026` segment.
+    assert_eq!(row(&root, "job").accelerator, None);
+    assert_eq!(row(&root, "job_2026").accelerator.as_deref(), Some("job_"));
+    let job = vault.complete("@5job");
+    assert!(job.auto_apply.is_none(), "{job:?}");
+    assert_eq!(routes(&job)[0].route, "job");
+    assert_eq!(routes(&job)[0].match_kind, Some("exact"));
+    // `@52` is a two-digit route, never the `2026` segment.
+    assert!(vault.complete("@52").route_scope.is_none());
+
+    // A deep chain whose stems differ only in digits still reaches each
+    // leaf through its full stem.
+    let leaf = vault.complete("@4");
+    assert_eq!(
+        row(&leaf, "deep_05").accelerator.as_deref(),
+        Some("deep_05")
+    );
+}
+
+#[test]
+fn home_expansion_is_off_unless_configured_unique() {
+    let vault = HomeVault::new("bob-cli-home-expand-off");
+    for raw in ["@4", "@4mon", "@7cash"] {
+        let value = vault.complete(raw);
+        assert!(value.route_scope.is_some(), "{raw}");
+        assert!(value.auto_apply.is_none(), "{raw}: {value:?}");
+        assert!(
+            routes(&value).iter().all(|row| row.accelerator.is_none()),
+            "{raw}"
+        );
     }
 }

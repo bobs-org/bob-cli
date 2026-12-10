@@ -1015,24 +1015,32 @@ as matches. Bob proposes a row only when all of these hold:
   row.
 - Reparsing the draft with that row's replacement removes the `route_scope`,
   resolves the route to that row in its kind's form (an album `record_route`
-  on `dir/`, a notebook note route, or a prose route plus `#`), and adds no
-  diagnostic and no need beyond that destination's next step: a record
-  title, a note, or a section. A lone `@notebook` header's
+  on `dir/`, a notebook note route, a prose route plus `#`, or a task home's
+  plain `@stem` route), and adds no diagnostic and no need beyond that
+  destination's next step: a record title, a note, or a section; a task
+  home needs nothing more. A lone `@notebook` header's
   `notebook_holds_no_tasks` counts as waiting for its note. A typed task
-  such as `#fix Title @1z` therefore stays a menu.
+  such as `#fix Title @1z` therefore stays a menu, while
+  `#fix Title @4mon` expands to its leaf project.
 
 The proposal's `peel` restores the scope token minus its last character
-(`@1z` peels to `@1`). `overtype` holds the rest of the stem only for a
-notebook row reached by a stem prefix (`@2py` gives `@python` with
-`overtype: "thon"`). It is `null` for album and prose rows, which open a
-menu that the next letters filter, and for segment matches. Route-scope
-proposals have no lead. Each scoped row can carry `accelerator`: the
-shortest rule-B query that selects only that row. Shorter queries win, then
-a stem prefix, then the leftmost segment; queries that start with a digit
-are skipped because `@<digit><digit>` is not a scope. Clients underline it
-where it begins: at the stem start, or else at the first segment that starts
-with it. Accelerators are omitted when the item cannot take that kind of
-destination.
+(`@1z` peels to `@1`). Route-scope proposals have no lead. `overtype` holds
+the stem letters after the matched query for every row with no
+continuation, that is, notebook and task-home rows, for a stem-prefix and a
+segment match alike. `@2py` gives `@python` with `overtype: "thon"`, and
+`@4mon` gives `@sase_monitor` with `overtype: "itor"`, so typing the rest of
+the name quickly cannot leave `@sase_monitoritor` and file into a new note.
+A segment match continues after the leftmost segment that starts with the
+query. `overtype` is `null` when nothing is left, and for album and prose
+rows, which open a menu that the next letters filter.
+
+Each scoped row can carry `accelerator`: the shortest rule-B query that
+selects only that row. Shorter queries win, then a stem prefix, then the
+leftmost segment. A query that starts with a digit is never offered,
+because `@<digit><digit>` is not a scope: in a root-note menu `job_2026`
+offers `job_`, never `2`. Clients underline it where it begins: at the stem
+start, or else at the first segment that starts with it. Accelerators are
+omitted when the item cannot take that kind of destination.
 
 With albums `sase_blog_zettel` and `subscriptions`, notebooks `python`,
 `vim`, and `vim_plugins`, and the prose note `sase_blog_contents`:
@@ -1047,10 +1055,23 @@ With albums `sase_blog_zettel` and `subscriptions`, notebooks `python`,
 | `@3s` | `@sase_blog_contents#`, then the section menu |
 | `@10` | Ordinary route query |
 
-Task-home scopes (`leaf`, `root`, `project`, and `area`) do not expand yet:
-their responses never carry `auto_apply` or row `accelerator`. Type expansion
-(`#f`) is unchanged, and with the setting off or unset no route-scope
-response carries `auto_apply` or `accelerator`.
+Task homes expand under the same rule, and each digit can change the
+outcome of one query. With areas `dev`, `job`, and `cash`; root projects
+`bob`, `sase`, `sase_blog` (`root: true`), `job_2026`, and
+`dev_plex_hack_patch`; and leaves `bob_git` (under `bob`),
+`job_email_recruiters` (under `job_2026`), and `sase_monitor` (under
+`sase`):
+
+| Typed | `@4` leaf | `@5` root | `@6` project | `@7` area |
+| --- | --- | --- | --- | --- |
+| `job` | `@job_email_recruiters` | Menu: `job`, `job_2026` | Menu | `@job` |
+| `dev` | Empty | Menu: `dev`, `dev_plex_hack_patch` | `@dev_plex_hack_patch` | `@dev` |
+| `git` | `@bob_git` | Empty | `@bob_git` | Empty |
+| `cash` | Empty | `@cash` | Empty | `@cash` |
+| `blog` | Empty | `@sase_blog` | `@sase_blog` | Empty |
+
+Type expansion (`#f`) is unchanged, and with the setting off or unset no
+route-scope response carries `auto_apply` or `accelerator`.
 
 ### Multi-item capture
 

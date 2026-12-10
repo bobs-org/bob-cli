@@ -322,23 +322,23 @@ pub(super) fn decorate_route_scope(
 
     let mut context_proof = None;
     let proposal = scope_proposal(raw_text, cursor, field, scope, &domain)
-        .and_then(|(stem, tier, query_chars)| {
+        .and_then(|(stem, tier, query_lower)| {
             let index = rows.iter().position(|row| {
                 scoped_row_kind(row.kind, scope.kind)
                     && route_stem(&row.route) == stem
             })?;
             let proved = prove(&rows[index]);
             context_proof = Some(proved);
-            proved.then_some((index, stem, tier, query_chars))
+            proved.then_some((index, stem, tier, query_lower))
         });
 
     // Accelerators prove uniqueness per row. Every row of one scope has the
-    // same kind and replacement shape and shares this item's context, and
-    // the scan that built the domain already classified each stem, so one
-    // destination proof (the proposal's, else the first hinted row's)
-    // stands for the menu. That keeps a bare `@2` from reading every
-    // notebook per keystroke; the proposal itself is always proved for its
-    // own row.
+    // same replacement shape (album `dir/`, prose `stem#`, or a bare stem)
+    // and shares this item's context, and the scan that built the domain
+    // already classified each stem, so one destination proof (the
+    // proposal's, else the first hinted row's) stands for the menu. That
+    // keeps a bare `@2` from reading every notebook per keystroke; the
+    // proposal itself is always proved for its own row.
     for row in rows.iter_mut() {
         if !scoped_row_kind(row.kind, scope.kind) {
             continue;
@@ -359,15 +359,19 @@ pub(super) fn decorate_route_scope(
         }
     }
 
-    let (index, stem, tier, query_chars) = proposal?;
+    let (index, stem, tier, query_lower) = proposal?;
     let (peel_text, peel_cursor) = peel(raw_text, cursor, field.replacement)?;
-    // Only a notebook row reached by a stem prefix absorbs the letters the
-    // user keeps typing; album and prose rows open a menu whose query those
-    // letters become, and a segment match has no contiguous remainder.
-    let overtype = (scope.kind == RouteScopeKind::Notebook
-        && tier == ScopeMatchTier::Prefix)
-        .then(|| stem.chars().skip(query_chars).collect::<String>())
-        .filter(|rest| !rest.is_empty());
+    // A row with no continuation (a notebook or task-home row: the bare
+    // stem is the whole destination) absorbs the stem letters the user
+    // keeps typing, whether the query matched the stem's start or one of
+    // its segments, so fast-typed `@4monitor` cannot leave
+    // `@sase_monitoritor`. Album and prose rows continue into a menu whose
+    // query those letters become.
+    let overtype = rows[index]
+        .continuation
+        .is_none()
+        .then(|| letters_after_match(stem, &query_lower, tier))
+        .flatten();
     Some(AutoApply {
         index,
         peel: AutoApplyPeel {
@@ -379,16 +383,16 @@ pub(super) fn decorate_route_scope(
 }
 
 /// The unique domain stem the typed scope query selects, with its tier and
-/// the query's length in characters. The whole token must sit before the
-/// caret (`@1z` with the caret after `z`); a bare digit or a caret inside
-/// the token never expands.
+/// the lowercased query. The whole token must sit before the caret (`@1z`
+/// with the caret after `z`); a bare digit or a caret inside the token
+/// never expands.
 fn scope_proposal<'a>(
     raw_text: &str,
     cursor: usize,
     field: &CompletionField,
     scope: &RouteScopeExpansion<'_>,
     domain: &[(&'a str, String)],
-) -> Option<(&'a str, ScopeMatchTier, usize)> {
+) -> Option<(&'a str, ScopeMatchTier, String)> {
     let typed = raw_text.get(field.replacement.0..field.replacement.1)?;
     if cursor != field.replacement.1 || typed != field.query {
         return None;
@@ -397,8 +401,50 @@ fn scope_proposal<'a>(
     if query.is_empty() {
         return None;
     }
-    let (stem, tier) = unique_scope_match(domain, &query.to_lowercase())?;
-    Some((stem, tier, query.chars().count()))
+    let query_lower = query.to_lowercase();
+    let (stem, tier) = unique_scope_match(domain, &query_lower)?;
+    Some((stem, tier, query_lower))
+}
+
+/// The letters of `stem` after the place `query_lower` matched it: after
+/// the stem's start for an exact or prefix match, or after the leftmost
+/// `_`/`-` segment that starts with the query for a segment match
+/// (`mon` on `sase_monitor` leaves `itor`). `None` when nothing is left,
+/// or when lowercasing changes the stem's length so positions would not
+/// line up.
+fn letters_after_match(
+    stem: &str,
+    query_lower: &str,
+    tier: ScopeMatchTier,
+) -> Option<String> {
+    let stem_lower = stem.to_lowercase();
+    if stem_lower.chars().count() != stem.chars().count() {
+        return None;
+    }
+    let start = match tier {
+        ScopeMatchTier::Exact | ScopeMatchTier::Prefix => 0,
+        // A segment-tier query holds no separator, so the first segment
+        // start whose text begins with it is the segment it matched.
+        ScopeMatchTier::Segment => segment_starts(&stem_lower)
+            .find(|start| stem_lower[*start..].starts_with(query_lower))?,
+        ScopeMatchTier::Substring => return None,
+    };
+    let consumed =
+        stem_lower[..start].chars().count() + query_lower.chars().count();
+    let rest = stem.chars().skip(consumed).collect::<String>();
+    (!rest.is_empty()).then_some(rest)
+}
+
+/// Byte offsets where `stem_lower` and each of its `_`/`-` segments begin.
+fn segment_starts(stem_lower: &str) -> impl Iterator<Item = usize> + '_ {
+    std::iter::once(0)
+        .chain(
+            stem_lower
+                .char_indices()
+                .filter(|(_, ch)| matches!(ch, '_' | '-'))
+                .map(|(index, ch)| index + ch.len_utf8()),
+        )
+        .filter(|start| *start < stem_lower.len())
 }
 
 /// Route scopes expand only in the `route` context, and only when the
@@ -411,15 +457,20 @@ fn eligible_route_scope(
     context == CompletionContext::Route && scope.expand_unique
 }
 
-/// Whether `row` is the destination kind `scope` can auto-apply. Task-home
-/// scopes (`leaf`, `root`, `project`, `area`) never match yet, so their
-/// menus get no proposal and no accelerators.
+/// Whether `row` is a destination kind `scope` can auto-apply. Task-home
+/// scopes offer area, inbox, and project rows; which of those notes are in
+/// the scope's domain was already decided by the candidate scan.
 fn scoped_row_kind(row: RouteCandidateKind, scope: RouteScopeKind) -> bool {
+    use RouteCandidateKind as Row;
+    use RouteScopeKind as Scope;
     matches!(
         (scope, row),
-        (RouteScopeKind::Album, RouteCandidateKind::Record)
-            | (RouteScopeKind::Notebook, RouteCandidateKind::Notebook)
-            | (RouteScopeKind::Prose, RouteCandidateKind::Prose)
+        (Scope::Album, Row::Record)
+            | (Scope::Notebook, Row::Notebook)
+            | (Scope::Prose, Row::Prose)
+            | (Scope::Leaf | Scope::Project, Row::Project)
+            | (Scope::Root, Row::Area | Row::Inbox | Row::Project)
+            | (Scope::Area, Row::Area | Row::Inbox)
     )
 }
 
@@ -458,15 +509,7 @@ fn shortest_scope_query(
     domain: &[(&str, String)],
 ) -> Option<String> {
     let stem_lower = stem.to_lowercase();
-    let starts = std::iter::once(0)
-        .chain(
-            stem_lower
-                .char_indices()
-                .filter(|(_, ch)| matches!(ch, '_' | '-'))
-                .map(|(index, ch)| index + ch.len_utf8()),
-        )
-        .filter(|start| *start < stem_lower.len())
-        .collect::<Vec<_>>();
+    let starts = segment_starts(&stem_lower).collect::<Vec<_>>();
     let longest = stem_lower.chars().count();
     for length in 1..=longest {
         for start in &starts {
@@ -496,9 +539,10 @@ fn shortest_scope_query(
 /// carry this scope's `route_scope` span. Reparsing with the row's
 /// replacement applied must leave no `route_scope` on the item, resolve
 /// its route to the selected row in that kind's form (an album
-/// `record_route` on `dir/`, a notebook note route, or a prose route plus
-/// `#`), and gain no diagnostic and no need beyond that destination's
-/// expected ones (a record title, a notebook note, or a section).
+/// `record_route` on `dir/`, a notebook note route, a prose route plus
+/// `#`, or a task home's plain `@stem` route), and gain no diagnostic and
+/// no need beyond that destination's expected ones (a record title, a
+/// notebook note, or a section; a task home expects nothing).
 fn scope_destination_is_proved(
     before_text: &str,
     range: (usize, usize),
@@ -626,11 +670,21 @@ fn scope_destination_is_proved(
                     .any(|need| matches!(need, Need::Section | Need::ListItem)),
             &[Need::Section, Need::ListItem],
         ),
-        // Unreachable: `scoped_row_kind` already refused task-home scopes.
+        // A task home is the bare stem: one plain route span over `@stem`
+        // with nothing glued to it, in whatever mode the rest of the item
+        // gives (a lone header pulls the note; a titled item files a task).
         RouteScopeKind::Leaf
         | RouteScopeKind::Root
         | RouteScopeKind::Project
-        | RouteScopeKind::Area => (false, &[]),
+        | RouteScopeKind::Area => (
+            row.replacement == stem
+                && after_item.spans.iter().any(|span| {
+                    span.kind == SpanKind::Route
+                        && span.start == marker_start
+                        && span.end == applied_end
+                }),
+            &[],
+        ),
     };
     if !lands
         || after_item.needs.iter().any(|need| {
