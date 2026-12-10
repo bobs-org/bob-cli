@@ -353,8 +353,8 @@ Contract: [Saving links to your reading queue](../capture.md#saving-links-to-you
 
 ### `URL %l` {#url-listen}
 
-Queue the reference with companion audio (`ref.listen` true). A bare
-`URL %l` refuses; name a parent as above.
+A bare `URL %l` refuses; `URL %l @route` queues the reference with companion
+audio (`ref.listen` true).
 
 ```bash
 bob capture --dry-run 'https://example.com/article %l @work'
