@@ -16,17 +16,16 @@ pub(crate) fn project_chapters_catalog(
     let line_ending = if body.contains("\r\n") { "\r\n" } else { "\n" };
 
     if let Some((start, end)) = plan::book_chapters_span(body)
-        && let (Some((start_offset, _, _)), Some((_, content_end, _))) =
+        && let (Some((start_offset, _, _)), Some((_, _, full_end))) =
             (ranges.get(start), ranges.get(end))
     {
         let rendered = rendered.replace('\n', line_ending);
         let mut projected = String::with_capacity(
-            body.len()
-                + rendered.len().saturating_sub(content_end - start_offset),
+            body.len() + rendered.len().saturating_sub(full_end - start_offset),
         );
         projected.push_str(&body[..*start_offset]);
         projected.push_str(&rendered);
-        projected.push_str(&body[*content_end..]);
+        projected.push_str(&body[*full_end..]);
         return projected;
     }
 
@@ -58,7 +57,6 @@ pub(crate) fn project_chapters_catalog(
         }
     }
     projected.push_str(&rendered);
-    projected.push_str(line_ending);
     if insertion < body.len() {
         projected.push_str(line_ending);
         projected.push_str(&body[insertion..]);
@@ -288,8 +286,8 @@ mod tests {
         let outline = outline(&["ch-01", "ch-02"]);
         let body = "# Book\n\n![[book_book#^prj]]\n\n## Chapters\n\n> [!chapters]+ Chapters\n> old catalog\n\nMy prose.\n\n## Highlights\n\n<!-- highlights:begin -->\n<!-- highlights:end -->\n";
         let projected = project_chapters_catalog(body, "book", &outline);
-        assert!(projected.contains("> - [[#^ch-01|Chapter 1]]"));
-        assert!(projected.contains("> - [[#^ch-02|Chapter 2]]"));
+        assert!(projected.contains("> - [[book#^ch-01|Chapter 1]]"));
+        assert!(projected.contains("> - [[book#^ch-02|Chapter 2]]"));
         assert!(projected.contains("My prose."));
         assert_eq!(
             project_chapters_catalog(&projected, "book", &outline),
@@ -305,6 +303,14 @@ mod tests {
         assert!(
             projected.find("## Chapters").unwrap()
                 < projected.find("## Highlights").unwrap()
+        );
+        assert!(
+            projected.contains("> - [[book#^ch-01|Chapter 1]]\n\n## Highlights\n"),
+            "catalog projection should leave one blank line before Highlights:\n{projected}"
+        );
+        assert_eq!(
+            project_chapters_catalog(&projected, "book", &outline),
+            projected
         );
     }
 

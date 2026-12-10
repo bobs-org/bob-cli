@@ -197,7 +197,7 @@ fn planning_each_template_matches_planning_its_expansion() {
         ),
         (
             "bare URL references",
-            "{0} %t\n\nhttps://example.com/template-one\nhttps://example.com/template-two\n",
+            "{0} @work %t\n\nhttps://example.com/template-one\nhttps://example.com/template-two\n",
         ),
         (
             "reference listen directives",
